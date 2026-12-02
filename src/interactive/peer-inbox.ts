@@ -88,7 +88,7 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 	const paneId = detection.self.paneId;
 	const socketPath = detection.socketPath;
 	// Only a PanCode that is a guest in a pane has a pane to advertise an inbox on.
-	if (deps.mux.mode !== "guest" || paneId === null || socketPath === null) return null;
+	if (paneId === null || socketPath === null) return null;
 
 	let disposed = false;
 	let lastPhase: AgentStatusChangedPayload["phase"] | null = null;

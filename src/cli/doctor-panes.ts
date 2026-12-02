@@ -51,7 +51,7 @@ function journalWritabilityFinding(root = telemetryRunsDirectory(resolvePancodeD
  */
 export function panesModeFinding(
 	env: NodeJS.ProcessEnv,
-	host: { mode: string; reason: string } | null,
+	host: { socketPath: string | null; reason: string } | null,
 	options: { allowEditorTerminal?: boolean } = {},
 ): DoctorFinding {
 	const name = "panes mode";
@@ -97,9 +97,9 @@ export function panesModeFinding(
 	// A boot inside PanCode's own host stays in this pane and joins it.
 	return {
 		ok: true,
-		level: host.mode === "none" ? "warn" : "ok",
+		level: host.socketPath === null ? "warn" : "ok",
 		name,
-		detail: `${host.mode}; bare \`pancode\` stays in this pane (${eligibility.reason}) and joins its host: ${host.reason}`,
+		detail: `${host.socketPath === null ? "inactive" : "active"}; bare \`pancode\` stays in this pane (${eligibility.reason}) and joins its host: ${host.reason}`,
 	};
 }
 

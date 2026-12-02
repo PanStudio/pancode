@@ -3,8 +3,14 @@
 import { bashSecretValues } from "../core/bash-exec.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { PanesOperations } from "../domains/panes/operations.js";
-import { PANE_INTERRUPT_KEYS, PANES_PRESET_IDS, type PaneInterruptKey } from "../domains/panes/operations.js";
+import type { PaneLayout, PanePlacement, PanesOperations, PanesViewId } from "../domains/panes/operations.js";
+import {
+	PANE_INTERRUPT_KEYS,
+	PANE_LAYOUTS,
+	PANE_PLACEMENTS,
+	PANES_VIEWS,
+	type PaneInterruptKey,
+} from "../domains/panes/operations.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { panesToolSurface } from "./panes-surface.js";
@@ -12,16 +18,9 @@ import type { RegistryDeps } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
- * The `panes` tool: the model's read-class door to the pane layer.
+ * The `panes` tool: terminals and layout addressed strictly by name.
  *
- * It is registered only when the mux answered detection, so its presence in the
- * prompt is itself the statement that panes exist in this session. Every action
- * routes through the same `PanesOperations` the `/panes` slash command drives,
- * so the two surfaces cannot describe the same pane differently.
- *
- * The one asymmetry with the operator's surface is deliberate: `open` accepts a
- * preset and nothing else. A caller that fabricates an `argv` field gets a
- * refusal rather than a shell.
+ * Pane host ids never appear in tool results.
  */
 
 export interface PanesToolDeps {
@@ -30,21 +29,27 @@ export interface PanesToolDeps {
 }
 
 async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
-	const status = deps.panes.status();
-	const docks = status.available ? await deps.panes.docks() : [];
-	const header = `panes mode=${status.mode} ${status.available ? "available" : "unavailable"}`;
-	// The docks line is the live state settings files cannot give: hidden docks
-	// are still running.
-	const dockLine = docks.map((dock) => `${dock.slot} ${dock.state}${dock.detail ? ` (${dock.detail})` : ""}`).join("; ");
-	const rows = status.panes.map((pane) => `- ${pane.paneId} ${pane.purpose} ${pane.label}`);
+	const inv = await deps.panes.inventory();
+	const header = `panes ${inv.available ? "available" : "unavailable"}`;
+	const dockLine = inv.docks
+		.map((dock) => `${dock.slot} ${dock.state}${dock.detail ? ` (${dock.detail})` : ""}`)
+		.join("; ");
+	const tabLine = inv.tabs
+		.map((tab) => `${tab.name}${tab.focused ? " [focused]" : ""} (${tab.paneCount} panes)`)
+		.join("; ");
+	const rows = inv.panes.map(
+		(pane) =>
+			`- ${pane.name} (${pane.kind}, tab ${pane.tab}, ${pane.visibility}, ${pane.status}${pane.focused ? ", focused" : ""})`,
+	);
 	return {
 		kind: "ok",
 		output: [
 			header,
 			...(dockLine.length > 0 ? [`docks: ${dockLine}`] : []),
+			...(tabLine.length > 0 ? [`tabs: ${tabLine}`] : []),
 			...(rows.length > 0 ? rows : ["- no PanCode-owned panes"]),
 		].join("\n"),
-		details: { action: "list", mode: status.mode, available: status.available, docks, panes: status.panes },
+		details: { action: "list", available: inv.available, docks: inv.docks, tabs: inv.tabs, panes: inv.panes },
 	};
 }
 
@@ -91,33 +96,168 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "open") {
-				const preset = typeof args.preset === "string" ? args.preset : "";
-				if (!(PANES_PRESET_IDS as ReadonlyArray<string>).includes(preset)) {
+				const view = typeof args.view === "string" ? args.view : "";
+				if (!(PANES_VIEWS as ReadonlyArray<string>).includes(view)) {
 					return {
 						kind: "error",
-						message: `panes: action=open requires preset, one of ${PANES_PRESET_IDS.join(", ")}`,
+						message: `panes: action=open requires view, one of ${PANES_VIEWS.join(", ")}`,
 					};
 				}
-				const result = await deps.panes.open({ preset });
+				if (args.name !== undefined && typeof args.name !== "string") {
+					return { kind: "error", message: "panes: name must be text" };
+				}
+				if (
+					args.where !== undefined &&
+					(typeof args.where !== "string" || !(PANE_PLACEMENTS as ReadonlyArray<string>).includes(args.where))
+				) {
+					return { kind: "error", message: `panes: where must be one of ${PANE_PLACEMENTS.join(", ")}` };
+				}
+				if (args.tab !== undefined && typeof args.tab !== "string") {
+					return { kind: "error", message: "panes: tab must be text" };
+				}
+				if (args.cwd !== undefined && typeof args.cwd !== "string") {
+					return { kind: "error", message: "panes: cwd must be text" };
+				}
+				if (args.share !== undefined && typeof args.share !== "number") {
+					return { kind: "error", message: "panes: share must be a number" };
+				}
+				const result = await deps.panes.open({
+					view: view as PanesViewId,
+					...(typeof args.name === "string" ? { name: args.name } : {}),
+					...(typeof args.where === "string" ? { where: args.where as PanePlacement } : {}),
+					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
+					...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
+					...(typeof args.share === "number" ? { share: args.share } : {}),
+				});
 				if (result.status === "opened") {
+					const name = result.name ?? result.label;
+					const location =
+						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
 					return {
 						kind: "ok",
 						output:
-							result.paneId === null
-								? `completed the ${result.label} pick.`
+							result.paneId === null && result.label === "files"
+								? `completed the ${name} pick.`
 								: result.revealed
-									? `the ${result.label} pane was hidden and is now shown and focused (${result.paneId}).`
+									? `the ${name} pane was parked and is now shown.`
 									: result.existing
-										? `the ${result.label} pane was already open and is now focused (${result.paneId}).`
-										: `opened the ${result.label} pane (${result.paneId}).`,
-						details: { action: "open", preset, paneId: result.paneId },
+										? `the ${name} pane was already open and is now focused.`
+										: `opened pane '${name}'${location}.`,
+						details: {
+							action: "open",
+							view,
+							name,
+							...(result.tab !== undefined ? { tab: result.tab } : {}),
+							...(result.where !== undefined ? { where: result.where } : {}),
+						},
 					};
 				}
 				if (result.status === "missing-binary") {
+					return { kind: "error", message: `panes: ${result.detail}` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "focus") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=focus requires target" };
+				const result = await deps.panes.focus(target);
+				if (result.status === "focused") {
 					return {
-						kind: "error",
-						message: `panes: ${result.detail}`,
+						kind: "ok",
+						output: result.kind === "self" ? "focused PanCode." : `focused ${result.kind} '${result.name}'.`,
+						details: { action: "focus", kind: result.kind, name: result.name },
 					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "resize") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=resize requires target" };
+				if (typeof args.share !== "number")
+					return { kind: "error", message: "panes: action=resize requires numeric share" };
+				const result = await deps.panes.resize(target, args.share);
+				if (result.status === "resized") {
+					return {
+						kind: "ok",
+						output: `resized pane '${result.name}' to share ${result.share}.`,
+						details: { action: "resize", name: result.name, share: result.share },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "zoom") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=zoom requires target" };
+				const zoomMode = args.zoom === "on" || args.zoom === "off" ? args.zoom : null;
+				if (zoomMode === null) return { kind: "error", message: "panes: action=zoom requires zoom ('on' or 'off')" };
+				const result = await deps.panes.zoom(target, zoomMode);
+				if (result.status === "zoomed") {
+					const name = result.name ?? result.label;
+					return {
+						kind: "ok",
+						output: zoomMode === "on" ? `zoomed '${name}'.` : `unzoomed '${name}'.`,
+						details: { action: "zoom", name, zoom: zoomMode },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "park") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=park requires target" };
+				const result = await deps.panes.park(target);
+				if (result.status === "parked") {
+					return {
+						kind: "ok",
+						output: `parked pane '${result.name}'.`,
+						details: { action: "park", name: result.name },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "wake") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=wake requires target" };
+				const result = await deps.panes.wake(target);
+				if (result.status === "woken") {
+					return {
+						kind: "ok",
+						output: `woke pane '${result.name}'.`,
+						details: { action: "wake", name: result.name },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "arrange") {
+				const layout = typeof args.layout === "string" ? args.layout : "";
+				if (!(PANE_LAYOUTS as ReadonlyArray<string>).includes(layout)) {
+					return { kind: "error", message: `panes: action=arrange requires layout, one of ${PANE_LAYOUTS.join(", ")}` };
+				}
+				if (args.tab !== undefined && typeof args.tab !== "string") {
+					return { kind: "error", message: "panes: tab must be text" };
+				}
+				const result = await deps.panes.arrange({
+					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
+					layout: layout as PaneLayout,
+				});
+				if (result.status === "arranged") {
+					return {
+						kind: "ok",
+						output: `arranged ${result.count} pane(s) in tab '${result.tab}' as ${result.layout}.`,
+						details: { action: "arrange", count: result.count, layout: result.layout, tab: result.tab },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no tab matches '${result.target}'` };
 				}
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
@@ -237,20 +377,21 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (target.length === 0) return { kind: "error", message: "panes: action=close requires target" };
 				const result = await deps.panes.close(target);
 				if (result.status === "closed") {
+					const noun = result.kind === "tab" ? "tab" : "pane(s)";
 					return {
 						kind: "ok",
-						output: `closed ${result.closed} pane(s)${result.labels.length > 0 ? `: ${result.labels.join(", ")}` : ""}.`,
-						details: { action: "close", closed: result.closed },
+						output: `closed ${result.closed} ${noun}${result.labels.length > 0 ? `: ${result.labels.join(", ")}` : ""}.`,
+						details: { action: "close", closed: result.closed, ...(result.kind ? { kind: result.kind } : {}) },
 					};
 				}
 				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no PanCode-owned pane matches '${result.target}'` };
+					return { kind: "error", message: `panes: no PanCode-owned pane or tab matches '${result.target}'` };
 				}
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			return {
 				kind: "error",
-				message: `panes: action must be show, open, handoff, send, wait, read, close, or list; got '${action}'`,
+				message: `panes: action must be list, open, focus, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got '${action}'`,
 			};
 		},
 	};

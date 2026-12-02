@@ -45,7 +45,10 @@ export async function createMuxBundle(
 ): Promise<DomainBundle<MuxContract>> {
 	const log = options.log ?? ((): void => undefined);
 	const { detection, client } = await detecting;
-	log(detection.mode === "none" ? "debug" : "info", `mux mode ${detection.mode}: ${detection.reason}`);
+	log(
+		detection.socketPath === null ? "debug" : "info",
+		`mux ${detection.socketPath === null ? "inactive" : "active"}: ${detection.reason}`,
+	);
 
 	const runtime = createMuxRuntime({ detection, client, log });
 
@@ -59,7 +62,7 @@ export async function createMuxBundle(
 		);
 	};
 	const applyOutputStyle = (style: OutputStyle | undefined): void => {
-		if (client === null || detection.mode !== "guest" || style === undefined || style === appliedStyle) return;
+		if (client === null || detection.socketPath === null || style === undefined || style === appliedStyle) return;
 		const previous = appliedStyle;
 		appliedStyle = style;
 		void import("./workspace/config.js")

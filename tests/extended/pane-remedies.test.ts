@@ -14,7 +14,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 describe("contracts/pane refusal remedies", () => {
 	it("names the canonical files-pane key when Yazi is disabled", async () => {
 		const panes = createPanesRuntime({
-			mux: { mode: "none" } as MuxContract,
+			mux: { available: () => false } as MuxContract,
 			getSettings: () => DEFAULT_SETTINGS,
 			getDispatchSnapshot: () => ({
 				generatedAt: "2026-09-01T00:00:00.000Z",

@@ -78,8 +78,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return editor !== null ? `off in ${editor.name} terminal; use /view` : "needs a pane host; this session has none";
 		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
-		workersDockAvailable: () =>
-			deps.mux !== undefined && deps.mux.mode !== "none" && deps.createWatchPane !== undefined && deps.mux.available(),
+		workersDockAvailable: () => deps.mux !== undefined && deps.createWatchPane !== undefined && deps.mux.available(),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length;

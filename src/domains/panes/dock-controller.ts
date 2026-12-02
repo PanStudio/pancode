@@ -111,6 +111,43 @@ function clampDockShare(share: number): number {
 	return Math.min(DOCK_MAX_SHARE, share);
 }
 
+/** Clamps a non-dock pane's requested share into [0.1, 0.9]. */
+function clampPaneShare(share: number): number {
+	if (!Number.isFinite(share) || share <= 0) return 0.5;
+	return Math.max(0.1, Math.min(0.9, share));
+}
+
+/** Path from the root to the parent split directly holding `paneId`, or null when it is the sole pane. */
+function findPaneParentSplit(
+	root: MuxLayoutNode,
+	paneId: string,
+	path: boolean[] = [],
+): { path: boolean[]; paneIsSecond: boolean } | null {
+	if (root.type !== "split") return null;
+	if (root.first.type === "pane" && root.first.paneId === paneId) return { path, paneIsSecond: false };
+	if (root.second.type === "pane" && root.second.paneId === paneId) return { path, paneIsSecond: true };
+	return (
+		findPaneParentSplit(root.first, paneId, [...path, false]) ?? findPaneParentSplit(root.second, paneId, [...path, true])
+	);
+}
+
+/** Live direction and share of a pane inside its enclosing split, for remembering return geometry on park. */
+function paneSplitGeometry(geometry: MuxTabGeometry, paneId: string): { direction: "right" | "down"; share: number } {
+	const pane = geometry.panes.find((entry) => entry.paneId === paneId);
+	if (!pane) return { direction: "right", share: 0.5 };
+	let enclosing: MuxTabGeometry["splits"][number] | null = null;
+	for (const split of geometry.splits) {
+		if (!containsRect(split.rect, pane.rect)) continue;
+		if (!enclosing || split.rect.width * split.rect.height < enclosing.rect.width * enclosing.rect.height) {
+			enclosing = split;
+		}
+	}
+	if (!enclosing) return { direction: "right", share: 0.5 };
+	const total = enclosing.direction === "right" ? enclosing.rect.width : enclosing.rect.height;
+	const own = enclosing.direction === "right" ? pane.rect.width : pane.rect.height;
+	return { direction: enclosing.direction, share: total > 0 ? clampPaneShare(own / total) : 0.5 };
+}
+
 /** The axis length in cells a spec's direction measures on a rect. */
 function axisCells(rect: { width: number; height: number }, spec: DockSpec): number {
 	return spec.direction === "right" ? rect.width : rect.height;
@@ -290,11 +327,22 @@ export interface DockController {
 	 * when there is no such dock or the host declined.
 	 */
 	hide(slot: DockSlot): Promise<boolean>;
-	/**
-	 * Move a hidden dock back beside the anchor at its remembered share, without
-	 * focusing it. Null when no such dock exists or the anchor is too small.
-	 */
+	/** Move a hidden dock back beside the anchor at its remembered share, without focusing it. */
 	show(slot: DockSlot, options?: { onRefused?: (reason: string) => void }): Promise<MuxPaneRef | null>;
+	/** Open a non-dock pane directly in the shared parking tab, never taking focus or altering layout. */
+	openBackground(options?: {
+		cwd?: string;
+		env?: Readonly<Record<string, string>>;
+		share?: number;
+	}): Promise<MuxPaneRef>;
+	/** Park any owned pane (dock or named pane) into the shared parking tab with its process alive. */
+	parkPane(paneId: string): Promise<MuxPaneRef | null>;
+	/** Bring a parked pane back to its remembered tab, direction and share, without focusing it. */
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxPaneRef | null>;
+	/** True while `paneId` waits in the parking tab, whether dock or named pane. */
+	isParked(paneId: string): boolean;
+	/** Set any owned pane's share of its split (or remembered share while parked). */
+	resizePane(paneId: string, share: number): Promise<boolean>;
 	/** Record an adopted pane (crash recovery) as this slot's dock. */
 	adopt(slot: DockSlot, ref: MuxPaneRef, options?: { hidden?: boolean }): void;
 	/** Feed a `layout.updated` push; user resizes become the new target. */
@@ -308,10 +356,19 @@ export interface DockController {
 	clear(): void;
 }
 
+interface ParkedPane {
+	paneId: string;
+	tabId: string;
+	homeTabId: string;
+	direction: "right" | "down";
+	share: number;
+}
+
 export function createDockController(options: DockControllerOptions): DockController {
 	const { client, anchorPaneId } = options;
 	const log = options.log ?? ((): void => undefined);
 	const bySlot = new Map<DockSlot, DockState>();
+	const parkedByPane = new Map<string, ParkedPane>();
 
 	/**
 	 * Re-derives the split path from a fresh export and applies a ratio for the
@@ -368,23 +425,48 @@ export function createDockController(options: DockControllerOptions): DockContro
 	 * herdr send each pane in the tab its size without moving any edge or focus. Best effort: a host without
 	 * `pane.resize` leaves the old width, never a failed hide or show.
 	 */
-	const resyncAnchorTab = async (): Promise<void> => {
+	const resyncTab = async (paneId: string = anchorPaneId): Promise<void> => {
 		try {
-			await client.paneResize({ paneId: anchorPaneId, direction: "right", amount: 0 });
+			await client.paneResize({ paneId, direction: "right", amount: 0 });
 		} catch (error) {
-			log(
-				"debug",
-				`mux anchor resync after a dock move failed: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			log("debug", `mux tab resync after a move failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	};
 
-	/** Any hidden dock marks the parking tab; the tab itself disappears when its last pane leaves. */
-	const parkingState = (): DockState | null => {
+	/** Any hidden dock or parked pane marks the shared parking tab; it disappears when emptied. */
+	const parkingAnchor = (): { paneId: string; tabId: string } | null => {
 		for (const state of bySlot.values()) {
-			if (state.hidden) return state;
+			if (state.hidden) return { paneId: state.paneId, tabId: state.tabId };
+		}
+		for (const parked of parkedByPane.values()) {
+			return { paneId: parked.paneId, tabId: parked.tabId };
 		}
 		return null;
+	};
+
+	const slotForPane = (paneId: string): DockSlot | null => {
+		for (const [slot, state] of bySlot) {
+			if (state.paneId === paneId) return slot;
+		}
+		return null;
+	};
+
+	const spawnInParkingTab = async (
+		workspaceId: string,
+		spawn: { cwd?: string; env?: Readonly<Record<string, string>> },
+	): Promise<MuxPane> => {
+		const createParkingTab = async (): Promise<MuxPane> =>
+			(await client.tabCreate({ workspaceId, label: PARKING_TAB_LABEL, focus: false, ...spawn })).rootPane;
+		const parking = parkingAnchor();
+		if (parking) {
+			try {
+				return await client.paneSplit({ direction: "down", targetPaneId: parking.paneId, focus: false, ...spawn });
+			} catch (error) {
+				if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
+				return await createParkingTab();
+			}
+		}
+		return await createParkingTab();
 	};
 
 	/**
@@ -402,20 +484,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 				...(openOptions.cwd !== undefined ? { cwd: openOptions.cwd } : {}),
 				...(openOptions.env ? { env: openOptions.env } : {}),
 			};
-			const createParkingTab = async (): Promise<MuxPane> =>
-				(await client.tabCreate({ workspaceId, label: PARKING_TAB_LABEL, focus: false, ...spawn })).rootPane;
-			const parking = parkingState();
-			let pane: MuxPane;
-			if (parking) {
-				try {
-					pane = await client.paneSplit({ direction: "down", targetPaneId: parking.paneId, focus: false, ...spawn });
-				} catch (error) {
-					if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
-					pane = await createParkingTab();
-				}
-			} else {
-				pane = await createParkingTab();
-			}
+			const pane = await spawnInParkingTab(workspaceId, spawn);
 			const share = clampDockShare(openOptions.share ?? spec.defaultShare);
 			bySlot.set(slot, {
 				slot,
@@ -448,28 +517,27 @@ export function createDockController(options: DockControllerOptions): DockContro
 		}
 	};
 
-	const hideNow = async (slot: DockSlot): Promise<boolean> => {
-		const state = bySlot.get(slot);
-		if (!state) return false;
-		if (state.hidden) return true;
-		const parking = parkingState();
+	const moveToParkingTab = async (paneId: string): Promise<MuxPaneMoveResult> => {
+		const parking = parkingAnchor();
 		let moved: MuxPaneMoveResult | null = null;
 		if (parking) {
 			try {
 				moved = await move({
-					paneId: state.paneId,
+					paneId,
 					destination: { type: "tab", tabId: parking.tabId, split: "down" },
 				});
 			} catch (error) {
-				// The parking tab is gone (the operator closed it, taking its panes
-				// with it); fall through to a fresh one.
 				if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
 			}
 		}
-		moved ??= await move({
-			paneId: state.paneId,
-			destination: { type: "new_tab", label: PARKING_TAB_LABEL },
-		});
+		return moved ?? move({ paneId, destination: { type: "new_tab", label: PARKING_TAB_LABEL } });
+	};
+
+	const hideNow = async (slot: DockSlot): Promise<boolean> => {
+		const state = bySlot.get(slot);
+		if (!state) return false;
+		if (state.hidden) return true;
+		const moved = await moveToParkingTab(state.paneId);
 		if (!moved.changed) {
 			log("debug", `mux ${slot} dock was not hidden: ${moved.reason ?? "the pane host declined the move"}`);
 			return false;
@@ -477,7 +545,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 		state.paneId = moved.pane.paneId;
 		state.tabId = moved.pane.tabId;
 		state.hidden = true;
-		await resyncAnchorTab();
+		await resyncTab();
 		return true;
 	};
 
@@ -588,8 +656,118 @@ export function createDockController(options: DockControllerOptions): DockContro
 			state.hidden = false;
 			state.lastAppliedShare = plan.share;
 			await converge(state, spec);
-			await resyncAnchorTab();
+			await resyncTab();
 			return { paneId: moved.pane.paneId, tabId: moved.pane.tabId, workspaceId: moved.pane.workspaceId };
+		},
+
+		openBackground(openOptions = {}): Promise<MuxPaneRef> {
+			return withParkingTab(async () => {
+				const geometry = await client.paneLayout(anchorPaneId);
+				const spawn = {
+					...(openOptions.cwd !== undefined ? { cwd: openOptions.cwd } : {}),
+					...(openOptions.env ? { env: openOptions.env } : {}),
+				};
+				const pane = await spawnInParkingTab(geometry.workspaceId, spawn);
+				parkedByPane.set(pane.paneId, {
+					paneId: pane.paneId,
+					tabId: pane.tabId,
+					homeTabId: geometry.tabId,
+					direction: "right",
+					share: clampPaneShare(openOptions.share ?? 0.5),
+				});
+				return { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+			});
+		},
+
+		parkPane(paneId: string): Promise<MuxPaneRef | null> {
+			const slot = slotForPane(paneId);
+			if (slot !== null) {
+				return withParkingTab(async () => {
+					const ok = await hideNow(slot);
+					const after = bySlot.get(slot);
+					return ok && after ? { paneId: after.paneId, tabId: after.tabId, workspaceId: "" } : null;
+				});
+			}
+			const already = parkedByPane.get(paneId);
+			if (already) return Promise.resolve({ paneId: already.paneId, tabId: already.tabId, workspaceId: "" });
+			return withParkingTab(async () => {
+				const geometry = await client.paneLayout(paneId);
+				const { direction, share } = paneSplitGeometry(geometry, paneId);
+				const sibling = geometry.panes.find((entry) => entry.paneId !== paneId)?.paneId;
+				const moved = await moveToParkingTab(paneId);
+				if (!moved.changed) return null;
+				parkedByPane.set(moved.pane.paneId, {
+					paneId: moved.pane.paneId,
+					tabId: moved.pane.tabId,
+					homeTabId: geometry.tabId,
+					direction,
+					share,
+				});
+				if (sibling) await resyncTab(sibling);
+				return moved.pane;
+			});
+		},
+
+		async wakePane(paneId: string, wakeOptions = {}): Promise<MuxPaneRef | null> {
+			const slot = slotForPane(paneId);
+			if (slot !== null) return this.show(slot, wakeOptions);
+			const parked = parkedByPane.get(paneId);
+			if (!parked) return null;
+			const anchorGeo = await client.paneLayout(anchorPaneId);
+			const panes = await client.paneList(anchorGeo.workspaceId);
+			const homeTarget = panes.find((entry) => entry.tabId === parked.homeTabId && entry.paneId !== paneId);
+			const destTabId = homeTarget ? parked.homeTabId : anchorGeo.tabId;
+			const targetPaneId = homeTarget ? homeTarget.paneId : anchorPaneId;
+			const moved = await move({
+				paneId,
+				destination: {
+					type: "tab",
+					tabId: destTabId,
+					split: parked.direction,
+					targetPaneId,
+					ratio: 1 - parked.share,
+				},
+			});
+			if (!moved.changed && moved.reason !== "same_tab") {
+				wakeOptions.onRefused?.(`could not wake pane (${moved.reason ?? "declined"})`);
+				return null;
+			}
+			parkedByPane.delete(paneId);
+			await resyncTab(targetPaneId);
+			return moved.pane;
+		},
+
+		isParked(paneId: string): boolean {
+			const slot = slotForPane(paneId);
+			if (slot !== null) return bySlot.get(slot)?.hidden === true;
+			return parkedByPane.has(paneId);
+		},
+
+		async resizePane(paneId: string, share: number): Promise<boolean> {
+			const slot = slotForPane(paneId);
+			if (slot !== null) {
+				const state = bySlot.get(slot);
+				if (!state) return false;
+				const clamped = clampDockShare(share);
+				if (state.hidden) {
+					state.targetShare = clamped;
+					state.lastAppliedShare = clamped;
+					return true;
+				}
+				return await applyShare(state, clamped);
+			}
+			const clamped = clampPaneShare(share);
+			const parked = parkedByPane.get(paneId);
+			if (parked) {
+				parked.share = clamped;
+				return true;
+			}
+			const tree = await client.layoutExport({ paneId });
+			const found = findPaneParentSplit(tree.root, paneId);
+			if (!found) return false;
+			const ratio = found.paneIsSecond ? 1 - clamped : clamped;
+			await client.layoutSetSplitRatio({ tabId: tree.tabId, path: found.path, ratio });
+			return true;
 		},
 
 		adopt(slot: DockSlot, ref: MuxPaneRef, adoptOptions = {}): void {
@@ -625,6 +803,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			for (const [slot, state] of bySlot) {
 				if (state.paneId === paneId) bySlot.delete(slot);
 			}
+			parkedByPane.delete(paneId);
 		},
 
 		notePaneMoved(previousPaneId: string, paneId: string, tabId: string): void {
@@ -636,6 +815,12 @@ export function createDockController(options: DockControllerOptions): DockContro
 				if (state.hidden && tabId !== state.tabId) state.hidden = false;
 				state.tabId = tabId;
 			}
+			const parked = parkedByPane.get(previousPaneId);
+			if (parked) {
+				parkedByPane.delete(previousPaneId);
+				// A parked pane moved out of the parking tab by the user is no longer parked.
+				if (tabId === parked.tabId) parkedByPane.set(paneId, { ...parked, paneId, tabId });
+			}
 		},
 
 		paneIds(): ReadonlyArray<string> {
@@ -644,6 +829,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 
 		clear(): void {
 			bySlot.clear();
+			parkedByPane.clear();
 		},
 	};
 }

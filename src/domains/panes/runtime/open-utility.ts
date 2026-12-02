@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { planUtilityPlacement } from "../dock-controller.js";
+import { PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import type { MuxPaneRef } from "../types.js";
+import type { MuxOwnedTab, MuxPaneRef } from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -71,11 +71,39 @@ async function tagOwner(
 	});
 }
 
+/** Reconcile owned tabs against the live workspace tab list and find one by name. */
+async function findLiveOwnedTab(
+	live: MuxClient,
+	ownedTabs: Map<string, MuxOwnedTab>,
+	workspaceId: string | undefined,
+	name: string,
+): Promise<MuxOwnedTab | null> {
+	const liveTabs = await live.tabList(workspaceId);
+	const liveIds = new Set(liveTabs.map((entry) => entry.tabId));
+	for (const id of [...ownedTabs.keys()]) {
+		if (!liveIds.has(id)) ownedTabs.delete(id);
+	}
+	const trimmed = name.trim();
+	const lower = trimmed.toLowerCase();
+	let insensitive: MuxOwnedTab | null = null;
+	for (const tab of ownedTabs.values()) {
+		if (tab.name === trimmed) return tab;
+		if (tab.name.toLowerCase() === lower) insensitive = tab;
+	}
+	return insensitive;
+}
+
+function splitRatioFor(share: number | undefined): number | undefined {
+	if (share === undefined || !Number.isFinite(share) || share <= 0) return undefined;
+	return 1 - Math.max(0.1, Math.min(0.9, share));
+}
+
 export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
 ): Promise<MuxPaneRef | null> {
-	const { log, now, registry, anchorPaneId, docks, failedUtilityPanes, attempt } = ctx;
+	const { log, now, registry, anchorPaneId, docks, ownedTabs, exitedPanes, failedUtilityPanes, attempt, detection } =
+		ctx;
 	const report = reporter(request.onFailure);
 	// Idempotence for docks: a slot that already has a pane answers with it.
 	const dockSlot = request.dock?.slot;
@@ -107,6 +135,17 @@ export async function openUtilityPaneImpl(
 				: textEnv
 					? { ...request.env, ...textEnv }
 					: request.env;
+			const ratio = splitRatioFor(request.share);
+			const refusePlacement = (reason: string): null => {
+				log("info", `mux ${request.label} pane refused: ${reason}`);
+				report({ source: "local", message: reason });
+				try {
+					request.onRefused?.(reason);
+				} catch {
+					// The refusal is the answer; a throwing listener does not turn it into a failure.
+				}
+				return null;
+			};
 			let ref: MuxPaneRef;
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
@@ -119,49 +158,126 @@ export async function openUtilityPaneImpl(
 				// A refusal (anchor too small) is an answer, not a failure.
 				if (placed === null) return null;
 				ref = placed;
-			} else {
-				const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
-				let split: { direction: "right" | "down"; targetPaneId: string } = {
-					direction: request.direction ?? "right",
-					targetPaneId: anchor,
-				};
-				if (split.direction === "right") {
-					// The 60-column floor sits beside the dock's own anchor-size refusal: decided from live geometry,
-					// before any split reaches the wire. No anchor rect means no width to judge, so the split goes ahead.
-					const geometry = await live.paneLayout(anchor);
-					const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
-					if (anchorRect) {
-						const placed = planUtilityPlacement(
-							{ paneId: anchor, width: anchorRect.width },
-							docks?.columnPaneId(geometry) ?? null,
-							request.label,
-						);
-						if ("refused" in placed) {
-							log("info", `mux ${request.label} pane refused: ${placed.refused}`);
-							report({ source: "local", message: placed.refused });
-							try {
-								request.onRefused?.(placed.refused);
-							} catch {
-								// The refusal is the answer; a throwing listener does not turn it into a failure.
-							}
-							return null;
-						}
-						split = placed;
-					}
+			} else if (request.where === "background") {
+				if (docks) {
+					ref = await docks.openBackground({
+						cwd: request.cwd,
+						...(env ? { env } : {}),
+						...(request.share !== undefined ? { share: request.share } : {}),
+					});
+				} else {
+					const created = await live.tabCreate({
+						...(detection.self.workspaceId ? { workspaceId: detection.self.workspaceId } : {}),
+						cwd: request.cwd,
+						label: PARKING_TAB_LABEL,
+						focus: false,
+						...(env ? { env } : {}),
+					});
+					ref = {
+						paneId: created.rootPane.paneId,
+						tabId: created.rootPane.tabId,
+						workspaceId: created.rootPane.workspaceId,
+					};
 				}
-				const pane = await live.paneSplit({
-					direction: split.direction,
-					targetPaneId: split.targetPaneId,
-					cwd: request.cwd,
-					focus: false,
-					...(env ? { env } : {}),
-				});
-				ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+			} else if (request.where === "tab") {
+				const tabName = request.tab ?? request.name ?? request.label;
+				const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
+				const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, tabName);
+				if (existingTab) {
+					const panes = await live.paneList(workspaceId);
+					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
+					const targetPane = tabPanes.at(-1);
+					if (targetPane) {
+						const pane = await live.paneSplit({
+							direction: "right",
+							targetPaneId: targetPane.paneId,
+							cwd: request.cwd,
+							focus: false,
+							...(ratio !== undefined ? { ratio } : {}),
+							...(env ? { env } : {}),
+						});
+						ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+					} else {
+						const created = await live.tabCreate({
+							workspaceId,
+							cwd: request.cwd,
+							label: tabName,
+							focus: false,
+							...(env ? { env } : {}),
+						});
+						ownedTabs.set(created.tab.tabId, { tabId: created.tab.tabId, workspaceId, name: tabName });
+						ref = { paneId: created.rootPane.paneId, tabId: created.rootPane.tabId, workspaceId };
+					}
+				} else {
+					const created = await live.tabCreate({
+						workspaceId,
+						cwd: request.cwd,
+						label: tabName,
+						focus: false,
+						...(env ? { env } : {}),
+					});
+					ownedTabs.set(created.tab.tabId, { tabId: created.tab.tabId, workspaceId, name: tabName });
+					ref = { paneId: created.rootPane.paneId, tabId: created.rootPane.tabId, workspaceId };
+				}
+			} else {
+				const direction: "right" | "down" =
+					request.where === "below" ? "down" : request.where === "beside" ? "right" : (request.direction ?? "right");
+				if (request.tab !== undefined) {
+					const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
+					const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, request.tab);
+					if (!existingTab) return refusePlacement(`no tab named '${request.tab}'`);
+					const panes = await live.paneList(workspaceId);
+					const targetPane = panes.filter((pane) => pane.tabId === existingTab.tabId).at(-1);
+					if (!targetPane) return refusePlacement(`tab '${request.tab}' has no live panes`);
+					const pane = await live.paneSplit({
+						direction,
+						targetPaneId: targetPane.paneId,
+						cwd: request.cwd,
+						focus: false,
+						...(ratio !== undefined ? { ratio } : {}),
+						...(env ? { env } : {}),
+					});
+					ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+				} else {
+					const anchor = anchorPaneId ?? (await live.paneCurrent()).paneId;
+					let split: { direction: "right" | "down"; targetPaneId: string } = {
+						direction,
+						targetPaneId: anchor,
+					};
+					if (split.direction === "right" && ratio === undefined) {
+						// The 60-column floor sits beside the dock's own anchor-size refusal: decided from live geometry,
+						// before any split reaches the wire. No anchor rect means no width to judge, so the split goes ahead.
+						const geometry = await live.paneLayout(anchor);
+						const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
+						if (anchorRect) {
+							const placed = planUtilityPlacement(
+								{ paneId: anchor, width: anchorRect.width },
+								docks?.columnPaneId(geometry) ?? null,
+								request.label,
+							);
+							if ("refused" in placed) return refusePlacement(placed.refused);
+							split = placed;
+						}
+					}
+					const pane = await live.paneSplit({
+						direction: split.direction,
+						targetPaneId: split.targetPaneId,
+						cwd: request.cwd,
+						focus: false,
+						...(ratio !== undefined ? { ratio } : {}),
+						...(env ? { env } : {}),
+					});
+					ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+				}
 			}
 			const purpose = request.purpose ?? "utility";
+			const paneName = request.name ?? request.label;
+			exitedPanes.delete(paneName.toLowerCase());
 			registry.record(
 				paneRecord(ref, {
 					purpose,
+					name: paneName,
+					...(request.kind !== undefined ? { kind: request.kind } : {}),
 					label: request.label,
 					openedAt: now(),
 					...(request.dockKey === undefined ? {} : { dockKey: request.dockKey }),
