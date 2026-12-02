@@ -95,6 +95,7 @@ export const ACP_MAX_NEGOTIATED_TIMEOUT_MS = MAX_TIMER_DELAY_MS;
  * client and refuse the next real approval.
  */
 export const ACP_WORKER_PERMISSIONS_META_KEY = "pancode/workerPermissions";
+export const ACP_OPT_INS_META_KEY = "pancode/optIns";
 export const ACP_PERMISSION_WITHDRAW_METHOD = "_pancode/permission/withdraw";
 /** Provenance a forwarded worker ask carries beside the decision facts. */
 export const ACP_WORKER_ASK_META_KEY = "pancode/workerAsk";

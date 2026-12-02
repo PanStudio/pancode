@@ -92,6 +92,7 @@ import {
 	ACP_MAX_TOOL_PROGRESS_FRAMES_PER_CALL,
 	ACP_MEMORY_PROPOSE_METHOD,
 	ACP_MIN_TOOL_PROGRESS_INTERVAL_MS,
+	ACP_OPT_INS_META_KEY,
 	ACP_PERMISSION_WITHDRAW_METHOD,
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_QUEUE_EDIT_METHOD,
@@ -337,49 +338,71 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 					? clientMeta[ACP_TOOL_PROGRESS_META_KEY]
 					: null;
 			toolProgressEnabled = toolProgressRequest !== null && toolProgressRequest.version === 1;
+			type AttendedOptInOutcome = { accepted: true; timeoutMs: number | null } | { accepted: false; reason: string };
+			const evaluateAttendedOptIn = (
+				raw: unknown,
+				hostEnabled: boolean,
+				methodField: "request" | "withdraw",
+				expectedMethod: string,
+			): AttendedOptInOutcome => {
+				if (!hostEnabled) return { accepted: false, reason: "disabled by host" };
+				if (!isRecord(raw)) {
+					return { accepted: false, reason: `expected an object with version: 1 and ${methodField}: "${expectedMethod}"` };
+				}
+				if (raw.version !== 1) return { accepted: false, reason: "expected version: 1" };
+				if (raw[methodField] !== expectedMethod) {
+					return { accepted: false, reason: `expected ${methodField}: "${expectedMethod}"` };
+				}
+				if (!negotiableTimeout(raw.timeoutMs)) {
+					return { accepted: false, reason: `timeoutMs must be an integer from 1 to ${ACP_MAX_NEGOTIATED_TIMEOUT_MS}` };
+				}
+				return {
+					accepted: true,
+					timeoutMs: raw.timeoutMs !== undefined ? (features.pinnedTimeoutMs ?? (raw.timeoutMs as number)) : null,
+				};
+			};
+			const optInStatus = (outcome: AttendedOptInOutcome): { accepted: true } | { accepted: false; reason: string } =>
+				outcome.accepted ? { accepted: true } : { accepted: false, reason: outcome.reason };
 			// One switch for "a person is here": the client names the request method it
 			// will answer, so a client that advertises an older or different shape is
 			// treated as unattended instead of being sent a call it cannot read.
-			const interviewRequest =
-				clientMeta !== null && isRecord(clientMeta[ACP_INTERVIEWS_META_KEY]) ? clientMeta[ACP_INTERVIEWS_META_KEY] : null;
-			interviewsEnabled =
-				features.interviews === true &&
-				interviewRequest !== null &&
-				interviewRequest.version === 1 &&
-				interviewRequest.request === ACP_INTERVIEW_REQUEST_METHOD &&
-				negotiableTimeout(interviewRequest.timeoutMs);
-			interviewTimeoutMs =
-				interviewsEnabled && interviewRequest?.timeoutMs !== undefined
-					? (features.pinnedTimeoutMs ?? (interviewRequest.timeoutMs as number))
+			const interviewOutcome =
+				clientMeta !== null && Object.hasOwn(clientMeta, ACP_INTERVIEWS_META_KEY)
+					? evaluateAttendedOptIn(
+							clientMeta[ACP_INTERVIEWS_META_KEY],
+							features.interviews === true,
+							"request",
+							ACP_INTERVIEW_REQUEST_METHOD,
+						)
 					: null;
-			const elicitationRequest =
-				clientMeta !== null && isRecord(clientMeta[ACP_ELICITATION_META_KEY]) ? clientMeta[ACP_ELICITATION_META_KEY] : null;
-			elicitationEnabled =
-				features.elicitation === true &&
-				elicitationRequest !== null &&
-				elicitationRequest.version === 1 &&
-				elicitationRequest.request === ACP_ELICITATION_REQUEST_METHOD &&
-				negotiableTimeout(elicitationRequest.timeoutMs);
-			elicitationTimeoutMs =
-				elicitationEnabled && elicitationRequest?.timeoutMs !== undefined
-					? (features.pinnedTimeoutMs ?? (elicitationRequest.timeoutMs as number))
+			interviewsEnabled = interviewOutcome?.accepted === true;
+			interviewTimeoutMs = interviewOutcome?.accepted === true ? interviewOutcome.timeoutMs : null;
+			const elicitationOutcome =
+				clientMeta !== null && Object.hasOwn(clientMeta, ACP_ELICITATION_META_KEY)
+					? evaluateAttendedOptIn(
+							clientMeta[ACP_ELICITATION_META_KEY],
+							features.elicitation === true,
+							"request",
+							ACP_ELICITATION_REQUEST_METHOD,
+						)
 					: null;
-			const workerPermissionsRequest =
-				clientMeta !== null && isRecord(clientMeta[ACP_WORKER_PERMISSIONS_META_KEY])
-					? clientMeta[ACP_WORKER_PERMISSIONS_META_KEY]
+			elicitationEnabled = elicitationOutcome?.accepted === true;
+			elicitationTimeoutMs = elicitationOutcome?.accepted === true ? elicitationOutcome.timeoutMs : null;
+			const workerPermissionsOutcome =
+				clientMeta !== null && Object.hasOwn(clientMeta, ACP_WORKER_PERMISSIONS_META_KEY)
+					? evaluateAttendedOptIn(
+							clientMeta[ACP_WORKER_PERMISSIONS_META_KEY],
+							features.workerPermissions === true,
+							"withdraw",
+							ACP_PERMISSION_WITHDRAW_METHOD,
+						)
 					: null;
-			workerPermissionsEnabled =
-				features.workerPermissions === true &&
-				workerPermissionsRequest !== null &&
-				workerPermissionsRequest.version === 1 &&
-				workerPermissionsRequest.withdraw === ACP_PERMISSION_WITHDRAW_METHOD &&
-				negotiableTimeout(workerPermissionsRequest.timeoutMs);
+			workerPermissionsEnabled = workerPermissionsOutcome?.accepted === true;
 			// A remote person often answers minutes later, so the client may widen
 			// (or narrow) the window it is given; the operator's explicit flag still wins.
-			permissionRequestTimeoutMs =
-				workerPermissionsEnabled && workerPermissionsRequest?.timeoutMs !== undefined
-					? (features.pinnedTimeoutMs ?? (workerPermissionsRequest.timeoutMs as number))
-					: null;
+			permissionRequestTimeoutMs = workerPermissionsOutcome?.accepted === true ? workerPermissionsOutcome.timeoutMs : null;
+			const hasAttendedOptIn =
+				interviewOutcome !== null || elicitationOutcome !== null || workerPermissionsOutcome !== null;
 			// A queue snapshot on every enqueue, hand-over and edit is only worth
 			// sending to a client that replaces its list with it instead of polling.
 			const queueRequest =
@@ -597,6 +620,16 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 										version: 1,
 										withdraw: ACP_PERMISSION_WITHDRAW_METHOD,
 										...(permissionRequestTimeoutMs !== null ? { timeoutMs: permissionRequestTimeoutMs } : {}),
+									},
+								}
+							: {}),
+						...(hasAttendedOptIn
+							? {
+									[ACP_OPT_INS_META_KEY]: {
+										version: 1,
+										...(interviewOutcome !== null ? { interviews: optInStatus(interviewOutcome) } : {}),
+										...(elicitationOutcome !== null ? { elicitation: optInStatus(elicitationOutcome) } : {}),
+										...(workerPermissionsOutcome !== null ? { workerPermissions: optInStatus(workerPermissionsOutcome) } : {}),
 									},
 								}
 							: {}),
