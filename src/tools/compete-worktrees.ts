@@ -948,15 +948,14 @@ function preservedCandidateIndices(canonical: string, ownership: CompeteGroupOwn
  * Prune `refs/pancode/compete/*` recovery refs whose commits are already merged into HEAD or whose
  * age exceeds the 14-day retention window while no active/preserved compete group still owns them (#170).
  */
-export function pruneCompeteCheckpointRefs(root: string, options: { maxAgeMs?: number; now?: number } = {}): string[] {
+export function pruneCompeteCheckpointRefs(root: string): string[] {
 	let canonical: string;
 	try {
 		canonical = realpathSync(root);
 	} catch {
 		return [];
 	}
-	const maxAgeMs = options.maxAgeMs ?? COMPETE_CHECKPOINT_MAX_AGE_MS;
-	const cutoffSec = Math.floor(((options.now ?? Date.now()) - maxAgeMs) / 1000);
+	const cutoffSec = Math.floor((Date.now() - COMPETE_CHECKPOINT_MAX_AGE_MS) / 1000);
 	const protectedRefs = new Set<string>();
 	const parentDir = join(canonical, ...COMPETE_PARENT_SEGMENTS);
 	try {

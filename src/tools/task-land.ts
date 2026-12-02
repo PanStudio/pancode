@@ -379,13 +379,9 @@ export function executeTaskLand(
 			);
 		landed = landing;
 	}
-	try {
-		// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-		pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId });
-		pruneCompeteCheckpointRefs(plan.root);
-	} catch {
-		// Best-effort pruning of already-merged task worktrees and expired compete checkpoints.
-	}
+	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
+	pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId });
+	pruneCompeteCheckpointRefs(plan.root);
 	if (options.keep) {
 		return { landed, cleaned: false, detail: `kept ${plan.branch}${plan.worktree !== null ? " and its worktree" : ""}` };
 	}
