@@ -78,6 +78,8 @@ export interface RehydrateChatPanelOptions {
 	 * the same intent from the panel's `unboundedToolBodies` option.
 	 */
 	unboundedToolBodies?: boolean;
+	/** Export the full active branch including turns before the latest compaction cut (used by `/export`). */
+	includePreCompaction?: boolean;
 	/**
 	 * Run record reader for the worker blocks a `workerRun` entry names.
 	 * Defaults to the run's sealed scope; tests inject their own. This is the
@@ -688,6 +690,7 @@ export function selectReplayEntries(
 ): SessionEntry[] {
 	const active = filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId);
 	const entries = truncateAtTurn(active, options.uptoTurnId, turns);
+	if (options.includePreCompaction === true) return entries;
 	// The cut itself is the working-set layer's definition of "what the model
 	// can see", shared with the eviction policy input so the two cannot drift.
 	const cut = compactionCut(entries);
