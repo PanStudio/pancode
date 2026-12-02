@@ -265,6 +265,8 @@ function writeCopilotHome(home, scenario) {
 		join(home, ".config/pancode/settings.yaml"),
 		[
 			"version: 2",
+			// Captures never depend on pancode.dev: the remote hub index stays off, as in the test homes.
+			'integrations: { hub: { index: "" } }',
 			...(scenario.profile === "configured"
 				? [
 						`connections: [ { id: ${connection}, runtime: ${runtime}, defaultModel: ${model} } ]`,
