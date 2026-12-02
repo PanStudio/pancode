@@ -279,6 +279,7 @@ export type PanesOpenResult =
 			share?: number;
 			shareCapped?: boolean;
 			shareCapReason?: PanesShareCapReason;
+			stacked?: boolean;
 			paneId: string | null;
 			existing?: boolean;
 			revealed?: boolean;
@@ -301,7 +302,7 @@ export type PanesFocusResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesResizeResult =
-	| { status: "resized"; name: string; share: number; shareCapped?: boolean }
+	| { status: "resized"; name: string; share: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -319,7 +320,14 @@ export type PanesParkResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesWakeResult =
-	| { status: "woken"; name: string; share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason }
+	| {
+			status: "woken";
+			name: string;
+			share?: number;
+			shareCapped?: boolean;
+			shareCapReason?: PanesShareCapReason;
+			stacked?: boolean;
+	  }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };

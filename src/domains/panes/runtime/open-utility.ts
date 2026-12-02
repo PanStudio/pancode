@@ -250,6 +250,7 @@ export async function openUtilityPaneImpl(
 										request.onShareApplied?.({
 											share: stacked.share,
 											capped: stacked.capped,
+											stacked: true,
 											...(stacked.capped ? { capReason: "dock-column" } : {}),
 										});
 									} else {
@@ -266,6 +267,7 @@ export async function openUtilityPaneImpl(
 								);
 								if ("refused" in placed) return refusePlacement(placed.refused);
 								split = placed;
+								if (placed.direction === "down") request.onShareApplied?.({ capped: false, stacked: true });
 							}
 						}
 					}

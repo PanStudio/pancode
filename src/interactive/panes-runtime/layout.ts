@@ -493,7 +493,13 @@ export function createPanesLayoutOperations(
 					reason: resized.reason ?? `pane '${name}' cannot be resized (it may be the only pane in its tab)`,
 				};
 			}
-			return { status: "resized", name, share: resized.share, ...(resized.capped ? { shareCapped: true } : {}) };
+			return {
+				status: "resized",
+				name,
+				share: resized.share,
+				...(resized.capped ? { shareCapped: true } : {}),
+				...(resized.capReason !== undefined ? { shareCapReason: resized.capReason } : {}),
+			};
 		},
 
 		async zoom(target: string, mode: "on" | "off" | "toggle" = "toggle"): Promise<PanesZoomResult> {
@@ -581,6 +587,7 @@ export function createPanesLayoutOperations(
 					...(woken.share !== undefined ? { share: woken.share } : {}),
 					...(woken.capped === true ? { shareCapped: true } : {}),
 					...(woken.capReason !== undefined ? { shareCapReason: woken.capReason } : {}),
+					...(woken.stacked === true ? { stacked: true } : {}),
 				};
 			});
 		},

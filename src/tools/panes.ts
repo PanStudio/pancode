@@ -63,11 +63,13 @@ function handoffMiss(
 		: result.reason;
 }
 
-function shareCapNote(capped: boolean | undefined, reason: PanesShareCapReason | undefined): string {
-	if (!capped) return "";
-	return reason === "dock-column"
-		? " (stacked under the dock, capped to half the dock column)"
-		: " (capped to keep PanCode at least 60 columns)";
+function shareCapNote(capped: boolean | undefined, reason: PanesShareCapReason | undefined, stacked?: boolean): string {
+	if (capped) {
+		if (reason === "dock-column") return " (stacked under the dock, capped to half the dock column)";
+		if (reason === "dock-max") return " (capped to the 0.5 dock maximum)";
+		return " (capped to keep PanCode at least 60 columns)";
+	}
+	return stacked ? " (stacked under the dock)" : "";
 }
 
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
@@ -144,8 +146,10 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
 					const shareNote =
 						result.share !== undefined
-							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason)}`
-							: "";
+							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason, result.stacked)}`
+							: result.stacked
+								? " (stacked under the dock)"
+								: "";
 					return {
 						kind: "ok",
 						output:
@@ -166,6 +170,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							...(result.where !== undefined ? { where: result.where } : {}),
 							...(result.share !== undefined ? { share: result.share } : {}),
 							...(result.shareCapped ? { shareCapped: true } : {}),
+							...(result.stacked ? { stacked: true } : {}),
 						},
 					};
 				}
@@ -231,7 +236,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=resize requires numeric share" };
 				const result = await deps.panes.resize(target, args.share);
 				if (result.status === "resized") {
-					const capNote = result.shareCapped ? " (capped to keep PanCode at least 60 columns)" : "";
+					const capNote = shareCapNote(result.shareCapped, result.shareCapReason);
 					return {
 						kind: "ok",
 						output: `resized pane '${result.name}' to share ${result.share}${capNote}.`,
@@ -269,8 +274,10 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "woken") {
 					const shareNote =
 						result.shareCapped && result.share !== undefined
-							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason)}`
-							: "";
+							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason, result.stacked)}`
+							: result.stacked
+								? " (stacked under the dock)"
+								: "";
 					return {
 						kind: "ok",
 						output: `woke pane '${result.name}'${shareNote}.`,
@@ -279,6 +286,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							name: result.name,
 							...(result.share !== undefined ? { share: result.share } : {}),
 							...(result.shareCapped ? { shareCapped: true } : {}),
+							...(result.stacked ? { stacked: true } : {}),
 						},
 					};
 				}

@@ -259,7 +259,7 @@ export const PANE_LAYOUTS = ["columns", "rows", "grid", "main-left", "main-top"]
 export type MuxTabLayout = (typeof PANE_LAYOUTS)[number];
 
 /** Why a requested pane share was capped when placing or resizing a pane. */
-export type PanesShareCapReason = "anchor-floor" | "dock-column";
+export type PanesShareCapReason = "anchor-floor" | "dock-column" | "dock-max";
 
 /** One tab PanCode created and therefore owns. */
 export interface MuxOwnedTab {

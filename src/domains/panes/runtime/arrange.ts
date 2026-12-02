@@ -212,12 +212,16 @@ export interface MuxTabLayoutOps {
 	resizePane(
 		paneId: string,
 		share: number,
-	): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }>;
+	): Promise<
+		{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
+	>;
 	parkPane(paneId: string): Promise<boolean>;
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false }>;
+	): Promise<
+		{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean } | { ok: false }
+	>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -251,7 +255,9 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		async resizePane(
 			paneId: string,
 			share: number,
-		): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }> {
+		): Promise<
+			{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
+		> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 		},
@@ -273,7 +279,9 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		async wakePane(
 			paneId: string,
 			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false }> {
+		): Promise<
+			{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean } | { ok: false }
+		> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt(
 				"wakePane",
@@ -286,6 +294,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 						...(result.share !== undefined ? { share: result.share } : {}),
 						...(result.capped === true ? { capped: true } : {}),
 						...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
+						...(result.stacked === true ? { stacked: true } : {}),
 					};
 				},
 				{ ok: false },

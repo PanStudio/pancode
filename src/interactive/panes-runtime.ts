@@ -270,7 +270,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const openUtility = async (
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused" | "onShareApplied">,
 	): Promise<
-		| (MuxPaneRef & { share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason })
+		| (MuxPaneRef & { share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason; stacked?: boolean })
 		| { refused: string }
 		| null
 	> => {
@@ -278,15 +278,17 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		let appliedShare = request.share;
 		let shareCapped = false;
 		let shareCapReason: PanesShareCapReason | undefined;
+		let stacked = false;
 		const ref = await deps.mux.openUtilityPane({
 			...request,
 			onRefused: (reason) => {
 				refused = reason;
 			},
 			onShareApplied: (applied) => {
-				appliedShare = applied.share;
+				if (applied.share !== undefined) appliedShare = applied.share;
 				shareCapped = applied.capped;
 				shareCapReason = applied.capReason;
+				if (applied.stacked) stacked = true;
 			},
 		});
 		if (ref !== null) {
@@ -295,6 +297,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				...(appliedShare !== undefined ? { share: appliedShare } : {}),
 				...(shareCapped ? { shareCapped: true } : {}),
 				...(shareCapReason !== undefined ? { shareCapReason } : {}),
+				...(stacked ? { stacked: true } : {}),
 			};
 		}
 		return refused === null ? null : { refused };
@@ -587,6 +590,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(ref.share !== undefined ? { share: ref.share } : {}),
 							...(ref.shareCapped ? { shareCapped: true } : {}),
 							...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
+							...(ref.stacked ? { stacked: true } : {}),
 							paneId: ref.paneId,
 						};
 					} finally {
@@ -619,6 +623,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						...(ref.share !== undefined ? { share: ref.share } : {}),
 						...(ref.shareCapped ? { shareCapped: true } : {}),
 						...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
+						...(ref.stacked ? { stacked: true } : {}),
 						paneId: ref.paneId,
 					};
 				} finally {

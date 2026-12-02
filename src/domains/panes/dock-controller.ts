@@ -401,14 +401,22 @@ export interface DockController {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null>;
+	): Promise<{
+		ref: MuxPaneRef;
+		share?: number;
+		capped?: boolean;
+		capReason?: PanesShareCapReason;
+		stacked?: boolean;
+	} | null>;
 	/** True while `paneId` waits in the parking tab, whether dock or named pane. */
 	isParked(paneId: string): boolean;
 	/** Set any owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
 	resizePane(
 		paneId: string,
 		share: number,
-	): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }>;
+	): Promise<
+		{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
+	>;
 	/** Update remembered home tab names when an owned tab is renamed while panes from it are parked. */
 	noteTabRenamed(previousName: string, name: string): void;
 	/** Logical owned tab names currently remembered by parked panes. */
@@ -531,7 +539,9 @@ async function resizeOwnedPane(
 	},
 	paneId: string,
 	share: number,
-): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }> {
+): Promise<
+	{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
+> {
 	const { client, anchorPaneId, bySlot, parkedByPane, slotForPane, applyShare } = deps;
 	const slot = slotForPane(paneId);
 	if (slot !== null) {
@@ -539,23 +549,22 @@ async function resizeOwnedPane(
 		if (!state) return { ok: false };
 		const requested = clampPaneShare(share);
 		const clamped = clampDockShare(requested);
+		const dockCapped = clamped < requested;
 		if (state.hidden) {
 			state.targetShare = clamped;
 			state.lastAppliedShare = clamped;
-			return { ok: true, share: clamped };
+			return { ok: true, share: clamped, ...(dockCapped ? { capped: true, capReason: "dock-max" as const } : {}) };
 		}
 		let targetShare = clamped;
-		let capped = false;
+		let capReason: PanesShareCapReason | undefined = dockCapped ? "dock-max" : undefined;
 		if (dockSpecWithFloor(slot, state.minCells).direction === "right") {
 			const checked = await fitHorizontalResize(client, anchorPaneId, state.paneId, clamped, `resizing '${slot}'`);
 			if (!checked.ok) return checked;
 			targetShare = checked.share;
-			capped =
-				checked.capped ||
-				(checked.effectiveWidth !== null && Math.floor(checked.effectiveWidth * (1 - requested)) < TUI_MIN_COLUMNS);
+			if (checked.capped) capReason = "anchor-floor";
 		}
 		return (await applyShare(state, targetShare))
-			? { ok: true, share: targetShare, ...(capped ? { capped: true } : {}) }
+			? { ok: true, share: targetShare, ...(capReason !== undefined ? { capped: true, capReason } : {}) }
 			: { ok: false };
 	}
 	const clamped = clampPaneShare(share);
@@ -568,16 +577,16 @@ async function resizeOwnedPane(
 	const found = findPaneParentSplit(tree.root, paneId);
 	if (!found) return { ok: false };
 	let targetShare = clamped;
-	let capped = false;
+	let capReason: PanesShareCapReason | undefined;
 	if (found.direction === "right" && found.siblingPaneIds.includes(anchorPaneId)) {
 		const checked = await fitHorizontalResize(client, anchorPaneId, paneId, clamped, "resizing");
 		if (!checked.ok) return checked;
 		targetShare = checked.share;
-		capped = checked.capped;
+		if (checked.capped) capReason = "anchor-floor";
 	}
 	const ratio = found.paneIsSecond ? 1 - targetShare : targetShare;
 	await client.layoutSetSplitRatio({ tabId: tree.tabId, path: found.path, ratio });
-	return { ok: true, share: targetShare, ...(capped ? { capped: true } : {}) };
+	return { ok: true, share: targetShare, ...(capReason !== undefined ? { capped: true, capReason } : {}) };
 }
 
 interface ParkedMoveDeps {
@@ -598,7 +607,13 @@ async function wakeParkedNamedPane(
 	paneId: string,
 	parked: ParkedPane,
 	wakeOptions: { onRefused?: (reason: string) => void },
-): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null> {
+): Promise<{
+	ref: MuxPaneRef;
+	share?: number;
+	capped?: boolean;
+	capReason?: PanesShareCapReason;
+	stacked?: boolean;
+} | null> {
 	const { client, anchorPaneId, isUsableTarget, move, resyncTab, liveTabIdForName, onTabRecreated, parkedByPane } = deps;
 	const anchorGeo = await client.paneLayout(anchorPaneId);
 	const panes = await client.paneList(anchorGeo.workspaceId);
@@ -648,6 +663,7 @@ async function wakeParkedNamedPane(
 	let appliedShare = parked.share;
 	let capped = false;
 	let capReason: PanesShareCapReason | undefined;
+	let stackedUnderDock = false;
 	let swappedSide = !parked.paneIsSecond;
 	// Protect PanCode's 60-column floor whenever waking horizontally beside PanCode's own anchor pane.
 	if (targetPaneId === anchorPaneId && splitDirection === "right") {
@@ -664,6 +680,7 @@ async function wakeParkedNamedPane(
 					splitDirection = "down";
 					targetPaneId = dockCol;
 					swappedSide = false;
+					stackedUnderDock = true;
 					const stacked = fitDockColumnStackShare(parked.share);
 					appliedShare = stacked.share;
 					capped = stacked.capped;
@@ -711,6 +728,7 @@ async function wakeParkedNamedPane(
 		ref: moved.pane,
 		share: appliedShare,
 		...(capped ? { capped: true, ...(capReason !== undefined ? { capReason } : {}) } : {}),
+		...(stackedUnderDock ? { stacked: true } : {}),
 	};
 }
 
@@ -1103,7 +1121,13 @@ export function createDockController(options: DockControllerOptions): DockContro
 		async wakePane(
 			paneId: string,
 			wakeOptions = {},
-		): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null> {
+		): Promise<{
+			ref: MuxPaneRef;
+			share?: number;
+			capped?: boolean;
+			capReason?: PanesShareCapReason;
+			stacked?: boolean;
+		} | null> {
 			const slot = slotForPane(paneId);
 			if (slot !== null) {
 				const ref = await this.show(slot, wakeOptions);
@@ -1138,7 +1162,9 @@ export function createDockController(options: DockControllerOptions): DockContro
 		resizePane(
 			paneId: string,
 			share: number,
-		): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }> {
+		): Promise<
+			{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
+		> {
 			return resizeOwnedPane({ client, anchorPaneId, bySlot, parkedByPane, slotForPane, applyShare }, paneId, share);
 		},
 
