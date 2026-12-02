@@ -587,21 +587,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.fleetRuns ? { fleetRuns: deps.app.fleetRuns } : {}),
 	});
 
-	const openResumeOverlayState = overlaySessions.openResume;
-	const openTreeOverlayState = overlaySessions.openTree;
-	const openMessagePickerOverlayState = overlaySessions.openMessagePicker;
-	const openUsageOverlayState = overlayGeneralOpeners.openUsage;
-	const openContextViewOverlayState = overlayGeneralOpeners.openContextView;
-	const openContextResetOverlayState = overlayGeneralOpeners.openContextReset;
-	const toggleFooterDashboardState = overlayGeneralOpeners.toggleFooter;
-	const openTasksOverlayState = overlayGeneralOpeners.openTasks;
-	const openDecisionsOverlayState = overlayGeneralOpeners.openDecisions;
-	const openMemoryOverlayState = overlayGeneralOpeners.openMemory;
-	const openRewindOverlayState = overlayGeneralOpeners.openRewind;
-	const openViewOverlayState = overlayGeneralOpeners.openView;
-	const openSideQuestionOverlayState = overlayGeneralOpeners.openSideQuestion;
-	const openDraftOverlayState = overlayGeneralOpeners.openDraft;
-	const startHandoffState = overlaySessions.startHandoff;
 	// The report host and the domain behind it load on the first /report, never at boot.
 	let reportHost: Promise<import("./report-flow.js").ReportHost> | null = null;
 	const withReportHost = (use: (host: import("./report-flow.js").ReportHost) => void): void => {
@@ -623,8 +608,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			},
 		);
 	};
-	const toggleDispatchBoardOverlay = overlayGeneralOpeners.toggleDispatchBoard;
-	const openQueueNavigatorState = overlayGeneralOpeners.openQueueNavigator;
 
 	return {
 		getState: () => overlayTransitions.state,
@@ -636,39 +619,39 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		isAskUserWaiting: overlayAskUser.isWaiting,
 		resetAskUserCancellation: overlayAskUser.resetCancellation,
 		refreshSettingsOverlay: overlayModelSelectors.refreshSettingsOverlay,
-		openUsageOverlayState,
-		openContextViewOverlayState,
-		openContextResetOverlayState,
+		openUsageOverlayState: overlayGeneralOpeners.openUsage,
+		openContextViewOverlayState: overlayGeneralOpeners.openContextView,
+		openContextResetOverlayState: overlayGeneralOpeners.openContextReset,
 		openThinkingLevelOverlayState: overlayGeneralOpeners.openThinkingLevel,
-		toggleFooterDashboardState,
-		openTasksOverlayState,
-		openDecisionsOverlayState,
-		openMemoryOverlayState,
-		openRewindOverlayState,
-		openViewOverlayState,
-		openSideQuestionOverlayState,
-		openDraftOverlayState,
+		toggleFooterDashboardState: overlayGeneralOpeners.toggleFooter,
+		openTasksOverlayState: overlayGeneralOpeners.openTasks,
+		openDecisionsOverlayState: overlayGeneralOpeners.openDecisions,
+		openMemoryOverlayState: overlayGeneralOpeners.openMemory,
+		openRewindOverlayState: overlayGeneralOpeners.openRewind,
+		openViewOverlayState: overlayGeneralOpeners.openView,
+		openSideQuestionOverlayState: overlayGeneralOpeners.openSideQuestion,
+		openDraftOverlayState: overlayGeneralOpeners.openDraft,
 		startFleetRunState: overlayGeneralOpeners.startFleetRun,
-		startHandoffState,
+		startHandoffState: overlaySessions.startHandoff,
 		openReportState: (request) => withReportHost((host) => host.open(request)),
 		showReportStatusState: () => withReportHost((host) => host.status()),
 		forgetReportState: (id) => withReportHost((host) => host.forget(id)),
 		openModelOverlayState: overlayModelSelectors.openModelOverlayState,
 		applyModelSessionState: overlayModelSelectors.applyModelSessionState,
 		openSettingsOverlayState: overlayModelSelectors.openSettingsOverlayState,
-		openResumeOverlayState,
+		openResumeOverlayState: overlaySessions.openResume,
 		probeBootResumeCwdState: overlaySessions.probeBootResumeCwd,
-		openTreeOverlayState,
-		openMessagePickerOverlayState,
+		openTreeOverlayState: overlaySessions.openTree,
+		openMessagePickerOverlayState: overlaySessions.openMessagePicker,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,
 		openSkillsHubState: overlayResourceOpeners.openSkillsHubState,
 		openExtensionsOverlayState: overlayResourceOpeners.openExtensionsOverlayState,
 		openExtensionViewPanelState: overlayResourceOpeners.openExtensionViewPanelState,
 		openInteropOverlayState: overlayResourceOpeners.openInteropOverlayState,
 		openProjectTrustState: overlayResourceOpeners.openProjectTrustState,
-		toggleDispatchBoardOverlay,
+		toggleDispatchBoardOverlay: overlayGeneralOpeners.toggleDispatchBoard,
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
-		openQueueNavigatorState,
+		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
 		// The router holds Enter and the session grant while the card settles and while its choices are scrolled out of
 		// view (7.4); the card's own dimmed-allow row reads only the settle window.
 		isPermissionSettling: () => isPermissionSettling() || permissionBody?.choicesOutOfView() === true,
