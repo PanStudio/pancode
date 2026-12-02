@@ -46,15 +46,12 @@ test("composer rails stay clean of harness facts and carry only input-owned fact
 	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review ━$/u);
 });
 test("composer holds input-owned rails steady around an existing draft while streaming", () => {
-	let now = 400;
 	const editor = new PancodeEditor(new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal), {
 		isStreaming: () => true,
-		getAnimationTime: () => now,
 	});
 	strictEqual(stripTerminalSequences(editor.render(80)[0] ?? ""), "━".repeat(80));
 	editor.setText("Do not change this draft");
 	const before = editor.render(80)[0];
-	now = 2200;
 	strictEqual(editor.render(80)[0], before);
 	strictEqual(editor.getText(), "Do not change this draft");
 });

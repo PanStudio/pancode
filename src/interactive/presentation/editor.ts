@@ -3,7 +3,6 @@
 import { outputStyleLabel } from "../../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js";
-import { motionEnabled } from "../../core/terminal-preferences.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
 import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
@@ -20,7 +19,6 @@ export function createPresentationEditor(scope: PresentationScope) {
 	let compactKeysDoorCounted = false;
 	const editorChrome: EditorChrome = {
 		...harnessEditorChrome(harnessFacts),
-		getMotionEnabled: () => motionEnabled(),
 		isStreaming: () => deps.chat.isStreaming(),
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
