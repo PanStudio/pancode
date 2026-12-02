@@ -388,7 +388,7 @@ function validateForSerialization(input: SerializePancodeMdInput): void {
 
 /** The handbook's one header comment: how fleet workers receive its sections. */
 const WORKER_SCOPE_NOTE =
-	"<!-- Fleet workers get Conventions, Tests, Gotchas, Git or release, and Docs or prose rules in every path; other rules reach the workers that touch a path they cite. -->";
+	"<!-- Bounded-context workers (coder, tester, reviewer, verifier, debugger, architect, documenter, git-master) receive Hard invariants, Conventions, and role-matching sections (Tests, Gotchas, Git/release, Docs); path-scoped rules reach workers touching cited paths. Read-only shadow recipes (scout, oracle, researcher) receive no handbook. -->";
 
 function renderWithoutParse(input: SerializePancodeMdInput): string {
 	const lines: string[] = [
