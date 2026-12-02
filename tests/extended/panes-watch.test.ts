@@ -63,8 +63,7 @@ function fixture() {
 	const runtime = createMuxRuntime({
 		client,
 		detection: {
-			mode: "guest",
-			socketPath: null,
+			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: { version: "0.8.2", protocol: 21 },
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
 			candidates: [],
@@ -325,8 +324,7 @@ it("does not adopt a dock whose owning PanCode is still running", async () => {
 	const runtime = createMuxRuntime({
 		client,
 		detection: {
-			mode: "guest",
-			socketPath: null,
+			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: { version: "0.8.2", protocol: 21 },
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
 			candidates: [],

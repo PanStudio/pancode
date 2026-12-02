@@ -11,12 +11,11 @@
 
 import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import { createMuxClient, type MuxClient } from "./socket-client.js";
-import type { MuxLog, MuxMode, MuxSelfLocation, MuxServerInfo } from "./types.js";
+import type { MuxLog, MuxSelfLocation, MuxServerInfo } from "./types.js";
 
 const PING_TIMEOUT_MS = 1_000;
 
 export interface MuxDetection {
-	mode: MuxMode;
 	socketPath: string | null;
 	server: MuxServerInfo | null;
 	self: MuxSelfLocation;
@@ -48,7 +47,6 @@ function readSelfLocation(env: NodeJS.ProcessEnv): MuxSelfLocation {
 
 function none(reason: string, candidates: ReadonlyArray<string> = []): MuxDetection {
 	return {
-		mode: "none",
 		socketPath: null,
 		server: null,
 		self: { workspaceId: null, tabId: null, paneId: null },
@@ -84,7 +82,6 @@ export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDete
 		const server = await client.ping({ timeoutMs: pingTimeoutMs });
 		return {
 			detection: {
-				mode: "guest",
 				socketPath,
 				server,
 				self: readSelfLocation(env),

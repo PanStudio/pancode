@@ -33,7 +33,7 @@ export function createMuxBundle(
 	{ detection, client }: MuxDetectionResult,
 ): DomainBundle<MuxContract> {
 	const log = options.log ?? ((): void => undefined);
-	log(detection.mode === "none" ? "debug" : "info", `mux mode ${detection.mode}: ${detection.reason}`);
+	log(detection.socketPath === null ? "debug" : "info", detection.reason);
 
 	const runtime = createMuxRuntime({ detection, client, log });
 
@@ -47,7 +47,7 @@ export function createMuxBundle(
 		);
 	};
 	const applyOutputStyle = (style: OutputStyle | undefined): void => {
-		if (client === null || detection.mode !== "guest" || style === undefined || style === appliedStyle) return;
+		if (client === null || detection.socketPath === null || style === undefined || style === appliedStyle) return;
 		const previous = appliedStyle;
 		appliedStyle = style;
 		void import("./workspace/config.js")

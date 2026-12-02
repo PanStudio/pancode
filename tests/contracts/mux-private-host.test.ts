@@ -1071,12 +1071,15 @@ describe("launcher eligibility", () => {
 	});
 	it("doctor reports what a bare launch does, nested inside the operator's herdr", () => {
 		const operatorHerdr = { HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" };
-		const host = { mode: "guest", reason: "connected to PanCode's pane host (0.9.5)" };
+		const host = {
+			socketPath: `/run/u/pancode/${SESSION}.sock`,
+			reason: "connected to PanCode's pane host (0.9.5)",
+		};
 		const nested = panesModeFinding(operatorHerdr, null);
 		equal(nested.level, "ok");
 		match(nested.detail, /^nested; bare `pancode` opens PanCode's private pane host inside this herdr pane/);
 		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, host);
-		match(own.detail, /^guest; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
+		match(own.detail, /^active; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
 		const outside = panesModeFinding({ TERM: "xterm-256color" }, null);
 		match(outside.detail, /^PanCode's private pane host opens with bare `pancode`/);
 		match(
