@@ -123,6 +123,9 @@ const CLI_PASSWORD_VALUE = String.raw`(?:"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\
 // Only known value-taking flags consume a separate word; a boolean flag must not consume the credential name.
 const CONFIGURE_FLAGS = String.raw`(?:--(?:[\w-]+=${CLI_PASSWORD_VALUE}|(?:ca-bundle|cli-(?:binary-format|(?:connect|read)-timeout)|color|endpoint-url|output|profile|query|region)[ \t]+(?!-)${CLI_PASSWORD_VALUE}|[\w-]+)[ \t]+)*`;
 
+// An AWS key counts only when its last segment ends on a secret word, so `credential_process` and `token_cache_dir` stay readable.
+const AWS_SECRET_KEY = String.raw`(?:[\w-]+\.)*(?:[\w-]*_)?(?:secret_access_key|session_token|access_key_id|password|token|secret)`;
+
 /** Shapes where the command or header names the credential that follows it. */
 // A shape that can match across a line break needs certifiedThinkingBreak (chat-panel.ts) and RAIL_FAMILIES (url-userinfo-hold.test.ts) updated.
 export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
@@ -138,7 +141,7 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	{
 		kind: "cli-password",
 		re: new RegExp(
-			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|configure[ \t]+set[ \t]+${CONFIGURE_FLAGS}(?:[\w-]+\.)*${ENV_SECRET_NAME}[ \t]+))${CLI_PASSWORD_VALUE}`,
+			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|aws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+))${CLI_PASSWORD_VALUE}`,
 			"g",
 		),
 		keepsHead: true,

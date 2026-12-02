@@ -135,6 +135,12 @@ it("masks AWS configure set credentials without hiding the region", () => {
 	);
 });
 
+it("keeps configure settings that are not credentials readable", () => {
+	const shown =
+		"aws configure set credential_process /work/bin/creds.sh; aws configure set sso_session.dev.token_cache_dir /work/cache; ./configure set token_limit 100";
+	strictEqual(redactSecretString(shown), shown);
+});
+
 it("masks a stream to the same text wherever it is split and never shows the secret", () => {
 	const secret = ["ghs", "_", "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"].join("");
 	// Leads that read across a line break, and a literal marker that changes how a block's quoted values are marked.
