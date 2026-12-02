@@ -19,18 +19,21 @@ import type {
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import {
+	ISLAND_FRAME,
+	ISLAND_MAX_WIDTH,
+	type IslandRisk,
+	type IslandWindow,
+	islandButtons,
+	islandFace,
+	islandFrame,
+	islandVerdict,
+} from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
 import { clockLocal, dateLocal } from "../format-time.js";
-import {
-	buildResponsiveHint,
-	FocusBox,
-	type RowBudgetedBody,
-	showPancodeOverlayFrame,
-	windowRows,
-} from "../overlay-frame.js";
+import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	chip,
-	chipRow,
 	chipRows,
 	choiceRows,
 	commandBlock,
@@ -38,7 +41,6 @@ import {
 	factRows,
 	GLYPH,
 	pancodeTheme,
-	positionRow,
 	sectionRule,
 	statusChip,
 	titleRow,
@@ -243,67 +245,64 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 	});
 }
 
-/** Rows the confirmation shows while the frame has not said how many it has. */
-const REWIND_DEFAULT_ROWS = 22;
-
 function resetsHead(plan: RewindPlan): boolean {
 	return plan.refs.some((ref) => ref.resetsWithRewind === true);
 }
 
+function rewindRisk(plan: RewindPlan): IslandRisk {
+	if (resetsHead(plan)) return "error";
+	return plan.restore.length + plan.remove.length > 0 ? "warning" : "info";
+}
+
+function rewindVerdictText(record: WorkspaceSnapshotRecord, plan: RewindPlan): string {
+	const r = plan.restore.length;
+	const rm = plan.remove.length;
+	const headResets = resetsHead(plan);
+	if (r + rm === 0 && !headResets) return `Snapshot #${record.n}: 0 to restore, 0 to remove (already matches).`;
+	return `Rewind to snapshot #${record.n}: restore ${r}, remove ${rm}${headResets ? ", reset HEAD and index" : ""}.`;
+}
+
 /**
- * The confirmation body: what is restored, what is removed, what is left
- * alone, each under a labelled rule that carries its count, and the exact
- * recovery commands in a command block so nothing in them is ever cut. The
- * path lists are the preview of the subject, so the tier bounds them
- * (`decisionPreviewRows`); every count, ref, recovery command and the choice
- * stay whole at every tier.
+ * Confirmation island parts: verdict with risk tag plus pinned snapshot reason/time and pre-rewind recovery promise,
+ * windowed evidence (paths, refs, guarantees, literal recovery commands), and actionable buttons.
  */
-function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: RewindPlan, width: number): string[] {
+function buildRewindIslandParts(
+	rawRecord: WorkspaceSnapshotRecord,
+	rawPlan: RewindPlan,
+	width: number,
+): { verdict: string[]; body: string[]; buttons: string[] } {
 	const theme = pancodeTheme();
 	const pathsShown = tierPolicy().decisionPreviewRows;
 	const record = displaySafe(rawRecord);
 	const plan = displaySafe(rawPlan);
-	const contentWidth = Math.max(1, Math.floor(width));
-	const rows: string[] = [];
-	const wrap = (token: Parameters<typeof theme.fg>[0], text: string): void => {
-		rows.push(...wrapTextWithAnsi(theme.fg(token, text), contentWidth));
-	};
-	const changes = plan.restore.length + plan.remove.length;
+	const inner = Math.max(8, Math.floor(width));
+	const risk = rewindRisk(rawPlan);
 	const headResets = resetsHead(rawPlan);
-	rows.push(
-		chipRow(
-			theme,
-			[
-				chip(theme, `snapshot #${record.n}`, "accent"),
-				chip(theme, `${dateLocal(record.at)} ${clockLocal(record.at)}`, "muted"),
-				chip(theme, snapshotWhat(record), "muted"),
-			],
-			contentWidth,
-		),
-	);
-	if (changes === 0 && !headResets) {
-		wrap("info", "The workspace already matches this snapshot. Nothing would change.");
-	} else if (changes === 0) {
-		wrap(
-			"info",
-			"Files already match this snapshot. Confirming resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.",
-		);
-	} else if (headResets) {
-		wrap(
-			"info",
-			`Restores ${plan.restore.length} file${plan.restore.length === 1 ? "" : "s"}, removes ${plan.remove.length}, and resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.`,
-		);
-	} else {
-		wrap(
-			"info",
-			`Restores ${plan.restore.length} file${plan.restore.length === 1 ? "" : "s"} and removes ${plan.remove.length}. A pre-rewind snapshot is taken first, so /rewind can undo this.`,
-		);
-	}
+	const actionable = plan.restore.length + plan.remove.length > 0 || headResets;
+
+	// Pinned: verdict with risk tag, snapshot reason and time, and the pre-rewind recovery promise.
+	const when = `${dateLocal(record.at)} ${clockLocal(record.at)} ${GLYPH.sep} ${snapshotWhat(record)}`;
+	const promise = !actionable
+		? "The workspace already matches this snapshot. Nothing would change."
+		: headResets
+			? "A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command for HEAD."
+			: "A pre-rewind snapshot is taken first, so /rewind can undo this.";
+	const verdict = [
+		...islandVerdict(theme, theme.style("heading", rewindVerdictText(record, plan), { bold: true }), risk, inner),
+		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
+		...wrapTextWithAnsi(theme.fg("info", promise), inner),
+	];
+
+	// Windowed evidence: paths, pinned refs, literal recovery commands, and guarantees.
+	const body: string[] = [];
+	const pushWrapped = (token: Parameters<typeof theme.fg>[0], text: string): void => {
+		body.push(...wrapTextWithAnsi(theme.fg(token, text), inner));
+	};
 	const group = (heading: string, paths: ReadonlyArray<string>): void => {
 		if (paths.length === 0) return;
-		rows.push(sectionRule(theme, contentWidth, heading, { meta: String(paths.length) }));
-		for (const rel of paths.slice(0, pathsShown)) wrap("menuDescription", `  ${rel}`);
-		if (paths.length > pathsShown) wrap("annotation", `  and ${paths.length - pathsShown} more`);
+		body.push(sectionRule(theme, inner, heading, { meta: String(paths.length) }));
+		for (const rel of paths.slice(0, pathsShown)) pushWrapped("menuDescription", `  ${rel}`);
+		if (paths.length > pathsShown) pushWrapped("annotation", `  and ${paths.length - pathsShown} more`);
 	};
 	group("Restore", plan.restore);
 	group("Remove", plan.remove);
@@ -312,51 +311,39 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 		plan.kept.map((kept) => `${kept.path}: ${kept.why}`),
 	);
 	if (plan.refs.length > 0) {
-		rows.push(sectionRule(theme, contentWidth, "Pinned refs", { meta: String(plan.refs.length) }));
+		body.push(sectionRule(theme, inner, "Pinned refs", { meta: String(plan.refs.length) }));
 		for (const ref of plan.refs) {
 			const autoReset = ref.resetsWithRewind === true;
-			wrap(
+			pushWrapped(
 				"menuDescription",
 				`  ${pinLabel(ref.pin)} ${GLYPH.sep} ${REF_STATE_LABEL[ref.state]}${autoReset ? " (resets with rewind)" : ""}`,
 			);
 			if (ref.recover !== null && !autoReset)
-				rows.push(...commandBlock(theme, ref.recover, contentWidth - 2).map((line) => `  ${line}`));
+				body.push(...commandBlock(theme, ref.recover, Math.max(4, inner - 2)).map((line) => `  ${line}`));
 		}
 	}
-	rows.push(sectionRule(theme, contentWidth, "Never touched"));
-	wrap(
+	body.push(sectionRule(theme, inner, "Never touched"));
+	pushWrapped(
 		"annotation",
 		headResets
 			? "Gitignored files are never touched. HEAD and your Git index reset to the pinned commit before the land."
 			: "Gitignored files are never touched. Your Git index, HEAD and branches do not change.",
 	);
-	if (plan.refs.some((ref) => ref.recover !== null && ref.resetsWithRewind !== true))
-		wrap(
+	if (plan.refs.some((ref) => ref.recover !== null && ref.resetsWithRewind !== true)) {
+		pushWrapped(
 			"annotation",
 			headResets
 				? "Run the commands shown to bring back any other moved or deleted ref."
 				: "A rewind restores files only. Run the commands shown to bring back a moved or deleted ref.",
 		);
-	return rows;
-}
+	}
 
-/** The rows the dock can show, windowed around `scroll`, with a position line while more remain. */
-function formatRewindConfirmBody(
-	record: WorkspaceSnapshotRecord,
-	plan: RewindPlan,
-	width: number,
-	scroll: number,
-	rows: number,
-): string[] {
-	const all = formatRewindConfirmRows(record, plan, width);
-	const budget = rows > 0 ? rows : REWIND_DEFAULT_ROWS;
-	const height = all.length > budget ? Math.max(1, budget - 1) : budget;
-	const { window, position } = windowRows(all, scroll, height);
-	if (position === null) return window;
-	return [
-		...window,
-		positionRow(pancodeTheme(), { ...position, keys: [`${GLYPH.upDown} scroll`] }, Math.max(1, Math.floor(width))),
+	const entries = [
+		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
+		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
 	];
+	const { rows: buttons } = islandButtons(theme, entries, risk, [], inner);
+	return { verdict, body, buttons };
 }
 
 export interface OpenRewindConfirmOptions {
@@ -369,23 +356,9 @@ export interface OpenRewindConfirmOptions {
 	onCancel: () => void;
 }
 
-/** The focus box hands the frame's row budget to the body it wraps. */
-class RewindFocusBox extends FocusBox implements RowBudgetedBody {
-	constructor(
-		private readonly body: RewindConfirmBody,
-		onInput: (data: string) => void,
-	) {
-		super(body, { onInput });
-	}
-
-	override setBodyRows(rows: number): void {
-		this.body.setBodyRows(rows);
-	}
-}
-
 class RewindConfirmBody implements Component, RowBudgetedBody {
-	scroll = 0;
 	private rows = 0;
+	private readonly window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
 
 	constructor(
 		private readonly record: WorkspaceSnapshotRecord,
@@ -396,8 +369,22 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 		this.rows = Math.max(0, Math.floor(rows));
 	}
 
+	scrollBy(delta: number): void {
+		this.window.scroll = Math.max(0, Math.min(this.window.scroll + delta, this.window.maxScroll));
+	}
+
+	buttonsShown(): boolean {
+		return this.window.buttonsShown;
+	}
+
 	render(width: number): string[] {
-		return formatRewindConfirmBody(this.record, this.plan, width, this.scroll, this.rows);
+		const theme = pancodeTheme();
+		const island = Math.min(width, ISLAND_MAX_WIDTH);
+		const inner = Math.max(8, island - ISLAND_FRAME);
+		const innerBudget = this.rows > 0 ? Math.max(1, this.rows - 2) : 0;
+		const parts = buildRewindIslandParts(this.record, this.plan, inner);
+		const face = islandFace(theme, parts, inner, innerBudget, this.window);
+		return islandFrame(theme, face, island, null);
 	}
 
 	invalidate(): void {}
@@ -407,41 +394,44 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 	const body = new RewindConfirmBody(options.record, options.plan);
 	const actionable = options.plan.restore.length + options.plan.remove.length > 0 || resetsHead(options.plan);
 	let settled = false;
-	const focus = new RewindFocusBox(body, (data: string): void => {
-		if (settled || isKeyRelease(data)) return;
-		if (matchesKey(data, "up")) {
-			body.scroll = Math.max(0, body.scroll - 1);
-			tui.requestRender();
-			return;
-		}
-		if (matchesKey(data, "down")) {
-			body.scroll += 1;
-			tui.requestRender();
-			return;
-		}
-		if (matchesKey(data, "enter") && actionable) {
-			settled = true;
-			options.onConfirm();
-			return;
-		}
-		if (matchesKey(data, "escape")) {
-			settled = true;
-			options.onCancel();
-		}
+	const focus = new FocusBox(body, {
+		x: 0,
+		onInput: (data: string): void => {
+			if (settled || isKeyRelease(data)) return;
+			if (matchesKey(data, "up")) {
+				body.scrollBy(-1);
+				tui.requestRender();
+				return;
+			}
+			if (matchesKey(data, "down")) {
+				body.scrollBy(1);
+				tui.requestRender();
+				return;
+			}
+			if (matchesKey(data, "enter") && actionable && body.buttonsShown()) {
+				settled = true;
+				options.onConfirm();
+				return;
+			}
+			if (matchesKey(data, "escape")) {
+				settled = true;
+				options.onCancel();
+			}
+		},
+	});
+	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], {
+		key: "Esc",
+		verb: "back to snapshots",
+		short: "back",
 	});
 	return showPancodeOverlayFrame(tui, focus, {
 		anchor: "center",
 		width: Math.max(48, Math.min(110, options.columns - 4)),
 		markerId: "rewind-confirm",
-		title: `Rewind files to snapshot #${options.record.n}`,
+		adaptiveHeight: true,
+		title: `Rewind to snapshot #${options.record.n}`,
 		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
-		footerHint: buildResponsiveHint(
-			[
-				...(actionable ? [{ key: "Enter", verb: "restore files", short: "restore", critical: true }] : []),
-				{ key: GLYPH.upDown, verb: "scroll" },
-			],
-			{ key: "Esc", verb: "back to snapshots, nothing changed", short: "back" },
-		),
+		footerHint: (innerWidth) => (body.buttonsShown() ? "" : scrolledHint(innerWidth)),
 	});
 }
 
