@@ -68,6 +68,17 @@ function declaresWriteRoots(itemArgs: Record<string, unknown>): boolean {
 	);
 }
 
+const READ_ONLY_BRIEF_RE =
+	/^\s*read-only\b|\bno artifacts?\b|\banswer in your reply only\b|\bwrite,\s*edit or create no files\b/iu;
+
+function declaresReadOnlyArtifactScope(request: DispatchRequest, itemArgs: Record<string, unknown>): boolean {
+	if (declaresEmptyWriteRoots(itemArgs)) return true;
+	if (declaresWriteRoots(itemArgs) || (request.intent?.expectedOutputs.length ?? 0) > 0) return false;
+	const hasReadRootsOnly =
+		isRecord(itemArgs.intent) && Array.isArray(itemArgs.intent.read_roots) && itemArgs.intent.read_roots.length > 0;
+	return hasReadRootsOnly || READ_ONLY_BRIEF_RE.test(request.task);
+}
+
 /** Check ids on the parsed request: the operator's named checks parse merged in, since callers exclude a member's own. */
 function attachedChecks(request: DispatchRequest): string[] {
 	return [
@@ -170,14 +181,19 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	for (const [index, request] of requests.entries()) {
 		const itemArgs = memberArgs(index);
 		const capabilityClass = classes.get(request.agentId);
-		if (!mayRunReadOnly(request, itemArgs, capabilityClass, true) || !declaresEmptyWriteRoots(itemArgs)) continue;
+		const emptyWriteRoots = itemArgs !== null && declaresEmptyWriteRoots(itemArgs);
+		const readOnlyArtifact =
+			capabilityClass === "artifact-write" && itemArgs !== null && declaresReadOnlyArtifactScope(request, itemArgs);
+		if (!mayRunReadOnly(request, itemArgs, capabilityClass, true) || (!emptyWriteRoots && !readOnlyArtifact)) continue;
 		// Normalization never removes a check the operator required: the request stays as parsed and admission
 		// decides, or refuses, with the check in place.
 		if (attachedChecks(request).length > 0) continue;
 		requests[index] = readOnly(request, roleFacts);
 		if (capabilityClass === "read-only") continue;
 		notices.push(
-			`${NOTICE_PREFIX} ${label(index)} runs read-only: its intent.write_roots: [] declares no writes, so it gets the read-only tool surface and changes no files; declare write roots or use worktree: true for a task that writes.`,
+			emptyWriteRoots
+				? `${NOTICE_PREFIX} ${label(index)} runs read-only: its intent.write_roots: [] declares no writes, so it gets the read-only tool surface and changes no files; declare write roots or use worktree: true for a task that writes.`
+				: `${NOTICE_PREFIX} ${label(index)} runs read-only: its scope/brief declares a read-only answer with no plan artifact, so it answers inline without writing files.`,
 		);
 	}
 
