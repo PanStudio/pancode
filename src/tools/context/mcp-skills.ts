@@ -288,6 +288,7 @@ export function createMcpSkillActivation(deps: ContextMcpSkillDeps, cwd: () => s
 					"The server wrote this skill; PanCode verifies each file against this manifest when it is read.",
 					`Decline leaves the skill listed and unloaded; ${approvalRemedy(skill)} approves it later.`,
 				],
+				mcpSkill: { skill: skill.name, server: origin.serverId, digest: manifestDigest },
 			};
 		},
 

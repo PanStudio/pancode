@@ -169,10 +169,11 @@ questions the author alone may answer: an extension's interview steps (its gate
 questions) and ask_user questions the model marks operator_only. The file is a
 mapping with one key, answers: a list whose entries each name exactly one rule
 (id: an extension question's checkpoint id; header: the question's header,
-exactly; match: a regular expression over the question text) and give a choice
-(an option label, or a list of labels for a multi-select question), a note
-(typed text beside the choice, or the whole answer to a question without
-options), or both. With it, ask_user is registered and extension interviews are
+exactly; match: a regular expression over the header and question text,
+excluding option bodies) and give a choice (an option label, or a list of
+labels for a multi-select question), a note (typed text beside the choice, or
+the whole answer to a question without options; use header + note when option
+labels may be reworded between runs), or both. With it, ask_user is registered and extension interviews are
 asked; the first entry in file order that matches answers each author question
 as the operator, and the session records the answer as scripted, naming the
 file and the entry. Rules never match the model's ordinary ask_user questions:

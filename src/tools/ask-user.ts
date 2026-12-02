@@ -144,8 +144,8 @@ export interface AskUserResult {
 const NO_OPERATOR_MESSAGE =
 	"ask_user: this headless run has no operator to answer questions. Decide from the task prompt and the stated defaults, and continue without asking.";
 
-/** The answer to a free-text question nobody answered in time. */
-export const UNATTENDED_FREE_TEXT_ANSWER = "no answer: proceed with your best judgment";
+/** The answer to any ordinary question nobody answered before the unattended timer expired: no option is picked. */
+export const UNATTENDED_TIMED_OUT_ANSWER = "timed out, no answer";
 /**
  * The answer to an outward question nobody answered in time. A timeout only
  * ever denies, so an unanswered question about publishing or sending
@@ -539,9 +539,8 @@ function resolveUnattendedAnswers(
 		if (exposure === "outward") return [{ question: question.question, answer: UNATTENDED_OUTWARD_ANSWER, auto: true }];
 		if (recommendedOptionEscapes(question))
 			return [{ question: question.question, answer: UNATTENDED_ESCAPE_ANSWER, auto: true }];
-		const first = question.options?.[recommendedOptionIndex(question)]?.label;
-		if (first === undefined) return [{ question: question.question, answer: UNATTENDED_FREE_TEXT_ANSWER, auto: true }];
-		return [{ question: question.question, answer: first, options: [first], auto: true }];
+		// An unattended timeout never picks an option or widens scope; it closes unanswered.
+		return [{ question: question.question, answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true }];
 	});
 }
 
@@ -832,11 +831,11 @@ function unattendedGuidance(
 		.filter((answer) => answer.auto === true)
 		.map((answer) => `- ${answer.question.split("\n")[0]?.trim() ?? answer.question} -> ${answer.answer}`);
 	return [
-		`The operator did not answer within ${unattended.afterSeconds} s, so PanCode answered for them and closed the interview. PanCode chose:`,
+		`The operator did not answer within ${unattended.afterSeconds} s, so the interview timed out with no answer. No option was picked:`,
 		...chosen,
 		exposure === "outward"
 			? "An outward question nobody answered is a no: do not take that step. Continue with the rest of the task, and name each unanswered outward step as an open decision in your final reply."
-			: "Each unanswered question took its recommended (first) option; a question without options means proceed on your best judgment. These are assumptions, not the operator's decisions: continue the task on them without asking again, and state each assumption in your final reply so the operator can revisit it.",
+			: "No option was chosen for the unanswered question(s): do not take an unapproved step or widen scope. Report what is waiting on the operator in your final reply.",
 		...(exposure !== "outward" &&
 		answers.some((answer) => answer.auto === true && answer.answer === UNATTENDED_ESCAPE_ANSWER)
 			? [
@@ -982,6 +981,10 @@ export async function closeAskUserInterviewOnAssistantTurn(
 	const now = new Date().toISOString();
 	policy.status = "complete";
 	policy.cancelled = false;
+	// Mid-turn work (`stopReason === "toolUse"`) auto-closes the finished interview
+	// without blocking a later, distinct question in the same turn from reaching the
+	// operator or headless `--answers` file.
+	if (message.stopReason === "toolUse") policy.asksAfterClose = true;
 	policy.endedAt = policy.endedAt ?? now;
 	policy.updatedAt = now;
 	await persistAskUserTranscript(policy, options);
@@ -1196,13 +1199,18 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 			if (!normalized.call) return { kind: "error", message: `ask_user: ${normalized.error ?? "invalid input"}` };
 			const call = normalized.call;
 			const turnPolicy = options?.askUserPolicy;
+			const operatorOnlyCall = (call.questions ?? []).some((question) => question.operator_only === true);
 			// Proceeding closes the interview and a revision is usually completed
 			// first, so the ask that follows either hit already_complete on 5 of 9
-			// real episodes. Only a kept plan refuses another card.
+			// real episodes. Only a kept plan refuses another card. An author gate
+			// (`operator_only`) in a later step of the same turn always runs as a
+			// fresh standalone round so it reaches the operator or `--answers`.
 			const standalone =
 				call.action === "ask" &&
 				turnPolicy?.status === "complete" &&
-				(call.mode === "single_question" || turnPolicy.asksAfterClose === true);
+				(call.mode === "single_question" ||
+					turnPolicy.asksAfterClose === true ||
+					(operatorOnlyCall && !closedUnattended(turnPolicy)));
 			const policy = standalone ? createStandalonePolicy(options) : (turnPolicy ?? createStandalonePolicy(options));
 			if (standalone && turnPolicy?.planOnly !== undefined) policy.planOnly = turnPolicy.planOnly;
 			hydratePolicy(policy, options);

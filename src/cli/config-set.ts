@@ -28,7 +28,11 @@ import {
 } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { StateFileLockTimeoutError, withStateFileLockSync } from "../core/state-file-lock.js";
-import { captureProjectSurface, recordProjectSurfaceTrust } from "../core/workspace-trust.js";
+import {
+	assertOperatorTrustWriter,
+	captureProjectSurface,
+	recordProjectSurfaceTrust,
+} from "../core/workspace-trust.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -288,6 +292,7 @@ function unsetProject(path: string, cwd: string): string {
 		}
 		if (before.verdict !== "trusted")
 			throw new Error(`project settings are ${before.verdict}; review with pancode config trust settings before saving`);
+		assertOperatorTrustWriter();
 		const bytes = renderYamlPreservingLayout(localText, document);
 		safeResourceWrite(localFile, bytes, { mode: 0o600 });
 		const after = captureProjectSurface(cwd, "settings");

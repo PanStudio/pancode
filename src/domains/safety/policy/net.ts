@@ -14,6 +14,7 @@ import {
 } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
+import { exceedsGitShellNestingDepth, invokesUnknownGitSubcommand } from "../git-command-normalization.js";
 import { scanShellLikeDeep } from "../heredoc-scan.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { evaluateBashPolicy } from "../policy-bash-net.js";
@@ -173,6 +174,20 @@ export function createEngineNet(deps: EngineNetDeps) {
 			});
 		}
 
+		// Fail closed on deeply nested sh/bash -c or !shell git aliases BEFORE damage-control
+		// so a matched inner rule cannot mask the refusal at unconfined yolo.
+		const inspectedCommand = call.tool === ToolNames.Bash ? command : verifyCommand;
+		if (inspectedCommand !== null && exceedsGitShellNestingDepth(inspectedCommand)) {
+			return gateDecision("block", base, {
+				ruleId: "nested-shell-depth",
+				reasonCode: "nested-shell-depth",
+				reasons: [
+					"nested sh/bash -c scripts or git !shell aliases exceed the maximum inspection depth of 3; run the inner command directly",
+				],
+				policySource: "builtin-classifier",
+			});
+		}
+
 		// An explicit `ask: true` damage-control rule is an authored
 		// confirm rail and takes precedence over classifier escalation for
 		// the same command (sd-01 M3). Without this, the unconditional
@@ -266,6 +281,9 @@ export function createEngineNet(deps: EngineNetDeps) {
 			scratchProjection !== null &&
 			workspaceDeletes.length === 0 &&
 			deletesOnlyScratch(scratchProjection, resort.scratchRoots);
+		// Any git subcommand outside standard Git builtins is treated as an alias of unknown meaning
+		// and takes the workspace snapshot at default, closing every alias-definition route in one rule.
+		const unknownGitAlias = command !== null && invokesUnknownGitSubcommand(command);
 		// Every decision below settles the operator's default when it applies.
 		const settle = (decision: SafetyPolicyDecision): SafetyPolicyDecision =>
 			resort === undefined
@@ -275,7 +293,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 						base,
 						deferred,
 						resort,
-						((sorted?.recoverable ?? null) !== null && !scratchOnly) || workspaceDeletes.length > 0,
+						((sorted?.recoverable ?? null) !== null && !scratchOnly) || workspaceDeletes.length > 0 || unknownGitAlias,
 					);
 
 		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {

@@ -47,6 +47,7 @@ export interface DispatchWriteRecordDowngrade {
 
 export interface DispatchBoardRow {
 	runId: string;
+	sessionId?: string | null;
 	agentId: string;
 	agentAudience?: AgentAudience;
 	requestOrigin?: DispatchRequestOrigin;

@@ -30,6 +30,7 @@ import {
 	type CampaignProbe,
 	type CampaignProbeResult,
 	type CampaignResult,
+	type CampaignUnscriptedQuestion,
 	emptyDigest,
 	type RosterEntry,
 } from "./types.ts";
@@ -189,6 +190,38 @@ export async function gradeEntry(
 	return grade;
 }
 
+/** Replace the runs service's temporary answers-file copy path with the operator's `--answers` path. */
+function rewriteTempAnswersPath(text: string, answersFile: string): string {
+	return text.replace(/\S*\/run-answers-[^/\s]+\/answers\.txt\b/gu, answersFile);
+}
+
+/** Parse the unscripted question description emitted by `unscriptedRunMessage` on stderr. */
+function parseUnscriptedQuestion(stderr: string): CampaignUnscriptedQuestion | undefined {
+	const match = /pancode run: unscripted question \(([^)]+)\): ([^;\n]+)/u.exec(stderr);
+	if (match === null) return undefined;
+	const descriptor = match[1] ?? "";
+	const reason = (match[2] ?? "").trim();
+	const unquote = (raw: string | undefined): string | undefined => {
+		if (raw === undefined) return undefined;
+		try {
+			const parsed = JSON.parse(raw) as unknown;
+			return typeof parsed === "string" ? parsed : raw;
+		} catch {
+			return raw;
+		}
+	};
+	const header = unquote(/\bheader ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	const checkpoint = unquote(/\bid ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	const question = unquote(/\bquestion ("(?:[^"\\]|\\.)*")/u.exec(descriptor)?.[1]);
+	return {
+		kind: checkpoint !== undefined ? "extension-interview" : "ask-user",
+		...(header !== undefined ? { header } : {}),
+		...(checkpoint !== undefined ? { checkpoint } : {}),
+		...(question !== undefined ? { question } : {}),
+		reason,
+	};
+}
+
 /** Write `entry.json` whole, so a reader never sees half of it. */
 function saveEntry(result: CampaignEntryResult): void {
 	const path = join(result.dir, "entry.json");
@@ -275,15 +308,29 @@ async function runEntry(
 		});
 		const end = await followRun(runs, id, join(dir, "run.stdout.log"), signal);
 		result.wallMs = Date.now() - started;
-		writeFileSync(join(dir, "run.stderr.log"), end.stderrTail);
+		const stderrText = rewriteTempAnswersPath(end.stderrTail, input.answersFile);
+		writeFileSync(join(dir, "run.stderr.log"), stderrText);
 		result.exitCode = end.exitCode;
 		result.status = statusOf(end, signal.aborted);
-		if (result.status !== "completed") result.error = end.error ?? stderrTail(end.stderrTail);
+		if (result.status !== "completed") {
+			const rawError = end.error ?? stderrTail(stderrText);
+			result.error = rawError === null ? null : rewriteTempAnswersPath(rawError, input.answersFile);
+		}
 		Object.assign(result, readRunEnd(end.end));
 		try {
 			result.metrics = await runs.digest(id);
 		} catch (error) {
 			result.error = result.error ?? `metrics: ${errorText(error)}`;
+		}
+		if (result.status === "unscripted") {
+			const unscripted = parseUnscriptedQuestion(stderrText);
+			if (unscripted !== undefined) result.unscripted = unscripted;
+			if (result.metrics.gates.unscripted === 0) {
+				result.metrics = {
+					...result.metrics,
+					gates: { ...result.metrics.gates, unscripted: 1 },
+				};
+			}
 		}
 		if (input.probe !== null && result.status !== "canceled") {
 			try {

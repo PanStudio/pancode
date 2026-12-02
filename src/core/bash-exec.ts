@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type { Socket } from "node:net";
 import { constants as osConstants } from "node:os";
 import { performance } from "node:perf_hooks";
@@ -626,6 +626,78 @@ function scanLinuxCommandProcesses(
 	return { ticks: total, members };
 }
 
+/** Shells that wrap a backgrounded `setsid` pipeline (e.g. `(cd dir && setsid nohup ./srv > log 2>&1 < /dev/null &)`). */
+const DETACHED_HOLDER_SHELLS = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash", "mksh"]);
+/** Short drain grace after the foreground shell exits before checking if only a `setsid` wrapper holds stdio open. */
+const DETACHED_SETSID_PIPE_GRACE_MS = 250;
+
+function readLinuxStdioTargets(pid: number): Set<string> {
+	const targets = new Set<string>();
+	for (const fd of ["1", "2"]) {
+		try {
+			targets.add(readlinkSync(`/proc/${pid}/fd/${fd}`));
+		} catch {
+			// fd closed or process exited.
+		}
+	}
+	return targets;
+}
+
+/**
+ * On Linux, returns true when the foreground shell has exited and every live
+ * process remaining in `groupId` is a subshell waiting on a `setsid`-detached
+ * child (a different session id) that redirected stdout/stderr away from the
+ * subshell's pipe/socket handles. Destroying our pipe ends then returns the
+ * foreground exit code immediately without touching the detached daemon, while
+ * an unredirected `sleep 30 &` in the same session still waits until timeout.
+ */
+function onlyDetachedSetsidHolders(groupId: number): boolean {
+	if (process.platform !== "linux") return false;
+	let names: string[];
+	try {
+		names = readdirSync("/proc");
+	} catch {
+		return false;
+	}
+	const procs = new Map<number, { comm: string; ppid: number; pgid: number; sid: number }>();
+	for (const name of names) {
+		if (!/^\d+$/u.test(name)) continue;
+		try {
+			const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+			const open = stat.indexOf("(");
+			const close = stat.lastIndexOf(")");
+			if (open === -1 || close === -1) continue;
+			const comm = stat.slice(open + 1, close);
+			const fields = stat.slice(close + 2).split(" ");
+			if (fields[0] === "Z") continue;
+			procs.set(Number(name), {
+				comm,
+				ppid: Number(fields[1]),
+				pgid: Number(fields[2]),
+				sid: Number(fields[3]),
+			});
+		} catch {}
+	}
+	const groupMembers = [...procs.entries()].filter(([, info]) => info.pgid === groupId);
+	if (groupMembers.length === 0) return false;
+	let sawDetachedChild = false;
+	for (const [holderPid, info] of groupMembers) {
+		if (!DETACHED_HOLDER_SHELLS.has(info.comm)) return false;
+		const holderPipes = readLinuxStdioTargets(holderPid);
+		const children = [...procs.entries()].filter(([, child]) => child.ppid === holderPid);
+		if (children.length === 0) return false;
+		for (const [childPid, childInfo] of children) {
+			if (childInfo.sid === groupId) return false;
+			sawDetachedChild = true;
+			const childStdio = readLinuxStdioTargets(childPid);
+			for (const target of childStdio) {
+				if (holderPipes.has(target)) return false;
+			}
+		}
+	}
+	return sawDetachedChild;
+}
+
 /**
  * CPU clock ticks spent so far by a command's processes, read from `/proc`; null where `/proc` is not available.
  */
@@ -833,12 +905,38 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		};
 		const spawnedAt = performance.now();
 		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
+		let detachedPipeTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearDetachedPipeTimer = (): void => {
+			if (detachedPipeTimer !== null) clearTimeout(detachedPipeTimer);
+			detachedPipeTimer = null;
+		};
 		child.once("exit", (code, signalName) => {
 			shellExited = {
 				exitCode: code,
 				signal: signalName,
 				afterMs: Math.max(0, Math.round(performance.now() - spawnedAt)),
 			};
+			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
+				detachedPipeTimer = setTimeout(() => {
+					detachedPipeTimer = null;
+					if (settled || killSent || shellExited === undefined) return;
+					if (onlyDetachedSetsidHolders(groupId)) {
+						// Drain and discard instead of destroying the read ends so a later writer
+						// in the detached subshell (e.g. `(setsid x >log 2>&1; echo done; post) &`)
+						// does not die of SIGPIPE; unref the pipe handles so they never pin Node exit.
+						for (const stream of [child.stdout, child.stderr]) {
+							if (!stream) continue;
+							stream.removeAllListeners("data");
+							stream.on("data", () => {});
+							stream.resume();
+							(stream as unknown as { unref?: () => void }).unref?.();
+						}
+						child.unref?.();
+						settleExit(shellExited.exitCode, shellExited.signal);
+					}
+				}, DETACHED_SETSID_PIPE_GRACE_MS);
+				detachedPipeTimer.unref?.();
+			}
 		});
 		let exitedBeforeTimeout: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 
@@ -985,14 +1083,13 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		let lastActivity = performance.now();
 		if (idleMs > 0 && child.pid !== undefined) {
 			const pid = child.pid;
-			const known = new Map<number, string>();
 			let lastTicks: number | null = null;
 			idleTimer = setInterval(
 				() => {
 					if (settled || killSent) return;
 					// Off Linux (no /proc) only output counts. With /proc, the command's processes are sampled by group and by
-					// descent, so a busy child the shell left behind still counts after the shell is reaped.
-					const sample = commandCpuSample(pid, groupId ?? pid, known);
+					// descent into `killKnown`, so both idle tracking and cancellation cover double-forked daemons seen while running.
+					const sample = commandCpuSample(pid, groupId ?? pid, killKnown);
 					if (sample !== null && sample.members > 0 && sample.ticks !== lastTicks) {
 						lastTicks = sample.ticks;
 						lastActivity = performance.now();
@@ -1032,6 +1129,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			settled = true;
 			if (timeoutId) clearTimeout(timeoutId);
 			clearIdleTimer();
+			clearDetachedPipeTimer();
 			if (drainTimer) clearTimeout(drainTimer);
 			egress?.close();
 			const finalOutput = output.settle();
@@ -1057,12 +1155,13 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				...egressField(null, "launch-failed", () => ""),
 			});
 		});
-		child.on("close", (code, signalName) => {
+		const settleExit = (code: number | null, signalName: NodeJS.Signals | null): void => {
 			forgetGroup();
 			if (settled) return;
 			settled = true;
 			if (timeoutId) clearTimeout(timeoutId);
 			clearIdleTimer();
+			clearDetachedPipeTimer();
 			if (drainTimer) clearTimeout(drainTimer);
 			const finalOutput = output.settle();
 			options.signal?.removeEventListener("abort", onAbort);
@@ -1097,6 +1196,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
 				...egressField(code, "ran", () => `${finalOutput.stderr}\n${finalOutput.stdout}`),
 			});
-		});
+		};
+		child.on("close", (code, signalName) => settleExit(code, signalName));
 	});
 }

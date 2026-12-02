@@ -114,7 +114,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	private termsScroll = 0;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
-	private choicesShown = false;
+	/** Whether the card layout (not inspect/terms) had its choices in view; kept across inspect/terms toggles so closing inspect never eats Enter before the next paint. */
+	private cardChoicesShown = true;
 	private readingFolded = false;
 	private memo: { key: string; lines: string[] } | null = null;
 
@@ -173,15 +174,15 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	isShowingChoices(): boolean {
-		return this.choicesShown;
+		return !this.terms && !this.isInspecting() && this.cardChoicesShown;
 	}
 
 	isShowingReadingKeys(): boolean {
-		return this.choicesShown && this.readingFolded;
+		return this.isShowingChoices() && this.readingFolded;
 	}
 
 	choicesOutOfView(): boolean {
-		return !this.terms && !this.isInspecting() && !this.choicesShown;
+		return !this.terms && !this.isInspecting() && !this.cardChoicesShown;
 	}
 
 	isCardScrollable(): boolean {
@@ -237,7 +238,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			tierRevision(),
 		].join("|");
 		if (this.memo?.key === key) return this.memo.lines;
-		this.choicesShown = false;
 		const lines = this.renderFresh(width, advisory, countdownMs, hasDraft, mainTurn, settling);
 		this.memo = { key, lines };
 		return lines;
@@ -336,7 +336,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const settled = (rows: string[]): string[] => {
 			this.cardMaxScroll = 0;
 			this.cardScroll = 0;
-			this.choicesShown = true;
+			this.cardChoicesShown = true;
 			return rows;
 		};
 		const position = (start: number, end: number, total: number, inline: boolean): string =>
@@ -374,7 +374,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			this.cardPageRows = height;
 			this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
 			const end = this.cardScroll + height;
-			this.choicesShown = true;
+			this.cardChoicesShown = true;
 			return [
 				...top,
 				...all.slice(this.cardScroll, end),
@@ -402,7 +402,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
 		const end = Math.min(all.length, this.cardScroll + height);
 		const choicesFrom = scope.length + one.overflow.length + rest.length + parts.readingRows.length;
-		this.choicesShown = height > 0 && choicesFrom >= this.cardScroll && choicesFrom + compactChoices.length <= end;
+		this.cardChoicesShown = height > 0 && choicesFrom >= this.cardScroll && choicesFrom + compactChoices.length <= end;
 		return [
 			...top,
 			...all.slice(this.cardScroll, end),
@@ -438,7 +438,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		];
 		const rows = permissionTermsRows(theme, this.view, callout);
 		const clause = compactCountdownClause(this.view, countdown);
-		this.choicesShown = false;
 		this.cardMaxScroll = 0;
 		const budget = this.bodyRows;
 		const visible = budget <= 0 ? rows.length : Math.max(1, budget - head.length - 1);

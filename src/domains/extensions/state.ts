@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { cpSync, existsSync, lstatSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionDiagnostic } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest as envelopeDigestOf } from "@pancode/sdk/pack";
@@ -10,7 +10,9 @@ import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { isExtensionId, loadManifestFromRoot } from "./discovery.js";
@@ -611,13 +613,14 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 	}
 	const backup = uniqueSibling(target.rootPath, "removed");
 	let moved = false;
+	let writtenStateBytes: string | undefined;
 	try {
 		assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, stateResult.bytes);
 		renameSync(target.rootPath, backup);
 		moved = true;
 		Reflect.deleteProperty(state.installed, id);
 		state.disabled = state.disabled.filter((entry) => entry !== id);
-		writeState(
+		writtenStateBytes = writeState(
 			target.scope,
 			cwd,
 			state,
@@ -637,6 +640,34 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		};
 	}
 	if (!preserve) preserve = retainRecovery(backup, recordedDigest);
+	const remainingInvalid = stateResult.invalid.filter((entry) => entry.id !== id);
+	if (
+		target.scope === "project" &&
+		!preserve &&
+		Object.keys(state.installed).length === 0 &&
+		state.disabled.length === 0 &&
+		remainingInvalid.length === 0
+	) {
+		let prunedState = false;
+		try {
+			const file = statePath(target.scope, cwd);
+			withStateFileLockSync(file, () => {
+				assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
+				unlinkSync(file);
+				prunedState = true;
+			});
+		} catch {
+			// Best-effort cleanup; skip if a concurrent write updated state.json.
+		}
+		if (prunedState) {
+			try {
+				rmdirSync(extensionBaseDir(target.scope, cwd));
+			} catch {
+				// Best-effort cleanup when directory still holds another entry.
+			}
+			pruneGeneratedProjectIgnore(cwd);
+		}
+	}
 	const packageBackup = preserve ? backup : undefined;
 	recordLifecycleReceipt(receiptIdentity, options.lifecycle);
 	return {

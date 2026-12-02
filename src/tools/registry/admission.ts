@@ -105,7 +105,11 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			...(confirmation !== undefined
 				? {
 						confirmationRuleId: confirmation.ruleId,
-						confirmationText: { detail: confirmation.detail, hints: confirmation.hints },
+						confirmationText: {
+							detail: confirmation.detail,
+							hints: confirmation.hints,
+							...(confirmation.mcpSkill !== undefined ? { mcpSkill: confirmation.mcpSkill } : {}),
+						},
 					}
 				: spec.confirmationRuleId !== undefined
 					? { confirmationRuleId: spec.confirmationRuleId }

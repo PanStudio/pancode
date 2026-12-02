@@ -106,6 +106,8 @@ export interface ToolConfirmation {
 	ruleId: string;
 	detail: string;
 	hints: ReadonlyArray<string>;
+	/** Structured identity when this confirmation approves an MCP skill load. */
+	mcpSkill?: { skill: string; server: string; digest: string };
 }
 
 /** What a per-call confirmation may depend on besides the arguments: the session the call runs in, as `run` sees it. */

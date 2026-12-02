@@ -161,6 +161,7 @@ interface AnswerLike {
 	question: string;
 	answer: string;
 	options?: ReadonlyArray<string>;
+	auto?: boolean;
 }
 
 function answersFromDetails(details: Readonly<Record<string, unknown>> | undefined): AnswerLike[] {
@@ -390,13 +391,13 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 	const evaluateAskUserAnswers = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
 		if (!pendingOffer && catalogOffers.size === 0) return NO_EFFECTS;
 		if (offersBlockedByTurnConstraints()) return NO_EFFECTS;
-		if (input.toolResultDetails?.cancelled === true) {
-			// A cancelled interview carries no question text, so it cannot be
-			// attributed to this offer. Do not bind it: an unrelated cancel must
-			// not decline our offer, and the offer stays armed for a later answer.
+		if (input.toolResultDetails?.cancelled === true || input.toolResultDetails?.unattended !== undefined) {
+			// A cancelled or timed-out interview carries no operator choice, so it
+			// must never install or permanently decline a skill offer.
 			return NO_EFFECTS;
 		}
 		for (const answer of answersFromDetails(input.toolResultDetails)) {
+			if (answer.auto === true) continue;
 			// The answer binds only when its question carries a minted offer tag.
 			const bound = matchBoundOffer(answer.question);
 			if (!bound) continue;

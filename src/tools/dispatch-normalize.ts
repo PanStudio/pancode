@@ -33,7 +33,7 @@ import type { DispatchMode } from "./dispatch-types.js";
 const NOTICE_PREFIX = "[dispatch normalize]";
 const MCP_TOOL_MENTION = /\bmcp_[a-z0-9][a-z0-9_-]*__[a-zA-Z0-9_:-]+/gu;
 
-function mentionedMcpTools(text: string): string[] {
+export function mentionedMcpTools(text: string): string[] {
 	const matches = text.match(MCP_TOOL_MENTION);
 	return matches === null ? [] : [...new Set(matches)].sort();
 }
@@ -147,6 +147,21 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		notices.push(
 			`${NOTICE_PREFIX} ${label(index)}: read absolute workspace paths as workspace-relative (${named}); name workspace paths relative to the workspace root.`,
 		);
+	}
+
+	for (const [index, request] of requests.entries()) {
+		const spec = specs.find((entry) => entry.id === request.agentId);
+		if (
+			request.readOnly === true ||
+			request.worktree === true ||
+			spec?.capabilityClass !== "verification" ||
+			spec.resultContract?.kind !== "review-verdict" ||
+			canonicalWriteRoots(request).length > 0
+		)
+			continue;
+		const itemArgs = memberArgs(index);
+		if (itemArgs !== null && declaresWriteRoots(itemArgs)) continue;
+		requests[index] = { ...request, readOnly: true };
 	}
 
 	for (const [index, request] of requests.entries()) {

@@ -18,7 +18,7 @@ import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { reviewFindings } from "../agents/result-contract-gate.js";
+import { reviewFindings, unrunVerifierCheck } from "../agents/result-contract-gate.js";
 import { type GateReview, readRunGateIndex, readRunTrust } from "../evidence/run-trust.js";
 import { integrityClause, trustStateWord, validationClause } from "../evidence/trust-projection.js";
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
@@ -184,7 +184,7 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	const grounding = trust.validationGrounding;
 	const found =
 		settled.outcome === "succeeded" && grounding.state === "failed" && grounding.authority.id === "result-quality"
-			? reviewFindings(quality?.resultContract?.sourceId, text ?? null)?.length
+			? reviewFindings(quality?.resultContract?.sourceId, text ?? null, { refusedCalls })?.length
 			: undefined;
 	return {
 		trust,
@@ -308,7 +308,16 @@ function validationFailureOf(
 	const contract = settled.quality?.resultContract;
 	const kind = contractKindOf(contract?.sourceId) ?? "result";
 	if (contract?.conformance === "fail") return `the answer did not match the ${kind} shape`;
-	if (contract?.quality === "fail") return "the answer itself reports a failing check";
+	if (contract?.quality === "fail") {
+		const unrun = unrunVerifierCheck(contract?.sourceId, facts.text ?? null, facts.refusedCalls ?? 0);
+		if (unrun !== null) {
+			if (unrun.check !== undefined) {
+				return `verification check '${unrun.check.name}' could not run: ${firstSentence(unrun.check.evidence)}`;
+			}
+			return `verification could not run (${unrun.refusedCalls} refused call(s))`;
+		}
+		return "the answer itself reports a failing check";
+	}
 	return null;
 }
 

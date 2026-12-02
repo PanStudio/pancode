@@ -5,6 +5,7 @@ import {
 	projectTrustCardReviewFiles,
 	projectTrustCardReviewLines,
 } from "../../cli/project-trust-card.js";
+import { MCP_TRUST_ACTION_CLASSES } from "../../domains/mcp/index.js";
 import type { TUI } from "../../engine/tui.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import type { ListOverlayItem } from "./list-overlay-model.js";
@@ -38,6 +39,23 @@ export function openProjectTrustOverlay(
 		],
 		detailFormat: "rows",
 	}));
+	const mcpItems: ListOverlayItem[] = (model.untrustedMcp ?? []).map((server) => ({
+		id: `mcp:${server.id}`,
+		label: `mcp: ${server.id} (${server.scope})`,
+		meta: "needs /mcp trust",
+		group: "MCP servers (approve separately)",
+		searchGroup: false,
+		detail: () => [
+			`MCP server '${server.id}' (${server.scope} scope) is not trusted for this workspace.`,
+			...(server.reason ? [`Reason: ${server.reason}`] : []),
+			"",
+			"Trust all applies to .pancode project surfaces only. Approve this MCP server separately:",
+			`  /mcp trust ${server.id} [${MCP_TRUST_ACTION_CLASSES.join("|")}]`,
+			`  /mcp trust ${server.id} --surface`,
+			"  /reload mcp",
+		],
+		detailFormat: "rows",
+	}));
 	const handle = openListOverlay(tui, {
 		markerId: "project-trust",
 		title: "Project configuration",
@@ -45,6 +63,7 @@ export function openProjectTrustOverlay(
 		status: () => `This project has its own PanCode configuration. It applies only after you trust it.`,
 		items: [
 			...surfaces,
+			...mcpItems,
 			{ id: TRUST, label: "Trust all and restart", group: "Decide", searchGroup: false },
 			{ id: SKIP, label: "Not now", group: "Decide", searchGroup: false },
 		],

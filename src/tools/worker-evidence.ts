@@ -539,8 +539,10 @@ export function reviewFindingCount(status: CanonicalTrustStatus, run: FinishedRu
 	const entry = status.validationGrounding;
 	if (entry.state !== "failed" || entry.authority.id !== "result-quality") return undefined;
 	const output = run.delivered?.output;
-	return reviewFindings(run.facts.quality?.resultContract?.sourceId, output?.state === "final" ? output.text : null)
-		?.length;
+	const refusedCalls = run.facts.tools.reduce((sum, tool) => sum + tool.blocked, 0);
+	return reviewFindings(run.facts.quality?.resultContract?.sourceId, output?.state === "final" ? output.text : null, {
+		refusedCalls,
+	})?.length;
 }
 
 /** Contract kinds whose passing checks name commands a host can rerun; every other report's checks are judgments. */

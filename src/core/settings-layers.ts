@@ -58,6 +58,7 @@ import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { isRecord } from "./type-guards.js";
 import {
+	assertOperatorTrustWriter,
 	captureProjectSurface,
 	type ProjectSurfaceFile,
 	projectSurfaceTrustNotice,
@@ -1658,6 +1659,7 @@ export function updateProjectLocalSettings(
 		}
 		const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
 		const teamBefore = beforeSurface.files[0]?.hash;
+		assertOperatorTrustWriter();
 		safeResourceWrite(localFile, bytes, { mode: 0o600 });
 		const afterSurface = captureProjectSurface(cwd, "settings");
 		if (

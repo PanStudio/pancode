@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { parseEgressAllowEntry } from "../core/sandbox/egress/policy.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
 import { isMcpResourceCapability, mcpToolName } from "../core/tool-names.js";
@@ -1377,8 +1378,20 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		return result.code;
 	}
 	const interactive = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
+	const agentTrustRefusal = (sub: string): number => {
+		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, message }, null, 2)}\n`);
+		else printError(message);
+		return 1;
+	};
 	if ((argv[0] === "trust" || argv[0] === "untrust") && argv.includes("--skill")) {
 		const parsed = parseSkillArgs(argv.filter((arg) => arg !== "--json"));
+		if (
+			typeof parsed !== "string" &&
+			startedUnderPancodeAgent() &&
+			(argv[0] === "untrust" || interactive || parsed.hash !== undefined)
+		)
+			return agentTrustRefusal(argv[0]);
 		const result =
 			typeof parsed === "string"
 				? { code: 2, text: parsed, data: { ok: false, message: parsed } }
@@ -1392,6 +1405,8 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 	}
 	if (argv[0] === "trust" && (argv.includes("--surface") || argv.includes("--hash"))) {
 		const parsed = parseSurfaceArgs(argv.filter((arg) => arg !== "--json"));
+		if (typeof parsed !== "string" && startedUnderPancodeAgent() && (interactive || parsed.hash !== undefined))
+			return agentTrustRefusal("trust");
 		const result =
 			typeof parsed === "string"
 				? { code: 2, text: parsed, data: { ok: false, message: parsed } }
@@ -1400,6 +1415,9 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		else if (result.code !== 0) printError(result.text);
 		else process.stdout.write(`${result.text}\n`);
 		return result.code;
+	}
+	if ((argv[0] === "trust" || argv[0] === "untrust") && startedUnderPancodeAgent()) {
+		return agentTrustRefusal(argv[0]);
 	}
 	let refreshFailure: string | null = null;
 	const served = new Map<string, McpSurface>();

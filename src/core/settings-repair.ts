@@ -23,7 +23,7 @@ import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
-import { captureProjectSurface, recordProjectSurfaceTrust } from "./workspace-trust.js";
+import { assertOperatorTrustWriter, captureProjectSurface, recordProjectSurfaceTrust } from "./workspace-trust.js";
 
 export interface SettingsRepairResult {
 	rewritten: SettingsScalarRepair[];
@@ -343,6 +343,7 @@ export function removeUnknownProjectSettingsKeys(
 		}
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
+		if (beforeSurface.verdict === "trusted") assertOperatorTrustWriter();
 		const { written, ...result } = removeUnknownKeysFromText(file, beforeText, [], undefined, onlyPaths);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
 		const afterSurface = captureProjectSurface(cwd, "settings");

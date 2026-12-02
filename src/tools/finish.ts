@@ -179,7 +179,7 @@ export const finishTool: ToolSpec = {
 	// tools": 10 of 18 headless "hi" runs called finish, and gemini-4-carbon spent 154 s and 10.7k reasoning
 	// tokens on "hi" deciding which rule won (lab 2026-11-22).
 	description:
-		"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
+		"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. Your reply must state only what is done and what is left for the user, never promise further work you will do next. finish adds no text of its own and ends the turn.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		limitations: Type.Optional(

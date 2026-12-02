@@ -68,11 +68,12 @@ export function runEvidence(
 	}
 	const result = verified && record?.result?.state === "resolved" ? record.result.value : null;
 	const verdictGrounding = read.trust.validationGrounding;
+	const refusedCalls = settled?.tools.reduce((sum, entry) => sum + entry.blocked, 0) ?? 0;
 	const found =
 		settled?.outcome === "succeeded" &&
 		verdictGrounding.state === "failed" &&
 		verdictGrounding.authority.id === "result-quality"
-			? reviewFindings(settled.quality?.resultContract?.sourceId, result?.output?.text ?? null)
+			? reviewFindings(settled.quality?.resultContract?.sourceId, result?.output?.text ?? null, { refusedCalls })
 			: null;
 	// A review's failing checks are what it found; the record holds them only inside the delivered verdict.
 	let next = findings.reduce((max, entry) => Math.max(max, Number(entry.id.slice("finding-".length)) || 0), 0);

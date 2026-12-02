@@ -65,8 +65,11 @@ function matches(rule: AnswerRule, question: AskUserQuestion): boolean {
 			return question.checkpoint === rule.value;
 		case "header":
 			return question.header?.trim() === rule.value;
-		case "match":
-			return rule.pattern?.test(question.question) === true;
+		case "match": {
+			// Match against header + question prompt only (never option bodies).
+			const text = question.header ? `${question.header}\n${question.question}` : question.question;
+			return rule.pattern?.test(text) === true;
+		}
 	}
 }
 

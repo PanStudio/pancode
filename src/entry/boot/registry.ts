@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { AcpInterviewChannel } from "../../acp/server-options.js";
 import type { PancodeSettings } from "../../core/config.js";
@@ -53,6 +54,75 @@ import { acpHostReadOnlySource } from "../../tools/registry/verdicts.js";
 import { createRegistry } from "../../tools/registry.js";
 import type { BootOptions } from "../boot-options.js";
 import type { createFlowLedger } from "../flow-ledger.js";
+
+/** Read the current HEAD commit SHA of the repo at `cwd` synchronously without spawning git, or null outside a repo. */
+function readGitHeadCommit(cwd: string): string | null {
+	try {
+		let dir = path.resolve(cwd);
+		let gitDir: string | null = null;
+		for (let i = 0; i < 64; i += 1) {
+			const candidate = path.join(dir, ".git");
+			try {
+				const head = readFileSync(path.join(candidate, "HEAD"), "utf8").trim();
+				gitDir = candidate;
+				return resolveHeadContent(gitDir, head);
+			} catch {
+				try {
+					const dotGit = readFileSync(candidate, "utf8").trim();
+					if (dotGit.startsWith("gitdir:")) {
+						gitDir = path.resolve(dir, dotGit.slice("gitdir:".length).trim());
+						const head = readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+						return resolveHeadContent(gitDir, head);
+					}
+				} catch {
+					// Not a git directory here; walk up.
+				}
+			}
+			const parent = path.dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+function resolveHeadContent(gitDir: string, head: string): string | null {
+	if (!head.startsWith("ref:")) return head.length > 0 ? head : null;
+	const ref = head.slice("ref:".length).trim();
+	const dirs = [gitDir];
+	try {
+		const common = readFileSync(path.join(gitDir, "commondir"), "utf8").trim();
+		if (common.length > 0) dirs.push(path.resolve(gitDir, common));
+	} catch {
+		// Standard non-worktree git directory has no commondir file.
+	}
+	for (const dir of dirs) {
+		try {
+			const sha = readFileSync(path.join(dir, ref), "utf8").trim();
+			if (sha.length > 0) return sha;
+		} catch {
+			// Loose ref absent; try next dir or packed-refs.
+		}
+	}
+	for (const dir of dirs) {
+		try {
+			const packed = readFileSync(path.join(dir, "packed-refs"), "utf8");
+			for (const line of packed.split(/\r?\n/u)) {
+				if (line.length === 0 || line.startsWith("#") || line.startsWith("^")) continue;
+				const space = line.indexOf(" ");
+				if (space > 0 && line.slice(space + 1).trim() === ref) {
+					return line.slice(0, space).trim();
+				}
+			}
+		} catch {
+			// No packed-refs in this dir.
+		}
+	}
+	// Unborn branch: fall back to the ref name until the first commit creates it.
+	return ref;
+}
 
 /**
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
@@ -266,9 +336,23 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 			session.appendEntry(entry);
 		},
 	});
-	// Every PanCode-spawned commit from this session is stamped with the decisions
-	// active on the board at spawn time, the same way it is stamped as assisted.
-	setCommitDecisionRefsProvider(() => activeDecisionRefs(decisionBoard.snapshot()));
+	// Stamp each PanCode-spawned commit only with active decisions recorded since
+	// the previous commit in this session: when HEAD moves, exclude the exact
+	// refs handed to the spawn that moved HEAD so new decisions recorded after
+	// that commit still attach to the next commit.
+	let lastCommitHead = readGitHeadCommit(process.cwd());
+	const stampedDecisionRefs = new Set<string>();
+	let lastProvidedRefs: string[] = [];
+	setCommitDecisionRefsProvider(() => {
+		const currentHead = readGitHeadCommit(process.cwd());
+		if (currentHead !== null && currentHead !== lastCommitHead) {
+			lastCommitHead = currentHead;
+			for (const ref of lastProvidedRefs) stampedDecisionRefs.add(ref);
+		}
+		const refs = activeDecisionRefs(decisionBoard.snapshot(), stampedDecisionRefs);
+		lastProvidedRefs = refs;
+		return refs;
+	});
 	// getSessionId alone never notices a /tree switch: it moves the active
 	// append point inside the same session, so the id-keyed cache above kept
 	// showing the abandoned branch's board (issue #94). SessionTurnSwitched is
@@ -280,6 +364,9 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		// island ticker remains a cache-only consumer after changing branches.
 		taskBoard.snapshot();
 		decisionBoard.invalidate();
+		lastCommitHead = readGitHeadCommit(process.cwd());
+		stampedDecisionRefs.clear();
+		lastProvidedRefs = [];
 	});
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is

@@ -427,6 +427,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							record: true,
 						});
 						ctx.notice(result.code ? "error" : "info", result.text);
+						if (result.code === 0) ctx.reloadClasses?.("mcp");
 					} catch (error) {
 						ctx.notice("error", `mcp trust ${id} --surface: ${error instanceof Error ? error.message : String(error)}`);
 					}
@@ -438,6 +439,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				if (action === "untrust") {
 					const result = mcpSkillRevokeOutput({ cwd: process.cwd(), id, skill });
 					ctx.notice(result.code ? "error" : "info", result.text);
+					if (result.code === 0) ctx.reloadClasses?.("mcp");
 					return;
 				}
 				// The operator typed it, so the version shown is the one recorded, as at a terminal.
@@ -452,6 +454,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							record: true,
 						});
 						ctx.notice(result.code ? "error" : "info", result.text);
+						if (result.code === 0) ctx.reloadClasses?.("mcp");
 					} catch (error) {
 						ctx.notice("error", `mcp trust ${id} --skill: ${error instanceof Error ? error.message : String(error)}`);
 					}
@@ -466,6 +469,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				command.argv[0] === "list" ? ctx.mcpStatuses?.() : undefined,
 			);
 			ctx.notice(result.code ? "error" : "info", result.text);
+			if (result.code === 0 && (action === "trust" || action === "untrust")) ctx.reloadClasses?.("mcp");
 		},
 	},
 	{

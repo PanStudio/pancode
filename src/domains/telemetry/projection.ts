@@ -233,6 +233,36 @@ function readRunningSnapshot(
 	return running;
 }
 
+function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): void {
+	// A lifecycle update must earn its trust again from the current run record.
+	delete summary.trust;
+	delete summary.resultContract;
+	if (typeof id.agentId === "string" && id.agentId.length > 0) summary.agentId = id.agentId;
+	if (typeof id.connectionId === "string" && id.connectionId.length > 0) summary.connectionId = id.connectionId;
+	if (typeof id.wireModelId === "string" && id.wireModelId.length > 0) summary.modelId = id.wireModelId;
+	if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
+	summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
+	const additions = {
+		agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
+		requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
+		rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
+		node: parseNonEmptyString(id.node) ?? summary.node,
+		endpoint: parseEndpointCapacity(id.endpoint) ?? summary.endpoint,
+		gate: parseGateBadge(id.gate) ?? summary.gate,
+		council: parseCouncilBadge(id.council) ?? summary.council,
+		rerouteCount: parsePositiveInt(id.rerouteCount) ?? summary.rerouteCount,
+		contextWindow: parsePositiveInt(id.contextWindow) ?? summary.contextWindow,
+		taskSummary: parseTaskSummary(id, summary.taskSummary),
+		budget: cloneRunToolBudgetEnvelope(id.budget) ?? summary.budget,
+	};
+	Object.assign(summary, Object.fromEntries(Object.entries(additions).filter(([, value]) => value !== undefined)));
+}
+
+/** A terminal payload crossed the bus untyped; only a spend in the run-usage shape replaces the live one (#434). */
+function applyRunTerminalTokens(summary: TelemetryRunSummary, payload: Record<string, unknown>): void {
+	if (Value.Check(RunUsageFactsSchema, payload.spend)) summary.spend = structuredClone(payload.spend);
+}
+
 export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionReadModel): TelemetryProjection {
 	const runs = new Map<string, RunEntry>();
 	// Settlement order is independent of enqueue order: an old active run
@@ -322,37 +352,10 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		};
 	}
 
-	function applyIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): void {
-		// A lifecycle update must earn its trust again from the current run record.
-		delete summary.trust;
-		delete summary.resultContract;
-		if (typeof id.agentId === "string" && id.agentId.length > 0) summary.agentId = id.agentId;
-		if (typeof id.connectionId === "string" && id.connectionId.length > 0) summary.connectionId = id.connectionId;
-		if (typeof id.wireModelId === "string" && id.wireModelId.length > 0) summary.modelId = id.wireModelId;
-		if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
-		summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
-		const additions = {
-			agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
-			requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
-			rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
-			node: parseNonEmptyString(id.node) ?? summary.node,
-			endpoint: parseEndpointCapacity(id.endpoint) ?? summary.endpoint,
-			gate: parseGateBadge(id.gate) ?? summary.gate,
-			council: parseCouncilBadge(id.council) ?? summary.council,
-			rerouteCount: parsePositiveInt(id.rerouteCount) ?? summary.rerouteCount,
-			contextWindow: parsePositiveInt(id.contextWindow) ?? summary.contextWindow,
-			taskSummary: parseTaskSummary(id, summary.taskSummary),
-			budget: cloneRunToolBudgetEnvelope(id.budget) ?? summary.budget,
-		};
-		Object.assign(summary, Object.fromEntries(Object.entries(additions).filter(([, value]) => value !== undefined)));
-	}
+	const applyIdentity = applyRunIdentity;
+	const applyTerminalTokens = applyRunTerminalTokens;
 
-	/** A terminal payload crossed the bus untyped; only a spend in the run-usage shape replaces the live one (#434). */
-	function applyTerminalTokens(summary: TelemetryRunSummary, payload: Record<string, unknown>): void {
-		if (Value.Check(RunUsageFactsSchema, payload.spend)) summary.spend = structuredClone(payload.spend);
-	}
-
-	function settleFromRunResult(summary: RunEntry): void {
+	function settleFromRunResult(summary: RunEntry, settleProgress = true): void {
 		delete summary.resultContract;
 		delete summary.commitPlacement;
 		delete summary.validationFailure;
@@ -362,10 +365,12 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			const facts = runReaders.readRunResult?.(summary.runId);
 			// A failed or retired seal cannot supply the board's terminal answer.
 			const text = facts?.trust?.artifactIntegrity.state === "verified" ? facts.text : undefined;
-			summary.progressFold.settle(
-				typeof text === "string" && text.trim().length > 0 ? text : undefined,
-				summary.status === "completed",
-			);
+			if (settleProgress) {
+				summary.progressFold.settle(
+					typeof text === "string" && text.trim().length > 0 ? text : undefined,
+					summary.status === "completed",
+				);
+			}
 			if (
 				typeof text === "string" &&
 				text.trim().length > 0 &&
@@ -390,7 +395,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 				};
 			}
 		} catch {
-			summary.progressFold.settle(undefined, false);
+			if (settleProgress) summary.progressFold.settle(undefined, false);
 		}
 	}
 
@@ -471,6 +476,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		if (event === null || summary === undefined) return;
 		endRun(summary, event, undefined);
 		summary.finishedAtMs ??= Date.now();
+		summary.runRecordId ??= summary.runId;
+		settleFromRunResult(summary, false);
 		markChanged();
 	}
 	function onStarted(raw: unknown): void {
@@ -529,10 +536,19 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		if (!runLifecycleLive(summary.lifecycle)) return;
 		if (type === "heartbeat_status") {
 			const status = resolveHeartbeat(event.status);
-			if (status && !isTerminal(summary.status) && summary.status !== "cancelling") summary.status = status;
+			// Once host verification is running in the orchestrator after the worker answered, a worker
+			// heartbeat expiry must not overwrite the run as 'dead' (stopped responding).
+			const hostVerifying = summary.progressFold.snapshot().verification !== undefined;
+			if (
+				status &&
+				!isTerminal(summary.status) &&
+				summary.status !== "cancelling" &&
+				!(hostVerifying && (status === "dead" || status === "stale"))
+			)
+				summary.status = status;
 			// The fold keeps when the worker went quiet, so its last phase is not read as what it is doing now.
 			summary.progressFold.observe(event);
-			if (status === "dead") summary.progressFold.settle(undefined, false);
+			if (status === "dead" && !hostVerifying) summary.progressFold.settle(undefined, false);
 			markChanged();
 			return;
 		}

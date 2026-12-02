@@ -14,6 +14,7 @@ import {
 	recordProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
 import { describeMissing } from "../domains/install/setup-status.js";
+import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/index.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -29,9 +30,17 @@ export interface ProjectTrustCardSurface {
 	snapshot: ProjectSurfaceSnapshot;
 }
 
+export interface ProjectTrustCardMcpServer {
+	id: string;
+	scope: string;
+	reason?: string;
+}
+
 export interface ProjectTrustCardModel {
 	workspaceRoot: string;
 	surfaces: ProjectTrustCardSurface[];
+	/** Project- and plugin-scope MCP servers that are not yet trusted for this workspace. */
+	untrustedMcp?: ReadonlyArray<ProjectTrustCardMcpServer>;
 }
 
 const clean = (value: unknown): string => sanitizeCallTargetText(String(value));
@@ -169,6 +178,21 @@ function packageSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 		: ["(none)"];
 }
 
+/** Untrusted project- and plugin-scope MCP servers declared for this workspace. */
+export function untrustedProjectMcpServers(cwd: string): ProjectTrustCardMcpServer[] {
+	try {
+		return resolveMcpServers({ cwd })
+			.servers.filter((server) => server.trust.status !== "trusted")
+			.map((server) => ({
+				id: server.id,
+				scope: server.scope,
+				...("reason" in server.trust && typeof server.trust.reason === "string" ? { reason: server.trust.reason } : {}),
+			}));
+	} catch {
+		return [];
+	}
+}
+
 /** Every gated project surface that has files and is not trusted, summarised by the parser that loads it. */
 export function buildProjectTrustCard(cwd: string): ProjectTrustCardModel | null {
 	const surfaces: ProjectTrustCardSurface[] = [];
@@ -188,7 +212,9 @@ export function buildProjectTrustCard(cwd: string): ProjectTrustCardModel | null
 						: packageSummary(snapshot);
 		surfaces.push({ surface, changed: snapshot.verdict === "changed", summary, snapshot });
 	}
-	return surfaces.length > 0 ? { workspaceRoot, surfaces } : null;
+	if (surfaces.length === 0) return null;
+	const untrustedMcp = untrustedProjectMcpServers(cwd);
+	return { workspaceRoot, surfaces, ...(untrustedMcp.length > 0 ? { untrustedMcp } : {}) };
 }
 
 export function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
@@ -196,6 +222,14 @@ export function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
 	for (const item of model.surfaces) {
 		lines.push(`  ${item.surface}${item.changed ? " (changed since you trusted it)" : ""}`);
 		for (const line of item.summary) lines.push(`    ${line}`);
+	}
+	if (model.untrustedMcp !== undefined && model.untrustedMcp.length > 0) {
+		lines.push("  mcp (approve separately with /mcp trust)");
+		for (const server of model.untrustedMcp) {
+			lines.push(
+				`    ${clean(server.id)} (${clean(server.scope)}): /mcp trust ${clean(server.id)} [${MCP_TRUST_ACTION_CLASSES.join("|")}], then /mcp trust ${clean(server.id)} --surface and /reload mcp`,
+			);
+		}
 	}
 	lines.push("", "It applies only after you trust it. Review shows each file in full.", "");
 	return lines;

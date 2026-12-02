@@ -539,6 +539,31 @@ export function endedOnCancelledInterview(messages: ReadonlyArray<unknown>): boo
 }
 
 /**
+ * Whether the turn was stopped by the per-turn tool-call budget (soft or hard ceiling).
+ * A budget-stopped turn did not finish its work and must not render as `Done`.
+ */
+export function endedOnToolCallBudget(messages: ReadonlyArray<unknown>): boolean {
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const message = messages[index] as { role?: unknown; isError?: unknown; content?: unknown } | undefined;
+		if (message?.role !== "toolResult") continue;
+		if (message.isError !== true) return false;
+		const text = Array.isArray(message.content)
+			? message.content
+					.map((part) =>
+						part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+							? (part as { text: string }).text
+							: "",
+					)
+					.join("\n")
+			: typeof message.content === "string"
+				? message.content
+				: "";
+		return /tool-call budget(?:\s+exhausted)?:/u.test(text);
+	}
+	return false;
+}
+
+/**
  * Whether the run's last file change failed: its newest edit or write result is an error. A turn that closed `✓ Done`
  * after an edit that did not apply read as a change made.
  */

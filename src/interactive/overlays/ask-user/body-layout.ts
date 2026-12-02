@@ -46,7 +46,7 @@ import {
 	renderKeyLegend,
 	scrollIndicator,
 } from "./hints.js";
-import { recommendedIndex, renderCountdown, renderDecisionContext } from "./presentation.js";
+import { renderCountdown, renderDecisionContext } from "./presentation.js";
 import type { TextControl } from "./text-controls.js";
 
 /** The question region keeps at least this many rows before the options window shrinks. */
@@ -502,7 +502,7 @@ function renderSelectControl(
 		0,
 		items.findIndex((item) => item.value === selectedItem.value),
 	);
-	const layout = layoutOptionRows(items, focusedIndex, width, recommendedIndex(ctx, question), otherPointer);
+	const layout = layoutOptionRows(items, focusedIndex, width, -1, otherPointer);
 	const totalRows = layout.rows.reduce((sum, rows) => sum + rows.length, 0);
 	ctx.controlWindowed = totalRows > rowBudget;
 	if (totalRows + items.length <= Math.min(rowBudget, spacingRoom)) {
