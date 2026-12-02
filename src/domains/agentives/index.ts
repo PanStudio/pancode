@@ -17,16 +17,8 @@ export {
 } from "./contests.js";
 export type { PeerDelivery } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
-export type {
-	BestSubmission,
-	ClassifiedSubmission,
-	DerivationClass,
-	DerivationSource,
-	DerivationSummary,
-	SubmissionBody,
-	SubmissionRecord,
-} from "./derivation.js";
-export { classifySubmissions, extractPatchHunks } from "./derivation.js";
+export type { SubmissionRecord } from "./derivation.js";
+export { classifySubmissions } from "./derivation.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
 export type { DirectiveRecorder } from "./directives.js";
 export { createDirectiveRecorder } from "./directives.js";
@@ -44,7 +36,6 @@ export type {
 	MessageView,
 	ReviewView,
 	StopView,
-	SubmissionView,
 	TaskState,
 	TaskView,
 	VerdictView,
@@ -52,15 +43,7 @@ export type {
 export { foldLedger, pendingCollectiveDecisions, pendingGrants, unsettledCloseBlockers } from "./fold.js";
 export type { RefuseProposalResult } from "./graph-edits.js";
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
-export type {
-	AttemptEnd,
-	GrantFact,
-	LedgerSeatRef,
-	PeerCollective,
-	SeatJoin,
-	SubmissionFact,
-	SubmissionGitFacts,
-} from "./host.js";
+export type { AttemptEnd, GrantFact, LedgerSeatRef, PeerCollective, SeatJoin, SubmissionFact } from "./host.js";
 export {
 	assignSeat,
 	closeCollective,
