@@ -282,8 +282,8 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "opened") {
 					return {
 						kind: "ok",
-						output: `opened ${peer} in PanCode-owned pane ${result.paneId}; interactive handoff in ${result.cwd}; no managed run record is produced.`,
-						details: { action: "handoff", peer, paneId: result.paneId, workspace: result.cwd, managed: false },
+						output: `opened ${peer} in pane '${result.label}'; interactive handoff in ${result.cwd}; no managed run record is produced.`,
+						details: { action: "handoff", peer, name: result.label, workspace: result.cwd, managed: false },
 					};
 				}
 				return { kind: "error", message: `panes: ${result.status === "missing-binary" ? result.detail : result.reason}` };
@@ -316,17 +316,17 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "unconfirmed") {
 					return {
 						kind: "ok",
-						output: `not confirmed for ${result.label} (${result.paneId}): ${result.reason}.`,
-						details: { action: "send", paneId: result.paneId, confirmed: false },
+						output: `not confirmed for ${result.label}: ${result.reason}.`,
+						details: { action: "send", name: result.label, confirmed: false },
 					};
 				}
 				if (result.status === "sent") {
 					return {
 						kind: "ok",
 						output: result.queued
-							? `${result.label} (${result.paneId}) is mid-run and holds the prompt until its current turn finishes. Use action=wait, then action=read.`
-							: `sent to ${result.label} (${result.paneId}). Use action=wait, then action=read.`,
-						details: { action: "send", paneId: result.paneId },
+							? `${result.label} is mid-run and holds the prompt until its current turn finishes. Use action=wait, then action=read.`
+							: `sent to ${result.label}. Use action=wait, then action=read.`,
+						details: { action: "send", name: result.label },
 					};
 				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
@@ -344,7 +344,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							result.state === "blocked"
 								? `${result.label} is blocked: it is asking its operator for an approval or an answer. Read it and report; do not answer for the operator.`
 								: `${result.label} settled (${result.state}). Read it with action=read.`,
-						details: { action: "wait", paneId: result.paneId, state: result.state },
+						details: { action: "wait", name: result.label, state: result.state },
 					};
 				}
 				if (result.status === "cancelled")
@@ -353,7 +353,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return {
 						kind: "ok",
 						output: `${result.label} has not settled: its state is ${result.state} after the wait budget, so nothing is known to have finished. Read it, or wait again.`,
-						details: { action: "wait", paneId: result.paneId, state: result.state, timedOut: true },
+						details: { action: "wait", name: result.label, state: result.state, timedOut: true },
 					};
 				}
 				if (result.status === "gone") return { kind: "error", message: `panes: ${result.target} has closed` };
@@ -367,8 +367,8 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					const text = maskCommandOutput(result.text, await bashSecretValues());
 					return {
 						kind: "ok",
-						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label} (${result.paneId})${result.truncated ? ", truncated" : ""} ---\n${text}`,
-						details: { action: "read", paneId: result.paneId, truncated: result.truncated },
+						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label}${result.truncated ? ", truncated" : ""} ---\n${text}`,
+						details: { action: "read", name: result.label, truncated: result.truncated },
 					};
 				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };

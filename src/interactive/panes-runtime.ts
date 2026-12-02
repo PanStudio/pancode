@@ -81,7 +81,7 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 		paneId: record.ref.paneId,
 		tabId: record.ref.tabId,
 		purpose: record.purpose,
-		label: record.label,
+		label: paneDisplayName(record),
 		adopted: record.adopted === true,
 	}));
 }
