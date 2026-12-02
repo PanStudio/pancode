@@ -106,18 +106,18 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
  * characters, hex on about half; words, dates and camel-case names rarely do.
  */
 export function characterClassSwitchRate(text: string): number {
-	let previous = "";
-	let counted = 0;
+	let prev = 0;
+	let count = 0;
 	let switches = 0;
-	for (const char of text) {
-		const kind =
-			char >= "A" && char <= "Z" ? "U" : char >= "a" && char <= "z" ? "L" : char >= "0" && char <= "9" ? "D" : "";
-		if (kind === "") continue;
-		counted += 1;
-		if (previous !== "" && kind !== previous) switches += 1;
-		previous = kind;
+	for (let i = 0; i < text.length; i += 1) {
+		const c = text.charCodeAt(i);
+		const k = c >= 65 && c <= 90 ? 1 : c >= 97 && c <= 122 ? 2 : c >= 48 && c <= 57 ? 3 : 0;
+		if (k === 0) continue;
+		count += 1;
+		if (prev !== 0 && k !== prev) switches += 1;
+		prev = k;
 	}
-	return counted === 0 ? 0 : switches / counted;
+	return count === 0 ? 0 : switches / count;
 }
 
 /** A path of 40 characters has several `/` and few class switches; an AWS secret key has neither. */
@@ -237,9 +237,12 @@ function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string 
 	return added === parts.length - 1 ? parts.join(QUOTED_ASSIGNMENT_MARKER) : quoted;
 }
 
-const HEAD_KEEPING_KINDS: ReadonlySet<string> = new Set(
-	CREDENTIAL_SHAPES.filter((shape) => shape.keepsHead).map((shape) => shape.kind),
-);
+const HEAD_KEEPING_KINDS: ReadonlySet<string> = new Set([
+	"assignment",
+	"authorization",
+	"jwt",
+	...CREDENTIAL_SHAPES.filter((shape) => shape.keepsHead).map((shape) => shape.kind),
+]);
 
 /** The replacement for one {@link SECRET_PATTERNS} match: the head a pattern keeps, then its marker. */
 function replaceSecretMatch(kind: string, match: unknown[], tally?: RedactionTally): string {
@@ -249,11 +252,7 @@ function replaceSecretMatch(kind: string, match: unknown[], tally?: RedactionTal
 		return `${String(match[1])}[redacted:url-userinfo]`;
 	}
 	if (tally) tally.count += 1;
-	if (kind === "assignment" || kind === "authorization" || kind === "jwt" || HEAD_KEEPING_KINDS.has(kind)) {
-		// Keep the key and separator, or the run ahead of the token; replace only the value.
-		return `${String(match[1])}[redacted:${kind}]`;
-	}
-	return `[redacted:${kind}]`;
+	return HEAD_KEEPING_KINDS.has(kind) ? `${String(match[1])}[redacted:${kind}]` : `[redacted:${kind}]`;
 }
 
 /** Replace every secret-shaped value in `text`, tallying replacements. */
@@ -308,20 +307,21 @@ const MARKER_PLACEHOLDERS_MAX = 0xf8ff - 0xe100 + 1;
  */
 export function redactSecretsPreservingMarkers(text: string, tally: RedactionTally): string {
 	const markers: string[] = [];
-	const placeholderByMarker = new Map<string, string>();
-	const masked = text.replace(EXISTING_MARKER_RE, (marker) => {
-		let placeholder = placeholderByMarker.get(marker);
-		if (placeholder === undefined) {
-			if (markers.length === MARKER_PLACEHOLDERS_MAX) return marker;
-			placeholder = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
-			markers.push(marker);
-			placeholderByMarker.set(marker, placeholder);
+	const byMarker = new Map<string, string>();
+	const masked = text.replace(EXISTING_MARKER_RE, (m) => {
+		let p = byMarker.get(m);
+		if (p === undefined) {
+			if (markers.length === MARKER_PLACEHOLDERS_MAX) return m;
+			p = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
+			markers.push(m);
+			byMarker.set(m, p);
 		}
-		return placeholder;
+		return p;
 	});
-	const redacted = redactSecretsText(masked, tally);
-	if (markers.length === 0) return redacted;
-	return redacted.replace(RESTORE_MARKER_RE, (whole, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? whole);
+	const out = redactSecretsText(masked, tally);
+	return markers.length === 0
+		? out
+		: out.replace(RESTORE_MARKER_RE, (w, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? w);
 }
 
 /**
@@ -332,11 +332,9 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 	if (typeof value === "string") return redactSecretsText(value, tally) as unknown as T;
 	if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, tally)) as unknown as T;
 	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-		const out: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-			out[key] = redactSecretsDeep(item, tally);
-		}
-		return out as unknown as T;
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactSecretsDeep(v, tally)]),
+		) as unknown as T;
 	}
 	return value;
 }
@@ -365,19 +363,13 @@ export function secretRedactingReplacer(tally: RedactionTally): (key: string, va
 export function redactSecretSegments(segments: string[], tally: RedactionTally): string[] {
 	const joined = segments.join("");
 	const ranges: { start: number; end: number; kind: string }[] = [];
-	for (const pattern of SECRET_PATTERNS) {
-		for (const match of joined.matchAll(new RegExp(pattern.re.source, pattern.re.flags))) {
-			if (!secretShapeHolds(pattern.kind, match[0], match[1] ?? "")) continue;
-			const userinfo = pattern.kind === "url-userinfo";
-			if (userinfo && !urlUserinfoHoldsSecret(match[2] ?? "")) continue;
-			const keepsHead =
-				userinfo ||
-				pattern.kind === "assignment" ||
-				pattern.kind === "authorization" ||
-				pattern.kind === "jwt" ||
-				HEAD_KEEPING_KINDS.has(pattern.kind);
-			const start = match.index + (keepsHead ? (match[1]?.length ?? 0) : 0);
-			ranges.push({ start, end: match.index + match[0].length, kind: pattern.kind });
+	for (const { kind, re } of SECRET_PATTERNS) {
+		for (const m of joined.matchAll(new RegExp(re.source, re.flags))) {
+			if (!secretShapeHolds(kind, m[0], m[1] ?? "")) continue;
+			const userinfo = kind === "url-userinfo";
+			if (userinfo && !urlUserinfoHoldsSecret(m[2] ?? "")) continue;
+			const start = m.index + (userinfo || HEAD_KEEPING_KINDS.has(kind) ? (m[1]?.length ?? 0) : 0);
+			ranges.push({ start, end: m.index + m[0].length, kind });
 			tally.count += 1;
 		}
 	}
@@ -387,22 +379,21 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 		tally.count += 1;
 	}
 	ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-	let offset = 0;
-	let rangeStart = 0;
-	return segments.map((segment) => {
-		const start = offset;
-		offset += segment.length;
-		while (rangeStart < ranges.length && (ranges[rangeStart]?.end ?? 0) <= start) rangeStart += 1;
-		let cursor = start;
-		let result = "";
-		for (let i = rangeStart; i < ranges.length; i += 1) {
-			const range = ranges[i];
-			if (range === undefined || range.start >= offset) break;
-			if (range.end <= cursor) continue;
-			result += joined.slice(cursor, Math.max(cursor, range.start));
-			result += `[redacted:${range.kind}]`;
-			cursor = Math.min(offset, range.end);
+	let off = 0;
+	let idx = 0;
+	return segments.map((seg) => {
+		const start = off;
+		off += seg.length;
+		while (idx < ranges.length && (ranges[idx]?.end ?? 0) <= start) idx += 1;
+		let cur = start;
+		let res = "";
+		for (let i = idx; i < ranges.length; i += 1) {
+			const r = ranges[i];
+			if (r === undefined || r.start >= off) break;
+			if (r.end <= cur) continue;
+			res += `${joined.slice(cur, Math.max(cur, r.start))}[redacted:${r.kind}]`;
+			cur = Math.min(off, r.end);
 		}
-		return result + joined.slice(cursor, offset);
+		return res + joined.slice(cur, off);
 	});
 }
