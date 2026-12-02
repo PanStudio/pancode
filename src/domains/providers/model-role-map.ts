@@ -194,11 +194,11 @@ function tierTable(
 
 // Claude: https://claude.com/pricing, https://platform.claude.com/docs/en/models/overview,
 // https://code.claude.com/docs/en/model-config, https://support.claude.com/en/articles/11940350-claude-code-model-configuration,
-// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-11-30).
+// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-12-02).
 const CLAUDE_FABLE_IDS = "claude-fable-5-2 claude-fable-5-1 claude-fable-5";
 const CLAUDE_CORE_MODELS = tierModels(
 	"claude-opus-5-5 claude-opus-5 claude-opus-4-8 claude-opus-4-7 claude-opus-4-6 claude-opus-4-5 " +
-		"claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-sonnet-4-5 claude-haiku-5-5 claude-haiku-4-5",
+		"claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-haiku-5-5 claude-haiku-4-5",
 );
 const CLAUDE_CREDIT_MODELS = [...tierModels(CLAUDE_FABLE_IDS, "usage-credits"), ...CLAUDE_CORE_MODELS];
 const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODELS];
