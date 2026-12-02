@@ -158,8 +158,9 @@ export function elideModelId(id: string, max: number): string {
 	return truncateToWidth(`${head}${GLYPH.ellipsis}${tail}`, room, GLYPH.ellipsis, false);
 }
 
-function workerRowsOf(rows: ReadonlyArray<DispatchBoardRow>): ReadonlyArray<DispatchBoardRow> {
-	return rows.filter((row) => row.plan === undefined);
+/** Live worker runs; a plan's own row is not a worker. */
+function activeWorkerCount(rows: ReadonlyArray<DispatchBoardRow>): number {
+	return rows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
 }
 
 export function isMainBusy(status: AgentStatus): boolean {
@@ -294,7 +295,7 @@ export function renderPhaseSegment(
 			return withClock(spin, word, { shortSubject: "compacting" });
 		}
 		case "dispatching": {
-			const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+			const live = activeWorkerCount(state.dispatchRows);
 			const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
 			const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 			return withClock(spin, word, { shortSubject: count });
@@ -312,7 +313,7 @@ export function renderPhaseSegment(
 				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
 			}
 			if (name === ToolNames.Dispatch) {
-				const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+				const live = activeWorkerCount(state.dispatchRows);
 				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
 				const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 				return withClock(spin, word, { shortSubject: count });
@@ -840,10 +841,7 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const workers =
-		state.fleetBoardOpen === true
-			? 0
-			: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+	const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 	const loops: readonly JobRecord[] = state.loops ?? [];
 	const rightParts: string[] = [];
 	if (workers > 0) {
@@ -983,10 +981,7 @@ function renderKeyWhisperRow(
 	if (busy) {
 		const stopping = state.status.phase === "cancelling" || keyContext === "stopping";
 		const queued = state.keyHintFacts?.queued ?? 0;
-		const workers =
-			state.fleetBoardOpen === true
-				? 0
-				: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+		const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 		const queueKey = actionKeyLabel("pancode.queue.open");
 		const fleetKey = actionKeyLabel("pancode.dispatchBoard.toggle");
 		const isShell = keyContext === "shell";
@@ -1066,10 +1061,7 @@ function renderKeyWhisperRow(
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
-	const idleWorkers =
-		state.fleetBoardOpen === true
-			? 0
-			: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+	const idleWorkers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 	const bandOwnsLoop = state.fleetBandVisible === true && (idleWorkers === 0 || width >= 80);
 	let rightPrefix = "";
 	if (state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
