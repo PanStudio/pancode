@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's chat observer and the lease that shows a scheduled main turn in the bound session as a prompt would. */
 
-import { isHarnessExtensionToolName, isMcpToolName } from "../core/tool-names.js";
 import type {
 	MachineTurnProjectionAdmission,
 	MachineTurnProjectionRequest,
@@ -17,15 +16,14 @@ import {
 	flushChunkCredentials,
 	handleChatEvent,
 	observeTelemetry,
+	resolveDynamicToolActionClass,
 	settleOpenToolCalls,
 } from "./server-tool-updates.js";
 
 export function createAcpServerMachine(scope: AcpServerScope) {
 	const { options } = scope;
-	const resolveToolActionClass = (name: string): string | undefined => {
-		if (!isHarnessExtensionToolName(name) && !isMcpToolName(name)) return undefined;
-		return options.toolRegistry?.get(name)?.baseActionClass;
-	};
+	const resolveToolActionClass = (name: string): string | undefined =>
+		resolveDynamicToolActionClass(options.toolRegistry, name);
 	/** Streams a turn's chat events as frames. A prompt and a scheduled main turn share it, so neither forks the projection. */
 	const attachTurnObserver = (sessionId: string, active: ActivePrompt): (() => void) => {
 		const onTurnEvent = (event: AcpServerEvent) => {

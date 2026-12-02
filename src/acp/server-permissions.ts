@@ -703,6 +703,8 @@ export function installPermissionBridge(input: {
 				queuedRequestDetails.delete(meta.requestId);
 				return;
 			}
+			const askKind = toolKind(call.tool, decision.classification.actionClass);
+			snapshot.kind = askKind;
 			// The transport has no per-request abort, so a cancelled prompt races
 			// the outstanding request against a local deferral. The client's late
 			// answer resolves a promise nothing is waiting on any more.
@@ -758,7 +760,9 @@ export function installPermissionBridge(input: {
 										),
 										ACP_MAX_TOOL_TITLE_BYTES,
 									),
-									kind: toolKind(call.tool, decision.classification.actionClass),
+									// Permission asks always reflect decision.classification.actionClass so metadata.readOnly
+									// can never understate an ask.
+									kind: askKind,
 									status: "pending",
 									rawInput: snapshot.rawInput,
 									...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),

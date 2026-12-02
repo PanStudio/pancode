@@ -1025,6 +1025,7 @@ export function assistantSessionPayload(
 		"attemptId",
 		"callInvoked",
 		"failure",
+		"modelRouteRefusal",
 		"api",
 		"provider",
 		"model",

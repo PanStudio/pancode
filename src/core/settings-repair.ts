@@ -37,8 +37,15 @@ export interface UnknownSettingsKeyEntry {
 	suggestedKey?: string;
 }
 
+export interface UnknownSettingsKeyRename {
+	from: string;
+	to: string;
+	line?: number;
+}
+
 export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
+	renamed?: UnknownSettingsKeyRename[];
 	skipped: string[];
 	/** Set when a previously trusted project surface changed concurrently and could not be re-trusted. */
 	trustNotice?: string;
@@ -133,6 +140,25 @@ function readIssuesForFile(file: string): SettingsIssue[] {
 	return validated.issues.length === 0 ? [] : attachSettingsIssueLocations(validated.issues, file, read.text);
 }
 
+function claimRenameTarget(
+	issuePath: string,
+	suggestedKey: string | undefined,
+	doc: ReturnType<typeof parseDocument>,
+	claimed: Set<string>,
+): string | undefined {
+	if (
+		suggestedKey === undefined ||
+		!sameParentPath(issuePath, suggestedKey) ||
+		doc.errors.length > 0 ||
+		findYamlTarget(doc.contents, suggestedKey) !== null ||
+		claimed.has(suggestedKey)
+	) {
+		return undefined;
+	}
+	claimed.add(suggestedKey);
+	return suggestedKey;
+}
+
 /** Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. */
 export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	file: string;
@@ -140,13 +166,19 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 } {
 	if (!existsSync(file)) return { file, keys: [] };
 	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
+	if (unknowns.length === 0) return { file, keys: [] };
+	const doc = parseDocument(readFileSync(file, "utf8"));
+	const claimed = new Set<string>();
 	return {
 		file,
-		keys: unknowns.map((issue) => ({
-			path: issue.path,
-			...(issue.line !== undefined ? { line: issue.line } : {}),
-			...(issue.suggestedKey !== undefined ? { suggestedKey: issue.suggestedKey } : {}),
-		})),
+		keys: unknowns.map((issue) => {
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, doc, claimed);
+			return {
+				path: issue.path,
+				...(issue.line !== undefined ? { line: issue.line } : {}),
+				...(suggestedKey !== undefined ? { suggestedKey } : {}),
+			};
+		}),
 	};
 }
 
@@ -204,10 +236,22 @@ function flowMapWithoutPairs(
  * Splice unknown keys out of `text` by editing only the removed pairs' own text ranges so top comments,
  * unrelated formatting, and trailing comments stay byte-identical.
  */
+function keyLeafName(dottedPath: string): string {
+	const dot = dottedPath.lastIndexOf(".");
+	return dot === -1 ? dottedPath : dottedPath.slice(dot + 1);
+}
+
+function sameParentPath(a: string, b: string): boolean {
+	const da = a.lastIndexOf(".");
+	const db = b.lastIndexOf(".");
+	return (da === -1 ? "" : a.slice(0, da)) === (db === -1 ? "" : b.slice(0, db));
+}
+
 function spliceUnknownKeyEdits(
 	text: string,
 	unknowns: ReadonlyArray<SettingsIssue>,
-): { next: string; removed: UnknownSettingsKeyEntry[]; skipped: string[] } | null {
+	renameSuggested = false,
+): { next: string; removed: UnknownSettingsKeyEntry[]; renamed: UnknownSettingsKeyRename[]; skipped: string[] } | null {
 	const document = parseDocument(text);
 	if (document.errors.length > 0) return null;
 	const byParent = new Map<YAMLMap<unknown, unknown>, Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>>();
@@ -224,17 +268,42 @@ function spliceUnknownKeyEdits(
 	}
 	const edits: TextEdit[] = [];
 	const removed: UnknownSettingsKeyEntry[] = [];
+	const renamed: UnknownSettingsKeyRename[] = [];
+	const claimed = new Set<string>();
 	for (const [parent, entries] of byParent) {
+		const renameEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown>; targetLeaf: string }> = [];
+		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
+		for (const entry of entries) {
+			const target = renameSuggested
+				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, document, claimed)
+				: undefined;
+			const keyNode = entry.pair.key;
+			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
+				renameEntries.push({ ...entry, targetLeaf: keyLeafName(target) });
+				continue;
+			}
+			removeEntries.push(entry);
+		}
+		for (const entry of renameEntries) {
+			const range = (entry.pair.key as Scalar<unknown> & { range: [number, number, number] }).range;
+			edits.push({ start: range[0], end: range[1], replacement: entry.targetLeaf });
+			renamed.push({
+				from: entry.issue.path,
+				to: entry.issue.suggestedKey as string,
+				...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
+			});
+		}
+		if (removeEntries.length === 0) continue;
 		if (parent.flow) {
-			const drop = new Set(entries.map((entry) => entry.pair));
+			const drop = new Set(removeEntries.map((entry) => entry.pair));
 			const flowEdit = flowMapWithoutPairs(text, parent, drop);
 			if (flowEdit === null) {
-				skipped.push(...entries.map((entry) => entry.issue.path));
+				skipped.push(...removeEntries.map((entry) => entry.issue.path));
 				continue;
 			}
 			edits.push(flowEdit);
 			removed.push(
-				...entries.map((entry) => ({
+				...removeEntries.map((entry) => ({
 					path: entry.issue.path,
 					...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
 				})),
@@ -243,7 +312,7 @@ function spliceUnknownKeyEdits(
 		}
 		const groupEdits: TextEdit[] = [];
 		const groupRemoved: UnknownSettingsKeyEntry[] = [];
-		for (const entry of entries) {
+		for (const entry of removeEntries) {
 			const span = blockPairRange(text, entry.pair);
 			if (span === null) {
 				skipped.push(entry.issue.path);
@@ -255,7 +324,7 @@ function spliceUnknownKeyEdits(
 		if (groupRemoved.length === 0) continue;
 		// Emptying a nested block map would leave `key:\n` which YAML parses as null; insert `{}` after its colon.
 		if (parent !== document.contents && groupRemoved.length === parent.items.length) {
-			const ownerPath = entries[0] ? parentPathOf(entries[0].issue.path, entries[0].pair) : null;
+			const ownerPath = removeEntries[0] ? parentPathOf(removeEntries[0].issue.path, removeEntries[0].pair) : null;
 			const owner = ownerPath === null ? null : (findYamlTarget(document.contents, ownerPath)?.pair?.pair ?? null);
 			const keyEnd = owner && isNode(owner.key) && Array.isArray(owner.key.range) ? owner.key.range[1] : null;
 			const colon = keyEnd === null ? -1 : text.indexOf(":", keyEnd);
@@ -268,7 +337,7 @@ function spliceUnknownKeyEdits(
 		edits.push(...groupEdits);
 		removed.push(...groupRemoved);
 	}
-	if (removed.length === 0) return { next: text, removed: [], skipped };
+	if (removed.length === 0 && renamed.length === 0) return { next: text, removed: [], renamed: [], skipped };
 	const sorted = edits.sort((a, b) => b.start - a.start || b.end - a.end);
 	for (let i = 1; i < sorted.length; i += 1) {
 		const newer = sorted[i - 1];
@@ -279,7 +348,7 @@ function spliceUnknownKeyEdits(
 	for (const edit of sorted) {
 		next = `${next.slice(0, edit.start)}${edit.replacement}${next.slice(edit.end)}`;
 	}
-	return { next, removed, skipped };
+	return { next, removed, renamed, skipped };
 }
 
 function removeUnknownKeysFromText(
@@ -288,7 +357,8 @@ function removeUnknownKeysFromText(
 	extraIssues: ReadonlyArray<SettingsIssue> = [],
 	mode?: number,
 	onlyPaths?: ReadonlySet<string>,
-): UnknownSettingsKeyRepairResult & { written?: string } {
+	renameSuggested = false,
+): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
 		parsedBefore = parseYaml(text, { maxAliasCount: 100 }) ?? {};
@@ -302,13 +372,13 @@ function removeUnknownKeysFromText(
 		(issue) => issue.unknownKey === true && (onlyPaths === undefined || onlyPaths.has(issue.path)),
 	);
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
-	const spliced = spliceUnknownKeyEdits(text, unknowns);
+	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
-	const { next, removed, skipped } = spliced;
-	if (removed.length === 0) return { removed: [], skipped };
+	const { next, removed, renamed, skipped } = spliced;
+	if (removed.length === 0 && renamed.length === 0) return { removed: [], skipped };
 	const rejected: UnknownSettingsKeyRepairResult = {
 		removed: [],
-		skipped: [...skipped, ...removed.map((entry) => entry.path)],
+		skipped: [...skipped, ...removed.map((entry) => entry.path), ...renamed.map((entry) => entry.from)],
 	};
 	let parsedNext: unknown;
 	try {
@@ -317,16 +387,21 @@ function removeUnknownKeysFromText(
 		return rejected;
 	}
 	const checked = validateSettings(parsedNext);
-	const removedPaths = new Set(removed.map((entry) => entry.path));
+	const touchedPaths = new Set([
+		...removed.map((entry) => entry.path),
+		...renamed.map((entry) => entry.from),
+		...renamed.map((entry) => entry.to),
+	]);
 	const known = new Set(located.map((issue) => issue.path));
+	const settingsUnchanged = settingsValuesEqual(beforeValidation.settings, checked.settings);
 	if (
-		checked.issues.some((issue) => removedPaths.has(issue.path) || !known.has(issue.path)) ||
-		!settingsValuesEqual(beforeValidation.settings, checked.settings)
+		checked.issues.some((issue) => touchedPaths.has(issue.path) || !known.has(issue.path)) ||
+		(renamed.length === 0 && !settingsUnchanged)
 	) {
 		return rejected;
 	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
-	return { removed, skipped, written: next };
+	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next, settingsUnchanged };
 }
 
 /**
@@ -334,13 +409,20 @@ function removeUnknownKeysFromText(
  * Re-validates before writing so an edit that breaks an alias, introduces a new schema issue, or alters
  * validated settings writes nothing.
  */
-export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): UnknownSettingsKeyRepairResult {
+export function removeUnknownSettingsKeys(
+	onlyPaths?: ReadonlySet<string>,
+	options?: { renameSuggested?: boolean },
+): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
 		const text = readFileSync(path, "utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
-		const { written: _written, ...result } = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths);
+		const {
+			written: _written,
+			settingsUnchanged: _unchanged,
+			...result
+		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, options?.renameSuggested === true);
 		return result;
 	});
 }
@@ -354,6 +436,7 @@ export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): Unkn
 export function removeUnknownProjectSettingsKeys(
 	cwd: string,
 	onlyPaths?: ReadonlySet<string>,
+	options?: { renameSuggested?: boolean },
 ): UnknownSettingsKeyRepairResult {
 	const file = projectSettingsPath(cwd);
 	if (!existsSync(file)) return { removed: [], skipped: [] };
@@ -380,8 +463,23 @@ export function removeUnknownProjectSettingsKeys(
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
 		if (beforeSurface.verdict === "trusted") assertOperatorTrustWriter();
-		const { written, ...result } = removeUnknownKeysFromText(file, beforeText, [], undefined, onlyPaths);
+		const { written, settingsUnchanged, ...result } = removeUnknownKeysFromText(
+			file,
+			beforeText,
+			[],
+			undefined,
+			onlyPaths,
+			options?.renameSuggested === true,
+		);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
+		// Re-trust automatically only when effective settings are unchanged; a value-changing rename
+		// leaves the project settings untrusted for explicit operator review.
+		if (settingsUnchanged !== true) {
+			return {
+				...result,
+				trustNotice: "project settings changed by doctor --fix: review and re-trust with /trust",
+			};
+		}
 		const afterSurface = captureProjectSurface(cwd, "settings");
 		if (
 			afterSurface.files[0]?.text === written &&

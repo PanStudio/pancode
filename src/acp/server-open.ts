@@ -3,7 +3,6 @@
 /** The ACP server's session opening: new sessions, and restoring stored ones through load and resume. */
 
 import { randomUUID } from "node:crypto";
-import { isHarnessExtensionToolName, isMcpToolName } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -26,7 +25,7 @@ import type { PreparedAcpReplay } from "./server-replay.js";
 import { prepareAcpReplay, sessionResultMeta, withReplayUsage } from "./server-replay.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
-import { loadFailure, unreadableLoadFailure } from "./server-tool-updates.js";
+import { loadFailure, resolveDynamicToolActionClass, unreadableLoadFailure } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
 import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES, ACP_SESSION_META_KEY } from "./types.js";
 
@@ -166,10 +165,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 						id,
 						scope.canonicalCwd,
 						options.session?.history().find((meta) => meta.id === id)?.connection ?? null,
-						(name) =>
-							isHarnessExtensionToolName(name) || isMcpToolName(name)
-								? options.toolRegistry?.get(name)?.baseActionClass
-								: undefined,
+						(name) => resolveDynamicToolActionClass(options.toolRegistry, name),
 					)
 				: undefined,
 		};

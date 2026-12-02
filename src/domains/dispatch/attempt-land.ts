@@ -14,6 +14,7 @@ import { protectedPathsChangedByWorktreeBranch } from "../../tools/worktree-bran
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";
 import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { attendedMergeNeedsLandCard } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
 import { grade } from "./grading.js";
@@ -76,9 +77,23 @@ export async function landAttemptWorktree(
 			summary: authorship?.summary ?? null,
 		});
 		const protectedPaths = getProtectedArtifactState().artifacts.map((artifact) => artifact.path);
+		// In an attended session, never auto-merge onto the operator's checkout without the Land card (item 200).
+		const attendedMergeNeedsCard =
+			!mergeWithheld &&
+			!hostRejectedMerge &&
+			!cappedPartial &&
+			!assuranceHeld &&
+			attendedMergeNeedsLandCard(
+				req.apply,
+				options?.operatorAsk?.available() === true,
+				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
+			);
 		worktreeReceipt = applyTaskWorktree({
 			worktree: req.taskWorktree,
-			apply: mergeWithheld || hostRejectedMerge || cappedPartial || assuranceHeld ? "preserve" : (req.apply ?? "merge"),
+			apply:
+				mergeWithheld || attendedMergeNeedsCard || hostRejectedMerge || cappedPartial || assuranceHeld
+					? "preserve"
+					: (req.apply ?? "merge"),
 			protectedPaths,
 			commitMessage: taskCommitMessage,
 			authoredPaths,
@@ -108,16 +123,17 @@ export async function landAttemptWorktree(
 				);
 				attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 			}
-		} else if (mergeWithheld) {
-			// An attached operator may overrule the gate for this one branch. The
-			// tree is already committed and pinned above, so Merge re-enters the
+		} else if (mergeWithheld || (attendedMergeNeedsCard && (worktreeReceipt.changedPaths?.length ?? 0) > 0)) {
+			// An attached operator may overrule the gate or confirm a clean landing for this one branch. The
+			// tree is already committed and pinned above, so Land re-enters the
 			// same guarded path (head attestation, protected paths, pinned
 			// commit) rather than a second implementation of it.
+			const cardReason = withheldVerdict?.reason ?? "the task finished and asks to land its branch on your checkout";
 			let discardFailed = false;
 			let branchKept = false;
 			let discardChanged: string | null = null;
 			// The commit the card describes and the untracked files beside it,
-			// recorded before the card shows. Merge lands this id or nothing, and
+			// recorded before the card shows. Land lands this id or nothing, and
 			// neither choice removes a worktree that changed since.
 			const previewedCommit = worktreeReceipt.commit;
 			let preview: TaskWorktreePreview | undefined;
@@ -151,19 +167,19 @@ export async function landAttemptWorktree(
 			}
 			// What the card shows is what Land is bound to: this tip, onto this destination at this head.
 			const asksCard =
-				withheldVerdict !== null &&
+				(mergeWithheld ? withheldVerdict !== null : true) &&
 				preview !== undefined &&
 				previewedProtected !== null &&
 				(worktreeReceipt.changedPaths?.length ?? 0) > 0;
 			const landPin =
 				asksCard && previewedCommit !== undefined ? heldLandCardPin(req.taskWorktree.root, previewedCommit) : null;
 			const card =
-				asksCard && withheldVerdict !== null && previewedProtected !== null
+				asksCard && previewedProtected !== null
 					? await rt.grants.askWithheldMerge(activeRun, {
 							branch: req.taskWorktree.branch,
 							destination: landPin?.destination ?? mergeDestination(req.taskWorktree.root),
 							changedPaths: worktreeReceipt.changedPaths ?? [],
-							reason: withheldVerdict.reason,
+							reason: cardReason,
 							workerFailedChecks: mutationReportFailures(
 								mergeGateInput?.contract ?? null,
 								mergeGateInput?.output ?? null,
@@ -193,8 +209,10 @@ export async function landAttemptWorktree(
 					detail: `operator land refused: ${reason}`,
 				};
 				landingFailure = {
-					code: "merge_withheld",
-					detail: `merge withheld: ${withheldVerdict?.reason ?? "its report"}; operator land refused: ${reason}`,
+					code: mergeWithheld ? "merge_withheld" : null,
+					detail: mergeWithheld
+						? `merge withheld: ${withheldVerdict?.reason ?? "its report"}; operator land refused: ${reason}`
+						: `operator land refused: ${reason}`,
 				};
 			} else if (card?.choice === "land" && landProtectedPaths !== null && preview !== undefined && landPin !== null) {
 				// Land is the operator's own action, carried out here on the host with
@@ -210,19 +228,25 @@ export async function landAttemptWorktree(
 					});
 					settling.accounted = preview;
 					operatorMerged = true;
+					const mergeSummary =
+						landed.landed !== null
+							? `merged ${landed.landed.slice(0, 7)} onto ${landed.destination}`
+							: `nothing merged: ${landed.destination} already holds it`;
 					worktreeReceipt = {
 						...worktreeReceipt,
 						apply: "merge",
 						applied: true,
-						detail: `${landed.landed !== null ? `merged ${landed.landed.slice(0, 7)} onto ${landed.destination}` : `nothing merged: ${landed.destination} already holds it`}; operator land accepted after the gate held it because ${heldReason}`,
+						detail: `${mergeSummary}; ${mergeWithheld ? `operator land accepted after the gate held it because ${heldReason}` : "operator approved on Land card"}`,
 					};
 				} catch (landError) {
 					const refused = landError instanceof Error ? landError.message : String(landError);
 					worktreeReceipt = { ...worktreeReceipt, detail: `operator land refused: ${refused}` };
 					// Not the withheld detail's fleet land command alone: the branch may hold work nobody previewed.
 					landingFailure = {
-						code: "merge_withheld",
-						detail: `merge withheld: ${withheldVerdict?.reason ?? "its report"}; operator land refused: ${refused}. Branch ${req.taskWorktree.branch} is preserved; inspect it before landing.`,
+						code: mergeWithheld ? "merge_withheld" : null,
+						detail: mergeWithheld
+							? `merge withheld: ${withheldVerdict?.reason ?? "its report"}; operator land refused: ${refused}. Branch ${req.taskWorktree.branch} is preserved; inspect it before landing.`
+							: `operator land refused: ${refused}. Branch ${req.taskWorktree.branch} is preserved; inspect it before landing.`,
 					};
 				}
 			} else if (card?.choice === "discard") {
@@ -271,7 +295,9 @@ export async function landAttemptWorktree(
 						detail: `operator keep: ${discardFailed ? "the discard failed; branch and worktree preserved" : `${mergeCardCauseNote(card.cause)}; branch preserved`}`,
 					};
 				}
-				landingFailure = { code: "merge_withheld", detail: withheld };
+				if (mergeWithheld) {
+					landingFailure = { code: "merge_withheld", detail: withheld };
+				}
 			}
 		}
 	}

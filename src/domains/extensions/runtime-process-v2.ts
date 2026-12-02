@@ -57,6 +57,7 @@ import {
 	prepareProjectDir,
 	prepareWorktreeParent,
 	readOnlyRuntimeDeclaration,
+	validateDeclaredWriteRoots,
 } from "./runtime-sandbox.js";
 import { type PackBinaryRunRequest, parsePackBinaryRun } from "./services/binaries.js";
 import type { PackBinaryRunResult } from "./services/binary-runs.js";
@@ -106,6 +107,8 @@ export interface RuntimeProcessV2Options {
 	sandboxMode?: SandboxMode;
 	/** The session is read-only: the runtime may write its store but no user path (readOnlyRuntimeDeclaration). */
 	readOnly?: boolean;
+	/** Create absent declared workspace write roots before binding (only set on demand for a write call). */
+	prepareWriteRoots?: boolean;
 	/** The paths the operator named for a `pancode <verb>`'s declared path flags; write roots already exist. */
 	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
@@ -141,7 +144,11 @@ const directory = (root: string): string => (root.endsWith(path.sep) ? root : `$
  * The store files directory is reachable only when `fs.write` names `store`;
  * the host key/value store is a separate service and needs no file access.
  */
-function runtimePermissionArgs(declaration: ExtensionRuntimeDeclarationV2, roots: RuntimeRoots): string[] {
+function runtimePermissionArgs(
+	declaration: ExtensionRuntimeDeclarationV2,
+	roots: RuntimeRoots,
+	boundRoots: ReadonlySet<string>,
+): string[] {
 	const storeFiles = declaration.permissions.fs.write.includes("store");
 	const read = new Set([
 		roots.bootstrap,
@@ -150,8 +157,9 @@ function runtimePermissionArgs(declaration: ExtensionRuntimeDeclarationV2, roots
 		...readableRoots(declaration, roots),
 	]);
 	const write = new Set<string>(storeFiles ? [directory(roots.storeDir)] : []);
-	for (const entry of declaration.permissions.fs.write)
-		if (entry !== "store") write.add(directory(path.join(roots.workspace, entry)));
+	for (const entry of boundRoots) {
+		write.add(directory(path.join(roots.workspace, entry)));
+	}
 	if (roots.worktrees !== undefined) read.add(directory(roots.worktrees));
 	if (roots.project !== undefined) {
 		read.add(directory(roots.project.dir));
@@ -297,6 +305,7 @@ export class ExtensionRuntimeProcessV2 {
 	readonly staged: Promise<void>;
 	private child: ChildProcess;
 	private pending = new Map<string, Pending>();
+	private readonly idleWaiters = new Set<() => void>();
 	private serviceCalls = new Map<string, { controller: AbortController; parentRequestId: string; kind: ServiceKind }>();
 	/** What each command or action owns in the work services: runs and transient worktrees end with it. */
 	private scopes = new Map<string, OwnedExtensionRequestScope>();
@@ -315,6 +324,8 @@ export class ExtensionRuntimeProcessV2 {
 	private exited: Promise<void>;
 	private diagnosticBytes = 0;
 	private createdRoots: string[] = [];
+	private readonly boundWriteRoots: ReadonlySet<string>;
+	private readonly readOnlySession: boolean;
 	private project: { root: string; dir: string; writable: boolean } | undefined;
 	private createdProject: string[] = [];
 	private worktrees: string | undefined;
@@ -333,11 +344,16 @@ export class ExtensionRuntimeProcessV2 {
 		this.copyRoot = temporary;
 		const copy = path.join(temporary, "package");
 		let confined = this.declaration;
+		this.readOnlySession = options.readOnly === true;
+		let boundRoots: ReadonlySet<string> = new Set();
 		try {
 			if (options.readOnly === true) confined = readOnlyRuntimeDeclaration(this.declaration);
-			// A declared write root may not reach PanCode's own installed resources, state, trust or policy,
-			// and exists as a plain directory before launch so the sandbox binds exactly it.
-			this.createdRoots = prepareDeclaredWriteRoots(confined, options.snapshot.workspace);
+			// Validate every declared write root without creating absent directories on boot;
+			// only an on-demand write invocation sets `prepareWriteRoots: true` to materialize them.
+			if (options.prepareWriteRoots === true) {
+				this.createdRoots = prepareDeclaredWriteRoots(confined, options.snapshot.workspace);
+			}
+			boundRoots = new Set(validateDeclaredWriteRoots(confined, options.snapshot.workspace).existing);
 			if (this.declaration.state.project) {
 				this.project = { ...extensionProjectDir(options.snapshot.workspace, extension.id), writable: !options.readOnly };
 				if (this.project.writable) {
@@ -415,16 +431,20 @@ export class ExtensionRuntimeProcessV2 {
 				},
 				argv: [
 					process.execPath,
-					...runtimePermissionArgs(confined, {
-						bootstrap,
-						packageCopy: copy,
-						workspace: options.snapshot.workspace,
-						storeDir: options.storeDir,
-						home: os.homedir(),
-						...(this.project !== undefined ? { project: { dir: this.project.dir, writable: this.project.writable } } : {}),
-						...(this.worktrees !== undefined ? { worktrees: this.worktrees } : {}),
-						...(options.grants !== undefined ? { grants: options.grants } : {}),
-					}),
+					...runtimePermissionArgs(
+						confined,
+						{
+							bootstrap,
+							packageCopy: copy,
+							workspace: options.snapshot.workspace,
+							storeDir: options.storeDir,
+							home: os.homedir(),
+							...(this.project !== undefined ? { project: { dir: this.project.dir, writable: this.project.writable } } : {}),
+							...(this.worktrees !== undefined ? { worktrees: this.worktrees } : {}),
+							...(options.grants !== undefined ? { grants: options.grants } : {}),
+						},
+						boundRoots,
+					),
 					bootstrap,
 				],
 				...(options.unixSockets !== undefined ? { unixSockets: options.unixSockets } : {}),
@@ -437,6 +457,7 @@ export class ExtensionRuntimeProcessV2 {
 			releaseCreatedRoots(this.createdWorktrees);
 			throw error;
 		}
+		this.boundWriteRoots = boundRoots;
 		this.sandbox = launch.report;
 		this.sourceBase = options.snapshot.workspace;
 		this.sourceRoots = readableRoots(confined, {
@@ -509,6 +530,24 @@ export class ExtensionRuntimeProcessV2 {
 	get busy(): boolean {
 		return this.pending.size > 0;
 	}
+	/** Resolves once every request currently in flight on this process has settled. */
+	drainInFlight(): Promise<void> {
+		if (this.pending.size === 0) return Promise.resolve();
+		return new Promise((resolve) => {
+			this.idleWaiters.add(resolve);
+		});
+	}
+	private notifyIdleIfEmpty(): void {
+		if (this.pending.size > 0 || this.idleWaiters.size === 0) return;
+		const waiters = [...this.idleWaiters];
+		this.idleWaiters.clear();
+		for (const wake of waiters) wake();
+	}
+	/** True when this writable runtime has at least one declared workspace write root not bound into its sandbox. */
+	hasUnboundWriteRoots(): boolean {
+		if (this.readOnlySession) return false;
+		return this.declaration.permissions.fs.write.some((entry) => entry !== "store" && !this.boundWriteRoots.has(entry));
+	}
 	private cleanCopy(): void {
 		releaseCreatedRoots(this.createdRoots);
 		this.createdRoots = [];
@@ -575,6 +614,7 @@ export class ExtensionRuntimeProcessV2 {
 		this.scopes.clear();
 		const pending = [...this.pending.values()];
 		this.pending.clear();
+		this.notifyIdleIfEmpty();
 		for (const entry of pending) {
 			entry.cleanup();
 			entry.reject(error);
@@ -585,6 +625,7 @@ export class ExtensionRuntimeProcessV2 {
 		const pending = this.pending.get(id);
 		if (!pending) return undefined;
 		this.pending.delete(id);
+		this.notifyIdleIfEmpty();
 		pending.cleanup();
 		// A service call outliving its request must still answer, or the child's call slot never frees.
 		for (const call of this.serviceCalls.values()) if (call.parentRequestId === id) call.controller.abort();

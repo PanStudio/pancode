@@ -95,6 +95,7 @@ export function requestRunRole(req: RunRoleRequest, resolveFacts?: AgentRoleFact
 		{
 			agentId: req.agentId,
 			...(req.gate !== undefined ? { gate: req.gate } : {}),
+			...(req.readOnly === true ? { readOnly: true } : {}),
 			...(req.resultContractOverride !== undefined ? { resultContractOverride: req.resultContractOverride } : {}),
 		},
 		facts,

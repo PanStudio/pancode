@@ -6,6 +6,7 @@ import { extensionToolName, resolveExtensionEntrypoint } from "@pancode/sdk/pack
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { parse as parseYaml } from "yaml";
+import { writeDiagnostic } from "../core/diagnostics.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
 import { shellQuote } from "../core/shell-quote.js";
@@ -155,6 +156,15 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 						message: `${name}: extension disabled, removed, replaced, or changed; restart after reviewing its installation`,
 					};
 				}
+				const { bundledPackBehindNotice } = await import("../domains/hub/hub-inventory.js");
+				const behind = bundledPackBehindNotice({
+					kind: "extension",
+					name: current.id,
+					version: current.version,
+					...(current.scope === "user" || current.scope === "project" ? { scope: current.scope } : {}),
+					cwd,
+				});
+				if (behind) writeDiagnostic(`${behind}\n`);
 				const activeVector = commandVector(current, tool);
 				const result = await runCommandVector(activeVector.file, [...activeVector.args, input], {
 					cwd,

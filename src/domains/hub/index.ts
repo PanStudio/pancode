@@ -40,6 +40,8 @@ export {
 	type HubKeptEgressPreset,
 } from "./hub-egress.js";
 export {
+	bundledPackBehindNotice,
+	bundledPackBehindVersion,
 	type HubComponent,
 	type HubCopy,
 	type HubCopyInspection,

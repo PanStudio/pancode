@@ -1417,3 +1417,90 @@ test("shadowed user copy keeps its own inactive reason and tool-drift state", as
 	equal(shadowedUserRow?.reason, "shadowed by the project copy");
 	deepStrictEqual(shadowedUserRow?.newSessionReasons, []);
 });
+
+test("eager runtime boot and readOnly tool calls never create absent declared fs.write roots", async (t) => {
+	const script = [
+		'import { existsSync } from "node:fs";',
+		"export default api => {",
+		'  api.on("turn_end", () => {});',
+		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
+		"};",
+	].join("\n");
+	const f = await fixture(t, script, {
+		api: 2,
+		commands: [],
+		events: ["turn_end"],
+		tools: [
+			{
+				name: "status",
+				description: "Read-only status",
+				actionClass: "execute",
+				readOnly: true,
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+		],
+		ui: [],
+		permissions: { fs: { read: ["workspace"], write: [".planning"] }, exec: false, net: false },
+	});
+	const runtime = new OperatorExtensions({
+		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
+		isIdle: () => true,
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		stateDir: () => path.join(f.env.dir, "state"),
+	});
+	t.after(() => runtime.dispose());
+	equal((await runtime.reload("startup")).status, "committed");
+	equal(existsSync(path.join(f.cwd, ".planning")), false, "boot must not create absent .planning");
+	const status = await runtime.tool("lab_status.v1", "status", {});
+	deepStrictEqual(JSON.parse(status.text), { exists: false });
+	equal(existsSync(path.join(f.cwd, ".planning")), false, "readOnly tool must not create absent .planning");
+	await runtime.dispose();
+	equal(existsSync(path.join(f.cwd, ".planning")), false, "dispose must leave no .planning");
+});
+
+test("non-readOnly extension tool creates absent declared fs.write root on demand and rebinds once", async (t) => {
+	const script = [
+		'import { existsSync, writeFileSync } from "node:fs";',
+		"export default api => {",
+		'  api.on("turn_end", () => {});',
+		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
+		'  api.tool("record", () => { writeFileSync(".planning/manifest.json", "{\\"ok\\":true}"); return { text: "saved" }; });',
+		"};",
+	].join("\n");
+	const f = await fixture(t, script, {
+		api: 2,
+		commands: [],
+		events: ["turn_end"],
+		tools: [
+			{
+				name: "status",
+				description: "Read-only status",
+				actionClass: "execute",
+				readOnly: true,
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+			{
+				name: "record",
+				description: "Write a planning record",
+				actionClass: "execute",
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+		],
+		ui: [],
+		permissions: { fs: { read: ["workspace"], write: [".planning"] }, exec: false, net: false },
+	});
+	const runtime = new OperatorExtensions({
+		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
+		isIdle: () => true,
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		stateDir: () => path.join(f.env.dir, "state"),
+	});
+	t.after(() => runtime.dispose());
+	equal((await runtime.reload("startup")).status, "committed");
+	equal(existsSync(path.join(f.cwd, ".planning")), false);
+	const saved = await runtime.tool("lab_status.v1", "record", {});
+	equal(saved.text, "saved");
+	equal(readFileSync(path.join(f.cwd, ".planning", "manifest.json"), "utf8"), '{"ok":true}');
+	const after = await runtime.tool("lab_status.v1", "status", {});
+	deepStrictEqual(JSON.parse(after.text), { exists: true });
+});

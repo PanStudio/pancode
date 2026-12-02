@@ -6,14 +6,25 @@ import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { spendSumsOf } from "../../core/telemetry/pricing.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
-import { applyTaskWorktree, discardIdleTaskWorktree, settleTaskWorktree } from "../../tools/task-worktree.js";
+import {
+	applyTaskWorktree,
+	discardIdleTaskWorktree,
+	settleTaskWorktree,
+	withWorktreeLandingOutcome,
+} from "../../tools/task-worktree.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
 import { acpToolActionClass } from "./admission-scope.js";
 import { endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { awaitEventDrain, LOCAL_RUN_NODE, runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
+import {
+	attendedMergeNeedsLandCard,
+	awaitEventDrain,
+	LOCAL_RUN_NODE,
+	runSettlementReceiptFields,
+	sealRouteDecision,
+} from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { classifyFailure, isContextOverflowFailure } from "./failure-classification.js";
 import { type GradeContract, type GradeFacts, grade } from "./grading.js";
@@ -388,9 +399,14 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			let worktreeReceipt: RunResultDraft["worktree"];
 			let accounted: TaskWorktreePreview | undefined;
 			if (req.taskWorktree !== undefined && finalOutcome === "succeeded") {
+				const attendedMergeNeedsCard = attendedMergeNeedsLandCard(
+					req.apply,
+					rt.options?.operatorAsk?.available() === true,
+					rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
+				);
 				worktreeReceipt = applyTaskWorktree({
 					worktree: req.taskWorktree,
-					apply: req.apply ?? "merge",
+					apply: attendedMergeNeedsCard ? "preserve" : (req.apply ?? "merge"),
 					protectedPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
 					// ACP delegation keeps no write record, so the host cannot tell the
 					// agent's new files from byproducts and commits every untracked file.
@@ -399,6 +415,19 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 						accounted = entry;
 					},
 				});
+				if (
+					attendedMergeNeedsCard &&
+					worktreeReceipt.reason === undefined &&
+					worktreeReceipt.commit !== undefined &&
+					(worktreeReceipt.changedPaths?.length ?? 0) > 0
+				) {
+					if (accounted !== undefined) settleTaskWorktree(req.taskWorktree, accounted);
+					const landing = await rt.grants.landKeptTask({
+						ref: req.taskWorktree.branch,
+						cwd: req.taskWorktree.root,
+					});
+					worktreeReceipt = withWorktreeLandingOutcome(worktreeReceipt, landing);
+				}
 				gradeFacts.landing = {
 					failure:
 						worktreeReceipt.reason === undefined

@@ -13,7 +13,7 @@ import type { CallFailureRecord } from "../core/call-failure.js";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
 import { type ModelRouteRefusal, modelRouteRefusalOf } from "../core/response-model-id.js";
 import type { TurnNoAnswerCause } from "../core/telemetry/enums.js";
-import { ToolNames } from "../core/tool-names.js";
+import { isHarnessExtensionToolName, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -39,6 +39,7 @@ import {
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
+import type { ToolRegistry } from "../tools/registry/contract.js";
 import { toolResultPresentationText } from "../tools/result-disposition.js";
 import { commandResultLines } from "./command-result.js";
 import type { AcpConsentAsk } from "./commands.js";
@@ -318,6 +319,17 @@ function isHostInfoNotice(level: unknown, noticeKey: unknown): boolean {
 
 function admissionReason(raw: string): string {
 	return ACP_ADMISSION_REASON_SET.has(raw) ? raw : ACP_ADMISSION_FALLBACK_REASON;
+}
+
+export function resolveDynamicToolActionClass(
+	registry: Pick<ToolRegistry, "get"> | undefined,
+	name: string,
+): string | undefined {
+	if (!isHarnessExtensionToolName(name) && !isMcpToolName(name)) return undefined;
+	const spec = registry?.get(name);
+	if (spec === undefined) return undefined;
+	if (isHarnessExtensionToolName(name) && spec.metadata?.readOnly === true) return "read";
+	return spec.baseActionClass;
 }
 
 export function toolKind(name: string | undefined, actionClass?: string): AcpToolKind {

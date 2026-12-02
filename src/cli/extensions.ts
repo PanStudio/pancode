@@ -33,6 +33,7 @@ import {
 	resolvePathGrants,
 } from "../domains/extensions/path-grants.js";
 import type { ExtensionWorkOptions } from "../domains/extensions/services/work.js";
+import { bundledPackBehindNotice } from "../domains/hub/index.js";
 import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
@@ -557,6 +558,7 @@ async function runHeadlessCommand(
 		isIdle: () => true,
 		onlyId: id,
 		onDiagnostic: (line) => process.stderr.write(`pancode: ${line}\n`),
+		behindBundledNotice: bundledPackBehindNotice,
 	});
 	const controller = new AbortController();
 	const cancel = (): void => {

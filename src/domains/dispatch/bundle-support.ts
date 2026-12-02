@@ -35,6 +35,15 @@ export function operatorContainedYolo(
 	return containedYolo(settings?.safety.autonomy ?? "default", effectiveYoloConfinement(settings?.safety));
 }
 
+/** Whether a merge-mode task worktree must pause at the Land card instead of auto-merging onto the checkout. */
+export function attendedMergeNeedsLandCard(
+	apply: DispatchRequest["apply"],
+	operatorAskAvailable: boolean,
+	settings: Readonly<ReturnType<ConfigContract["get"]>> | undefined | null,
+): boolean {
+	return (apply ?? "merge") === "merge" && operatorAskAvailable && !operatorContainedYolo(settings);
+}
+
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 1000;
 export const DEFAULT_RESILIENCE_COOLDOWN_MS = 15_000;
 /** The grant broker expires this long before the worker's own escalation timer. */

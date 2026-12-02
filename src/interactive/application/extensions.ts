@@ -10,6 +10,7 @@
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { bindExtensionOwnerNames, extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
+import { bundledPackBehindNotice } from "../../domains/hub/index.js";
 import { BUILTIN_SLASH_NAMES } from "../../session-control/slash-commands.js";
 import { createExtensionHostServices } from "../../tools/extension-host-services.js";
 import { runParkedInterview } from "../../tools/extension-interview.js";
@@ -74,6 +75,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 		? new OperatorExtensions({
 				...(extensionPane.pane ? { pane: extensionPane.pane } : {}),
 				builtinCommandNames: () => BUILTIN_SLASH_NAMES,
+				behindBundledNotice: bundledPackBehindNotice,
 				services: createExtensionHostServices({
 					providers: deps.providers,
 					telemetry: deps.telemetry,

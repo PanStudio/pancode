@@ -617,7 +617,7 @@ export async function collectDoctorFindings(options: DoctorCollectOptions = {}):
 
 function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
 	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
-	return entry.suggestedKey !== undefined ? `${base} — did you mean ${entry.suggestedKey}?` : base;
+	return entry.suggestedKey !== undefined ? `${base} -> ${entry.suggestedKey}` : base;
 }
 
 async function repairUnknownKeysInFile(
@@ -627,23 +627,41 @@ async function repairUnknownKeysInFile(
 	apply: (paths: ReadonlySet<string>) => UnknownSettingsKeyRepairResult,
 ): Promise<DoctorFinding[]> {
 	if (listed.keys.length === 0) return [];
-	const summary = listed.keys.map(formatUnknownKeyEntry).join(", ");
+	const toRename = listed.keys.filter((entry) => entry.suggestedKey !== undefined);
+	const toRemove = listed.keys.filter((entry) => entry.suggestedKey === undefined);
+	const renameSummary = toRename.map(formatUnknownKeyEntry).join(", ");
+	const removeSummary = toRemove.map(formatUnknownKeyEntry).join(", ");
+	const actionPhrase =
+		toRename.length > 0 && toRemove.length > 0
+			? `rename ${renameSummary} and remove ${removeSummary} in ${listed.file}`
+			: toRename.length > 0
+				? `rename ${toRename.length === 1 ? "unknown key" : "unknown keys"} in ${listed.file}: ${renameSummary}`
+				: `remove ${toRemove.length === 1 ? "unknown key" : "unknown keys"} from ${listed.file}: ${removeSummary}`;
 	if (!confirm) {
 		return [
 			{
 				ok: true,
 				level: "warn",
 				name,
-				detail: `confirmation required to remove ${summary} from ${listed.file}; run \`pancode doctor --fix --yes\``,
+				detail: `confirmation required to ${actionPhrase}; run \`pancode doctor --fix --yes\``,
 			},
 		];
 	}
-	const noun = listed.keys.length === 1 ? "unknown key" : "unknown keys";
-	if (!(await confirm(`Remove ${noun} from ${listed.file}: ${summary}?`))) {
+	const question = `${actionPhrase.charAt(0).toUpperCase()}${actionPhrase.slice(1)}?`;
+	if (!(await confirm(question))) {
 		return [];
 	}
 	const result = apply(new Set(listed.keys.map((entry) => entry.path)));
 	const out: DoctorFinding[] = [];
+	const renamed = result.renamed ?? [];
+	if (renamed.length > 0) {
+		out.push({
+			ok: true,
+			name,
+			detail: `renamed ${renamed.map((entry) => `${entry.from}${entry.line !== undefined ? ` (line ${entry.line})` : ""} -> ${entry.to}`).join(", ")}`,
+			repaired: true,
+		});
+	}
 	if (result.removed.length > 0) {
 		out.push({
 			ok: true,
@@ -657,7 +675,7 @@ async function repairUnknownKeysInFile(
 			ok: true,
 			level: "warn",
 			name: `${name} skipped`,
-			detail: `could not safely remove ${result.skipped.join(", ")} from ${listed.file}; edit the file directly`,
+			detail: `could not safely repair ${result.skipped.join(", ")} in ${listed.file}; edit the file directly`,
 		});
 	}
 	if (result.trustNotice !== undefined) {
@@ -680,14 +698,14 @@ async function repairUnknownKeysForDoctor(
 		"settings.yaml unknown keys",
 		listUnknownSettingsKeys(),
 		options.confirm,
-		removeUnknownSettingsKeys,
+		(paths) => removeUnknownSettingsKeys(paths, { renameSuggested: true }),
 	);
 	const projectFile = projectSettingsPath(workspaceRoot);
 	const projectFindings = await repairUnknownKeysInFile(
 		"project settings.yaml unknown keys",
 		listUnknownSettingsKeys(projectFile),
 		options.confirm,
-		(paths) => removeUnknownProjectSettingsKeys(workspaceRoot, paths),
+		(paths) => removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
 	return [...userFindings, ...projectFindings];
 }

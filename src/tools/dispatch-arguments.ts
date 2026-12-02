@@ -467,9 +467,31 @@ export function dispatchRequestsFromArgs(
 	// Independent intent failures cannot strand valid siblings (#433). Coupled
 	// modes retain atomic admission because removing a step changes their work.
 	const isolateIntentFailures = (args.mode === undefined || args.mode === "parallel") && args.review === undefined;
+	const isPipeline = args.mode === "pipeline";
 	for (let index = 0; index < tasks.length; index += 1) {
 		const item = tasks[index];
-		const itemArgs = dispatchTaskArgs(args, index) ?? { ...shared, task: item };
+		const itemArgs: Record<string, unknown> = dispatchTaskArgs(args, index) ?? { ...shared, task: item };
+		if (isPipeline) {
+			const itemRecord = isRecord(item) ? item : null;
+			const explicitWorktree = itemRecord !== null && Object.hasOwn(itemRecord, "worktree");
+			const explicitApply = itemRecord !== null && Object.hasOwn(itemRecord, "apply");
+			const rawAgent = stringArg(itemArgs, "agent");
+			const rawTask = stringArg(itemArgs, "task") ?? "";
+			const resolvedAgent =
+				rawAgent === undefined || rawAgent === "auto" ? jobBaselineAgentId(rawTask, itemArgs, options.hasAgent) : rawAgent;
+			const stageReadOnly = options.resolveFacts?.(resolvedAgent)?.capabilityClass === "read-only";
+			if (stageReadOnly) {
+				if (!explicitWorktree) Reflect.deleteProperty(itemArgs, "worktree");
+				if (!explicitApply) Reflect.deleteProperty(itemArgs, "apply");
+			} else {
+				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree !== true) {
+					itemArgs.worktree = true;
+				}
+				if (itemArgs.worktree === true && itemArgs.apply === undefined) {
+					itemArgs.apply = "preserve";
+				}
+			}
+		}
 		// A shared allowance over several members is inherited, not chosen for
 		// each of them; a one-task batch is the single-task form the tool
 		// normalizes every call into, so its shared value is that task's own.
