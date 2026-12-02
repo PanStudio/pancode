@@ -326,6 +326,12 @@ export function prepareStrippedArguments(
 		return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
 	if (envelopeResult.envelope !== undefined && args.detach === true)
 		return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
+	if (envelopeResult.envelope?.runs !== undefined && envelopeResult.envelope.runs < parsed.requests.length) {
+		return shapeRejection(
+			args,
+			`dispatch: envelope.runs (${envelopeResult.envelope.runs}) must be at least the task count (${parsed.requests.length})`,
+		);
+	}
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
