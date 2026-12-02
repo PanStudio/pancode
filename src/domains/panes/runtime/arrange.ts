@@ -363,15 +363,15 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		},
 
 		async closeTab(tabId: string): Promise<MuxCloseTabResult> {
+			const closedPanes: string[] = [];
+			const unconfirmed = { ok: false, closedTab: false, closedPanes, keptForeign: false };
 			const owned = ownedTabs.get(tabId);
-			if (!owned) return { ok: false, closedTab: false, closedPanes: [], keptForeign: false };
+			if (!owned) return unconfirmed;
 			return await attempt<MuxCloseTabResult>(
 				"closeTab",
 				async (live) => {
 					const livePanes = (await live.paneList(owned.workspaceId)).filter((pane) => pane.tabId === tabId);
 					const ownedPanes = livePanes.filter((pane) => registry.owns(pane.paneId));
-					const hasForeign = livePanes.some((pane) => !registry.owns(pane.paneId));
-					const closedPanes: string[] = [];
 					for (const pane of ownedPanes) {
 						const record = registry.byPaneId(pane.paneId);
 						await live.paneClose(pane.paneId);
@@ -383,19 +383,19 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 							exitedPanes.delete(displayName.toLowerCase());
 						}
 					}
-					// Only close an empty tab when no non-owned pane (user pane or self) shares it.
-					if (!hasForeign && livePanes.length === 0) {
-						await live.tabClose(tabId).catch(() => undefined);
-					}
-					ownedTabs.delete(tabId);
+					// The host removes an empty tab. Never close it wholesale: another pane can arrive during the loop.
+					const after = await live.snapshot();
+					const closedTab = !after.tabs.some((tab) => tab.tabId === tabId);
+					const remaining = after.panes.filter((pane) => pane.tabId === tabId);
+					if (!remaining.some((pane) => registry.owns(pane.paneId))) ownedTabs.delete(tabId);
 					return {
-						ok: !hasForeign || closedPanes.length > 0,
-						closedTab: !hasForeign,
+						ok: closedTab || closedPanes.length > 0,
+						closedTab,
 						closedPanes,
-						keptForeign: hasForeign,
+						keptForeign: remaining.some((pane) => !registry.owns(pane.paneId)),
 					};
 				},
-				{ ok: false, closedTab: false, closedPanes: [], keptForeign: false },
+				unconfirmed,
 			);
 		},
 

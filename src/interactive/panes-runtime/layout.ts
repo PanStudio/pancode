@@ -486,7 +486,7 @@ export function createPanesLayoutOperations(
 							closed: closedPanes.length,
 							labels: closedPanes,
 							kind: "pane",
-							keptForeign: true,
+							...(result.keptForeign ? { keptForeign: true } : {}),
 						};
 					}
 					if (result.keptForeign) {
@@ -495,7 +495,7 @@ export function createPanesLayoutOperations(
 							reason: `tab '${tab.name}' contains only panes PanCode did not open; nothing was closed`,
 						};
 					}
-					return { status: "not-found", target: trimmed };
+					return { status: "refused", reason: `could not confirm closure of tab '${tab.name}'` };
 				}
 				if (ctx.mux.forgetExited(trimmed)) {
 					return { status: "closed", closed: 1, labels: [trimmed], kind: "pane" };

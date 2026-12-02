@@ -190,7 +190,6 @@ export interface MuxClient {
 	tabCreate(request: MuxTabCreateRequest): Promise<{ tab: MuxTab; rootPane: MuxPane }>;
 	tabList(workspaceId?: string): Promise<ReadonlyArray<MuxTab>>;
 	tabFocus(tabId: string): Promise<void>;
-	tabClose(tabId: string): Promise<void>;
 	paneSwap(request: {
 		sourcePaneId: string;
 		targetPaneId: string;
@@ -652,9 +651,6 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 		},
 		async tabFocus(tabId: string): Promise<void> {
 			await call("tab.focus", { tab_id: tabId });
-		},
-		async tabClose(tabId: string): Promise<void> {
-			await call("tab.close", { tab_id: tabId });
 		},
 		async paneSwap(request: {
 			sourcePaneId: string;
