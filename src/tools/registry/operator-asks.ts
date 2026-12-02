@@ -78,8 +78,8 @@ export function createShellEgress(
 	queue: OperatorAskQueue,
 ) {
 	const sessions = new Map<string, { granted: Set<string>; denied: Set<string> }>();
-	/** One live ask per origin per session, shared by every launch waiting on it. */
-	const asks = new Map<string, Promise<boolean | "unasked">>();
+	/** One live ask per origin (or preset bundle) per session; waiters accept the result only when their own key was admitted. */
+	const asks = new Map<string, Promise<{ outcome: boolean | "unasked"; grantedKeys: ReadonlySet<string> }>>();
 	const sessionKey = (options: ToolInvokeOptions | undefined) => options?.sessionId ?? deps.currentSessionId?.() ?? "";
 	const session = (options: ToolInvokeOptions | undefined) => {
 		const key = sessionKey(options);
@@ -242,19 +242,27 @@ export function createShellEgress(
 		)
 			return "unasked";
 		const preset = egressPresetForOrigin(origin);
-		const askKey = `${sessionKey(options)}\u0000${preset !== null ? `preset:${preset}` : key}`;
-		const pending = asks.get(askKey);
-		if (pending !== undefined) return await pending;
+		const presetAskKey = preset !== null ? `${sessionKey(options)}\u0000preset:${preset}` : null;
+		const keyAskKey = `${sessionKey(options)}\u0000${key}`;
+		const pending = (presetAskKey !== null ? asks.get(presetAskKey) : undefined) ?? asks.get(keyAskKey);
+		if (pending !== undefined) {
+			const settled = await pending;
+			if (settled.grantedKeys.has(key)) return settled.outcome;
+			// The shared preset ask excluded this origin (e.g. policy denied it); fall through to its own park.
+			if (state.granted.has(key)) return "session";
+			if (state.denied.has(key)) return false;
+		}
+		const askKey = presetAskKey !== null && pending === undefined ? presetAskKey : keyAskKey;
 		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks, sourceCall)).then(
 			({ outcome, grantedKeys }) => {
 				if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
 				else if (outcome === false) for (const entry of grantedKeys) state.denied.add(entry);
-				return outcome;
+				return { outcome, grantedKeys: new Set(grantedKeys) as ReadonlySet<string> };
 			},
 		);
 		asks.set(askKey, asked);
 		try {
-			return await asked;
+			return (await asked).outcome;
 		} finally {
 			asks.delete(askKey);
 		}
