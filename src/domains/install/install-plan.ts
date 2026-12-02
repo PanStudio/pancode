@@ -299,10 +299,22 @@ function launcherRuns(file: string, root: string): boolean {
 	}
 }
 
+function shimRunsEntry(candidate: string, entry: string, realEntry: string | null): boolean {
+	try {
+		const stats = statSync(candidate);
+		if (!stats.isFile() || stats.size > 4096) return false;
+		const text = readFileSync(candidate, "utf8");
+		return text.includes(entry) || (realEntry !== null && text.includes(realEntry));
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The first `pancode` on PATH when it is not `launcher` or the entry it runs, so a shell
- * typing `pancode` reaches another install. Null when nothing shadows it, and when
- * `launcher` is not on disk, since then there is no launcher of ours to compare with.
+ * typing `pancode` reaches another install. Null when nothing shadows it, when `launcher`
+ * is not on disk or does not point to `entry`, or when the first `pancode` on PATH is a
+ * shim (such as `self-bin/pancode`) that already runs `entry`.
  */
 export function pancodeShadowing(launcher: string, entry: string, path = process.env.PATH ?? ""): string | null {
 	const real = (file: string): string | null => {
@@ -314,6 +326,9 @@ export function pancodeShadowing(launcher: string, entry: string, path = process
 	};
 	const ours = real(launcher);
 	if (ours === null) return null;
+	const realEntry = real(entry);
+	// Never assume an unrelated ~/.local/bin/pancode belongs to this running build.
+	if (realEntry !== null && ours !== realEntry && !shimRunsEntry(launcher, entry, realEntry)) return null;
 	const names = process.platform === "win32" ? ["pancode.cmd", "pancode.ps1", "pancode.exe", "pancode"] : ["pancode"];
 	for (const dir of path.split(delimiter)) {
 		if (!dir) continue;
@@ -321,7 +336,9 @@ export function pancodeShadowing(launcher: string, entry: string, path = process
 			const candidate = join(dir, name);
 			if (!existsSync(candidate)) continue;
 			const found = real(candidate);
-			return found === ours || found === real(entry) ? null : candidate;
+			if (found === ours || (realEntry !== null && found === realEntry) || shimRunsEntry(candidate, entry, realEntry))
+				return null;
+			return candidate;
 		}
 	}
 	return null;
