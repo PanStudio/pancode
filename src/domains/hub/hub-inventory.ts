@@ -67,10 +67,10 @@ export type HubOrigin =
  */
 export type HubCopyState = "loadable" | "disabled" | "shadowed" | "invalid" | "incompatible" | "damaged" | "untrusted";
 
-/** A newer catalog version, or the same version whose pinned bytes moved. */
+/** A newer catalog version, same version whose pinned bytes moved, or a newer bundled copy beside a local/imported copy. */
 export interface HubCopyUpdate {
 	version: string;
-	reason: "newer-version" | "changed-content";
+	reason: "newer-version" | "changed-content" | "behind-bundled";
 }
 
 export interface HubCopy {
@@ -499,6 +499,8 @@ export function bundledPackBehindNotice(pack: {
 	kind: HubEntryKind;
 	name: string;
 	version: string;
+	scope?: PluginScope;
+	cwd?: string;
 }): string | undefined {
 	const bundled = bundledPackBehindVersion(pack.kind, pack.name, pack.version);
 	if (bundled === undefined) return undefined;
@@ -506,7 +508,18 @@ export function bundledPackBehindNotice(pack: {
 	const key = `${ref}@${pack.version}`;
 	if (notifiedBehindBundled.has(key)) return undefined;
 	notifiedBehindBundled.add(key);
-	return `${pack.name} ${pack.version} is behind the bundled ${bundled}: pancode hub update ${ref}`;
+	let canHubUpdate = true;
+	if (pack.scope !== undefined) {
+		try {
+			const record = readHubInstallRecord(pack.name, { cwd: pack.cwd ?? process.cwd(), scope: pack.scope }, pack.kind);
+			canHubUpdate = typeof record?.origin === "object" && record.origin.kind === "catalog";
+		} catch {
+			canHubUpdate = false;
+		}
+	}
+	return canHubUpdate
+		? `${pack.name} ${pack.version} is behind the bundled ${bundled}: pancode hub update ${ref}`
+		: `${pack.name} ${pack.version} is behind the bundled ${bundled}`;
 }
 
 /**
@@ -534,7 +547,8 @@ function copyAvailableUpdate(
 		if (update) return update;
 	}
 	const bundled = bundledPackBehindVersion(copy.kind, copy.name, copy.version);
-	return bundled ? { version: bundled, reason: "newer-version" } : undefined;
+	if (!bundled) return undefined;
+	return { version: bundled, reason: fromCatalog ? "newer-version" : "behind-bundled" };
 }
 
 const INACTIVE_COPY_STATES: ReadonlySet<HubCopyState> = new Set([

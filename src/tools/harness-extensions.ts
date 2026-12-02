@@ -157,7 +157,13 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 					};
 				}
 				const { bundledPackBehindNotice } = await import("../domains/hub/hub-inventory.js");
-				const behind = bundledPackBehindNotice({ kind: "extension", name: current.id, version: current.version });
+				const behind = bundledPackBehindNotice({
+					kind: "extension",
+					name: current.id,
+					version: current.version,
+					...(current.scope === "user" || current.scope === "project" ? { scope: current.scope } : {}),
+					cwd,
+				});
 				if (behind) writeDiagnostic(`${behind}\n`);
 				const activeVector = commandVector(current, tool);
 				const result = await runCommandVector(activeVector.file, [...activeVector.args, input], {

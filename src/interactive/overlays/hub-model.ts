@@ -219,7 +219,9 @@ export function hubStatusLine(
 
 /** One phrase for a copy its catalog row has moved past. */
 function hubUpdateLabel(update: HubCopyUpdate): string {
-	return update.reason === "newer-version" ? `update ${update.version} available` : "changed content available";
+	if (update.reason === "newer-version") return `update ${update.version} available`;
+	if (update.reason === "behind-bundled") return `bundled ${update.version} is newer`;
+	return "changed content available";
 }
 
 /** The composer text a `use` on this component writes, or null when its use is another surface. */

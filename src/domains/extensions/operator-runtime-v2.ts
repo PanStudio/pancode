@@ -142,7 +142,13 @@ export interface OperatorRuntimeV2Options {
 	onDiagnostic?: (message: string) => void;
 	onReload?: (result: OperatorReloadResult, reason: ReloadReason) => void;
 	/** Optional notice when an invoked extension is older than the bundled copy in this build. */
-	behindBundledNotice?: (pack: { kind: "extension"; name: string; version: string }) => string | undefined;
+	behindBundledNotice?: (pack: {
+		kind: "extension";
+		name: string;
+		version: string;
+		scope?: "user" | "project";
+		cwd?: string;
+	}) => string | undefined;
 	/** Explicit headless invocation starts only its selected owner. */
 	onlyId?: string;
 	/**
@@ -1181,7 +1187,13 @@ export class OperatorExtensionRuntimeV2 {
 			(candidate): candidate is ApiV2Extension => isApiV2(candidate) && candidate.id === row.extensionId,
 		);
 		if (!entry) throw new Error("extension command unavailable");
-		const behind = this.options.behindBundledNotice?.({ kind: "extension", name: entry.id, version: entry.version });
+		const behind = this.options.behindBundledNotice?.({
+			kind: "extension",
+			name: entry.id,
+			version: entry.version,
+			...(entry.scope === "user" || entry.scope === "project" ? { scope: entry.scope } : {}),
+			cwd: this.context().workspace,
+		});
 		if (behind) this.report(behind);
 		const name = row.alias?.command ?? invocation.slice(invocation.lastIndexOf(":") + 1);
 		const details = { invocation, plugin: entry.plugin ?? null, takeover: row.replaces === "prompt" };
@@ -1256,6 +1268,10 @@ export class OperatorExtensionRuntimeV2 {
 			kind: "extension",
 			name: process.extension.id,
 			version: process.extension.version,
+			...(process.extension.scope === "user" || process.extension.scope === "project"
+				? { scope: process.extension.scope }
+				: {}),
+			cwd: this.context().workspace,
 		});
 		if (behind) this.report(behind);
 		const declared = process.declaration.tools.find((candidate) => candidate.name === name);
