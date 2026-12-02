@@ -506,20 +506,17 @@ async function fitHorizontalResize(
 	paneId: string,
 	share: number,
 	subject: string,
-): Promise<
-	{ ok: true; share: number; capped: boolean; effectiveWidth: number | null } | { ok: false; reason: string }
-> {
+): Promise<{ ok: true; share: number; capped: boolean } | { ok: false; reason: string }> {
 	const geometry = await client.paneLayout(paneId);
 	const effectiveWidth = anchorHorizontalResizeWidth(geometry, anchorPaneId, paneId);
-	if (effectiveWidth === null) return { ok: true, share, capped: false, effectiveWidth: null };
+	if (effectiveWidth === null) return { ok: true, share, capped: false };
 	const fitted = fitAnchorRightShare(effectiveWidth, share);
-	if (!fitted.ok) {
-		return {
-			ok: false,
-			reason: `${subject} would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
-		};
-	}
-	return { ok: true, share: fitted.share, capped: fitted.capped, effectiveWidth };
+	return fitted.ok
+		? fitted
+		: {
+				ok: false,
+				reason: `${subject} would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
+			};
 }
 
 /** Resize an owned pane while enforcing PanCode's 60-column floor on any horizontal split beside the anchor. */
