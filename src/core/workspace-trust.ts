@@ -241,13 +241,18 @@ export function projectSurfaceTrust(
 const AGENT_TRUST_WRITE_ERROR =
 	"project trust grants are operator-only and cannot be recorded from a process started under a PanCode agent; ask the operator to run /trust or pancode config trust";
 
+/** Throws when running under a PanCode agent process so callers can refuse before mutating trusted project files. */
+export function assertOperatorTrustWriter(): void {
+	if (startedUnderPancodeAgent()) throw new Error(AGENT_TRUST_WRITE_ERROR);
+}
+
 /** Operator-only writer. Callers must present the reviewed digest, never auto-approve on load. */
 export function recordProjectSurfaceTrust(
 	workspaceRoot: string,
 	surface: ProjectTrustSurface,
 	contentHash: string,
 ): void {
-	if (startedUnderPancodeAgent()) throw new Error(AGENT_TRUST_WRITE_ERROR);
+	assertOperatorTrustWriter();
 	if (!PROJECT_TRUST_SURFACES.includes(surface) || !SHA256.test(contentHash))
 		throw new Error("trust requires a full SHA-256 digest");
 	writeSurfaceApproval(workspaceRoot, surface, contentHash);
@@ -259,7 +264,7 @@ export function recordProjectSurfaceTrust(
  * reviewed. State with a record that pins no content falls back to its bytes.
  */
 export function recordProjectPackageTrust(snapshot: ProjectSurfaceSnapshot): void {
-	if (startedUnderPancodeAgent()) throw new Error(AGENT_TRUST_WRITE_ERROR);
+	assertOperatorTrustWriter();
 	const surface = snapshot.surface;
 	if (!isPackageSurface(surface)) throw new Error(`project ${surface} is not a package surface`);
 	if (snapshot.contentHash === null || !SHA256.test(snapshot.contentHash))
