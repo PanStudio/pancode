@@ -428,17 +428,35 @@ function sameRecord<T extends object>(a: T | null | undefined, b: T | null | und
 	return true;
 }
 
+function sameModelContextWindows(
+	a: ConnectionStatus["probeModelContextWindows"],
+	b: ConnectionStatus["probeModelContextWindows"],
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	const keysA = Object.keys(a);
+	if (keysA.length !== Object.keys(b).length) return false;
+	for (const key of keysA) {
+		const va = a[key];
+		const vb = b[key];
+		if (va?.default !== vb?.default || va?.long_context !== vb?.long_context) return false;
+	}
+	return true;
+}
+
 function sameConnectionStatus(a: ConnectionStatus | null, b: ConnectionStatus | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (
 		a.connection.id === b.connection.id &&
 		a.connection.defaultModel === b.connection.defaultModel &&
+		a.connection.contextTier === b.connection.contextTier &&
 		a.available === b.available &&
 		a.reason === b.reason &&
 		a.health?.status === b.health?.status &&
 		a.runtime?.id === b.runtime?.id &&
-		a.runtime?.tier === b.runtime?.tier
+		a.runtime?.tier === b.runtime?.tier &&
+		sameModelContextWindows(a.probeModelContextWindows, b.probeModelContextWindows)
 	);
 }
 

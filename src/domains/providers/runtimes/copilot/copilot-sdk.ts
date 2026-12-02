@@ -136,6 +136,7 @@ async function probeCopilotSdk(
 			models: [...snapshot.models],
 			modelsSource: "cache",
 			modelCapabilities,
+			...(snapshot.modelContextWindows ? { modelContextWindows: snapshot.modelContextWindows } : {}),
 			...(capabilityModelId
 				? { capabilityModelId, discoveredCapabilities: listedFor(capabilityModelId, connection) ?? {} }
 				: {}),

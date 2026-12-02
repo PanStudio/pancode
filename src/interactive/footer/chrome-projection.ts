@@ -118,7 +118,10 @@ export function projectFooterRenderState(
 ): FooterDashboardRenderState {
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
 	const frame = animationStep(ui.now);
-	const tierLabel = copilotContextTierLabel(route.connectionStatus?.connection);
+	const tierLabel = copilotContextTierLabel(route.connectionStatus?.connection, {
+		modelId: route.wireModelId ?? route.modelId,
+		modelContextWindows: route.connectionStatus?.probeModelContextWindows,
+	});
 	const routeLabel = formatConnectionLabel(route.connectionId ?? undefined, route.modelId ?? undefined, {
 		abbreviate: false,
 	});
