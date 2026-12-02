@@ -217,7 +217,12 @@ export function resolveDispatchEnvelopeStage(input: {
 			disabled: req.noSkills === true,
 			contextAttached: (tools) => canonicalContextAttached(connection.runtime, tools),
 		},
-		read: { roots: pathScope.workingContextPaths, outside: req.extraReadRoots ?? [] },
+		read: {
+			roots: pathScope.workingContextPaths,
+			outside: [
+				...new Set([...(req.externalReadRoot !== undefined ? [req.externalReadRoot] : []), ...(req.extraReadRoots ?? [])]),
+			],
+		},
 		sandbox: workerIsolation === "process" ? { ...sandbox, workerIsolation } : sandbox,
 	};
 	// The draft settles the tool list the permit is resolved over; its approval block is replaced below.
