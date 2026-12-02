@@ -328,6 +328,12 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 			`refused_cause=approval_timeout:${timedOut} (${timedOut === 1 ? "a call waited" : "calls waited"} for approval and no one answered in time)`,
 		);
 	}
+	const hubConfirmBlocked = (run.facts.blockedAttempts ?? []).filter((attempt) => attempt.ruleId === "hub-confirm");
+	if (hubConfirmBlocked.length > 0) {
+		labels.push(
+			`unrun_package_checks=${hubConfirmBlocked.length} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
+		);
+	}
 	const assessment = run.assessment;
 	if (assessment !== null) {
 		if (!assessment.firstPassSuccess) labels.push("first_pass=false");
