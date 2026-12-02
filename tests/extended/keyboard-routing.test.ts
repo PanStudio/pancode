@@ -23,6 +23,7 @@ import {
 	visibleWidth,
 } from "../../src/engine/tui.js";
 import { dockBodyRows } from "../../src/interactive/dock.js";
+import { createEditorSubmitController } from "../../src/interactive/editor-submit.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { createInteractiveInputRuntime } from "../../src/interactive/interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../../src/interactive/interactive-key-actions.js";
@@ -967,6 +968,78 @@ it("preserves literal boot input and queued submissions across the single-editor
 	terminal.input("a");
 	assert.equal(policyCalls, 1);
 	assert.equal(editor.getText(), "new drafta");
+});
+
+it("keeps a rejected queued boot command editable, replays later items, and surfaces its notice immediately (E6)", async () => {
+	const { terminal, tui, lease, recovered } = bootFixture();
+	terminal.input("/modle x");
+	terminal.input("\r");
+	terminal.input("fix the bug");
+	terminal.input("\r");
+	assert.equal(lease.editor.getText(), "");
+	assert.equal(lease.pending.render(100).length, 2);
+
+	const rejected: string[] = [];
+	const submitted: string[] = [];
+	const notices: string[] = [];
+	const dispatchCommand = (text: string) => {
+		if (text === "/modle x") {
+			rejected.push(text);
+			return "rejected" as const;
+		}
+		submitted.push(text);
+		return "accepted" as const;
+	};
+	const editorSubmit = createEditorSubmitController({
+		editor: lease.editor,
+		ui: tui,
+		io: { stdout: noop, stderr: noop },
+		chat: {
+			isStreaming: () => false,
+			whenSettled: async () => {},
+			submit: async () => {},
+			queueEntries: () => [],
+			clearQueuedFollowUps: () => [],
+		} as never,
+		dispatch: { snapshot: () => ({ running: [], recent: [] }), steer: noop } as never,
+		sessionTranscript: {
+			ensureSessionForLocalEntry: noop,
+			refreshChatContextFromSession: noop,
+			recordSubmittedTurn: noop,
+		},
+		chatPanel: { appendReplayBlock: noop },
+		dispatchCommand,
+		dispatchCommandAsync: async (text) => dispatchCommand(text),
+		expandSubmit: async (text) => ({ text, images: [] }),
+		notify: noop,
+	});
+
+	lease.registerApplicationInput(() => undefined);
+	const root = new VStack();
+	root.addChild(lease.editor);
+	assert.equal(
+		lease.adopt({
+			root,
+			editorChrome: {},
+			admitSubmission: (record) => editorSubmit.admitCapturedText(record.rawText, lease.abortSignal),
+			notice: (text) => notices.push(text),
+		}),
+		true,
+	);
+	await new Promise((resolve) => setImmediate(resolve));
+
+	assert.deepEqual(rejected, ["/modle x"]);
+	assert.equal(lease.editor.getText(), "/modle x");
+	assert.deepEqual(submitted, ["fix the bug"]);
+	assert.deepEqual(lease.pending.render(100), []);
+	assert.equal(notices.length, 1);
+	assert.match(notices[0] ?? "", /queued boot submission failed:.*needs correction/);
+	assert.deepEqual(lease.takeDiagnostics(), []);
+	await lease.close();
+	assert.equal(
+		recovered.some((line) => line.includes("queued boot submission failed")),
+		false,
+	);
 });
 
 it("cancels a real hub child review before its parent, without writes or global actions", () => {
