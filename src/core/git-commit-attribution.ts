@@ -314,7 +314,11 @@ hook_name=$(basename "$0")
 
 base_count=$${CONFIG_BASE_COUNT_ENV}
 case "$base_count" in
-  '' | *[!0-9]*) exit 0 ;;
+  '') exit 0 ;;
+  *[!0-9]*)
+    printf '%s\\n' '[pancode:attribution] invalid managed hook environment' >&2
+    exit 0
+    ;;
   0) unset GIT_CONFIG_COUNT ;;
   *)
     GIT_CONFIG_COUNT=$base_count
