@@ -8,8 +8,12 @@
  */
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
+import { withoutRepositoryEnv } from "../../core/internal-git.js";
+import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
+import { extractPatchHunks } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
@@ -225,9 +229,77 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 
 export type SubmissionFact = Omit<BodyOf<"submission">, "kind" | "member">;
 
-/** Record a host-stamped worktree submission for one member on an open collective held by this process. */
-export function recordSubmission(seat: LedgerSeat, fact: SubmissionFact): string | null {
-	const ledger = heldLedger(seat.ledger);
+export interface SubmissionGitFacts {
+	tree: string;
+	patch: string;
+	hunks: string[];
+}
+
+function runSubmissionGitBytes(cwd: string, args: string[]): Buffer {
+	return gitExecFileSync(["-C", cwd, ...args], {
+		stdio: ["ignore", "pipe", "pipe"],
+		timeout: 30_000,
+		...TOOL_SESSION_SPAWN,
+		env: dropHostTerminalEnv(withoutRepositoryEnv()),
+	});
+}
+
+function stableSubmissionPatchId(diffText: string): string {
+	if (diffText.trim().length === 0) return "";
+	const out = gitExecFileSync(["patch-id", "--stable"], {
+		input: diffText,
+		encoding: "utf8",
+		stdio: ["pipe", "pipe", "pipe"],
+		timeout: 30_000,
+		...TOOL_SESSION_SPAWN,
+		env: dropHostTerminalEnv(withoutRepositoryEnv()),
+	}).trim();
+	const id = out.split(/\s+/u)[0] ?? "";
+	return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(id) ? id : "";
+}
+
+/**
+ * Compute tree, stable patch id and bounded hunk digests for `base..commit`.
+ * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
+ */
+export function submissionGitFacts(gitCwd: string, base: string, commit: string): SubmissionGitFacts | null {
+	const tree = runSubmissionGitBytes(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`])
+		.toString("utf8")
+		.trim();
+	const baseTree = runSubmissionGitBytes(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`])
+		.toString("utf8")
+		.trim();
+	if (tree === baseTree) return null;
+	const diffText = runSubmissionGitBytes(gitCwd, [
+		"diff",
+		"--no-color",
+		"--no-ext-diff",
+		"--src-prefix=a/",
+		"--dst-prefix=b/",
+		`${base}..${commit}`,
+	]).toString("utf8");
+	return { tree, patch: stableSubmissionPatchId(diffText), hunks: extractPatchHunks(diffText) };
+}
+
+/** Summarize declared host verification checks as submission check `{ id, status }`. */
+export function submissionCheckSummary(
+	hv: { status: string; checks: ReadonlyArray<{ check: string }> } | undefined,
+): SubmissionFact["check"] {
+	if (hv === undefined || hv.checks.length === 0) return undefined;
+	const first = hv.checks[0];
+	const id = (
+		hv.checks.length === 1 && first !== undefined ? first.check : hv.checks.map((c) => c.check).join(",")
+	).slice(0, 128);
+	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
+	return { id, status };
+}
+
+/** Record a host-stamped worktree submission for one member on an open collective. */
+export function recordSubmission(
+	seat: Omit<LedgerSeat, "ledger"> & { ledger: string | AgentLedger },
+	fact: SubmissionFact,
+): string | null {
+	const ledger = typeof seat.ledger === "string" ? heldLedger(seat.ledger) : seat.ledger;
 	if (ledger === undefined || ledger.state !== "open") return null;
 	const view = ledger.collective(seat.collective);
 	if (view === undefined || view.close !== undefined) return null;

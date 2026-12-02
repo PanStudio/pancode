@@ -285,6 +285,7 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.proposals.set(entry.id, proposal);
 		acc.view.board.proposals.push(proposal);
 	},
+	submit: () => undefined,
 	submission: (acc, { id, seq, at, task, body: { kind: _, ...submission } }) => {
 		acc.view.board.submissions ??= [];
 		acc.view.board.submissions.push({

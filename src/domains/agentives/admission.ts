@@ -202,6 +202,12 @@ export function checkProposedBody(
 			return refs.length === 1 ? null : "review cites exactly the entry it reviews in refs";
 		case "graph.propose":
 			return checkGraphProposal(view, body, author);
+		case "submit": {
+			if (author.principal !== "member" || author.member === undefined)
+				return "only a seated collective member may submit";
+			if (view.policy.form !== "peers") return "mid-run submit is only supported in a peers collective";
+			return null;
+		}
 		default:
 			return null;
 	}

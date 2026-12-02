@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { existsSync } from "node:fs";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
+import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
@@ -15,15 +18,21 @@ import {
 	type LedgerSeatRef,
 	type LedgerViewEntry,
 	memberPageSource,
+	recordSubmission,
 	type SeatJoin,
+	submissionCheckSummary,
+	submissionGitFacts,
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
 import { AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import type { EffectiveSettings } from "./envelope-stage.js";
+import { runHostVerification } from "./host-verification.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
+import { captureWorkspaceSnapshot } from "./workspace-checkpoint.js";
 
 /**
  * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
@@ -113,6 +122,12 @@ export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "m
 	}
 }
 
+function seatProposalGuard(seat: AttemptLedgerSeat): LedgerProposalAnswer | null {
+	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
+	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
+	return null;
+}
+
 /**
  * Admit one proposal from the seat's worker. A failing review is also kept past the dispatch as a dispute in the
  * project's claims log (#406).
@@ -123,13 +138,84 @@ export function proposeFromSeat(
 	flow: FlowRestrictionSet | undefined,
 	projectCwd: string,
 ): LedgerProposalAnswer {
-	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
-	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
-	const admitted = seat.ledger.propose(seat.ingress, proposal, flow);
+	const refused = seatProposalGuard(seat);
+	if (refused !== null) return refused;
+	const admitted = seat.ledger.propose(seat.ingress as LedgerIngress, proposal, flow);
 	if (!admitted.ok) return { refusal: admitted.code, reason: admitted.reason };
 	if (admitted.entry.body.kind === "review" && !admitted.entry.body.passed)
 		recordDispute(seat, admitted.entry, projectCwd);
 	return { id: admitted.entry.id };
+}
+
+export interface SubmitFromSeatContext {
+	projectCwd: string;
+	taskWorktree?: DispatchRequest["taskWorktree"];
+	resolvedVerification?: DispatchRequest["resolvedVerification"];
+	settings?: EffectiveSettings;
+}
+
+/**
+ * Answer a member's mid-run `submit` proposal: validate eligibility via the ledger's admission rules, require an
+ * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, run declared host
+ * checks under the candidate host-check sandbox policy, admit the `submit` entry through `proposeFromSeat`, and
+ * synchronously append the host-stamped `submission` whose exposure entry is that `submit`.
+ */
+export async function submitFromSeat(
+	seat: AttemptLedgerSeat,
+	proposal: LedgerProposal,
+	flow: FlowRestrictionSet | undefined,
+	context: SubmitFromSeatContext,
+): Promise<LedgerProposalAnswer> {
+	const refused = seatProposalGuard(seat);
+	if (refused !== null) return refused;
+	const precheck = seat.ledger.validateProposal(seat.ingress as LedgerIngress, proposal);
+	if (precheck !== null) return { refusal: precheck.code, reason: precheck.reason };
+	const worktree = context.taskWorktree;
+	if (worktree === undefined || !existsSync(worktree.path)) {
+		return { refusal: "invalid", reason: "mid-run submit requires a member running in its own worktree" };
+	}
+	const runId = seat.run ?? seat.attempt;
+	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
+	const snapshot = captureWorkspaceSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
+	const facts = submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
+	if (facts === null) {
+		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
+	}
+	let check: ReturnType<typeof submissionCheckSummary>;
+	const resolvedVerification = context.resolvedVerification;
+	if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
+		const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
+		const sharedVenv = hasSharedWorktreeVenv(worktree);
+		const hv = await runHostVerification({
+			runId: `${runId}-submit-${snapshot.commit.slice(0, 12)}`,
+			request: { resolvedVerification, taskWorktree: worktree },
+			workerSuccessful: true,
+			...(shellSandbox !== undefined ? { shellSandbox } : {}),
+			...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
+			onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`mid-run submit host checks for ${runId}`, error),
+		});
+		check = submissionCheckSummary(hv);
+	}
+	const admitted = proposeFromSeat(seat, proposal, flow, context.projectCwd);
+	if ("refusal" in admitted) return admitted;
+	const builtOn = proposal.body.kind === "submit" ? proposal.body.builtOn : undefined;
+	const submissionId = recordSubmission(
+		{ ledger: seat.ledger, collective: seat.ref.collective, member: seat.member },
+		{
+			commit: snapshot.commit,
+			tree: facts.tree,
+			base: worktree.base,
+			run: runId,
+			end: admitted.id,
+			midRun: true,
+			seen: seat.confirmedCursor?.() ?? 0,
+			patch: facts.patch,
+			hunks: facts.hunks,
+			...(check === undefined ? {} : { check }),
+			...(builtOn === undefined ? {} : { builtOn }),
+		},
+	);
+	return { id: submissionId ?? admitted.id };
 }
 
 function recordDispute(seat: AttemptLedgerSeat, review: LedgerViewEntry, projectCwd: string): void {

@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
 import { factKnownValue } from "../core/telemetry/known.js";
-import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	closeCollective,
-	extractPatchHunks,
 	readCollective,
 	recordSubmission,
-	type SubmissionFact,
 	skipTasks,
+	submissionCheckSummary,
+	submissionGitFacts,
 } from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
@@ -47,7 +44,7 @@ import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
 import { discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
-import { git, gitBytes } from "./worktree-git.js";
+import { git } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -414,31 +411,6 @@ function envelopeLimitsFor(
 	};
 }
 
-function submissionCheckFromReceipt(run: CompletedRun): SubmissionFact["check"] {
-	const hv = run.receipt.hostVerification;
-	if (hv === undefined || hv.checks.length === 0) return undefined;
-	const first = hv.checks[0];
-	const id = (
-		hv.checks.length === 1 && first !== undefined ? first.check : hv.checks.map((c) => c.check).join(",")
-	).slice(0, 128);
-	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
-	return { id, status };
-}
-
-function stablePatchId(diffText: string): string {
-	if (diffText.trim().length === 0) return "";
-	const out = gitExecFileSync(["patch-id", "--stable"], {
-		input: diffText,
-		encoding: "utf8",
-		stdio: ["pipe", "pipe", "pipe"],
-		timeout: 30_000,
-		...TOOL_SESSION_SPAWN,
-		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	}).trim();
-	const id = out.split(/\s+/u)[0] ?? "";
-	return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(id) ? id : "";
-}
-
 /** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
 function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
@@ -483,31 +455,20 @@ function recordBatchWorktreeSubmissions(
 				);
 				continue;
 			}
-			const tree = git(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
-			const baseTree = git(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]);
-			if (tree === baseTree) continue;
-			const diffText = gitBytes(gitCwd, [
-				"diff",
-				"--no-color",
-				"--no-ext-diff",
-				"--src-prefix=a/",
-				"--dst-prefix=b/",
-				`${base}..${commit}`,
-			]).toString("utf8");
-			const patch = stablePatchId(diffText);
-			const hunks = extractPatchHunks(diffText);
-			const check = submissionCheckFromReceipt(run);
+			const facts = submissionGitFacts(gitCwd, base, commit);
+			if (facts === null) continue;
+			const check = submissionCheckSummary(run.receipt.hostVerification);
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
 				{
 					commit,
-					tree,
+					tree: facts.tree,
 					base,
 					run: run.receipt.runId,
 					end: end.entry,
 					seen: end.seen ?? 0,
-					patch,
-					hunks,
+					patch: facts.patch,
+					hunks: facts.hunks,
 					...(check === undefined ? {} : { check }),
 				},
 			);

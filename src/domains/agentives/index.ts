@@ -51,7 +51,15 @@ export type {
 export { foldLedger, pendingCollectiveDecisions, pendingGrants, unsettledCloseBlockers } from "./fold.js";
 export type { RefuseProposalResult } from "./graph-edits.js";
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
-export type { AttemptEnd, GrantFact, LedgerSeatRef, PeerCollective, SeatJoin, SubmissionFact } from "./host.js";
+export type {
+	AttemptEnd,
+	GrantFact,
+	LedgerSeatRef,
+	PeerCollective,
+	SeatJoin,
+	SubmissionFact,
+	SubmissionGitFacts,
+} from "./host.js";
 export {
 	assignSeat,
 	closeCollective,
@@ -64,6 +72,8 @@ export {
 	recordGrant,
 	recordSubmission,
 	skipTasks,
+	submissionCheckSummary,
+	submissionGitFacts,
 } from "./host.js";
 
 export type { LedgerIngress } from "./ledger.js";

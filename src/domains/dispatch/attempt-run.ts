@@ -168,7 +168,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			} else {
 				attempt.unsubscribeAgentLedger = subscribeBoard();
 			}
-			for (const post of heldLedgerPosts.splice(0)) post.answer(admitLedgerPost(post.proposal, post.flow));
+			for (const post of heldLedgerPosts.splice(0)) void admitLedgerPost(post.proposal, post.flow).then(post.answer);
 		}
 		identity = detectRunIdentity();
 		runRegistryRef.update(envelope.id, {

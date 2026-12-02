@@ -305,7 +305,8 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 						: classified.classification === "derived"
 							? `derived from ${classified.source.member}#${classified.source.id} (after cursor exposure)`
 							: `independent reproduction of ${classified.source.member}#${classified.source.id} (without cursor exposure)`;
-			return `${entry.id} submission tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)} ${check} [${tag}]`;
+			const prefix = body.midRun === true ? "mid-run submission" : "submission";
+			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)} ${check} [${tag}]`;
 		}
 		default:
 			return null;

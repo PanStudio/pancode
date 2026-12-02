@@ -249,7 +249,7 @@ describe("ledger tool", () => {
 			[{ action: "write" }, /action must be one of post, read; got 'write'/],
 			[
 				{ action: "post", kind: "note" },
-				/kind must be one of claim, release, finding, review, message, graph.propose; got 'note'/,
+				/kind must be one of claim, release, finding, review, message, graph.propose, submit; got 'note'/,
 			],
 			[{ action: "post", kind: "claim", scope: ["src"] }, /a claim requires intent/],
 			[{ action: "post", kind: "claim", intent: "x" }, /a claim requires scope/],
