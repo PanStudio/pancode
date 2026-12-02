@@ -11,6 +11,7 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { canonicalJson } from "./canonical-json.js";
 import { sha256Hex } from "./hash.js";
 import { relativePathEscapes } from "./path-containment.js";
@@ -577,6 +578,7 @@ export function approveOperatorProjectInstall(
 	baseline: ProjectInstallBaseline,
 	written: ReadonlyArray<{ id: string; contentDigest: string }>,
 ): boolean {
+	if (startedUnderPancodeAgent()) return false;
 	try {
 		const root = surfaceRoot(workspaceRoot, baseline.surface);
 		if (configRootRemoved()) return false;
