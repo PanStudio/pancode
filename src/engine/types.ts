@@ -8,8 +8,7 @@
  * document in the same commit.
  *
  * The agent types are PanCode's own: the transcript, events, tools, state and the agent surface
- * the turn loop works in, declared as far as PanCode uses them. `agent-core-parity.ts` holds them
- * interchangeable with pi-agent-core 1.7.0's while Pi's Agent still runs the loop.
+ * the turn loop (`loop.ts`) works in, declared as far as PanCode uses them.
  */
 
 import type {
@@ -151,11 +150,11 @@ export interface AgentState {
 	/** True from the start of a run until its `agent_end` listeners settle. */
 	readonly isStreaming: boolean;
 	/** The partial assistant message being streamed, if any. */
-	readonly streamingMessage?: AgentMessage;
+	readonly streamingMessage?: AgentMessage | undefined;
 	/** Ids of the tool calls running now. */
 	readonly pendingToolCalls: ReadonlySet<string>;
 	/** The error of the latest failed or aborted assistant turn, if any. */
-	readonly errorMessage?: string;
+	readonly errorMessage?: string | undefined;
 }
 
 /**
@@ -275,19 +274,19 @@ export interface AgentOptions {
 export interface EngineAgent {
 	readonly state: AgentState;
 	convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
-	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
+	transformContext?: ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined;
 	streamFunction: StreamFn;
-	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
-	onPayload?: SimpleStreamOptions["onPayload"];
-	onResponse?: SimpleStreamOptions["onResponse"];
-	onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
-	finishTurn?: FinishTurn;
-	prepareNextTurn?: PrepareNextTurn;
-	prepareNextTurnWithContext?: PrepareNextTurnWithContext;
-	sessionId?: string;
-	thinkingBudgets?: ThinkingBudgets;
+	getApiKey?: ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
+	onPayload?: SimpleStreamOptions["onPayload"] | undefined;
+	onResponse?: SimpleStreamOptions["onResponse"] | undefined;
+	onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"] | undefined;
+	finishTurn?: FinishTurn | undefined;
+	prepareNextTurn?: PrepareNextTurn | undefined;
+	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
+	sessionId?: string | undefined;
+	thinkingBudgets?: ThinkingBudgets | undefined;
 	transport: Transport;
-	maxRetryDelayMs?: number;
+	maxRetryDelayMs?: number | undefined;
 	steeringMode: QueueMode;
 	followUpMode: QueueMode;
 	/** The current run's abort signal, if a run is active. */
