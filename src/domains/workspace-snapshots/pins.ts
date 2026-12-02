@@ -29,6 +29,8 @@ export interface RewindRef {
 	state: "in-place" | "moved" | "gone" | "unknown";
 	/** The command that brings the ref back, for the operator to run; null while it is in place. */
 	recover: string | null;
+	/** True when confirming a rewind resets HEAD in place (before-the-land snapshots on the same branch). */
+	resetsWithRewind?: true;
 }
 
 /**
@@ -174,16 +176,26 @@ function branchRecovery(name: string, sha: string, now: RefState | null): Omit<R
 	};
 }
 
-function rewindRef(pin: SnapshotPin, now: RefState | null): RewindRef {
+/** Whether HEAD is currently on `pin`'s branch (or still detached) and has moved away from `pin.sha`. */
+export function headResetsInPlace(pin: Extract<SnapshotPin, { kind: "head" }>, now: RefState | null): boolean {
+	if (now === null || now.head === null || now.head.sha === pin.sha) return false;
+	return pin.branch !== undefined ? now.head.branch === pin.branch : now.head.branch === undefined;
+}
+
+function rewindRef(pin: SnapshotPin, now: RefState | null, resetsLandHead: boolean): RewindRef {
 	if (pin.kind === "branch") return { pin, ...branchRecovery(pin.name, pin.sha, now) };
 	if (pin.kind === "head") {
-		if (pin.branch !== undefined) return { pin, ...branchRecovery(pin.branch, pin.sha, now) };
+		const resets = resetsLandHead && headResetsInPlace(pin, now);
+		if (pin.branch !== undefined) {
+			return { pin, ...branchRecovery(pin.branch, pin.sha, now), ...(resets ? { resetsWithRewind: true } : {}) };
+		}
 		if (now?.head?.sha === pin.sha) return { pin, state: "in-place", recover: null };
 		const detached = now !== null && now.head !== null && now.head.branch === undefined;
 		return {
 			pin,
 			state: now === null ? "unknown" : "moved",
 			recover: detached ? `git reset ${pin.sha}` : `git switch --detach ${pin.sha}`,
+			...(resets ? { resetsWithRewind: true } : {}),
 		};
 	}
 	if (now?.stash.some((entry) => entry.sha === pin.sha)) return { pin, state: "in-place", recover: null };
@@ -200,12 +212,16 @@ function rewindRef(pin: SnapshotPin, now: RefState | null): RewindRef {
  * commands run: HEAD, branches, then stash entries oldest first, because
  * `git stash store` pushes onto the top and that order rebuilds the stack.
  */
-export function rewindRefs(pins: ReadonlyArray<SnapshotPin>, now: RefState | null): RewindRef[] {
+export function rewindRefs(
+	pins: ReadonlyArray<SnapshotPin>,
+	now: RefState | null,
+	resetsLandHead = false,
+): RewindRef[] {
 	const rank = (pin: SnapshotPin): number => (pin.kind === "head" ? 0 : pin.kind === "branch" ? 1 : 2);
 	return [...pins]
 		.sort(
 			(left, right) =>
 				rank(left) - rank(right) || (left.kind === "stash" && right.kind === "stash" ? right.index - left.index : 0),
 		)
-		.map((pin) => rewindRef(pin, now));
+		.map((pin) => rewindRef(pin, now, resetsLandHead));
 }

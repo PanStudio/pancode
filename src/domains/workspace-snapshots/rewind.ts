@@ -5,7 +5,14 @@ import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
-import { pinnedBranchNames, type RefState, type RewindRef, readRefState, rewindRefs } from "./pins.js";
+import {
+	headResetsInPlace,
+	pinnedBranchNames,
+	type RefState,
+	type RewindRef,
+	readRefState,
+	rewindRefs,
+} from "./pins.js";
 import { objectsCall, plumbingConfig, type Repository } from "./staging.js";
 import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
 
@@ -149,7 +156,7 @@ export async function placePins(
 	} catch {
 		// The preview still lists every pin and the command that recreates it.
 	}
-	return rewindRefs(pins, now);
+	return rewindRefs(pins, now, target.reason === "land");
 }
 
 /** Why `rel` cannot be written without destroying something the snapshot does not hold, or null. */
@@ -268,11 +275,7 @@ export async function applyRewind(options: {
 		const headPin = target.pins.find((pin) => pin.kind === "head");
 		if (headPin !== undefined) {
 			const now = await readRefState(repo.root, deadline, headPin.branch !== undefined ? [headPin.branch] : []);
-			const sameBranch =
-				headPin.branch !== undefined
-					? now.head?.branch === headPin.branch
-					: now.head !== null && now.head.branch === undefined;
-			if (sameBranch && now.head?.sha !== headPin.sha) {
+			if (headResetsInPlace(headPin, now)) {
 				await runGit(["reset", "--mixed", headPin.sha], { cwd: repo.root, deadline });
 			}
 		}

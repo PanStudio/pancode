@@ -246,13 +246,8 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 /** Rows the confirmation shows while the frame has not said how many it has. */
 const REWIND_DEFAULT_ROWS = 22;
 
-function resetsHead(record: WorkspaceSnapshotRecord, plan: RewindPlan): boolean {
-	return (
-		record.reason === "land" &&
-		plan.refs.some(
-			(ref) => ref.pin.kind === "head" && ref.state === "moved" && ref.recover?.startsWith("git reset ") === true,
-		)
-	);
+function resetsHead(plan: RewindPlan): boolean {
+	return plan.refs.some((ref) => ref.resetsWithRewind === true);
 }
 
 /**
@@ -274,7 +269,7 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 		rows.push(...wrapTextWithAnsi(theme.fg(token, text), contentWidth));
 	};
 	const changes = plan.restore.length + plan.remove.length;
-	const headResets = resetsHead(rawRecord, rawPlan);
+	const headResets = resetsHead(rawPlan);
 	rows.push(
 		chipRow(
 			theme,
@@ -291,12 +286,12 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 	} else if (changes === 0) {
 		wrap(
 			"info",
-			"Files already match this snapshot. Confirming resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first, so /rewind can undo this.",
+			"Files already match this snapshot. Confirming resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.",
 		);
 	} else if (headResets) {
 		wrap(
 			"info",
-			`Restores ${plan.restore.length} file${plan.restore.length === 1 ? "" : "s"}, removes ${plan.remove.length}, and resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first, so /rewind can undo this.`,
+			`Restores ${plan.restore.length} file${plan.restore.length === 1 ? "" : "s"}, removes ${plan.remove.length}, and resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.`,
 		);
 	} else {
 		wrap(
@@ -319,7 +314,7 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 	if (plan.refs.length > 0) {
 		rows.push(sectionRule(theme, contentWidth, "Pinned refs", { meta: String(plan.refs.length) }));
 		for (const ref of plan.refs) {
-			const autoReset = headResets && ref.pin.kind === "head";
+			const autoReset = ref.resetsWithRewind === true;
 			wrap(
 				"menuDescription",
 				`  ${pinLabel(ref.pin)} ${GLYPH.sep} ${REF_STATE_LABEL[ref.state]}${autoReset ? " (resets with rewind)" : ""}`,
@@ -335,7 +330,7 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 			? "Gitignored files are never touched. HEAD and your Git index reset to the pinned commit before the land."
 			: "Gitignored files are never touched. Your Git index, HEAD and branches do not change.",
 	);
-	if (plan.refs.some((ref) => ref.recover !== null && !(headResets && ref.pin.kind === "head")))
+	if (plan.refs.some((ref) => ref.recover !== null && ref.resetsWithRewind !== true))
 		wrap(
 			"annotation",
 			headResets
@@ -410,8 +405,7 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 
 export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOptions): OverlayHandle {
 	const body = new RewindConfirmBody(options.record, options.plan);
-	const actionable =
-		options.plan.restore.length + options.plan.remove.length > 0 || resetsHead(options.record, options.plan);
+	const actionable = options.plan.restore.length + options.plan.remove.length > 0 || resetsHead(options.plan);
 	let settled = false;
 	const focus = new RewindFocusBox(body, (data: string): void => {
 		if (settled || isKeyRelease(data)) return;
