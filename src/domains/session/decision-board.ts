@@ -165,12 +165,17 @@ export const DECISION_REFS_CAP = 32;
  * {@link DECISION_REFS_CAP}. Dispatch seals this onto each request it builds;
  * an empty board yields an empty list, which callers leave off the request.
  */
-export function activeDecisionRefs(board: ReadonlyArray<DecisionLedgerEntry>, sinceIso?: string): string[] {
+export function activeDecisionRefs(
+	board: ReadonlyArray<DecisionLedgerEntry>,
+	exclude?: ReadonlySet<string>,
+): string[] {
 	const refs = new Set<string>();
 	for (const entry of board) {
-		if (sinceIso !== undefined && entry.endedAt <= sinceIso) continue;
 		for (const decision of entry.decisions) {
-			if (decision.status === "active") refs.add(decisionRef(entry.interviewId, decision.key));
+			if (decision.status !== "active") continue;
+			const ref = decisionRef(entry.interviewId, decision.key);
+			if (exclude?.has(ref)) continue;
+			refs.add(ref);
 		}
 	}
 	return [...refs].sort().slice(0, DECISION_REFS_CAP);

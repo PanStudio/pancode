@@ -91,12 +91,37 @@ function readGitHeadCommit(cwd: string): string | null {
 function resolveHeadContent(gitDir: string, head: string): string | null {
 	if (!head.startsWith("ref:")) return head.length > 0 ? head : null;
 	const ref = head.slice("ref:".length).trim();
+	const dirs = [gitDir];
 	try {
-		return readFileSync(path.join(gitDir, ref), "utf8").trim() || null;
+		const common = readFileSync(path.join(gitDir, "commondir"), "utf8").trim();
+		if (common.length > 0) dirs.push(path.resolve(gitDir, common));
 	} catch {
-		// Packed ref or unborn branch: fall back to the ref name itself.
-		return ref;
+		// Standard non-worktree git directory has no commondir file.
 	}
+	for (const dir of dirs) {
+		try {
+			const sha = readFileSync(path.join(dir, ref), "utf8").trim();
+			if (sha.length > 0) return sha;
+		} catch {
+			// Loose ref absent; try next dir or packed-refs.
+		}
+	}
+	for (const dir of dirs) {
+		try {
+			const packed = readFileSync(path.join(dir, "packed-refs"), "utf8");
+			for (const line of packed.split(/\r?\n/u)) {
+				if (line.length === 0 || line.startsWith("#") || line.startsWith("^")) continue;
+				const space = line.indexOf(" ");
+				if (space > 0 && line.slice(space + 1).trim() === ref) {
+					return line.slice(0, space).trim();
+				}
+			}
+		} catch {
+			// No packed-refs in this dir.
+		}
+	}
+	// Unborn branch: fall back to the ref name until the first commit creates it.
+	return ref;
 }
 
 /**
@@ -312,17 +337,21 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		},
 	});
 	// Stamp each PanCode-spawned commit only with active decisions recorded since
-	// the previous commit in this session, so earlier unrelated ask_user choices
-	// do not bleed onto later commits.
+	// the previous commit in this session: when HEAD moves, exclude the exact
+	// refs handed to the spawn that moved HEAD so new decisions recorded after
+	// that commit still attach to the next commit.
 	let lastCommitHead = readGitHeadCommit(process.cwd());
-	let lastCommitAtIso: string | undefined;
+	const stampedDecisionRefs = new Set<string>();
+	let lastProvidedRefs: string[] = [];
 	setCommitDecisionRefsProvider(() => {
 		const currentHead = readGitHeadCommit(process.cwd());
 		if (currentHead !== null && currentHead !== lastCommitHead) {
 			lastCommitHead = currentHead;
-			lastCommitAtIso = new Date().toISOString();
+			for (const ref of lastProvidedRefs) stampedDecisionRefs.add(ref);
 		}
-		return activeDecisionRefs(decisionBoard.snapshot(), lastCommitAtIso);
+		const refs = activeDecisionRefs(decisionBoard.snapshot(), stampedDecisionRefs);
+		lastProvidedRefs = refs;
+		return refs;
 	});
 	// getSessionId alone never notices a /tree switch: it moves the active
 	// append point inside the same session, so the id-keyed cache above kept
@@ -336,7 +365,8 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		taskBoard.snapshot();
 		decisionBoard.invalidate();
 		lastCommitHead = readGitHeadCommit(process.cwd());
-		lastCommitAtIso = undefined;
+		stampedDecisionRefs.clear();
+		lastProvidedRefs = [];
 	});
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is
