@@ -441,7 +441,7 @@ export function prepareStrippedArguments(
 									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 								}
 							: {}),
-						connection: member.connection,
+						...(member.connection !== undefined ? { connection: member.connection } : {}),
 						...(member.model ? { model: member.model } : {}),
 						...(member.thinking ? { thinkingLevel: member.thinking as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
 						gate: { role: "member", group: "plan-preview", cycle: round },

@@ -45,21 +45,44 @@ export function councilSettingsFromArgs(
 			};
 		});
 	} else {
-		if (!Array.isArray(args.members)) return { ok: false, message: "council_members_out_of_range" };
+		if (!Array.isArray(args.members)) {
+			return {
+				ok: false,
+				message: `council_member_invalid: members must be an array of ${COUNCIL_MIN_MEMBERS} to ${COUNCIL_MAX_MEMBERS} seat objects`,
+			};
+		}
+		if (args.members.length < COUNCIL_MIN_MEMBERS || args.members.length > COUNCIL_MAX_MEMBERS) {
+			return {
+				ok: false,
+				message: `council_members_out_of_range: got ${args.members.length}, expected ${COUNCIL_MIN_MEMBERS} to ${COUNCIL_MAX_MEMBERS}`,
+			};
+		}
 		members = [];
-		for (const raw of args.members) {
-			if (!isRecord(raw)) return { ok: false, message: "council_members_out_of_range" };
-			const label = stringArg(raw, "label");
+		for (const [index, raw] of args.members.entries()) {
+			if (!isRecord(raw)) {
+				return { ok: false, message: `council_member_invalid: members[${index}] must be an object` };
+			}
+			const agent = stringArg(raw, "agent");
 			const connection = stringArg(raw, "connection");
-			if (label === undefined || connection === undefined || !COUNCIL_LABEL.test(label)) {
-				return { ok: false, message: "council_members_out_of_range" };
+			const rawLabel = stringArg(raw, "label");
+			const label = rawLabel ?? (agent !== undefined && COUNCIL_LABEL.test(agent) ? agent : undefined);
+			if (label === undefined || !COUNCIL_LABEL.test(label)) {
+				return {
+					ok: false,
+					message: `council_member_invalid: members[${index}] needs a label matching ${COUNCIL_LABEL.source}`,
+				};
+			}
+			if (connection === undefined && agent === undefined) {
+				return {
+					ok: false,
+					message: `council_member_invalid: members[${index}] needs connection or agent`,
+				};
 			}
 			const model = stringArg(raw, "model");
 			const thinking = stringArg(raw, "thinking");
-			const agent = stringArg(raw, "agent");
 			members.push({
 				label,
-				connection,
+				...(connection ? { connection } : {}),
 				...(model ? { model } : {}),
 				...(thinking ? { thinking } : {}),
 				...(agent ? { agent } : {}),
@@ -67,7 +90,10 @@ export function councilSettingsFromArgs(
 		}
 	}
 	if (members.length < COUNCIL_MIN_MEMBERS || members.length > COUNCIL_MAX_MEMBERS) {
-		return { ok: false, message: "council_members_out_of_range" };
+		return {
+			ok: false,
+			message: `council_members_out_of_range: got ${members.length}, expected ${COUNCIL_MIN_MEMBERS} to ${COUNCIL_MAX_MEMBERS}`,
+		};
 	}
 	const labels = new Set<string>();
 	const known = new Set(deps.getAgentSpecs().map((spec) => spec.id));

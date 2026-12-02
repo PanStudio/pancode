@@ -140,8 +140,8 @@ export function coordinatorDispatchParameters() {
 
 const CouncilMemberSchema = Type.Object(
 	{
-		label: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" }),
-		connection: Type.String(),
+		label: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" })),
+		connection: Type.Optional(Type.String()),
 		model: Type.Optional(Type.String()),
 		thinking: Type.Optional(StringEnum(THINKING_LEVELS)),
 		agent: Type.Optional(Type.String({ description: "Agent this member runs as; defaults to the call's agent." })),

@@ -26,7 +26,7 @@ export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | 
 
 export interface DispatchCouncilMember {
 	label: string;
-	connection: string;
+	connection?: string;
 	model?: string;
 	thinking?: string;
 	color?: string;
