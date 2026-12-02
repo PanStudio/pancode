@@ -170,8 +170,8 @@ export function formatBudgetLine(preview: FleetRunPreview): string {
 	return `budget: admitted under ${ceiling}, ${renderUsdSpend(preview.budget.currentUsd, preview.budget.pricing)} spent, ${playbook}`;
 }
 
-/** The budget row in `formatBudgetLine`'s words, toned by how near the spend is to the session ceiling. */
-function budgetRows(preview: FleetRunPreview, width: number): string[] {
+/** The budget fact in `formatBudgetLine`'s words, toned by how near the spend is to the session ceiling. */
+function budgetFact(preview: FleetRunPreview): Fact {
 	const { ceilingUsd, currentUsd } = preview.budget;
 	const tone: Tone =
 		ceilingUsd <= 0
@@ -181,8 +181,7 @@ function budgetRows(preview: FleetRunPreview, width: number): string[] {
 				: currentUsd >= ceilingUsd * 0.8
 					? "warning"
 					: "neutral";
-	const value = formatBudgetLine(preview).slice("budget: ".length);
-	return factRows(pancodeTheme(), [{ label: "budget", value, tone }], width);
+	return { label: "budget", value: formatBudgetLine(preview).slice("budget: ".length), tone };
 }
 
 /** The worktree a resumed run continues in: the prior record's, else the prior run's own id. */
@@ -278,10 +277,7 @@ function layoutFleetRunApproval(
 	const waves = preview.waves.length;
 	const count = `${steps} ${steps === 1 ? "step" : "steps"} in ${waves} ${waves === 1 ? "wave" : "waves"}`;
 	const title = `${preview.name}: ${count} admitted${preview.resume === undefined ? "" : " to resume"}.`;
-	const verdict = [
-		...islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width),
-		...factRows(theme, [{ label: "isolation", value: isolationText(preview), tone: "info" }], width),
-	];
+	const verdict = islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width);
 	const body: string[] = [];
 	// Lineage, the resumed worktree, each step's route and boundary and the seal are provenance, read where runs carry
 	// their telemetry row (detailed); the other tiers keep the word `resumed` and one row per step.
@@ -321,7 +317,13 @@ function layoutFleetRunApproval(
 			),
 		);
 	}
-	const budget = budgetRows(preview, width);
+	// Where the run writes and what it may spend are pinned with the buttons, so a label never scrolls off without its
+	// value and Dispatch is live only while both are on screen.
+	const budget = factRows(
+		theme,
+		[{ label: "isolation", value: isolationText(preview), tone: "info" }, budgetFact(preview)],
+		width,
+	);
 	const buttons = [...budget, ...buttonRows];
 	if (rows <= 0 || rows > buttons.length) {
 		return { lines: islandFace(theme, { verdict, body, buttons }, width, rows, window), cramped: false };
