@@ -23,9 +23,12 @@ import {
 	settleCheckCall,
 	validationCommandOf,
 } from "./check-classifier.js";
+import { shellStatusMasked } from "./check-command-shape.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
-import { observedValidationCommand } from "./protected-artifacts.js";
+import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
+import { scanShellLike } from "./shell-scan.js";
+import { shellSteps } from "./shell-segments.js";
 
 /**
  * What a run's own tool calls show it did to the workspace.
@@ -486,6 +489,52 @@ function verifyCallSpelling(check: string, args: Record<string, unknown> | undef
 	return `${check} ${shellJoin(argv)}`;
 }
 
+/**
+ * Split a bash call's grounding checks into those attested by exit 0 (final unmasked `&&` chain or
+ * after `set -e` without `set +e`/`||`) vs. earlier checks whose exit status was overwritten.
+ */
+function splitGroundingBashChecks(
+	command: string,
+	statusAttributable: boolean,
+): { attributable: string[]; unattributable: string[] } {
+	const all = detectAllValidationCommands(command, "grounding");
+	if (all.length === 0) return { attributable: [], unattributable: [] };
+	if (statusAttributable) return { attributable: all, unattributable: [] };
+	if (shellStatusMasked(command)) return { attributable: [], unattributable: all };
+	const steps = shellSteps(scanShellLike(command, true));
+	if (steps.length === 0 || steps.some((step) => step.opens > 0 || step.closes > 0)) {
+		return { attributable: [], unattributable: all };
+	}
+	let tailStart = 0;
+	let errexitStart = -1;
+	for (let i = 0; i < steps.length; i += 1) {
+		const step = steps[i];
+		if (step === undefined) continue;
+		const argv = step.index === null ? [] : step.argv.slice(step.index);
+		if (argv[0] === "set") {
+			const setsE = argv.slice(1).some((a) => /^-[a-z]*e[a-z]*$/u.test(a) || a === "errexit");
+			const unsetsE = argv.slice(1).some((a) => /^\+[a-z]*e[a-z]*$/u.test(a));
+			if (setsE && !unsetsE && errexitStart === -1) errexitStart = i + 1;
+			if (unsetsE) errexitStart = -1;
+		}
+		if (i > 0 && steps[i - 1]?.joinedBy === ";") tailStart = i;
+	}
+	const start = errexitStart !== -1 && errexitStart <= tailStart ? errexitStart : tailStart;
+	const tailSteps = steps.slice(start);
+	const tailBad = tailSteps.some(
+		(step, idx) =>
+			step.joinedBy === "||" ||
+			step.joinedBy === "&" ||
+			(errexitStart === -1 && idx < tailSteps.length - 1 && step.joinedBy === ";"),
+	);
+	if (tailBad) return { attributable: [], unattributable: all };
+	const firstToken = tailSteps[0]?.tokens[0];
+	if (firstToken === undefined) return { attributable: [], unattributable: all };
+	const attributable = detectAllValidationCommands(command.slice(firstToken.start), "grounding");
+	const attSet = new Set(attributable);
+	return { attributable, unattributable: all.filter((cmd) => !attSet.has(cmd)) };
+}
+
 function resultDetails(result: unknown): Record<string, unknown> | undefined {
 	const details = result !== null && typeof result === "object" && "details" in result ? result.details : undefined;
 	return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : undefined;
@@ -731,8 +780,13 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			for (const target of reading.paths) mutatedPaths.add(target);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
-			if (effects.verificationCommand !== null)
+			if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
+				const split = splitGroundingBashChecks(reading.shellCommand, statusAttributable());
+				for (const cmd of split.attributable) verificationCommands.add(cmd);
+				for (const cmd of split.unattributable) unattributableVerificationCommands.add(cmd);
+			} else if (effects.verificationCommand !== null) {
 				(statusAttributable() ? verificationCommands : unattributableVerificationCommands).add(effects.verificationCommand);
+			}
 			if (effects.tool === ToolNames.Verify) {
 				verificationCommands.add("tool:verify");
 				// The check ran its resolved command, so that command grounds as the same text run through bash would.

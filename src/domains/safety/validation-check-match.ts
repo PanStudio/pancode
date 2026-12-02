@@ -696,6 +696,11 @@ export function groundingMatch(executable: string, args: ReadonlyArray<string>):
 		if (args.includes("--check") || args.includes("-c")) return "node --check";
 		return null;
 	}
+	const script = packageScriptRun(executable, args);
+	if (script !== null && script.script !== "test" && script.script.split(":").some(isVerificationScriptName)) {
+		const scope = script.selectors.map((selector) => `${selector} `).join("");
+		return `${script.manager} ${scope}run ${script.script}`;
+	}
 	if (executable === "tsc") return typescriptCheckMatch(args);
 	if (executable === "npx") {
 		const inner = npxInvocation(args);
