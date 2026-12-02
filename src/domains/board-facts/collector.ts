@@ -41,7 +41,19 @@ const MTIME_SLACK_MS = 1000;
 const DUCKDB_QUERY_TOOL = /^mcp_[a-z0-9_-]*duckdb[a-z0-9_-]*__(?:execute_)?query$/u;
 /** A dataset file named on a command line. */
 const COMMAND_DATA_PATH =
-	/(?:^|[\s'"=(])([^\s'"=;|&<>()]+\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))(?=$|[\s'");|&])/giu;
+	/(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))(?=$|[\s'");|&])/giu;
+/** An image file named on a command line. */
+const COMMAND_IMAGE_PATH =
+	/(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:png|jpe?g|svg|gif|webp))(?=$|[\s'");|&])/giu;
+
+function expandCommandPath(raw: string, cwd: string): string {
+	const tmp = process.env.TMPDIR?.trim();
+	if (tmp && (raw === "$TMPDIR" || raw.startsWith("$TMPDIR/") || raw.startsWith("${TMPDIR}/"))) {
+		const rest = raw.startsWith("${TMPDIR}/") ? raw.slice("${TMPDIR}/".length) : raw.slice("$TMPDIR".length).replace(/^\/+/u, "");
+		return resolve(tmp, rest);
+	}
+	return resolve(cwd, raw);
+}
 
 interface ToolRun {
 	/** When the call that ran these files returned, so a file written before it and after the run before it is its. */
@@ -63,6 +75,8 @@ interface TurnFacts {
 	runs: ToolRun[];
 	/** Paths write and edit changed; datasets among them count as written. */
 	written: string[];
+	/** Image paths bash commands named; checked by mtime without walking outside the workspace. */
+	namedImages: string[];
 	/** Dataset paths MCP calls named, touched when the pass finds the file. */
 	named: Array<{ path: string; kind: DatasetTouch }>;
 	touches: Map<string, Set<DatasetTouch>>;
@@ -161,6 +175,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			acted: false,
 			runs: [],
 			written: [],
+			namedImages: [],
 			named: [],
 			touches: new Map(),
 			queries: new Map(),
@@ -226,7 +241,12 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		else if ((name === ToolNames.Write || name === ToolNames.Edit) && ok && path !== null) turn.written.push(path);
 		else if (name === ToolNames.Bash && typeof args.command === "string") {
 			const cwd = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
-			const named = [...args.command.matchAll(COMMAND_DATA_PATH)].map((match) => resolve(cwd, match[1] as string));
+			const named = [...args.command.matchAll(COMMAND_DATA_PATH)].map((match) =>
+				expandCommandPath(match[1] as string, cwd),
+			);
+			for (const match of args.command.matchAll(COMMAND_IMAGE_PATH)) {
+				turn.namedImages.push(expandCommandPath(match[1] as string, cwd));
+			}
 			turn.runs.push({ endMs: now(), cwd, files: executedFiles(args.command, args.cwd, root), named });
 		} else if (name === ToolNames.RunScript && typeof args.script === "string") {
 			const cwd = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
@@ -331,18 +351,9 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			return shown(ran ?? path);
 		};
 		const changedFiles = new Map<string, ChangedFile>();
-		if (turn.acted) {
+		if (turn.acted)
 			for (const changed of await changedWorkspaceFiles(root, turn.startMs - MTIME_SLACK_MS, now))
 				changedFiles.set(changed.path, changed);
-			const rawTmp = process.env.TMPDIR?.trim();
-			if (rawTmp) {
-				const sessionTmp = resolve(rawTmp);
-				if (sessionTmp !== root && sessionTmp !== "/tmp" && sessionTmp !== "/var/tmp" && existsSync(sessionTmp)) {
-					for (const changed of await changedWorkspaceFiles(sessionTmp, turn.startMs - MTIME_SLACK_MS, now))
-						changedFiles.set(changed.path, changed);
-				}
-			}
-		}
 		for (const path of turn.written) {
 			if (changedFiles.has(path)) continue;
 			try {
@@ -350,6 +361,17 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 				changedFiles.set(path, { path, mtimeMs: info.mtimeMs, size: info.size });
 			} catch {
 				// Written and removed again within the turn.
+			}
+		}
+		for (const path of turn.namedImages) {
+			if (changedFiles.has(path)) continue;
+			try {
+				const info = await stat(path);
+				if (info.isFile() && info.mtimeMs >= turn.startMs - MTIME_SLACK_MS) {
+					changedFiles.set(path, { path, mtimeMs: info.mtimeMs, size: info.size });
+				}
+			} catch {
+				// Named image absent or removed within the turn.
 			}
 		}
 		// The store keeps the newest BOARD_FIGURES_MAX figures, so older images this turn wrote are not looked into.
@@ -433,7 +455,17 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			if (input.hook !== "turn_end" || current === null) return NO_EFFECTS;
 			const turn = current;
 			// A continuation of this user turn starts a fresh window: what this pass finds is already recorded.
-			current = { ...turn, startMs: now(), acted: false, runs: [], written: [], touches: new Map(), queries: new Map() };
+			current = {
+				...turn,
+				startMs: now(),
+				acted: false,
+				runs: [],
+				written: [],
+				namedImages: [],
+				named: [],
+				touches: new Map(),
+				queries: new Map(),
+			};
 			delete current.lastQuery;
 			if (!recording(turn)) return NO_EFFECTS;
 			queue = queue.then(() =>
