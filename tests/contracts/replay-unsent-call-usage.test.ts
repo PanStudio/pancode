@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { normalizeContext } from "../../src/engine/context.js";
 import { lockedSynthesisRepromptMessages } from "../../src/engine/loop-guard-synthesis.js";
+import type { AgentMessage } from "../../src/engine/types.js";
 import { assistantSessionPayload } from "../../src/session-control/chat-loop/messages.js";
 import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/session-replay-messages.js";
 

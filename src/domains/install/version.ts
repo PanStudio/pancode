@@ -16,7 +16,6 @@ export interface VersionInfo {
 	pancode: string;
 	node: string;
 	platform: string;
-	piAgentCore: string | null;
 	piAi: string | null;
 	piTui: string | null;
 }
@@ -29,7 +28,6 @@ export function getVersionInfo(): VersionInfo {
 		pancode: pkg.version ?? "0.0.0",
 		node: process.version,
 		platform: `${process.platform}-${process.arch}`,
-		piAgentCore: pkg.dependencies?.[PI_MONO_PACKAGES.agentCore] ?? null,
 		piAi: pkg.dependencies?.[PI_MONO_PACKAGES.ai] ?? null,
 		piTui: pkg.dependencies?.[PI_MONO_PACKAGES.tui] ?? null,
 	};

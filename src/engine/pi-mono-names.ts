@@ -11,7 +11,6 @@ import { resolvePackageRoot } from "../core/package-root.js";
  */
 
 export const PI_MONO_PACKAGES = {
-	agentCore: "@earendil-works/pi-agent-core",
 	ai: "@earendil-works/pi-ai",
 	tui: "@earendil-works/pi-tui",
 } as const;
@@ -24,6 +23,6 @@ export function readPiMonoVersion(): string {
 	const pkg = JSON.parse(readFileSync(join(resolvePackageRoot(), "package.json"), "utf8")) as {
 		dependencies?: Record<string, string>;
 	};
-	cachedPiMonoVersion = pkg.dependencies?.[PI_MONO_PACKAGES.agentCore] ?? "unknown";
+	cachedPiMonoVersion = pkg.dependencies?.[PI_MONO_PACKAGES.ai] ?? "unknown";
 	return cachedPiMonoVersion;
 }
