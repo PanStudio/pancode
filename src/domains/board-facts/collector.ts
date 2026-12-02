@@ -47,7 +47,7 @@ const COMMAND_IMAGE_PATH = /(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:png|jpe?g|svg|g
 
 function expandCommandPath(raw: string, cwd: string): string {
 	const tmp = process.env.TMPDIR?.trim();
-	const match = tmp ? /^\$(?:TMPDIR|\{TMPDIR\})(?:\/(.*))?$/u.exec(raw) : null;
+	const match = tmp ? /^\$(?:TMPDIR|\{TMPDIR\})(?:\/+(.*))?$/u.exec(raw) : null;
 	if (tmp && match !== null) return resolve(tmp, match[1] ?? "");
 	return resolve(cwd, raw);
 }
