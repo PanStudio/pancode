@@ -33,6 +33,7 @@ import {
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
+import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import {
@@ -102,6 +103,17 @@ export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge an
 
 type CompeteSettings = DispatchCompeteSettings;
 
+const PRESERVED_CANDIDATE_DIFF_MAX_BYTES = 16_384;
+
+interface PreservedCandidateDiff {
+	candidate: number;
+	runId: string;
+	ref: string;
+	stat: string;
+	diff: string;
+	truncated: boolean;
+}
+
 interface CompeteOutcome {
 	runs: CompletedRun[];
 	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
@@ -110,6 +122,30 @@ interface CompeteOutcome {
 	isolation: ContestIsolation;
 	board?: string | null;
 	needsDecision?: string;
+	preservedDiffs?: PreservedCandidateDiff[];
+}
+
+function truncateCandidateDiff(patch: string): { diff: string; truncated: boolean } {
+	if (Buffer.byteLength(patch, "utf8") <= PRESERVED_CANDIDATE_DIFF_MAX_BYTES) {
+		return { diff: patch, truncated: false };
+	}
+	let cut = patch.slice(0, PRESERVED_CANDIDATE_DIFF_MAX_BYTES);
+	while (Buffer.byteLength(cut, "utf8") > PRESERVED_CANDIDATE_DIFF_MAX_BYTES) {
+		cut = cut.slice(0, -128);
+	}
+	return { diff: `${cut}\n... [truncated]`, truncated: true };
+}
+
+function formatPreservedCandidateDiffs(preserved: ReadonlyArray<PreservedCandidateDiff>): string {
+	if (preserved.length === 0) return "";
+	const lines = ["Preserved candidate diffs (inspect with `git show <ref>` or `git diff HEAD..<ref>`):"];
+	for (const entry of preserved) {
+		lines.push(`- candidate ${entry.candidate} (${entry.runId}): ${entry.stat} · ref ${entry.ref}`);
+		if (entry.diff.length > 0) {
+			lines.push("```diff", entry.diff.trimEnd(), "```");
+		}
+	}
+	return `\n\n${lines.join("\n")}`;
 }
 
 function recordCandidateBoardSettlement(
@@ -605,6 +641,22 @@ export async function runCompete(
 					diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
 				};
 			});
+			const preservedDiffs: PreservedCandidateDiff[] = [];
+			for (let index = 0; index < candidateRuns.length; index += 1) {
+				const worktree = worktrees[index];
+				const run = candidateRuns[index];
+				const diff = candidateEvidence[index]?.diff ?? null;
+				if (worktree === undefined || run === undefined || diff === null || diff.stat === "no changes") continue;
+				const bounded = truncateCandidateDiff(diff.patch);
+				preservedDiffs.push({
+					candidate: worktree.index,
+					runId: run.receipt.runId,
+					ref: workspaceCheckpointRef("compete", `${group}:${worktree.index}`),
+					stat: diff.stat,
+					diff: bounded.diff,
+					truncated: bounded.truncated,
+				});
+			}
 			const judgePacket = buildCompeteJudgePacket(worktrees, candidateEvidence);
 			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
 				boardCloseOutcome = nextWinner !== null ? "succeeded" : "failed";
@@ -616,6 +668,7 @@ export async function runCompete(
 					isolation: effectiveIsolation,
 					board: board?.renderBoard(effectiveIsolation) ?? null,
 					...(needsDecision !== undefined ? { needsDecision } : {}),
+					...(nextWinner === null && preservedDiffs.length > 0 ? { preservedDiffs } : {}),
 				};
 			};
 			if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt))) {
@@ -1034,6 +1087,9 @@ export function competeResult(
 				digest: artifact.integrity.digest,
 			})),
 			...(outcome.needsDecision !== undefined ? { needsDecision: outcome.needsDecision } : {}),
+			...(outcome.preservedDiffs !== undefined && outcome.preservedDiffs.length > 0
+				? { preservedDiffs: outcome.preservedDiffs }
+				: {}),
 		},
 	};
 	const isolationNotice =
@@ -1053,9 +1109,10 @@ export function competeResult(
 		];
 		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
 	}
+	const preservedNote = formatPreservedCandidateDiffs(outcome.preservedDiffs ?? []);
 	return {
 		kind: "error",
-		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}\n\n${body}`,
+		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}${preservedNote}\n\n${body}`,
 		details,
 	};
 }
