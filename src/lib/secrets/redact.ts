@@ -18,6 +18,7 @@ import {
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
+	redactSubshellAssignments,
 	replaceSecretUrlParams,
 	secretUrlParamValues,
 	URL_USERINFO_PATTERNS,
@@ -62,7 +63,7 @@ const ASSIGNMENT_PATTERN: CredentialShape = {
 	// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
 	//
 	re: new RegExp(
-		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s"'\x60;,&|<>]{8,})`,
+		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))([^\s"'\x60;,&|<>]{8,})`,
 		"g",
 	),
 };
@@ -263,7 +264,9 @@ export function redactSecretsText(
 		keepAssignmentValue?: (value: string, before: string) => boolean;
 	},
 ): string {
-	let out = redactWholeQuotedSecrets(text, tally);
+	let out = redactSubshellAssignments(redactWholeQuotedSecrets(text, tally), "[redacted:assignment]", () => {
+		tally.count += 1;
+	});
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
 			if (!secretShapeHolds(pattern.kind, String(match[0]), String(match[1] ?? ""))) return String(match[0]);

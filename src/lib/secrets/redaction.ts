@@ -100,9 +100,55 @@ const SECRET_URL_SEMICOLON_VALUE_RE = new RegExp(`"?${stringRun(String.raw`[^;\s
 // case-sensitive, so `pass=0`, `compass` and `bypass` keep their values. A name run takes `-` as evidence's does, so the
 // `-` of `db-pass` stays in the run its `pass` word needs.
 const SECRET_ASSIGNMENT_RE = new RegExp(
-	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s;&|]+)`,
+	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
 	"gu",
 );
+
+function commandSubstitutionEnd(t: string, s: number): number {
+	const q: string[] = [""];
+	for (let i = s + 2; i < t.length; i += 1) {
+		const c = t[i];
+		if (c === "\n" || c === "\r") return -1;
+		const top = q[q.length - 1];
+		if (top === "'") {
+			if (c === "'") q[q.length - 1] = "";
+		} else if (top === '"') {
+			if (c === "\\") i += 1;
+			else if (c === '"') q[q.length - 1] = "";
+			else if (c === "$" && t[i + 1] === "(") {
+				q.push("");
+				i += 1;
+			}
+		} else if (c === "\\") i += 1;
+		else if (c === "'" || c === '"') q[q.length - 1] = c;
+		else if (c === "(") q.push("");
+		else if (c === ")") {
+			q.pop();
+			if (q.length === 0) return i + 1;
+		}
+	}
+	return -1;
+}
+
+/** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
+export function redactSubshellAssignments(text: string, marker: string, onHit?: () => void): string {
+	if (!text.includes("$(") || !text.includes("=")) return text;
+	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
+	const out: string[] = [];
+	let copied = 0;
+	for (let m = scan.exec(text); m !== null; m = scan.exec(text)) {
+		const prefix = m[1] ?? "";
+		if (!(m[2] ?? "").startsWith("$(")) continue;
+		const valStart = m.index + prefix.length;
+		const end = commandSubstitutionEnd(text, valStart);
+		if (end < 0) continue;
+		out.push(text.slice(copied, valStart), marker);
+		copied = end;
+		scan.lastIndex = end;
+		onHit?.();
+	}
+	return copied === 0 ? text : `${out.join("")}${text.slice(copied)}`;
+}
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
 // written. A bare `$name` counts only in the uppercase environment shape, and
@@ -153,10 +199,6 @@ const REDACTED_USERINFO_RE = /^(?:\[redacted(?::[a-z-]+)?\]|\uE000[\uE100-\uF8FF
 export function urlUserinfoHoldsSecret(secret: string): boolean {
 	return !ENV_REFERENCE_RE.test(secret) && !REDACTED_USERINFO_RE.test(secret);
 }
-
-function redactUnlessEnvReference(match: string, prefix: string, secret: string): string {
-	return ENV_REFERENCE_RE.test(secret) ? match : `${prefix}[redacted]`;
-}
 // The name match stays broad, since a missed secret leaks and a false positive only hides a value (SF-6). A name holding a
 // password, passphrase, secret, credential, auth or singular token word, glued or not, redacts every value that is not a
 // variable reference, whatever its shape; so does one holding access, api or private. `auth` stops short of `author` and
@@ -203,16 +245,22 @@ function plainShapedValue(value: string): boolean {
 	);
 }
 
+const TRAILING_QUOTE_TAIL_RE = /(?:\\[nrt])*['"]+$/u;
+
 function redactAssignment(match: string, prefix: string, secret: string): string {
 	const name = prefix.slice(0, -1);
 	const pass = PASS_ASSIGNMENT_NAME_RE.test(name);
 	const shaped = SHAPED_ASSIGNMENT_NAME_RE.test(name);
+	const tail = secret[0] !== "'" && secret[0] !== '"' ? (TRAILING_QUOTE_TAIL_RE.exec(secret)?.[0] ?? "") : "";
+	const core = tail.length > 0 ? secret.slice(0, -tail.length) : secret;
+	if (core.length === 0) return match;
 	const shown =
 		!STRICT_ASSIGNMENT_NAME_RE.test(name) &&
 		(pass || shaped) &&
-		(!pass || PLAIN_PASS_VALUE_RE.test(secret)) &&
+		(!pass || PLAIN_PASS_VALUE_RE.test(core)) &&
 		(!shaped || plainShapedValue(secret));
-	return shown ? match : redactUnlessEnvReference(match, prefix, secret);
+	if (shown) return match;
+	return ENV_REFERENCE_RE.test(core) && tail.length === 0 ? match : `${prefix}[redacted]${tail}`;
 }
 // Display hides the Authorization value, git host tokens and the command and header shapes. Other value shapes stay with
 // evidence redaction, whose markers name the kind.
@@ -254,39 +302,34 @@ function secretFlagStart(word: string): number | null {
 function redactSecretFlags(value: string): string {
 	// Consume each word once so repeated --token suffixes cannot restart a failing flag match.
 	const words = /[a-z0-9_-]+/giu;
-	const whitespace = /\s+/uy;
-	const argument = /[^\s;&|]+/uy;
+	const ws = /\s+/uy;
+	const arg = /[^\s;&|]+/uy;
 	const out: string[] = [];
 	let copied = 0;
-	for (let word = words.exec(value); word !== null; word = words.exec(value)) {
+	for (let w = words.exec(value); w !== null; w = words.exec(value)) {
 		const end = words.lastIndex;
-		let valueStart = end;
-		if (value[end] === "=") valueStart += 1;
+		let vs = end;
+		if (value[end] === "=") vs += 1;
 		else {
-			whitespace.lastIndex = end;
-			if (whitespace.exec(value) === null) continue;
-			valueStart = whitespace.lastIndex;
+			ws.lastIndex = end;
+			if (ws.exec(value) === null) continue;
+			vs = ws.lastIndex;
 		}
-		const dash = secretFlagStart(word[0]);
+		const dash = secretFlagStart(w[0]);
 		if (dash === null) continue;
-		// A value after whitespace belongs to a shell flag: a dash that opens the word, or a `--` run glued to text
-		// before it. One dash inside a word joins prose, as in "the 5M-token cap", whose next word is no secret;
-		// only `=` hands such a word its value (F-C15).
-		if (value[end] !== "=" && dash > 0 && word[0][dash - 1] !== "-" && word[0][dash + 1] !== "-") continue;
-		argument.lastIndex = valueStart;
-		if (argument.exec(value) === null) continue;
-		if (ENV_REFERENCE_RE.test(value.slice(valueStart, argument.lastIndex))) continue;
-		out.push(value.slice(copied, valueStart), "[redacted]");
-		copied = argument.lastIndex;
+		if (value[end] !== "=" && dash > 0 && w[0][dash - 1] !== "-" && w[0][dash + 1] !== "-") continue;
+		arg.lastIndex = vs;
+		if (arg.exec(value) === null || ENV_REFERENCE_RE.test(value.slice(vs, arg.lastIndex))) continue;
+		out.push(value.slice(copied, vs), "[redacted]");
+		copied = arg.lastIndex;
 		words.lastIndex = copied;
 	}
-	out.push(value.slice(copied));
-	return out.join("");
+	return `${out.join("")}${value.slice(copied)}`;
 }
 
 function isSecretUrlParamName(name: string): boolean {
 	const words = name.replace(URL_PARAM_WORD_BREAK_RE, "_").toLowerCase().split(URL_PARAM_WORD_SEPARATOR_RE);
-	return SECRET_URL_PARAM_NAME_RE.test(words.filter((word) => word.length > 0).join("_"));
+	return SECRET_URL_PARAM_NAME_RE.test(words.filter((w) => w.length > 0).join("_"));
 }
 
 /** The value spans of `?token=value` and of `;password=value` inside a URL. */
@@ -294,24 +337,24 @@ export function secretUrlParamValues(value: string): Array<{ start: number; end:
 	const found: Array<{ start: number; end: number }> = [];
 	if (!value.includes("=")) return found;
 	const scan = new RegExp(URL_PARAM_SCAN_RE);
-	const secrets = new RegExp(SECRET_URL_PARAM_VALUE_RE);
-	const semicolonSecrets = new RegExp(SECRET_URL_SEMICOLON_VALUE_RE);
+	const sec = new RegExp(SECRET_URL_PARAM_VALUE_RE);
+	const semi = new RegExp(SECRET_URL_SEMICOLON_VALUE_RE);
 	let inUrl = false;
-	for (let match = scan.exec(value); match !== null; match = scan.exec(value)) {
-		const name = match[1];
+	for (let m = scan.exec(value); m !== null; m = scan.exec(value)) {
+		const name = m[1];
 		if (name === undefined) {
-			inUrl = match[0] !== '"' && !/^\s/u.test(match[0]);
+			inUrl = m[0] !== '"' && !/^\s/u.test(m[0]);
 			continue;
 		}
-		const semicolon = match[0].startsWith(";");
-		if (value[scan.lastIndex] !== "=" || (semicolon && !inUrl) || !isSecretUrlParamName(name)) continue;
+		const isSemi = m[0].startsWith(";");
+		if (value[scan.lastIndex] !== "=" || (isSemi && !inUrl) || !isSecretUrlParamName(name)) continue;
 		const start = scan.lastIndex + 1;
-		const secret = semicolon ? semicolonSecrets : secrets;
-		secret.lastIndex = start;
-		if (!secret.exec(value)?.[0]) continue;
-		scan.lastIndex = secret.lastIndex;
-		if (ENV_REFERENCE_RE.test(value.slice(start, secret.lastIndex))) continue;
-		found.push({ start, end: secret.lastIndex });
+		const re = isSemi ? semi : sec;
+		re.lastIndex = start;
+		if (!re.exec(value)?.[0]) continue;
+		scan.lastIndex = re.lastIndex;
+		if (ENV_REFERENCE_RE.test(value.slice(start, re.lastIndex))) continue;
+		found.push({ start, end: re.lastIndex });
 	}
 	return found;
 }
@@ -326,8 +369,7 @@ export function replaceSecretUrlParams(value: string, replacement: (secret: stri
 		out.push(value.slice(copied, start), marker);
 		copied = end;
 	}
-	out.push(value.slice(copied));
-	return out.join("");
+	return `${out.join("")}${value.slice(copied)}`;
 }
 
 // Groups 1 and 2 are a string sequence's introducer and payload (OSC, DCS, SOS, PM, APC), which can carry any text. An
@@ -343,51 +385,47 @@ const ESCAPE_SEQUENCE_RE =
  * order, so the style after it is unchanged.
  */
 function redactStyledString(value: string): string {
-	const escapes: Array<{ at: number; sequence: string }> = [];
+	const esc: Array<{ at: number; seq: string }> = [];
 	let plain = "";
 	let copied = 0;
-	for (const match of value.matchAll(ESCAPE_SEQUENCE_RE)) {
-		plain += value.slice(copied, match.index);
-		copied = match.index + match[0].length;
-		const introducer = match[1];
-		const payload = match[2];
-		let sequence = match[0];
-		if (introducer !== undefined && payload !== undefined) {
-			// A visible name can lead into a value held here, and the patterns reading the visible text never see it.
-			const shown = headGuardAfter(plain) === null ? redactPlainSecretString(payload) : "[redacted]";
-			sequence = `\u001b${introducer}${shown}${match[0].slice(payload.length + 2)}`;
+	for (const m of value.matchAll(ESCAPE_SEQUENCE_RE)) {
+		plain += value.slice(copied, m.index);
+		copied = m.index + m[0].length;
+		let seq = m[0];
+		if (m[1] !== undefined && m[2] !== undefined) {
+			const shown = headGuardAfter(plain) === null ? redactPlainSecretString(m[2]) : "[redacted]";
+			seq = `\u001b${m[1]}${shown}${m[0].slice(m[2].length + 2)}`;
 		}
-		escapes.push({ at: plain.length, sequence });
+		esc.push({ at: plain.length, seq });
 	}
 	plain += value.slice(copied);
-	const redacted = redactPlainSecretString(plain);
-	const shorter = Math.min(plain.length, redacted.length);
+	const red = redactPlainSecretString(plain);
+	const min = Math.min(plain.length, red.length);
 	let head = 0;
-	while (head < shorter && plain[head] === redacted[head]) head += 1;
+	while (head < min && plain[head] === red[head]) head += 1;
 	let tail = 0;
-	while (tail < shorter - head && plain[plain.length - 1 - tail] === redacted[redacted.length - 1 - tail]) tail += 1;
-	const marker = redacted.slice(head, redacted.length - tail);
+	while (tail < min - head && plain[plain.length - 1 - tail] === red[red.length - 1 - tail]) tail += 1;
+	const marker = red.slice(head, red.length - tail);
 	const out: string[] = [];
-	let cursor = 0;
+	let cur = 0;
 	let placed = false;
-	for (const { at, sequence } of escapes) {
+	for (const { at, seq } of esc) {
 		if (!placed && at >= head) {
-			out.push(plain.slice(cursor, head), marker);
-			cursor = plain.length - tail;
+			out.push(plain.slice(cur, head), marker);
+			cur = plain.length - tail;
 			placed = true;
 		}
-		if (at > cursor) {
-			out.push(plain.slice(cursor, at));
-			cursor = at;
+		if (at > cur) {
+			out.push(plain.slice(cur, at));
+			cur = at;
 		}
-		out.push(sequence);
+		out.push(seq);
 	}
 	if (!placed) {
-		out.push(plain.slice(cursor, head), marker);
-		cursor = plain.length - tail;
+		out.push(plain.slice(cur, head), marker);
+		cur = plain.length - tail;
 	}
-	out.push(plain.slice(cursor));
-	return out.join("");
+	return `${out.join("")}${plain.slice(cur)}`;
 }
 
 /** Scrub credentials embedded in one string: URL userinfo, query params, `KEY=value`, and `--flag value`. */
@@ -477,37 +515,36 @@ export function redactQuotedSecrets(
  */
 function openQuotedSecret(text: string): { lead: number; value: number } | null {
 	if (!QUOTED_SECRET_WORD_RE.test(text)) return null;
-	let lineStart = text.length;
-	while (lineStart > 0 && !LINE_BREAK_RE.test(text.charAt(lineStart - 1))) lineStart -= 1;
-	// An open value sits on the last line, but its lead may start up to QUOTED_LEAD_WORDS words before it.
-	let scanStart = lineStart;
-	for (let words = 0; words < QUOTED_LEAD_WORDS; words += 1) {
-		while (scanStart > 0 && /\s/u.test(text.charAt(scanStart - 1))) scanStart -= 1;
-		while (scanStart > 0 && !/\s/u.test(text.charAt(scanStart - 1))) scanStart -= 1;
+	let ls = text.length;
+	while (ls > 0 && !LINE_BREAK_RE.test(text.charAt(ls - 1))) ls -= 1;
+	let ss = ls;
+	for (let w = 0; w < QUOTED_LEAD_WORDS; w += 1) {
+		while (ss > 0 && /\s/u.test(text.charAt(ss - 1))) ss -= 1;
+		while (ss > 0 && !/\s/u.test(text.charAt(ss - 1))) ss -= 1;
 	}
 	let open: { lead: number; value: number } | null = null;
 	for (const lead of [QUOTED_HEADER_LEAD_RE, QUOTED_VALUE_OPEN_RE]) {
 		const scan = new RegExp(lead);
-		scan.lastIndex = scanStart;
-		for (let match = scan.exec(text); match !== null; match = scan.exec(text)) {
-			const header = lead === QUOTED_HEADER_LEAD_RE;
-			const quote = (header ? match[1] : match[3]) ?? '"';
-			const name = (header ? match[2] : (match[1] ?? match[2])) ?? "";
-			const value = match.index + match[0].length;
-			if (value < lineStart) {
-				scan.lastIndex = match.index + 1;
+		scan.lastIndex = ss;
+		for (let m = scan.exec(text); m !== null; m = scan.exec(text)) {
+			const hdr = lead === QUOTED_HEADER_LEAD_RE;
+			const q = (hdr ? m[1] : m[3]) ?? '"';
+			const name = (hdr ? m[2] : (m[1] ?? m[2])) ?? "";
+			const val = m.index + m[0].length;
+			if (val < ls) {
+				scan.lastIndex = m.index + 1;
 				continue;
 			}
-			const close = text.indexOf(quote, value);
-			if (close >= 0 && close - value <= QUOTED_SECRET_CHARS) {
+			const close = text.indexOf(q, val);
+			if (close >= 0 && close - val <= QUOTED_SECRET_CHARS) {
 				scan.lastIndex = close + 1;
 				continue;
 			}
-			if (close < 0 && text.length - value <= QUOTED_SECRET_CHARS && isSecretUrlParamName(name)) {
-				if (open === null || match.index < open.lead) open = { lead: match.index, value };
+			if (close < 0 && text.length - val <= QUOTED_SECRET_CHARS && isSecretUrlParamName(name)) {
+				if (open === null || m.index < open.lead) open = { lead: m.index, value: val };
 				break;
 			}
-			scan.lastIndex = match.index + 1;
+			scan.lastIndex = m.index + 1;
 		}
 	}
 	return open;
@@ -536,9 +573,9 @@ function quotedSecretLeadStart(text: string): number | null {
 function redactPlainSecretString(value: string): string {
 	return redactTokenShapes(
 		redactSecretFlags(
-			redactUrlCredentials(redactQuotedSecrets(value)).replace(
+			redactSubshellAssignments(redactUrlCredentials(redactQuotedSecrets(value)), "[redacted]").replace(
 				SECRET_ASSIGNMENT_RE,
-				(match, prefix: string, secret: string) => redactAssignment(match, prefix, secret),
+				redactAssignment,
 			),
 		),
 	);
@@ -598,30 +635,28 @@ function lastClosingQuote(value: string, tokenStart: number): number {
  * shows held text: past the limit the frame only gains a marker, so a run that never ends cannot reveal what it holds.
  */
 export function holdUnresolvedUserinfo(value: string): string {
-	let tokenStart = value.length;
-	while (tokenStart > 0 && !/\s/u.test(value.charAt(tokenStart - 1))) tokenStart -= 1;
-	// One scan for every URL in the token: a token of 80,000 of them took 9.5 s per frame when each looked for itself.
+	let ts = value.length;
+	while (ts > 0 && !/\s/u.test(value.charAt(ts - 1))) ts -= 1;
 	const lastAt = value.lastIndexOf("@");
-	const from = Math.max(tokenStart, lastClosingQuote(value, tokenStart)) + 1;
-	// `from` is one past the token's start or a closing quote, and a `//` or `jdbc:` can open the token itself.
-	const scanFrom = Math.max(0, from - 1);
+	const scanFrom = Math.max(0, Math.max(ts, lastClosingQuote(value, ts)));
 	let keep = value.length;
 	const opener = new RegExp(AUTHORITY_OPENER_RE);
 	opener.lastIndex = scanFrom;
-	for (let match = opener.exec(value); match !== null; match = opener.exec(value)) {
-		const shown = shownUserinfoEnd(value, match.index + match[0].length, lastAt);
-		if (shown === null) continue;
-		keep = shown;
-		break;
+	for (let m = opener.exec(value); m !== null; m = opener.exec(value)) {
+		const shown = shownUserinfoEnd(value, m.index + m[0].length, lastAt);
+		if (shown !== null) {
+			keep = shown;
+			break;
+		}
 	}
-	// A percent-encoded or Oracle password has no literal `@` to show through, so all of it stays back until it resolves (#448).
 	for (const open of OPEN_USERINFO_RES) {
 		open.lastIndex = scanFrom;
-		const match = open.exec(value);
-		if (match !== null) keep = Math.min(keep, match.index + match[0].length);
+		const m = open.exec(value);
+		if (m !== null) keep = Math.min(keep, m.index + m[0].length);
 	}
-	if (keep === value.length) return value;
-	return `${value.slice(0, keep)}${value.length - keep > USERINFO_HOLD_LIMIT ? USERINFO_HOLD_MARKER : ""}`;
+	return keep === value.length
+		? value
+		: `${value.slice(0, keep)}${value.length - keep > USERINFO_HOLD_LIMIT ? USERINFO_HOLD_MARKER : ""}`;
 }
 
 /**
@@ -705,19 +740,19 @@ const FORMED_JDBC_ORACLE_RE = /jdbc:oracle:[a-z0-9]*(?::[^\s/@:"]*)?$/iu;
  * row whole, with the one character ahead of it that the pattern reads, or null (#448).
  */
 export function formingCredentialStart(text: string): number | null {
-	const starts: number[] = [];
+	const s: number[] = [];
 	const piece = openerPieceStart(text);
-	if (piece >= 0) starts.push(Math.max(0, piece - 1));
+	if (piece >= 0) s.push(Math.max(0, piece - 1));
 	const from = Math.max(0, text.length - OPEN_NAME_CHARS - 24);
 	const formed = FORMED_JDBC_ORACLE_RE.exec(text.slice(from));
-	if (formed !== null) starts.push(from + formed.index);
+	if (formed !== null) s.push(from + formed.index);
 	for (let at = Math.max(0, text.length - JDBC_ORACLE_LEAD.length + 1); at < text.length; at += 1) {
 		if (JDBC_ORACLE_LEAD.startsWith(text.slice(at).toLowerCase())) {
-			starts.push(at);
+			s.push(at);
 			break;
 		}
 	}
-	return starts.length === 0 ? null : Math.min(...starts);
+	return s.length === 0 ? null : Math.min(...s);
 }
 
 const CUT_TOKENS = 2;
@@ -758,7 +793,6 @@ export function dropCutHead(text: string, guard: CutHeadGuard): string {
 			guard.token = `${guard.token}${text.slice(start, at).slice(-NAME_TAIL_CHARS)}`.slice(-NAME_TAIL_CHARS);
 		if (at === text.length) break;
 		if (guard.inToken) {
-			// The next token is already covered for the cut token, whatever piece of a name it holds.
 			if (guard.tokens === CUT_TOKENS || !namesSecret(guard.token)) guard.tokens -= 1;
 			guard.token = "";
 		}
@@ -817,15 +851,28 @@ export function messageStopCompleted(stopReason: unknown): boolean {
 	return stopReason === "stop" || stopReason === "toolUse";
 }
 
+function mapNested(
+	v: unknown,
+	depth: number,
+	limit: string,
+	leaf: (s: string, key: string) => string,
+	onKey?: (val: unknown, key: string, d: number) => unknown,
+	key = "",
+): unknown {
+	if (onKey !== undefined) {
+		const hit = onKey(v, key, depth);
+		if (hit !== undefined) return hit;
+	}
+	if (typeof v === "string") return leaf(v, key);
+	if (depth > 8) return limit;
+	if (Array.isArray(v)) return v.map((item) => mapNested(item, depth + 1, limit, leaf, onKey, key));
+	if (!isRecord(v)) return v;
+	return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, mapNested(val, depth + 1, limit, leaf, onKey, k)]));
+}
+
 /** A partial structured value, such as forming tool arguments, any string of which may stop inside a URL. */
 export function holdUnresolvedStrings(value: unknown, depth = 0): unknown {
-	if (typeof value === "string") return holdUnresolvedUserinfo(value);
-	if (depth > 8) return USERINFO_HOLD_MARKER;
-	if (Array.isArray(value)) return value.map((item) => holdUnresolvedStrings(item, depth + 1));
-	if (!isRecord(value)) return value;
-	const out: Record<string, unknown> = {};
-	for (const [key, item] of Object.entries(value)) out[key] = holdUnresolvedStrings(item, depth + 1);
-	return out;
+	return mapNested(value, depth, USERINFO_HOLD_MARKER, holdUnresolvedUserinfo);
 }
 
 // The username token's shape at the very end of a stream that stopped. No `@` will come, and a frame's hold reads it as a host (#446).
@@ -885,13 +932,12 @@ export class UrlCredentialStreamFilter {
 	 */
 	private waiting = false;
 
-	private send(text: string, redact: (value: string) => string): string {
-		const joined = this.context + text;
-		const safe = redact(joined).slice(this.context.length);
-		let start = joined.length;
-		while (start > 0 && joined.length - start < APPEND_ONLY_CONTEXT_CHARS && !/\s/u.test(joined.charAt(start - 1)))
-			start -= 1;
-		this.context = joined.slice(start);
+	private send(text: string, redact: (v: string) => string): string {
+		const j = this.context + text;
+		const safe = redact(j).slice(this.context.length);
+		let s = j.length;
+		while (s > 0 && j.length - s < APPEND_ONLY_CONTEXT_CHARS && !/\s/u.test(j.charAt(s - 1))) s -= 1;
+		this.context = j.slice(s);
 		return safe;
 	}
 
@@ -963,15 +1009,15 @@ export class RedactedStringProjection {
 		let at = this.prefix.length;
 		if (from >= at) return this.openText.slice(from - at);
 		const parts = [this.openText];
-		for (const pieces of [this.loose, this.joined]) {
-			for (let index = pieces.length - 1; index >= 0; index -= 1) {
-				const piece = pieces[index] ?? "";
-				at -= piece.length;
+		for (const list of [this.loose, this.joined]) {
+			for (let i = list.length - 1; i >= 0; i -= 1) {
+				const p = list[i] ?? "";
+				at -= p.length;
 				if (at <= from) {
-					parts.push(piece.slice(from - at));
+					parts.push(p.slice(from - at));
 					return parts.reverse().join("");
 				}
-				parts.push(piece);
+				parts.push(p);
 			}
 		}
 		return this.text.slice(from);
@@ -1050,34 +1096,19 @@ export function isSecretArgKey(key: string): boolean {
 	return SECRET_KEY_RE.test(key);
 }
 
-/** Whether an argument key names an environment block, whose every string value is a candidate secret. */
-function isEnvironmentArgKey(key: string): boolean {
-	return ENV_KEY_RE.test(key);
-}
-
-function redactEnvironmentValue(value: unknown, depth: number): unknown {
-	if (depth > 8) return "[redacted nested values]";
-	if (typeof value === "string") return "[redacted]";
-	if (Array.isArray(value)) return value.map((item) => redactEnvironmentValue(item, depth + 1));
-	if (!isRecord(value)) return value;
-	const out: Record<string, unknown> = {};
-	for (const [childKey, childValue] of Object.entries(value)) {
-		out[childKey] = redactEnvironmentValue(childValue, depth + 1);
-	}
-	return out;
-}
-
 /** Project tool arguments for display only; execution and receipts retain the original values. */
 export function redactToolArgs(value: unknown, key = "", depth = 0): unknown {
-	if (isSecretArgKey(key)) return "[redacted]";
-	if (isEnvironmentArgKey(key)) return redactEnvironmentValue(value, depth);
-	if (typeof value === "string") return redactSecretString(value);
-	if (depth > 8) return "[redacted nested values]";
-	if (Array.isArray(value)) return value.map((item) => redactToolArgs(item, key, depth + 1));
-	if (!isRecord(value)) return value;
-	const out: Record<string, unknown> = {};
-	for (const [childKey, childValue] of Object.entries(value)) {
-		out[childKey] = redactToolArgs(childValue, childKey, depth + 1);
-	}
-	return out;
+	return mapNested(
+		value,
+		depth,
+		"[redacted nested values]",
+		redactSecretString,
+		(v, k, d) =>
+			isSecretArgKey(k)
+				? "[redacted]"
+				: ENV_KEY_RE.test(k)
+					? mapNested(v, d, "[redacted nested values]", () => "[redacted]")
+					: undefined,
+		key,
+	);
 }
