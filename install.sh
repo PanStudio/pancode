@@ -603,10 +603,13 @@ finish_install() {
 # plain terminal, says so once, and never downloads on first launch; `pancode panes install` retries.
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host identically.
-	if "$node_bin" "$entry" programs install herdr --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
-		ok "pane host ready: $("$node_bin" -e 'try { process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message || "herdr")); } catch { process.stdout.write("herdr"); }' "$work/workspace.out")"
+	pane_rc=0
+	"$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || pane_rc=$?
+	pane_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || pane_message=""
+	if [ "$pane_rc" -eq 0 ]; then
+		ok "${pane_message:-terminal panes ready}"
 	else
-		warn "the pane host (herdr) was not installed; PanCode runs in the plain terminal until you run: pancode panes install"
+		warn "${pane_message:-terminal panes were not set up; retry with: pancode panes install}. PanCode runs in the plain terminal until the pane host is installed"
 	fi
 }
 

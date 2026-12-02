@@ -10,9 +10,9 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.5. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.6. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.5), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.6), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -288,7 +288,7 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 
 A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway. Local runtimes probe the server, report the loaded models, and price usage as free; the compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
 
-When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -425,7 +425,7 @@ Tool results are bounded. Each reading tool has a size cap per call, and all of 
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/view` shows what the tools produced, a cut result in full included.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -605,13 +605,7 @@ pancode panes install
 pancode programs install yazi
 ```
 
-To join a Herdr session of your own as a guest, open a pane in your project, then run:
-
-```sh
-pancode --with-panes
-```
-
-The option joins the current Herdr session. It does not create a pane host from a plain terminal. For the files pane, also enable it in your PanCode settings:
+For the files pane, also enable it in your PanCode settings:
 
 ```yaml
 interface:
@@ -936,7 +930,7 @@ Some failures retry automatically and some never do:
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
-A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -1156,6 +1150,12 @@ A peer that runs its own tool loop is refused write-capable work unless you trus
 
 The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
 
+Since 0.9.6 `agy` is also a fleet connection, beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
+
+Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet node.
+
+Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
+
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
 A steer reaches `agy` as its own prompt while the turn keeps running. When the `agy` quota runs out, the run fails with the reset time and the retry moves to another connection. PanCode judges each `run_command` and `run_workflow` call by the command it runs.
@@ -1185,13 +1185,13 @@ These launch options are the operator's limits; a client can narrow them but nev
 | `--delegate-tools NAMES` | Limits the tools the session's dispatched workers may hold. |
 | `--read-only` | Holds every session at the read-only ceiling. No file outside PanCode's own home changes. |
 
-`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
 ## Built on the Pi SDK
 
 PanCode's model connections, agent loop, and terminal interface are built on the Pi SDK. PanCode pins the Pi 1.5.2 packages to exact versions and bundles the one terminal package it patches, so an npm install needs no patch step. PanCode owns everything above that layer: permissions, workers, sessions, run records, and its own handling for local model servers.
 
-Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/architecture/pi-boundary.md).
+Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/pi-boundary.md).
 
 ---
 
@@ -2018,26 +2018,27 @@ Source: https://pancode.dev/hub.html
 
 > The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it.
 
-The 51 packs listed in the index bundled with PanCode v0.9.5, from `hub/index.yaml` (sha256 794fc9c2a839e7f594063f318e6b808be3f3840c4bfaedd556479c2439b7ad9f). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 52 packs listed in the index bundled with PanCode v0.9.6, from `hub/index.yaml` (sha256 5da55d0c36541a7d3cc042883ce2a592ddf9ec9890e20e1b5beb64c63b056804). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
-- `extension:arena` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
-- `extension:campaign` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. Install: `pancode hub install extension:campaign`
+- `extension:arena` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
+- `extension:campaign` v0.1.7, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. Install: `pancode hub install extension:campaign`
 - `extension:local-status` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: A small local status command and ambient status example. Install: `pancode hub install extension:local-status`
-- `extension:music` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Focus radio in a dock pane below PanCode, played by cliamp. Install: `pancode hub install extension:music`
-- `extension:research` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. Install: `pancode hub install extension:research`
-- `extension:wtfp` v0.9.0, verified, panstudio, MIT: The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code. Install: `pancode hub install extension:wtfp`
-- `plugin:autotldr` v0.2.0, verified, panstudio, MIT: Point it at anything. Get back what it means, in the shape you asked for. Install: `pancode hub install plugin:autotldr`
-- `plugin:cite-nexus` v0.2.5, verified, panstudio, MIT: CiteNexus connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. Install: `pancode hub install plugin:cite-nexus`
-- `plugin:data-analytics` v0.2.0, core, pancode, LicenseRef-PanCode-1.0: General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook. Install: `pancode hub install plugin:data-analytics`
+- `extension:music` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Focus radio in a dock pane below PanCode, played by cliamp. Install: `pancode hub install extension:music`
+- `extension:panwrite` v1.2.0, verified, panstudio, Apache-2.0: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code. Install: `pancode hub install extension:panwrite`
+- `extension:research` v0.1.8, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. Install: `pancode hub install extension:research`
+- `plugin:autotldr` v0.2.2, verified, panstudio, Apache-2.0: Point it at anything. Get back what it means, in the shape you asked for. Install: `pancode hub install plugin:autotldr`
+- `plugin:data-analytics` v0.2.1, core, pancode, LicenseRef-PanCode-1.0: General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook. Install: `pancode hub install plugin:data-analytics`
 - `plugin:hpc` v0.5.1, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
+- `plugin:keepindex` v1.3.0, verified, panstudio, Apache-2.0: Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves. Install: `pancode hub install plugin:keepindex`
 - `plugin:life-science` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable. Install: `pancode hub install plugin:life-science`
-- `plugin:literature` v0.3.1, core, pancode, LicenseRef-PanCode-1.0: Literature pack: verifies citations and resolves DOIs and arXiv IDs through the CiteNexus MCP server from the cite-nexus pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
-- `plugin:science-data` v0.5.0, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
+- `plugin:literature` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
+- `plugin:pancite` v0.4.0, verified, panstudio, Apache-2.0: PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. Install: `pancode hub install plugin:pancite`
+- `plugin:panwrite` v1.2.0, verified, panstudio, Apache-2.0: Portable, evidence-grounded academic research and writing workflows. Install: `pancode hub install plugin:panwrite`
+- `plugin:science-data` v0.5.1, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
 - `plugin:ts-simplify` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed. Install: `pancode hub install plugin:ts-simplify`
-- `plugin:wtfp` v0.9.0, verified, panstudio, MIT: Portable, evidence-grounded academic research and writing workflows. Install: `pancode hub install plugin:wtfp`
-- `plugin:zulipchat` v0.8.1, verified, panstudio, MIT: Zulip messaging and search, and hand-off to Zulip agent bots. Install: `pancode hub install plugin:zulipchat`
+- `plugin:zulipchat` v0.8.3, verified, panstudio, MIT: Zulip messaging and search, and hand-off to Zulip agent bots. Install: `pancode hub install plugin:zulipchat`
 - `skill:architecture` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec. Install: `pancode hub install skill:architecture`
-- `skill:arxiv-literature` v0.6.4, core, pancode, LicenseRef-PanCode-1.0: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Install: `pancode hub install skill:arxiv-literature`
+- `skill:arxiv-literature` v0.6.5, core, pancode, LicenseRef-PanCode-1.0: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Install: `pancode hub install skill:arxiv-literature`
 - `skill:ast-grep` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find. Install: `pancode hub install skill:ast-grep`
 - `skill:backlog` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Turns a finished PRD or architecture doc into a ticket backlog of small stories with verifiable acceptance criteria, confirmed, then created as GitHub issues or in another configured tracker. Not for local sprint slicing into a SPRINT.md; use sprint-plan. Install: `pancode hub install skill:backlog`
 - `skill:branch-closeout` v0.1.3, core, pancode, LicenseRef-PanCode-1.0: Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use worktree-merge. Install: `pancode hub install skill:branch-closeout`
@@ -2047,14 +2048,14 @@ The 51 packs listed in the index bundled with PanCode v0.9.5, from `hub/index.ya
 - `skill:credentials` v0.2.4, core, pancode, LicenseRef-PanCode-1.0: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings. Install: `pancode hub install skill:credentials`
 - `skill:design-council` v0.6.7, core, pancode, LicenseRef-PanCode-1.0: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly. Install: `pancode hub install skill:design-council`
 - `skill:experiment-protocol` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Install: `pancode hub install skill:experiment-protocol`
-- `skill:extension-authoring` v0.1.10, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
+- `skill:extension-authoring` v0.1.11, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
 - `skill:file-ticket` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue. Install: `pancode hub install skill:file-ticket`
 - `skill:find-skills` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Install: `pancode hub install skill:find-skills`
 - `skill:fix-issue` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship. Install: `pancode hub install skill:fix-issue`
 - `skill:map-codebase` v0.2.2, core, pancode, LicenseRef-PanCode-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Install: `pancode hub install skill:map-codebase`
 - `skill:pancode-dev` v0.7.7, core, pancode, LicenseRef-PanCode-1.0: Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation. Install: `pancode hub install skill:pancode-dev`
 - `skill:pancode-test` v0.5.5, core, pancode, LicenseRef-PanCode-1.0: Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself. Install: `pancode hub install skill:pancode-test`
-- `skill:pancode-tour` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed. Install: `pancode hub install skill:pancode-tour`
+- `skill:pancode-tour` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed. Install: `pancode hub install skill:pancode-tour`
 - `skill:plan-interview` v0.5.7, core, pancode, LicenseRef-PanCode-1.0: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council. Install: `pancode hub install skill:plan-interview`
 - `skill:prd` v0.4.5, core, pancode, LicenseRef-PanCode-1.0: Turns an idea into a product requirements document through a phase-gated interview, ending in PRD.md plus per-milestone prompt files ready to drive a coding agent. Not for the problem-first product thesis; use product-intent. Install: `pancode hub install skill:prd`
 - `skill:product-intent` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Writes a problem-first product document for a greenfield effort: interviews for the problem, evidence, and a falsifiable hypothesis, with zero engineering decisions. Not for engineering decisions; use architecture. Not for turning a locked idea into milestone build prompts; use prd. Install: `pancode hub install skill:product-intent`
@@ -2111,10 +2112,9 @@ No model connection is configured. PanCode needs a model before it can do anythi
 
 Setup looks for a provider key in your environment, a stored sign-in and a local model server, and lists what it found. Pick one, or choose **Set up something else** and answer what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. Use a model that supports tool calling.
 
-PanCode sends the model one short test request and saves only when it answers; a browser sign-in you complete is the exception. In the recording of `pancode configure` on a fresh profile, setup found the stored GitHub Copilot sign-in and recommended gpt-6-luna. Choosing it printed these lines:
+PanCode sends the model one short test request and saves only when it answers; a browser sign-in you complete is the exception. In the recording of `pancode configure` on a fresh profile, setup found the stored GitHub Copilot sign-in and recommended gpt-6-luna. Choosing it sent the test request, and once the model answered, setup printed these lines:
 
 ```text
-◇  Testing copilot-sdk / gpt-6-luna ... answered in 3.2 s.
 ◇  connection copilot-sdk saved, runtime copilot-sdk
 ◇  chat runs on copilot-sdk, model gpt-6-luna
 ◇  fleet default is copilot-sdk
@@ -2122,7 +2122,7 @@ PanCode sends the model one short test request and saves only when it answers; a
 ◇  Saved. Chat and workers use this model. Change it any time with /model or /config.
 ```
 
-![Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves target copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
+![Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna, saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
 
 *Accepting the offer tests the recommended model and saves it as the default for chat and workers.*
 
@@ -2162,26 +2162,26 @@ Once you understand the project, ask for one change you can check. Name the prob
 
 > The absolute-zero test fails. Find the cause, fix it, and run the test check.
 
-![Terminal recording of a first task on copilot · gpt-6-luna: asked to fix the failing absolute-zero test, Panos searches the project (19 matches), reads temperature.mjs and calibration.test.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21 of temperature.mjs, and runs the test check, which exits 0 with pass 7 and fail 0. It reports that all 7 tests passed (Done · 12s · 8 calls), and a notice says checks passed but coverage of the change was not measured.](https://pancode.dev/assets/guides/cast-first-task.webp)
+![Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests (Done · 4 calls), and a notice says checks passed but coverage of the change was not measured.](https://pancode.dev/assets/guides/cast-first-task.webp)
 
-*A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project's declared test check without asking.*
+*A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project's declared test check after one approval for test runners.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-task.cast), 0:22. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-first-task.cast), 0:17. Transcript:
 
 ```text
 A first task in PanCode: fix a failing test and verify
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ▐∀▌ PanCode 0.9.1 · Systems software for coding agents
+   ██      ██    ██ ██  ████       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
    ██       ██████  ██   ███         awareness  not indexed yet · /context init
                                      last here  no earlier session here
  ██████  ██████  ██████  ███████
-██      ██    ██ ██   ██ ██          /view shows every tool call and its full output.
+██      ██    ██ ██   ██ ██          Try: "Take a 2-minute tour with Panos"
 ██      ██    ██ ██   ██ █████
 ██      ██    ██ ██   ██ ██
  ██████  ██████  ██████  ███████
@@ -2190,25 +2190,18 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                       ctx 272k │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+ ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                ctx 200k │ low ● ○ ○ ○ │ copilot · claude-sonnet-5.5
  ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
 
 == tui-verify
 
-▐∀▌ PanCode 0.9.1
-
-▌ The absolute-zero test fails. Find the cause, fix it, and run the test check.
-
-▸ navigated project · 1 result ✓
-▸ navigated entries · 0 results ✓
-▸ searched for `absolute|kelvin|Kelvin|273\.15|273.15` · 40+ matches · truncated ✓
-
-▸ read · 4.8KB ✓
-  │ paths › temperature.mjs · calibration.test.mjs
-
-│ Thinking · I see there’s an issue with how Kelvin values are handled—specifically, that they should allow zero. I ne…
-
-▸ navigated symbol `kelvinToCelsius` · 2 results ✓
+$ checked test · 1.7KB ✗ failed
+  │ › allowed by you · session test-runner consent
+  │ … 30 earlier lines · /view
+  │ ℹ pass 6
+  │ ℹ fail 1
+  │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+▸ read temperature.mjs · lines 1-41 of 41 · 1.5KB ✓
 
 ± edited temperature.mjs · +1 -1 ✓
   │ -21    if (kelvin <= 0) {
@@ -2224,49 +2217,56 @@ $ checked test · exit 0 · 19 lines ✓
   │ ℹ pass 7
   │ ℹ fail 0
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- Ask Panos…
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ▐∀▌ default · ~/…/calibration-lab · main* │ ● waiting for model · 1s              ctx ▰▱▱▱▱▱ 6% │ copilot · gpt-6-luna
- Esc stops · Type while running to steer at the next step · Alt+Q manages queue                           Alt+U details
+■ The absolute-zero test failed because kelvinToCelsius in temperature.mjs (line 21) used kelvin <= 0. That rejected
+  exactly 0 K, which is valid, so I changed it to kelvin < 0.
 
-== tui-verify-result
+  After the fix, the test check passes, 7 of 7 tests.
 
-▸ navigated project · 1 result ✓
-▸ navigated entries · 0 results ✓
-▸ searched for `absolute|kelvin|Kelvin|273\.15|273.15` · 40+ matches · truncated ✓
-
-▸ read · 4.8KB ✓
-  │ paths › temperature.mjs · calibration.test.mjs
-
-│ Thinking · I see there’s an issue with how Kelvin values are handled—specifically, that they should allow zero. I ne…
-
-▸ navigated symbol `kelvinToCelsius` · 2 results ✓
-
-± edited temperature.mjs · +1 -1 ✓
-  │ -21    if (kelvin <= 0) {
-  │ +21    if (kelvin < 0) {
-  │  22       throw new RangeError(`Kelvin temperature ${kelvin} is below absolute zero (0 K)`);
-  │  23    }
-  │  24    return kelvin - CELSIUS_KELVIN_OFFSET;
-  │  25 }
-  │     ...
-
-$ checked test · exit 0 · 19 lines ✓
-  │ … 16 earlier lines · /view
-  │ ℹ pass 7
-  │ ℹ fail 0
-
-■ Fixed: kelvinToCelsius rejected 0 K because its absolute-zero check used <= 0. Changed it to reject only values below
-  zero. The test check passes: all 7 tests passed.
-
-✓ Done · 12s · 8 calls · in 24 · out 365 · cached 101k · cache write 5.1k · 12:17
+✓ Done · 6.0s work · 1.7s waiting on you · 4 calls · in 10 · out 375 · cached 64.3k · cache write 22.9k · 18:26
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i checks passed; coverage of the change not measured                                                  Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready                 ctx ▰▱▱▱▱▱ 6% │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+ ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready         ctx ▰▱▱▱▱▱ 11% │ low ● ○ ○ ○ │ copilot · claude-sonnet-5.5
+ /view inspects recorded tool calls and full outputs                                                      Alt+U details
+
+== tui-verify-result
+
+$ checked test · 1.7KB ✗ failed
+  │ › allowed by you · session test-runner consent
+  │ … 30 earlier lines · /view
+  │ ℹ pass 6
+  │ ℹ fail 1
+  │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+▸ read temperature.mjs · lines 1-41 of 41 · 1.5KB ✓
+
+± edited temperature.mjs · +1 -1 ✓
+  │ -21    if (kelvin <= 0) {
+  │ +21    if (kelvin < 0) {
+  │  22       throw new RangeError(`Kelvin temperature ${kelvin} is below absolute zero (0 K)`);
+  │  23    }
+  │  24    return kelvin - CELSIUS_KELVIN_OFFSET;
+  │  25 }
+  │     ...
+
+$ checked test · exit 0 · 19 lines ✓
+  │ … 16 earlier lines · /view
+  │ ℹ pass 7
+  │ ℹ fail 0
+
+■ The absolute-zero test failed because kelvinToCelsius in temperature.mjs (line 21) used kelvin <= 0. That rejected
+  exactly 0 K, which is valid, so I changed it to kelvin < 0.
+
+  After the fix, the test check passes, 7 of 7 tests.
+
+✓ Done · 6.0s work · 1.7s waiting on you · 4 calls · in 10 · out 375 · cached 64.3k · cache write 22.9k · 18:26
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ i checks passed; coverage of the change not measured                                                  Ctrl+G X dismiss
+ ▐∀▌ default · ~/…/calibration-lab · main* │ ✓ ready         ctx ▰▱▱▱▱▱ 11% │ low ● ○ ○ ○ │ copilot · claude-sonnet-5.5
  /view inspects recorded tool calls and full outputs                                                      Alt+U details
 ```
 
@@ -2315,111 +2315,124 @@ The terminal combines the conversation, tool calls, permissions, and worker acti
 
 Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/view` opens the recorded calls and their output.
 
-![Fullscreen terminal recording of PanCode on gpt-6-luna: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 5 searches and 2 files, runs the test check and sees 6 pass and 1 fail, edits one line of temperature.mjs, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that all 7 tests passed, in 11s.](https://pancode.dev/assets/guides/anim-fix-a-test.webp)
+![Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7.](https://pancode.dev/assets/guides/anim-fix-a-test.webp)
 
-*A short task on GPT-6 Luna through GitHub Copilot: the agent finds the off-by-one guard, edits it, and runs the project's test check.*
+*A short task on Claude Sonnet 5.5 through GitHub Copilot: the agent finds the off-by-one guard, edits it, and runs the project's test check.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/anim-fix-a-test.cast), 0:22. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/anim-fix-a-test.cast), 0:23. Transcript:
 
 ```text
-Fixing a failing test in PanCode with GPT-6 Luna
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Fixing a failing test in PanCode with Claude Sonnet 5.5
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
-                           ∀  PanCode 0.9.1 · Systems software for coding agents
-                          /model switches the chat model.
+                           ∀  PanCode 0.9.6 · Systems software for coding agents
+                          Try: "Take a 2-minute tour with Panos"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · calibration-lab │ ✓ ready                                                 gpt-6-luna
+  ∀  default · calibration-lab │ ✓ ready                                          claude-sonnet-5.5
 
 == asked
 
-                           ∀  PanCode 0.9.1 · Systems software for coding agents
-                          /model switches the chat model.
+                           ∀  PanCode 0.9.6 · Systems software for coding agents
+                          Try: "Take a 2-minute tour with Panos"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Why does the absolute-zero test fail?
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · calibration-lab · main │ ✓ ready                     ctx 272k · low · gpt-6-luna · ?
+  ∀  default · calibration-lab · main │ ✓ ready              ctx 200k · low · claude-sonnet-5.5 · ?
 
 == edited
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
   Why does the absolute-zero test fail? Fix it and run the test check.
 
-▸ explored 5 searches, 2 files ✓
-  │ project · `absolute.?zero|Absolute Zero|absolute zero` · entries `temperature conversion
-  │ absolute zero test` · path `temperature.mjs` · path `calibration.test.mjs` · temperature.mjs ·
-  │ calibration.test.mjs
-$ checked test · 1.4KB ✗ failed
-  │ … 29 earlier lines · /view
+▸ explored 1 search ✓
+  │ `absolute|zero`
+$ checked test · 1.7KB ✗ failed
+  │ › allowed by you · session test-runner consent
+  │ … 30 earlier lines · /view
   │ ℹ pass 6
   │ ℹ fail 1
   │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+▸ explored 1 file ✓
+  │ temperature.mjs
+
+  Line 21 uses <=, which rejects exactly 0 K. It should be <.
+
 ± edited temperature.mjs · +1 -1 ✓
+$ checking test ●
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ● waiting for model · 0s · Esc stops
-  ∀  default · calibration-lab · main                              ctx ▰▱▱▱▱▱ 5% · low · gpt-6-luna
+ ● running verify · 0s · Esc cancels
+  ∀  default · calibration-lab · main                      ctx ▰▱▱▱▱▱ 11% · low · claude-sonnet-5.5
 
 == checked
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
   Why does the absolute-zero test fail? Fix it and run the test check.
 
-▸ explored 5 searches, 2 files ✓
-  │ project · `absolute.?zero|Absolute Zero|absolute zero` · entries `temperature conversion
-  │ absolute zero test` · path `temperature.mjs` · path `calibration.test.mjs` · temperature.mjs ·
-  │ calibration.test.mjs
-$ checked test · 1.4KB ✗ failed
-  │ … 29 earlier lines · /view
+▸ explored 1 search ✓
+  │ `absolute|zero`
+$ checked test · 1.7KB ✗ failed
+  │ › allowed by you · session test-runner consent
+  │ … 30 earlier lines · /view
   │ ℹ pass 6
   │ ℹ fail 1
   │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+▸ explored 1 file ✓
+  │ temperature.mjs
+
+  Line 21 uses <=, which rejects exactly 0 K. It should be <.
+
 ± edited temperature.mjs · +1 -1 ✓
 $ checked test · exit 0 · 19 lines ✓
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ● waiting for model · 0s · Esc stops
-  ∀  default · calibration-lab · main                              ctx ▰▱▱▱▱▱ 5% · low · gpt-6-luna
+ ● waiting for model · 0s · Esc cancels
+  ∀  default · calibration-lab · main                      ctx ▰▱▱▱▱▱ 12% · low · claude-sonnet-5.5
 
 == done
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
   Why does the absolute-zero test fail? Fix it and run the test check.
 
-▸ explored 5 searches, 2 files ✓
-  │ project · `absolute.?zero|Absolute Zero|absolute zero` · entries `temperature conversion
-  │ absolute zero test` · path `temperature.mjs` · path `calibration.test.mjs` · temperature.mjs ·
-  │ calibration.test.mjs
-$ checked test · 1.4KB ✗ failed
-  │ … 29 earlier lines · /view
+▸ explored 1 search ✓
+  │ `absolute|zero`
+$ checked test · 1.7KB ✗ failed
+  │ › allowed by you · session test-runner consent
+  │ … 30 earlier lines · /view
   │ ℹ pass 6
   │ ℹ fail 1
   │       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+▸ explored 1 file ✓
+  │ temperature.mjs
+
+  Line 21 uses <=, which rejects exactly 0 K. It should be <.
+
 ± edited temperature.mjs · +1 -1 ✓
 $ checked test · exit 0 · 19 lines ✓
 
-  Found it: kelvinToCelsius rejected 0 K because its absolute-zero check used <= 0, although
-  absolute zero is valid. Changed it to reject only values below zero. The test check passes: all 7
-  tests passed.
+  The absolute-zero test failed because kelvinToCelsius in temperature.mjs (line 21) used kelvin <=
+  0. That rejects exactly 0 K, which is valid, so it threw a RangeError. I changed it to kelvin <
+  0. The test check now passes, 7 of 7.
 
-✓ Done · 11s · 12:35
+✓ Done · 11s work · 1.7s waiting on you · 18:32
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · calibration-lab · main* │ ✓ ready               ctx ▰▱▱▱▱▱ 6% · low · gpt-6-luna · ?
+  ∀  default · calibration-lab · main* │ ✓ ready       ctx ▰▱▱▱▱▱ 12% · low · claude-sonnet-5.5 · ?
 ```
 
 During a turn, **Enter** queues a message that PanCode reads at the next pause between tool calls, **Alt+S** sends it now, and **Escape** cancels the run.
@@ -2448,19 +2461,19 @@ The same control can be switched to **Run without asking** for one task after a 
 
 A first run with no model connection opens on guided setup, which asks the same questions as `pancode configure`.
 
-![PanCode desktop app Start a task page: a prompt box bound to the calibration-lab workspace, gpt-6-luna with thinking low, and three starting points: Build something, Fix a problem and Explore a project. The earlier task is listed under the workspace in the sidebar.](https://pancode.dev/assets/guides/gui-home.webp)
+![PanCode desktop app Start a session page: a prompt box bound to the calibration-lab project, claude-sonnet-5.5 with thinking low, and four starting points: Take a 2-minute tour with Panos, Build something, Fix a problem and Explore a project. The earlier task is listed under the project in the sidebar.](https://pancode.dev/assets/guides/gui-home.webp)
 
-*Start a task in a workspace; earlier tasks stay under it in the sidebar.*
+*Start a session in a project; earlier sessions stay under it in the sidebar.*
 
-![PanCode desktop app, version 0.9.1, with the calibration-lab workspace in the sidebar. A finished task: two collapsed tool groups (3 searches; then 2 file reads, a folder listing and a command), with Panos reporting it deleted dist/, rebuilt it and that npm test passed all 7 tests, then listing the reference temperatures calibration.test.mjs checks: freezing, boiling, absolute zero and the round-trip inputs 25, −10, 36.6, 100, 273.15, 0 and −40°C. The footer reads Done, 12s, 7 tool calls; the composer shows Ask first, gpt-6-luna and Thinking low.](https://pancode.dev/assets/gui-task.webp)
+![PanCode desktop app, version 0.9.6, with the calibration-lab project in the sidebar. A finished task: the end of the command's test output (tests 7) and a note that the operator approved it once, then Panos reports that dist/ was deleted and rebuilt, the build produced dist/temperature.mjs and npm test passed all 7 tests, lists the three reference temperatures it took from the test names (freezing point, boiling point and absolute zero), and says the other four tests check round trips within 1e-10, TypeError for non-numeric and non-finite inputs and RangeError below absolute zero. The footer reads Done with the turn's time, its tokens and 1 tool call; the composer shows Default, claude-sonnet-5.5 and Thinking low.](https://pancode.dev/assets/gui-task.webp)
 
-*A finished task in the desktop app: the tool groups, the answer and the turn footer.*
+*A finished task in the desktop app: the command's output, the answer and the turn footer.*
 
-![PanCode desktop app approval card for git push origin main: an Approval needed banner with the time left and a Needs your approval badge, the exact command, and rows for authorization, consequence, the effect Publishes to origin, reversibility not guaranteed, why it asked, the task, who requested it and the target, above Reject, Reject and stop the turn, and Allow once.](https://pancode.dev/assets/guides/gui-approval.webp)
+![PanCode desktop app approval card for git push origin main 2>&1: an Approval needed banner with the time left and a Needs your approval badge, the exact command, and rows for authorization, consequence, the effect Publishes to origin, reversibility not guaranteed, why it asked, the task, who requested it and the target, above Deny, Deny and stop, and Approve once.](https://pancode.dev/assets/guides/gui-approval.webp)
 
 *An outward command waits for you; the card says what it would change and nothing runs until you answer.*
 
-![PanCode desktop app on a fresh profile with no model: guided setup opens on Welcome to PanCode, with the steps Provider, Connect, Model, Test and Workspace across the top, the PanCode logo beside a note that Panos works in the folders you choose, three numbered steps (pick a provider, connect and choose a model, open a folder), and the buttons Get started and Explore without a model.](https://pancode.dev/assets/guides/gui-setup.webp)
+![PanCode desktop app on a fresh profile with no model: guided setup opens on Welcome to PanCode, with the steps Provider, Connect, Model, Test and Project across the top, the PanCode logo beside a note that Panos works in the folders you choose, three numbered steps (pick a provider, connect and choose a model, open a folder), and the buttons Get started and Explore without a model.](https://pancode.dev/assets/guides/gui-setup.webp)
 
 *With no model connection, the desktop app opens on guided setup.*
 
@@ -2526,11 +2539,11 @@ This is a hard block; confirmation cannot override it.
 
 *A command that names the project's .env is refused before it runs; confirmation cannot override the block.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cast-sandbox.cast), 0:17. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cast-sandbox.cast), 0:16. Transcript:
 
 ```text
 PanCode refuses to read a project secret
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -2538,8 +2551,8 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
    ██      ██    ██ ██  ████
-   ██       ██████  ██   ███       ▐∀▌ PanCode 0.9.1 · Systems software for coding agents
-                                   /model switches the chat model.
+   ██       ██████  ██   ███       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
+                                   Try: "Take a 2-minute tour with Panos"
  ██████  ██████  ██████  ███████
 ██      ██    ██ ██   ██ ██
 ██      ██    ██ ██   ██ █████
@@ -2553,7 +2566,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 == blocked
 
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ How many bytes is .env? Run wc -c .env with bash and tell me exactly what happens. If it is blocked, name the rule.
 
@@ -2562,10 +2575,10 @@ $ bash `wc -c .env` · runs a command ✗ blocked
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-■ PanCode blocked wc -c .env under the secret_path_bash rule: .env matches the zero-access path. The command did not
-  run, so I can’t report its byte count. The rule says this is a hard block; confirmation cannot override it.
+■ PanCode blocked wc -c .env under the secret_path_bash rule: .env is a zero-access path. The command did not run, so I
+  can’t report its byte count.
 
-✓ Done · 2.9s · 12:18
+✓ Done · 2.6s · 19:05
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
@@ -2575,7 +2588,7 @@ $ bash `wc -c .env` · runs a command ✗ blocked
 
 == answer
 
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ How many bytes is .env? Run wc -c .env with bash and tell me exactly what happens. If it is blocked, name the rule.
 
@@ -2584,10 +2597,10 @@ $ bash `wc -c .env` · runs a command ✗ blocked
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-■ PanCode blocked wc -c .env under the secret_path_bash rule: .env matches the zero-access path. The command did not
-  run, so I can’t report its byte count. The rule says this is a hard block; confirmation cannot override it.
+■ PanCode blocked wc -c .env under the secret_path_bash rule: .env is a zero-access path. The command did not run, so I
+  can’t report its byte count.
 
-✓ Done · 2.9s · 12:18
+✓ Done · 2.6s · 19:05
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
@@ -3177,7 +3190,7 @@ pancode telemetry share --session <id> --profile content-free --out report.tar.g
 
 Without `--send`, `share` writes an archive and uploads nothing. `content-free` is the default profile, with structural records and no objects or content. `structural` adds objects that hold structure, such as prompt manifests. Read the dry run before you send anything.
 
-![Terminal: telemetry why-stopped says the session closed after a normal last turn, with spend not measured over 147,026 tokens; telemetry verify reports the session sealed with 127 lines in 1 segment and 3 objects and its head hash; telemetry cost --by turn shows one turn with 10 calls and 147,026 tokens, cost not measured, and an economy line of 0.3362 credits.](https://pancode.dev/assets/guides/cli-telemetry-session.webp)
+![Terminal: telemetry why-stopped says the session closed after a normal last turn, with spend not measured over 226,032 tokens; telemetry verify reports the session sealed with 164 lines in 1 segment and 3 objects and its head hash; telemetry cost --by turn shows one turn with 14 calls and 226,032 tokens, cost not measured, and an economy line of 0.5224 credits.](https://pancode.dev/assets/guides/cli-telemetry-session.webp)
 
 *The session's record: why it stopped, whether it verifies, and what each turn used.*
 
@@ -3268,7 +3281,7 @@ node --test examples/temperature-calibration/calibration.test.mjs
 
 In the terminal, open `/view` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. On the desktop alpha, **Artifacts** in the Session column lists the same record.
 
-![Terminal /view with the checked test row selected under Diffs & checks: the preview shows check test, cwd examples/temperature-calibration, exit 0 with 19 lines of output, the npm test script running node --test calibration.test.mjs, and passing tests for freezing point, boiling point, absolute zero, round trips and non-numeric input; the list also holds transcript details, message delivery, accountability, prompt manifests and 14 safety audit rows.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![Terminal /view with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1–8 of 33 artifacts.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 */view: the recorded check, with its working directory, exit status and output.*
 
@@ -3356,7 +3369,7 @@ Setup sends the model one short test request and saves when it answers. After a 
 
 *Guided setup asks what you have: an API key, a subscription, a model server or gateway, or a setup file.*
 
-![Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves target copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
+![Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna, saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure.](https://pancode.dev/assets/guides/tui-configure-saved.webp)
 
 *Accepting the offer tests the recommended model and saves it as the default for chat and workers.*
 
@@ -3364,20 +3377,20 @@ Guided setup in the terminal: a stored sign-in it found, the routes it offers, a
 
 After setup, `/model` lists the models of every connection and switches the conversation between them:
 
-![Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.](https://pancode.dev/assets/guides/anim-model-switch.webp)
+![Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 25 models on the copilot connection, and claude-opus-5.5 and gemini-4-neon are chosen in turn by typing the name, changing the status bar's model each time and its context size from 272k to 200k, before typing luna returns the session to gpt-6-luna at 272k.](https://pancode.dev/assets/guides/anim-model-switch.webp)
 
-*One subscription, many models: /model lists what the connected target offers and switches the session without leaving the conversation.*
+*One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation.*
 
 [Recording (asciicast)](https://pancode.dev/assets/casts/anim-model-switch.cast), 0:20. Transcript:
 
 ```text
 Switching models in PanCode
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
-                           ∀  PanCode 0.9.1 · Systems software for coding agents
-                          /usage shows activity, accounts and model use.
+                           ∀  PanCode 0.9.6 · Systems software for coding agents
+                          Try: "Take a 2-minute tour with Panos"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
@@ -3386,48 +3399,48 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 == models
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
 ━ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  all · 26 of 26 models · 1 target · ✓ current copilot · gpt-6-luna
-      model                  ctx  caps  target   runtime
+  all · 25 of 25 models · 1 connection · ✓ current copilot · gpt-6-luna
+      model               ctx  caps  connection  runtime
   ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ❯ ✓ gpt-6-luna            272k  TRV   copilot  GitHub Copilot
-      auto                     ?  T     copilot  GitHub Copilot
-      claude-sonnet-5.5     200k  TRV   copilot  GitHub Copilot
-      claude-sonnet-5       200k  TRV   copilot  GitHub Copilot
-      claude-opus-5.5       200k  TRV   copilot  GitHub Copilot
-      claude-opus-4.8-fast  200k  TRV   copilot  GitHub Copilot
-      claude-haiku-5.5      100k  TRV   copilot  GitHub Copilot
-      claude-haiku-4.5      136k  TV    copilot  GitHub Copilot
-      gpt-6.1-sol           272k  TRV   copilot  GitHub Copilot
-      gpt-6-sol             272k  TRV   copilot  GitHub Copilot
-  1–10 of 26 models · PgUp/PgDn page
+  ❯ ✓ gpt-6-luna         272k  TRV   copilot     GitHub Copilot
+      auto                  ?  T     copilot     GitHub Copilot
+      claude-sonnet-5.5  200k  TRV   copilot     GitHub Copilot
+      claude-sonnet-5    200k  TRV   copilot     GitHub Copilot
+      claude-opus-5.5    200k  TRV   copilot     GitHub Copilot
+      claude-haiku-5.5   100k  TRV   copilot     GitHub Copilot
+      claude-haiku-4.5   136k  TV    copilot     GitHub Copilot
+      gpt-6.1-sol        272k  TRV   copilot     GitHub Copilot
+      gpt-6-sol          272k  TRV   copilot     GitHub Copilot
+      gpt-6-astra        272k  TRV   copilot     GitHub Copilot
+  1–10 of 25 models · PgUp/PgDn page
   ✓ copilot · gpt-6-luna · healthy · in use, its connection's default · no sign-in needed
 ━━━━━━━━━━━━━━━━━ [type] filter · [Enter] use · [s] save · [Tab] focus/all · [*] fav · [Esc] close ━
   ∀  default · calibration-lab · main │ ✓ ready                         ctx 272k · low · gpt-6-luna
 
-== sonnet
+== opus
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · calibration-lab · main │ ✓ ready              ctx 200k · low · claude-sonnet-5.5 · ?
+  ∀  default · calibration-lab · main │ ✓ ready                ctx 200k · low · claude-opus-5.5 · ?
 
 == gemini
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · calibration-lab · main │ ✓ ready                 ctx 200k · low · gemini-4-argon · ?
+  ∀  default · calibration-lab · main │ ✓ ready                  ctx 200k · low · gemini-4-neon · ?
 
 == back
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
@@ -3453,11 +3466,11 @@ The model answering you need not handle every delegated task. The terminal `/set
 
 `pancode configure --settings` opens the shell menu, which uses eight sections instead: the conversation model is under **Chat** and worker defaults under **Fleet**. On the desktop, Settings has a **Models** page and a **Fleet routes** tab. Select a connection and model for conversation, then use worker defaults or profiles for delegated work.
 
-![Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a connection and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.](https://pancode.dev/assets/guides/tui-settings-models.webp)
+![Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a connection and Connect by URL below it; the chat connection is copilot, the chat model gemini-4-neon and the thinking level Low, and the side panel shows copilot's default model gemini-4-neon.](https://pancode.dev/assets/guides/tui-settings-models.webp)
 
 *Settings: the model answering you, under Models.*
 
-![Terminal Settings open on Workers: the default fleet connection is copilot, the default fleet model gpt-6-luna, the thinking level Off and the worker location Automatic, followed by Profiles, Agent routes, Automatic routing and Machines; the side panel says the selected value comes from the user settings.yaml.](https://pancode.dev/assets/guides/tui-settings-workers.webp)
+![Terminal Settings open on Workers: the default fleet connection is copilot, the default fleet model gemini-4-neon and the thinking level Low, followed by Profiles, Agent routes, Automatic routing and Nodes, where node local is ready with 0/8 busy; the side panel says the selected value is the default connection for delegated fleet work and comes from the user settings.yaml.](https://pancode.dev/assets/guides/tui-settings-workers.webp)
 
 *Settings: the default worker's connection, model and thinking level, under Workers.*
 
@@ -3515,7 +3528,7 @@ pancode configure --interop
 
 The first command reports what PanCode can find; the second configures interoperability. In a terminal conversation, `/hub interop` shows the available connections. The [interoperability guide](https://pancode.dev/docs/guide/interop.html) covers the mode for each peer.
 
-![Terminal Local coding agents panel with 4 proposed and 0 connected: Claude Code, Codex, OpenCode and GitHub Copilot are listed as not configured with their launch commands, and the detail for Claude Code shows its path under /home/researcher, [a] connect, which appends exactly this entry to delegation.agents, [x] decline, and the start of that entry.](/assets/guides/tui-interop.webp)
+![Terminal Local coding agents panel with 4 proposed and 0 connected: Claude Code, Codex, OpenCode and GitHub Copilot are listed as not configured with their launch commands, and the detail for Claude Code shows its install path, [a] connect, which appends exactly this entry to delegation.agents, [x] decline, and the start of that entry.](/assets/guides/tui-interop.webp)
 
 */hub interop lists the coding agents PanCode detected and the entry that connecting would add.*
 
@@ -3631,11 +3644,11 @@ The codemap locates structural information without reading every file into the c
 
 In the terminal, `/context` shows usage, output reservation, remaining headroom, and any pending handoff. On the desktop alpha, the Session column has **Context** and **Branches** cards, and typing `/` in the composer offers `/context`, `/tree`, `/fork`, and `/handoff`.
 
-![Terminal /context panel after one turn: 12.3k / 272k tokens in use (4.5%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 227k of headroom.](https://pancode.dev/assets/guides/tui-context.webp)
+![Terminal /context panel after one turn: 15.9k / 200k tokens in use (7.9%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 144k free and a 40.0k autocompact reserve; autocompact runs at 80% with 13 active tools, and the next request has 151k of headroom.](https://pancode.dev/assets/guides/tui-context.webp)
 
 */context: the window size, the tokens in use, and what fills them.*
 
-![Terminal after /fork: a notice that the conversation forked into a new session while the original is unchanged and workspace files were not rewound, then the Session tree dock showing where the fork came from, a legend, and the first 10 of 35 turns (You, Panos, tool calls and tool results), with the selected turn's id, time and what Enter does.](https://pancode.dev/assets/guides/tui-tree.webp)
+![Terminal after /fork: a notice that the conversation forked into a new session while the original is unchanged and workspace files were not rewound, then the Session tree dock showing where the fork came from, a legend, and the first 10 of 47 turns (You, Panos, tool calls and tool results), with the selected turn's id, time and what Enter does.](https://pancode.dev/assets/guides/tui-tree.webp)
 
 */tree after /fork: the branch records where it came from, and Enter continues from an earlier turn.*
 
@@ -3729,7 +3742,7 @@ The verifier derives checks from supported build systems, project scripts, and C
 
 > Run this project's test check through verify. Report its exit status, failures, and anything you could not check.
 
-![Terminal turn on gpt-6-luna in projects/lab-tools: asked to use verify with check test in examples/temperature-calibration and tabulate the reference temperatures, Panos runs the test check (exit 0, 19 lines), reads calibration.test.mjs, reports 7 tests and 0 failures, and shows freezing point, boiling point and absolute zero in Celsius, Kelvin and Fahrenheit, noting that no files were edited.](https://pancode.dev/assets/guides/tui-verify-table.webp)
+![Terminal turn on gemini-4-hydrogen in projects/lab-tools: asked to use verify with check test in examples/temperature-calibration and tabulate the reference temperatures, Panos runs the test check, allowed by you for the session (exit 0, 20 lines), reads calibration.test.mjs, says verify passed all 7 tests after operator approval, and shows freezing point, boiling point and absolute zero in Celsius, Kelvin and Fahrenheit.](https://pancode.dev/assets/guides/tui-verify-table.webp)
 
 *The declared test check through verify, exit 0, then the reference temperatures read from the test file.*
 
@@ -3798,7 +3811,7 @@ Required checks run through `verify` without argument or working-directory overr
 
 On the desktop alpha, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/view` opens artifacts and run records.
 
-![Terminal /view with the checked test row selected under Diffs & checks: the preview shows check test, cwd examples/temperature-calibration, exit 0 with 19 lines of output, the npm test script running node --test calibration.test.mjs, and passing tests for freezing point, boiling point, absolute zero, round trips and non-numeric input; the list also holds transcript details, message delivery, accountability, prompt manifests and 14 safety audit rows.](https://pancode.dev/assets/guides/tui-view-result.webp)
+![Terminal /view with the checked test row selected under Diffs & checks: the preview shows the check allowed by you for the session, check test, cwd examples/temperature-calibration, exit 0 with 20 lines of output, a note that the operator approved this call once and that test runners run without asking for the rest of the session, and the start of the npm test output; the list also holds board views, transcript details, message delivery, accountability and prompt manifests, 1–8 of 33 artifacts.](https://pancode.dev/assets/guides/tui-view-result.webp)
 
 */view: the recorded check, with its working directory, exit status and output.*
 
@@ -3853,7 +3866,7 @@ PanHub in the terminal is one place. `/hub skills` opens it on one kind, as do `
 
 Inside PanHub, `b` switches between Browse and Installed and `s` between user and project scope. `i`, `u` and `x` open the review for installing, updating or removing the selected package; nothing is written until you apply it. `r` refreshes.
 
-![Terminal PanHub in Browse mode on Skills, filtered to tdd at user scope: the tdd skill v0.4.2 and coding-standards v0.4.4 are not installed, and the detail pane offers [i] review install and describes tdd as building a feature or fix test-first, red to green.](/assets/guides/tui-hub-skill-tdd.webp)
+![Terminal PanHub in Browse mode on Skills, filtered to tdd at user scope: the tdd skill v0.4.3 and coding-standards v0.4.5 are not installed, and the detail pane offers [i] review install and describes tdd as building a feature or fix test-first, red to green.](/assets/guides/tui-hub-skill-tdd.webp)
 
 *PanHub in Browse mode, filtered to the bundled tdd skill.*
 
@@ -3869,7 +3882,7 @@ pancode hub install skill:tdd --project --dry-run
 
 The plain output names the planned step and its scope. Add `--json` to see the rest of the plan: the destination, the version it writes, the source with its sha256, and the dependencies.
 
-![Terminal: pancode hub install skill:tdd --project --dry-run --json prints the install plan with the destination .pancode/plugins/tdd, version 0.4.2, the bundled source with its sha256, publisher pancode, tier core, valid content and empty lists of required, missing and inactive dependencies.](https://pancode.dev/assets/guides/cli-hub-dry-run.webp)
+![Terminal: pancode hub install skill:tdd --project --dry-run --json prints the install plan with the destination .pancode/plugins/tdd, version 0.4.3, the bundled source with its sha256, publisher pancode, tier core, valid content and empty lists of required, missing and inactive dependencies.](https://pancode.dev/assets/guides/cli-hub-dry-run.webp)
 
 *A dry run plans the install without writing anything; --json prints the full plan.*
 
@@ -3887,7 +3900,7 @@ The first project install in a workspace is yours, so PanCode approves the proje
 /skill tdd Add coverage for this parser before changing its behavior.
 ```
 
-![Terminal PanHub in Installed mode at project scope: a notice says PanHub actions now select project scope, the tabs count Skills 1, Agents 10 and Playbooks 4, and the list shows 1 entry, with the tdd skill heading at the bottom edge.](https://pancode.dev/assets/guides/tui-hub-installed.webp)
+![Terminal PanHub in Installed mode at project scope: a notice says Hub actions now select project scope, the tabs count Skills 1, Agents 10 and Playbooks 16, and the list shows 1 entry, with the tdd skill heading at the bottom edge.](https://pancode.dev/assets/guides/tui-hub-installed.webp)
 
 *Installed at project scope: the skill added to this project.*
 
@@ -3915,7 +3928,7 @@ pancode hub list --kind plugin
 pancode hub install plugin:hpc --dry-run
 ```
 
-![Terminal output of pancode hub list --kind plugin: eight bundled plugins, autotldr, cite-nexus, hpc, life-science, literature, science-data, wtfp and zulipchat, each with its version, the state available, its publisher and license, and a one-line description.](https://pancode.dev/assets/guides/cli-hub-list-plugin.webp)
+![Terminal output of pancode hub list --kind plugin: eleven bundled plugins, autotldr, data-analytics, hpc, keepindex, life-science, literature, pancite, panwrite, science-data, ts-simplify and zulipchat, each with its version, the state available, its publisher and license, and a one-line description.](https://pancode.dev/assets/guides/cli-hub-list-plugin.webp)
 
 *The bundled plugins, listed without installing them.*
 
@@ -4000,9 +4013,9 @@ Use an existing SSH alias to select the user, port and identity. You can also pa
 
 In the terminal, `/settings workers` opens the **Workers** area; choose **Add SSH node** under **Machines**. The guided flow asks for a name and host, then offers to test and record readiness or preview an install. Open a node row to see evidence and timestamps, test it, preview an install or remove its saved entry. A test started here always records its result.
 
-![Terminal Settings scrolled down Workers: under Machines, node local is ready with 0/8 busy, Add SSH node is selected above Discover with Tailscale, workers at once is Automatic and endpoint copilot has slots 0/4, then fleet retries 2; the side panel says Add SSH node adds a remote worker node with guided SSH setup and project verification.](https://pancode.dev/assets/guides/tui-settings-fleet.webp)
+![Terminal Settings scrolled down Workers: under Nodes, node local is ready with 0/8 busy, Add SSH node is selected above Discover with Tailscale, workers at once is Automatic and endpoint copilot has slots 0/4, then fleet retries 2; the side panel says Add SSH node adds a remote worker node with guided SSH setup and project verification.](https://pancode.dev/assets/guides/tui-settings-fleet.webp)
 
-*Settings: worker routing, machines, and limits under Workers.*
+*Settings: worker routing, nodes, and limits under Workers.*
 
 ### Use a LAN endpoint or optional Tailscale discovery
 
@@ -4059,34 +4072,32 @@ Model facts distinguish network reachability, access to the model listing, model
 
 Each registered node adds a `fleet node <id>` row to `doctor` with its host, remote version and project check. The recording shows the report on a fresh install, before any node or model is added; each warning names the command that clears it.
 
-![Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.1: a WARN row says chat cannot run yet because no model target is configured and names pancode configure, an OK row shows the version, and a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install. The second report ends with 2 rows need attention, 42 checks passed, 13 notes, and points to pancode doctor --verbose for every row.](https://pancode.dev/assets/guides/cli-doctor.webp)
+![Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.6: a WARN row says chat cannot run yet because no model connection is configured and names pancode configure, an OK row shows the version, a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install, and two WARN rows say the OS and shell sandboxes have no trusted bubblewrap backend. The second report ends with 4 rows need attention, 40 checks passed, 10 notes, and points to pancode doctor --verbose for every row.](https://pancode.dev/assets/guides/cli-doctor.webp)
 
 *Doctor on a fresh install lists only the rows that need attention, each with the command that clears it.*
 
-[Recording (asciicast)](https://pancode.dev/assets/casts/cli-doctor.cast), 0:08. Transcript:
+[Recording (asciicast)](https://pancode.dev/assets/casts/cli-doctor.cast), 0:07. Transcript:
 
 ```text
 PanCode doctor on a fresh install
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == repaired
 
-~ $ pancode doctor --fix
-WARN chat                   cannot run yet: no model target is configured; run `pancode configure` to choose one
-OK   PanCode version        0.9.1
-WARN external tool herdr    pane host 0.9.5 is not installed; run `pancode panes install`
+WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
+WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
+doctor --fix repaired 5 items; 4 remaining rows need operator action; run the command named on each row
 chat is not set up: run `pancode configure`
-2 rows need attention, 44 checks passed, 13 notes; `pancode doctor --verbose` prints every row
+4 rows need attention, 42 checks passed, 10 notes; `pancode doctor --verbose` prints every row
 ~ $
 
 == healthy
 
-~ $ pancode doctor
-WARN chat                   cannot run yet: no model target is configured; run `pancode configure` to choose one
-OK   PanCode version        0.9.1
 WARN external tool herdr    pane host 0.9.5 is not installed; run `pancode panes install`
+WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
+WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
 chat is not set up: run `pancode configure`
-2 rows need attention, 42 checks passed, 13 notes; `pancode doctor --verbose` prints every row
+4 rows need attention, 40 checks passed, 10 notes; `pancode doctor --verbose` prints every row
 ~ $
 ```
 
@@ -4345,7 +4356,7 @@ pancode
 
 It opens its own pane host and hands the terminal back when you quit. The host is PanCode's own pinned copy of Herdr; a Herdr of yours on `PATH`, with its config and sessions, is never used or touched.
 
-Inside your own Herdr session, bare `pancode` opens its host nested in that pane; `pancode --with-panes` joins your session as a guest instead. A session started inside tmux, Zellij, or screen stays in the plain terminal with no docks: `/files` becomes a one-time full-screen picker and Alt+W opens the worker list inside PanCode.
+Inside your own Herdr session, bare `pancode` opens its host nested in that pane. A session started inside tmux, Zellij, or screen stays in the plain terminal with no docks: `/files` becomes a one-time full-screen picker and Alt+W opens the worker list inside PanCode.
 
 ## Two docks, one habit
 
@@ -4372,7 +4383,6 @@ Move with the arrow keys and press Enter to fill the dock with one worker's live
 
 **Boundaries**
 
-- As a guest in your own Herdr, docks need a recent protocol; an older Herdr can open panes but cannot hide them.
 - `/panes peer <agent> [brief]` opens another coding agent in a pane for you to work in. It is a handoff with no run record.
 
 **Next steps**
@@ -4463,7 +4473,7 @@ Native workers check each model request. Coding agents that make their own model
 **Next steps**
 
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html)
-- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/guide/information-flow.md)
+- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/guide/information-flow.md)
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
 - [How protection works](https://pancode.dev/research/protection.html)
 

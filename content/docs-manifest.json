@@ -3,9 +3,9 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.5",
-    "ref": "d32080f3d09de1327daccecbc4d570628c7c3316",
-    "commit": "d32080f3d09de1327daccecbc4d570628c7c3316",
+    "version": "0.9.6",
+    "ref": "fa4d461a5207d9825b38c8cefe520db67aba48ed",
+    "commit": "fa4d461a5207d9825b38c8cefe520db67aba48ed",
     "mode": "repository"
   },
   "files": [
@@ -13,7 +13,7 @@
       "path": "README.md",
       "source": "README.md",
       "sha256": "54f71ef529a9d8901a36e1b153006cc8deca0d8a5880b8a97e72ea8d9296ab5e",
-      "sourceSha256": "aba749f1f396f2570748ddbd2f116571fc9006effb821d91ad44d6fd38ed1f74"
+      "sourceSha256": "a21687ed0efd77d78a78e3443d445b412df89a10494f10ec47787ab0cc578c8e"
     },
     {
       "path": "guide/hpc-clusters.md",
@@ -25,19 +25,19 @@
       "path": "guide/configuration-and-connections.md",
       "source": "docs/guide/configuration-and-connections.md",
       "sha256": "ee317450ec464f7befb9533412b2ce5beb771b47360a7a88829dfa254cacd823",
-      "sourceSha256": "08a98a1c06df495fd3fb015051e1a8e9ad1e537ac00d2d94b7ad53923690df36"
+      "sourceSha256": "867874780c77b5814a74ff983c9f1a9c8d1a47da3f6053551b8e5bf82dae4d4d"
     },
     {
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "9614214b4207eab9d6fe31f56a4a2aa0338370ffc1649a959d384f4f7832b1f9",
-      "sourceSha256": "e43a87edd44cc9594ce25f17ddc6b202f3691262cf4aca722dba8d93e815ef5a"
+      "sourceSha256": "be061dbed31e9e61fa6c259f953c885d27cd4d3a383321af902278ec87d3d6ae"
     },
     {
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
       "sha256": "fe67d6a96ad808ed27a9b54131e62b717cde0a578d611a8c7cb428a7e3c7c98d",
-      "sourceSha256": "ddf81c20d48f24de83d09bf80ed1dde672ca22396314f8fd9892d0da05ca167f"
+      "sourceSha256": "16e5b12752b9e3d9f2b00ffafed69e9312b61548a8f87d6d5e8c086bf8d0825f"
     },
     {
       "path": "guide/sandbox-and-safety.md",
@@ -60,8 +60,8 @@
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "d7c5d3445ad8fd1fc04590b73714dd0fab38cea2ef7f49f9798d753fc601e770",
-      "sourceSha256": "1681af4e7485b1829233a58897734099df4a6e32722afd1b2e84248a1037e3eb"
+      "sha256": "b7544c4195ff2c88cc91f24b64bb66e5b936479c5b7217688508160ab767429a",
+      "sourceSha256": "aaa53c5b4473d2921d870adf9724bcdf5bd61df7df737014c8dc86945b609285"
     },
     {
       "path": "guide/gui.md",
@@ -85,13 +85,13 @@
       "path": "guide/panhub.md",
       "source": "docs/guide/panhub.md",
       "sha256": "7c47a38edd9103eb544ce153d17d533f49ece30f6e8a0c53bbf9719a78367126",
-      "sourceSha256": "4d85d4c3b527ece9c91c4c13efcf632b9132610db9c2e1f9069306db8744baec"
+      "sourceSha256": "b267f78e18a04c105ca34ed2baa2bcd76f045402807b042ec2f8781078d2418a"
     },
     {
       "path": "guide/fleet-dispatch.md",
       "source": "docs/guide/fleet-dispatch.md",
       "sha256": "982dc8f2aa6b6ded6d90ceb511164c64f9c6ca3c1f4ae8e07bdf27ace5a70cc4",
-      "sourceSha256": "8c9744a2275c229b00abbca032fe084b83d640d5027d86ce39d25583bb3ac0c1"
+      "sourceSha256": "171b3e9a0f58025171050340a867876bb38070992d88de7ea12310bdc796d160"
     },
     {
       "path": "guide/plugins.md",
@@ -114,20 +114,20 @@
     {
       "path": "guide/interop.md",
       "source": "docs/guide/interop.md",
-      "sha256": "52dce35056cc1786309602f59f72b0d2f94be84844743b9f6a83d93848391923",
-      "sourceSha256": "fd64a8ad7f0a1dc44ef1a9e4b4e004847ca36bdb3e6bc5a245c5c9a6fa10c6d6"
+      "sha256": "465418212c3a4ab0eb51059a7872826fb93c898ee1955eeab7056dc65ac53373",
+      "sourceSha256": "cd6632b7e6af1e49eb9662f2e2a6c9cc17af03d82209d78418d0604fd1fcdb57"
     },
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
       "sha256": "b810009d3533a298f281e59e0861e241b40526b796f6d2279b5904913654c945",
-      "sourceSha256": "faee78ab4e73dd7b77312282a019198bb06ed5f3a2237dea33b53c05fcdd4e5c"
+      "sourceSha256": "2b2869a56c3c3f53a4320dc02afd04d29daa561539f8d7e41d183850ad79ee99"
     },
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
       "sha256": "d263fe407df5a2d673ba2868262e9a12d6476e849783734d2d788390cf3caa2b",
-      "sourceSha256": "b54f8b9dcd65dfb778233cce7c5adda56bfbbbc9cabcf0176c1020fb0b50e5b5"
+      "sourceSha256": "55850720a12702ff18350f4bfa3a5bee9bab3ba27ee61e7f4ae97ccb80653874"
     },
     {
       "path": "guide/quality-policy.md",
@@ -145,19 +145,19 @@
       "path": "guide/exit-codes-and-output.md",
       "source": "docs/guide/exit-codes-and-output.md",
       "sha256": "58cf89f5fb1c7deec52bab75824d036f1806a8475f1b45529e5c30f09a56a3e0",
-      "sourceSha256": "f806625b5a68fa2033eb237345068a65d09ff4df30a04105013cd2e1c8eab667"
+      "sourceSha256": "e426f80769b74135a9d9e7be291af56d3b60873703077c55bf7cac78ac978b72"
     },
     {
       "path": "guide/configuration-reference.md",
       "source": "docs/guide/configuration-reference.md",
       "sha256": "a0c87ac6d38c1ca1cdbffd1bd2887fa0d08065445e35327383c97a7037e8bb37",
-      "sourceSha256": "0fcf6e2f17cc6c456825b52f6cea385c41411b6a1609d46fb7a17404500238a2"
+      "sourceSha256": "cd9311b2ee74e371e96e83541a1c4f5d011a5e191f773afe32faa1978fe774dd"
     },
     {
       "path": "guide/environment-variables.md",
       "source": "docs/guide/environment-variables.md",
       "sha256": "b5ff13283c1c893299e64db173330d5e5f3bc6369d9b22ef545965186444eed5",
-      "sourceSha256": "238c043fca865c51825654348857261f9c00aa64d2358e47c2e2279d893ffd6c"
+      "sourceSha256": "a9b0dbb9fcfb56f35a5568fed27b3194838a182ce345a3fba2f1893b505added"
     },
     {
       "path": "guide/system-one.md",
@@ -187,7 +187,7 @@
       "path": "guide/built-in-agents.md",
       "source": "docs/guide/built-in-agents.md",
       "sha256": "b9b4d9368333c2508edb83c78134b99e09fd583668eff074fbf1aa4281af375d",
-      "sourceSha256": "3e2703a6949bc971c5c5712e9146d056b204c2dfb235fe7a43cfd3bd4f910d9d"
+      "sourceSha256": "47e16b82ae431ede37ac6a5e8f4a342919b6846e38fa54afa47a65098970013b"
     }
   ]
 }
