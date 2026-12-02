@@ -84,32 +84,20 @@ export function misplacedFieldHint(schema: unknown, args: Readonly<Record<string
 const MAX_WALK_DEPTH = 16;
 const MAX_NULLED_PATHS = 8;
 
-function collectNestedNulls(
-	value: unknown,
-	keyPrefix: string,
-	displayPrefix: string,
-	depth: number,
-	out: Array<{ key: string; display: string }>,
-): void {
+function collectNestedNulls(value: unknown, prefix: string, depth: number, out: string[]): void {
 	if (depth > MAX_WALK_DEPTH) return;
-	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i += 1) {
-			const elem = value[i];
-			const key = `${keyPrefix}.${i}`;
-			const display = `${displayPrefix}[${i}]`;
-			if (elem === null) out.push({ key, display });
-			else if (Array.isArray(elem) || isRecord(elem)) collectNestedNulls(elem, key, display, depth + 1, out);
-		}
-		return;
-	}
-	if (!isRecord(value)) return;
-	for (const [prop, child] of Object.entries(value)) {
-		const key = keyPrefix.length === 0 ? prop : `${keyPrefix}.${prop}`;
-		const display = displayPrefix.length === 0 ? prop : `${displayPrefix}.${prop}`;
+	const entries = Array.isArray(value)
+		? value.map((elem, i) => [String(i), elem] as const)
+		: isRecord(value)
+			? Object.entries(value)
+			: null;
+	if (entries === null) return;
+	for (const [segment, child] of entries) {
+		const key = prefix.length === 0 ? segment : `${prefix}.${segment}`;
 		if (child === null) {
-			if (depth >= 1) out.push({ key, display });
+			if (depth >= 1) out.push(key);
 		} else if (Array.isArray(child) || isRecord(child)) {
-			collectNestedNulls(child, key, display, depth + 1, out);
+			collectNestedNulls(child, key, depth + 1, out);
 		}
 	}
 }
@@ -137,9 +125,11 @@ function errorPathsFromMessage(message: string): Set<string> {
 export function nulledNestedFieldHint(errorMessage: string, args: Readonly<Record<string, unknown>>): string | null {
 	const errorPaths = errorPathsFromMessage(errorMessage);
 	if (errorPaths.size === 0) return null;
-	const nestedNulls: Array<{ key: string; display: string }> = [];
-	collectNestedNulls(args, "", "", 0, nestedNulls);
-	const matched = nestedNulls.filter((entry) => errorPaths.has(entry.key)).map((entry) => entry.display);
+	const nestedNulls: string[] = [];
+	collectNestedNulls(args, "", 0, nestedNulls);
+	const matched = nestedNulls
+		.filter((key) => errorPaths.has(key))
+		.map((key) => key.replace(/\.(\d+)(?=\.|$)/gu, "[$1]"));
 	if (matched.length === 0) return null;
 	const shown = matched.slice(0, MAX_NULLED_PATHS).map(quote).join(", ");
 	const more = matched.length > MAX_NULLED_PATHS ? ` (+${matched.length - MAX_NULLED_PATHS} more)` : "";
