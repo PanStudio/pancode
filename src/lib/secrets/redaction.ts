@@ -420,7 +420,9 @@ export function redactQuotedSecrets(
 ): string {
 	if ((!text.includes('"') && !text.includes("'")) || !QUOTED_SECRET_WORD_RE.test(text)) return text;
 	const headers = text.replace(QUOTED_HEADER_RE, (match, quote: string, head: string, name: string, value: string) =>
-		isSecretName(name) && value.length > 0 ? `${quote}${head}[redacted]${quote}` : match,
+		isSecretName(name) && value.length > 0 && !isEnvReference(`${quote}${value}${quote}`)
+			? `${quote}${head}[redacted]${quote}`
+			: match,
 	);
 	return headers.replace(
 		QUOTED_VALUE_RE,
