@@ -70,7 +70,7 @@ export function resolvePaneCwd(
 
 /** Canonical human-facing name of an owned pane record. */
 export function paneDisplayName(record: MuxPaneRecord): string {
-	return record.name ?? (record.purpose === "watch" ? "workers" : record.label);
+	return record.name ?? record.label;
 }
 
 /** Match an owned pane strictly by exact canonical name (case-insensitive); never by host id, substring or purpose. */
@@ -418,14 +418,18 @@ export function createPanesLayoutOperations(
 				}
 				await ctx.mux.liveSnapshot();
 				let refusedReason: string | null = null;
-				const ok = await ctx.mux.wakePane(pane.ref.paneId, {
+				const woken = await ctx.mux.wakePane(pane.ref.paneId, {
 					onRefused: (reason) => {
 						refusedReason = reason;
 					},
 				});
-				return ok
-					? { status: "woken", name }
-					: { status: "refused", reason: refusedReason ?? `could not wake pane '${name}'` };
+				if (!woken.ok) return { status: "refused", reason: refusedReason ?? `could not wake pane '${name}'` };
+				return {
+					status: "woken",
+					name,
+					...(woken.share !== undefined ? { share: woken.share } : {}),
+					...(woken.capped === true ? { shareCapped: true } : {}),
+				};
 			});
 		},
 

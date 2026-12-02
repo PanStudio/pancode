@@ -203,7 +203,10 @@ export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
 	parkPane(paneId: string): Promise<boolean>;
-	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<boolean>;
+	wakePane(
+		paneId: string,
+		options?: { onRefused?: (reason: string) => void },
+	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -252,17 +255,24 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async wakePane(paneId: string, wakeOptions?: { onRefused?: (reason: string) => void }): Promise<boolean> {
-			if (!registry.owns(paneId) || !docks) return false;
+		async wakePane(
+			paneId: string,
+			wakeOptions?: { onRefused?: (reason: string) => void },
+		): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }> {
+			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt(
 				"wakePane",
 				async () => {
-					const ref = await docks.wakePane(paneId, wakeOptions);
-					if (ref === null) return false;
-					followMove(paneId, ref);
-					return true;
+					const result = await docks.wakePane(paneId, wakeOptions);
+					if (result === null) return { ok: false };
+					followMove(paneId, result.ref);
+					return {
+						ok: true,
+						...(result.share !== undefined ? { share: result.share } : {}),
+						...(result.capped === true ? { capped: true } : {}),
+					};
 				},
-				false,
+				{ ok: false },
 			);
 		},
 
@@ -378,7 +388,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 						registry.forget(pane.paneId);
 						docks?.notePaneGone(pane.paneId);
 						if (record) {
-							const displayName = record.name ?? (record.purpose === "watch" ? "workers" : record.label);
+							const displayName = record.name ?? record.label;
 							closedPanes.push(displayName);
 							exitedPanes.delete(displayName.toLowerCase());
 						}

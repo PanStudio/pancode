@@ -261,6 +261,7 @@ export type PanesOpenResult =
 			tab?: string;
 			where?: PanePlacement;
 			share?: number;
+			shareCapped?: boolean;
 			paneId: string | null;
 			existing?: boolean;
 			revealed?: boolean;
@@ -301,7 +302,7 @@ export type PanesParkResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesWakeResult =
-	| { status: "woken"; name: string }
+	| { status: "woken"; name: string; share?: number; shareCapped?: boolean }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };

@@ -133,7 +133,10 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					const name = result.name ?? result.label;
 					const location =
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
-					const shareNote = result.share !== undefined ? ` at share ${result.share}` : "";
+					const shareNote =
+						result.share !== undefined
+							? ` at share ${result.share}${result.shareCapped ? " (capped to keep PanCode at least 60 columns)" : ""}`
+							: "";
 					return {
 						kind: "ok",
 						output:
@@ -153,6 +156,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							...(result.tab !== undefined ? { tab: result.tab } : {}),
 							...(result.where !== undefined ? { where: result.where } : {}),
 							...(result.share !== undefined ? { share: result.share } : {}),
+							...(result.shareCapped ? { shareCapped: true } : {}),
 						},
 					};
 				}
@@ -247,10 +251,19 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (target.length === 0) return { kind: "error", message: "panes: action=wake requires target" };
 				const result = await deps.panes.wake(target);
 				if (result.status === "woken") {
+					const shareNote =
+						result.shareCapped && result.share !== undefined
+							? ` at share ${result.share} (capped to keep PanCode at least 60 columns)`
+							: "";
 					return {
 						kind: "ok",
-						output: `woke pane '${result.name}'.`,
-						details: { action: "wake", name: result.name },
+						output: `woke pane '${result.name}'${shareNote}.`,
+						details: {
+							action: "wake",
+							name: result.name,
+							...(result.share !== undefined ? { share: result.share } : {}),
+							...(result.shareCapped ? { shareCapped: true } : {}),
+						},
 					};
 				}
 				if (result.status === "not-found") {

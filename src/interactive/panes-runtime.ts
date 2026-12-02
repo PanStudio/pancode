@@ -539,6 +539,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						};
 					}
 					const pendingId = beginPendingOpen(effectiveName);
+					let effectiveShare = appliedShare;
+					let shareCapped = false;
 					try {
 						const ref = await openUtility({
 							argv,
@@ -550,6 +552,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(request.where !== undefined ? { where: request.where } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(appliedShare !== undefined ? { share: appliedShare } : {}),
+							onShareApplied: (applied) => {
+								effectiveShare = applied.share;
+								shareCapped = applied.capped;
+							},
 						});
 						if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
 						if ("refused" in ref) return { status: "refused", reason: ref.refused };
@@ -559,7 +565,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(validatedName !== undefined ? { name: effectiveName } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(request.where !== undefined ? { where: request.where } : {}),
-							...(appliedShare !== undefined ? { share: appliedShare } : {}),
+							...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
+							...(shareCapped ? { shareCapped: true } : {}),
 							paneId: ref.paneId,
 						};
 					} finally {
@@ -573,6 +580,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const collision = await checkOpenNames(deps.mux, label, resolvedTab);
 				if (collision !== null) return { status: "refused", reason: collision };
 				const pendingId = beginPendingOpen(label);
+				let effectiveShare = appliedShare;
+				let shareCapped = false;
 				try {
 					const ref = await openUtility({
 						argv,
@@ -582,6 +591,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						...(request.where !== undefined ? { where: request.where } : {}),
 						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 						...(appliedShare !== undefined ? { share: appliedShare } : {}),
+						onShareApplied: (applied) => {
+							effectiveShare = applied.share;
+							shareCapped = applied.capped;
+						},
 					});
 					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 					if ("refused" in ref) return { status: "refused", reason: ref.refused };
@@ -589,7 +602,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						status: "opened",
 						label,
 						name: label,
-						...(appliedShare !== undefined ? { share: appliedShare } : {}),
+						...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
+						...(shareCapped ? { shareCapped: true } : {}),
 						paneId: ref.paneId,
 					};
 				} finally {

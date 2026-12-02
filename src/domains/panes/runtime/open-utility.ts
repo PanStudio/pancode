@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { clampPaneShare, PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
+import { clampPaneShare, fitAnchorRightShare, PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
 import type { MuxOwnedTab, MuxPaneRef } from "../types.js";
@@ -250,19 +250,36 @@ export async function openUtilityPaneImpl(
 						direction,
 						targetPaneId: anchor,
 					};
-					if (split.direction === "right" && ratio === undefined) {
-						// The 60-column floor sits beside the dock's own anchor-size refusal: decided from live geometry,
-						// before any split reaches the wire. No anchor rect means no width to judge, so the split goes ahead.
+					let splitRatio = ratio;
+					if (split.direction === "right") {
+						// Protect PanCode's 60-column floor whether or not an explicit share was requested.
 						const geometry = await live.paneLayout(anchor);
 						const anchorRect = geometry.panes.find((pane) => pane.paneId === anchor)?.rect;
 						if (anchorRect) {
-							const placed = planUtilityPlacement(
-								{ paneId: anchor, width: anchorRect.width },
-								docks?.columnPaneId(geometry) ?? null,
-								request.label,
-							);
-							if ("refused" in placed) return refusePlacement(placed.refused);
-							split = placed;
+							if (request.share !== undefined) {
+								const fitted = fitAnchorRightShare(anchorRect.width, request.share);
+								if (fitted.ok) {
+									splitRatio = 1 - fitted.share;
+									request.onShareApplied?.({ share: fitted.share, capped: fitted.capped });
+								} else {
+									const dockCol = docks?.columnPaneId(geometry) ?? null;
+									if (dockCol !== null) {
+										split = { direction: "down", targetPaneId: dockCol };
+									} else {
+										return refusePlacement(
+											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,
+										);
+									}
+								}
+							} else {
+								const placed = planUtilityPlacement(
+									{ paneId: anchor, width: anchorRect.width },
+									docks?.columnPaneId(geometry) ?? null,
+									request.label,
+								);
+								if ("refused" in placed) return refusePlacement(placed.refused);
+								split = placed;
+							}
 						}
 					}
 					const pane = await live.paneSplit({
@@ -270,7 +287,7 @@ export async function openUtilityPaneImpl(
 						targetPaneId: split.targetPaneId,
 						cwd: request.cwd,
 						focus: false,
-						...(ratio !== undefined ? { ratio } : {}),
+						...(splitRatio !== undefined ? { ratio: splitRatio } : {}),
 						...(env ? { env } : {}),
 					});
 					ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };

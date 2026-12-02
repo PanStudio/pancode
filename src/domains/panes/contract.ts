@@ -129,7 +129,10 @@ export interface MuxContract extends DomainContract {
 	/** Park any owned pane into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<boolean>;
 	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
-	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<boolean>;
+	wakePane(
+		paneId: string,
+		options?: { onRefused?: (reason: string) => void },
+	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */
@@ -303,12 +306,14 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	};
 
 	/**
-	 * Carries a registry record to the pane's post-move identity. Idempotent: the
-	 * `pane.moved` push and the move's own response both land here, in either order.
+	 * Carries a registry record and dock controller state to the pane's post-move
+	 * identity. Idempotent: the `pane.moved` push and the move's own response
+	 * both land here, in either order.
 	 */
 	const followMove = (previousPaneId: string, ref: MuxPaneRef): void => {
 		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
 		if (held) registry.record({ ...held, ref: { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId } });
+		docks?.notePaneMoved(previousPaneId, ref.paneId, ref.tabId);
 	};
 
 	const closePane = async (paneId: string): Promise<boolean> => {
