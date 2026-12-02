@@ -1,0 +1,10 @@
+{
+	"payloadType": "pancode.hub.keys.v1",
+	"payload": "ewoJInNlcXVlbmNlIjogMSwKCSJrZXlzIjogWwoJCXsKCQkJImtleUlkIjogIjc4YjE2YjZkMTVlMDFhZTUiLAoJCQkicHVibGljS2V5IjogIlBNZUlzazlDT3F5ZzVsaGVsWW1NMEd2cnoxbDZPbE5IWWdQejhFb1IyTXc9IiwKCQkJIm5vdEJlZm9yZSI6ICIyMDI2LTEyLTAxVDAwOjAwOjAwLjAwMFoiLAoJCQkibm90QWZ0ZXIiOiAiMjAyNy0xMi0wMVQwMDowMDowMC4wMDBaIgoJCX0KCV0sCgkicmV2b2tlZCI6IFtdCn0=",
+	"signatures": [
+		{
+			"keyId": "08eee8b0eeb6e3ea",
+			"sig": "ieECKNz3BY9fkuN9kzOHgMo6JR6Aa8Ceh85K0+Visri8AMhmDStkBVz05fcCJ29oYPIrvucOdxs162Dc5sE9BA=="
+		}
+	]
+}
