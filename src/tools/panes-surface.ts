@@ -25,7 +25,8 @@ import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
  * the exact target identity the operator approved.
  */
 export type BoundKeyboardAdmission =
-	| { kind: "resolved"; target: BoundKeyboardTarget }
+	| { kind: "focus"; target: BoundKeyboardTarget }
+	| { kind: "zoom"; target: BoundKeyboardTarget; zoomMode: "on" | "off" }
 	| { kind: "refused"; message: string };
 
 const boundKeyboardAdmissions = new WeakMap<Record<string, unknown>, BoundKeyboardAdmission>();
@@ -67,7 +68,8 @@ export function createPanesAdmissionHooks(
 				boundKeyboardAdmissions.set(boundArgs, { kind: "refused", message: `panes: action=${action} requires target` });
 				return boundArgs;
 			}
-			if (action === "zoom" && rawArgs.zoom !== "on" && rawArgs.zoom !== "off") {
+			const zoomMode = rawArgs.zoom === "on" || rawArgs.zoom === "off" ? rawArgs.zoom : null;
+			if (action === "zoom" && zoomMode === null) {
 				boundKeyboardAdmissions.set(boundArgs, {
 					kind: "refused",
 					message: "panes: action=zoom requires zoom ('on' or 'off')",
@@ -76,7 +78,12 @@ export function createPanesAdmissionHooks(
 			}
 			const resolved = await panes.resolveKeyboardTarget(action, rawTarget);
 			if (resolved.status === "resolved") {
-				boundKeyboardAdmissions.set(boundArgs, { kind: "resolved", target: resolved });
+				boundKeyboardAdmissions.set(
+					boundArgs,
+					action === "zoom"
+						? { kind: "zoom", target: resolved, zoomMode: zoomMode as "on" | "off" }
+						: { kind: "focus", target: resolved },
+				);
 			} else {
 				boundKeyboardAdmissions.set(boundArgs, {
 					kind: "refused",
@@ -90,7 +97,7 @@ export function createPanesAdmissionHooks(
 			const action = typeof args.action === "string" ? args.action : "";
 			if (action !== "focus" && action !== "zoom") return undefined;
 			const bound = boundKeyboardAdmissions.get(args);
-			if (bound?.kind !== "resolved" || bound.target.action !== action) return undefined;
+			if (bound?.kind !== action) return undefined;
 			return {
 				ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
 				detail: `Panos wants to move your keyboard to ${bound.target.name}`,

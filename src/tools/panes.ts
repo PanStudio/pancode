@@ -174,7 +174,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=focus requires an admitted pane target" };
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
-				if (bound.target.action !== "focus") {
+				if (bound.kind !== "focus") {
 					return { kind: "error", message: "panes: action=focus target binding mismatch" };
 				}
 				const result = await deps.panes.executeKeyboardTarget(bound.target);
@@ -236,18 +236,16 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=zoom requires an admitted pane target" };
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
-				const zoomMode = args.zoom === "on" || args.zoom === "off" ? args.zoom : null;
-				if (zoomMode === null) return { kind: "error", message: "panes: action=zoom requires zoom ('on' or 'off')" };
-				if (bound.target.action !== "zoom") {
+				if (bound.kind !== "zoom") {
 					return { kind: "error", message: "panes: action=zoom target binding mismatch" };
 				}
-				const result = await deps.panes.executeKeyboardTarget(bound.target, zoomMode);
+				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
 				if (result.status === "zoomed") {
 					const name = result.name ?? result.label;
 					return {
 						kind: "ok",
-						output: zoomMode === "on" ? `zoomed '${name}'.` : `unzoomed '${name}'.`,
-						details: { action: "zoom", name, zoom: zoomMode },
+						output: bound.zoomMode === "on" ? `zoomed '${name}'.` : `unzoomed '${name}'.`,
+						details: { action: "zoom", name, zoom: bound.zoomMode },
 					};
 				}
 				if (result.status === "not-found") {
