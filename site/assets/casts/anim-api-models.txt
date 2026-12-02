@@ -1,5 +1,5 @@
 Switching models in PanCode
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -7,8 +7,8 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
-                           ∀  PanCode 0.9.1 · Systems software for coding agents
-                          /rewind undoes file changes.
+                           ∀  PanCode 0.9.6 · Systems software for coding agents
+                          Try: "Take a 2-minute tour with Panos"
 
 
 
@@ -41,7 +41,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
- ∀  PanCode 0.9.1
+ ∀  PanCode 0.9.6
 
 
 
@@ -49,25 +49,32 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 ━ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  all · 26 of 26 models · 1 target · ✓ current copilot · gpt-6-luna
-      model                  ctx  caps  target   runtime
+  all · 25 of 25 models · 1 connection · ✓ current copilot · gpt-6-luna
+      model               ctx  caps  connection  runtime
   ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  ❯ ✓ gpt-6-luna            272k  TRV   copilot  GitHub Copilot
-      auto                     ?  T     copilot  GitHub Copilot
-      claude-sonnet-5.5     200k  TRV   copilot  GitHub Copilot
-      claude-sonnet-5       200k  TRV   copilot  GitHub Copilot
-      claude-opus-5.5       200k  TRV   copilot  GitHub Copilot
-      claude-opus-4.8-fast  200k  TRV   copilot  GitHub Copilot
-      claude-haiku-5.5      100k  TRV   copilot  GitHub Copilot
-      claude-haiku-4.5      136k  TV    copilot  GitHub Copilot
-      gpt-6.1-sol           272k  TRV   copilot  GitHub Copilot
-      gpt-6-sol             272k  TRV   copilot  GitHub Copilot
-  1–10 of 26 models · PgUp/PgDn page
+  ❯ ✓ gpt-6-luna         272k  TRV   copilot     GitHub Copilot
+      auto                  ?  T     copilot     GitHub Copilot
+      claude-sonnet-5.5  200k  TRV   copilot     GitHub Copilot
+      claude-sonnet-5    200k  TRV   copilot     GitHub Copilot
+      claude-opus-5.5    200k  TRV   copilot     GitHub Copilot
+      claude-haiku-5.5   100k  TRV   copilot     GitHub Copilot
+      claude-haiku-4.5   136k  TV    copilot     GitHub Copilot
+      gpt-6.1-sol        272k  TRV   copilot     GitHub Copilot
+      gpt-6-sol          272k  TRV   copilot     GitHub Copilot
+      gpt-6-astra        272k  TRV   copilot     GitHub Copilot
+  1–10 of 25 models · PgUp/PgDn page
   ✓ copilot · gpt-6-luna · healthy · in use, its connection's default · no sign-in needed
 ━━━━━━━━━━━━━━━━━ [type] filter · [Enter] use · [s] save · [Tab] focus/all · [*] fav · [Esc] close ━
   ∀  default · bookshelf-api · main │ ✓ ready                           ctx 272k · low · gpt-6-luna
 
-== sonnet
+== opus
+
+
+
+
+
+
+ ∀  PanCode 0.9.6
 
 
 
@@ -75,13 +82,6 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
-
-
-
-
-
-
- ∀  PanCode 0.9.1
 
 
 
@@ -98,7 +98,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · bookshelf-api · main │ ✓ ready                ctx 200k · low · claude-sonnet-5.5 · ?
+  ∀  default · bookshelf-api · main │ ✓ ready                  ctx 200k · low · claude-opus-5.5 · ?
 
 == gemini
 
@@ -107,6 +107,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
+ ∀  PanCode 0.9.6
 
 
 
@@ -114,7 +115,6 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
- ∀  PanCode 0.9.1
 
 
 
@@ -131,7 +131,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ∀  default · bookshelf-api · main │ ✓ ready                   ctx 200k · low · gemini-4-argon · ?
+  ∀  default · bookshelf-api · main │ ✓ ready                    ctx 200k · low · gemini-4-neon · ?
 
 == back
 
@@ -140,6 +140,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
+ ∀  PanCode 0.9.6
 
 
 
@@ -147,7 +148,6 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
- ∀  PanCode 0.9.1
 
 
 

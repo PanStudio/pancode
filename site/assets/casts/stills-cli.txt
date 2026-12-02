@@ -1,5 +1,5 @@
 Terminal command-line stills
-Recorded with PanCode 0.9.2. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == cli-extension-validate
 
@@ -45,7 +45,7 @@ SHA-256: e1c73d4d0ee21b99cdc317ddf04705b1f5c949fae749e9e57c052f5fe9dd8bf5
 Registration check: passed
 Registration check executes the package's startup code in a private copy under its declared Node permissions, inside the OS sandbox when one is available (network blocked unless declared). Permissions are a seat belt, not a boundary against hostile code. No activation or handler invocation occurs.
 ~/projects/calibration-lab $ pancode extensions test .pancode/dev/extensions/lint-status
-✔ lint-status status behavior (16.688901ms)
+✔ lint-status status behavior (14.441659ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -53,7 +53,7 @@ Registration check executes the package's startup code in a private copy under i
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 158.266437
+ℹ duration_ms 141.859744
 ~/projects/calibration-lab $
 
 == cli-playbook-graph
@@ -107,6 +107,7 @@ loop review +instructions
 
 == cli-hub-dry-run
 
+~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run
 skill:tdd (project): pancode core LicenseRef-PanCode-1.0
 planned install skill:tdd (project)
 ~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run --json
@@ -114,16 +115,15 @@ planned install skill:tdd (project)
   "ok": true,
   "plan": {
     "version": 1,
-    "id": "1228dd8eb7151192",
-    "createdAt": "2026-11-29T15:04:05.041Z",
+    "id": "a46af588f0beb049",
+    "createdAt": "2026-12-02T00:32:25.587Z",
     "cwd": "/home/researcher/projects/calibration-lab",
     "request": {
       "operation": "install",
       "ref": "skill:tdd",
       "cwd": "/home/researcher/projects/calibration-lab",
       "scope": "project",
-      "force": false,
-      "withRequirements": false
+      "force": false
     },
     "steps": [
       {
@@ -189,7 +189,7 @@ planned install skill:tdd (project)
     "diagnostics": []
   },
   "apply": {
-    "planId": "1228dd8eb7151192",
+    "planId": "a46af588f0beb049",
     "dryRun": true,
     "outcomes": [
       {
@@ -231,7 +231,7 @@ planned install skill:tdd (project)
 == cli-interop-inspect
 
 ~/projects/calibration-lab $ pancode interop inspect
-Claude Code: present; version 2.1.332; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed); pane CLI installed
+Claude Code: present; version 2.1.334; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the claude-code runtime. Next: Configure a connection with runtime claude-code
   pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
@@ -246,7 +246,7 @@ OpenCode: present; version 1.18.32; ACP not configured; adapter present; headles
   headless: unavailable; No connection uses the opencode-cli runtime. Next: Configure a connection with runtime opencode-cli
   pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
   Inventory known: none found
-GitHub Copilot: present; version 1.0.117; ACP not configured; adapter present; headless unsupported; pane unsupported
+GitHub Copilot: present; version 1.0.118; ACP not configured; adapter present; headless unsupported; pane unsupported
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   Inventory known: none found
 Antigravity CLI: absent; version unknown; ACP not configured; adapter absent; headless unsupported; pane unavailable
@@ -263,7 +263,7 @@ stored results:run-042.csv (42 B) from /home/researcher/projects/calibration-lab
 ref       results:run-042.csv
 path      /home/researcher/.cache/pancode/store/7e80b71a546b499d/results/run-042.csv
 bytes     42
-modified  2026-11-29 15:04:13Z
+modified  2026-12-02 00:32:33Z
 drift     none
 sha256    e04f3f7a5c4bc0bfc01b7b59ed571a18e0a0bdb0b4c958c96662fb4d71a556a5
 generated no producing run on record

@@ -32,7 +32,7 @@ Setup looks for a provider key in your environment, a stored sign-in and a local
 PanCode sends the model one short test request and saves only when it answers; a browser sign-in you complete is the exception. In the recording of `pancode configure` on a fresh profile, setup found the stored GitHub Copilot sign-in and recommended gpt-6-luna. Choosing it printed these lines:
 
 ```text
-◇  Testing copilot-sdk / gpt-6-luna ... answered in 3.2 s.
+◇  Testing copilot-sdk / gpt-6-luna ... answered in 1.4 s.
 ◇  connection copilot-sdk saved, runtime copilot-sdk
 ◇  chat runs on copilot-sdk, model gpt-6-luna
 ◇  fleet default is copilot-sdk

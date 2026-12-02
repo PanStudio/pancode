@@ -1,5 +1,5 @@
 Terminal at start
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == tui-boot
 
@@ -11,13 +11,13 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
-   ██████  ██    ██ ██ ██ ██       ▐∀▌ PanCode 0.9.1 · Systems software for coding agents
-   ██      ██    ██ ██  ████         health     ✓ ready · copilot target healthy
+   ██████  ██    ██ ██ ██ ██       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
+   ██      ██    ██ ██  ████         health     ✓ ready · copilot connection healthy
    ██       ██████  ██   ███         sandbox    auto edits
                                      awareness  not indexed yet · /context init
  ██████  ██████  ██████  ███████     last here  no earlier session here
 ██      ██    ██ ██   ██ ██
-██      ██    ██ ██   ██ █████       /model switches the chat model.
+██      ██    ██ ██   ██ █████       Try: "Take a 2-minute tour with Panos"
 ██      ██    ██ ██   ██ ██
  ██████  ██████  ██████  ███████
 
@@ -31,5 +31,5 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.                Ctrl+G X dismiss
- ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                       ctx 272k │ low ● ○ ○ ○ │ copilot · gpt-6-luna
+ ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                  ctx 200k │ low ● ○ ○ ○ │ copilot · gemini-4-carbon
  ? keys · / commands                                              Try /run to dispatch parallel workers │ Alt+U details
