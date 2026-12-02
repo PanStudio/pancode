@@ -71,7 +71,7 @@ export interface RunEffects {
 	 * Paths read cleanly by read-only file/search tools during the run, workspace-relative where inside
 	 * `cwd` (#87). Kept bounded on read-only and council member run records.
 	 */
-	readPaths?: ReadonlySet<string>;
+	readPaths: ReadonlySet<string>;
 	/**
 	 * The checks the run ran to a clean exit since its last workspace mutation, each named as the receipt files it: a
 	 * declared check under its id, else a bash check under its full command as the board files it, else its vocabulary
@@ -241,16 +241,16 @@ const READ_PATH_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.CodeNav,
 ]);
 
+function rawReadToolTarget(args: Record<string, unknown>): string | null {
+	if (typeof args.path === "string") return args.path;
+	if (typeof args.file_path === "string") return args.file_path;
+	if (typeof args.file === "string") return args.file;
+	return null;
+}
+
 function readToolTargetPath(toolName: string, args: Record<string, unknown> | undefined, cwd: string): string | null {
 	if (!READ_PATH_TOOLS.has(toolName) || args === undefined) return null;
-	const raw =
-		typeof args.path === "string"
-			? args.path
-			: typeof args.file_path === "string"
-				? args.file_path
-				: typeof args.file === "string"
-					? args.file
-					: null;
+	const raw = rawReadToolTarget(args);
 	if (raw === null) return null;
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return null;

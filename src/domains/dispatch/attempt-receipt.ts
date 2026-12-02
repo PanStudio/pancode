@@ -51,6 +51,8 @@ import type {
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
+const MAX_RECEIPT_READ_PATHS = 64;
+
 export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningAttempt) {
 	const { collectReproducibility, safety } = rt.core;
 	const {
@@ -122,8 +124,8 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		];
 		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
 		const observedReads =
-			(lifecycle.readOnly || req.council !== undefined) && (effectsSnapshot.readPaths?.size ?? 0) > 0
-				? [...(effectsSnapshot.readPaths ?? [])].sort()
+			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
+				? [...effectsSnapshot.readPaths].sort()
 				: [];
 		const unfinished = snapshotUnfinishedTools(inFlightTools);
 		const telemetryIngestionErrors = telemetryIngestionErrorsOf(result);
@@ -188,7 +190,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			...(upstreamResponses.length > 0 ? { upstreamResponses: [...upstreamResponses] } : {}),
 			...(capturedOutput !== undefined ? { output: capturedOutput } : {}),
 			...(observedReads.length > 0
-				? { readPaths: { count: observedReads.length, paths: observedReads.slice(0, 64) } }
+				? { readPaths: { count: observedReads.length, paths: observedReads.slice(0, MAX_RECEIPT_READ_PATHS) } }
 				: {}),
 			...(attempt.externalTelemetry ? { externalTelemetry: attempt.externalTelemetry } : {}),
 			compiledPromptHash: lifecycle.compiledPromptHash,
