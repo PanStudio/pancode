@@ -40,7 +40,7 @@ import {
 	withoutDelegationStandInModel,
 } from "./bundle-support.js";
 import { assessCapabilityMismatch, type CapabilityMismatch } from "./capability-match.js";
-import { enforceCapabilityGate, readWorkerConnections, resolveDispatchConnection } from "./connection-resolution.js";
+import { enforceCapabilityGate, resolveDispatchConnection } from "./connection-resolution.js";
 import type { DispatchDerivedGrants, DispatchPlanTaskResolution, DispatchRequest } from "./contract.js";
 import { withheldLines, writeModeLine } from "./envelope.js";
 import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage } from "./envelope-stage.js";
@@ -305,16 +305,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const placement = previewNode(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const connections = readWorkerConnections(settings);
-		const connection = resolveDispatchConnection(
-			req,
-			recipe,
-			connections.workerDefault,
-			connections.workerProfiles,
-			connections.agentBindings,
-			connections.connectionOrder,
-			providers,
-		);
+		const connection = resolveDispatchConnection(req, recipe, settings, providers);
 		assertWorkerContextRequest(req, connection.runtime.kind === "http");
 		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
 		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);

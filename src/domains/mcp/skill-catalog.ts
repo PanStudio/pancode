@@ -12,15 +12,20 @@
  * recorded, because nothing reads a file from a record.
  */
 
-import path from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
-import { sha256Hex } from "../../core/hash.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeCacheDir } from "../../core/xdg.js";
-import { type McpServerScope, readBoundedFileText } from "./config.js";
-import { MCP_METADATA_CACHE_TTL_MS, type McpCatalogIdentity } from "./metadata-cache.js";
+import type { McpServerScope } from "./config.js";
+import {
+	decodeMcpCatalogEnvelope,
+	decodeUniqueList,
+	type McpCatalogIdentity,
+	type McpCatalogOptions,
+	mcpCatalogEnvelope,
+	mcpCatalogFilePath,
+	readMcpCatalogFile,
+	writeMcpCatalogFile,
+} from "./metadata-cache.js";
 import {
 	MCP_SKILL_FRONTMATTER_BYTES,
 	MCP_SKILL_LIST_CAP,
@@ -70,14 +75,8 @@ export interface McpAttestedSkill extends McpRecordedSkill {
 	observedAt: string;
 }
 
-export interface McpSkillCatalog {
+export interface McpSkillCatalog extends McpCatalogIdentity {
 	version: typeof MCP_SKILL_CATALOG_VERSION;
-	projectRoot: string;
-	scope: McpCatalogIdentity["scope"];
-	declarationPath: string;
-	serverId: string;
-	digest: string;
-	cwd: string;
 	/** The listing stopped at PanCode's cap: the server offers more than is recorded. */
 	truncated: boolean;
 	/** The `ttlMs` the server sent with the listing, kept so an operator sees how fresh it said it was. */
@@ -85,23 +84,6 @@ export interface McpSkillCatalog {
 	observedAt: string;
 	skills: McpRecordedSkill[];
 	refused: McpSkillRefusal[];
-}
-
-export interface McpSkillCatalogOptions {
-	cacheDir?: string;
-	nowMs?: number;
-	ttlMs?: number;
-}
-
-function catalogKey(identity: McpCatalogIdentity): string {
-	return sha256Hex(
-		JSON.stringify([identity.projectRoot, identity.scope, identity.declarationPath, identity.serverId]),
-	).slice(0, 32);
-}
-
-/** One file per declared server, beside the tool catalogs and keyed the same way. */
-function mcpSkillCatalogPath(identity: McpCatalogIdentity, cacheDir?: string): string {
-	return path.join(cacheDir ?? pancodeCacheDir(), CACHE_SUBDIRECTORY, `${catalogKey(identity)}.json`);
 }
 
 function mcpRecordedSkill(entry: McpSkillEntry): McpRecordedSkill {
@@ -159,46 +141,22 @@ function decodeRefusal(value: unknown): McpSkillRefusal | null {
 }
 
 function decodeCatalog(value: unknown): McpSkillCatalog | null {
-	if (!isRecord(value) || value.version !== MCP_SKILL_CATALOG_VERSION) return null;
-	for (const field of ["projectRoot", "declarationPath", "serverId", "digest", "cwd", "observedAt"]) {
-		const entry = value[field];
-		if (typeof entry !== "string" || entry.length === 0) return null;
-	}
-	if (value.scope !== "user" && value.scope !== "project" && value.scope !== "plugin") return null;
-	if (typeof value.truncated !== "boolean") return null;
+	if (!isRecord(value)) return null;
+	const envelope = decodeMcpCatalogEnvelope(value, MCP_SKILL_CATALOG_VERSION);
+	if (envelope === null) return null;
 	const ttlMs = value.ttlMs;
 	if (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs < 0) return null;
-	if (!Number.isFinite(Date.parse(value.observedAt as string))) return null;
 	if (!Array.isArray(value.skills) || !Array.isArray(value.refused)) return null;
 	if (value.skills.length + value.refused.length > MCP_SKILL_CATALOG_CAPS.entries) return null;
-	const skills: McpRecordedSkill[] = [];
-	const seen = new Set<string>();
-	for (const raw of value.skills) {
-		const skill = decodeSkill(raw);
-		if (skill === null || seen.has(skill.uri)) return null;
-		seen.add(skill.uri);
-		skills.push(skill);
-	}
+	const skills = decodeUniqueList(value.skills, MCP_SKILL_CATALOG_CAPS.entries, decodeSkill, (s) => s.uri);
+	if (skills === null) return null;
 	const refused: McpSkillRefusal[] = [];
 	for (const raw of value.refused) {
 		const refusal = decodeRefusal(raw);
 		if (refusal === null) return null;
 		refused.push(refusal);
 	}
-	return {
-		version: MCP_SKILL_CATALOG_VERSION,
-		projectRoot: value.projectRoot as string,
-		scope: value.scope,
-		declarationPath: value.declarationPath as string,
-		serverId: value.serverId as string,
-		digest: value.digest as string,
-		cwd: value.cwd as string,
-		truncated: value.truncated,
-		ttlMs,
-		observedAt: value.observedAt as string,
-		skills,
-		refused,
-	};
+	return { ...envelope, ttlMs, skills, refused };
 }
 
 /**
@@ -210,51 +168,21 @@ function decodeCatalog(value: unknown): McpSkillCatalog | null {
  */
 export function readMcpSkillCatalog(
 	identity: McpCatalogIdentity,
-	options: McpSkillCatalogOptions = {},
+	options: McpCatalogOptions = {},
 ): McpSkillCatalog | null {
-	const read = readBoundedFileText(mcpSkillCatalogPath(identity, options.cacheDir), MCP_SKILL_CATALOG_CAPS.fileBytes);
-	if (!read.ok) return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(read.text) as unknown;
-	} catch {
-		return null;
-	}
-	const catalog = decodeCatalog(parsed);
-	if (catalog === null) return null;
-	if (
-		catalog.projectRoot !== identity.projectRoot ||
-		catalog.scope !== identity.scope ||
-		catalog.declarationPath !== identity.declarationPath ||
-		catalog.serverId !== identity.serverId ||
-		catalog.digest !== identity.digest ||
-		catalog.cwd !== identity.cwd
-	) {
-		return null;
-	}
-	const observedMs = Date.parse(catalog.observedAt);
-	const nowMs = options.nowMs ?? Date.now();
-	if (observedMs > nowMs || nowMs - observedMs >= (options.ttlMs ?? MCP_METADATA_CACHE_TTL_MS)) return null;
-	return catalog;
+	const file = mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, options.cacheDir);
+	return readMcpCatalogFile(file, identity, MCP_SKILL_CATALOG_CAPS.fileBytes, decodeCatalog, options);
 }
 
 /** Replace one server's recorded skills atomically; false rather than a throw, so a listing never fails on its record. */
 export function writeMcpSkillCatalog(
 	identity: McpCatalogIdentity,
 	listing: McpSkillListing,
-	options: Pick<McpSkillCatalogOptions, "cacheDir" | "nowMs"> = {},
+	options: Pick<McpCatalogOptions, "cacheDir" | "nowMs"> = {},
 ): boolean {
 	const catalog: McpSkillCatalog = {
-		version: MCP_SKILL_CATALOG_VERSION,
-		projectRoot: identity.projectRoot,
-		scope: identity.scope,
-		declarationPath: identity.declarationPath,
-		serverId: identity.serverId,
-		digest: identity.digest,
-		cwd: identity.cwd,
-		truncated: listing.truncated,
+		...mcpCatalogEnvelope(identity, MCP_SKILL_CATALOG_VERSION, listing.truncated, options.nowMs),
 		ttlMs: listing.ttlMs,
-		observedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
 		skills: listing.skills.slice(0, MCP_SKILL_CATALOG_CAPS.entries).map(mcpRecordedSkill),
 		refused: listing.refused
 			.slice(0, Math.max(0, MCP_SKILL_CATALOG_CAPS.entries - listing.skills.length))
@@ -263,12 +191,5 @@ export function writeMcpSkillCatalog(
 				reason: boundedExternalDiagnostic(refusal.reason, MCP_SKILL_CATALOG_CAPS.reasonBytes),
 			})),
 	};
-	const text = `${JSON.stringify(catalog, null, 2)}\n`;
-	if (Buffer.byteLength(text, "utf8") > MCP_SKILL_CATALOG_CAPS.fileBytes) return false;
-	try {
-		safeResourceWrite(mcpSkillCatalogPath(identity, options.cacheDir), text, { encoding: "utf8", mode: 0o600 });
-		return true;
-	} catch {
-		return false;
-	}
+	return writeMcpCatalogFile(identity, CACHE_SUBDIRECTORY, MCP_SKILL_CATALOG_CAPS.fileBytes, catalog, options.cacheDir);
 }

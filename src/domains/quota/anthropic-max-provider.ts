@@ -19,16 +19,14 @@ import { isRecord } from "../../core/type-guards.js";
 import { openAuthStorage } from "../providers/auth/index.js";
 import { ANTHROPIC_USAGE_URL, fetchAnthropicUsage } from "./anthropic-usage.js";
 import { anthropicStreamSnapshot } from "./observed.js";
-import { asNumber, snapshotFactory } from "./provider-common.js";
+import { asNumber, DEFAULT_QUOTA_TIMEOUT_MS, snapshotFactory, tokenCredentialMethods } from "./provider-common.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
-import { credentialFingerprint } from "./types.js";
 
 export const ANTHROPIC_MAX_QUOTA_PROVIDER_ID = "anthropic-max";
 
 /** The provider id PanCode's auth storage files an Anthropic OAuth credential under. */
 const AUTH_PROVIDER_ID = "anthropic-max";
 const DISPLAY_NAME = "Anthropic Max";
-const REQUEST_TIMEOUT_MS = 15_000;
 
 /** The subset of PanCode's stored OAuth credential this adapter needs. */
 export interface AnthropicMaxCredentials {
@@ -76,7 +74,7 @@ async function readStoredCredential(): Promise<AnthropicMaxCredentials | null> {
 export function createAnthropicMaxQuotaProvider(options: AnthropicMaxQuotaOptions = {}): QuotaProvider {
 	const readCredentials = options.readCredentials ?? readStoredCredential;
 	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 	const now = options.now ?? (() => new Date());
 
 	const snapshot = snapshotFactory(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
@@ -85,15 +83,7 @@ export function createAnthropicMaxQuotaProvider(options: AnthropicMaxQuotaOption
 		id: ANTHROPIC_MAX_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
 		endpoint: ANTHROPIC_USAGE_URL,
-
-		async credentialScope(): Promise<string | null> {
-			const credentials = await readCredentials();
-			return credentials === null ? null : credentialFingerprint(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, credentials.accessToken);
-		},
-
-		async detect(): Promise<boolean> {
-			return (await readCredentials()) !== null;
-		},
+		...tokenCredentialMethods(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, readCredentials),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const streamed = anthropicStreamSnapshot(now().getTime());

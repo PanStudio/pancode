@@ -14,13 +14,12 @@ import { codexAccountScope } from "../../core/codex-account.js";
 import { sha256Hex } from "../../core/hash.js";
 import { isRecord } from "../../core/type-guards.js";
 import { accountPseudonym, codexAccess } from "./pool-reading.js";
-import { asNumber, describeError, discardBody, untilAborted } from "./provider-common.js";
+import { asNumber, fetchUsageJson, sortUsageWindows } from "./provider-common.js";
 import type { UsageCredits, UsageSnapshot, UsageWindow } from "./types.js";
-import { formatPlan, parseRetryAfterSeconds } from "./types.js";
+import { formatPlan } from "./types.js";
 
 export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
-const WINDOW_ORDER: Record<string, number> = { session: 0, weekly: 1 };
 const WEEKLY_THRESHOLD_SECONDS = 86_400;
 const WEEK_SECONDS = 604_800;
 
@@ -81,54 +80,18 @@ export async function fetchCodexUsage(
 	};
 	if (token.accountId !== null) headers["ChatGPT-Account-Id"] = token.accountId;
 
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), dependencies.timeoutMs);
-	try {
-		let response: Response;
-		try {
-			response = await dependencies.fetch(CODEX_USAGE_URL, { method: "GET", headers, signal: controller.signal });
-		} catch (error) {
-			return outcome("error", describeError(error, dependencies.timeoutMs));
-		}
-
-		if (response.status === 401 || response.status === 403) {
-			await discardBody(response);
-			return outcome("expired", null);
-		}
-		if (response.status === 429) {
-			await discardBody(response);
-			return outcome("error", "HTTP 429", {
-				retryAfterSeconds: parseRetryAfterSeconds(response.headers.get("Retry-After")),
-			});
-		}
-		if (response.status !== 200) {
-			await discardBody(response);
-			return outcome("error", `HTTP ${response.status}`);
-		}
-
-		let body: unknown;
-		try {
-			body = await untilAborted(response.json(), controller.signal);
-		} catch {
-			return outcome(
-				"error",
-				controller.signal.aborted ? `timeout after ${dependencies.timeoutMs}ms` : "Unexpected usage response",
-			);
-		}
-		if (!isRecord(body)) {
-			return outcome("error", "Unexpected usage response");
-		}
-
-		const pool = accountPseudonym("chatgpt", queriedAccountScope(token));
-		return outcome("ok", null, {
-			windows: usageWindows(body.rate_limit),
-			credits: usageCredits(body.credits),
-			plan: formatPlan(typeof body.plan_type === "string" ? body.plan_type : null),
-			pool: { ...codexAccess(limitSignal(body)), ...(pool === undefined ? {} : { accountPseudonym: pool }) },
-		});
-	} finally {
-		clearTimeout(timer);
+	const fetched = await fetchUsageJson(CODEX_USAGE_URL, headers, dependencies);
+	if (!fetched.ok) {
+		return outcome(fetched.status, fetched.message, { retryAfterSeconds: fetched.retryAfterSeconds });
 	}
+	const { body } = fetched;
+	const pool = accountPseudonym("chatgpt", queriedAccountScope(token));
+	return outcome("ok", null, {
+		windows: usageWindows(body.rate_limit),
+		credits: usageCredits(body.credits),
+		plan: formatPlan(typeof body.plan_type === "string" ? body.plan_type : null),
+		pool: { ...codexAccess(limitSignal(body)), ...(pool === undefined ? {} : { accountPseudonym: pool }) },
+	});
 }
 
 /** Windows from the `rate_limit.primary_window` and `.secondary_window` slots. */
@@ -139,10 +102,7 @@ function usageWindows(raw: unknown): UsageWindow[] {
 	if (primary !== null) windows.push(primary);
 	const secondary = buildWindow(raw.secondary_window, "weekly");
 	if (secondary !== null) windows.push(secondary);
-	return windows.sort((left, right) => {
-		const order = (WINDOW_ORDER[left.key] ?? 2) - (WINDOW_ORDER[right.key] ?? 2);
-		return order !== 0 ? order : left.label.localeCompare(right.label);
-	});
+	return sortUsageWindows(windows);
 }
 
 /**
