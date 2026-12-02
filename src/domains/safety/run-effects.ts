@@ -490,7 +490,15 @@ function verifyCallSpelling(check: string, args: Record<string, unknown> | undef
 	return `${check} ${shellJoin(argv)}`;
 }
 
-const ERREXIT_ABORTING_BUILTINS: ReadonlySet<string> = new Set(["exit", "return", "exec", "trap"]);
+const ERREXIT_ABORTING_BUILTINS: ReadonlySet<string> = new Set([
+	"exit",
+	"return",
+	"exec",
+	"trap",
+	"eval",
+	"source",
+	".",
+]);
 
 function updateErrexit(argv: ReadonlyArray<string>, current: boolean, allowEnable: boolean): boolean {
 	if (argv[0] !== "set") return current;
