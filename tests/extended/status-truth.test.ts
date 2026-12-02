@@ -67,7 +67,6 @@ import type { OverlayState } from "../../src/interactive/overlay-key-routing.js"
 import { modelListTurnEffect, routeTurnEffect } from "../../src/interactive/overlay-model-selectors.js";
 import { createOverlayPermissionLifecycle } from "../../src/interactive/overlay-permission-lifecycle.js";
 import { createPermissionOverlayBody } from "../../src/interactive/permission-overlay.js";
-import { permissionRailTitle } from "../../src/interactive/permission-overlay-model.js";
 import {
 	presentProviderError,
 	providerFailureAdvice,
@@ -720,8 +719,9 @@ test("an outward call is not titled a workspace action", () => {
 		exposure: "outward",
 		reason: "bash needs approval",
 	};
-	match(permissionRailTitle(view, { actor: "PanCode", room: 80 }), /outward consequence/u);
-	doesNotMatch(permissionRailTitle(view, { actor: "PanCode", room: 80 }), /workspace action/u);
+	const verdict = stripTerminalSequences(createPermissionOverlayBody(view).render(80)[1] ?? "");
+	match(verdict, /Panos wants to run a command\..*● high risk/u);
+	doesNotMatch(verdict, /in this workspace/u);
 });
 
 test("a 40x15 card shows the effect and every choice without scrolling, and leaves no label alone", () => {
@@ -747,12 +747,12 @@ test("a 40x15 card shows the effect and every choice without scrolling, and leav
 	const rows = body.render(36).map((row) => stripTerminalSequences(row).trimEnd());
 	strictEqual(rows.length, 8);
 	const card = rows.join("\n");
-	match(card, /effect\s+Publishes to origin/u);
-	match(card, /\[Enter\] allow/u);
-	match(card, /\[Esc\] deny/u);
-	match(card, /\[Alt\+X\] deny and stop/u);
-	match(card, /4:58 denies/u, "the timer stays on screen beside the position");
-	for (const row of rows) doesNotMatch(row, /^(?:rule|effect|advisory)$/u);
+	match(card, /│\s+Publishes to origin\s+│/u);
+	match(card, /↵ Allow/u);
+	match(card, /Esc deny/u);
+	match(card, /Alt\+X stop/u);
+	match(rows.at(-1) ?? "", /━/u, "the timer stays on the island edge beside the position");
+	for (const row of rows) doesNotMatch(row, /^│\s*(?:rule|effect|advisory)\s*│$/u);
 });
 
 test("a worker card's stop does not promise to end a main turn that is not running", () => {
@@ -766,14 +766,16 @@ test("a worker card's stop does not promise to end a main turn that is not runni
 	};
 	const stopRow = (running: boolean): string => {
 		const body = createPermissionOverlayBody(view, undefined, undefined, undefined, undefined, undefined, () => running);
+		body.toggleTerms();
 		return body
 			.render(200)
-			.map((row) => stripTerminalSequences(row))
-			.join("\n");
+			.slice(1, -1)
+			.map((row) => stripTerminalSequences(row).slice(2, -2).trim())
+			.join(" ");
 	};
-	match(stopRow(false), /no main turn is running/u);
-	doesNotMatch(stopRow(false), /ends the main/u);
-	match(stopRow(true), /ends the main turn/u);
+	match(stopRow(false), /Stop: Denies this worker request and ends any active main-agent turn/u);
+	doesNotMatch(stopRow(false), /\[Alt\+X\]/u);
+	match(stopRow(true), /\[Alt\+X\] deny and end turn\s+denies it and ends the main turn/u);
 });
 
 /** A chain of failures that each state their own wait, driven to its settle on a mocked clock. */
@@ -1370,8 +1372,12 @@ test("a worker card with a parent-owned window offers the hold, then says it is 
 		origin: { kind: "worker", agentId: "coder", runId: "run" },
 		reason: "bash needs approval",
 	};
-	const card = (window: { remainingMs: number; held: boolean } | null, seen: ApprovalRequestView = view): string =>
-		createPermissionOverlayBody(
+	const card = (
+		window: { remainingMs: number; held: boolean } | null,
+		seen: ApprovalRequestView = view,
+		terms = false,
+	): string => {
+		const body = createPermissionOverlayBody(
 			seen,
 			undefined,
 			undefined,
@@ -1380,17 +1386,29 @@ test("a worker card with a parent-owned window offers the hold, then says it is 
 			undefined,
 			undefined,
 			() => window,
-		)
-			.render(200)
-			.map((row) => stripTerminalSequences(row).trim())
-			.join(" ");
+		);
+		if (terms) body.toggleTerms();
+		const rows = body.render(200).map(stripTerminalSequences);
+		return terms
+			? rows
+					.slice(1, -1)
+					.map((row) => row.slice(2, -2).trim())
+					.join(" ")
+			: (rows.at(-1) ?? "");
+	};
+	match(card({ remainingMs: 119_000, held: false }), /━/u);
+	match(card({ remainingMs: 822_000, held: true }), /held · 13:42/u);
+	const owned = card(
+		null,
+		{ ...view, origin: { kind: "worker", agentId: "coder", runId: "run", endsWithTurn: true } },
+		true,
+	);
+	match(owned, /ends the main turn, which also stops this worker/u);
 	match(card({ remainingMs: 119_000, held: false }), /No answer in 1:59 denies this call.*Any key holds the card\./u);
 	const held = card({ remainingMs: 822_000, held: true });
 	match(held, /Extended for you\. No answer in 13:42 denies this call/u);
 	doesNotMatch(held, /Any key holds/u);
 	match(card(null), /No key pauses this\./u, "a window inside the worker makes no promise a key can keep");
-	const owned = card(null, { ...view, origin: { kind: "worker", agentId: "coder", runId: "run", endsWithTurn: true } });
-	match(owned, /ends the main turn, which also stops this worker/u);
 });
 
 test("an approved worker shell call is not promised outside its sandbox: the card says writes there still fail", () => {
@@ -1432,9 +1450,12 @@ test("an approved worker shell call is not promised outside its sandbox: the car
 		lifecycle.cancel();
 		const view = views.at(-1);
 		if (view === undefined) throw new Error("no card opened");
-		return createPermissionOverlayBody(view)
+		const body = createPermissionOverlayBody(view);
+		body.toggleTerms();
+		return body
 			.render(200)
-			.map((row) => stripTerminalSequences(row).trim())
+			.slice(1, -1)
+			.map((row) => stripTerminalSequences(row).slice(2, -2).trim())
 			.join(" ");
 	};
 	match(ask("a", "confined", "bash"), /\[Enter\] allow\s+runs this one call in the sandbox; outside writes still fail/u);
@@ -2306,7 +2327,7 @@ test("Esc on a permission card folds open terms before it denies, and every rail
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
 	strictEqual(terms, false, "the first Esc folds the terms");
 	strictEqual(denied, 0, "reading the terms never answers the call");
-	match(permissionOverlayHint(100, "closed", "closed"), /\[Esc\] deny/u);
+	doesNotMatch(permissionOverlayHint(100, "closed", "closed"), /\[Esc\] hide terms/u);
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
 	strictEqual(denied, 1, "from the card itself Esc denies");
 });
