@@ -280,9 +280,8 @@ function buildOverlayKeyDeps(
 		steerComposerInput: typeIntoEditor,
 		submitApprovalSteer: (input) => {
 			if (deps.editor.getText().trim().length === 0) return;
-			deps.editor.handleInput?.(input);
-			if (deps.editor.getText().length === 0) steer.setSteering(false);
-			deps.requestRender();
+			// Focus stays in the steer until Esc so a second Enter on the emptied composer never approves the card.
+			typeIntoEditor(input);
 		},
 		closeApprovalSteer: () => {
 			steer.setSteering(false);
