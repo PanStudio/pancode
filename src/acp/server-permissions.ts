@@ -704,7 +704,13 @@ export function installPermissionBridge(input: {
 				return;
 			}
 			const askKind = toolKind(call.tool, decision.classification.actionClass);
-			snapshot.kind = askKind;
+			if (snapshot.kind !== askKind) {
+				snapshot.kind = askKind;
+				input.transport.notify("session/update", {
+					sessionId,
+					update: { sessionUpdate: "tool_call_update", toolCallId, kind: askKind },
+				});
+			}
 			// The transport has no per-request abort, so a cancelled prompt races
 			// the outstanding request against a local deferral. The client's late
 			// answer resolves a promise nothing is waiting on any more.

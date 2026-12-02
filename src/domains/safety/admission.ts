@@ -140,6 +140,8 @@ export interface AdmissionInput {
 	 * run admits them. Host-owned; the main session uses `operatorDefault`.
 	 */
 	readOnlyShellConfined?: boolean;
+	/** True when a worker's shell commands run in an OS sandbox that confines writes. */
+	workerShellConfined?: boolean;
 	/**
 	 * The operator's yolo, bound by the host permit for every action class
 	 * (#407) and independent of model fields. The permit field keeps its
@@ -366,6 +368,23 @@ const WORKER_CHECK_ARG = /^[\w=./:][\w=./:-]*$/u;
  * sandbox, so nobody has to answer an ask for it. Arbitrary commands, a cwd
  * outside the attested worktree, `unsandboxed` and a changed manifest keep their asks.
  */
+/**
+ * A worker's bash call whose `system_modify` classification comes solely from `bash-cd-outside-workspace:`
+ * reasons and runs inside the worker's write-confining OS sandbox is admitted like a main-session contained call
+ * (item 75 reopened). Any unsandboxed call or any other `system_modify` reason still cards.
+ */
+function workerSandboxContainedCdOnly(
+	effect: ClassifierCall,
+	decision: SafetyDecision,
+	input: AdmissionInput,
+): boolean {
+	if (input.workerShellConfined !== true && input.readOnlyShellConfined !== true) return false;
+	if (effect.tool !== ToolNames.Bash || effect.args?.unsandboxed === true) return false;
+	if (decision.classification.actionClass !== "system_modify") return false;
+	const reasons = decision.classification.reasons;
+	return reasons.length > 0 && reasons.every((reason) => reason.startsWith("bash-cd-outside-workspace:"));
+}
+
 function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (decision.classification.actionClass !== "execute") return false;
 	const worktree = input.git?.taskWorktree;
@@ -487,9 +506,23 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			candidate?.kind === "ask" &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	const netAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
-	const decision = netAsk ?? primary;
+	const rawNetAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
+	const containedWorkerCd =
+		principal === "worker" &&
+		settingsAsk === undefined &&
+		!isSettingsConfirmationRule(input.confirmationRuleId) &&
+		rawNetAsk !== undefined &&
+		rawNetAsk.kind === "ask" &&
+		rawNetAsk.confirmationRuleId === undefined &&
+		rawNetAsk.policy?.ruleId === undefined &&
+		rawNetAsk.match?.ruleId === undefined &&
+		capabilityDecision?.kind !== "ask" &&
+		effectDecisions.every(
+			(d, at) => d.kind !== "ask" || workerSandboxContainedCdOnly(input.effects[at] ?? call, d, input),
+		);
+	const netAsk = containedWorkerCd ? undefined : rawNetAsk;
+	const decision = netAsk ?? primary;
 	const actionClass = decision.classification.actionClass;
 	const readOutside = effectDecisions.some((d) => d.policy?.readScope === "outside-workspace");
 
@@ -736,7 +769,12 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		if (gitControl !== undefined && !mainAuthorized) {
 			return workerGitControlAsk(call.tool, gitControl, effectDecision, level);
 		}
-		if (principal === "worker" && level === "default" && workerOwnTaskCheck(effect, effectDecision, input)) continue;
+		if (
+			principal === "worker" &&
+			level === "default" &&
+			(workerOwnTaskCheck(effect, effectDecision, input) || workerSandboxContainedCdOnly(effect, effectDecision, input))
+		)
+			continue;
 		const inputs = autonomyCallInputs(effect, effectDecision, input.autonomyExtra ?? {});
 		const disposition = mapAutonomy(level, effectDecision.classification.actionClass, inputs.options);
 		if (disposition === "allow") {

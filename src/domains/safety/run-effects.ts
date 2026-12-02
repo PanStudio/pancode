@@ -23,9 +23,13 @@ import {
 	settleCheckCall,
 	validationCommandOf,
 } from "./check-classifier.js";
+import { shellStatusMasked } from "./check-command-shape.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
-import { observedValidationCommand } from "./protected-artifacts.js";
+import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
+import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
+import { scanShellLike } from "./shell-scan.js";
+import { type ShellStep, shellSteps } from "./shell-segments.js";
 
 /**
  * What a run's own tool calls show it did to the workspace.
@@ -486,6 +490,109 @@ function verifyCallSpelling(check: string, args: Record<string, unknown> | undef
 	return `${check} ${shellJoin(argv)}`;
 }
 
+const ERREXIT_ABORTING_BUILTINS: ReadonlySet<string> = new Set([
+	"exit",
+	"return",
+	"exec",
+	"trap",
+	"eval",
+	"source",
+	".",
+]);
+
+function updateErrexit(argv: ReadonlyArray<string>, current: boolean, allowEnable: boolean): boolean {
+	if (argv[0] !== "set") return current;
+	let next = current;
+	for (let i = 1; i < argv.length; i += 1) {
+		const arg = argv[i] ?? "";
+		if (arg === "--" || arg === "-") break;
+		if (/^-[A-Za-z]+$/u.test(arg)) {
+			if (arg.includes("e") && allowEnable) next = true;
+			if (arg.includes("o")) {
+				if (argv[i + 1] === "errexit" && allowEnable) next = true;
+				i += 1;
+			}
+		} else if (/^\+[A-Za-z]+$/u.test(arg)) {
+			if (arg.includes("e")) next = false;
+			if (arg.includes("o")) {
+				if (argv[i + 1] === "errexit") next = false;
+				i += 1;
+			}
+		}
+	}
+	return next;
+}
+
+/**
+ * Split a bash call's grounding checks into those attested by exit 0 (final unmasked `&&` chain or
+ * standalone non-piped steps under `set -e`) vs. earlier or masked checks whose failure would not
+ * end the script.
+ */
+function splitGroundingBashChecks(
+	command: string,
+	statusAttributable: boolean,
+): { attributable: string[]; unattributable: string[] } {
+	const all = detectAllValidationCommands(command, "grounding");
+	if (all.length === 0) return { attributable: [], unattributable: [] };
+	if (statusAttributable) return { attributable: all, unattributable: [] };
+	if (shellStatusMasked(command)) return { attributable: [], unattributable: all };
+	const tokens = scanShellLike(command, true);
+	if (tokens.at(-1)?.operator === true && tokens.at(-1)?.value === "&") {
+		return { attributable: [], unattributable: all };
+	}
+	const steps = shellSteps(tokens);
+	if (
+		steps.length === 0 ||
+		steps.some(
+			(step) =>
+				step.opens > 0 ||
+				step.closes > 0 ||
+				step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true) ||
+				step.argv.slice(0, (step.index ?? step.argv.length) + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word)) ||
+				(step.index !== null && ERREXIT_ABORTING_BUILTINS.has(step.argv[step.index] ?? "")),
+		)
+	) {
+		return { attributable: [], unattributable: all };
+	}
+	const lists: ShellStep[][] = [];
+	let current: ShellStep[] = [];
+	for (const step of steps) {
+		current.push(step);
+		if (step.joinedBy === ";" || step.joinedBy === null) {
+			lists.push(current);
+			current = [];
+		}
+	}
+	if (current.length > 0) lists.push(current);
+	let errexit = false;
+	const attributable: string[] = [];
+	for (let listIndex = 0; listIndex < lists.length; listIndex += 1) {
+		const list = lists[listIndex] ?? [];
+		const isFinalList = listIndex === lists.length - 1;
+		// Under `set -e`, only a standalone command separated by `;` reliably exits on failure;
+		// `&&`, `||`, `&` and non-final pipeline stages suppress errexit or mask the status.
+		const attested = isFinalList
+			? list.every((step, idx) => idx === list.length - 1 || step.joinedBy === "&&")
+			: errexit && list.length === 1;
+		if (attested) {
+			for (const step of list) {
+				const first = step.tokens[0];
+				const last = step.tokens.at(-1);
+				if (first === undefined || last === undefined) continue;
+				for (const cmd of detectAllValidationCommands(command.slice(first.start, last.end), "grounding")) {
+					if (!attributable.includes(cmd)) attributable.push(cmd);
+				}
+			}
+		}
+		for (const step of list) {
+			const argv = step.index === null ? [] : step.argv.slice(step.index);
+			errexit = updateErrexit(argv, errexit, list.length === 1);
+		}
+	}
+	const attSet = new Set(attributable);
+	return { attributable, unattributable: all.filter((cmd) => !attSet.has(cmd)) };
+}
+
 function resultDetails(result: unknown): Record<string, unknown> | undefined {
 	const details = result !== null && typeof result === "object" && "details" in result ? result.details : undefined;
 	return details !== null && typeof details === "object" ? (details as Record<string, unknown>) : undefined;
@@ -731,8 +838,13 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			for (const target of reading.paths) mutatedPaths.add(target);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
-			if (effects.verificationCommand !== null)
+			if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
+				const split = splitGroundingBashChecks(reading.shellCommand, statusAttributable());
+				for (const cmd of split.attributable) verificationCommands.add(cmd);
+				for (const cmd of split.unattributable) unattributableVerificationCommands.add(cmd);
+			} else if (effects.verificationCommand !== null) {
 				(statusAttributable() ? verificationCommands : unattributableVerificationCommands).add(effects.verificationCommand);
+			}
 			if (effects.tool === ToolNames.Verify) {
 				verificationCommands.add("tool:verify");
 				// The check ran its resolved command, so that command grounds as the same text run through bash would.

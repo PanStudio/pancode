@@ -160,13 +160,14 @@ const DispatchBudgetSchema = Type.Object(
 	{
 		toolCalls: Type.Integer({
 			minimum: 1,
-			description: "Planning estimate; native workers stop at a hard tool-call ceiling.",
+			description: "Advisory estimate only, not a stop point.",
 		}),
 		retryRevision: Type.Optional(DispatchBudgetPhaseSchema),
 	},
 	{
 		additionalProperties: false,
-		description: "Estimates, not stop points; only the native ceiling is hard. retryRevision estimates a retry.",
+		description:
+			"Estimates only (retryRevision for retries); hard stops are recipe maximum.toolCalls or fleet.limits.toolCallsPerRun.",
 	},
 );
 

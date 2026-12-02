@@ -22,7 +22,7 @@ export type WorkspaceSnapshotTrigger =
 	| { kind: "turn" }
 	| {
 			kind: "always";
-			reason: "destructive" | "delete" | "git-discard" | "git-ref-delete" | "git-ref-move";
+			reason: "destructive" | "delete" | "git-discard" | "git-ref-delete" | "git-ref-move" | "land";
 			refs?: RefsAtRisk;
 	  };
 
@@ -169,6 +169,12 @@ function deletes(command: string): boolean {
 }
 
 export function workspaceSnapshotTrigger(effect: ClassifierCall, decision: SafetyDecision): WorkspaceSnapshotTrigger {
+	if (
+		effect.tool === ToolNames.Dispatch &&
+		(typeof effect.args?.land === "string" || effect.args?.apply_winner !== undefined)
+	) {
+		return { kind: "always", reason: "land", refs: { head: true, stash: false, branches: [] } };
+	}
 	const actionClass = decision.classification.actionClass;
 	if (!MUTATING_CLASSES.has(actionClass) || OUTSIDE_WORKSPACE_TOOLS.has(effect.tool)) return { kind: "none" };
 	const command =

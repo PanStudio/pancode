@@ -334,8 +334,7 @@ function summarizePremiumRequests(view: TelemetryView): { session: string | null
 	const total: PremiumBucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
 	const models = new Map<string, PremiumBucket>();
 	try {
-		const calls = view.calls({ limit: 5000 }).calls;
-		for (const call of calls) {
+		for (const call of view.calls().calls) {
 			if (call.billing === null) continue;
 			const reported = call.connection.reportedModel.fact;
 			const model = reported.kind === "measured" ? reported.value : call.connection.requestedModel;

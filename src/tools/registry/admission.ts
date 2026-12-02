@@ -96,6 +96,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			...reg.withOperatorScope(level, deps.readOnly === true || options?.turnConstraints?.readOnly === true),
 			...(deps.workerExecuteAutonomy !== undefined ? { workerExecuteAutonomy: deps.workerExecuteAutonomy } : {}),
 			...(deps.principal === "worker" && deps.readOnlyShellConfined?.() === true ? { readOnlyShellConfined: true } : {}),
+			...(deps.principal === "worker" && deps.workerShellConfined?.() === true ? { workerShellConfined: true } : {}),
 			constraints: {
 				...(deps.readOnly === true ? { readOnly: true } : {}),
 				...(options?.turnConstraints !== undefined ? { turnConstraints: options.turnConstraints } : {}),

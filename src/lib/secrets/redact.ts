@@ -13,11 +13,12 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
+	passesSkDigitRule,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
-	skHasDigit,
 } from "../../core/secret-shapes.js";
 import {
+	isSecretUrlParamName,
 	redactQuotedSecrets,
 	redactSubshellAssignments,
 	replaceSecretUrlParams,
@@ -206,7 +207,7 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 	let out = redactWholeQuotedSecrets(text, tally);
 	for (const { kind, re } of COMMAND_OUTPUT_SECRET_PATTERNS) {
 		out = out.replace(re, (...m: unknown[]) =>
-			!skHasDigit(kind, String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
+			!passesSkDigitRule(kind, String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
 		);
 	}
 	return replaceSecretUrlParams(out, (secret) => {
@@ -225,7 +226,7 @@ const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
  * they stop at whitespace, so a space inside the quotes left the rest of the secret in the text.
  */
 function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string {
-	const quoted = redactQuotedSecrets(text);
+	const quoted = redactQuotedSecrets(text, (name) => !METRIC_KEYS.has(name) && isSecretUrlParamName(name));
 	if (quoted === text) return text;
 	const parts = quoted.split(QUOTED_MARKER);
 	const added = parts.length - text.split(QUOTED_MARKER).length;
@@ -264,9 +265,12 @@ export function redactSecretsText(
 		keepAssignmentValue?: (value: string, before: string) => boolean;
 	},
 ): string {
-	let out = redactSubshellAssignments(redactWholeQuotedSecrets(text, tally), "[redacted:assignment]", () => {
-		tally.count += 1;
-	});
+	let out = redactWholeQuotedSecrets(
+		redactSubshellAssignments(text, "[redacted:assignment]", () => {
+			tally.count += 1;
+		}),
+		tally,
+	);
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
 			if (!secretShapeHolds(pattern.kind, String(match[0]), String(match[1] ?? ""))) return String(match[0]);

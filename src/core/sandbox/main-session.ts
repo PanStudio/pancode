@@ -19,7 +19,7 @@ import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
@@ -483,16 +483,32 @@ function gitRepositoryTop(workspace: string): string | null {
 	return top;
 }
 
+/** The checkout directory a linked worktree admin dir (`<common>/worktrees/<id>`) points at, or null. */
+function worktreeCheckoutDir(worktreeGitDir: string): string | null {
+	try {
+		const gitdir = readFileSync(path.join(worktreeGitDir, "gitdir"), "utf8").trim();
+		if (gitdir.length === 0) return null;
+		return path.dirname(path.resolve(worktreeGitDir, gitdir));
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Impure: the git layout of the repository holding the workspace, or
  * undefined outside one. The nearest `.git` at or above the workspace names
  * the repository; a `.git` file (a linked worktree or a submodule) is
  * followed to its git dir and that dir's `commondir`.
  */
-export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | undefined {
+export function mainSandboxGitLayout(
+	workspace: string,
+	scratchRoots: ReadonlyArray<string> = [],
+): MainSandboxGitLayout | undefined {
 	const root = path.resolve(workspace);
 	const top = gitRepositoryTop(root);
 	if (top === null) return undefined;
+	const realTop = realDir(top) ?? top;
+	const realScratchRoots = scratchRoots.map((entry) => realDir(entry) ?? path.resolve(entry));
 	const mountDirs: string[] = [];
 	const readOnlyPaths: string[] = [];
 	const absentHooks: string[] = [];
@@ -509,6 +525,19 @@ export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | 
 			const file = path.join(dir, name);
 			(pathExists(file) ? readOnlyPaths : absentFiles).push(file);
 		}
+	};
+	// Binding a worktree's admin dir or its `commondir` makes `rmdir`/`unlink` return EBUSY inside bwrap,
+	// blocking `git worktree remove` and `git worktree prune` on scratch or already-deleted worktrees (#78).
+	// Keep the current workspace's own gitDir, any worktree carrying its own config, PanCode task worktrees
+	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected.
+	const isRemovableWorktreeEntry = (entryDir: string): boolean => {
+		if (realDir(entryDir) === gitDir) return false;
+		if (pathExists(path.join(entryDir, "config")) || pathExists(path.join(entryDir, "config.worktree"))) return false;
+		const checkout = worktreeCheckoutDir(entryDir);
+		if (checkout === null || !pathExists(checkout)) return true;
+		const resolved = realDir(checkout) ?? checkout;
+		if (realScratchRoots.some((scratch) => isSameOrDescendant(resolved, scratch))) return true;
+		return isStrictDescendant(resolved, realTop) && !isSameOrDescendant(resolved, path.join(realTop, ".pancode"));
 	};
 	const addModules = (dir: string, depth: number): void => {
 		if (depth > GIT_MODULES_DEPTH || !isDirectory(dir)) return;
@@ -544,7 +573,9 @@ export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | 
 		if (isDirectory(worktrees)) {
 			mountDirs.push(worktrees);
 			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
-				if (entry.isDirectory()) addGitDir(path.join(worktrees, entry.name));
+				if (!entry.isDirectory()) continue;
+				const child = path.join(worktrees, entry.name);
+				if (!isRemovableWorktreeEntry(child)) addGitDir(child);
 			}
 		}
 		addModules(path.join(commonDir, "modules"), depth);
@@ -772,7 +803,7 @@ export function mainSandboxPolicy(roots: {
 	sourceCheckout?: string;
 	homeReads?: HomeReadList;
 }): MainSandboxPolicy {
-	const git = mainSandboxGitLayout(roots.workspace);
+	const git = mainSandboxGitLayout(roots.workspace, roots.scratchRoots);
 	assertPancodeDirLayout();
 	const policy = resolveMainSandboxPolicy({
 		...roots,

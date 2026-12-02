@@ -138,6 +138,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 		const level = classifyNoticeLevel(text);
 		// A boot warning names a condition that stays true, such as an ignored project layer; it holds until read.
 		deps.notify(level, text, key, ...(level === "info" ? [] : ([0] as const)));
+		if (level !== "info") deps.appendTranscriptNotice("info", text);
 	}
 
 	let cacheEstimateOut = false;

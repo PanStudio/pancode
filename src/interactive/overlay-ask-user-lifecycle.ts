@@ -63,8 +63,12 @@ export interface OverlayAskUserLifecycleDeps {
 	 */
 	getUnattendedWindowMs?(questions: ReadonlyArray<AskUserQuestion>): number;
 	unattendedTimers?: UnattendedTimers;
-	/** A round closed with nobody answering; the tool is about to choose for the operator. */
-	onRoundTimedOut?(questions: ReadonlyArray<AskUserQuestion>, result: AskUserResult): void;
+	/** A round closed with nobody answering; the tool is about to settle the unattended timeout. */
+	onRoundTimedOut?(
+		questions: ReadonlyArray<AskUserQuestion>,
+		result: AskUserResult,
+		exposure: "local" | "outward",
+	): void;
 }
 
 export interface OverlayAskUserLifecycle {
@@ -307,7 +311,10 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 			invokeOptions?.decisionPresentation,
 			Object.keys(round).length > 0 ? round : undefined,
 		);
-		if (result.timedOut !== undefined) deps.onRoundTimedOut?.(questions, result);
+		if (result.timedOut !== undefined) {
+			const exposure = invokeOptions?.decisionPresentation?.tier === "outward" ? "outward" : "local";
+			deps.onRoundTimedOut?.(questions, result, exposure);
+		}
 		if (result.unavailable === true) {
 			// A round already on screen kept its own cancel; this caller was not shown.
 			pendingCancel = previousCancel;

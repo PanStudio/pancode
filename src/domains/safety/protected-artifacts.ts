@@ -274,22 +274,31 @@ function classifyDestructiveCommand(
 	return { kind: "benign", matches: [] };
 }
 
-export function detectValidationCommand(
+export function detectAllValidationCommands(
 	command: string,
 	scope: ValidationCommandScope = "finish-contract",
-): ValidationCommandDetection {
+): string[] {
+	const matched: string[] = [];
+	const matchAt = (executable: string, args: ReadonlyArray<string>) =>
+		validationMatch(executable, args) ?? (scope === "grounding" ? groundingMatch(executable, args) : null);
 	for (const tokens of splitSegments(scanShellLike(command, true))) {
 		const segment = shellCommandArguments(tokens);
-		const matchAt = (executable: string, args: ReadonlyArray<string>) =>
-			validationMatch(executable, args) ?? (scope === "grounding" ? groundingMatch(executable, args) : null);
 		// A built-in prefix or a declared wrapper (`scripts/test-slot.sh pnpm test`) is read through to the check it runs;
 		// the whole command's exit still settles it (FX-44).
 		const commandIndex = checkWordOf(segment, (executable, args) => matchAt(executable, args) !== null).index;
 		if (commandIndex === null) continue;
-		const matched = matchAt(basenameToken(segment[commandIndex]), segment.slice(commandIndex + 1));
-		if (matched !== null) return { kind: "validation", matched };
+		const hit = matchAt(basenameToken(segment[commandIndex]), segment.slice(commandIndex + 1));
+		if (hit !== null && !matched.includes(hit)) matched.push(hit);
 	}
-	return { kind: "none" };
+	return matched;
+}
+
+export function detectValidationCommand(
+	command: string,
+	scope: ValidationCommandScope = "finish-contract",
+): ValidationCommandDetection {
+	const first = detectAllValidationCommands(command, scope)[0];
+	return first !== undefined ? { kind: "validation", matched: first } : { kind: "none" };
 }
 
 /**

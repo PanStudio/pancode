@@ -181,7 +181,7 @@ export interface RewindPlan {
 	remove: string[];
 	/** Differences a rewind leaves alone, with the reason. */
 	kept: RewindKept[];
-	/** The snapshot's ref pins against the refs as they stand; a rewind never moves a ref. */
+	/** The snapshot's ref pins against the refs as they stand; only a before-the-land rewind moves HEAD. */
 	refs: RewindRef[];
 }
 
@@ -434,7 +434,12 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		// it already pins every ref as it stands; a new turn always records its own rewind
 		// point with its timestamp and tool label even when the prior turn changed nothing.
 		const sameTurn = request.turnId === undefined || last?.turnId === request.turnId;
-		if (last !== undefined && last.tree === staged.tree && sameTurn) {
+		if (
+			last !== undefined &&
+			last.tree === staged.tree &&
+			sameTurn &&
+			(request.reason !== "land" || last.reason === "land")
+		) {
 			const held = new Set(last.pins.map(pinIdentity));
 			if (pinsAt(last.n).every((pin) => held.has(pinIdentity(pin))))
 				return {

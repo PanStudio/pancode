@@ -159,6 +159,11 @@ export interface RegistryDeps {
 	 * run may still run them. Read only when `principal` is worker.
 	 */
 	readOnlyShellConfined?: () => boolean;
+	/**
+	 * True when a worker's shell commands run under an OS sandbox that confines writes
+	 * (`workerSandboxConfinesWrites`). Read only when `principal` is worker.
+	 */
+	workerShellConfined?: () => boolean;
 	/** Who can make a turn's host scope read-only here, named by its denial; absent means `pancode run --read-only`. */
 	hostReadOnlySource?: HostReadOnlySource;
 	/**

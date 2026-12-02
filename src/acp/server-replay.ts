@@ -14,6 +14,7 @@ import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../domains/
 import { IN_RUN_CONTINUATION_ENTRY } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
+import { type AutonomyLevel, mapAutonomy } from "../lib/autonomy/autonomy.js";
 import { messageStopCompleted, redactFinalUrlCredentials, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { COMPACTION_LINE_LEAD } from "../session-control/compaction-lines.js";
 import { budgetBlockReplayFrame } from "./budget-notice.js";
@@ -45,7 +46,13 @@ import {
 	toolResultContent,
 	withoutImageData,
 } from "./server-tool-updates.js";
-import type { AcpSessionResultMeta, AcpSessionUpdateParams, AcpToolCallStatus, AcpToolKind } from "./types.js";
+import type {
+	AcpSessionPermissionPolicy,
+	AcpSessionResultMeta,
+	AcpSessionUpdateParams,
+	AcpToolCallStatus,
+	AcpToolKind,
+} from "./types.js";
 import {
 	ACP_MAX_CHUNK_BYTES,
 	ACP_MAX_CONNECTION_ID_BYTES,
@@ -479,6 +486,27 @@ export function withReplayUsage(
 	return { ...replay, params };
 }
 
+/**
+ * Which ACP tool kinds trigger `session/request_permission` at the session's autonomy level, derived directly from
+ * `mapAutonomy` so an attended client knows workspace writes (`edit`) run without asking at default autonomy.
+ */
+function sessionPermissionPolicy(autonomy: AutonomyLevel): AcpSessionPermissionPolicy {
+	const kinds = new Set<AcpToolKind>();
+	if (mapAutonomy(autonomy, "read") === "ask") kinds.add(toolKind(undefined, "read"));
+	const workspaceWritesRunUnasked = mapAutonomy(autonomy, "write") === "allow";
+	if (!workspaceWritesRunUnasked) kinds.add(toolKind(undefined, "write"));
+	if (
+		mapAutonomy(autonomy, "execute", { executeRecognized: false }) === "ask" ||
+		mapAutonomy(autonomy, "destructive") === "ask"
+	) {
+		kinds.add(toolKind(undefined, "execute"));
+	}
+	if (mapAutonomy(autonomy, "unknown") === "ask" || mapAutonomy(autonomy, "system_modify") === "ask") {
+		kinds.add(toolKind(undefined, "system_modify"));
+	}
+	return { askingToolKinds: [...kinds], workspaceWritesRunUnasked };
+}
+
 export function sessionResultMeta(
 	session: AcpServerSession,
 	resumed: boolean,
@@ -489,6 +517,7 @@ export function sessionResultMeta(
 		connection: session.connection,
 		model: session.model,
 		autonomy: session.autonomy,
+		permissions: sessionPermissionPolicy(session.autonomy),
 		createdAt: safeIso(session.createdAt),
 		resumed,
 		...(replayed !== undefined ? { replayed } : {}),

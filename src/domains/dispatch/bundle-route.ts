@@ -238,6 +238,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				readOnly: routed.readOnly,
 				capabilityClass: recipe === null ? null : normalizeAgentSpec(recipe).capabilityClass,
 				hoareContract: recipe !== null && isHoareResultContract(dispatchResultContract(routed, recipe)),
+				resultContractKind: recipe?.resultContract?.kind,
 			});
 			const scope = storeGrantScopeRefusal(routed, readOnly);
 			if (scope !== null) throw new Error(scope);

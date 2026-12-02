@@ -683,7 +683,18 @@ function extractPythonImports(root: SyntaxNode): string[] {
 		const moduleName =
 			node.childForFieldName("module_name") ??
 			namedChildren(node).find((child) => child.type === "relative_import" || child.type === "dotted_name");
-		if (moduleName) imports.push(moduleName.text);
+		if (moduleName) {
+			imports.push(moduleName.text);
+			const prefix = moduleName.text.endsWith(".") ? moduleName.text : `${moduleName.text}.`;
+			for (const child of namedChildren(node)) {
+				if (child === moduleName) continue;
+				if (child.type === "dotted_name") imports.push(`${prefix}${child.text}`);
+				else if (child.type === "aliased_import") {
+					const name = child.childForFieldName("name") ?? child.namedChild(0);
+					if (name) imports.push(`${prefix}${name.text}`);
+				}
+			}
+		}
 	}
 	return uniqueSorted(imports);
 }

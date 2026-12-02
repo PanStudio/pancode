@@ -5,6 +5,7 @@ import { askUserWindowMs, unattendedWindowMs } from "../../domains/safety/unatte
 import type { TUI } from "../../engine/tui.js";
 import { sessionApprovalTask } from "../../session-control/approval-request-facts.js";
 import type { ToolApprovalStateEvent } from "../../session-control/chat-loop.js";
+import { unattendedTimeoutNotice } from "../../tools/ask-user.js";
 import { appendInterviewRecord, appendNotice } from "../command-output.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractiveTickers } from "../interactive-tickers.js";
@@ -202,24 +203,9 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 				operatorOnly: questions.some((question) => question.operator_only === true),
 			});
 		},
-		onRoundTimedOut: (questions, result) => {
+		onRoundTimedOut: (questions, result, exposure) => {
 			awaySince = Date.now();
-			const open = Math.max(0, questions.length - result.answers.length);
-			const seconds = result.timedOut?.afterSeconds ?? 0;
-			if (questions.some((question) => question.operator_only === true)) {
-				appendNotice(
-					"warn",
-					`No answer within ${seconds}s. This was your own choice to make, so PanCode chose nothing, recorded nothing, and ended the turn; the choice stays open.`,
-					busNoticeSink,
-				);
-				return;
-			}
-			appendNotice(
-				"warn",
-				// The question row above already lists each pick marked `chosen by PanCode`; this says why and what happens now.
-				`No answer within ${seconds}s, so PanCode chose for you on ${open === 1 ? "the open question" : `${open} open questions`}, taking the recommended option where one was offered unless it left the workspace, and continued. The question row above shows each pick; tell Panos if one is wrong.`,
-				busNoticeSink,
-			);
+			appendNotice("warn", unattendedTimeoutNotice(questions, result, exposure), busNoticeSink);
 		},
 		onRoundAnswered: (questions, answers) =>
 			appendInterviewRecord(

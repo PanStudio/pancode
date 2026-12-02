@@ -22,10 +22,10 @@ import {
 	GITLAB_TOKEN_SHAPE,
 	PASS_KEY_WORDS,
 	PROVIDER_KEY_SHAPE,
+	passesSkDigitRule,
 	replaceCredentialShapes,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
-	skHasDigit,
 } from "../../core/secret-shapes.js";
 import { isRecord } from "../../core/type-guards.js";
 
@@ -106,21 +106,27 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 );
 
 function commandSubstitutionEnd(t: string, s: number): number {
+	const bt = t[s] === "`";
 	const q: string[] = [""];
-	for (let i = s + 2; i < t.length; i += 1) {
+	for (let i = s + (bt ? 1 : 2); i < t.length; i++) {
 		const c = t[i];
-		if (c === "\n" || c === "\r") return -1;
-		const top = q[q.length - 1];
+		if (c === "\n" || c === "\r") return i;
+		if (bt) {
+			if (c === "\\") i++;
+			else if (c === "`") return i + 1;
+			continue;
+		}
+		const top = q.at(-1);
 		if (top === "'") {
 			if (c === "'") q[q.length - 1] = "";
 		} else if (top === '"') {
-			if (c === "\\") i += 1;
+			if (c === "\\") i++;
 			else if (c === '"') q[q.length - 1] = "";
 			else if (c === "$" && t[i + 1] === "(") {
 				q.push("");
-				i += 1;
+				i++;
 			}
-		} else if (c === "\\") i += 1;
+		} else if (c === "\\") i++;
 		else if (c === "'" || c === '"') q[q.length - 1] = c;
 		else if (c === "(") q.push("");
 		else if (c === ")") {
@@ -128,42 +134,38 @@ function commandSubstitutionEnd(t: string, s: number): number {
 			if (q.length === 0) return i + 1;
 		}
 	}
-	return -1;
+	return t.length;
 }
 
-/** Ranges of `SECRET=$(...)` and `SECRET="$(...)"` assignment values through their quote- and depth-matched closing `)`. */
+/** Ranges of `SECRET=$(...)`, `SECRET="$(...)"`, and backtick assignment values through their closing delimiter (or EOL). */
 export function subshellAssignmentRanges(t: string): Array<{ start: number; end: number }> {
-	if (!t.includes("$(") || !t.includes("=")) return [];
+	if (!t.includes("=") || (!t.includes("$(") && !t.includes("`"))) return [];
 	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
 	const r: Array<{ start: number; end: number }> = [];
 	for (let m = scan.exec(t); m !== null; m = scan.exec(t)) {
 		const v = m[2] ?? "";
-		const q = v.startsWith('"$(') ? 1 : 0;
-		if (!v.startsWith("$(") && !q) continue;
+		const q = v[0] === '"' ? 1 : 0;
+		if (v[q] !== "`" && !v.startsWith("$(", q)) continue;
 		const start = m.index + (m[1]?.length ?? 0) + q;
-		let end = commandSubstitutionEnd(t, start);
-		if (end < 0) {
-			const nl = t.indexOf("\n", start);
-			end = nl < 0 ? t.length : t[nl - 1] === "\r" ? nl - 1 : nl;
-		}
+		const end = commandSubstitutionEnd(t, start);
 		r.push({ start, end });
 		scan.lastIndex = end;
 	}
 	return r;
 }
 
-/** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
+/** Mask `SECRET=$(...)` and backtick assignment values through their closing delimiter. */
 export function redactSubshellAssignments(t: string, marker: string, onHit?: () => void): string {
 	const r = subshellAssignmentRanges(t);
 	if (!r.length) return t;
-	const out: string[] = [];
+	let out = "";
 	let c = 0;
 	for (const { start, end } of r) {
-		out.push(t.slice(c, start), marker);
+		out += t.slice(c, start) + marker;
 		c = end;
 		onHit?.();
 	}
-	return `${out.join("")}${t.slice(c)}`;
+	return out + t.slice(c);
 }
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
@@ -182,14 +184,16 @@ const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
 function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
 	if (quote !== '"' || !/^authorization$/iu.test(name)) return false;
 	if (AUTH_HEADER_VAR_RE.test(value)) return true;
-	const subshell = AUTH_HEADER_SUBSHELL_RE.exec(value);
-	if (subshell === null) return false;
-	const body = (subshell[1] ?? "").trim();
-	if (!SUBSHELL_READER_RE.test(body) || redactSecretString(body) !== body) return false;
-	return !body
-		.split(/\s+/u)
-		.slice(1)
-		.some((op) => op.length >= 16 && !PATH_OPERAND_RE.test(op));
+	const body = AUTH_HEADER_SUBSHELL_RE.exec(value)?.[1]?.trim();
+	return (
+		!!body &&
+		SUBSHELL_READER_RE.test(body) &&
+		redactSecretString(body) === body &&
+		!body
+			.split(/\s+/u)
+			.slice(1)
+			.some((op) => op.length >= 16 && !PATH_OPERAND_RE.test(op))
+	);
 }
 
 /** Whether a whole value names a variable rather than holding a credential. */
@@ -289,10 +293,8 @@ const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 	...CREDENTIAL_LEAD_SHAPES,
 ];
 
-function redactTokenShapes(value: string): string {
-	return replaceCredentialShapes(value, DISPLAY_TOKEN_SHAPES, (kind, match) =>
-		skHasDigit(kind, match) ? "[redacted]" : match,
-	);
+function redactTokenShapes(v: string): string {
+	return replaceCredentialShapes(v, DISPLAY_TOKEN_SHAPES, (k, m) => (passesSkDigitRule(k, m) ? "[redacted]" : m));
 }
 
 // `auth` stops short of `author` and `authority`, so prose such as "operator-authority ask" keeps its next word.
@@ -346,7 +348,7 @@ function redactSecretFlags(value: string): string {
 	return `${out.join("")}${value.slice(copied)}`;
 }
 
-function isSecretUrlParamName(name: string): boolean {
+export function isSecretUrlParamName(name: string): boolean {
 	const words = name.replace(URL_PARAM_WORD_BREAK_RE, "_").toLowerCase().split(URL_PARAM_WORD_SEPARATOR_RE);
 	return SECRET_URL_PARAM_NAME_RE.test(words.filter((w) => w.length > 0).join("_"));
 }
@@ -479,7 +481,7 @@ const QUOTED_HEADER_HEAD = String.raw`\s*([A-Za-z0-9_-]+)\s*:\s*(?:(?:bearer|bas
 const QUOTED_VALUE_LEAD = String.raw`(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_]+(?=-[A-Za-z0-9_-]*\s))?--?([A-Za-z0-9_-]+)(?:=|\s+)|(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)["']?\s*[=:]\s*`;
 // The value never starts with whitespace, so a long space run after the colon is not rescanned once per space.
 const QUOTED_HEADER_RE = new RegExp(
-	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:(?!\1).){0,${QUOTED_SECRET_CHARS}})\1`,
+	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:\\.|(?!\1|\\).){0,${QUOTED_SECRET_CHARS}}\\?)\1`,
 	"giu",
 );
 const QUOTED_VALUE_RE = new RegExp(
@@ -499,13 +501,10 @@ const LINE_BREAK_RE = /[\n\r\u2028\u2029]/u;
 const QUOTED_LEAD_WORDS = 4;
 
 /** Redact whole quoted credential values: `NAME="a b"`, `--token 'a b'`, `"Authorization: Basic a b"`. */
-export function redactQuotedSecrets(
-	text: string,
-	isSecretName: (name: string) => boolean = isSecretUrlParamName,
-): string {
+export function redactQuotedSecrets(text: string, check: (name: string) => boolean = isSecretUrlParamName): string {
 	if ((!text.includes('"') && !text.includes("'")) || !QUOTED_SECRET_WORD_RE.test(text)) return text;
 	const headers = text.replace(QUOTED_HEADER_RE, (match, quote: string, head: string, name: string, value: string) =>
-		isSecretName(name) &&
+		check(name) &&
 		value.length > 0 &&
 		!(quote === '"' && isEnvReference(value)) &&
 		!isAuthHeaderShellReference(quote, name, value)
@@ -515,11 +514,11 @@ export function redactQuotedSecrets(
 	return headers.replace(
 		QUOTED_VALUE_RE,
 		(match, lead: string, flag: string | undefined, key: string | undefined, quote: string, value: string) => {
-			if (value.length === 0 || value === "[redacted]") return match;
+			if (value.length === 0 || REDACTED_USERINFO_RE.test(value)) return match;
 			// An ordinary value can carry a keyed secret, as `curl -d '{"token":"x"}'` does. It cannot hold its own quote, so
 			// the rescan nests at most twice.
-			if (!isSecretName(flag ?? key ?? "")) {
-				const inner = redactQuotedSecrets(value, isSecretName);
+			if (!check(flag ?? key ?? "")) {
+				const inner = redactQuotedSecrets(value, check);
 				return inner === value ? match : `${lead}${quote}${inner}${quote}`;
 			}
 			// Single-quoted shell values and JSON string values never expand environment variables.
@@ -594,7 +593,7 @@ function quotedSecretLeadStart(text: string): number | null {
 function redactPlainSecretString(value: string): string {
 	return redactTokenShapes(
 		redactSecretFlags(
-			redactSubshellAssignments(redactUrlCredentials(redactQuotedSecrets(value)), "[redacted]").replace(
+			redactUrlCredentials(redactQuotedSecrets(redactSubshellAssignments(value, "[redacted]"))).replace(
 				SECRET_ASSIGNMENT_RE,
 				redactAssignment,
 			),

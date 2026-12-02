@@ -10,6 +10,8 @@ import {
 	extractCommandWriteTargets,
 } from "./command-path-walks.js";
 import type { SafetyDecision } from "./contract.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "./shell-scan.js";
+import { INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
 /** Rule id of the ask for a call the operator's default would contain that sets `unsandboxed: true`. */
 export const SANDBOX_ESCAPE_RULE_ID = "sandbox-escape";
@@ -24,6 +26,17 @@ export const SANDBOX_ESCAPE_LONG_RUNNING_WARNING =
 const LONG_RUNNING_COMMAND_RE =
 	/(?:^|[;\n|])\s*(?:nohup|setsid)\b|\bdisown\b|(?<![&>|])&(?!&|>)(?=\s|$|;|\)|#)|--foreground\b|--watch\b|\bpancode\s+(?:gui|acp)\b|\b(?:uvicorn|gunicorn|vite)\b|\bnext\s+dev\b|\bhttp\.server\b|\bmanage\.py\s+runserver\b/u;
 
+function hasLongRunningCommand(command: string, depth = 0): boolean {
+	const unquoted = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/gu, "");
+	if (unquoted.length > 0 && LONG_RUNNING_COMMAND_RE.test(unquoted)) return true;
+	if (depth >= INNER_SHELL_MAX_DEPTH) return false;
+	for (const segment of splitSegments(scanShellLike(command))) {
+		const script = segmentShellScript(shellCommandArguments(segment));
+		if (typeof script === "string" && hasLongRunningCommand(script, depth + 1)) return true;
+	}
+	return false;
+}
+
 /**
  * Warning for a sandbox-escape card that starts a backgrounded or long-running
  * process: later sandboxed commands run in isolated network/PID namespaces and
@@ -37,7 +50,7 @@ export function sandboxEscapeLongRunningWarning(
 	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return null;
 	if (call.args?.background === true) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
 	const command = typeof call.args?.command === "string" ? call.args.command : "";
-	if (command.length > 0 && LONG_RUNNING_COMMAND_RE.test(command)) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
+	if (command.length > 0 && hasLongRunningCommand(command)) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
 	return null;
 }
 

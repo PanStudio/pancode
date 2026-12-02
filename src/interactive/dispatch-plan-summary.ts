@@ -312,8 +312,9 @@ function limitUnits(limits: string): string[] {
 		/the run stops at its (\S+) wall clock/u.exec(limits)?.[1] ?? /stops the run within ([^\s;]+)/u.exec(limits)?.[1];
 	if (wall !== undefined) units.push(`${wall} per run`);
 	const planned = /planned for about (\d+) tool calls/u.exec(limits)?.[1];
-	const stop = /stops it at (\d+) tool calls/u.exec(limits)?.[1];
-	if (planned !== undefined) units.push(`about ${planned} tool calls`);
+	const stop = /stops it at (\d+)(?: tool calls)?\b/u.exec(limits)?.[1];
+	if (planned !== undefined && stop !== undefined) units.push(`estimate ${planned} calls, hard stop ${stop}`);
+	else if (planned !== undefined) units.push(`about ${planned} tool calls`);
 	else if (stop !== undefined) units.push(`${stop} tool calls`);
 	else if (/cannot count/u.test(limits)) units.push("tool calls not counted");
 	return units;
