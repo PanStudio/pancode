@@ -214,8 +214,6 @@ const PROJECT_IGNORE = `# Written by pancode. Generated files stay out of Git; w
 !/skills/
 !/prompts/
 !/playbooks/
-!/extensions/
-!/plugins/
 !/model-catalog.d/
 *.local.yaml
 `;
