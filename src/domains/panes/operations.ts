@@ -443,11 +443,11 @@ export interface PanesOperations {
 	resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
 	resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
 	/**
-	 * Execute a previously admitted keyboard target binding, re-verifying against
-	 * a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
+	 * Execute a previously admitted focus or zoom target binding, re-verifying
+	 * against a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
 	 */
-	executeKeyboardTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
-	executeKeyboardTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
+	executeFocusTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
+	executeZoomTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;

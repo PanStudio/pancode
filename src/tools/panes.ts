@@ -186,7 +186,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
 				if (bound.kind === "focus") {
-					const result = await deps.panes.executeKeyboardTarget(bound.target);
+					const result = await deps.panes.executeFocusTarget(bound.target);
 					if (result.status === "focused") {
 						return {
 							kind: "ok",
@@ -199,7 +199,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					}
 					return { kind: "error", message: `panes: ${result.reason}` };
 				}
-				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
+				const result = await deps.panes.executeZoomTarget(bound.target, bound.zoomMode);
 				if (result.status === "zoomed") {
 					const name = result.name ?? result.label;
 					return {
