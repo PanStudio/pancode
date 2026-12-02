@@ -22,6 +22,7 @@ import {
 	type McpCatalogIdentity,
 	type McpCatalogOptions,
 	mcpCatalogEnvelope,
+	mcpCatalogFilePath,
 	readMcpCatalogFile,
 	writeMcpCatalogFile,
 } from "./metadata-cache.js";
@@ -169,7 +170,8 @@ export function readMcpSkillCatalog(
 	identity: McpCatalogIdentity,
 	options: McpCatalogOptions = {},
 ): McpSkillCatalog | null {
-	return readMcpCatalogFile(identity, CACHE_SUBDIRECTORY, MCP_SKILL_CATALOG_CAPS.fileBytes, decodeCatalog, options);
+	const file = mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, options.cacheDir);
+	return readMcpCatalogFile(file, identity, MCP_SKILL_CATALOG_CAPS.fileBytes, decodeCatalog, options);
 }
 
 /** Replace one server's recorded skills atomically; false rather than a throw, so a listing never fails on its record. */
