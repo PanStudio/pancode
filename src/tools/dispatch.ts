@@ -172,7 +172,7 @@ function withReadRootTasks(deps: DispatchToolDeps, snapshot: DispatchExecutionSn
 				entry === undefined
 					? undefined
 					: matching.length > 1
-						? `(${matching.length} tasks read this root) ${entry.text}`
+						? `(${matching.length} tasks read this root) ${matching.map((item) => `#${item.position}: ${item.text}`).join(" | ")}`
 						: entry.text;
 			const served =
 				task ?? (entry === undefined || text === undefined ? undefined : { text, position: entry.position, count });
