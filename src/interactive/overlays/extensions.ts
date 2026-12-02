@@ -91,9 +91,8 @@ function runtimeWords(state: string | undefined): string {
 }
 
 function runtimeStatus(state: string | undefined): StatusKind {
-	if (state === "ready") return "running";
+	if (state === "ready" || state === "starting" || state === "staging") return "running";
 	if (state === "failed") return "error";
-	if (state === "starting" || state === "staging") return "pending";
 	return "queued";
 }
 

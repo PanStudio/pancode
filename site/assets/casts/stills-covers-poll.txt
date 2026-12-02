@@ -1,5 +1,5 @@
 Poll and worker list
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == tui-poll
 
@@ -18,21 +18,21 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
-
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
 ▌ package like this one use?
 
 ↳ council · round 1
-  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   5.0s  node:test: This package is a small ES module with no dependencies, and its e…
-  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   4.5s  node:test: This small ES module package has no dependencies, and its existin…
-  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   4.0s  node:test: This small ES module package already uses Node’s built-in test ru…
-  ✓ ◇ council of 3                        vote: node:test 3–0 · run rnsupiek5x6j
+  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   3.3s  node:test: The package is a small ES module with no dependencies, and its te…
+  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   3.2s  node:test: The package is a dependency-free ES module and already uses Node’…
+  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   3.6s  node:test: This package is dependency-free, uses ES modules, and already tes…
+  ✓ ◇ council of 3                        vote: node:test 3–0 · run 1ks1rhijbphi
 
 i poll · 2 entries
   │ poll       3 of 3 voted; majority: node:test
   │ node:test  ### 3 (100%)
+
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
@@ -53,16 +53,16 @@ i poll · 2 entries
 
 
 
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
 ▌ package like this one use?
 
 ↳ council · round 1
-  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   5.0s  node:test: This package is a small ES module with no dependencies, and its e…
-  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   4.5s  node:test: This small ES module package has no dependencies, and its existin…
-  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   4.0s  node:test: This small ES module package already uses Node’s built-in test ru…
-  ✓ ◇ council of 3                        vote: node:test 3–0 · run rnsupiek5x6j
+  ✓ ◇ ↳ p2 · copilot · gpt-6-luna   3.3s  node:test: The package is a small ES module with no dependencies, and its te…
+  ✓ ◇ ↳ p1 · copilot · gpt-6-luna   3.2s  node:test: The package is a dependency-free ES module and already uses Node’…
+  ✓ ◇ ↳ p3 · copilot · gpt-6-luna   3.6s  node:test: This package is dependency-free, uses ES modules, and already tes…
+  ✓ ◇ council of 3                        vote: node:test 3–0 · run 1ks1rhijbphi
 
 i poll · 2 entries
   │ poll       3 of 3 voted; majority: node:test
@@ -70,11 +70,11 @@ i poll · 2 entries
 
 ━ Fleet Runs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     state   agent         time  in  out  now · task
-  ❯ ✓ done  council of 3  5.0s           You are one participant in an opinion poll. Answer from your own judgment, i…
-  council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independently; … ─── 5.0s
-  ❯ p1 · ✓ done · 5.0s · 156 out · node:test: This package is a small ES module with no dependencies, and its existin…
-    p2 · ✓ done · 4.5s · 99 out · node:test: This small ES module package has no dependencies, and its existing tests…
-    p3 · ✓ done · 4.0s · 77 out · node:test: This small ES module package already uses Node’s built-in test runner an…
+  ❯ ✓ done  council of 3  3.6s           You are one participant in an opinion poll. Answer from your own judgment, i…
+  council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independently; … ─── 3.6s
+  ❯ p1 · ✓ done · 3.2s · 95 out · node:test: The package is a dependency-free ES module and already uses Node’s built…
+    p2 · ✓ done · 3.3s · 108 out · node:test: The package is a small ES module with no dependencies, and its tests al…
+    p3 · ✓ done · 3.6s · 132 out · node:test: This package is dependency-free, uses ES modules, and already tests wit…
     synthesis · ✓ done · 0ms · vote: node:test 3–0
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
  ▐∀▌ default · ~/…/calibration-lab · main │ ✓ ready                       ctx 272k │ low ● ○ ○ ○ │ copilot · gpt-6-luna

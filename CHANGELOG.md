@@ -7,7 +7,7 @@
 - Antigravity (`agy`) is a first-class fleet connection, in the same fleet pickers as Copilot, Claude and Codex.
 - Its models come live from the signed-in `agy`, read from the `model` option of its `session/new` and cached per connection.
 - Workers run on it through `agy acp`, so `agy` keeps its own loop and tools under PanCode's mediator. PanCode never reads its credentials or streams a model round through it.
-- Only workspace-edit workers run on it: tester, coder, documenter, wiki-writer and git-master. Verification, artifact-write and orchestration recipes are refused before `agy` starts.
+- Only workspace-edit workers run on it. The role map binds tester, coder, documenter, wiki-writer and git-master, and other workspace-edit recipes such as wiki-repair can be bound by hand. Verification, artifact-write and orchestration recipes are refused before `agy` starts.
 - A role that `fleet.agentProfiles` binds to an Antigravity connection runs there with the profile's model. A role bound in two places is refused, naming both bindings.
 - The connection is never the fleet default and never runs on a fleet node. Chat, memory and cycle-set pickers do not offer it, and you add `agy` with Add a connection.
 - Panos chat on Antigravity is not available yet; it comes in a later release.
@@ -18,7 +18,7 @@
 
 - Every turn ends with a reply the operator can read; one line is enough. After tool work, the model calls `finish` in the same response as that reply. A text-only reply skips `finish`.
 - `finish` without a reply in the same user turn is refused every time, on every surface. The loop guard bounds a model that keeps calling it, so it cannot loop through the turn's budget.
-- A refused `finish` shows in the transcript as an ordinary failed row.
+- A `finish` refused for having no reply shows in the transcript as an ordinary failed row.
 - A turn that ends with no reply is red, never Done: "no answer" in the TUI, a failed exit headless, and a failed turn in the desktop app and over ACP. Its cause names a `finish` without a reply when that is what happened.
 - A turn that ran tools and wrote nothing is asked for its reply, which can be as short as "Done.", before it ends red. A turn that already replied is not asked again.
 - Text that only announces a tool call written out as text does not count as a reply.

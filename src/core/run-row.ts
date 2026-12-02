@@ -553,7 +553,7 @@ const BUCKET_ORDER: ReadonlyArray<{
 	shrinks: boolean;
 }> = [
 	{ key: "failed", glyph: "error", role: "error", shrinks: false },
-	{ key: "waiting", glyph: "phaseBlocked", role: "warning", shrinks: false },
+	{ key: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
 	{ key: "unverified", glyph: "warn", role: "warning", shrinks: false },
 	{ key: "running", glyph: "running", role: "activity", shrinks: true },
 	{ key: "queued", glyph: "queued", role: "annotation", shrinks: true },

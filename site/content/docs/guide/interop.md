@@ -25,6 +25,12 @@ A peer that runs its own tool loop is refused write-capable work unless you trus
 
 The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
 
+Since 0.9.6 `agy` is also a fleet connection, beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
+
+Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet node.
+
+Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
+
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
 A steer reaches `agy` as its own prompt while the turn keeps running. When the `agy` quota runs out, the run fails with the reset time and the retry moves to another connection. PanCode judges each `run_command` and `run_workflow` call by the command it runs.

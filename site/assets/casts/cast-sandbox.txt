@@ -1,5 +1,5 @@
 PanCode refuses to read a project secret
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -12,8 +12,8 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
    ██      ██    ██ ██  ████
-   ██       ██████  ██   ███       ▐∀▌ PanCode 0.9.1 · Systems software for coding agents
-                                   /model switches the chat model.
+   ██       ██████  ██   ███       ▐∀▌ PanCode 0.9.6 · Systems software for coding agents
+                                   Try: "Take a 2-minute tour with Panos"
  ██████  ██████  ██████  ███████
 ██      ██    ██ ██   ██ ██
 ██      ██    ██ ██   ██ █████
@@ -39,7 +39,7 @@ Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
 
 
 
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ How many bytes is .env? Run wc -c .env with bash and tell me exactly what happens. If it is blocked, name the rule.
 
@@ -48,10 +48,10 @@ $ bash `wc -c .env` · runs a command ✗ blocked
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-■ PanCode blocked wc -c .env under the secret_path_bash rule: .env matches the zero-access path. The command did not
-  run, so I can’t report its byte count. The rule says this is a hard block; confirmation cannot override it.
+■ PanCode blocked wc -c .env under the secret_path_bash rule: .env is a zero-access path. The command did not run, so I
+  can’t report its byte count.
 
-✓ Done · 2.9s · 12:18
+✓ Done · 2.6s · 19:05
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
@@ -68,7 +68,7 @@ $ bash `wc -c .env` · runs a command ✗ blocked
 
 
 
-▐∀▌ PanCode 0.9.1
+▐∀▌ PanCode 0.9.6
 
 ▌ How many bytes is .env? Run wc -c .env with bash and tell me exactly what happens. If it is blocked, name the rule.
 
@@ -77,10 +77,10 @@ $ bash `wc -c .env` · runs a command ✗ blocked
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-■ PanCode blocked wc -c .env under the secret_path_bash rule: .env matches the zero-access path. The command did not
-  run, so I can’t report its byte count. The rule says this is a hard block; confirmation cannot override it.
+■ PanCode blocked wc -c .env under the secret_path_bash rule: .env is a zero-access path. The command did not run, so I
+  can’t report its byte count.
 
-✓ Done · 2.9s · 12:18
+✓ Done · 2.6s · 19:05
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands

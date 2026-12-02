@@ -173,9 +173,6 @@ export function renderPhaseSegment(
 	const busy = isMainBusy(status);
 
 	if (!busy) {
-		if (state.approvalOpen === true) {
-			return `${theme.fg("warning", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
-		}
 		const readiness: HarnessRouteReadinessData | null | undefined = state.readiness;
 		if (readiness && !readiness.available) {
 			const why = clean(readiness.reason).trim();
@@ -226,15 +223,17 @@ export function renderPhaseSegment(
 		const live = liveRunCounts(state.dispatchRows, now);
 		const running = live.running + live.unverified + live.failed + live.cancelled + live.ok;
 		const counts = [
-			...(live.waiting > 0 ? [`${GLYPH.phaseBlocked} ${live.waiting} waiting`] : []),
-			...(running > 0 ? [`${GLYPH.running} ${running} running`] : []),
-			...(live.queued > 0 ? [`${GLYPH.queued} ${live.queued} queued`] : []),
+			...(live.waiting > 0
+				? [`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("activity", `${live.waiting} waiting`)}`]
+				: []),
+			...(running > 0 ? [theme.fg("activity", `${GLYPH.running} ${running} running`)] : []),
+			...(live.queued > 0 ? [theme.fg("activity", `${GLYPH.queued} ${live.queued} queued`)] : []),
 		];
 		if (counts.length > 0) {
-			const countText = counts.join(` ${GLYPH.sep} `);
-			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${theme.fg("activity", countText)}`;
+			const countText = counts.join(sep);
+			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${countText}`;
 			if (visibleWidth(withReady) <= room) return withReady;
-			return truncateToWidth(theme.fg("activity", countText), Math.max(1, room), GLYPH.ellipsis, false);
+			return truncateToWidth(countText, Math.max(1, room), GLYPH.ellipsis, false);
 		}
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
@@ -259,7 +258,7 @@ export function renderPhaseSegment(
 
 	switch (status.phase) {
 		case "tool_blocked":
-			return `${theme.fg("warning", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
+			return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
 		case "cancelling":
 			return withClock(theme.fg("counter", GLYPH.cancelled), "canceling", { token: "counter" });
 		case "retrying": {
@@ -313,7 +312,7 @@ export function renderPhaseSegment(
 			const tool = status.tool;
 			const name = tool?.toolName?.trim() ?? "tool";
 			if (name === ToolNames.AskUser) {
-				return `${theme.fg("warning", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
+				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
 			}
 			if (name === ToolNames.Dispatch) {
 				const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
@@ -1293,7 +1292,7 @@ export function renderStatusLineParts(
 					state.compactKeysDoor ? 1 : 0,
 					state.fleetBandVisible ? 1 : 0,
 					state.fleetBoardOpen ? 1 : 0,
-					state.approvalOpen ? 1 : 0,
+					state.approvalDocked ? 1 : 0,
 					state.whisper ?? "",
 					state.contextualMoment ?? "",
 					state.workspaceLine ?? "",
@@ -1304,7 +1303,7 @@ export function renderStatusLineParts(
 	if (memoKey !== null && lastMemo !== null && lastMemo.key === memoKey) return lastMemo.parts;
 
 	const theme = themeOverride ?? pancodeTheme();
-	const surfaceOwnsKeys = keyContext === "surface";
+	const surfaceOwnsKeys = keyContext === "surface" || state.approvalDocked === true;
 	const reduced = w < FOOTER_W1_CELLS || terminalRows < FOOTER_H1_ROWS || surfaceOwnsKeys;
 	const showRow2 = !deckOpen && policy.hintRow && !reduced;
 	const staticMemo =
@@ -1361,7 +1360,7 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: true,
+				includePhase: state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),

@@ -8,7 +8,7 @@ import type { ApprovalRequestView } from "../../session-control/approval-request
 import { cardRows } from "../card.js";
 import { approvedWorkers } from "../dispatch-plan-summary.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "../mutation-preview.js";
-import { GLYPH } from "../theme/index.js";
+import { GLYPH, pancodeTheme } from "../theme/index.js";
 import {
 	presentedCall,
 	SEP,
@@ -22,10 +22,10 @@ import { singleActionLine, sublineParts } from "./tool-subline.js";
 
 /**
  * Marker for a call parked at admission awaiting operator approval. Rendered
- * in place of the elapsed counter so a parked call never reads as executing
- * work; the ⏸ glyph matches the footer's blocked phase.
+ * in place of the elapsed counter so a parked call never reads as executing work.
  */
-const AWAITING_APPROVAL_TAIL = () => ` ${yellow(GLYPH.phaseBlocked)}${toolMeta(" awaiting approval")}`;
+const AWAITING_APPROVAL_TAIL = () =>
+	` ${pancodeTheme().fg("attention", GLYPH.phaseBlocked)}${toolMeta(" awaiting approval")}`;
 
 /** A started call the safety judge still holds: it has not been admitted, so it does not read as running (B01). */
 const AWAITING_JUDGE_TAIL = () => ` ${toolMeta(GLYPH.phaseWaiting)}${toolMeta(" waiting for the safety judge")}`;

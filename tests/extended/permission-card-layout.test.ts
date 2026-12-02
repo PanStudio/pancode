@@ -41,7 +41,6 @@ import {
 	fitSides,
 	heightClass,
 	keyCap,
-	openIsland,
 	type SideUnit,
 	statusChip,
 	widthClass,
@@ -811,7 +810,7 @@ test("an open worker card leaves when another PanCode process answered its ask, 
 	}
 });
 
-test("shared primitives fit the status line, open an island and mark a pending chip", () => {
+test("shared primitives fit the status line and mark a pending chip", () => {
 	const theme = pancodeTheme();
 	const mark: SideUnit = { text: "▐∀▌", lead: true };
 	const autonomy = (word: string): SideUnit => (word === "default" ? { text: word, drop: 5 } : { text: word });
@@ -884,10 +883,6 @@ test("shared primitives fit the status line, open an island and mark a pending c
 		strictEqual(visibleWidth(row), width);
 		strictEqual(stripTerminalSequences(row), expected);
 	}
-	const island = openIsland(theme, "Summary", ["a fact row that is long enough to wrap at forty cells wide"], 40);
-	match(stripTerminalSequences(island[0] ?? ""), /^Summary ─+$/u);
-	for (const row of island.slice(1)) match(stripTerminalSequences(row), /^ {2}\S/u);
-	ok(island.every((row) => visibleWidth(row) <= 40));
 	strictEqual(
 		stripTerminalSequences(statusChip(theme, "pending", "waiting for you")),
 		`${GLYPH.phaseBlocked} waiting for you`,

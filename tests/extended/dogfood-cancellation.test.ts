@@ -32,12 +32,10 @@ import { expandInteractiveSubmitAsync } from "../../src/interactive/interactive-
 import { createSessionFileRecorder } from "../../src/interactive/session-file.js";
 import { lastTurnSummaryFromLedger } from "../../src/interactive/session-last-turn.js";
 import { buildSummary, emptyRunTally, foldMessageIntoRunTally } from "../../src/interactive/status/summary.js";
-import { resolveFooterVerb } from "../../src/interactive/status/verbs.js";
 import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import { estimatedUsageForInterruptedTurn } from "../../src/session-control/chat-loop/messages.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { buildModelReplayAgentMessagesFromTurns } from "../../src/session-control/model-session-replay.js";
-import { INITIAL_STATUS } from "../../src/session-control/status-types.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { VisionSidecar } from "../../src/tools/vision-sidecar.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -552,7 +550,6 @@ it("the argument guard remains visible live and after persistence without an ope
 			cancelled: false,
 		});
 		strictEqual(summary.stopReason, "generation_guard");
-		match(resolveFooterVerb({ ...INITIAL_STATUS, phase: "ended", summary }, 2, 120)?.text ?? "", /Generation stopped/);
 		f.next();
 		await f.loop.submit("Next prompt");
 		match(f.panel.render(120).map(stripTerminalSequences).join("\n"), /PONG/);

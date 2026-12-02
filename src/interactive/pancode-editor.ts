@@ -378,7 +378,7 @@ export class PancodeEditor extends Editor {
 		const position = hiddenLineCount > 0 ? theme.fg("positionCount", `${GLYPH.up}${hiddenLineCount}`) : "";
 		let left = "";
 		if (mode === "CONFIRM") {
-			left = `${theme.fg("attentionRail", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "needs approval", { bold: true })}`;
+			left = `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "needs approval", { bold: true })}`;
 		} else {
 			const draftLabel = steer
 				? theme.style(
@@ -713,7 +713,7 @@ export class PancodeEditor extends Editor {
 			? {
 					text: `${GLYPH.phaseBlocked} waiting for you`,
 					paint: () =>
-						`${theme.fg("attentionRail", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "waiting for you", { bold: true })}`,
+						`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "waiting for you", { bold: true })}`,
 				}
 			: null;
 		const hint = entry.frame.dockHint(room + 4);
