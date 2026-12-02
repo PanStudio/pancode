@@ -255,6 +255,10 @@ function buildOverlayKeyDeps(
 	canToggleOwner: () => boolean,
 	steer: ApprovalSteerFocus,
 ): import("./overlay-key-routing.js").OverlayKeyDeps {
+	const typeIntoEditor = (input: string): void => {
+		deps.editor.handleInput?.(input);
+		deps.requestRender();
+	};
 	return {
 		cancelPermission: () => deps.overlay.cancelPermission?.(),
 		confirmPermission: () => deps.overlay.confirmPermission(),
@@ -271,13 +275,9 @@ function buildOverlayKeyDeps(
 			} else if (target?.kind === "main" && deps.editor.getText().length === 0) {
 				deps.editor.dropSteerTarget?.();
 			}
-			deps.editor.handleInput?.(input);
-			deps.requestRender();
+			typeIntoEditor(input);
 		},
-		steerComposerInput: (input) => {
-			deps.editor.handleInput?.(input);
-			deps.requestRender();
-		},
+		steerComposerInput: typeIntoEditor,
 		submitApprovalSteer: (input) => {
 			if (deps.editor.getText().trim().length === 0) return;
 			deps.editor.handleInput?.(input);
@@ -323,10 +323,7 @@ function buildOverlayKeyDeps(
 		...(deps.overlay.openCollectivesOverlayState
 			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
 			: {}),
-		startSlashCommand: (data) => {
-			deps.editor.handleInput?.(data);
-			deps.requestRender();
-		},
+		startSlashCommand: typeIntoEditor,
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
 		confirmCancelSelectedDispatch: () => {
