@@ -788,7 +788,6 @@ function isValidGate(value: unknown): value is RunGateProvenance {
 	}
 	if (value.worktree !== undefined) {
 		if (!isRecord(value.worktree)) return false;
-		if (value.worktree.backend !== "native") return false;
 		if (typeof value.worktree.path !== "string" || !path.isAbsolute(value.worktree.path)) return false;
 		if (typeof value.worktree.branch !== "string" || value.worktree.branch.length === 0) return false;
 	}

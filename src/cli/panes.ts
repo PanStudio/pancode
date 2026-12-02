@@ -4,18 +4,18 @@ import { printError, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
-const HELP = `pancode panes install [--if-missing] [--force|-f] [--json]
+const HELP = `pancode panes install [--force|-f] [--json]
 
 install  Install PanCode's terminal pane host. The installer provisions it,
          and PanCode installs a new pin on launch after an upgrade. Run this
          when the installer could not fetch it or after \`npm install -g\`; a
-         launch without it says so once. With --if-missing nothing is
-         downloaded when PanCode's pinned pane host is already installed.
+         launch without it says so once. Nothing is downloaded when PanCode's
+         pinned pane host is already installed unless --force is given.
          --json prints one JSON result document whether or not anything was
          downloaded.
 `;
 
-const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--if-missing", "--force", "-f", "--json"]);
+const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--force", "-f", "--json"]);
 
 function usageFailure(path: ReadonlyArray<string>, slug: ErrorSlug, message: string, json: boolean): number {
 	writeCliFailure({ path, slug, message, json });
@@ -59,18 +59,20 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 			json,
 		);
 	}
-	const { installProgram, resolveVendoredBinary } = await import("../lib/programs/index.js");
-	const installed = rest.includes("--if-missing") ? resolveVendoredBinary("herdr") : null;
-	const { ok, version, skipped, pruned } = installed
-		? { ok: true, version: installed.version, skipped: true, pruned: [] }
-		: await installProgram("herdr", { force: rest.includes("--force") || rest.includes("-f") });
+	const { describePaneHostInstallFailure, installProgram } = await import("../lib/programs/index.js");
+	const { ok, version, skipped, pruned, failureKind } = await installProgram("herdr", {
+		force: rest.includes("--force") || rest.includes("-f"),
+	});
 	const message = !ok
-		? "terminal pane host could not be installed; run `pancode doctor` for details"
+		? `terminal pane host could not be installed: ${describePaneHostInstallFailure(failureKind)}. Run \`pancode programs install herdr\` for details`
 		: skipped
 			? `terminal pane host ${version} is already installed; nothing downloaded`
 			: `terminal pane host ${version} installed`;
-	if (json) process.stdout.write(`${JSON.stringify({ ok, version, skipped, pruned, message }, null, 2)}\n`);
-	else if (!ok) printError(message);
+	if (json) {
+		process.stdout.write(
+			`${JSON.stringify({ ok, version, skipped, pruned, ...(failureKind ? { failureKind } : {}), message }, null, 2)}\n`,
+		);
+	} else if (!ok) printError(message);
 	else if (skipped) process.stdout.write(`${message}\n`);
 	else printOk(message);
 	return ok ? 0 : 1;

@@ -70,7 +70,6 @@ function fakeMux() {
 			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
-			candidates: [],
 			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,

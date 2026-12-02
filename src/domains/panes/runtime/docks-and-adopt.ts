@@ -95,7 +95,7 @@ export function createDockAndAdoptOps(
 					const hidden = await docks.hide(slot);
 					const after = docks.stateFor(slot);
 					if (after) followMove(before.paneId, { paneId: after.paneId, tabId: after.tabId, workspaceId: "" });
-					if (!hidden) report({ source: "local", message: `the pane host did not move the ${slot} dock out of the layout` });
+					if (!hidden) report({ message: `the pane host did not move the ${slot} dock out of the layout` });
 					return hidden;
 				},
 				false,
@@ -111,7 +111,7 @@ export function createDockAndAdoptOps(
 			return await attempt(
 				"showDock",
 				async () => {
-					const ref = await docks.show(slot, { onRefused: (message) => report({ source: "local", message }) });
+					const ref = await docks.show(slot, { onRefused: (message) => report({ message }) });
 					if (ref !== null) followMove(before.paneId, ref);
 					return ref;
 				},

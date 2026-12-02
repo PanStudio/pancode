@@ -138,7 +138,7 @@ export async function openUtilityPaneImpl(
 			const ratio = splitRatioFor(request.share);
 			const refusePlacement = (reason: string): null => {
 				log("info", `mux ${request.label} pane refused: ${reason}`);
-				report({ source: "local", message: reason });
+				report({ message: reason });
 				try {
 					request.onRefused?.(reason);
 				} catch {
@@ -149,7 +149,7 @@ export async function openUtilityPaneImpl(
 			let ref: MuxPaneRef;
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
-					onRefused: (message) => report({ source: "local", message }),
+					onRefused: (message) => report({ message }),
 					...dockSizing(request.dock),
 					...(request.dock.hidden ? { hidden: true } : {}),
 					cwd: request.cwd,

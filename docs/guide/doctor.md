@@ -76,7 +76,7 @@ Conditional rows:
 ## External tools, PDFs, and panes
 
 `external tool <id>` covers `asciinema`, `herdr`, `yazi`, `croc` (never `error`) ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
-- `herdr` uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), `` pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), `INFO` when a `herdr` on `PATH` meets the floor (it hosts the panes you open, but a plain `pancode` launch opens none of its own until `pancode panes install`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
+- `herdr` uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), `` pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
 - Other tools prefer `PATH` when version `>= minimumVersion`, else vendored copy (`WARN` on missing `yazi` while files pane enabled; `INFO` on missing `croc`/`asciinema`):
 
 | Detail | Meaning |

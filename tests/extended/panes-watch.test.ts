@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import type { OutputStyle } from "../../src/core/defaults.js";
 import { colorDepth } from "../../src/core/terminal-preferences.js";
-import { createMuxRuntime } from "../../src/domains/panes/contract.js";
+import { createMuxRuntime, type MuxPaneOpenFailure } from "../../src/domains/panes/contract.js";
 import { createMuxClient, type MuxClient } from "../../src/domains/panes/socket-client.js";
 import { MuxError } from "../../src/domains/panes/types.js";
 import { watchViewerCommand } from "../../src/domains/panes/viewer-command.js";
@@ -66,7 +66,6 @@ function fixture() {
 			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: { version: "0.8.2", protocol: 21 },
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
-			candidates: [],
 			reason: "fixture",
 		},
 	});
@@ -177,6 +176,57 @@ it("retries a failed utility rollback before allocating another dock", async () 
 	}
 });
 
+for (const [name, error, reason] of [
+	[
+		"structured error",
+		{ code: "layout_capacity", message: "tab limit reached: 8 panes" },
+		"cannot open the watch pane: the pane host declined the request",
+	],
+	[
+		"code-only error",
+		{ code: "feature_disabled" },
+		"cannot open the watch pane: this pane action is disabled in the pane host",
+	],
+] as const) {
+	it(`preserves ${name} safety through the real socket client, mux runtime, and watch result`, async () => {
+		const root = mkdtempSync(join(tmpdir(), "wh-"));
+		const socketPath = join(root, "h.sock");
+		const methods: string[] = [];
+		const server = createServer((socket) => {
+			let pending = "";
+			socket.on("data", (chunk) => {
+				pending += chunk.toString();
+				if (!pending.includes("\n")) return;
+				const request = JSON.parse(pending.trim());
+				methods.push(request.method);
+				socket.end(`${JSON.stringify({ id: request.id, error })}\n`);
+			});
+		});
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(socketPath, resolve);
+		});
+		const wire = createMuxClient({ socketPath });
+		const f = fixture();
+		f.client.paneSplit = wire.paneSplit;
+		const controller = f.watch();
+		try {
+			deepStrictEqual(await controller.watch("run-1"), {
+				status: "unavailable",
+				reason,
+			});
+			strictEqual(controller.isOpen(), false);
+			deepStrictEqual(methods, ["pane.split"]);
+			deepStrictEqual(f.calls, []);
+		} finally {
+			controller.dispose();
+			await wire.close();
+			await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
 it("keeps a pane host refusal separate from a later independent successful watch and never leaks raw wire errors", async () => {
 	const f = fixture();
 	f.setFailure(
@@ -279,6 +329,47 @@ it("hands ASCII mode to the dock in the pane's environment, since the glyph tabl
 	}
 });
 
+it("keeps concurrent diagnostics request-scoped and legacy callers best-effort", async () => {
+	const f = fixture();
+	f.client.paneSplit = async (request) => {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		throw new Error(`local refusal ${request.cwd ?? ""}`);
+	};
+	const failures: MuxPaneOpenFailure[][] = [[], []];
+	deepStrictEqual(
+		await Promise.all(
+			failures.map((sink, index) =>
+				f.runtime.contract.openUtilityPane({
+					argv: [],
+					cwd: `request-${index}`,
+					label: "test",
+					onFailure: (failure) => sink.push(failure),
+				}),
+			),
+		),
+		[null, null],
+	);
+	deepStrictEqual(
+		failures,
+		[0, 1].map((index) => [{ message: `local refusal request-${index}` }]),
+	);
+	strictEqual(await f.runtime.contract.openUtilityPane({ argv: [], cwd: "/repo", label: "legacy" }), null);
+	let observed = false;
+	strictEqual(
+		await f.runtime.contract.openUtilityPane({
+			argv: [],
+			cwd: "/repo",
+			label: "throwing observer",
+			onFailure: () => {
+				observed = true;
+				throw new Error("observer");
+			},
+		}),
+		null,
+	);
+	strictEqual(observed, true);
+});
+
 it("backs off a subscription the server refuses instead of retrying at the initial delay", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "mux-sub-refused-"));
 	const sock = join(dir, "h.sock");
@@ -327,7 +418,6 @@ it("does not adopt a dock whose owning PanCode is still running", async () => {
 			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: { version: "0.8.2", protocol: 21 },
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
-			candidates: [],
 			reason: "fixture",
 		},
 	});

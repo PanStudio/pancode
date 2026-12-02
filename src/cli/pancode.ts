@@ -5,12 +5,12 @@ import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
+import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
 import type { BootOptions } from "../entry/boot-options.js";
-import { resolvePanesEnablement } from "../entry/panes-activation.js";
 import { applyRouteOverlay } from "../entry/route-overlay.js";
 import {
 	classifyDefaultConnection,
@@ -139,7 +139,7 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: a task on stdin needs a subcommand; use: pancode run -\n");
 		return 2;
 	}
-	if (terminalLeaseEligible(options) && resolvePanesEnablement()) {
+	if (terminalLeaseEligible(options) && isInsidePancodePaneHost()) {
 		// Every completed hosted process releases its workspace, including a
 		// crash or signal exit, so its utility processes and sockets cannot linger. Interactive
 		// shutdown ends the process itself, so the exit event is the one place

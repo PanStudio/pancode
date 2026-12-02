@@ -67,11 +67,6 @@ export function exitMarkerPath(socketPath: string, paneId: string): string {
 	return `${exitMarkerStem(socketPath)}${paneId.replace(/[^A-Za-z0-9_-]/gu, "_")}`;
 }
 
-/** True when this process runs in a pane of a private host PanCode started. */
-export function hostedInWorkspace(env: NodeJS.ProcessEnv = process.env): boolean {
-	return isInsidePancodePaneHost(env);
-}
-
 /** A marker larger than this is not an exit summary PanCode wrote, and is not printed. */
 const EXIT_SUMMARY_MAX_BYTES = 256 * 1024;
 /** How much of the pane's stderr a failed exit hands to the launcher, and how many of its last lines. */
@@ -116,10 +111,9 @@ function failureLines(): string | null {
  * place, so the launcher never sees a marker whose summary is half written.
  */
 export function markWorkspaceExit(env: NodeJS.ProcessEnv = process.env, exitCode = 0): void {
-	const socket = env.HERDR_SOCKET_PATH;
 	const paneId = env.HERDR_PANE_ID;
-	if (!hostedInWorkspace(env) || !socket || !paneId) return;
-	const marker = exitMarkerPath(socket, paneId);
+	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	const marker = exitMarkerPath(env.HERDR_SOCKET_PATH, paneId);
 	const failure = exitCode === 0 ? null : failureLines();
 	const header =
 		(exitCode === 0 ? "" : `pancode-exit:${exitCode}\n`) +
@@ -174,8 +168,7 @@ export function readWorkspaceExitResult(
  * the next launcher on this host hang up the moment it attached.
  */
 export function clearWorkspaceExit(env: NodeJS.ProcessEnv = process.env): void {
-	const socket = env.HERDR_SOCKET_PATH;
 	const paneId = env.HERDR_PANE_ID;
-	if (!hostedInWorkspace(env) || !socket || !paneId) return;
-	rmSync(exitMarkerPath(socket, paneId), { force: true });
+	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	rmSync(exitMarkerPath(env.HERDR_SOCKET_PATH, paneId), { force: true });
 }

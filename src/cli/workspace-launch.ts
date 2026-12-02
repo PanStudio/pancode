@@ -123,8 +123,14 @@ function hadPaneHost(versionDir: string): boolean {
  * The installers, `panes install` and doctor always try.
  */
 async function vendoredHerdr(): Promise<{ binaryPath: string; version: string } | null> {
-	const { currentProgramPlatform, findPinnedProgram, installProgram, resolveVendoredBinary, programVersionDir } =
-		await import("../lib/programs/index.js");
+	const {
+		currentProgramPlatform,
+		describePaneHostInstallFailure,
+		findPinnedProgram,
+		installProgram,
+		resolveVendoredBinary,
+		programVersionDir,
+	} = await import("../lib/programs/index.js");
 	const present = resolveVendoredBinary("herdr");
 	if (present !== null) return present;
 	const entry = findPinnedProgram("herdr");
@@ -138,8 +144,9 @@ async function vendoredHerdr(): Promise<{ binaryPath: string; version: string } 
 	const installed = await installProgram("herdr", { timeoutMs: LAUNCH_INSTALL_TIMEOUT_MS });
 	const resolved = installed.ok ? resolveVendoredBinary("herdr") : null;
 	if (resolved === null) {
+		const cause = describePaneHostInstallFailure(installed.failureKind);
 		process.stderr.write(
-			"PanCode: terminal panes unavailable (pane host setup failed). Continuing in this terminal; run `pancode panes install` to retry.\n",
+			`PanCode: terminal panes unavailable (${cause}). Continuing in this terminal; run \`pancode programs install herdr\` for details.\n`,
 		);
 		writeStamp(stamp, entry.version);
 	} else {

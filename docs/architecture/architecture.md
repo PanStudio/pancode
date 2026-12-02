@@ -125,7 +125,7 @@ decision.
 | 16 | memory, module declared inline | context, dispatch, prompts, providers, safety, scheduling, session, telemetry |
 | 17 | panes, only when the pane tier is active | providers |
 
-Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `resolvePanesEnablement` ([panes-activation.ts](../../src/entry/panes-activation.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one with panes off, loads no pane code.
+Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `isInsidePancodePaneHost` ([pane-host-socket.ts](../../src/core/pane-host-socket.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one outside PanCode's pane host, loads no pane code.
 
 Shutdown stops domains in reverse load order. Each `stop()` runs under a per-hook time budget, and a failure or timeout is logged with a `[pancode:domain-loader]` prefix and does not block the remaining domains.
 

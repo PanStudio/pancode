@@ -35,7 +35,6 @@ function fakeMux(available = true) {
 			socketPath: available ? "/fixture/pancode-0123456789ab.sock" : null,
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
-			candidates: [],
 			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
@@ -181,6 +180,21 @@ describe("panes tool", () => {
 			errorMessage(await fixture().call({ action: "open", view: "logs" })),
 			/no dispatched run has written a display feed under .* yet/,
 		);
+		deepStrictEqual(f.calls, []);
+	});
+
+	it("says why the pane layer is missing and what starts it", async () => {
+		const f = fixture({ available: false });
+		match(output(await f.call({ action: "list" })), /^panes unavailable/);
+		for (const args of [
+			{ action: "open", view: "shell" },
+			{ action: "show", target: "tester" },
+			{ action: "close", target: "all" },
+		]) {
+			const message = errorMessage(await f.call(args));
+			match(message, /not running inside its pane host/, JSON.stringify(args));
+			match(message, /Start `pancode` in a terminal to open its pane host/, JSON.stringify(args));
+		}
 		deepStrictEqual(f.calls, []);
 	});
 

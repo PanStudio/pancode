@@ -156,6 +156,33 @@ function shortRuntimeDirs(
 	return dirs.filter((dir) => Buffer.byteLength(join(dir, `${session}-client.sock`)) <= SOCKET_PATH_BUDGET);
 }
 
+export class PaneHostRuntimeDirError extends Error {
+	/** Path-free cause and remedy safe for session and launcher notices. */
+	readonly summary: string;
+
+	constructor(message: string, summary: string) {
+		super(message);
+		this.name = "PaneHostRuntimeDirError";
+		this.summary = summary;
+	}
+}
+
+/**
+ * Path-free cause and remedy for `PaneHostRuntimeDirError`: keeps the fix
+ * advice without exposing filesystem or socket paths on session surfaces.
+ */
+function runtimeDirSummary(tooLong: ReadonlyArray<TooLongRuntimeDir>, platform: NodeJS.Platform): string {
+	const fallbackVars = platform === "darwin" ? "TMPDIR" : "XDG_RUNTIME_DIR or TMPDIR";
+	if (tooLong.length === 0) {
+		return `no writable runtime directory; check permissions on ${fallbackVars}`;
+	}
+	const fixes = tooLong.flatMap((entry) =>
+		entry.variable !== undefined ? [`${entry.variable.name} of at most ${entry.variable.maxBytes} bytes`] : [],
+	);
+	const fix = fixes.length > 0 ? `set a shorter ${fixes.join(" or ")}` : `set a short ${fallbackVars}`;
+	return `no usable runtime directory (socket path limit ${SOCKET_PATH_BUDGET} bytes); to fix, ${fix}`;
+}
+
 /**
  * Why no runtime directory worked, naming every directory skipped for length
  * and the fix: an integrator that roots each instance in a long path (a
@@ -237,7 +264,10 @@ function runtimeDir(
 			failures.push(error instanceof Error ? error.message : String(error));
 		}
 	}
-	throw new Error(noRuntimeDirMessage(failures, plan.tooLong, platform));
+	throw new PaneHostRuntimeDirError(
+		noRuntimeDirMessage(failures, plan.tooLong, platform),
+		runtimeDirSummary(plan.tooLong, platform),
+	);
 }
 
 /** The pane shell shim, as text. */
