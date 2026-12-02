@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { isStrictDescendant } from "../path-containment.js";
 import { sandboxCommandArgv } from "./bwrap.js";
 import type { SandboxInvocation, SandboxInvocationSpec } from "./types.js";
 
@@ -112,12 +113,30 @@ function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; p
 			: `(allow file-write* ${temp})`,
 	);
 	if (writable > 0) {
-		const roots = paramRule("WRITABLE_ROOT", writable);
-		lines.push(
-			readOnly > 0
-				? `(allow file-write* (require-all (require-any ${roots}) (require-not (require-any ${protectedPaths}))))`
-				: `(allow file-write* ${roots})`,
+		const readOnlyList = spec.readOnlyPaths ?? [];
+		const hasAncestorReadOnly = spec.writableRoots.some((root) =>
+			readOnlyList.some((ro) => isStrictDescendant(root, ro)),
 		);
+		if (!hasAncestorReadOnly) {
+			const roots = paramRule("WRITABLE_ROOT", writable);
+			lines.push(
+				readOnly > 0
+					? `(allow file-write* (require-all (require-any ${roots}) (require-not (require-any ${protectedPaths}))))`
+					: `(allow file-write* ${roots})`,
+			);
+		} else {
+			spec.writableRoots.forEach((root, rootIndex) => {
+				const rootRule = `(subpath (param "WRITABLE_ROOT_${rootIndex}"))`;
+				const excluded = readOnlyList
+					.map((ro, roIndex) => (isStrictDescendant(root, ro) ? null : `(subpath (param "READ_ONLY_PATH_${roIndex}"))`))
+					.filter((entry): entry is string => entry !== null);
+				lines.push(
+					excluded.length > 0
+						? `(allow file-write* (require-all ${rootRule} (require-not (require-any ${excluded.join(" ")}))))`
+						: `(allow file-write* ${rootRule})`,
+				);
+			});
+		}
 	}
 	if (gitWritable > 0) lines.push(`(allow file-write* ${paramRule("GIT_WRITABLE_PATH", gitWritable)})`);
 	// UNVERIFIED: a read restriction denies the hidden trees, then re-allows what shows back and lets path lookup

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { relaunchPancodeProcessEnv } from "./agent-environment.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { RESTART_EXEC_ENV, restartIntentPath } from "./restart-intent.js";
 import { markRestartHandoff } from "./restart-status.js";
@@ -47,7 +48,7 @@ function execRestart(
 	if (typeof execve !== "function" || platform === "win32") return false;
 	const [script, ...args] = process.argv.slice(1);
 	const argv = script === undefined ? [] : [relaunchScript(script), ...args];
-	const env = { ...process.env, [RESTART_EXEC_ENV]: String(process.pid) };
+	const env = { ...relaunchPancodeProcessEnv(), [RESTART_EXEC_ENV]: String(process.pid) };
 	try {
 		markRestartHandoff();
 		execve(process.execPath, [process.execPath, ...process.execArgv, ...argv], env);
@@ -74,7 +75,7 @@ export function armRestartHandoff(
 				const started = Date.now();
 				const child = spawn(process.execPath, [...process.execArgv, ...argv], {
 					cwd: process.cwd(),
-					env: process.env,
+					env: relaunchPancodeProcessEnv(),
 					stdio: "inherit",
 				});
 				const interrupt = (): void => {}; // Ctrl+C already reaches the foreground child.

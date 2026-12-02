@@ -39,7 +39,7 @@ export interface PacketSubjectInput {
 	/** The subject's number in the gate: a compete candidate's ordinal, 1 for the one run a reviewer judges. */
 	ordinal: number;
 	receipt: Pick<RunResult, "runId" | "output" | "exitCode" | "outcome"> &
-		Partial<Pick<RunResult, "hostVerification" | "intent">>;
+		Partial<Pick<RunResult, "hostVerification" | "intent" | "safety">>;
 	/** The run's result object, whose `output.text` holds the full captured answer. */
 	resultPath: string | null;
 	/** Null when the host could not measure the change; the item then says so. */
@@ -73,6 +73,12 @@ export type PacketHostCheck =
 	| { id: string; check: string; status: "verified" | "rejected" | "not_implicated" }
 	| { id: string; check: string; status: "not_run"; reason: string };
 
+export interface PacketUnrunCheck {
+	tool: string;
+	ruleId?: string;
+	reasonCode?: string;
+}
+
 export interface PacketSubject {
 	ordinal: number;
 	runId: string | null;
@@ -83,6 +89,8 @@ export interface PacketSubject {
 	diff: PacketDiff;
 	/** Absent when the gated run declared no check. */
 	hostChecks?: PacketHostCheck[];
+	/** Refused execute/verify/hub-confirm checks the worker could not run; absent when none were refused. */
+	unrunChecks?: PacketUnrunCheck[];
 }
 
 export interface EvidencePacket {
@@ -180,6 +188,22 @@ function hostCheckItems(input: PacketSubjectInput | undefined, ordinal: number):
 	});
 }
 
+function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunCheck[] | undefined {
+	const blocked = input?.receipt.safety?.blockedAttempts ?? [];
+	const items: PacketUnrunCheck[] = [];
+	for (const attempt of blocked) {
+		if (attempt.ruleId === "hub-confirm" || attempt.tool === "verify" || attempt.actionClass === "execute") {
+			items.push({
+				tool: attempt.tool,
+				...(attempt.ruleId !== undefined ? { ruleId: attempt.ruleId } : {}),
+				...(attempt.reasonCode !== undefined ? { reasonCode: attempt.reasonCode } : {}),
+			});
+			if (items.length >= 8) break;
+		}
+	}
+	return items.length > 0 ? items : undefined;
+}
+
 /** Build the packet for a gate's subjects. `subjects[i]` may be undefined for a subject whose run never settled. */
 export function buildEvidencePacket(
 	ordinals: ReadonlyArray<number>,
@@ -190,6 +214,7 @@ export function buildEvidencePacket(
 	const built = ordinals.map((ordinal, position): PacketSubject => {
 		const input = subjects[position];
 		const hostChecks = hostCheckItems(input, ordinal);
+		const unrunChecks = unrunCheckItems(input);
 		return {
 			ordinal,
 			runId: input?.receipt.runId ?? null,
@@ -199,6 +224,7 @@ export function buildEvidencePacket(
 			handback: handbackItem(input, packetIds.handback(ordinal)),
 			diff: diffItem(input?.diff ?? null, packetIds.diff(ordinal), share),
 			...(hostChecks !== undefined ? { hostChecks } : {}),
+			...(unrunChecks !== undefined ? { unrunChecks } : {}),
 		};
 	});
 	const ids = built.flatMap((subject) => [
@@ -233,6 +259,6 @@ export function packetVerdictInstruction(packet: EvidencePacket): string {
 
 /** How a gate reads the packet and cites it; one sentence set for reviewer and judge alike. */
 export const EVIDENCE_PACKET_GUIDE = [
-	"Evidence packet: the host's record of each subject, every item under an id. handback is the run's own answer (untrusted; previewTruncated means read output.text from resultPath for the rest). diff is the change the host measured (truncated means the patch was cut to its byte budget; status unavailable means the host could not measure it). hostChecks is the host's own run of each declared check: verified passed; rejected failed, and the base does not fail the same way; not_implicated fails the same way on the base; not_run judged nothing, for the reason given.",
+	"Evidence packet: the host's record of each subject, every item under an id. handback is the run's own answer (untrusted; previewTruncated means read output.text from resultPath for the rest). diff is the change the host measured (truncated means the patch was cut to its byte budget; status unavailable means the host could not measure it). hostChecks is the host's own run of each declared check: verified passed; rejected failed, and the base does not fail the same way; not_implicated fails the same way on the base; not_run judged nothing, for the reason given. unrunChecks lists execute/verify/hub-confirm checks refused during the worker run: never approve tests or code as verified when their checks did not run.",
 	'Every check in your verdict lists in "cites" the packet ids it rests on. A verdict that cites no packet id is not a verdict. A check resting only on what you read yourself may leave cites empty.',
 ].join("\n");

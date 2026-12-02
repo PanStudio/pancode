@@ -29,16 +29,19 @@ export function hostVerificationSandbox(
 	const root = typeof workspace === "string" ? workspace : workspace.path;
 	const source = typeof workspace === "string" || workspace.root === workspace.path ? undefined : workspace.root;
 	const homeReads = settings !== undefined ? homeReadList(settings.safety.homeReads, "main") : undefined;
-	return mainSandboxPolicy({
-		workspace: root,
-		scratchRoots: effectiveScratchRoots(settings?.safety.scratchRoots ?? [], root),
-		...(source !== undefined ? { sourceCheckout: source } : {}),
-		...(settings !== undefined
-			? {
-					env: sandboxEnvPolicy(settings),
-					unixSockets: settings.safety.sandboxUnixSockets,
-				}
-			: {}),
-		...(homeReads !== undefined ? { homeReads } : {}),
-	});
+	return {
+		...mainSandboxPolicy({
+			workspace: root,
+			scratchRoots: effectiveScratchRoots(settings?.safety.scratchRoots ?? [], root),
+			...(source !== undefined ? { sourceCheckout: source } : {}),
+			...(settings !== undefined
+				? {
+						env: sandboxEnvPolicy(settings),
+						unixSockets: settings.safety.sandboxUnixSockets,
+					}
+				: {}),
+			...(homeReads !== undefined ? { homeReads } : {}),
+		}),
+		privateHomeCache: true,
+	};
 }

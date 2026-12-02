@@ -90,9 +90,9 @@ export function installRootFinding(installation = inspectInstallation()): Doctor
 	if (installation.installer) return { ok: true, name: "install root", detail: size };
 	return {
 		ok: true,
-		level: "warn",
+		level: "info",
 		name: "install root",
-		detail: `${size}; this binary does not run from it, so nothing updates or prunes it. \`pancode uninstall --inactive\` removes only it`,
+		detail: `${size}; another PanCode installation exists here (this binary does not run from it)`,
 	};
 }
 

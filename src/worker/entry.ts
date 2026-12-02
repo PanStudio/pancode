@@ -387,6 +387,7 @@ async function main(): Promise<number> {
 		...(spec.toolProfile !== undefined ? { toolProfile: spec.toolProfile } : {}),
 		// The envelope is the one source of the run's write scope (fleet M7).
 		...(spec.envelope.write.mode === "none" ? { readOnly: true } : {}),
+		...(spec.envelope.read.outside.length > 0 ? { extraReadRoots: [...spec.envelope.read.outside] } : {}),
 		...(spec.skipRepositoryInstructions === true ? { skipRepositoryInstructions: true } : {}),
 		...(spec.envelope.write.roots.length > 0
 			? {

@@ -42,6 +42,7 @@ import {
 	verifyChecksV2,
 } from "./modes/run-json-schema-v2.js";
 import { flushRawStdout, isStdoutDead, writeRawStdout } from "./output-guard.js";
+import type { RecordedScriptedAnswer } from "./run-answers.js";
 import { steerChannelRefusal } from "./steer-channel.js";
 
 /**
@@ -255,6 +256,8 @@ interface MainRunNoteV2 {
 	tools?: { calls: number; refused: number; writes: number };
 	/** A `run --agent` run's route from its receipt; a main run's comes from its session frame. */
 	route?: { connection: string; model: string };
+	/** Scripted answers supplied from `--answers`, naming each rule that matched. */
+	scriptedAnswers?: RecordedScriptedAnswer[];
 }
 
 /** SPEC 6.6/6.8: what `--output-schema` settled; absent for a run without the flag. */
@@ -437,11 +440,13 @@ export function noteMainRunV2(note: {
 	answer?: () => string;
 	tools?: { calls: number; refused: number; writes: number };
 	route?: { connection: string; model: string };
+	scriptedAnswers?: ReadonlyArray<RecordedScriptedAnswer>;
 }): void {
 	if (v2Started === null) return;
 	if (note.route !== undefined) mainRunNote.route = { ...note.route };
 	if (note.answer !== undefined) mainRunNote.answer = note.answer;
 	if (note.tools !== undefined) mainRunNote.tools = { ...note.tools };
+	if (note.scriptedAnswers !== undefined) mainRunNote.scriptedAnswers = [...note.scriptedAnswers];
 	if (note.unpricedRoutes !== undefined) mainRunNote.unpricedRoutes = [...note.unpricedRoutes];
 	if (note.sessionCeilingUsd !== undefined) mainRunNote.sessionCeilingUsd = note.sessionCeilingUsd;
 	if (note.runId !== undefined) mainRunNote.runId = note.runId;
@@ -838,6 +843,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			},
 			timings,
 			...(limits !== undefined ? { limits } : {}),
+			...(mainRunNote.scriptedAnswers !== undefined && mainRunNote.scriptedAnswers.length > 0
+				? { scriptedAnswers: [...mainRunNote.scriptedAnswers] }
+				: {}),
 			...(previewed && runPlan !== undefined ? { plan: runPlan } : {}),
 		};
 		const pending =

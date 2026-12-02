@@ -434,7 +434,10 @@ function captureWithApproval(
 	if (own.verdict === "trusted") return { snapshot: own, approval: readRecord(own.workspaceRoot)?.surfaces[surface] };
 	const inherited = inheritedOriginApproval(own);
 	return inherited === undefined
-		? { snapshot: own, approval: undefined }
+		? {
+				snapshot: own,
+				approval: own.verdict === "changed" ? readRecord(own.workspaceRoot)?.surfaces[surface] : undefined,
+			}
 		: { snapshot: { ...own, verdict: "trusted" }, approval: inherited };
 }
 
@@ -509,14 +512,22 @@ export function projectPackageTrust(workspaceRoot: string, surface: PackageTrust
 	try {
 		const { snapshot, approval } = captureWithApproval(workspaceRoot, surface);
 		const packages = packageIdentities(surface, snapshot.files[0]?.text ?? null);
-		if (snapshot.verdict !== "trusted" || packages === null || approval === undefined)
+		if (packages === null || approval === undefined)
 			return { verdict: snapshot.verdict === "trusted" ? "changed" : snapshot.verdict, approvedIds: new Set() };
 		// A matching byte digest approved every record the operator reviewed in those bytes.
-		if (typeof approval === "string") return { verdict: "trusted", approvedIds: new Set(packages.byId.keys()) };
+		if (typeof approval === "string") {
+			if (snapshot.verdict !== "trusted") return { verdict: snapshot.verdict, approvedIds: new Set() };
+			return { verdict: "trusted", approvedIds: new Set(packages.byId.keys()) };
+		}
+		// Per-package identity approval: an approved package stays trusted only while its current
+		// identity hash equals an approved one; an unrelated install marks the surface "changed"
+		// without revoking unchanged already-approved packages, and a modified hash stays blocked.
+		if (!packages.pinned)
+			return { verdict: snapshot.verdict === "trusted" ? "changed" : snapshot.verdict, approvedIds: new Set() };
 		const approved = new Set(approval.identities);
 		const approvedIds = new Set<string>();
 		for (const [id, identity] of packages.byId) if (identity !== null && approved.has(identity)) approvedIds.add(id);
-		return { verdict: "trusted", approvedIds };
+		return { verdict: snapshot.verdict, approvedIds };
 	} catch {
 		// Authority that cannot be read is never consent.
 		return { verdict: "untrusted", approvedIds: new Set() };

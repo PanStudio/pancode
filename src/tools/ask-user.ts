@@ -540,7 +540,7 @@ function resolveUnattendedAnswers(
 		if (recommendedOptionEscapes(question))
 			return [{ question: question.question, answer: UNATTENDED_ESCAPE_ANSWER, auto: true }];
 		// An unattended timeout never picks an option or widens scope; it closes unanswered.
-		return [{ question: question.question, answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true }];
+		return [{ question: question.question, answer: UNATTENDED_TIMED_OUT_ANSWER }];
 	});
 }
 
@@ -737,6 +737,7 @@ function deriveAnswerDecisions(
 	const existing = new Set(policy.decisions.map((decision) => decision.key));
 	const decisions: AskUserDecision[] = [];
 	for (const answer of answers) {
+		if (answer.auto !== true && answer.answer === UNATTENDED_TIMED_OUT_ANSWER) continue;
 		const decision = decisionFromAnswer(answer, questions, existing, unattended);
 		existing.add(decision.key);
 		decisions.push(decision);
@@ -828,7 +829,7 @@ function unattendedGuidance(
 	exposure: AutonomyExposure,
 ): string[] {
 	const chosen = answers
-		.filter((answer) => answer.auto === true)
+		.filter((answer) => answer.auto === true || answer.answer === UNATTENDED_TIMED_OUT_ANSWER)
 		.map((answer) => `- ${answer.question.split("\n")[0]?.trim() ?? answer.question} -> ${answer.answer}`);
 	return [
 		`The operator did not answer within ${unattended.afterSeconds} s, so the interview timed out with no answer. No option was picked:`,
@@ -1041,7 +1042,10 @@ async function closeAutoResolved(
 ): Promise<ToolResult> {
 	policy.status = "complete";
 	policy.endedAt = answeredAt;
-	const note = `Answered by PanCode: no operator answer within ${unattended.afterSeconds} s.`;
+	const hasAutoChoice = answers.some((answer) => answer.auto === true);
+	const note = hasAutoChoice
+		? `Answered by PanCode: no operator answer within ${unattended.afterSeconds} s.`
+		: `Timed out unanswered: no operator answer within ${unattended.afterSeconds} s.`;
 	policy.summary = policy.summary === undefined ? note : `${policy.summary} ${note}`;
 	if (!standalone) {
 		upsertDecisions(policy, deriveAnswerDecisions(questions, answers, policy, unattended));
@@ -1095,9 +1099,11 @@ async function closeOperatorChoiceUnanswered(
 	};
 }
 
-/** PanCode answered a round of this interview for an absent operator. */
+/** A round of this interview closed unattended (auto-declined or timed out unanswered). */
 function closedUnattended(policy: AskUserToolPolicy): boolean {
-	return policy.rounds.some((round) => round.answers.some((answer) => answer.auto === true));
+	return policy.rounds.some((round) =>
+		round.answers.some((answer) => answer.auto === true || answer.answer === UNATTENDED_TIMED_OUT_ANSWER),
+	);
 }
 
 /**

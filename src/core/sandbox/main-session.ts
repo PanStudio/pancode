@@ -69,6 +69,7 @@ import { protectedInside } from "./worker-policy.js";
 import {
 	pancodeConfigDirMask,
 	physicalSandboxPath,
+	privateHomeCacheMask,
 	SANDBOX_UNSET_ENV,
 	settingsFileMasks,
 	workerSandboxApplies,
@@ -257,6 +258,12 @@ export interface MainSandboxPolicy {
 	homeReads?: HomeReadList;
 	/** Also a writable root; bound again after the read-only paths, since it lives inside PanCode's cache dir. */
 	sandboxCache?: string;
+	/**
+	 * Mount a private writable tmpfs over `~/.cache` (host verification): hides host cache tokens
+	 * and lets test suites writing `join(homedir(), ".cache", ...)` directly succeed without touching
+	 * the host. Left unset on main-session bash.
+	 */
+	privateHomeCache?: boolean;
 	/**
 	 * Writable directories inside PanCode's own roots, bound after the read-only
 	 * paths like the sandbox cache: the board facts directory a main-session
@@ -1274,12 +1281,20 @@ function planMainSandboxLaunch(
 					[policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots].map(physicalSandboxPath),
 					availability.backend,
 				);
+	const homeCacheMask =
+		policy.privateHomeCache === true && availability.backend === "bwrap"
+			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
+					homeHidden: homeReads !== undefined,
+					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
+					revealReadOnly: npmUserConfig !== undefined ? [npmUserConfig] : [],
+				})
+			: null;
 	const base: SandboxInvocationSpec = {
 		...mainSandboxInvocationSpec(
 			{ ...physicalPolicy, readOnlyPaths: [...physicalPolicy.readOnlyPaths, ...startup.readOnlyPaths] },
 			command,
 			physicalSandboxPath(cwd),
-			[...aliased, ...startup.masks, ...(homeReads?.masks ?? [])],
+			[...aliased, ...startup.masks, ...(homeReads?.masks ?? []), ...(homeCacheMask !== null ? [homeCacheMask] : [])],
 			npmUserConfig,
 			process.env,
 			tmpBind,

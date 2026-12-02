@@ -399,12 +399,15 @@ function platformDefaults(): PancodeDirs {
 }
 
 function ensureDir(dir: string, marker?: PancodeDirRole): string {
-	const created = marker !== undefined && !existsSync(dir);
-	try {
-		makeDirectorySync(dir, 0o700);
-	} catch (err) {
-		const e = err as NodeJS.ErrnoException;
-		if (e.code !== "EEXIST") throw err;
+	const existed = existsSync(dir);
+	const created = marker !== undefined && !existed;
+	if (!existed) {
+		try {
+			makeDirectorySync(dir, 0o700);
+		} catch (err) {
+			const e = err as NodeJS.ErrnoException;
+			if (e.code !== "EEXIST") throw err;
+		}
 	}
 	const s = statSync(dir);
 	if (!s.isDirectory()) throw new Error(`Expected directory at ${dir}`);

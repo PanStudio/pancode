@@ -11,11 +11,12 @@ import {
 	realpathSync,
 	statSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../artifact-paths.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { pancodeConfigPath } from "../xdg.js";
 import { adoptProbedSandboxBackend, sandboxAvailability, sandboxNetworkIsolation, wslKind } from "./availability.js";
 import type { EgressBridgePlan } from "./egress/bridge.js";
@@ -91,10 +92,18 @@ export function workerReadOnlyTargetViolation(
 		)
 			artifactPolicyRoot = path.join(workspace, PANCODE_PROJECT_DIR);
 	}
+	const writableRoots = active.writableRoots.map(physicalSandboxPath);
 	for (const entry of active.readOnlyPaths) {
 		const root = physicalSandboxPath(entry);
 		if (root === artifactPolicyRoot) continue;
-		if (isSameOrDescendant(candidate, root)) {
+		const containedByOuterWritable = writableRoots.some(
+			(writable) => !isSameOrDescendant(writable, root) && isStrictDescendant(root, writable),
+		);
+		if (
+			isSameOrDescendant(candidate, root) &&
+			(containedByOuterWritable ||
+				!writableRoots.some((writable) => isStrictDescendant(writable, root) && isSameOrDescendant(candidate, writable)))
+		) {
 			return `sandbox: ${target} is read-only`;
 		}
 	}
@@ -238,6 +247,56 @@ function workerSandboxMaskedPaths(candidates?: ReadonlyArray<string>): SandboxMa
  */
 export function workerSandboxMasks(): ReadonlyArray<SandboxMaskedPath> {
 	return workerSandboxMaskedPaths();
+}
+
+/**
+ * Private writable tmpfs over `~/.cache` for worker commands and host verification:
+ * hides host cache tokens and lets test suites that write `join(homedir(), ".cache", ...)`
+ * directly succeed without touching the host. Discarded when the sandbox exits.
+ */
+export function privateHomeCacheMask(
+	writableRoots: ReadonlyArray<string>,
+	cwd: string,
+	options: {
+		home?: string;
+		homeHidden?: boolean;
+		revealWritable?: ReadonlyArray<string>;
+		revealReadOnly?: ReadonlyArray<string>;
+	} = {},
+): SandboxMaskedPath | null {
+	const rawCache = path.join(options.home ?? homedir(), ".cache");
+	let target: string;
+	try {
+		const stat = statSync(rawCache, { throwIfNoEntry: false });
+		if (stat !== undefined) {
+			if (!stat.isDirectory()) return null;
+			target = realpathSync(rawCache);
+		} else if (options.homeHidden === true) {
+			target = physicalSandboxPath(rawCache);
+		} else {
+			return null;
+		}
+	} catch {
+		return null;
+	}
+	const roots = [physicalSandboxPath(cwd), ...writableRoots.map(physicalSandboxPath)];
+	if (roots.some((root) => isSameOrDescendant(root, target))) return null;
+	const reveal = [
+		...(options.revealWritable ?? [])
+			.map(physicalSandboxPath)
+			.filter((entry) => isStrictDescendant(entry, target))
+			.map((entry) => ({ source: entry, target: entry, writable: true as const })),
+		...(options.revealReadOnly ?? [])
+			.map(physicalSandboxPath)
+			.filter((entry) => isStrictDescendant(entry, target))
+			.map((entry) => ({ source: entry, target: entry })),
+	];
+	return {
+		path: target,
+		kind: "directory",
+		...(options.homeHidden === true || reveal.length > 0 ? { createIfAbsent: true as const } : {}),
+		...(reveal.length > 0 ? { reveal } : {}),
+	};
 }
 
 /**
@@ -415,6 +474,10 @@ export function composeWorkerSandboxInvocation(
 		masks: [],
 		mountPoints: [],
 	};
+	const homeCacheMask =
+		availability.backend === "bwrap"
+			? privateHomeCacheMask(writableRoots, cwd, { homeHidden: homeReads !== undefined })
+			: null;
 	const spec: SandboxInvocationSpec = {
 		command,
 		cwd: physicalSandboxPath(cwd),
@@ -423,7 +486,12 @@ export function composeWorkerSandboxInvocation(
 		gitWritablePaths: policy.gitWritablePaths.map(physicalSandboxPath),
 		readableRoots: policy.readableRoots.map(physicalSandboxPath),
 		network: policy.network,
-		maskedPaths: [...aliased, ...protectedStartup.masks, ...(homeReads?.masks ?? [])],
+		maskedPaths: [
+			...aliased,
+			...protectedStartup.masks,
+			...(homeReads?.masks ?? []),
+			...(homeCacheMask !== null ? [homeCacheMask] : []),
+		],
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
 		unsetEnv: SANDBOX_UNSET_ENV,
@@ -653,7 +721,7 @@ function launchNetwork(
  * The `open` worker egress admission: any origin by name. The proxy still refuses a local or private literal and a
  * name resolving to one; behind an upstream proxy the upstream screens what it resolves.
  */
-export const admitPublicOrigin = async (): Promise<boolean> => true;
+export const admitPublicOrigin = async (): Promise<true> => true;
 
 /** A proxied worker launch's grants: its sealed origins, with no asks (headless), or every public origin when open. */
 function workerEgressPlan(policy: WorkerSandboxSpec): EgressBridgePlan {

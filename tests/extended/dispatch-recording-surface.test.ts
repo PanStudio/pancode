@@ -226,11 +226,10 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const result = await tool.run(prepared);
 		equal(result.kind, "ok", JSON.stringify(result));
 		const root = realpathSync(sibling);
-		deepStrictEqual(approvals, [root, root]);
-		// Each approval card names the dispatched task that reads the root, not the operator's prompt (CLI-P35).
+		deepStrictEqual(approvals, [root]);
+		// One approval card per distinct external root covers every task in the dispatch that reads it.
 		deepStrictEqual(approvalTasks, [
-			{ text: "Inspect the sibling checkout.", position: 1, count: 2 },
-			{ text: "Inspect the sibling checkout again.", position: 2, count: 2 },
+			{ text: "(2 tasks read this root) Inspect the sibling checkout.", position: 1, count: 2 },
 		]);
 		const runs = result.details?.runs as Array<{ runId: string }>;
 		equal(runs.length, 2);
@@ -249,7 +248,7 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const text = detached.kind === "ok" ? detached.output : "";
 		match(text, /approved before the batch detaches/);
 		match(text, /dispatch \(detached\) batch=/);
-		deepStrictEqual(approvals, [root, root, root]);
+		deepStrictEqual(approvals, [root, root]);
 		// Each run's own deadline enforces timeout_ms, so a detached call keeps it (DESIGN 4.5, M8).
 		const timed = tool.prepareAdmissionArguments?.({
 			...scout,
@@ -261,7 +260,7 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const timedDetached = await tool.run(timed);
 		equal(timedDetached.kind, "ok", JSON.stringify(timedDetached));
 		match(timedDetached.kind === "ok" ? timedDetached.output : "", /dispatch \(detached\) batch=/);
-		deepStrictEqual(approvals, [root, root, root, root]);
+		deepStrictEqual(approvals, [root, root, root]);
 	} finally {
 		await bundle.extension.stop?.();
 	}

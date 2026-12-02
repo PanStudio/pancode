@@ -337,19 +337,27 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		},
 	});
 	// Stamp each PanCode-spawned commit only with active decisions recorded since
-	// the previous commit in this session: when HEAD moves, exclude the exact
-	// refs handed to the spawn that moved HEAD so new decisions recorded after
-	// that commit still attach to the next commit.
+	// the previous commit in this process: every decision already recorded when a
+	// process starts (fresh or --continue) or switches branches counts as stamped,
+	// and when HEAD moves we exclude the exact refs handed to the spawn that moved HEAD.
 	let lastCommitHead = readGitHeadCommit(process.cwd());
-	const stampedDecisionRefs = new Set<string>();
+	let decisionBaselineIso = new Date().toISOString();
+	const stampedDecisionRefs = new Set<string>(activeDecisionRefs(decisionBoard.snapshot()));
 	let lastProvidedRefs: string[] = [];
+	const resetDecisionBaseline = (): void => {
+		lastCommitHead = readGitHeadCommit(process.cwd());
+		decisionBaselineIso = new Date().toISOString();
+		stampedDecisionRefs.clear();
+		for (const ref of activeDecisionRefs(decisionBoard.snapshot())) stampedDecisionRefs.add(ref);
+		lastProvidedRefs = [];
+	};
 	setCommitDecisionRefsProvider(() => {
 		const currentHead = readGitHeadCommit(process.cwd());
 		if (currentHead !== null && currentHead !== lastCommitHead) {
 			lastCommitHead = currentHead;
 			for (const ref of lastProvidedRefs) stampedDecisionRefs.add(ref);
 		}
-		const refs = activeDecisionRefs(decisionBoard.snapshot(), stampedDecisionRefs);
+		const refs = activeDecisionRefs(decisionBoard.snapshot(), stampedDecisionRefs, decisionBaselineIso);
 		lastProvidedRefs = refs;
 		return refs;
 	});
@@ -364,9 +372,7 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		// island ticker remains a cache-only consumer after changing branches.
 		taskBoard.snapshot();
 		decisionBoard.invalidate();
-		lastCommitHead = readGitHeadCommit(process.cwd());
-		stampedDecisionRefs.clear();
-		lastProvidedRefs = [];
+		resetDecisionBaseline();
 	});
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is

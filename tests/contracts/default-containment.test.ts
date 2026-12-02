@@ -23,6 +23,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isSameOrDescendant } from "../../src/core/path-containment.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { isGrantedEgressOrigin } from "../../src/core/sandbox/egress/policy.js";
+import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
 import { AUTONOMY_HELP } from "../../src/core/settings-awareness.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
@@ -1056,6 +1057,57 @@ test("under bwrap the core.hooksPath directory is read-only for a contained comm
 	strictEqual(existsSync(join(cwd, ".husky", "pre-commit")), false);
 });
 
+test("under bwrap PanCode's cache dir under TMPDIR stays read-only while sandbox-cache stays writable", async (t) => {
+	const availability = sandboxAvailability();
+	if (!availability.available || availability.backend !== "bwrap") {
+		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+		return;
+	}
+	const cwd = workspace("pancode-contained-cache-ro-");
+	const cacheDir = join(realpathSync(tmpdir()), `pancode-cache-ro-${process.pid}-${Date.now()}`);
+	const updateDir = join(cacheDir, "update-probe");
+	const sandboxCache = join(cacheDir, "sandbox-cache");
+	mkdirSync(updateDir, { recursive: true });
+	mkdirSync(sandboxCache, { recursive: true });
+	const priorCache = process.env.PANCODE_CACHE_DIR;
+	process.env.PANCODE_CACHE_DIR = cacheDir;
+	const saved = process.cwd();
+	process.chdir(cwd);
+	t.after(() => {
+		process.chdir(saved);
+		if (priorCache === undefined) delete process.env.PANCODE_CACHE_DIR;
+		else process.env.PANCODE_CACHE_DIR = priorCache;
+		rmSync(cacheDir, { recursive: true, force: true });
+	});
+	const policy = mainSandboxPolicy({
+		workspace: cwd,
+		scratchRoots: effectiveScratchRoots([], cwd),
+	});
+	const plan = planMainSandboxSpawn(
+		policy,
+		{
+			argv: [
+				"/bin/sh",
+				"-c",
+				`echo planted > "${join(updateDir, "planted.js")}" 2>/dev/null && echo CACHE_WROTE || echo CACHE_RO; echo ok > "${join(sandboxCache, "ok.txt")}" && echo SANDBOX_CACHE_WROTE`,
+			],
+		},
+		cwd,
+	);
+	strictEqual(plan.kind, "sandboxed");
+	if (plan.kind !== "sandboxed") return;
+	try {
+		const res = spawnSync(plan.file, plan.args, { encoding: "utf8" });
+		strictEqual(res.status, 0, res.stderr);
+		match(res.stdout, /CACHE_RO/u);
+		match(res.stdout, /SANDBOX_CACHE_WROTE/u);
+		strictEqual(existsSync(join(updateDir, "planted.js")), false);
+		strictEqual(existsSync(join(sandboxCache, "ok.txt")), true);
+	} finally {
+		plan.afterExit();
+	}
+});
+
 /** A read-only main session's registry, recording the sandbox each bash call was given. */
 function readOnlySession(cwd: string, readOnlySandbox: boolean, level: "default" | "yolo") {
 	const reviewed: SafetyJudgeSubject[] = [];
@@ -1612,7 +1664,7 @@ test("an attended contained shell asks once per origin outside its egress grants
 		const card = cards.length > before ? cards.at(-1) : undefined;
 		if (card !== undefined) {
 			if (answer === "approve") await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
-			else registry.cancelParkedCall(card.requestId, "contract denial");
+			else registry.cancelParkedCall(card.requestId, "contract denial", { denied: true });
 		}
 		const result = await pending;
 		return {

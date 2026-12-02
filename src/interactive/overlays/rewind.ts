@@ -403,7 +403,10 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		title: `Rewind files to snapshot #${options.record.n}`,
 		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
 		footerHint: buildResponsiveHint(
-			[...(actionable ? [{ key: "Enter", verb: "restore files" }] : []), { key: GLYPH.upDown, verb: "scroll" }],
+			[
+				...(actionable ? [{ key: "Enter", verb: "restore files", short: "restore", critical: true }] : []),
+				{ key: GLYPH.upDown, verb: "scroll" },
+			],
 			{ key: "Esc", verb: "back to snapshots, nothing changed", short: "back" },
 		),
 	});

@@ -325,12 +325,21 @@ export function relativizeWorkspaceAbsoluteTokens(
 	return { text: rewritten, rewrites };
 }
 
+function isPosixAbsolutePathToken(token: string): boolean {
+	// Single-segment slash tokens such as `/reload` or `/trust` are slash commands
+	// unless they actually name an existing root entry (e.g. `/tmp`, `/etc`).
+	const segments = token.split("/").filter((segment) => segment.length > 0);
+	if (segments.length >= 2) return true;
+	return segments.length === 1 && existsSync(token);
+}
+
 function failMalformedText(text: string, source: "task" | "briefing"): void {
 	const withoutUrls = withoutNonWorkspaceTokens(text);
-	const absolute = POSIX_ABSOLUTE_TOKEN_RE.exec(withoutUrls)?.[1];
-	POSIX_ABSOLUTE_TOKEN_RE.lastIndex = 0;
-	if (absolute !== undefined) {
-		throw new DispatchPathScopeInferenceError("scope_path_absolute", source, absolute, "an absolute path token");
+	for (const match of withoutUrls.matchAll(POSIX_ABSOLUTE_TOKEN_RE)) {
+		const absolute = match[1];
+		if (absolute !== undefined && isPosixAbsolutePathToken(absolute)) {
+			throw new DispatchPathScopeInferenceError("scope_path_absolute", source, absolute, "an absolute path token");
+		}
 	}
 	const windowsAbsolute = WINDOWS_ABSOLUTE_TOKEN_RE.exec(withoutUrls)?.[1];
 	WINDOWS_ABSOLUTE_TOKEN_RE.lastIndex = 0;

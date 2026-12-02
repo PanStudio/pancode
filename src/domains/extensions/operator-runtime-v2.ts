@@ -1203,7 +1203,18 @@ export class OperatorExtensionRuntimeV2 {
 	): Promise<ExtensionHookOutcome> {
 		if (this.fenced(extensionId)) return { kind: "ok", effects: [] };
 		const process = this.processes.get(extensionId);
-		if (!process || !this.current(process)) return { kind: "error", message: "runtime is not running" };
+		if (!process || !this.current(process)) {
+			// A retired extension's fail-closed hook never gates ask_user or finish (neither changes files),
+			// so the agent can still ask the operator to run /trust and /reload.
+			if (event.point === "before_tool" && (event.tool === "ask_user" || event.tool === "finish")) {
+				return { kind: "ok", effects: [] };
+			}
+			return {
+				kind: "error",
+				message:
+					"runtime is not running (retired or awaiting trust); ask the operator to run /trust (for changed project code) and /reload",
+			};
+		}
 		const lifetime = this.lifetime;
 		try {
 			const result = await process.hook(event, timeoutMs, signal);

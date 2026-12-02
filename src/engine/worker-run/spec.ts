@@ -125,7 +125,7 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 		...(input.writeRoots !== undefined && input.writeRootsCommandsBounded === true ? { writeRootsOsConfined: true } : {}),
 		// Its bash meets main bash's contained verdict for hidden content inside that sandbox (row 371).
 		...(workerSandboxConfinesWrites() ? { sandboxConfinesWrites: true } : {}),
-		readExemptRoots: workerSandboxReadableRoots(),
+		readExemptRoots: [...new Set([...workerSandboxReadableRoots(), ...(input.extraReadRoots ?? [])])],
 		...(input.protectedArtifactState !== undefined
 			? { protectedArtifactState: { artifacts: [...input.protectedArtifactState.artifacts] } }
 			: {}),

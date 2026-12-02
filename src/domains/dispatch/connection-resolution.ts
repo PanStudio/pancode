@@ -69,6 +69,7 @@ interface WorkerConnectionConfig {
 	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
+	thinkingLevelExplicit?: boolean;
 }
 
 type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
@@ -233,6 +234,7 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 				connection: settings.fleet.default.connection ?? null,
 				model: settings.fleet.default.model ?? null,
 				thinkingLevel: (settings.fleet.default.thinkingLevel ?? "off") as ThinkingLevel,
+				thinkingLevelExplicit: settings.fleet.default.thinkingLevel !== undefined,
 			}
 		: null;
 	const workerProfiles: WorkerProfileMap = {};
@@ -241,6 +243,7 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 			connection: profile.connection ?? null,
 			model: profile.model ?? null,
 			thinkingLevel: (profile.thinkingLevel ?? "off") as ThinkingLevel,
+			thinkingLevelExplicit: profile.thinkingLevel !== undefined,
 		};
 	}
 	const agentBindings: WorkerAgentBindingMap = {};
@@ -420,10 +423,13 @@ function resolveSelectedDispatchConnection(
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
 	const thinkingLevel = (req.thinkingLevel ?? fallbackWorkerConnection?.thinkingLevel ?? "off") as ThinkingLevel;
+	const thinkingLevelExplicit =
+		req.thinkingLevel !== undefined || fallbackWorkerConnection?.thinkingLevelExplicit === true;
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
 		requestedThinkingLevel: thinkingLevel,
+		thinkingLevelExplicit,
 		use: "dispatch",
 		requireOutputBudget: true,
 	});

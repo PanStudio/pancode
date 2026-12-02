@@ -10,7 +10,12 @@ import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { addedUntrackedPaths, changedCheckoutDiff, snapshotCheckoutSince } from "./checkout-changes.js";
+import {
+	addedUntrackedPaths,
+	changedCheckoutDiff,
+	changedCheckoutPaths,
+	snapshotCheckoutSince,
+} from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
@@ -48,10 +53,27 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		validationGrounding,
 	} = settling;
 
-	const hostVerificationSandboxPolicy =
-		(req.resolvedVerification?.length ?? 0) > 0
-			? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
-			: undefined;
+	// Skip host verification for council seats and for read-only non-reviewer/non-verifier workers
+	// that changed no files in the checkout. Reviewers' and verifiers' declared checks still run.
+	const checkoutBefore = lifecycle.runtimeKind === "subprocess" ? checkoutBaseline : null;
+	const checkoutAfter = checkoutBaseline === null ? null : await snapshotCheckoutSince(checkoutBaseline, lifecycle.cwd);
+	const observedNoCheckoutChanges =
+		checkoutBaseline !== null &&
+		checkoutAfter !== null &&
+		checkoutAfter.root === checkoutBaseline.root &&
+		changedCheckoutPaths(checkoutBaseline, checkoutAfter).length === 0;
+	const isReviewOrVerificationRole =
+		req.executionRole === "reviewer" ||
+		req.executionRole === "checker" ||
+		lifecycle.capabilityClass === "verification" ||
+		req.resultContractOverride?.kind === "review-verdict";
+	const skipHostChecks =
+		req.council !== undefined ||
+		(req.readOnly === true && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges));
+	const runHostChecks = (req.resolvedVerification?.length ?? 0) > 0 && !skipHostChecks;
+	const hostVerificationSandboxPolicy = runHostChecks
+		? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
+		: undefined;
 	// The worker has ended, so the card's phase is the run's own: a check queued behind the machine's one
 	// verification slot says so instead of reading as a worker waiting for its model.
 	let hostVerificationPhase: VerificationSlotState | null = null;
@@ -76,9 +98,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		onTaken: () => publishHostVerificationPhase("running host checks"),
 		onUnavailable: (error) => reportDispatchDiagnostic(`take the verification slot for ${envelope.id}`, error),
 	};
+	const { resolvedVerification: _skippedChecks, ...reqWithoutChecks } = req;
 	const hostVerificationInput = {
 		runId: envelope.id,
-		request: req,
+		request: runHostChecks ? req : reqWithoutChecks,
 		workerSuccessful: settling.finalOutcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
@@ -87,7 +110,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// The hypotheses each declared check tests are bound now, before any of them starts (#406): a check-start
 	// record per bound check enters the project's log, so a slate that lands while they run is not credited.
 	let hypothesisBindings: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
-	if ((req.resolvedVerification?.length ?? 0) > 0) {
+	if (runHostChecks) {
 		try {
 			hypothesisBindings = await bindHostVerificationHypotheses(
 				req.taskWorktree?.root ?? lifecycle.cwd,
@@ -114,9 +137,6 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? { homeReads: hostVerificationSandboxPolicy.homeReads }
 			: {}),
 	});
-	// One settle snapshot serves the test-removal check and the receipt; nothing between them writes the checkout.
-	const checkoutBefore = lifecycle.runtimeKind === "subprocess" ? checkoutBaseline : null;
-	const checkoutAfter = checkoutBaseline === null ? null : await snapshotCheckoutSince(checkoutBaseline, lifecycle.cwd);
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null

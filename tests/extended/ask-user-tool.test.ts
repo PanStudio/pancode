@@ -357,18 +357,17 @@ describe("ask_user tool", () => {
 		strictEqual(interview.event, "round_auto_resolved");
 		strictEqual(interview.status, "complete");
 		deepStrictEqual(interview.latest_answers, [
-			{ question: CACHE_QUESTION.question, answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true },
-			{ question: "Anything to add?", answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true },
+			{ question: CACHE_QUESTION.question, answer: UNATTENDED_TIMED_OUT_ANSWER },
+			{ question: "Anything to add?", answer: UNATTENDED_TIMED_OUT_ANSWER },
 		]);
 		if (result.kind !== "ok") throw new Error("expected ok");
 		strictEqual(result.terminate, undefined, "the turn continues");
-		deepStrictEqual(result.details?.unattended, { afterSeconds: 300, autoResolved: 2 });
+		deepStrictEqual(result.details?.unattended, { afterSeconds: 300, autoResolved: 0 });
 		match(result.output, /did not answer within 300 s/);
 		match(result.output, /How should the cache be keyed\? -> timed out, no answer/);
 		match(result.output, /No option was chosen/);
-		const decision = (interview.decisions as Array<Record<string, unknown>>)[0];
-		strictEqual(decision?.source, "agent", "the board records PanCode's choice as PanCode's");
-		deepStrictEqual(decision?.alternatives, ["Capability tuple", "Node id"]);
+		deepStrictEqual(interview.decisions, [], "unanswered timed-out questions record no agent decision");
+		match(String(interview.summary ?? ""), /^Timed out unanswered:/u);
 	});
 
 	it("declines, not picks, a recommended option that leaves the workspace when nobody answers (bt-21)", async () => {
@@ -420,7 +419,6 @@ describe("ask_user tool", () => {
 			{
 				question,
 				answer: UNATTENDED_TIMED_OUT_ANSWER,
-				auto: true,
 			},
 		]);
 	});
@@ -487,7 +485,7 @@ describe("ask_user tool", () => {
 		const result = await local.call({ questions: [CACHE_QUESTION] });
 		strictEqual(local.shown.length, 1);
 		deepStrictEqual(interviewOf(result).latest_answers, [
-			{ question: CACHE_QUESTION.question, answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true },
+			{ question: CACHE_QUESTION.question, answer: UNATTENDED_TIMED_OUT_ANSWER },
 		]);
 		strictEqual(result.kind === "ok" ? result.terminate : undefined, undefined, "the turn continues");
 		const outward = fixture([{ answers: [], timedOut: { afterSeconds: 300 } }], "yolo", true, "yolo");

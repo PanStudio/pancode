@@ -75,7 +75,11 @@ function councilMemberView(
 		caveat !== null
 			? { glyph: mark.glyph, label: caveat.words, token: mark.token }
 			: row.status === "completed"
-				? { ...full, label: "done" }
+				? {
+						...full,
+						label:
+							row.hostVerification === undefined && row.trust?.verdict === "unverified" ? "answered, not verified" : "done",
+					}
 				: full;
 	const progress = councilMemberProgress(row);
 	return {

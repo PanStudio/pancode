@@ -76,6 +76,9 @@ function restrictionVisibility(
 		if (!underHidden(target)) return true;
 		// A directory mask that shows subtrees back stays, since they are PanCode's own paths the command needs.
 		if (mask.kind === "directory" && (mask.reveal ?? []).length > 0) return true;
+		// A writable private scratch mount (such as ~/.cache for workers and host verification) stays even when
+		// $HOME is hidden under listed homeReads.
+		if (mask.kind === "directory" && mask.createIfAbsent === true && mask.readOnly !== true) return true;
 		if (shown.some((root) => isSameOrDescendant(target, root))) return true;
 		// A listed subpath or symlink inside a masked directory (such as ~/.ssh/id_rsa under ~/.ssh) still needs
 		// the directory mask to shadow it.
@@ -153,11 +156,33 @@ export function buildBwrapInvocation(
 	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
 	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
 	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
-	for (const entry of uniquePaths(spec.writableRoots)) {
+	const writableRoots = uniquePaths(spec.writableRoots);
+	const readOnlyPaths = uniquePaths(spec.readOnlyPaths);
+	// A read-only parent checkout (such as a dependency root) that strictly contains a writable task
+	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only —
+	// EXCEPT when another writable root (such as TMPDIR or HOME) contains that read-only path itself
+	// (e.g. PanCode's cache dir under TMPDIR containing sandbox-cache): in that case the read-only path
+	// must bind AFTER the outer writable root, and any nested late-writable subtree (sandbox-cache)
+	// re-binds through gitWritablePaths afterwards.
+	const isAncestorReadOnly = (entry: string): boolean =>
+		writableRoots.some((root) => isStrictDescendant(root, entry)) &&
+		!writableRoots.some((root) => !isSameOrDescendant(root, entry) && isStrictDescendant(entry, root));
+	const ancestorReadOnly = readOnlyPaths.filter(isAncestorReadOnly);
+	const innerReadOnly = readOnlyPaths.filter((entry) => !isAncestorReadOnly(entry));
+	for (const entry of ancestorReadOnly) {
+		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
+	}
+	for (const entry of writableRoots) {
 		if (tmpSource !== undefined && entry === SANDBOX_TMP) continue;
 		args.push("--bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null && ancestorReadOnly.some((parent) => isStrictDescendant(entry, parent))) {
+			args.push("--bind-try", entry, aliased);
+		}
 	}
-	for (const entry of uniquePaths(spec.readOnlyPaths)) {
+	for (const entry of innerReadOnly) {
 		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
 		const aliased = aliasUnderTmp(entry);
 		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);

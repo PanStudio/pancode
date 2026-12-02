@@ -328,8 +328,9 @@ export async function runCouncil(
 							throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
 						else voteTask = renderCouncilVoteMemberTask(base.task);
 					}
+					const { resolvedVerification: _councilChecks, ...seatBase } = base;
 					const request: DispatchRequest = {
-						...base,
+						...seatBase,
 						...(member.agent !== undefined ? { agentId: member.agent } : {}),
 						executionRole: "seat",
 						readOnly: true,

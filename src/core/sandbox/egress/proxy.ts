@@ -37,12 +37,16 @@ export interface EgressReceipt {
 	count: number;
 }
 
+/** Explicit denial reason returned by {@link EgressAsk}. */
+export type EgressAskDenial = "operator-denied" | "timed-out" | "policy";
+
 /**
  * Asks the operator about one origin outside the grants. `true`: the operator admitted it now; `"session"`: an
- * earlier answer this session admitted it; `false`: the operator refused it, now or earlier; `"unasked"`: nobody
- * could answer (a worker, a headless run, an unattended window), so it stays outside the grants.
+ * earlier answer this session admitted it; `"operator-denied"`: the operator explicitly refused it, now or earlier;
+ * `"timed-out"`: the approval card timed out unattended; `"policy"`: safety policy blocked it with no card;
+ * `"unasked"`: nobody could answer (a worker, a headless run, an unattended window), so it stays outside the grants.
  */
-export type EgressAsk = (origin: EgressOrigin) => Promise<boolean | "session" | "unasked">;
+export type EgressAsk = (origin: EgressOrigin) => Promise<true | "session" | "unasked" | EgressAskDenial>;
 
 export interface EgressProxyOptions {
 	grants: EgressGrants;
@@ -249,7 +253,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	const sockets = new Set<net.Socket>();
 	const listeners = new Set<net.Server>();
 	/** Origins the operator admitted or refused during this launch, so concurrent connections share one ask. */
-	const decided = new Map<string, Promise<boolean | "session" | "unasked">>();
+	const decided = new Map<string, ReturnType<EgressAsk>>();
 	let closed = false;
 	let dropped = 0;
 	let shed = 0;
@@ -297,7 +301,9 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	/** What admitted the origin, or why it stays outside the grants. */
 	const admitted = async (
 		origin: EgressOrigin,
-	): Promise<{ admitted: true; source: EgressSource } | { admitted: false; code: EgressReason }> => {
+	): Promise<
+		{ admitted: true; source: EgressSource } | { admitted: false; code: EgressReason; denial?: EgressAskDenial }
+	> => {
 		if (isGrantedEgressOrigin(options.grants, origin))
 			return { admitted: true, source: options.grants.session?.has(originKey(origin)) === true ? "session" : "grant" };
 		if (closed) return { admitted: false, code: "ungranted" };
@@ -312,7 +318,10 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 		const answer = await pending;
 		if (answer === true) return { admitted: true, source: "operator" };
 		if (answer === "session") return { admitted: true, source: "session" };
-		return { admitted: false, code: answer === false ? "operator-denied" : "ungranted" };
+		if (answer === "operator-denied") return { admitted: false, code: "operator-denied", denial: "operator-denied" };
+		if (answer === "timed-out") return { admitted: false, code: "ungranted", denial: "timed-out" };
+		if (answer === "policy") return { admitted: false, code: "ungranted", denial: "policy" };
+		return { admitted: false, code: "ungranted" };
 	};
 
 	const upstreamProxy = parseUpstreamProxy(options.upstreamProxy);
@@ -346,7 +355,18 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 		)
 			return deny(origin, "private-literal", "a local or private address, reachable only through an explicit grant", true);
 		const admission = await admitted(origin);
-		if (!admission.admitted) return deny(origin, admission.code, EGRESS_UNGRANTED, true);
+		if (!admission.admitted) {
+			if (admission.denial === "operator-denied") {
+				return deny(origin, "operator-denied", "operator denied network access to this host; do not ask again", false);
+			}
+			if (admission.denial === "timed-out") {
+				return deny(origin, "ungranted", "network approval card timed out unanswered", true);
+			}
+			if (admission.denial === "policy") {
+				return deny(origin, "ungranted", "blocked by safety policy", false);
+			}
+			return deny(origin, admission.code, EGRESS_UNGRANTED, true);
+		}
 		const source = admission.source;
 		const via = upstreamProxy !== null;
 		try {

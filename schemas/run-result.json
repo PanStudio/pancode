@@ -181,6 +181,22 @@
 				}
 			}
 		},
+		"scriptedAnswers": {
+			"description": "Questions answered from --answers during this run, in order, each naming the rule that matched.",
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["rule", "file", "question", "answer"],
+				"properties": {
+					"rule": { "type": "string" },
+					"file": { "type": "string" },
+					"question": { "type": "string" },
+					"header": { "type": "string" },
+					"checkpoint": { "type": "string" },
+					"answer": { "type": "string" }
+				}
+			}
+		},
 		"plan": { "type": "object", "description": "--dry-run only (outcome previewed): what the run would do." }
 	},
 	"$defs": {

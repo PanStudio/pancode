@@ -340,7 +340,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		"sequential",
 		"pipeline",
 		...(composition.compete ? ["compete" as const] : []),
-		...(composition.council ? ["council" as const] : []),
+		"council" as const,
 	];
 	const modeDescription =
 		composition.compete && composition.council
@@ -459,7 +459,12 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 			? {
 					roster: Type.Optional(Type.String({ description: "Configured fleet.rosters name (council)." })),
 					members: Type.Optional(
-						Type.Array(CouncilMemberSchema, { minItems: 2, maxItems: 5, description: "Explicit council members, 2 to 5." }),
+						Type.Array(CouncilMemberSchema, {
+							minItems: 2,
+							maxItems: 5,
+							description:
+								"Explicit council members, 2 to 5; set per-member connection/model for model diversity when multiple recipes share one fleet profile.",
+						}),
 					),
 					synthesis: Type.Optional(StringEnum(["none", "judge", "vote"] as const, { description: "Council synthesis." })),
 					rounds: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: "Council rounds." })),

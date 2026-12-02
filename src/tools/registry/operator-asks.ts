@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { HEADLESS_PERMISSION_DENIED_MARKER } from "../../core/headless-permission.js";
 import type { EgressOrigin, EgressPresetPacks } from "../../core/sandbox/egress/policy.js";
 import {
 	egressGrants,
@@ -9,15 +10,17 @@ import {
 	installedEgressPresetPacks,
 	originKey,
 } from "../../core/sandbox/egress/policy.js";
+import type { EgressAskDenial } from "../../core/sandbox/egress/proxy.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SHELL_EGRESS_RULE_ID } from "../../core/views/approval-words.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
+import { UNATTENDED_ALLOWED_BY } from "../../domains/safety/unattended.js";
 import type { PermissionRequiredMeta, RegistryDeps, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import { withRegistryScope } from "./nested-calls.js";
-import { PARK_ABORT_REASON } from "./verdicts.js";
+import { CONTAINED_YOLO_ALLOWED_BY, NO_PARK_LISTENER_REASON, PARK_ABORT_REASON } from "./verdicts.js";
 
 const DENY_HINT = "Denying is remembered until this session ends or restarts.";
 
@@ -77,15 +80,16 @@ export function createShellEgress(
 	>,
 	queue: OperatorAskQueue,
 ) {
-	const sessions = new Map<string, { granted: Set<string>; denied: Set<string> }>();
+	type EgressParkOutcome = true | "unasked" | EgressAskDenial;
+	const sessions = new Map<string, { granted: Set<string>; denied: Map<string, EgressAskDenial> }>();
 	/** One live ask per origin (or preset bundle) per session; waiters accept the result only when their own key was admitted. */
-	const asks = new Map<string, Promise<{ outcome: boolean | "unasked"; grantedKeys: ReadonlySet<string> }>>();
+	const asks = new Map<string, Promise<{ outcome: EgressParkOutcome; grantedKeys: ReadonlySet<string> }>>();
 	const sessionKey = (options: ToolInvokeOptions | undefined) => options?.sessionId ?? deps.currentSessionId?.() ?? "";
 	const session = (options: ToolInvokeOptions | undefined) => {
 		const key = sessionKey(options);
 		let state = sessions.get(key);
 		if (state === undefined) {
-			state = { granted: new Set(), denied: new Set() };
+			state = { granted: new Set(), denied: new Map() };
 			sessions.set(key, state);
 		}
 		return state;
@@ -108,7 +112,7 @@ export function createShellEgress(
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
-	): Promise<{ outcome: boolean | "unasked"; grantedKeys: string[] }> => {
+	): Promise<{ outcome: EgressParkOutcome; grantedKeys: string[] }> => {
 		const url = originUrl(origin.host, origin.port);
 		const probe: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
 		const sourceCommand =
@@ -142,7 +146,7 @@ export function createShellEgress(
 		});
 		if (admission.kind !== "ask") {
 			if (admission.kind === "deny") queue.record(call, admission.decision, "blocked");
-			return Promise.resolve({ outcome: false, grantedKeys: [key] });
+			return Promise.resolve({ outcome: "policy", grantedKeys: [key] });
 		}
 		// Evaluate every sibling origin in the preset through admission; grant only the origins admission admits.
 		const admittedKeys: string[] = [key];
@@ -188,7 +192,7 @@ export function createShellEgress(
 			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 		};
 		const reasonCode = `confirmation:${SHELL_EGRESS_RULE_ID}`;
-		return new Promise<{ outcome: boolean | "unasked"; grantedKeys: string[] }>((resolve) => {
+		return new Promise<{ outcome: EgressParkOutcome; grantedKeys: string[] }>((resolve) => {
 			const entry: OperatorAskEntry = {
 				call,
 				decision,
@@ -196,7 +200,26 @@ export function createShellEgress(
 				closePark: () => {},
 				...(options !== undefined ? { options } : {}),
 				resolve(verdict) {
-					resolve({ outcome: verdict.kind === "ok" && verdict.result.kind === "ok", grantedKeys: admittedKeys });
+					if (verdict.kind === "ok" && verdict.result.kind === "ok") {
+						resolve({ outcome: true, grantedKeys: admittedKeys });
+						return;
+					}
+					if (verdict.kind === "blocked") {
+						const allowedBy = verdict.denial?.allowedBy;
+						if (allowedBy === UNATTENDED_ALLOWED_BY || allowedBy === CONTAINED_YOLO_ALLOWED_BY) {
+							resolve({ outcome: "timed-out", grantedKeys: admittedKeys });
+							return;
+						}
+						if (
+							verdict.denial?.layer === "operator_approval" &&
+							!verdict.reason.startsWith(HEADLESS_PERMISSION_DENIED_MARKER) &&
+							verdict.reason !== NO_PARK_LISTENER_REASON
+						) {
+							resolve({ outcome: "operator-denied", grantedKeys: admittedKeys });
+							return;
+						}
+					}
+					resolve({ outcome: "unasked", grantedKeys: admittedKeys });
 				},
 				approve(requestedBy) {
 					queue.record(call, decision, "allowed", { requestId: meta.requestId, reasonCode });
@@ -215,8 +238,8 @@ export function createShellEgress(
 	 * grants waits while the operator decides on the approval card every
 	 * surface already renders. Approving grants that exact origin (or the
 	 * admitted origins of a matched preset bundle) to the session's contained
-	 * commands until the session ends; a denial, the card's unattended window
-	 * or a cancelled call is remembered as a denial for the session, while
+	 * commands until the session ends; an operator denial, an unattended timeout
+	 * or a policy refusal is remembered with its reason for the session, while
 	 * cancelling as unasked when the turn settles leaves denial memory
 	 * untouched so the next command asks again. Within its turn, the card
 	 * outlives a command that gives up waiting, and its answer still holds for
@@ -228,11 +251,12 @@ export function createShellEgress(
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
-	): Promise<boolean | "session" | "unasked"> => {
+	): Promise<true | "session" | "unasked" | EgressAskDenial> => {
 		const key = originKey(origin);
 		const state = session(options);
 		if (state.granted.has(key)) return "session";
-		if (state.denied.has(key)) return false;
+		const rememberedDenial = state.denied.get(key);
+		if (rememberedDenial !== undefined) return rememberedDenial;
 		if (
 			(deps.principal ?? "main") !== "main" ||
 			options?.signal?.aborted === true ||
@@ -250,13 +274,16 @@ export function createShellEgress(
 			if (settled.grantedKeys.has(key)) return settled.outcome;
 			// The shared preset ask excluded this origin (e.g. policy denied it); fall through to its own park.
 			if (state.granted.has(key)) return "session";
-			if (state.denied.has(key)) return false;
+			const priorDenial = state.denied.get(key);
+			if (priorDenial !== undefined) return priorDenial;
 		}
 		const askKey = presetAskKey !== null && pending === undefined ? presetAskKey : keyAskKey;
 		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks, sourceCall)).then(
 			({ outcome, grantedKeys }) => {
 				if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
-				else if (outcome === false) for (const entry of grantedKeys) state.denied.add(entry);
+				else if (outcome === "operator-denied" || outcome === "timed-out" || outcome === "policy") {
+					for (const entry of grantedKeys) state.denied.set(entry, outcome);
+				}
 				return { outcome, grantedKeys: new Set(grantedKeys) as ReadonlySet<string> };
 			},
 		);

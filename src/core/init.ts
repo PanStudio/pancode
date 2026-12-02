@@ -8,6 +8,8 @@
 
 import { chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { startedUnderPancodeAgent } from "./agent-environment.js";
+import { isDirectoryReadOnly, redirectNestedAgentScratchDirs } from "./agent-scratch-dirs.js";
 import { isDevVersion } from "./build-info.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "./defaults.js";
 import { makeDirectorySync } from "./make-directory.js";
@@ -94,6 +96,7 @@ function tightenPrivateStateDirs(stateDir: string, dataDir: string): void {
 }
 
 export function initializePancodeHome(): InitReport {
+	redirectNestedAgentScratchDirs();
 	enforceHomePrefixGuard();
 
 	// Probed from the resolved paths, before the accessors below create them:
@@ -121,12 +124,14 @@ export function initializePancodeHome(): InitReport {
 		}
 	}
 
+	const nestedReadOnly = (root: string): boolean => startedUnderPancodeAgent() && isDirectoryReadOnly(root);
 	const subdirSets: ReadonlyArray<[string, ReadonlyArray<string>]> = [
 		[configDir, CONFIG_SUBDIRS],
 		[dataDir, DATA_SUBDIRS],
 		[stateDir, STATE_SUBDIRS],
 	];
 	for (const [root, subs] of subdirSets) {
+		if (nestedReadOnly(root)) continue;
 		for (const sub of subs) {
 			const full = join(root, sub);
 			if (!existsSync(full)) {
@@ -135,7 +140,8 @@ export function initializePancodeHome(): InitReport {
 			}
 		}
 	}
-	tightenPrivateStateDirs(stateDir, dataDir);
+	if (!nestedReadOnly(dataDir)) tightenPrivateStateDirs(stateDir, dataDir);
+	else tightenPrivateStateDirs(stateDir, stateDir);
 
 	// Structure only: an existing settings.yaml is never read, validated, or
 	// rewritten here. Content validation belongs to readSettings/doctor.
@@ -144,7 +150,7 @@ export function initializePancodeHome(): InitReport {
 	// rewrote the config root on every boot, a read-only one included.
 	const settingsPath = join(configDir, "settings.yaml");
 	let touched = false;
-	if (!existsSync(settingsPath)) {
+	if (!existsSync(settingsPath) && !nestedReadOnly(configDir)) {
 		withStateFileLockSync(settingsPath, () => {
 			if (existsSync(settingsPath)) return;
 			safeResourceWrite(settingsPath, SETTINGS_SCAFFOLD_YAML, { encoding: "utf8", mode: SETTINGS_FILE_MODE });
