@@ -193,11 +193,15 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 								new Error(`queued behind ${waitingOn}; it starts when that settles`),
 							),
 						// A read-only run writes nothing, so it carries no holder: the envelope's one definition of read-only.
-						...(requestedWriteNone({
-							readOnly: req.readOnly,
-							capabilityClass: agents.listSpecs().find((spec) => spec.id === req.agentId)?.capabilityClass ?? null,
-							hoareContract: false,
-						})
+						...((() => {
+							const spec = agents.listSpecs().find((entry) => entry.id === req.agentId);
+							return requestedWriteNone({
+								readOnly: req.readOnly,
+								capabilityClass: spec?.capabilityClass ?? null,
+								hoareContract: false,
+								resultContractKind: spec?.resultContract?.kind,
+							});
+						})()
 							? {}
 							: {
 									member: {

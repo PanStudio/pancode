@@ -289,10 +289,12 @@ export function resolveDispatchAdmissionStage(
 	let mcpNetworkWithheld: WorkerMcpNetworkWithheld[] = [];
 	if (mcp !== null) {
 		// The write roots the run's sandbox binds (workerSandboxFor), so the grant follows what the worker can write.
+		const contract = dispatchResultContract(req, recipe);
 		const readOnly = requestedWriteNone({
 			readOnly: req.readOnly,
 			capabilityClass: spec.capabilityClass,
-			hoareContract: isHoareResultContract(dispatchResultContract(req, recipe)),
+			hoareContract: isHoareResultContract(contract),
+			resultContractKind: contract?.kind,
 		});
 		const treeRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();
 		const writeRoots = readOnly ? [] : pathScope.writeBoundaries.length > 0 ? pathScope.writeBoundaries : [treeRoot];

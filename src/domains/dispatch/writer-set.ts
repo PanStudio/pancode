@@ -39,6 +39,7 @@ import type { AgentSpec } from "../agents/spec.js";
 import type { DispatchRequest } from "./contract.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
 import { isLeaseInstant, LEASE_HEARTBEAT_MS, leaseLapsed, leaseRenewal } from "./lease-clock.js";
+import { isReadOnlyReviewRecipe } from "./obligation.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Write roots
@@ -86,10 +87,6 @@ export function overlappingWriteRootsWarning(
 	if (lines.length === 0) return null;
 	const list = lines.map((line) => `- ${line}`).join("\n");
 	return `warning: parallel tasks declare overlapping intent.write_roots; their changes may conflict:\n${list}`;
-}
-
-function isReadOnlyReviewRecipe(spec: AgentSpec | undefined): boolean {
-	return spec?.capabilityClass === "verification" && spec.resultContract?.kind === "review-verdict";
 }
 
 function isWriter(request: DispatchRequest, specsById: ReadonlyMap<string, AgentSpec>): boolean {

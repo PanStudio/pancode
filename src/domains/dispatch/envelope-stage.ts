@@ -104,11 +104,13 @@ export function writeModeInput(input: {
 	checkoutRoot?: CheckoutRootLookup;
 }): Parameters<typeof resolveWriteMode>[0] {
 	const { req } = input;
-	const hoare = isHoareResultContract(dispatchResultContract(req, input.recipe));
+	const contract = dispatchResultContract(req, input.recipe);
+	const hoare = isHoareResultContract(contract);
 	const writeNone = requestedWriteNone({
 		readOnly: req.readOnly,
 		capabilityClass: input.spec.capabilityClass,
 		hoareContract: hoare,
+		resultContractKind: contract?.kind,
 	});
 	const network = sandboxKeepsHostNetwork(input.settings, hoare);
 	return {
@@ -139,11 +141,13 @@ export function resolveDispatchEnvelopeStage(input: {
 }): DispatchEnvelopeStage {
 	const { req, recipe, spec, admission, connection, pathScope } = input;
 	const settings = input.liveSettings;
-	const hoare = isHoareResultContract(dispatchResultContract(req, recipe));
+	const contract = dispatchResultContract(req, recipe);
+	const hoare = isHoareResultContract(contract);
 	const writeNone = requestedWriteNone({
 		readOnly: req.readOnly,
 		capabilityClass: spec.capabilityClass,
 		hoareContract: hoare,
+		resultContractKind: contract?.kind,
 	});
 	// The one role rule over the facts the request was admitted with; `requestRunRole` resolves the same rule at
 	// request time, so the journaled role and the route tuple are this role (DESIGN 4.2).
