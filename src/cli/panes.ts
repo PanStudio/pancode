@@ -30,12 +30,16 @@ function usageFailure(path: ReadonlyArray<string>, slug: ErrorSlug, message: str
  * backing binary or its filesystem paths.
  */
 export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise<number> {
+	const [subcommand, ...rest] = argv;
+	if (subcommand === "_run") {
+		const { runPaneCommandRunner } = await import("./panes-run.js");
+		return await runPaneCommandRunner(rest);
+	}
 	if (argv.includes("--help") || argv.includes("-h")) {
 		process.stdout.write(HELP);
 		return 0;
 	}
 	const json = argv.includes("--json");
-	const [subcommand, ...rest] = argv;
 	if (subcommand === undefined) {
 		process.stderr.write(HELP);
 		return 2;

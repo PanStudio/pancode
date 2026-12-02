@@ -17,6 +17,9 @@
 
 import { join } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import type { EgressBridgePlan } from "../../core/sandbox/egress/bridge.js";
+import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { UNIX_SOCKET_MODES } from "../../core/sandbox/types.js";
 import type { ColorDepth } from "../../core/terminal-preferences.js";
 import type { PancodeDirs } from "../../core/xdg.js";
 
@@ -102,4 +105,83 @@ export function boardViewerCommand(
 		["--watch", selectionPath, ...(options.colorDepth === undefined ? [] : ["--color-depth", options.colorDepth])],
 		options,
 	);
+}
+
+/** The argv a command pane executes: this install's own CLI running one-shot spec file `specPath`. */
+export function paneCommandRunnerArgv(
+	specPath: string,
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath"> = {},
+): ReadonlyArray<string> {
+	return [options.execPath ?? process.execPath, options.entryPath ?? pancodeCliEntryPath(), "panes", "_run", specPath];
+}
+
+interface SerializedPaneEgressPlan extends Omit<EgressBridgePlan, "ask" | "grants"> {
+	grants: { origins: ReadonlyArray<string>; session?: ReadonlyArray<string> };
+}
+
+/** JSON-safe representation of {@link MainSandboxPolicy} for one-shot pane runner specs. */
+export type SerializedPaneSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
+	egress?: SerializedPaneEgressPlan;
+};
+
+/** Strip non-serializable `egress.ask` callbacks and convert `egress.grants` Sets to arrays. */
+export function serializePaneSandboxPolicy(policy: MainSandboxPolicy): SerializedPaneSandboxPolicy {
+	const { egress, ...rest } = policy;
+	if (egress === undefined) return { ...rest };
+	const { ask: _ask, grants, ...egressRest } = egress;
+	return {
+		...rest,
+		egress: {
+			...egressRest,
+			grants: {
+				origins: [...grants.origins],
+				...(grants.session !== undefined ? { session: [...grants.session] } : {}),
+			},
+		},
+	};
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isStringArray = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** Restore a serialized {@link MainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
+export function deserializePaneSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
+	if (
+		!isRecord(raw) ||
+		!isStringArray(raw.writableRoots) ||
+		!isStringArray(raw.readOnlyPaths) ||
+		!isStringArray(raw.absentGitHooks) ||
+		!isStringArray(raw.absentGitFiles) ||
+		!isStringArray(raw.pancodeDirs) ||
+		typeof raw.network !== "boolean" ||
+		typeof raw.unixSockets !== "string" ||
+		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
+		!isRecord(raw.secretRoots) ||
+		typeof raw.secretRoots.workspace !== "string" ||
+		!isStringArray(raw.secretRoots.scratchRoots) ||
+		!isRecord(raw.env) ||
+		!isStringArray(raw.env.passEnv) ||
+		!isStringArray(raw.env.secretNames)
+	) {
+		return null;
+	}
+	const { egress: rawEgress, ...rest } = raw;
+	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
+	if (!isRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isRecord(rawEgress.grants)) return null;
+	const { origins, session } = rawEgress.grants;
+	if (!isStringArray(origins) || (session !== undefined && !isStringArray(session))) return null;
+	const { ask: _ask, grants: _grants, ...egressRest } = rawEgress;
+	return {
+		...(rest as unknown as Omit<MainSandboxPolicy, "egress">),
+		egress: {
+			...(egressRest as Omit<EgressBridgePlan, "ask" | "grants">),
+			grants: {
+				origins: new Set(origins),
+				...(session !== undefined ? { session: new Set(session) } : {}),
+			},
+		},
+	};
 }

@@ -743,20 +743,30 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
-export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
+export interface RunPaneBashCommandOptions {
+	cwd: string;
+	shellSandbox?: MainSandboxPolicy;
+	resourceLimits?: ResourceLimits;
+	launchLabel?: SandboxLaunchLabel;
+}
+
+async function planBashLaunch(command: string, options: Omit<RunPaneBashCommandOptions, "cwd"> & { cwd?: string }) {
 	const shell = bashShellPath();
-	if (shell === null)
-		return notSpawnedResult(
-			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
-		);
+	if (shell === null) {
+		return {
+			kind: "refused" as const,
+			message: "no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
+		};
+	}
 	const plan = await bashSpawnPlan();
+	const cwd = options.cwd ?? process.cwd();
 	// Preserve an upstream failure through output filters such as tail, so
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
 	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", plan.mode, command];
-	const contained = planContainedLaunch({
+	return planContainedLaunch({
 		argv: shellArgv,
-		cwd: options.cwd ?? process.cwd(),
+		cwd,
 		defaultLabel: "shell",
 		...(options.launchLabel !== undefined ? { launchLabel: options.launchLabel } : {}),
 		...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
@@ -771,17 +781,109 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				sandboxEnv !== undefined ? scrubSandboxEnv(plan.source, sandboxEnv, plan.source).env : plan.env,
 			);
 			const attribution = withManagedGitCommitAttributionEnvironment(toolEnv, {
-				cwd: options.cwd ?? process.cwd(),
+				cwd,
 				enabled: gitCommitAttributionEnabled(process.env),
 			});
 			reportCommitAttributionDiagnostic(attribution.diagnostic);
 			return attribution.env;
 		},
 	});
+}
+
+/**
+ * Run a bash command directly attached to inherited stdio inside a terminal pane,
+ * reusing the same sandbox, egress bridge, resource scope, and env-scrubbing plan
+ * as {@link runBashCommand}. Returns the process exit code.
+ */
+export async function runPaneBashCommand(command: string, options: RunPaneBashCommandOptions): Promise<number> {
+	const contained = await planBashLaunch(command, options);
+	if (contained.kind === "refused") {
+		process.stderr.write(`${contained.message}\n`);
+		return 1;
+	}
+	return new Promise<number>((resolve) => {
+		let settled = false;
+		const child = spawn(contained.spawnFile, contained.spawnArgs, {
+			cwd: options.cwd,
+			env: contained.spawnEnv,
+			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
+		});
+		contained.attach(child);
+
+		const forwardedSignals: ReadonlyArray<NodeJS.Signals> = ["SIGINT", "SIGTERM", "SIGHUP"];
+		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
+		for (const sig of forwardedSignals) {
+			const handler = (): void => {
+				contained.sampleEgressListeners();
+				if (child.pid !== undefined && contained.sandboxed && signalSandboxPayload(child.pid, sig)) return;
+				try {
+					child.kill(sig);
+				} catch {
+					// Child already exited.
+				}
+			};
+			signalHandlers.push([sig, handler]);
+			process.on(sig, handler);
+		}
+		const cleanup = (): void => {
+			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
+			contained.closeEgress();
+		};
+		interface PaneBashSettlement {
+			exitCode: number;
+			stdout: string;
+			stderr: string;
+			sandbox?: SandboxLaunchRecord;
+			resourceNote?: string;
+		}
+		const failureResult = (message: string): PaneBashSettlement => ({ exitCode: 1, stdout: "", stderr: message });
+
+		child.once("error", (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			const scopedFailure = contained.scopedSpawnError(error.message, failureResult);
+			if (scopedFailure !== null) {
+				process.stderr.write(`${scopedFailure.stderr}\n`);
+				resolve(1);
+				return;
+			}
+			process.stderr.write(`${error.message}\n`);
+			contained.settleAndDeliver(
+				failureResult(error.message),
+				{ outcome: "launch-failed", exitCode: null },
+				failureResult,
+				(final) => {
+					resolve(final.exitCode);
+				},
+			);
+		});
+
+		child.once("exit", (code, signalName) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			const exitCode = code ?? (signalName !== null ? 128 + (osConstants.signals[signalName] ?? 0) : 1);
+			contained.settleAndDeliver<PaneBashSettlement>(
+				{ exitCode, stdout: "", stderr: "" },
+				{ outcome: "ran", exitCode: code },
+				failureResult,
+				(final) => {
+					if (final.stderr !== "") process.stderr.write(`${final.stderr}\n`);
+					else if (final.resourceNote !== undefined) process.stderr.write(`${final.resourceNote}\n`);
+					resolve(final.exitCode);
+				},
+			);
+		});
+	});
+}
+
+export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
+	const contained = await planBashLaunch(command, options);
 	if (contained.kind === "refused") {
 		return {
 			...notSpawnedResult(contained.message),
-			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
+			...("sandbox" in contained && contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
 	}
 	return new Promise<BashCommandResult>((deliver) => {
