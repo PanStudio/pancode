@@ -133,22 +133,26 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					const name = result.name ?? result.label;
 					const location =
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
+					const shareNote = result.share !== undefined ? ` at share ${result.share}` : "";
 					return {
 						kind: "ok",
 						output:
 							result.paneId === null && result.label === "files"
 								? `completed the ${name} pick.`
-								: result.revealed
-									? `the ${name} pane was parked and is now shown.`
-									: result.existing
-										? `the ${name} pane was already open and is now focused.`
-										: `opened pane '${name}'${location}.`,
+								: result.where === "background"
+									? `opened pane '${name}' (parked)${shareNote}.`
+									: result.revealed
+										? `the ${name} pane was parked and is now shown${shareNote}.`
+										: result.existing
+											? `the ${name} pane was already open and is now focused${shareNote}.`
+											: `opened pane '${name}'${location}${shareNote}.`,
 						details: {
 							action: "open",
 							view,
 							name,
 							...(result.tab !== undefined ? { tab: result.tab } : {}),
 							...(result.where !== undefined ? { where: result.where } : {}),
+							...(result.share !== undefined ? { share: result.share } : {}),
 						},
 					};
 				}
@@ -165,6 +169,23 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						kind: "ok",
 						output: result.kind === "self" ? "focused PanCode." : `focused ${result.kind} '${result.name}'.`,
 						details: { action: "focus", kind: result.kind, name: result.name },
+					};
+				}
+				if (result.status === "not-found") {
+					return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
+				}
+				return { kind: "error", message: `panes: ${result.reason}` };
+			}
+			if (action === "rename") {
+				if (target.length === 0) return { kind: "error", message: "panes: action=rename requires target" };
+				const nextName = typeof args.name === "string" ? args.name.trim() : "";
+				if (nextName.length === 0) return { kind: "error", message: "panes: action=rename requires name" };
+				const result = await deps.panes.rename(target, nextName);
+				if (result.status === "renamed") {
+					return {
+						kind: "ok",
+						output: `renamed ${result.kind} '${result.from}' to '${result.to}'.`,
+						details: { action: "rename", kind: result.kind, from: result.from, to: result.to },
 					};
 				}
 				if (result.status === "not-found") {
@@ -378,10 +399,16 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const result = await deps.panes.close(target);
 				if (result.status === "closed") {
 					const noun = result.kind === "tab" ? "tab" : "pane(s)";
+					const kept = result.keptForeign ? " (left non-PanCode panes in the tab open)" : "";
 					return {
 						kind: "ok",
-						output: `closed ${result.closed} ${noun}${result.labels.length > 0 ? `: ${result.labels.join(", ")}` : ""}.`,
-						details: { action: "close", closed: result.closed, ...(result.kind ? { kind: result.kind } : {}) },
+						output: `closed ${result.closed} ${noun}${result.labels.length > 0 ? `: ${result.labels.join(", ")}` : ""}${kept}.`,
+						details: {
+							action: "close",
+							closed: result.closed,
+							...(result.kind ? { kind: result.kind } : {}),
+							...(result.keptForeign ? { keptForeign: true } : {}),
+						},
 					};
 				}
 				if (result.status === "not-found") {
@@ -391,7 +418,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 			}
 			return {
 				kind: "error",
-				message: `panes: action must be list, open, focus, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got '${action}'`,
+				message: `panes: action must be list, open, focus, rename, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got '${action}'`,
 			};
 		},
 	};

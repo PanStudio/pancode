@@ -194,10 +194,10 @@ export type PanesWorkersResult =
  */
 export interface PanesWatchController {
 	/**
-	 * Open (or adopt) the watch pane without retargeting it, for boot
-	 * composition under `interface.panes.layout`. False when the host refused.
+	 * Open (or adopt) the watch pane without retargeting it. `hidden` starts it
+	 * parked in the parking tab without taking the right-hand column or focus.
 	 */
-	ensureOpen(): Promise<boolean>;
+	ensureOpen(options?: { hidden?: boolean; share?: number }): Promise<boolean>;
 	/**
 	 * Take the dock over for one run, opening, adopting or showing it first if
 	 * needed. It never moves the keyboard: the caller may be the model.
@@ -237,8 +237,8 @@ export type PanesBoardResult =
 
 /** Interactive-only board dock controller, structural here for the reason {@link PanesWatchController} gives. */
 export interface PanesBoardController {
-	/** Open (or adopt) the board for boot composition under `interface.panes.layout`; false when refused. */
-	ensureOpen(): Promise<boolean>;
+	/** Open (or adopt) the board; `hidden` starts it parked without changing layout or focus. */
+	ensureOpen(options?: { hidden?: boolean; share?: number }): Promise<boolean>;
 	/** The board key's single tap: open or show the dock, or park a visible one. The keyboard stays in PanCode. */
 	toggle(): Promise<PanesBoardResult>;
 	/** Bring the dock into the layout on one view. */
@@ -260,12 +260,19 @@ export type PanesOpenResult =
 			name?: string;
 			tab?: string;
 			where?: PanePlacement;
+			share?: number;
 			paneId: string | null;
 			existing?: boolean;
 			revealed?: boolean;
 			cwd?: string;
 	  }
 	| { status: "missing-binary"; preset: string; binary: string; installHint: string; detail: string }
+	| { status: "refused"; reason: string }
+	| { status: "unavailable"; reason: string };
+
+export type PanesRenameResult =
+	| { status: "renamed"; kind: "pane" | "tab"; from: string; to: string }
+	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
@@ -336,7 +343,7 @@ export type PanesWaitResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesCloseResult =
-	| { status: "closed"; closed: number; labels: ReadonlyArray<string>; kind?: "pane" | "tab" }
+	| { status: "closed"; closed: number; labels: ReadonlyArray<string>; kind?: "pane" | "tab"; keptForeign?: boolean }
 	| { status: "not-found"; target: string }
 	| { status: "unavailable"; reason: string };
 
@@ -352,6 +359,8 @@ export interface PanesYaziController {
 		once?: boolean;
 		/** Start parked in the hidden tab, with no layout change and no focus move. */
 		hidden?: boolean;
+		/** Override the files-dock share of the height. */
+		share?: number;
 	}): Promise<
 		| { status: "opened"; mode: "companion" | "chooser"; paneId: string | null; existing: boolean; revealed?: boolean }
 		| { status: "missing-binary"; binary: "yazi" | "ya"; detail: string }
@@ -402,6 +411,7 @@ export interface PanesOperations {
 	/** Each peer and whether its executable is on this machine, so `/peer` alone can say which ones would open. */
 	peers?(): ReadonlyArray<{ peer: PanePeerId; binary: string; found: boolean }>;
 	focus(target: string): Promise<PanesFocusResult>;
+	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
 	arrange(request: { tab?: string; layout: PaneLayout }): Promise<PanesArrangeResult>;

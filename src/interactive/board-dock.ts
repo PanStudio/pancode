@@ -216,15 +216,27 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 		}
 	};
 
-	const openPane = async (): Promise<{ opened: true } | { reason: string }> => {
+	const openPane = async (openOpts?: {
+		hidden?: boolean;
+		share?: number;
+	}): Promise<{ opened: true } | { reason: string }> => {
 		let reason = "the pane host refused the board dock; check /panes before trying again";
 		const ref = await deps.mux.openUtilityPane({
 			argv: boardViewerCommand(selectionPath, { colorDepth: colorDepth(), tapPath }),
 			cwd: deps.getCwd(),
 			label: "board",
+			name: "board",
 			title: "pancode board",
 			purpose: "board",
-			dock: { slot: "board", ...(deps.getBoardRatio ? { share: deps.getBoardRatio() } : {}) },
+			dock: {
+				slot: "board",
+				...(openOpts?.share !== undefined
+					? { share: openOpts.share }
+					: deps.getBoardRatio
+						? { share: deps.getBoardRatio() }
+						: {}),
+				...(openOpts?.hidden ? { hidden: true } : {}),
+			},
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
 			onFailure: (failure: MuxPaneOpenFailure) => {
 				// The same views stay one command away when the pane will not fit.
@@ -299,8 +311,36 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 	void adopt();
 
 	return {
-		ensureOpen(): Promise<boolean> {
-			return serial(async () => (await reveal(null)).status !== "unavailable");
+		ensureOpen(openOpts?: { hidden?: boolean; share?: number }): Promise<boolean> {
+			return serial(async () => {
+				if (disposed) return false;
+				if (openOpts?.hidden) {
+					sources = deps.sources();
+					if (record() === null) await adopt();
+					const existing = record();
+					if (existing !== null) {
+						if (visibility() === "visible" && !(await hideNow())) return false;
+						if (openOpts.share !== undefined) await deps.mux.resizePane(existing.ref.paneId, openOpts.share);
+						return true;
+					}
+					writeSelection(null);
+					for (const state of states.values()) state.stale = true;
+					const opened = await openPane({
+						hidden: true,
+						...(openOpts.share !== undefined ? { share: openOpts.share } : {}),
+					});
+					if (!("opened" in opened)) return false;
+					notifyVisibility();
+					return true;
+				}
+				const res = await reveal(null);
+				if (res.status === "unavailable") return false;
+				const existing = record();
+				if (existing !== null && openOpts?.share !== undefined) {
+					await deps.mux.resizePane(existing.ref.paneId, openOpts.share);
+				}
+				return true;
+			});
 		},
 		toggle(): Promise<PanesBoardResult> {
 			return serial(async () => {

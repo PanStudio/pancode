@@ -216,15 +216,27 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 	 * pane at the configured share. On a host without the layout tier the dock
 	 * request degrades inside the contract to a plain right split.
 	 */
-	const openPane = (onFailure?: (failure: MuxPaneOpenFailure) => void): Promise<MuxPaneRef | null> =>
+	const openPane = (
+		onFailure?: (failure: MuxPaneOpenFailure) => void,
+		openOpts?: { hidden?: boolean; share?: number },
+	): Promise<MuxPaneRef | null> =>
 		deps.mux.openUtilityPane({
 			...(onFailure ? { onFailure } : {}),
 			argv: command(selectionPath, dirs, tapPath),
 			cwd: deps.getCwd(),
 			label: "watch",
+			name: "workers",
 			title: "pancode workers",
 			purpose: "watch",
-			dock: { slot: "workers", ...(deps.getWorkersRatio ? { share: deps.getWorkersRatio() } : {}) },
+			dock: {
+				slot: "workers",
+				...(openOpts?.share !== undefined
+					? { share: openOpts.share }
+					: deps.getWorkersRatio
+						? { share: deps.getWorkersRatio() }
+						: {}),
+				...(openOpts?.hidden ? { hidden: true } : {}),
+			},
 			// The pane inherits the host's environment, and the glyph table is chosen when the dashboard loads, before it
 			// reads its argv; so ASCII mode rides in the pane's own environment, not on argv as the color depth does.
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
@@ -236,12 +248,15 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 	const yieldRefusal = "the board dock did not leave the right-hand column";
 
 	/** Open a new dock, the board or a takeover already requested. */
-	const openNew = async (): Promise<{ ref: MuxPaneRef } | { reason: string }> => {
-		if (deps.yieldSlot && !(await deps.yieldSlot())) return { reason: yieldRefusal };
+	const openNew = async (openOpts?: {
+		hidden?: boolean;
+		share?: number;
+	}): Promise<{ ref: MuxPaneRef } | { reason: string }> => {
+		if (!openOpts?.hidden && deps.yieldSlot && !(await deps.yieldSlot())) return { reason: yieldRefusal };
 		let reason = "cannot open the watch pane; check /panes before trying again";
 		const opened = await openPane((failure) => {
 			reason = describeFailure(failure);
-		});
+		}, openOpts);
 		return opened === null ? { reason } : { ref: opened };
 	};
 
@@ -279,19 +294,26 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 	});
 
 	return {
-		ensureOpen(): Promise<boolean> {
-			// Boot composition: the dock exists and shows the board. Adoption first,
-			// so a surviving dock is reused rather than doubled.
+		ensureOpen(openOpts?: { hidden?: boolean; share?: number }): Promise<boolean> {
+			// Boot composition or explicit open: adoption first so a surviving dock is reused rather than doubled.
 			return serial(async () => {
 				if (disposed) return false;
-				if (record() !== null) return true;
-				await adoptExistingPane();
-				if (record() !== null) {
+				if (record() === null) await adoptExistingPane();
+				const existing = record();
+				if (existing !== null) {
+					if (openOpts?.hidden) {
+						if (visibility() === "visible" && !(await deps.mux.hideDock("workers"))) return false;
+					} else if (visibility() === "hidden") {
+						if ((await showParked()) !== null) return false;
+					}
+					if (openOpts?.share !== undefined) {
+						await deps.mux.resizePane(existing.ref.paneId, openOpts.share);
+					}
 					notifyVisibility();
 					return true;
 				}
 				writeRequest("", true);
-				const ok = "ref" in (await openNew());
+				const ok = "ref" in (await openNew(openOpts));
 				if (ok) notifyVisibility();
 				return ok;
 			});

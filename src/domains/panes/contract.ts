@@ -25,7 +25,7 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { MuxDetection } from "./detect.js";
 import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
-import { type ArrangeTabResult, createTabLayoutOps } from "./runtime/arrange.js";
+import { type ArrangeTabResult, createTabLayoutOps, type MuxCloseTabResult } from "./runtime/arrange.js";
 import {
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
@@ -127,12 +127,12 @@ export interface MuxContract extends DomainContract {
 	zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean>;
 	/** Zoom or unzoom PanCode's own anchor pane. */
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	/** Set an owned pane's share of its split (or its remembered share while parked). */
-	resizePane(paneId: string, share: number): Promise<boolean>;
+	/** Set an owned pane's share of its split (or its remembered share while parked); returns the applied clamped share. */
+	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
 	/** Park any owned pane into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<boolean>;
-	/** Bring a parked owned pane back to its remembered tab, direction and share. */
-	wakePane(paneId: string): Promise<boolean>;
+	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<boolean>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */
@@ -141,8 +141,12 @@ export interface MuxContract extends DomainContract {
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
 	/** Focus an owned tab by id. Refuses unowned tabs. */
 	focusTab(tabId: string): Promise<boolean>;
-	/** Close an owned tab by id and drop its panes from ownership. Refuses unowned tabs. */
-	closeTab(tabId: string): Promise<boolean>;
+	/** Rename an owned tab by id. Refuses unowned tabs. */
+	renameTab(tabId: string, name: string): Promise<boolean>;
+	/** Rename an owned pane by id. Refuses unowned panes. */
+	renamePane(paneId: string, name: string): Promise<boolean>;
+	/** Close owned panes in an owned tab; never closes foreign panes or self. */
+	closeTab(tabId: string): Promise<MuxCloseTabResult>;
 	/** Fresh snapshot of the host's live tabs and panes, or null when unreachable. */
 	liveSnapshot(): Promise<MuxSnapshot | null>;
 	/** Named panes whose process exited and that have not been reopened or closed yet. */
@@ -227,6 +231,9 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const now = options.now ?? Date.now;
 	const registry = createPaneRegistry();
 	const anchorPaneId = detection.self.paneId;
+	const ownedTabs = new Map<string, MuxOwnedTab>();
+	const exitedPanes = new Map<string, { name: string; kind: MuxPaneKind; tabName: string }>();
+	const failedUtilityPanes = new Set<string>();
 	/** The managed dock tier needs an anchor pane to split from. */
 	const docks: DockController | null =
 		client !== null && anchorPaneId !== null
@@ -237,6 +244,11 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					leaveZoom: async () => {
 						await client.paneZoom(anchorPaneId, "off");
 					},
+					isOwnedPane: (paneId) => registry.owns(paneId),
+					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
+					onTabRecreated: (tabId, workspaceId, name) => {
+						ownedTabs.set(tabId, { tabId, workspaceId, name });
+					},
 				})
 			: null;
 
@@ -245,9 +257,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	let stopped = false;
 	let subscription: MuxSubscription | null = null;
 	const paneGoneHandlers = new Set<(record: MuxPaneRecord) => void>();
-	const ownedTabs = new Map<string, MuxOwnedTab>();
-	const exitedPanes = new Map<string, { name: string; kind: MuxPaneKind; tabName: string }>();
-	const failedUtilityPanes = new Set<string>();
 
 	const degrade = (what: string, error: unknown): void => {
 		const message = error instanceof Error ? error.message : String(error);
