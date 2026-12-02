@@ -367,8 +367,6 @@ export async function main(args = process.argv.slice(2)) {
 		process.removeListener("SIGINT", onSignal);
 		process.removeListener("SIGTERM", onSignal);
 		process.removeListener("SIGHUP", onSignal);
-		process.removeListener("uncaughtException", onUncaughtException);
-		process.removeListener("unhandledRejection", onUnhandledRejection);
 		if (values.tokenStdin) {
 			process.stdin.removeListener("end", onStdinEnd);
 			process.stdin.removeListener("error", onStdinError);
@@ -420,16 +418,6 @@ export async function main(args = process.argv.slice(2)) {
 	const onStdinError = (error: Error) => {
 		void close(`parent stdin error: ${errorMessage(error)}`).catch(failClose);
 	};
-	const onUncaughtException = (error: Error) => {
-		const message = errorMessage(error);
-		console.error(`[pancode:gui] Uncaught exception: ${message}`);
-		fail(`fatal error: ${message}`);
-	};
-	const onUnhandledRejection = (reason: unknown) => {
-		const message = errorMessage(reason);
-		console.error(`[pancode:gui] Unhandled rejection: ${message}`);
-		fail(`fatal error: ${message}`);
-	};
 	server.on("error", (error: NodeJS.ErrnoException) => {
 		if (error.code === "EADDRINUSE" && !server.listening && candidates.length > 1) {
 			const busy = candidates.shift();
@@ -445,8 +433,6 @@ export async function main(args = process.argv.slice(2)) {
 	process.once("SIGTERM", onSignal);
 	// A closed terminal must not orphan detached children such as research campaigns.
 	process.once("SIGHUP", onSignal);
-	process.once("uncaughtException", onUncaughtException);
-	process.once("unhandledRejection", onUnhandledRejection);
 	if (values.tokenStdin) {
 		// The parent holds stdin open for the server's lifetime; its end means the parent is gone.
 		process.stdin.once("end", onStdinEnd);
