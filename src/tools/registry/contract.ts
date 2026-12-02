@@ -560,7 +560,6 @@ interface AskUserTranscriptRound {
 	requestedAt: string;
 	answeredAt?: string;
 	timedOutAt?: string;
-	timedOut?: true;
 	questions: AskUserTranscriptQuestion[];
 	answers: AskUserTranscriptAnswer[];
 	cancelled?: boolean;

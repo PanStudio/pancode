@@ -1090,7 +1090,6 @@ async function closeOperatorChoiceUnanswered(
 		round: policy.rounds.length + 1,
 		requestedAt,
 		timedOutAt,
-		timedOut: true,
 		questions: transcriptQuestions(questions),
 		answers: [],
 	});
@@ -1365,7 +1364,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 				const round = {
 					round: policy.rounds.length + 1,
 					requestedAt,
-					...(timedOutUnanswered ? { timedOutAt: answeredAt, timedOut: true as const } : { answeredAt }),
+					...(timedOutUnanswered ? { timedOutAt: answeredAt } : { answeredAt }),
 					questions: transcriptQuestions(questions),
 					answers: transcriptAnswers(result.answers),
 					...(result.cancelled === true ? { cancelled: true } : {}),
