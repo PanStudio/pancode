@@ -20,6 +20,7 @@ import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { DispatchReadRootTask, ToolInvokeOptions } from "./registry/contract.js";
+import type { DeclaredCheck } from "./verify/catalog.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
@@ -60,6 +61,8 @@ export interface DispatchCompeteSelect {
 	check: string;
 	metric: string;
 	direction: "min" | "max";
+	/** Operator-checkout check resolved at admission, so candidates cannot redefine their own yardstick. */
+	resolved: DeclaredCheck;
 }
 
 export interface DispatchCompeteSettings {

@@ -347,7 +347,7 @@ export function createExtensionVerifyService(deps: ExtensionVerifyServiceDeps): 
 				...(scope !== undefined ? { signal: scope.signal } : {}),
 				...(shellSandbox !== undefined ? { shellSandbox } : {}),
 			});
-			if (!measured.ok && measured.checkKind === undefined) return { ok: false, reason: measured.reason };
+			if (!measured.ran) return { ok: false, reason: measured.reason };
 			// The run itself is the evidence a hypothesis test cites: a plain measurement names its execution, never a claim.
 			const receipt = deps.receipts.put({
 				check: name,
