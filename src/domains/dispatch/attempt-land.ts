@@ -54,7 +54,6 @@ export async function landAttemptWorktree(
 		notedDetail,
 		observedRunEffects,
 		onAccounted,
-		resultValidation,
 		withheldDetail,
 		withheldVerdict,
 	} = settling;
@@ -64,7 +63,7 @@ export async function landAttemptWorktree(
 		(settling.finalOutcome === "succeeded" || hostRejectedMerge || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
-			appliedResultContract !== null && resultValidation?.conformance === "pass"
+			appliedResultContract !== null
 				? resultContractAuthorship(appliedResultContract, capturedOutput?.state === "final" ? capturedOutput.text : null)
 				: null;
 		// A report without a commitMessage still lands a readable subject: the

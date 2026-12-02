@@ -32,7 +32,7 @@ import {
 	JUDGE_GATE_PROMPT,
 } from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
-import { taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
+import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -615,18 +615,13 @@ export async function runCompete(
 						(attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
 							? null
 							: attribution.recorded;
-					const structured =
-						receipt?.output?.structured !== undefined &&
-						receipt.output.structured !== null &&
-						typeof receipt.output.structured === "object"
-							? (receipt.output.structured as { commitMessage?: unknown; summary?: unknown })
-							: null;
+					const authored = extractStructuredCommitAuthorship(receipt?.output);
 					const commitMessage =
 						taskWorktreeCommitMessage({
 							task: base.task,
 							partial: failed,
-							commitMessage: typeof structured?.commitMessage === "string" ? structured.commitMessage : null,
-							summary: typeof structured?.summary === "string" ? structured.summary : null,
+							commitMessage: authored.commitMessage,
+							summary: authored.summary,
 						}) ?? `pancode compete ${group} candidate ${worktree.index}`;
 					const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
 					const mergeRoots =

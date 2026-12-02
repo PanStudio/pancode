@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { attributeCommitMessage } from "../core/commit-attribution.js";
+import { stripAuthoredTrailers } from "../core/commit-message.js";
 import { autonomousLandAuthorship } from "../core/git-commit-attribution.js";
 import { copyGitIndex } from "../core/git-index-copy.js";
 import { sha256Hex } from "../core/hash.js";
@@ -21,6 +22,9 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
+import { pancodeStateDir } from "../core/xdg.js";
+import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
+import { readVerifiedRun } from "../domains/telemetry/index.js";
 import {
 	cleanupAccountedTaskWorktree,
 	discardTaskWorktree,
@@ -258,8 +262,12 @@ export function planTaskLand(input: {
 		.split("\n")
 		.filter((line) => line.length > 0);
 	const tipSubject = git(root, ["log", "-1", "--format=%s", tip]);
-	// Partial-work branches are squashed on landing so `partial:` checkpoints do not pollute the destination history.
-	const effectiveMode: TaskLandMode = /^partial:\s*/iu.test(tipSubject) ? "squash" : input.mode;
+	// Partial-work and fallback-titled branches are squashed on landing so `partial:` checkpoints
+	// and truncated task subjects do not pollute the destination history when the worker authored a commitMessage.
+	const isFallbackTitle =
+		/^partial:\s*/iu.test(tipSubject) ||
+		((tipSubject === `PanCode task ${runId}` || tipSubject.endsWith("…")) && workerLandCommitMessage(runId) !== null);
+	const effectiveMode: TaskLandMode = isFallbackTitle ? "squash" : input.mode;
 	const planId = sha256Hex([tip, sourceTree, destinationHead, effectiveMode].join("\0")).slice(0, 12);
 	return {
 		root,
@@ -294,6 +302,30 @@ function stripPartialPrefix(message: string, fallback: string): string {
 }
 
 /**
+ * Look up the worker's own `commitMessage` (falling back to its structured summary, never a truncated
+ * task string) from its verified run record, reusing `taskWorktreeCommitMessage` from `merge-gate.ts`.
+ */
+function workerLandCommitMessage(runId: string): string | null {
+	try {
+		const verified = readVerifiedRun(pancodeStateDir(), runId);
+		if (verified?.result?.state !== "resolved") return null;
+		const authored = extractStructuredCommitAuthorship(verified.result.value.output);
+		if (authored.commitMessage === null && authored.summary === null) return null;
+		const resolved = taskWorktreeCommitMessage({
+			task: "",
+			partial: false,
+			commitMessage: authored.commitMessage,
+			summary: authored.summary,
+		});
+		if (resolved === null) return null;
+		const cleaned = stripAuthoredTrailers(resolved).trim();
+		return cleaned.length > 0 ? cleaned : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * One commit keeps its own message and author, trailers included. Several
  * become one commit named after the newest, listing the rest.
  */
@@ -305,8 +337,13 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 	const only = shas.length === 1 ? shas[0] : undefined;
 	if (only !== undefined) {
 		const [name, email, date] = git(plan.root, ["log", "-1", "--format=%an%x00%ae%x00%aI", only]).split("\0");
+		const rawBody = git(plan.root, ["log", "-1", "--format=%B", only]);
+		const rawSubject = firstLine(rawBody);
+		const isFallback =
+			/^partial:\s*/iu.test(rawSubject) || rawSubject === `PanCode task ${plan.runId}` || rawSubject.endsWith("…");
+		const workerMessage = isFallback ? workerLandCommitMessage(plan.runId) : null;
 		return {
-			message: stripPartialPrefix(git(plan.root, ["log", "-1", "--format=%B", only]), `PanCode task ${plan.runId}`),
+			message: workerMessage ?? stripPartialPrefix(rawBody, `PanCode task ${plan.runId}`),
 			env: {
 				...(name ? { GIT_AUTHOR_NAME: name } : {}),
 				...(email ? { GIT_AUTHOR_EMAIL: email } : {}),
@@ -315,7 +352,10 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 		};
 	}
 	const subjects = shas.map((sha) => git(plan.root, ["log", "-1", "--format=%s", sha]));
-	const headline = stripPartialPrefix(subjects.at(-1) ?? `PanCode task ${plan.runId}`, `PanCode task ${plan.runId}`);
+	const latestSubject = subjects.at(-1) ?? `PanCode task ${plan.runId}`;
+	const isFallback = /^partial:\s*/iu.test(latestSubject) || latestSubject === `PanCode task ${plan.runId}`;
+	const workerMessage = isFallback ? workerLandCommitMessage(plan.runId) : null;
+	const headline = workerMessage ?? stripPartialPrefix(latestSubject, `PanCode task ${plan.runId}`);
 	return {
 		message: `${headline}\n\nSquashes ${shas.length} commits from ${plan.branch}:\n${subjects.map((subject) => `- ${subject}`).join("\n")}\n\nPanCode task ${plan.runId}`,
 		env: {},

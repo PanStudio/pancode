@@ -26,6 +26,47 @@ export function preservesPartialResult(
 }
 
 /**
+ * Extract `{ commitMessage, summary }` from a run's structured output (supporting both
+ * `{ data: { commitMessage, summary } }` and flat `{ commitMessage, summary }` envelopes)
+ * or from raw JSON text when structured output is absent.
+ */
+export function extractStructuredCommitAuthorship(
+	output:
+		| {
+				structured?: unknown;
+				text?: string | null;
+		  }
+		| null
+		| undefined,
+): { commitMessage: string | null; summary: string | null } {
+	const readFields = (candidate: unknown): { commitMessage: string | null; summary: string | null } | null => {
+		if (candidate === null || candidate === undefined || typeof candidate !== "object" || Array.isArray(candidate)) {
+			return null;
+		}
+		const rec = candidate as Record<string, unknown>;
+		const inner =
+			rec.data !== undefined && rec.data !== null && typeof rec.data === "object" && !Array.isArray(rec.data)
+				? (rec.data as Record<string, unknown>)
+				: rec;
+		const commitMessage =
+			typeof inner.commitMessage === "string" && inner.commitMessage.trim().length > 0 ? inner.commitMessage.trim() : null;
+		const summary = typeof inner.summary === "string" && inner.summary.trim().length > 0 ? inner.summary.trim() : null;
+		return commitMessage !== null || summary !== null ? { commitMessage, summary } : null;
+	};
+	const fromStructured = readFields(output?.structured);
+	if (fromStructured !== null) return fromStructured;
+	if (typeof output?.text === "string" && output.text.trim().startsWith("{")) {
+		try {
+			const parsed = readFields(JSON.parse(output.text));
+			if (parsed !== null) return parsed;
+		} catch {
+			// Non-JSON text carries no structured commitMessage.
+		}
+	}
+	return { commitMessage: null, summary: null };
+}
+
+/**
  * The commit message for a task worktree: the worker's own commitMessage, else its
  * summary, else its task. A partial result never takes the worker's words, which
  * either claim the change ("fix: ...") or report the failure ("Could not finish
