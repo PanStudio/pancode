@@ -106,19 +106,16 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 );
 
 function commandSubstitutionEnd(t: string, s: number): number {
-	if (t[s] === "`") {
-		for (let i = s + 1; i < t.length; i += 1) {
-			const c = t[i];
-			if (c === "\n" || c === "\r") return -1;
+	const bt = t[s] === "`";
+	const q: string[] = [""];
+	for (let i = s + (bt ? 1 : 2); i < t.length; i += 1) {
+		const c = t[i];
+		if (c === "\n" || c === "\r") return i;
+		if (bt) {
 			if (c === "\\") i += 1;
 			else if (c === "`") return i + 1;
+			continue;
 		}
-		return -1;
-	}
-	const q: string[] = [""];
-	for (let i = s + 2; i < t.length; i += 1) {
-		const c = t[i];
-		if (c === "\n" || c === "\r") return -1;
 		const top = q[q.length - 1];
 		if (top === "'") {
 			if (c === "'") q[q.length - 1] = "";
@@ -137,10 +134,10 @@ function commandSubstitutionEnd(t: string, s: number): number {
 			if (q.length === 0) return i + 1;
 		}
 	}
-	return -1;
+	return t.length;
 }
 
-/** Ranges of `SECRET=$(...)`, `SECRET="$(...)"`, and backtick assignment values through their closing delimiter. */
+/** Ranges of `SECRET=$(...)`, `SECRET="$(...)"`, and backtick assignment values through their closing delimiter (or EOL). */
 export function subshellAssignmentRanges(t: string): Array<{ start: number; end: number }> {
 	if (!t.includes("=") || (!t.includes("$(") && !t.includes("`"))) return [];
 	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
@@ -150,29 +147,25 @@ export function subshellAssignmentRanges(t: string): Array<{ start: number; end:
 		const q = v[0] === '"' ? 1 : 0;
 		if (v[q] !== "`" && !v.startsWith("$(", q)) continue;
 		const start = m.index + (m[1]?.length ?? 0) + q;
-		let end = commandSubstitutionEnd(t, start);
-		if (end < 0) {
-			const nl = t.indexOf("\n", start);
-			end = nl < 0 ? t.length : t[nl - 1] === "\r" ? nl - 1 : nl;
-		}
+		const end = commandSubstitutionEnd(t, start);
 		r.push({ start, end });
 		scan.lastIndex = end;
 	}
 	return r;
 }
 
-/** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
-export function redactSubshellAssignments(t: string, marker: string, onHit?: () => void): string {
+/** Mask `SECRET=$(...)` and backtick assignment values through their closing delimiter. */
+export function redactSubshellAssignments(t: string, m: string, hit?: () => void): string {
 	const r = subshellAssignmentRanges(t);
 	if (!r.length) return t;
-	const out: string[] = [];
+	const o: string[] = [];
 	let c = 0;
 	for (const { start, end } of r) {
-		out.push(t.slice(c, start), marker);
+		o.push(t.slice(c, start), m);
 		c = end;
-		onHit?.();
+		hit?.();
 	}
-	return `${out.join("")}${t.slice(c)}`;
+	return o.join("") + t.slice(c);
 }
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
@@ -188,17 +181,19 @@ const SUBSHELL_READER_RE =
 const PATH_OPERAND_RE = /^(?:[/~.]|[a-z][a-z0-9+.-]*:\/\/)/iu;
 const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
 
-function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
-	if (quote !== '"' || !/^authorization$/iu.test(name)) return false;
-	if (AUTH_HEADER_VAR_RE.test(value)) return true;
-	const subshell = AUTH_HEADER_SUBSHELL_RE.exec(value);
-	if (subshell === null) return false;
-	const body = (subshell[1] ?? "").trim();
-	if (!SUBSHELL_READER_RE.test(body) || redactSecretString(body) !== body) return false;
-	return !body
-		.split(/\s+/u)
-		.slice(1)
-		.some((op) => op.length >= 16 && !PATH_OPERAND_RE.test(op));
+function isAuthHeaderShellReference(q: string, n: string, v: string): boolean {
+	if (q !== '"' || !/^authorization$/iu.test(n)) return false;
+	if (AUTH_HEADER_VAR_RE.test(v)) return true;
+	const s = AUTH_HEADER_SUBSHELL_RE.exec(v)?.[1]?.trim();
+	return (
+		!!s &&
+		SUBSHELL_READER_RE.test(s) &&
+		redactSecretString(s) === s &&
+		!s
+			.split(/\s+/u)
+			.slice(1)
+			.some((p) => p.length >= 16 && !PATH_OPERAND_RE.test(p))
+	);
 }
 
 /** Whether a whole value names a variable rather than holding a credential. */
@@ -486,7 +481,7 @@ const QUOTED_HEADER_HEAD = String.raw`\s*([A-Za-z0-9_-]+)\s*:\s*(?:(?:bearer|bas
 const QUOTED_VALUE_LEAD = String.raw`(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_]+(?=-[A-Za-z0-9_-]*\s))?--?([A-Za-z0-9_-]+)(?:=|\s+)|(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)["']?\s*[=:]\s*`;
 // The value never starts with whitespace, so a long space run after the colon is not rescanned once per space.
 const QUOTED_HEADER_RE = new RegExp(
-	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:(?!\1).){0,${QUOTED_SECRET_CHARS}})\1`,
+	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:\\.|(?!\1).){0,${QUOTED_SECRET_CHARS}})\1`,
 	"giu",
 );
 const QUOTED_VALUE_RE = new RegExp(
