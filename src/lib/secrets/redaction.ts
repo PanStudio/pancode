@@ -17,7 +17,6 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_LEAD_SHAPES,
 	type CredentialShape,
-	EXTRA_VALUE_SECRET_SHAPES,
 	eitherCase,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
@@ -111,23 +110,17 @@ const ENV_REFERENCE_RE = /^"?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"?
 // Lowercase `$name` or `$(...)` reference allowed ONLY inside a double-quoted Authorization header.
 const AUTH_HEADER_VAR_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/u;
 const AUTH_HEADER_SUBSHELL_RE = /^\$\(([^()\n\r"']+)\)$/u;
+const SUBSHELL_SECRET_RE =
+	/\b(?:sk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}|(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY/u;
 const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
-
-function bodyHasNoSecretShape(body: string): boolean {
-	if (redactSecretString(body) !== body) return false;
-	for (const shape of EXTRA_VALUE_SECRET_SHAPES) {
-		shape.re.lastIndex = 0;
-		if (shape.re.test(body)) return false;
-	}
-	return true;
-}
 
 function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
 	if (quote !== '"' || !/^authorization$/iu.test(name)) return false;
 	if (AUTH_HEADER_VAR_RE.test(value)) return true;
 	const subshell = AUTH_HEADER_SUBSHELL_RE.exec(value);
 	if (subshell === null) return false;
-	return bodyHasNoSecretShape(subshell[1] ?? "");
+	const body = subshell[1] ?? "";
+	return redactSecretString(body) === body && !SUBSHELL_SECRET_RE.test(body);
 }
 
 /** Whether a whole value names a variable rather than holding a credential. */
