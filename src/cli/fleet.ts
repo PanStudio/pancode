@@ -31,7 +31,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
-import { renderPricingSum, renderUsdLimit, renderUsdSpend, renderUsdSum } from "../core/telemetry/render.js";
+import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
@@ -59,6 +59,7 @@ import {
 } from "../domains/dispatch/execution-role.js";
 import {
 	type FleetEndLimits,
+	fleetCostCapStopMessage,
 	fleetEndDocument as fleetEnd,
 	fleetEndStep,
 	fleetRunFailedMessage,
@@ -70,6 +71,7 @@ import {
 	type FleetRootRecord,
 	fleetRootLogPath,
 	isFleetRootId,
+	markFleetResultNotSaved,
 	readFleetRootRecord,
 	writeFleetResult,
 	writeFleetRootRecord,
@@ -339,7 +341,7 @@ interface FleetRunTrack {
 	cleanRun: boolean | null;
 	/** The task worktree a `worktree` run kept for `fleet land`, with its work committed on the task branch. */
 	worktree: FleetKeptWorktree | null;
-	/** Only --max-cost-usd stops a running fleet; a playbook budgetUsd alone is a preflight check. */
+	/** Both --max-cost-usd and a playbook budgetUsd stop the running fleet once settled steps reach the cap. */
 	limits: FleetEndLimits;
 }
 
@@ -403,11 +405,15 @@ async function runFleet(options: FleetRunOptions, reporter: ReturnType<typeof cr
 		try {
 			// The result before the sealed mark, so `fleet wait` never sees a sealed root without its document.
 			writeFleetResult(track.rootId, document);
-			clearRootCancelRequest(track.rootId);
 		} catch (err) {
-			reporter.stderr(
-				`pancode fleet: could not persist the fleet result for ${track.rootId}: ${err instanceof Error ? err.message : String(err)}\n`,
-			);
+			const message = err instanceof Error ? err.message : String(err);
+			markFleetResultNotSaved(track.rootId, message);
+			reporter.stderr(`pancode fleet: could not persist the fleet result for ${track.rootId}: ${message}\n`);
+		}
+		try {
+			clearRootCancelRequest(track.rootId);
+		} catch {
+			// A read-only or full state dir may reject cancel-request cleanup; never fail the CLI exit path.
 		}
 	}
 	return code;
@@ -495,6 +501,8 @@ async function runFleetTracked(
 			options.maxCostUsd !== undefined && options.maxCostUsd <= (playbook.budgetUsd ?? Number.POSITIVE_INFINITY)
 				? "flag"
 				: "playbook";
+		track.limits.enforced = true;
+		track.limits.overshootPossible = true;
 	}
 	const preflightError = preflightPlaybook(playbook, {
 		agents,
@@ -610,7 +618,7 @@ async function runFleetTracked(
 		if (record === null) {
 			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`), stopRun);
 		}
-		const planned = planFleetResume(record, plan, playbook, vars, process.cwd());
+		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
 		if (!planned.ok) {
 			if (planned.reason === "fleet-name") {
 				return exitWith(
@@ -773,16 +781,8 @@ async function runFleetTracked(
 								})}\n`,
 							);
 						}
-						if (
-							options.maxCostUsd !== undefined &&
-							track.limits.maxCostUsd !== null &&
-							factKnownValue(track.spent) >= track.limits.maxCostUsd
-						) {
-							stopFleet(
-								"max_cost_usd",
-								`fleet spend ${renderUsdSum(track.spent, false)} reached the ${renderUsdLimit(track.limits.maxCostUsd)} cap; stopping the fleet`,
-							);
-						}
+						const budgetStop = fleetCostCapStopMessage(track.spent, track.limits.maxCostUsd);
+						if (budgetStop !== null) stopFleet("max_cost_usd", budgetStop);
 						if (structured) return;
 						if (step.replayed === true && step.result !== undefined) {
 							reporter.stdout(

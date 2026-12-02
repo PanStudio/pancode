@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's slash-command catalog, its announcements, and the extension/hub reload and command methods. */
 
-import type { AcpCommandCatalog } from "./commands.js";
+import { ACP_MAX_TYPED_COMMANDS, type AcpCommandCatalog } from "./commands.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import {
 	ACP_EXTENSIONS_LIST_METHOD,
@@ -16,6 +16,7 @@ import { assertParamKeys } from "./server-guards.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { reportConsentAsk } from "./server-tool-updates.js";
 import { ACP_COMMANDS_INVOKE_METHOD, ACP_COMMANDS_LIST_METHOD } from "./types.js";
+import type { AcpTypedCommand } from "./types-views.js";
 
 export function createAcpServerCommands(scope: AcpServerScope) {
 	const { options } = scope;
@@ -42,15 +43,23 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 				description: command.summary,
 				input: { hint: command.usage },
 			})) ?? [];
-	// The announcement also names the prompts and extension commands a line may
-	// type, so a client's palette offers what the terminal's does (WTF-P F05).
-	// They are screened as typed lines, never invoked as built-in commands.
+	const listedTypedCommands = () => ({
+		prompts: options.commands?.prompts?.(),
+		extensionCommands: options.commands?.extensionCommands?.(),
+	});
+	// The announcement and `_pancode/commands/list` read the same prompt (including MCP)
+	// and extension command listing, so a client's palette offers what the terminal's does
+	// (WTF-P F05). They are screened as typed lines, never invoked as built-in commands.
 	const announceCommands = (sessionId: string) => {
 		if (options.commands === undefined) return;
 		const builtIn = availableCommands();
-		const typed = (options.commands.typedCommands?.() ?? []).filter(
-			(entry) => !builtIn.some((command) => command.name === entry.name),
-		);
+		const { prompts, extensionCommands } = listedTypedCommands();
+		const merged = new Map<string, AcpTypedCommand>();
+		for (const entry of prompts ?? []) merged.set(entry.name, entry);
+		for (const entry of extensionCommands ?? []) merged.set(entry.name, entry);
+		const typed = [...merged.values()]
+			.filter((entry) => !builtIn.some((command) => command.name === entry.name))
+			.slice(0, ACP_MAX_TYPED_COMMANDS);
 		options.transport.notify("session/update", {
 			sessionId,
 			update: { sessionUpdate: "available_commands_update", availableCommands: [...builtIn, ...typed] },
@@ -110,8 +119,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		if (listed === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
-		const prompts = options.commands?.prompts?.();
-		const extensionCommands = options.commands?.extensionCommands?.();
+		const { prompts, extensionCommands } = listedTypedCommands();
 		return {
 			...listed,
 			...(prompts !== undefined ? { prompts } : {}),

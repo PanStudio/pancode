@@ -66,7 +66,12 @@ import { effectiveToolNames } from "../../tools/agent-tools.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import type { BootOptions } from "../boot-options.js";
 import type { createFlowLedger } from "../flow-ledger.js";
-import { createJudgeScreen, createSafetyJudgeCompletion, createSafetyJudgeHost } from "../safety-judge-host.js";
+import {
+	createJudgeScreen,
+	createSafetyJudgeCompletion,
+	createSafetyJudgeHost,
+	createSafetyJudgeScriptFlow,
+} from "../safety-judge-host.js";
 
 /**
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
@@ -348,6 +353,11 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			providers,
 			oneShot: () => cells.safetyJudgeOneShot,
 			flowRefusal: (destination) => admitModelFlow(destination),
+		}),
+		admitScriptFlow: createSafetyJudgeScriptFlow({
+			providers,
+			flow: flowLedger,
+			labelPaths: (paths, cwd) => safety.policy?.flowRestrictionsForPaths?.(paths, cwd) ?? null,
 		}),
 		session: () => session,
 		safety,

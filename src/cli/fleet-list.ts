@@ -12,7 +12,7 @@
  * alive, and `orphaned` when that process is gone without either.
  */
 
-import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
+import { fleetRootState, readFleetResult, readFleetRootRecord } from "../domains/dispatch/fleet-root-record.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { type FleetRunRecord, listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import { formatColumns } from "./argv.js";
@@ -26,7 +26,7 @@ const DEFAULT_LIMIT = 20;
 /** `listFleetRuns` reads at most this many of the newest root records. */
 const MAX_LIMIT = 64;
 
-type FleetRootState = "sealed" | "seal-failed" | "ended" | "running" | "orphaned";
+type FleetRootState = "sealed" | "seal-failed" | "result_not_saved" | "ended" | "running" | "orphaned";
 
 interface FleetRootRow {
 	readonly rootId: string;
@@ -48,11 +48,14 @@ interface FleetRootRow {
 function rootRow(record: FleetRunRecord): FleetRootRow {
 	const seal = inspectFleetRootSeal(record.id);
 	const outcome = seal?.outcome ?? null;
+	const ownerRecord = readFleetRootRecord(record.id);
+	const ownerState = ownerRecord !== null ? fleetRootState(ownerRecord, readFleetResult(record.id) !== null) : null;
 	let state: FleetRootState;
 	if (seal?.state === "failed") state = "seal-failed";
+	else if (ownerState === "result_not_saved") state = "result_not_saved";
 	else if (outcome !== null) state = "sealed";
 	else if (record.endedAt !== null) state = "ended";
-	else state = liveFleetRoot(record.id) !== null ? "running" : "orphaned";
+	else state = ownerState === "running" ? "running" : "orphaned";
 	return {
 		rootId: record.id,
 		playbook: record.fleet,
