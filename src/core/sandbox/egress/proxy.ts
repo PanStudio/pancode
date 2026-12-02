@@ -44,10 +44,9 @@ export type EgressAskDenial = "operator-denied" | "timed-out" | "policy";
  * Asks the operator about one origin outside the grants. `true`: the operator admitted it now; `"session"`: an
  * earlier answer this session admitted it; `"operator-denied"`: the operator explicitly refused it, now or earlier;
  * `"timed-out"`: the approval card timed out unattended; `"policy"`: safety policy blocked it with no card;
- * `false`: legacy refusal treated as an ungranted denial; `"unasked"`: nobody could answer (a worker, a headless
- * run, an unattended window), so it stays outside the grants.
+ * `"unasked"`: nobody could answer (a worker, a headless run, an unattended window), so it stays outside the grants.
  */
-export type EgressAsk = (origin: EgressOrigin) => Promise<boolean | "session" | "unasked" | EgressAskDenial>;
+export type EgressAsk = (origin: EgressOrigin) => Promise<true | "session" | "unasked" | EgressAskDenial>;
 
 export interface EgressProxyOptions {
 	grants: EgressGrants;
@@ -322,7 +321,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 		if (answer === "operator-denied") return { admitted: false, code: "operator-denied", denial: "operator-denied" };
 		if (answer === "timed-out") return { admitted: false, code: "ungranted", denial: "timed-out" };
 		if (answer === "policy") return { admitted: false, code: "ungranted", denial: "policy" };
-		return { admitted: false, code: answer === false ? "operator-denied" : "ungranted" };
+		return { admitted: false, code: "ungranted" };
 	};
 
 	const upstreamProxy = parseUpstreamProxy(options.upstreamProxy);

@@ -717,7 +717,7 @@ function launchNetwork(
  * The `open` worker egress admission: any origin by name. The proxy still refuses a local or private literal and a
  * name resolving to one; behind an upstream proxy the upstream screens what it resolves.
  */
-export const admitPublicOrigin = async (): Promise<boolean> => true;
+export const admitPublicOrigin = async (): Promise<true> => true;
 
 /** A proxied worker launch's grants: its sealed origins, with no asks (headless), or every public origin when open. */
 function workerEgressPlan(policy: WorkerSandboxSpec): EgressBridgePlan {

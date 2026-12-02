@@ -251,7 +251,7 @@ export function createShellEgress(
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
-	): Promise<boolean | "session" | "unasked" | EgressAskDenial> => {
+	): Promise<true | "session" | "unasked" | EgressAskDenial> => {
 		const key = originKey(origin);
 		const state = session(options);
 		if (state.granted.has(key)) return "session";

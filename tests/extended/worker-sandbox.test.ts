@@ -799,7 +799,7 @@ test("the egress proxy checks names before any lookup, screens every answer and 
 		ask: async (origin) => {
 			asked.push(`${origin.host}:${origin.port}`);
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			return origin.host === "asked.test";
+			return origin.host === "asked.test" ? true : "operator-denied";
 		},
 	});
 	t.after(() => proxy.close());
@@ -828,7 +828,7 @@ test("the egress proxy checks names before any lookup, screens every answer and 
 			.filter((receipt) => receipt.decision === "denied")
 			.map((receipt) => [`${receipt.host}:${receipt.port}`, receipt.reason]),
 	);
-	assert.equal(refused["nope.test:443"], EGRESS_UNGRANTED);
+	assert.equal(refused["nope.test:443"], "operator denied network access to this host; do not ask again");
 	assert.match(refused["rebind.test:443"] ?? "", /resolves to 10\.0\.0\.1, a local or private address/u);
 	// Each receipt carries its reason as a code and, when admitted, what admitted it (P6).
 	const coded = Object.fromEntries(
@@ -848,10 +848,7 @@ test("the egress proxy checks names before any lookup, screens every answer and 
 		setupFailed: false,
 		denyHint: "add it to safety.egress.main.allow",
 	});
-	assert.match(
-		note ?? "",
-		/refused nope\.test:443 \(not in this shell's egress grants; add it to safety\.egress\.main\.allow\)/u,
-	);
+	assert.match(note ?? "", /refused nope\.test:443 \(operator denied network access to this host; do not ask again\)/u);
 	assert.equal(
 		egressResultNote({
 			receipts: [{ host: "svc.test", port: 443, decision: "allowed", count: 1 }],
@@ -1564,7 +1561,7 @@ test("egress proxy refuses mismatched Host headers, screens IPv4-translated IPv6
 		grants: egressGrants([`allowed.test:${targetPort}`], []),
 		ask: async () => {
 			asked += 1;
-			return false;
+			return "operator-denied";
 		},
 		lookup: async () => [{ address: "93.184.216.34", family: 4 }],
 		dial: () => connect({ host: "127.0.0.1", port: targetPort }),
