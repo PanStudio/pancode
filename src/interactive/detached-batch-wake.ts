@@ -174,13 +174,13 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		} catch {
 			return;
 		}
-		const open = new Set(views.map((view) => view.id));
-		// A collected batch leaves the open list, whoever collected it; an answered request leaves the pending list.
+		const open = new Set(views.filter((view) => view.resultNotSaved === undefined).map((view) => view.id));
+		// A collected or failed-save root leaves the watched set; an answered request leaves the pending list.
 		for (const id of [...watching]) if (!open.has(id)) watching.delete(id);
 		const pending = new Set(decisions.map((decision) => decision.id));
 		for (const id of [...raised]) if (!pending.has(id)) raised.delete(id);
-		for (const view of views) if (!finished(view)) watching.add(view.id);
-		const ready = views.filter((view) => finished(view) && watching.has(view.id));
+		for (const view of views) if (view.resultNotSaved === undefined && !finished(view)) watching.add(view.id);
+		const ready = views.filter((view) => view.resultNotSaved === undefined && finished(view) && watching.has(view.id));
 		const fresh = decisions.filter((decision) => watching.has(decision.batchId) && !raised.has(decision.id));
 		if ((ready.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
 			for (const view of ready) watching.delete(view.id);
@@ -188,7 +188,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			wake(
 				buildDetachedBatchWakeMessage(
 					ready,
-					views.filter((view) => !finished(view)),
+					views.filter((view) => view.resultNotSaved === undefined && !finished(view)),
 					fresh,
 				),
 			);

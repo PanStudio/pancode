@@ -51,7 +51,7 @@ import type {
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
-import { fleetPlanWaveIndex, replayedStepRun, type StepRun } from "./fleet-step-run.js";
+import { fleetPlanWaveIndex, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
@@ -257,8 +257,28 @@ async function runFleetHoldingWorkspace(
 	};
 	const decisionRefs = activeDecisionRefs(input.getDecisionBoard?.() ?? []);
 	let livePlan = input.plan;
-	const replayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
 	const notice = (text: string, kind?: FleetNoticeKind): void => input.onNotice?.(text, kind);
+	const receiptsByStep = new Map<string, StepRun>();
+	// Verify every replayed step against its sealed record before writing the new manifest or announcing replay:
+	// a step whose sealed record fails its digest or cannot be read is not replayed as succeeded and reruns instead.
+	const replayed = new Map<string, ExecutionStepResult>();
+	const candidateReplayed = input.resume?.replayed;
+	if (candidateReplayed !== undefined && candidateReplayed.size > 0) {
+		for (const step of livePlan.steps) {
+			const replayedResult = candidateReplayed.get(step.id);
+			if (replayedResult === undefined) break;
+			const verified = verifyReplayedStep(step, replayedResult);
+			if (!verified.ok) {
+				notice(
+					`resume step '${step.id}' (${replayedResult.terminalRunId}) cannot be verified from its sealed run record; rerunning from '${step.id}'`,
+					"progress",
+				);
+				break;
+			}
+			replayed.set(step.id, replayedResult);
+			if (verified.run !== null) receiptsByStep.set(step.id, verified.run);
+		}
+	}
 	const fleetRunRecord: FleetRunRecord = {
 		version: 1,
 		id: fleetRootId,
@@ -408,7 +428,6 @@ async function runFleetHoldingWorkspace(
 		unrecordedSettles.set(step.id, { outcome, announce });
 	};
 	const receipts: RunResult[] = [];
-	const receiptsByStep = new Map<string, StepRun>();
 	// Paths a workspace code step created or edited, so a later loop check runs
 	// a test it generated exactly as it runs an agent ancestor's changed tests.
 	// Null marks a step whose changes could not be measured (no git status).
@@ -434,12 +453,6 @@ async function runFleetHoldingWorkspace(
 	// A replayed step is announced after the run's own start, so a stream reads fleet_started before any step line.
 	const replayAnnouncements: Array<() => void> = [];
 	for (const [stepId, replayedResult] of replayed) {
-		try {
-			const run = replayedStepRun(replayedResult.terminalRunId, replayedResult.runDigest);
-			if (run !== null) receiptsByStep.set(stepId, run);
-		} catch {
-			// Deterministic results and runs whose scope cannot be read carry no run projection.
-		}
 		const step = livePlan.steps.find((entry) => entry.id === stepId);
 		if (step === undefined) continue;
 		const event: FleetRunStepEvent = {
@@ -450,10 +463,9 @@ async function runFleetHoldingWorkspace(
 			...(step.kind === "agent" ? { agentId: step.agentId } : { commandId: step.commandId }),
 			replayed: true,
 		};
-		// A replay whose run cannot be read back has no cost claim at all: unknown, never a zero.
 		const pricing =
 			receiptsByStep.get(stepId)?.pricing ??
-			sumPricing([{ usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" }]);
+			sumPricing([{ usd: { kind: "absent", reason: "not-applicable" }, pricedBy: "none" }]);
 		replayAnnouncements.push(() => {
 			stepDispatched(event);
 			input.onStepSettled?.({

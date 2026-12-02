@@ -169,16 +169,38 @@ export async function runPancodeCommand(
 	// The project-layer notice already printed, so the trusted rereads below print only a new one.
 	let projectWarning: string | null = null;
 	let setupRan = false;
+	const readStartupSettings = (): import("../core/config.js").PancodeSettings => {
+		const layered = readStrictLayeredSettings(process.cwd());
+		const warning = formatSettingsLayerWarning(layered);
+		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
+		projectWarning = warning;
+		startupSettings = layered.settings;
+		return layered.settings;
+	};
+	const handleKeptRouteVerdict = (
+		settings: import("../core/config.js").PancodeSettings,
+		verdict: ReturnType<typeof classifyDefaultConnection>,
+	): number | null => {
+		if (verdict.kind === "missing-component") {
+			process.stderr.write(missingComponentExitMessage(verdict));
+			return 2;
+		}
+		if (verdict.kind !== "missing-credential") {
+			process.stderr.write(
+				`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
+			);
+			return 2;
+		}
+		process.stdout.write(wrapToTerminal(describeKeptChatRoute(settings, verdict)));
+		return null;
+	};
 	if (terminalLeaseEligible(options)) {
 		const existingHome = homeIsReturning();
 		initializePancodeHome();
 		// The user file remains a strict gate. Project layers retain their
 		// established best-effort diagnostics, but every subsequent boot phase
 		// consumes this same effective snapshot.
-		const layered = readStrictLayeredSettings(process.cwd());
-		projectWarning = formatSettingsLayerWarning(layered);
-		if (projectWarning !== null) writeDiagnostic(projectWarning);
-		startupSettings = layered.settings;
+		startupSettings = readStartupSettings();
 		const verdict = classifyDefaultConnection(
 			options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
 			deps.inspectRuntimeComponent,
@@ -194,17 +216,8 @@ export async function runPancodeCommand(
 			verdict.kind !== "usable" &&
 			verdict.kind !== "no-connection";
 		if (keptRoute) {
-			if (verdict.kind === "missing-component") {
-				process.stderr.write(missingComponentExitMessage(verdict));
-				return 2;
-			}
-			if (verdict.kind !== "missing-credential") {
-				process.stderr.write(
-					`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
-				);
-				return 2;
-			}
-			process.stdout.write(wrapToTerminal(describeKeptChatRoute(startupSettings, verdict)));
+			const exitCode = handleKeptRouteVerdict(startupSettings, verdict);
+			if (exitCode !== null) return exitCode;
 		} else if (existingHome && verdict.kind !== "usable") {
 			const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
 			const adopted = await adoptDetectedChatRoute(startupSettings, async (question, defaultYes) => {
@@ -234,11 +247,7 @@ export async function runPancodeCommand(
 			const configured = await runConfigureCommand([], process.stdin, process.stdout, true);
 			if (configured !== 0) return configured;
 			setupRan = true;
-			const configuredLayers = readStrictLayeredSettings(process.cwd());
-			const configuredWarning = formatSettingsLayerWarning(configuredLayers);
-			if (configuredWarning !== null && configuredWarning !== projectWarning) writeDiagnostic(configuredWarning);
-			projectWarning = configuredWarning;
-			startupSettings = configuredLayers.settings;
+			startupSettings = readStartupSettings();
 			const configuredVerdict = classifyDefaultConnection(startupSettings, deps.inspectRuntimeComponent);
 			if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
 				process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
@@ -260,11 +269,27 @@ export async function runPancodeCommand(
 		}
 	}
 	if (deferWorkspaceCheck) {
+		const beforeWorkspaceCheck = process.cwd();
 		const { confirmStartupWorkspace } = await import("./workspace-check.js");
-		if (!(await confirmStartupWorkspace(process.cwd(), { afterSetup: setupRan }))) {
+		if (!(await confirmStartupWorkspace(beforeWorkspaceCheck, { afterSetup: setupRan }))) {
 			if (!setupRan) return 1;
 			process.stdout.write(wrapToTerminal("Your model is set up. cd into a project folder and run pancode there."));
 			return 0;
+		}
+		if (process.cwd() !== beforeWorkspaceCheck) {
+			// The picker chdir'd into a project; reload settings for the chosen workspace exactly as a direct launch
+			// there would, so an already-trusted `.pancode/settings.yaml` takes effect even when the trust card
+			// returns "none".
+			projectWarning = null;
+			const workspaceSettings = readStartupSettings();
+			const workspaceVerdict = classifyDefaultConnection(
+				options.route === undefined ? workspaceSettings : applyRouteOverlay(workspaceSettings, options.route),
+				deps.inspectRuntimeComponent,
+			);
+			if (workspaceVerdict.kind !== "usable" && workspaceVerdict.kind !== "no-connection") {
+				const exitCode = handleKeptRouteVerdict(workspaceSettings, workspaceVerdict);
+				if (exitCode !== null) return exitCode;
+			}
 		}
 	}
 	if (startupSettings) {
@@ -283,15 +308,11 @@ export async function runPancodeCommand(
 		const outcome = await runProjectTrustCard(process.cwd());
 		// Quitting the card opens no session, like declining the workspace check.
 		if (outcome === "quit") return 1;
-		if (outcome === "trusted") {
+		if (outcome === "trusted" || typeof outcome === "object") {
 			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
-			const trusted = readStrictLayeredSettings(process.cwd());
-			const warning = formatSettingsLayerWarning(trusted);
-			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
-			projectWarning = warning;
-			startupSettings = trusted.settings;
+			const trustedSettings = readStartupSettings();
 			const trustedVerdict = classifyDefaultConnection(
-				options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
+				options.route === undefined ? trustedSettings : applyRouteOverlay(trustedSettings, options.route),
 				deps.inspectRuntimeComponent,
 			);
 			if (trustedVerdict.kind === "missing-component") {
