@@ -462,8 +462,9 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 	// answer, not a change, so a write or command the model tried is no unmet
 	// part of the task. The refusal stays in the run's blocked attempts.
 	const readOnlyCeiling = detail.reasonCode === "task:read_only" || detail.denial?.code === "task:read_only";
+	const effectiveAction = reads ? "read" : action;
 	if (outcome === "blocked" || decision === "blocked") {
-		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(action);
+		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(effectiveAction);
 	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
 		// A read-only command reads, a check is the validation itself, and an artifact writes a report/plan/review rather than a workspace change.
 		if (!terminating && !isArtifact && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
@@ -472,15 +473,16 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 			typeof capability === "string" && Object.hasOwn(TOOL_PLANES, capability)
 				? TOOL_PLANES[capability as BuiltinToolName].plane
 				: undefined;
-		// A later alternate read/command can recover its blocked action class.
+		// A later alternate read/command (including an extension tool) can recover its blocked action class.
 		// Bookkeeping, discovery, limitation, and artifact reports cannot.
 		if (
 			!terminating &&
 			!isArtifact &&
 			capability !== ToolNames.Context &&
 			capability !== ToolNames.CredentialPresent &&
-			(plane === "observe" || plane === "retrieve" || plane === "execute" || plane === "mutate")
+			(plane === undefined || plane === "observe" || plane === "retrieve" || plane === "execute" || plane === "mutate")
 		) {
+			stats.unresolvedBlocks.delete(effectiveAction);
 			stats.unresolvedBlocks.delete(action);
 			stats.failedDispatch = null;
 			// A read may be useful progress after a denied command, but cannot
