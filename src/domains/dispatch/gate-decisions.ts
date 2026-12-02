@@ -536,25 +536,17 @@ function semanticError(value: unknown): string | null {
 	}
 	const needsWinner = outcome === "winner" || outcome === "operator-confirmed" || outcome === "yolo-applied";
 	if (needsWinner) {
-		const winnerMember = isRecord(value.winner) ? value.winner.member : undefined;
-		const validWinnerMember =
-			winnerMember === undefined ||
-			(typeof winnerMember === "number" && Number.isInteger(winnerMember) && winnerMember >= 1);
-		const expectedBranch =
-			isRecord(value.winner) && typeof value.winner.index === "number"
-				? winnerMember !== undefined
-					? `pancode/compete/${value.group}/${value.winner.index}.${winnerMember}`
-					: `pancode/compete/${value.group}/${value.winner.index}`
-				: "";
 		if (
 			!isRecord(value.winner) ||
 			typeof value.winner.index !== "number" ||
 			!Number.isInteger(value.winner.index) ||
 			value.winner.index < 1 ||
-			!validWinnerMember ||
+			(value.winner.member !== undefined &&
+				(typeof value.winner.member !== "number" || !Number.isInteger(value.winner.member) || value.winner.member < 1)) ||
 			!isSubjectRef(value.winner.subject) ||
 			typeof value.winner.branch !== "string" ||
-			value.winner.branch !== expectedBranch
+			value.winner.branch !==
+				`pancode/compete/${value.group}/${value.winner.index}${value.winner.member !== undefined ? `.${value.winner.member}` : ""}`
 		) {
 			return "gate decision winner invalid";
 		}
