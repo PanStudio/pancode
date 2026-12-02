@@ -302,7 +302,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			const settings = deps.getSettings();
 			const panes = settings.interface.panes;
 			return {
-				mode: deps.mux.mode,
 				available: deps.mux.available(),
 				reason: detection.reason,
 				settings: {

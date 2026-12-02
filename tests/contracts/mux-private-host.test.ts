@@ -22,10 +22,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { panesModeFinding } from "../../src/cli/doctor-panes.js";
+import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
@@ -36,7 +37,6 @@ import {
 import {
 	captureFailureForLauncher,
 	exitMarkerPath,
-	hostedInWorkspace,
 	markWorkspaceExit,
 	pancodeHostSessionOf,
 	readWorkspaceExitResult,
@@ -52,6 +52,7 @@ import {
 	renderPosixShellShim,
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
+import { findPinnedProgram } from "../../src/lib/programs/registry.js";
 import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -979,8 +980,8 @@ describe("host identity and exit markers", () => {
 		equal(pancodeHostSessionOf(`C:\\Users\\me\\AppData\\Roaming\\herdr\\sessions\\${SESSION}\\herdr.sock`), SESSION);
 		equal(pancodeHostSessionOf("/home/me/.config/herdr/herdr.sock"), null);
 		equal(pancodeHostSessionOf("/tmp/pancode.sock"), null);
-		equal(hostedInWorkspace({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
-		equal(hostedInWorkspace({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
+		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
+		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
 	});
 
 	it("names markers after the socket and sanitizes the pane id", () => {
@@ -1071,12 +1072,15 @@ describe("launcher eligibility", () => {
 	});
 	it("doctor reports what a bare launch does, nested inside the operator's herdr", () => {
 		const operatorHerdr = { HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" };
-		const host = { mode: "guest", reason: "connected to PanCode's pane host (0.9.5)" };
+		const host = {
+			socketPath: `/run/u/pancode/${SESSION}.sock`,
+			reason: "connected to PanCode's pane host (0.9.5)",
+		};
 		const nested = panesModeFinding(operatorHerdr, null);
 		equal(nested.level, "ok");
 		match(nested.detail, /^nested; bare `pancode` opens PanCode's private pane host inside this herdr pane/);
 		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, host);
-		match(own.detail, /^guest; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
+		match(own.detail, /^active; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
 		const outside = panesModeFinding({ TERM: "xterm-256color" }, null);
 		match(outside.detail, /^PanCode's private pane host opens with bare `pancode`/);
 		match(
@@ -1133,6 +1137,50 @@ describe("launcher eligibility", () => {
 			ok(notice.includes(EDITOR_TERMINAL_PANES_SETTING), notice);
 			ok(notice.includes("/view"), notice);
 		}
+	});
+});
+
+describe("doctor's panes binary row", () => {
+	it("names the pinned herdr the launcher runs, not a herdr on PATH", {
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-panes-binary-"));
+		const saved = { PATH: process.env.PATH, PANCODE_DATA_DIR: process.env.PANCODE_DATA_DIR };
+		t.after(() => {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			rmSync(scratch, { recursive: true, force: true });
+		});
+		const pin = findPinnedProgram("herdr");
+		ok(pin);
+		// A PATH herdr that meets the floor, which the private host still never runs.
+		const bin = join(scratch, "bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "herdr"), `#!/bin/sh\necho "herdr ${pin.version}"\n`);
+		chmodSync(join(bin, "herdr"), 0o755);
+		process.env.PATH = bin;
+		process.env.PANCODE_DATA_DIR = join(scratch, "data");
+		const env = {
+			HERDR_ENV: "1",
+			HERDR_SOCKET_PATH: join(scratch, `${SESSION}.sock`),
+			XDG_CONFIG_HOME: join(scratch, "cfg"),
+			HOME: scratch,
+		};
+		const row = async (): Promise<{ level?: string; detail: string } | undefined> =>
+			(await panesFindings(env)).find((finding) => finding.name === "panes binary");
+
+		const missing = await row();
+		equal(missing?.level, "warn");
+		match(missing?.detail ?? "", /pane host \S+ is not installed; run `pancode panes install`/);
+
+		const vendored = join(scratch, "data", "tools", "herdr", pin.version, "herdr");
+		mkdirSync(join(vendored, ".."), { recursive: true });
+		writeFileSync(vendored, "");
+		const present = await row();
+		equal(present?.level, "ok");
+		equal(present?.detail, `pane host ${pin.version} (PanCode's pinned copy) at ${vendored}`);
 	});
 });
 

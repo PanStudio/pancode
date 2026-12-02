@@ -206,9 +206,8 @@ export interface RunGateSubjectRef {
 	digest: string | null;
 }
 
-/** Storage route used for one compete candidate's isolated checkout. */
+/** Isolated checkout used for one compete candidate. */
 export interface RunGateWorktreeProvenance {
-	backend: "native";
 	path: string;
 	branch: string;
 }

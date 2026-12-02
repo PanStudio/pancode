@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sumFacts, sumPricing } from "../../src/core/telemetry/pricing.js";
 import type { MuxContract } from "../../src/domains/panes/contract.js";
+import { detectMux } from "../../src/domains/panes/detect.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { currentProgramPlatform, findPinnedProgram } from "../../src/lib/programs/index.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
@@ -12,9 +13,16 @@ import { BUILTIN_SLASH_COMMANDS } from "../../src/session-control/slash-commands
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("contracts/pane refusal remedies", () => {
+	it("detects no pane host outside one", async () => {
+		const outside = await detectMux({ env: {} });
+		strictEqual(outside.detection.socketPath, null);
+		strictEqual(outside.detection.reason, "PanCode is not running inside its pane host");
+		strictEqual(outside.client, null);
+	});
+
 	it("names the canonical files-pane key when Yazi is disabled", async () => {
 		const panes = createPanesRuntime({
-			mux: { mode: "none" } as MuxContract,
+			mux: { available: () => false } as MuxContract,
 			getSettings: () => DEFAULT_SETTINGS,
 			getDispatchSnapshot: () => ({
 				generatedAt: "2026-09-01T00:00:00.000Z",

@@ -230,8 +230,7 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
 		});
 
-	const describeFailure = (failure: MuxPaneOpenFailure): string =>
-		`cannot open the watch pane: ${failure.message || "the pane host declined the request"}`;
+	const describeFailure = (failure: MuxPaneOpenFailure): string => `cannot open the watch pane: ${failure.message}`;
 
 	const yieldRefusal = "the board dock did not leave the right-hand column";
 

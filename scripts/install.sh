@@ -606,7 +606,8 @@ provision_workspace() {
 	if "$node_bin" "$entry" programs install herdr --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
 		ok "terminal panes ready"
 	else
-		warn "terminal panes were not set up; PanCode runs in the plain terminal until you run: pancode panes install"
+		pane_why="$("$node_bin" -e 'try { const k = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).failureKind; const m = { offline: "download failed (offline, unreachable, or timed out)", checksum: "download verification failed (checksum mismatch)", disk: "disk is full or the install directory is not writable", unsupported: "no pane host build is available for this platform" }; process.stdout.write(m[k] || "pane host setup failed"); } catch { process.stdout.write("pane host setup failed"); }' "$work/workspace.out")"
+		warn "terminal panes were not set up ($pane_why); PanCode runs in the plain terminal until you run: pancode panes install (or pancode programs install herdr for details)"
 	fi
 }
 

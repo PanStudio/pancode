@@ -11,9 +11,6 @@
  * domain exports to the rest of PanCode.
  */
 
-/** Which capability ladder rung the mux resolved to at interactive boot. */
-export type MuxMode = "guest" | "none";
-
 /** Locates one pane inside a herdr session. */
 export interface MuxPaneRef {
 	paneId: string;

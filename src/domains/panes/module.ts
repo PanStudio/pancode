@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainModule } from "../../core/domain-loader.js";
+import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import { detectMux } from "./detect.js";
 import { createMuxBundle, type MuxDomainOptions } from "./extension.js";
 import { PanesManifest } from "./manifest.js";
@@ -17,7 +18,7 @@ export function createMuxDomainModule(options: MuxDomainOptions): DomainModule<"
 			let result = await detecting;
 			// Cold plugin and skill discovery in earlier domains (notably on Windows NTFS) can starve the event loop past
 			// the eager ping's 1 s timeout; retry once now that the loader has reached this domain.
-			if (result.detection.mode === "none" && result.detection.candidates.length > 0) {
+			if (result.detection.socketPath === null && isInsidePancodePaneHost(options.env)) {
 				result = await detectMux(options);
 			}
 			return createMuxBundle(context, options, result);

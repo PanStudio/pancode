@@ -11,17 +11,14 @@
 
 import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import { createMuxClient, type MuxClient } from "./socket-client.js";
-import type { MuxLog, MuxMode, MuxSelfLocation, MuxServerInfo } from "./types.js";
+import type { MuxLog, MuxSelfLocation, MuxServerInfo } from "./types.js";
 
 const PING_TIMEOUT_MS = 1_000;
 
 export interface MuxDetection {
-	mode: MuxMode;
 	socketPath: string | null;
 	server: MuxServerInfo | null;
 	self: MuxSelfLocation;
-	/** Socket paths considered, for doctor output. */
-	candidates: ReadonlyArray<string>;
 	/** Human-readable reason, safe for session surfaces. */
 	reason: string;
 }
@@ -46,19 +43,17 @@ function readSelfLocation(env: NodeJS.ProcessEnv): MuxSelfLocation {
 	};
 }
 
-function none(reason: string, candidates: ReadonlyArray<string> = []): MuxDetection {
+function none(reason: string): MuxDetection {
 	return {
-		mode: "none",
 		socketPath: null,
 		server: null,
 		self: { workspaceId: null, tabId: null, paneId: null },
-		candidates,
 		reason,
 	};
 }
 
 /**
- * The detected rung plus the live client when one was reached. The client is
+ * The detected host plus the live client when one was reached. The client is
  * the same connection the ping went over, so the caller inherits a warm socket
  * rather than reconnecting.
  */
@@ -76,7 +71,6 @@ export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDete
 	}
 	const socketPath = env.HERDR_SOCKET_PATH;
 
-	const candidates = [socketPath];
 	const openClient = options.openClient ?? ((path: string) => createMuxClient({ socketPath: path, log }));
 	const pingTimeoutMs = options.pingTimeoutMs ?? PING_TIMEOUT_MS;
 	const client = openClient(socketPath);
@@ -84,11 +78,9 @@ export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDete
 		const server = await client.ping({ timeoutMs: pingTimeoutMs });
 		return {
 			detection: {
-				mode: "guest",
 				socketPath,
 				server,
 				self: readSelfLocation(env),
-				candidates,
 				reason: `connected to PanCode's pane host (${server.version})`,
 			},
 			client,
@@ -99,7 +91,7 @@ export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDete
 	}
 
 	return {
-		detection: none("PanCode's pane host did not answer", candidates),
+		detection: none("PanCode's pane host did not answer"),
 		client: null,
 	};
 }

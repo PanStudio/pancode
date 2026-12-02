@@ -30,14 +30,11 @@ function fakeMux(available = true) {
 	const records: MuxPaneRecord[] = [];
 	let next = 0;
 	const mux = {
-		mode: available ? "guest" : "none",
 		available: () => available,
 		detection: () => ({
-			mode: available ? "guest" : "none",
-			socketPath: null,
+			socketPath: available ? "/fixture/pancode-0123456789ab.sock" : null,
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
-			candidates: [],
 			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
@@ -120,7 +117,7 @@ describe("panes tool", () => {
 		const f = fixture();
 		match(
 			output(await f.call({ action: "list" })),
-			/^panes mode=guest available\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
+			/^panes available\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
 		);
 		strictEqual(output(await f.call({ action: "open", preset: "shell" })), "opened the shell pane (p1).");
 		strictEqual(
@@ -162,6 +159,21 @@ describe("panes tool", () => {
 			errorMessage(await fixture().call({ action: "open", preset: "logs" })),
 			/no dispatched run has written a display feed under .* yet/,
 		);
+		deepStrictEqual(f.calls, []);
+	});
+
+	it("says why the pane layer is missing and what starts it", async () => {
+		const f = fixture({ available: false });
+		match(output(await f.call({ action: "list" })), /^panes unavailable/);
+		for (const args of [
+			{ action: "open", preset: "shell" },
+			{ action: "show", target: "tester" },
+			{ action: "close", target: "all" },
+		]) {
+			const message = errorMessage(await f.call(args));
+			match(message, /not running inside its pane host/, JSON.stringify(args));
+			match(message, /Start `pancode` in a terminal to open its pane host/, JSON.stringify(args));
+		}
 		deepStrictEqual(f.calls, []);
 	});
 
@@ -222,7 +234,6 @@ function listeningPeer(
 			},
 		} as never,
 		mux: {
-			mode: "guest",
 			detection: () => ({ self: { paneId: "w1:p2", tabId: "w1:t1", workspaceId: "w1" }, socketPath: "/owned.sock" }),
 			advertiseSelfToken: async (key: string, value: string | null) => {
 				if (key === PEER_INBOX_TOKEN) {

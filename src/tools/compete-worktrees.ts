@@ -487,7 +487,7 @@ export function markCompeteGroupWinnerPreserved(
  * baseline is a parameter rather than HEAD so every candidate in a compete
  * transaction starts from the same approved state.
  */
-export function createCandidateWorktreeMapped(
+export function createCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	index: number,
 	baseline: string,
@@ -499,7 +499,7 @@ export function createCandidateWorktreeMapped(
 		throw new Error(`candidate ${index} path escapes compete group ${ownership.group}`);
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
-	return { index, branch, path, provenance: { backend: "native", path, branch } };
+	return { index, branch, path, provenance: { path, branch } };
 }
 
 /**
@@ -693,7 +693,7 @@ function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: strin
 	}
 }
 
-export function removeCandidateWorktreeMapped(
+export function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
@@ -848,11 +848,7 @@ export function settleRecoveredCompeteDecision(
 	for (const branch of branches) {
 		const index = Number.parseInt(branch.split("/").at(-1) ?? "", 10);
 		if (index === winnerIndex) continue;
-		removeCandidateWorktreeMapped(
-			ownership,
-			{ index, branch, path: join(ownership.directory, `candidate-${index}`) },
-			true,
-		);
+		removeCandidateWorktree(ownership, { index, branch, path: join(ownership.directory, `candidate-${index}`) }, true);
 	}
 	return ownership;
 }

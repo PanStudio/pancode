@@ -23,7 +23,7 @@ import {
 	claimCompeteGroup,
 	cleanupCompeteGroup,
 	commitCandidateWork,
-	createCandidateWorktreeMapped,
+	createCandidateWorktree,
 	markCompeteGroupCleanupReady,
 	mergeWinnerBranch,
 } from "../../src/tools/compete-worktrees.js";
@@ -451,10 +451,10 @@ test("compete cleanup preserves a recoverable dirty loser without moving the ope
 	const root = repo();
 	try {
 		const ownership = claimCompeteGroup(root, "retain-contract");
-		const winner = await createCandidateWorktreeMapped(ownership, 1, git(root, "rev-parse", "HEAD"));
+		const winner = await createCandidateWorktree(ownership, 1, git(root, "rev-parse", "HEAD"));
 		writeFileSync(join(winner.path, "winner.txt"), "winning work");
 		commitCandidateWork(winner, "winner", [join(winner.path, "winner.txt")]);
-		const candidate = await createCandidateWorktreeMapped(ownership, 2, git(root, "rev-parse", "HEAD"));
+		const candidate = await createCandidateWorktree(ownership, 2, git(root, "rev-parse", "HEAD"));
 		strictEqual(mergeWinnerBranch(root, winner.branch).ok, true);
 		writeFileSync(join(candidate.path, "base.txt"), "candidate work");
 		writeFileSync(join(candidate.path, "new.txt"), "new evidence");

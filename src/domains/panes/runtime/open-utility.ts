@@ -110,7 +110,7 @@ export async function openUtilityPaneImpl(
 			let ref: MuxPaneRef;
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
-					onRefused: (message) => report({ source: "local", message }),
+					onRefused: (message) => report({ message }),
 					...dockSizing(request.dock),
 					...(request.dock.hidden ? { hidden: true } : {}),
 					cwd: request.cwd,
@@ -138,7 +138,7 @@ export async function openUtilityPaneImpl(
 						);
 						if ("refused" in placed) {
 							log("info", `mux ${request.label} pane refused: ${placed.refused}`);
-							report({ source: "local", message: placed.refused });
+							report({ message: placed.refused });
 							try {
 								request.onRefused?.(placed.refused);
 							} catch {

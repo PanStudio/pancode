@@ -81,7 +81,6 @@ it("titles a session from the typed input when a prompt template expanded it", a
 	const inbox = createPeerInbox({
 		bus: context.bus,
 		mux: {
-			mode: "guest",
 			detection: () => ({ self: { paneId: "w1:p2" }, socketPath: "/owned.sock" }),
 			advertiseSelfToken: async (key: string, value: string | null) => {
 				if (key === PEER_INBOX_TOKEN) token = value;
