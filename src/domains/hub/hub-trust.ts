@@ -71,7 +71,14 @@ export interface HubTrustOptions {
 
 export type HubRefreshResult =
 	| { ok: true; changed: boolean; state: HubTrustState }
-	| { ok: false; reason: HubTrustRefusalReason; message: string; kept: HubTrustState | undefined };
+	| {
+			ok: false;
+			reason: HubTrustRefusalReason;
+			message: string;
+			kept: HubTrustState | undefined;
+			url?: string;
+			httpStatus?: number;
+	  };
 
 function stateDirOf(options: { stateDir?: string }): string {
 	return options.stateDir ?? pancodeStateDir();
@@ -135,6 +142,15 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, maxBytes: num
 	return Buffer.concat(chunks);
 }
 
+class HubAssetHttpError extends Error {
+	constructor(
+		readonly status: number,
+		readonly url: string,
+	) {
+		super(`${url} answered HTTP ${status}`);
+	}
+}
+
 /** The default reader: a capped HTTPS (or loopback HTTP) GET, or a capped local file read. */
 const defaultHubAssetFetch: HubAssetFetch = async (url, limits) => {
 	if (url.protocol === "file:") {
@@ -146,7 +162,7 @@ const defaultHubAssetFetch: HubAssetFetch = async (url, limits) => {
 	const final = new URL(response.url || url.href);
 	if (final.protocol !== "https:" && !(final.protocol === "http:" && LOOPBACK.has(final.hostname)))
 		throw new Error(`${url.href} redirected to ${final.protocol}//${final.host}`);
-	if (!response.ok) throw new Error(`${url.href} answered HTTP ${response.status}`);
+	if (!response.ok) throw new HubAssetHttpError(response.status, url.href);
 	const declared = Number(response.headers.get("content-length") ?? "0");
 	if (declared > limits.maxBytes) throw new Error(`${url.href} is larger than ${limits.maxBytes} bytes`);
 	return readCapped(response.body, limits.maxBytes, url.href);
@@ -221,6 +237,7 @@ function refuse(
 	reason: HubTrustRefusalReason,
 	message: string,
 	now: Date,
+	httpStatus?: number,
 ): HubRefreshResult {
 	const record: HubTrustRefusalRecord = { at: now.toISOString(), url, reason, message };
 	try {
@@ -228,7 +245,14 @@ function refuse(
 	} catch {
 		// Status loses the note; the kept index is untouched either way.
 	}
-	return { ok: false, reason, message, kept: readHubTrustState(stateDir) };
+	return {
+		ok: false,
+		reason,
+		message,
+		kept: readHubTrustState(stateDir),
+		...(url.length > 0 ? { url } : {}),
+		...(httpStatus !== undefined ? { httpStatus } : {}),
+	};
 }
 
 /** Fetch, verify and keep the remote index. Never touches the kept copy unless every check passes. */
@@ -249,15 +273,22 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	for (const name of [HUB_CERTIFICATE_ASSET, HUB_ENVELOPE_ASSET, HUB_INDEX_ASSET]) {
 		try {
 			const bytes = await fetchAsset(new URL(name, url), limits);
-			if (bytes.byteLength > HUB_ASSET_MAX_BYTES) throw new Error(`${name} is larger than ${HUB_ASSET_MAX_BYTES} bytes`);
+			if (bytes.byteLength > HUB_ASSET_MAX_BYTES) throw new Error(`${name} is larger than ${limits.maxBytes} bytes`);
 			assets.push(bytes);
 		} catch (err) {
+			const httpStatus =
+				err instanceof HubAssetHttpError
+					? err.status
+					: err instanceof Error && "status" in err && typeof err.status === "number"
+						? err.status
+						: undefined;
 			return refuse(
 				stateDir,
 				url.href,
 				"unreachable",
 				`could not read ${name}: ${err instanceof Error ? err.message : String(err)}`,
 				now,
+				httpStatus,
 			);
 		}
 	}
@@ -336,9 +367,9 @@ function hubIndexNeedsRefresh(options: { now?: () => Date; stateDir?: string } =
 
 /** One line naming the reason and the kept sequence. */
 export function describeRefusal(result: Extract<HubRefreshResult, { ok: false }>): string {
-	if (result.reason === "unreachable" && /\bHTTP 404\b/u.test(result.message) && !result.kept) {
-		const url = /https?:\/\/\S+/u.exec(result.message)?.[0]?.replace(/[.,;:]+$/u, "") ?? configuredHubIndexUrl();
-		return `using the bundled hub index (remote index not published at ${url || "the configured URL"})`;
+	if (result.reason === "unreachable" && result.httpStatus === 404 && !result.kept) {
+		const target = result.url ?? configuredHubIndexUrl();
+		return `using the bundled hub index (remote index not published at ${target || "the configured URL"})`;
 	}
 	const kept = result.kept ? `keeping sequence ${result.kept.indexSequence}` : "no verified index kept";
 	return `The hub index not refreshed (${result.reason}): ${result.message}; ${kept}`;
