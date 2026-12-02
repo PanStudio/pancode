@@ -23,6 +23,9 @@ export const SHELL_EGRESS_RULE_ID = "shell-egress";
 /** What a shell-egress ask does, where a card names the effect of a call; its synthetic `web_read` reads no file. */
 export const SHELL_EGRESS_EFFECT_TEXT = "connects to the network";
 
+/** What an MCP skill approval ask does, where a card or notice names the effect of `context` loading an unapproved skill. */
+export const MCP_SKILL_APPROVAL_EFFECT_TEXT = "approves an MCP skill";
+
 /** The rail as the card, the parked row and the grant row name it. */
 export const SESSION_CODE_CONSENT_TEXT = "session test-runner consent";
 

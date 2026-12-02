@@ -8,7 +8,12 @@
  */
 
 import type { PermissionRequestedPayload, SafetyBlockedPayload } from "../core/telemetry/live-events.js";
-import { actionClassWords, safetyNetRailText } from "../core/views/approval-words.js";
+import {
+	actionClassWords,
+	MCP_SKILL_APPROVAL_EFFECT_TEXT,
+	MCP_SKILL_APPROVAL_RULE_ID,
+	safetyNetRailText,
+} from "../core/views/approval-words.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { describeBudgetBlock, readBudgetBlock } from "../domains/scheduling/budget.js";
@@ -96,6 +101,20 @@ export function approvalParkedNotice(tool: string, decision: SafetyDecision, aut
 	const axis = askAxis(decision);
 	if (axis.kind === "net") {
 		const asker = safetyNetRailText(axis.ruleId);
+		if (axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
+			const detail = decision.kind === "ask" ? decision.rejection.detail : "";
+			const skillMatch = /^context loads skill (\S+), which MCP server (\S+) serves/u.exec(detail);
+			const manifestMatch = /^manifest: (\S+)/mu.exec(detail);
+			const summary =
+				skillMatch !== null
+					? ` (${skillMatch[1]} from ${skillMatch[2]}${manifestMatch !== null ? `, ${manifestMatch[1]}` : ""})`
+					: "";
+			return {
+				level: "warn",
+				text: `${tool} waits on you because it ${MCP_SKILL_APPROVAL_EFFECT_TEXT}${summary}: ${asker} asks for confirmation. Approve once, or Esc denies this call.`,
+				source: "approval",
+			};
+		}
 		return {
 			level: "warn",
 			text: `${tool} waits on you because it ${actionClassWords(actionClass)}: ${asker} asks for confirmation. Approve once, or Esc denies this call.`,
