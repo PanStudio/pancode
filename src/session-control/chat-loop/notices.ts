@@ -99,17 +99,42 @@ export function createChatLoopNotices(
 	 * line back when it lifts; the skill-activation ledger entry already
 	 * records provenance, so this is the notice, not a second UI.
 	 */
-	const armSkillSurface = (
+	const pruneUnavailableSkills = (
 		policy: PendingSkillToolPolicy | undefined,
+	): { policy: PendingSkillToolPolicy | undefined; removed: string[] } => {
+		if (!policy || !deps.isSkillStillAvailable || policy.loadedSkillPolicies.size === 0) {
+			return { policy, removed: [] };
+		}
+		const removed: string[] = [];
+		const keptPolicies = new Map(policy.loadedSkillPolicies);
+		const keptNames = new Set(policy.loadedSkillNames);
+		for (const name of policy.loadedSkillPolicies.keys()) {
+			if (!deps.isSkillStillAvailable(name)) {
+				removed.push(name);
+				keptPolicies.delete(name);
+				keptNames.delete(name);
+			}
+		}
+		if (removed.length === 0) return { policy, removed: [] };
+		return {
+			policy: { ...policy, loadedSkillPolicies: keptPolicies, loadedSkillNames: keptNames },
+			removed,
+		};
+	};
+
+	const armSkillSurface = (
+		rawPolicy: PendingSkillToolPolicy | undefined,
 		loadedBefore?: ReadonlySet<string>,
 		explicitOff = false,
 	): void => {
+		const { policy, removed: disarmedUnavailable } = pruneUnavailableSkills(rawPolicy);
 		const previous = skillSurfaceNames(state.activeSkillSurface).join(", ");
 		const next = armedSkillSurface(policy);
 		const current = skillSurfaceNames(next).join(", ");
 		if (
 			deps.session?.current() &&
 			(explicitOff ||
+				disarmedUnavailable.length > 0 ||
 				previous.length > 0 ||
 				(policy?.loadedSkillNames.size ?? 0) > 0 ||
 				(policy?.requests.length ?? 0) > 0)
@@ -164,7 +189,15 @@ export function createChatLoopNotices(
 				change !== null && change.state !== "cleared" ? change : loaded,
 			);
 		}
-		if (change?.state === "cleared") {
+		if (disarmedUnavailable.length > 0) {
+			const tail = current.length > 0 ? ` Still armed: ${current}.` : " The full tool surface is back.";
+			emitNotice(
+				`[PanCode] Skill tool surface disarmed (${disarmedUnavailable.join(", ")} no longer installed, enabled, or trusted).${tail}`,
+				"info",
+				HOST_STATUS_NOTICE_KEY,
+				change ?? undefined,
+			);
+		} else if (change?.state === "cleared") {
 			emitNotice(
 				`[PanCode] Skill tool surface cleared: ${previous}. The full tool surface is back.`,
 				"info",

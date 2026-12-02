@@ -858,6 +858,8 @@ export interface CreateChatLoopDeps {
 	/** Typed steering triage when a route is bound. Absent or unbound, triage is the side-model round. */
 	systemOne?: TriageSystemOne;
 	getReadySkillCount?: () => number;
+	/** True while an armed skill is still installed, enabled, and trusted; returns false to disarm it. */
+	isSkillStillAvailable?: (name: string) => boolean;
 	/** The api 2 extensions' pinned context blocks; only a main session supplies them, so workers never see one. */
 	pinnedContext?: () => ReadonlyArray<PinnedContextBlock>;
 	/** Live source of each active route for the attended prompt (DF-7). */

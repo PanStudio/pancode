@@ -433,9 +433,20 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		// Resuming after a block streak is the operator's approval to review again.
 		if (cleared.kind === "judge") safetyJudge.operatorApproved();
 	};
+	const isSkillStillAvailable = (name: string): boolean => {
+		if (!resources) return true;
+		try {
+			const matching = resources.skillsForDisplay(process.cwd()).items.filter((skill) => skill.name === name);
+			if (matching.length === 0) return false;
+			return resources.skillsStillVerified(matching, process.cwd()).length > 0;
+		} catch {
+			return true;
+		}
+	};
 	return {
 		autonomyWindow,
 		getReadySkillCount,
+		isSkillStillAvailable,
 		hookDrift,
 		middlewareToolChoice,
 		operatorReturned,

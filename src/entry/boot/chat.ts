@@ -120,6 +120,7 @@ export interface BootChatInput {
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	getCurrentSettings: SessionSettingsView["getCurrentSettings"];
 	getReadySkillCount: () => number;
+	isSkillStillAvailable: (name: string) => boolean;
 	interactive: boolean;
 	jobHost: ReturnType<typeof createJobHost>;
 	loopGuard: ReturnType<typeof createLoopGuardRegistration>;
@@ -189,6 +190,7 @@ export function startBootChat(input: BootChatInput) {
 		flowLedger,
 		getCurrentSettings,
 		getReadySkillCount,
+		isSkillStillAvailable,
 		interactive,
 		jobHost,
 		loopGuard,
@@ -242,6 +244,7 @@ export function startBootChat(input: BootChatInput) {
 		getTaskEstablished: taskEstablished,
 		visionSidecar,
 		getReadySkillCount,
+		isSkillStillAvailable,
 		pinnedContext: () => runtimeHooks.pinned(),
 		...(options.headless === undefined ? { getRouteSources: () => routeProvenance().active } : {}),
 		interactiveGuidance: !options.headless && !options.acp,

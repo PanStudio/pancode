@@ -389,6 +389,14 @@ export async function prepareSubmittedTurn(
 			return null;
 		}
 	}
+	// Disarm any previously armed skill whose package was removed, disabled, or untrusted since the last turn.
+	if (
+		state.activeSkillSurface !== undefined &&
+		deps.isSkillStillAvailable !== undefined &&
+		[...state.activeSkillSurface.loadedSkillPolicies.keys()].some((name) => !deps.isSkillStillAvailable?.(name))
+	) {
+		loop.armSkillSurface(state.activeSkillSurface);
+	}
 	// A skill the operator activated narrows the tools for the workflow
 	// it started, and that workflow outlives the turn it began in. A
 	// fresh /skill this turn replaces the armed surface; otherwise the
