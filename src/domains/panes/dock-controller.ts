@@ -197,6 +197,13 @@ export interface DockOpenPlan {
 	share: number;
 }
 
+function dockRefusalRemedy(spec: DockSpec): string {
+	const unit = spec.direction === "right" ? "columns" : "rows";
+	const minAnchor = Math.ceil(spec.minCells / DOCK_MAX_SHARE);
+	const inlineHint = spec.slot === "board" ? ", or use /view board in this pane" : "";
+	return `enlarge the anchor pane to at least ${minAnchor} ${unit} before trying again${inlineHint}`;
+}
+
 /**
  * Decides whether a dock fits beside the anchor and with what split ratio,
  * from the anchor's current rect. Refusal happens here, before any split
@@ -508,7 +515,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			}
 			const plan = planDockOpen(anchorRect, spec, openOptions.share);
 			if ("refused" in plan) {
-				openOptions.onRefused?.(`${plan.refused}; enlarge the anchor pane before trying again`);
+				openOptions.onRefused?.(`${plan.refused}; ${dockRefusalRemedy(spec)}`);
 				log("info", `mux ${slot} dock refused: ${plan.refused}`);
 				return null;
 			}
@@ -553,7 +560,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			// hidden is the operator's decision and survives the round trip.
 			const plan = planDockOpen(anchorRect, spec, state.targetShare);
 			if ("refused" in plan) {
-				showOptions.onRefused?.(`${plan.refused}; enlarge the anchor pane before trying again`);
+				showOptions.onRefused?.(`${plan.refused}; ${dockRefusalRemedy(spec)}`);
 				log("info", `mux ${slot} dock stays hidden: ${plan.refused}`);
 				return null;
 			}
