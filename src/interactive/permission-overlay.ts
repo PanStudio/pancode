@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { isDeepStrictEqual } from "node:util";
 import { tierRevision } from "../core/presentation-tier.js";
 import type { Component } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
@@ -38,20 +39,6 @@ import { isWorkerWindow } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
 import { GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-
-/** Structural equality check used to mark when display redaction changed any tool argument. */
-function valuesDiffer(a: unknown, b: unknown): boolean {
-	if (Object.is(a, b)) return false;
-	if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return true;
-	if (Array.isArray(a) || Array.isArray(b)) {
-		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return true;
-		return a.some((item, index) => valuesDiffer(item, b[index]));
-	}
-	const keysA = Object.keys(a as Record<string, unknown>);
-	const keysB = Object.keys(b as Record<string, unknown>);
-	if (keysA.length !== keysB.length) return true;
-	return keysA.some((key) => valuesDiffer((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-}
 
 /** Guard per-frame getters so a throwing callback never breaks an active approval dialog. */
 function safeRead<T>(reader: (() => T) | undefined, fallback: T): T {
@@ -273,7 +260,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				false,
 				this.view.tool === "bash" ? "shell" : undefined,
 			);
-			if (valuesDiffer(rawInvocation, safeInvocation)) {
+			if (!isDeepStrictEqual(rawInvocation, safeInvocation)) {
 				rows.unshift(
 					theme.fg(
 						"muted",
