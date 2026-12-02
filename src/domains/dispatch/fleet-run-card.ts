@@ -143,12 +143,12 @@ function cardStep(
 }
 
 /** The budget in one line: the session ceiling it is admitted under, the spend so far, the playbook's own ceiling. */
-function fleetRunBudgetText(preview: Pick<FleetRunPreview, "budget">): string {
+export function fleetRunBudgetText(preview: Pick<FleetRunPreview, "budget">): string {
 	const { budget } = preview;
 	const playbook =
 		budget.playbookUsd === null
 			? "playbook declares no ceiling"
-			: `playbook ceiling ${renderUsdLimit(budget.playbookUsd)}`;
+			: `playbook ceiling ${renderUsdLimit(budget.playbookUsd)} (stops once settled steps reach cap; in-flight steps may overshoot)`;
 	const ceiling =
 		budget.ceilingUsd === 0 ? "no session ceiling" : `${renderUsdLimit(budget.ceilingUsd)} session ceiling`;
 	return `admitted under ${ceiling}, ${renderUsdSpend(budget.currentUsd, budget.pricing)} spent, ${playbook}`;
