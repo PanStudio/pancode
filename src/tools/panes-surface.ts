@@ -5,11 +5,12 @@ import { PANE_PEER_IDS } from "../core/pane-peers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
 import {
-	type BoundKeyboardTarget,
+	type BoundFocusTarget,
+	type BoundZoomTarget,
+	type KeyboardTargetMiss,
 	PANE_INTERRUPT_KEYS,
 	PANES_VIEWS,
 	type PanesOperations,
-	type ResolvedKeyboardTarget,
 } from "../domains/panes/operations.js";
 import { PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { StringEnum } from "../engine/ai.js";
@@ -25,8 +26,8 @@ import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
  * the exact target identity the operator approved.
  */
 export type BoundKeyboardAdmission =
-	| { kind: "focus"; target: BoundKeyboardTarget }
-	| { kind: "zoom"; target: BoundKeyboardTarget; zoomMode: "on" | "off" }
+	| { kind: "focus"; target: BoundFocusTarget }
+	| { kind: "zoom"; target: BoundZoomTarget; zoomMode: "on" | "off" }
 	| { kind: "refused"; message: string };
 
 const boundKeyboardAdmissions = new WeakMap<Record<string, unknown>, BoundKeyboardAdmission>();
@@ -38,10 +39,7 @@ export function consumeBoundKeyboardAdmission(args: Record<string, unknown>): Bo
 	return bound;
 }
 
-function formatKeyboardTargetRefusal(
-	action: "focus" | "zoom",
-	result: Exclude<ResolvedKeyboardTarget, { status: "resolved" }>,
-): string {
+function formatKeyboardTargetRefusal(action: "focus" | "zoom", result: KeyboardTargetMiss): string {
 	if (result.status === "not-found") {
 		return action === "focus"
 			? `panes: no pane or tab matches '${result.target}'`
@@ -68,28 +66,31 @@ export function createPanesAdmissionHooks(
 				boundKeyboardAdmissions.set(boundArgs, { kind: "refused", message: `panes: action=${action} requires target` });
 				return boundArgs;
 			}
-			const zoomMode = rawArgs.zoom === "on" || rawArgs.zoom === "off" ? rawArgs.zoom : null;
-			if (action === "zoom" && zoomMode === null) {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: "panes: action=zoom requires zoom ('on' or 'off')",
-				});
-				return boundArgs;
-			}
-			const resolved = await panes.resolveKeyboardTarget(action, rawTarget);
-			if (resolved.status === "resolved") {
+			if (action === "zoom") {
+				const zoomMode = rawArgs.zoom === "on" || rawArgs.zoom === "off" ? rawArgs.zoom : null;
+				if (zoomMode === null) {
+					boundKeyboardAdmissions.set(boundArgs, {
+						kind: "refused",
+						message: "panes: action=zoom requires zoom ('on' or 'off')",
+					});
+					return boundArgs;
+				}
+				const resolved = await panes.resolveKeyboardTarget("zoom", rawTarget);
 				boundKeyboardAdmissions.set(
 					boundArgs,
-					action === "zoom"
-						? { kind: "zoom", target: resolved, zoomMode: zoomMode as "on" | "off" }
-						: { kind: "focus", target: resolved },
+					resolved.status === "resolved"
+						? { kind: "zoom", target: resolved, zoomMode }
+						: { kind: "refused", message: formatKeyboardTargetRefusal("zoom", resolved) },
 				);
-			} else {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: formatKeyboardTargetRefusal(action, resolved),
-				});
+				return boundArgs;
 			}
+			const resolved = await panes.resolveKeyboardTarget("focus", rawTarget);
+			boundKeyboardAdmissions.set(
+				boundArgs,
+				resolved.status === "resolved"
+					? { kind: "focus", target: resolved }
+					: { kind: "refused", message: formatKeyboardTargetRefusal("focus", resolved) },
+			);
 			return boundArgs;
 		},
 

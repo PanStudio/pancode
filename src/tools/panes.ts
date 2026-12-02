@@ -186,7 +186,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					if (result.status === "not-found") {
 						return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
 					}
-					return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not focus target"}` };
+					return { kind: "error", message: `panes: ${result.reason}` };
 				}
 				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
 				if (result.status === "zoomed") {
@@ -200,7 +200,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "not-found") {
 					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
 				}
-				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not change zoom"}` };
+				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "rename") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=rename requires target" };
