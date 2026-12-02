@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -19,6 +20,7 @@ import {
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
+import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -41,7 +43,12 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import type {
+	DispatchCompeteSelect,
+	DispatchEnvelopeSettings,
+	DispatchEnvelopeSummary,
+	DispatchToolDeps,
+} from "./dispatch-types.js";
 import { discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
@@ -412,10 +419,11 @@ function envelopeLimitsFor(
 }
 
 /** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
-function recordBatchWorktreeSubmissions(
+async function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
-): void {
+	select?: DispatchCompeteSelect,
+): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return;
 	for (const run of runs) {
@@ -457,7 +465,15 @@ function recordBatchWorktreeSubmissions(
 			}
 			const facts = submissionGitFacts(gitCwd, base, commit);
 			if (facts === null) continue;
-			const check = submissionCheckSummary(run.receipt.hostVerification);
+			let check = submissionCheckSummary(run.receipt.hostVerification);
+			if (select !== undefined) {
+				const measureCwd = existsSync(worktree.path) ? worktree.path : gitCwd;
+				const shellSandbox = hostVerificationSandbox(
+					undefined,
+					worktree.root !== undefined && existsSync(worktree.root) ? { path: measureCwd, root: worktree.root } : measureCwd,
+				);
+				check = await measureSubmissionSelect(measureCwd, select, shellSandbox);
+			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
 				{
@@ -466,6 +482,7 @@ function recordBatchWorktreeSubmissions(
 					base,
 					run: run.receipt.runId,
 					end: end.entry,
+					retention: "branch",
 					seen: end.seen ?? 0,
 					patch: facts.patch,
 					hunks: facts.hunks,
@@ -544,6 +561,7 @@ export async function runBatch(
 	background: BackgroundSwitch,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
+	select?: DispatchCompeteSelect,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
@@ -621,7 +639,7 @@ export async function runBatch(
 				},
 			),
 		);
-		recordBatchWorktreeSubmissions(board, runs);
+		await recordBatchWorktreeSubmissions(board, runs, select);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -646,6 +664,7 @@ export async function runWriterLimitedBatch(
 	signal: AbortSignal | undefined,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
+	select?: DispatchCompeteSelect,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
@@ -691,7 +710,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		recordBatchWorktreeSubmissions(board, runs);
+		await recordBatchWorktreeSubmissions(board, runs, select);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,

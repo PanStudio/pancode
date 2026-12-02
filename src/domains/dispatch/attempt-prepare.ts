@@ -171,6 +171,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					projectCwd: lifecycle.cwd,
 					...(req.taskWorktree === undefined ? {} : { taskWorktree: req.taskWorktree }),
 					...(req.resolvedVerification === undefined ? {} : { resolvedVerification: req.resolvedVerification }),
+					...(req.submissionSelect === undefined ? {} : { select: req.submissionSelect }),
 					settings: lifecycle.settings,
 				});
 			}

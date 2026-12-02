@@ -18,6 +18,7 @@ export {
 export type { PeerDelivery } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type {
+	BestSubmission,
 	ClassifiedSubmission,
 	DerivationClass,
 	DerivationSource,

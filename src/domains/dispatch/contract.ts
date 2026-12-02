@@ -156,6 +156,8 @@ export interface DispatchRequest extends JobSpec {
 	 * argv.
 	 */
 	resolvedVerification?: ReadonlyArray<ResolvedVerificationCheck>;
+	/** Host-measured scalar objective for worktree batch submissions (settlement and mid-run). */
+	submissionSelect?: { check: string; metric: string; direction: "min" | "max" };
 	/**
 	 * Role of the first attempt, derived once by `execution-role.ts` and never inferred later, because it separates
 	 * builder, gate, reconnaissance and recovery route statistics. Never model-authored.

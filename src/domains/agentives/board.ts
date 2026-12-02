@@ -189,7 +189,11 @@ function submissionSummaryLine(summary: DerivationSummary): string | null {
 		clauses.length > 0 ? ` (${clauses.join("; ")}; exposure reflects cursor delivery, not proof of reading)` : "";
 	const subs = `${summary.total} ${summary.total === 1 ? "submission" : "submissions"}`;
 	const discs = `${summary.discoveries} ${summary.discoveries === 1 ? "discovery" : "discoveries"}`;
-	return `Submissions: ${subs}, ${discs}${note}`;
+	const best =
+		summary.best === undefined
+			? ""
+			: `; best ${summary.best.member}#${summary.best.id} (${summary.best.metric ?? summary.best.check}=${summary.best.value}, ${summary.best.direction})`;
+	return `Submissions: ${subs}, ${discs}${best}${note}`;
 }
 
 function disputed(entries: ReadonlyArray<BoardEntry>): Set<string> {
@@ -296,7 +300,7 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 			const check =
 				body.check === undefined
 					? "check none"
-					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : `=${body.check.value}`}`;
+					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : ` ${body.check.metric ?? "value"}=${body.check.value}`}`;
 			const tag =
 				classified === undefined || classified.classification === "distinct" || classified.source === undefined
 					? "distinct"
@@ -306,7 +310,8 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 							? `derived from ${classified.source.member}#${classified.source.id} (after cursor exposure)`
 							: `independent reproduction of ${classified.source.member}#${classified.source.id} (without cursor exposure)`;
 			const prefix = body.midRun === true ? "mid-run submission" : "submission";
-			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)} ${check} [${tag}]`;
+			const retention = body.retention === undefined ? "" : ` (${body.retention})`;
+			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check} [${tag}]`;
 		}
 		default:
 			return null;

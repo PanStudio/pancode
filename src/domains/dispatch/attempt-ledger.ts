@@ -4,8 +4,10 @@
 import { existsSync } from "node:fs";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
+import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
+import { measureDeclaredCheck } from "../../tools/verify/measure.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
@@ -20,6 +22,7 @@ import {
 	memberPageSource,
 	recordSubmission,
 	type SeatJoin,
+	type SubmissionFact,
 	submissionCheckSummary,
 	submissionGitFacts,
 	visibleEntries,
@@ -147,18 +150,43 @@ export function proposeFromSeat(
 	return { id: admitted.entry.id };
 }
 
+export type SubmissionSelectRule = NonNullable<DispatchRequest["submissionSelect"]>;
+
+/** Measure one worktree submission against a batch's `select` rule through S1's scalar measurement core. */
+export async function measureSubmissionSelect(
+	cwd: string,
+	select: SubmissionSelectRule,
+	shellSandbox?: MainSandboxPolicy,
+): Promise<NonNullable<SubmissionFact["check"]>> {
+	const measured = await measureDeclaredCheck({
+		cwd,
+		check: select.check,
+		metric: select.metric,
+		...(shellSandbox !== undefined ? { shellSandbox } : {}),
+	});
+	return {
+		id: select.check.slice(0, 128),
+		status: measured.ok ? "passed" : "failed",
+		metric: select.metric,
+		direction: select.direction,
+		...(measured.ok ? { value: measured.value } : {}),
+		...(measured.receipt !== undefined ? { receipt: measured.receipt } : {}),
+	};
+}
+
 export interface SubmitFromSeatContext {
 	projectCwd: string;
 	taskWorktree?: DispatchRequest["taskWorktree"];
 	resolvedVerification?: DispatchRequest["resolvedVerification"];
+	select?: SubmissionSelectRule;
 	settings?: EffectiveSettings;
 }
 
 /**
  * Answer a member's mid-run `submit` proposal: validate eligibility via the ledger's admission rules, require an
- * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, run declared host
- * checks under the candidate host-check sandbox policy, admit the `submit` entry through `proposeFromSeat`, and
- * synchronously append the host-stamped `submission` whose exposure entry is that `submit`.
+ * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, measure via S1's
+ * `measureDeclaredCheck` when `select` is declared (or run declared host checks), admit the `submit` entry through
+ * `proposeFromSeat`, and synchronously append the host-stamped `submission` whose exposure entry is that `submit`.
  */
 export async function submitFromSeat(
 	seat: AttemptLedgerSeat,
@@ -182,9 +210,11 @@ export async function submitFromSeat(
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
 	}
 	let check: ReturnType<typeof submissionCheckSummary>;
+	const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
 	const resolvedVerification = context.resolvedVerification;
-	if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
-		const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
+	if (context.select !== undefined) {
+		check = await measureSubmissionSelect(worktree.path, context.select, shellSandbox);
+	} else if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
 		const sharedVenv = hasSharedWorktreeVenv(worktree);
 		const hv = await runHostVerification({
 			runId: `${runId}-submit-${snapshot.commit.slice(0, 12)}`,
@@ -208,6 +238,7 @@ export async function submitFromSeat(
 			run: runId,
 			end: admitted.id,
 			midRun: true,
+			retention: "unreferenced",
 			seen: seat.confirmedCursor?.() ?? 0,
 			patch: facts.patch,
 			hunks: facts.hunks,

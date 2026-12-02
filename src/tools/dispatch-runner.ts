@@ -55,6 +55,7 @@ import type {
 	DispatchApplyWinnerExecutionSnapshot,
 	DispatchEnvelopeSummary,
 	DispatchLandExecutionSnapshot,
+	DispatchRunExecutionSnapshot,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -346,6 +347,43 @@ async function approveExternalReadRoots(
 		permitted.push(nextRequest);
 	}
 	return { permitted, rejectedExternal, approvedExternal };
+}
+
+async function runModeBatch(
+	deps: RegisteredDispatchToolDeps,
+	snapshot: DispatchRunExecutionSnapshot,
+	requests: ReadonlyArray<DispatchRequest>,
+	args: Record<string, unknown>,
+	signal: AbortSignal | undefined,
+	background: ReturnType<typeof createBackgroundSwitch>,
+	sessionId: string | null | undefined,
+): Promise<{ runs: CompletedRun[]; board: string | null; envelopeSummary: DispatchEnvelopeSummary | undefined }> {
+	const { mode, timeoutMs } = snapshot;
+	if (mode === "pipeline" && requests.length > 1) {
+		return {
+			runs: await runPipeline(deps, requests, timeoutMs, signal, sessionId, {
+				explicitPreserve: args.apply === "preserve",
+			}),
+			board: null,
+			envelopeSummary: undefined,
+		};
+	}
+	if (
+		mode === "sequential" ||
+		mode === "pipeline" ||
+		(requests.length === 1 && !snapshot.envelope && !snapshot.select)
+	) {
+		return {
+			runs: await runSequential(deps, requests, mode, timeoutMs, signal, background, sessionId),
+			board: null,
+			envelopeSummary: undefined,
+		};
+	}
+	const batch =
+		snapshot.writers === 1
+			? await runWriterLimitedBatch(deps, requests, timeoutMs, signal, sessionId, snapshot.envelope, snapshot.select)
+			: await runBatch(deps, requests, timeoutMs, signal, background, sessionId, snapshot.envelope, snapshot.select);
+	return { runs: batch.runs, board: batch.board, envelopeSummary: batch.envelope };
 }
 
 export async function runDispatchTool(
@@ -777,26 +815,9 @@ export async function runDispatchTool(
 		}
 
 		try {
-			let runs: CompletedRun[];
-			// Only the concurrent fan-out has peers, so only it has a board.
-			let board: string | null = null;
-			let envelopeSummary: DispatchEnvelopeSummary | undefined;
-			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
-					explicitPreserve: args.apply === "preserve",
-				});
-			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !snapshot.envelope)) {
-				// A single-task pipeline has nothing to thread, so it degrades to
-				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
-			} else {
-				const batch =
-					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId, snapshot.envelope)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId, snapshot.envelope);
-				({ runs, board, envelope: envelopeSummary } = batch);
-			}
-			runs = await withNotRetried(deps, runs);
+			const batchOutcome = await runModeBatch(deps, snapshot, requests, args, options?.signal, background, sessionId);
+			const runs = await withNotRetried(deps, batchOutcome.runs);
+			const { board, envelopeSummary } = batchOutcome;
 			const output = [
 				externalFailures,
 				formatDispatchOutput(

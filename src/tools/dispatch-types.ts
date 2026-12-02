@@ -96,6 +96,7 @@ export interface DispatchRunExecutionSnapshot {
 	readonly mode: DispatchMode;
 	readonly writers: 1 | undefined;
 	readonly envelope?: DispatchEnvelopeSettings;
+	readonly select?: DispatchCompeteSelect;
 	readonly review: DispatchReviewSettings | undefined;
 	readonly compete: DispatchCompeteSettings | undefined;
 	readonly council: DispatchCouncilSettings | undefined;

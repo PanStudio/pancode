@@ -33,10 +33,21 @@ export interface ClassifiedSubmission {
 	source?: DerivationSource;
 }
 
+export interface BestSubmission {
+	id: string;
+	member: string;
+	check: string;
+	metric?: string;
+	direction: "min" | "max";
+	value: number;
+}
+
 export interface DerivationSummary {
 	total: number;
 	discoveries: number;
 	items: ClassifiedSubmission[];
+	/** Best verified submission when measured submissions carry a finite value and direction (`min` or `max`). */
+	best?: BestSubmission;
 }
 
 /** A submission is verified when its declared check passed, or when no check was declared. */
@@ -80,6 +91,7 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 	const earlierVerified: Array<{ record: SubmissionRecord; endSeq: number; hunks: ReadonlySet<string> }> = [];
 	const items: ClassifiedSubmission[] = [];
 	let discoveries = 0;
+	let best: BestSubmission | undefined;
 
 	for (const candidate of ordered) {
 		const verified = isVerifiedSubmission(candidate);
@@ -125,10 +137,32 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 			verified,
 			...(source === undefined ? {} : { source }),
 		});
-		if (verified) earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
+		if (verified) {
+			earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
+			const check = candidate.check;
+			if (
+				check !== undefined &&
+				check.direction !== undefined &&
+				check.value !== undefined &&
+				Number.isFinite(check.value)
+			) {
+				const better =
+					best === undefined || (check.direction === "min" ? check.value < best.value : check.value > best.value);
+				if (better) {
+					best = {
+						id: candidate.id,
+						member: candidate.member,
+						check: check.id,
+						...(check.metric === undefined ? {} : { metric: check.metric }),
+						direction: check.direction,
+						value: check.value,
+					};
+				}
+			}
+		}
 	}
 
-	return { total: items.length, discoveries, items };
+	return { total: items.length, discoveries, items, ...(best === undefined ? {} : { best }) };
 }
 
 /**

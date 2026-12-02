@@ -287,6 +287,8 @@ const HOST_BODIES = {
 		end: EntryId,
 		/** Present and true when emitted mid-run in answer to a member's `submit` proposal. */
 		midRun: Type.Optional(Type.Boolean()),
+		/** How `commit` is retained: pinned by its preserved task branch (settlement) or unreferenced for git's prune window (mid-run). */
+		retention: Type.Optional(Type.Enum(["branch", "unreferenced"] as const)),
 		seen: Count(0),
 		patch: PatchId,
 		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),
@@ -295,6 +297,8 @@ const HOST_BODIES = {
 				{
 					id: Text(128),
 					status: Type.Enum(["passed", "failed", "skipped"] as const),
+					metric: Type.Optional(Text(200)),
+					direction: Type.Optional(Type.Enum(["min", "max"] as const)),
 					value: Type.Optional(Type.Number()),
 					receipt: Type.Optional(Digest),
 				},
