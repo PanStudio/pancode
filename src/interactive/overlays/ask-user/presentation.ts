@@ -9,10 +9,10 @@ import {
 } from "../../../domains/safety/decision-presentation.js";
 import { wrapTextWithAnsi } from "../../../engine/tui.js";
 import type { AskUserQuestion } from "../../../tools/ask-user.js";
-import { recommendedOptionEscapes, recommendedOptionIndex } from "../../../tools/ask-user.js";
+import { recommendedOptionEscapes } from "../../../tools/ask-user.js";
 import { dotSep, GLYPH, type PancodeToken, pancodeTheme } from "../../theme/index.js";
 import type { UnattendedCountdown } from "../../unattended-countdown.js";
-import { questionHasOptions, SEP, wrapLabeledValue } from "../ask-user-model.js";
+import { SEP, wrapLabeledValue } from "../ask-user-model.js";
 
 /**
  * The default title and border token for a local conversational answer.
@@ -46,39 +46,20 @@ function escapes(state: Pick<AskUserPresentationState, "questions">): boolean {
 function unattendedOutcome(state: Pick<AskUserPresentationState, "questions" | "presentation">): string {
 	if (operatorOnly(state)) return "closes this choice unanswered";
 	if (state.presentation.tier === "outward") return "declines this outward step";
-	if (escapes(state)) {
-		return state.questions.length === 1
-			? "declines the step outside the workspace"
-			: "declines the step outside the workspace and picks the other recommended options";
-	}
-	const withOptions = state.questions.filter(questionHasOptions).length;
-	if (withOptions === 0) return "leaves this to PanCode's judgment";
-	if (withOptions === state.questions.length) {
-		return withOptions > 1 ? "picks the recommended option for each question" : "picks the recommended option";
-	}
-	return "picks each recommended option, or leaves it to PanCode's judgment";
+	if (escapes(state)) return "declines the step outside the workspace";
+	return "closes unanswered (no option picked)";
 }
 
 /** The same outcome for one narrow row, with its subject: the choice itself when there is only one. */
 function unattendedOutcomeShort(state: Pick<AskUserPresentationState, "questions" | "presentation">): string {
 	if (operatorOnly(state)) return "it closes unanswered";
-	if (state.presentation.tier === "outward" || (escapes(state) && state.questions.length === 1))
-		return "PanCode declines";
-	if (escapes(state)) return "PanCode declines the step outside the workspace";
-	const only = state.questions.length === 1 ? state.questions[0] : undefined;
-	if (only === undefined) return "PanCode picks each recommended option";
-	const label = only.options?.[recommendedOptionIndex(only)]?.label;
-	return label === undefined ? "PanCode decides" : `PanCode picks ${label}`;
+	if (state.presentation.tier === "outward" || escapes(state)) return "PanCode declines";
+	return "it closes unanswered";
 }
 
-/** The option this question's timeout would take, while a timer is part of the round. */
-export function recommendedIndex(state: AskUserPresentationState, question: AskUserQuestion): number {
-	if (state.countdown === null || state.presentation.tier === "outward" || question.operator_only === true) return -1;
-	if (recommendedOptionEscapes(question)) return -1;
-	const index = recommendedOptionIndex(question);
-	const label = question.options?.[index]?.label ?? "";
-	// A label that already says it needs no second word.
-	return /\brecommended\b/iu.test(label) ? -1 : index;
+/** An unattended timeout never auto-picks an option. */
+export function recommendedIndex(_state: AskUserPresentationState, _question: AskUserQuestion): number {
+	return -1;
 }
 
 /**

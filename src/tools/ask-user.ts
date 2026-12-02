@@ -146,6 +146,8 @@ const NO_OPERATOR_MESSAGE =
 
 /** The answer to a free-text question nobody answered in time. */
 export const UNATTENDED_FREE_TEXT_ANSWER = "no answer: proceed with your best judgment";
+/** The answer to any ordinary question nobody answered before the unattended timer expired: no option is picked. */
+export const UNATTENDED_TIMED_OUT_ANSWER = "timed out, no answer";
 /**
  * The answer to an outward question nobody answered in time. A timeout only
  * ever denies, so an unanswered question about publishing or sending
@@ -539,9 +541,8 @@ function resolveUnattendedAnswers(
 		if (exposure === "outward") return [{ question: question.question, answer: UNATTENDED_OUTWARD_ANSWER, auto: true }];
 		if (recommendedOptionEscapes(question))
 			return [{ question: question.question, answer: UNATTENDED_ESCAPE_ANSWER, auto: true }];
-		const first = question.options?.[recommendedOptionIndex(question)]?.label;
-		if (first === undefined) return [{ question: question.question, answer: UNATTENDED_FREE_TEXT_ANSWER, auto: true }];
-		return [{ question: question.question, answer: first, options: [first], auto: true }];
+		// An unattended timeout never picks an option or widens scope; it closes unanswered.
+		return [{ question: question.question, answer: UNATTENDED_TIMED_OUT_ANSWER, auto: true }];
 	});
 }
 
@@ -832,11 +833,11 @@ function unattendedGuidance(
 		.filter((answer) => answer.auto === true)
 		.map((answer) => `- ${answer.question.split("\n")[0]?.trim() ?? answer.question} -> ${answer.answer}`);
 	return [
-		`The operator did not answer within ${unattended.afterSeconds} s, so PanCode answered for them and closed the interview. PanCode chose:`,
+		`The operator did not answer within ${unattended.afterSeconds} s, so the interview timed out with no answer. No option was picked:`,
 		...chosen,
 		exposure === "outward"
 			? "An outward question nobody answered is a no: do not take that step. Continue with the rest of the task, and name each unanswered outward step as an open decision in your final reply."
-			: "Each unanswered question took its recommended (first) option; a question without options means proceed on your best judgment. These are assumptions, not the operator's decisions: continue the task on them without asking again, and state each assumption in your final reply so the operator can revisit it.",
+			: "No option was chosen for the unanswered question(s): do not take an unapproved step or widen scope. Report what is waiting on the operator in your final reply.",
 		...(exposure !== "outward" &&
 		answers.some((answer) => answer.auto === true && answer.answer === UNATTENDED_ESCAPE_ANSWER)
 			? [

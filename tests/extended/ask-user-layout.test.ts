@@ -470,7 +470,10 @@ test("an unanswered round shows its countdown and closes as timed out; any key h
 	const idlePending = idle.ask([SAFE_DEFAULT_ROUND], undefined, {
 		unattended: { windowMs: 5_000, timers: clock.timers },
 	});
-	match(plain(idle.render(100)).join("\n"), /No answer in 0:05 picks the recommended option and PanCode continues/);
+	match(
+		plain(idle.render(100)).join("\n"),
+		/No answer in 0:05 closes unanswered \(no option picked\) and PanCode continues/,
+	);
 	clock.advance(5_000);
 	deepStrictEqual(await idlePending, { answers: [], timedOut: { afterSeconds: 5 } });
 
