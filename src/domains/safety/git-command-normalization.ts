@@ -185,7 +185,7 @@ export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean
 			}
 			const subcommand = words[index] ?? "";
 			const aliasTarget = aliases.get(subcommand.toLowerCase());
-			if (aliasTarget !== undefined && aliasTarget.trim().startsWith("!")) {
+			if (aliasTarget?.trim().startsWith("!")) {
 				if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
 				const restArgs = words.slice(index + 1).join(" ");
 				const body = restArgs.length > 0 ? `${aliasTarget.trim().slice(1)} ${restArgs}` : aliasTarget.trim().slice(1);
