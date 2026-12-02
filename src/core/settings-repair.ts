@@ -34,6 +34,7 @@ export interface SettingsRepairResult {
 export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
+	suggestedKey?: string;
 }
 
 export interface UnknownSettingsKeyRepairResult {
@@ -144,6 +145,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 		keys: unknowns.map((issue) => ({
 			path: issue.path,
 			...(issue.line !== undefined ? { line: issue.line } : {}),
+			...(issue.suggestedKey !== undefined ? { suggestedKey: issue.suggestedKey } : {}),
 		})),
 	};
 }

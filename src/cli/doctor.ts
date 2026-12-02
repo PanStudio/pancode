@@ -616,7 +616,8 @@ export async function collectDoctorFindings(options: DoctorCollectOptions = {}):
 }
 
 function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
-	return entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	return entry.suggestedKey !== undefined ? `${base} — did you mean ${entry.suggestedKey}?` : base;
 }
 
 async function repairUnknownKeysInFile(
