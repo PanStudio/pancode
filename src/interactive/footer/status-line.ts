@@ -110,6 +110,11 @@ function fitNoticeWords(text: string, width: number): string {
 	return whole === null ? truncateToWidth(text, room, GLYPH.ellipsis, false) : `${whole}${GLYPH.ellipsis}`;
 }
 
+/** Cut a Row 1 phrase to its room, never below one cell. */
+function fitRoom(text: string, room: number): string {
+	return truncateToWidth(text, Math.max(1, room), GLYPH.ellipsis, false);
+}
+
 /** Maximum full path length shown verbatim at >= 112 cols before preferring `~/…/<parent>/<dir>`. */
 const CWD_FULL_MAX_CELLS = 24;
 
@@ -189,36 +194,22 @@ export function renderPhaseSegment(
 			const base = width >= 96 ? "route unavailable" : "unavailable";
 			const label =
 				why.length > 0 && room >= visibleWidth(base) + 4 + Math.min(12, visibleWidth(why)) ? `${base}: ${why}` : base;
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", label)}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", label)}`, room);
 		}
 		if (readiness?.health === "down") {
-			return truncateToWidth(
+			return fitRoom(
 				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", `cannot reach ${clean(readiness.connectionId)}`)}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
+				room,
 			);
 		}
 		if (readiness?.lastStop === "error" || (status.phase === "ended" && status.summary?.stopReason === "error")) {
-			return truncateToWidth(
+			return fitRoom(
 				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", width >= 96 ? "last turn failed" : "failed")}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
+				room,
 			);
 		}
 		if (readiness?.lastStop === "no_answer") {
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", "no answer")}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", "no answer")}`, room);
 		}
 		const bg = state.background?.[0];
 		if (bg !== undefined) {
@@ -226,7 +217,7 @@ export function renderPhaseSegment(
 			const text = elapsed
 				? `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}${sep}${theme.fg("counter", elapsed)}`
 				: `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}`;
-			return truncateToWidth(text, Math.max(1, room), GLYPH.ellipsis, false);
+			return fitRoom(text, room);
 		}
 		// The same live runs the Fleet band counts, a plan as one run, whether or not the band shows: hiding the count
 		// beside a visible band left the footer reading `✓ ready` alone while a plan ran.
@@ -243,7 +234,7 @@ export function renderPhaseSegment(
 			const countText = counts.join(sep);
 			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${countText}`;
 			if (visibleWidth(withReady) <= room) return withReady;
-			return truncateToWidth(countText, Math.max(1, room), GLYPH.ellipsis, false);
+			return fitRoom(countText, room);
 		}
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
@@ -277,12 +268,7 @@ export function renderPhaseSegment(
 			const left = status.retry?.dueAt !== undefined ? formatWaitClock(Math.max(0, status.retry.dueAt - now)) : clock;
 			const label = width < 80 ? (count ? `retry ${count}` : "retry") : count ? `retrying (${count})` : "retrying";
 			const tail = `${sep}${theme.fg("counter", left)}`;
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.phaseRetry)} ${theme.fg("warning", label)}${tail}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.phaseRetry)} ${theme.fg("warning", label)}${tail}`, room);
 		}
 		case "stuck":
 			return withClock(theme.fg("warning", GLYPH.warn), width >= 80 ? "no output" : "quiet", {
