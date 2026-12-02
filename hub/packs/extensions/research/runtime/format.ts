@@ -4,7 +4,228 @@
 import { aaLabel } from "./grader.ts";
 import { renderUsdLimit, renderUsdSpend } from "./render.ts";
 import type { ResearchCampaignView } from "./report.ts";
-import type { ResearchAgentAutonomy, ResearchCost, ResearchDirection } from "./types.ts";
+import type {
+	ResearchAgentAutonomy,
+	ResearchCost,
+	ResearchDirection,
+	ResearchGateResult,
+	ResearchGateTally,
+} from "./types.ts";
+
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
+const SEPARATOR_LINE = /^[\s=\-_─━═*•·]+$/u;
+const GATE_SUMMARY_MAX_CHARS = 240;
+const GATE_DISPLAY_MAX_CHARS = 120;
+
+function stripAnsi(text: string): string {
+	return text.replace(ANSI_ESCAPE, "");
+}
+
+function matchCount(clause: string, pattern: RegExp): number | undefined {
+	const match = pattern.exec(clause);
+	return match?.[1] === undefined ? undefined : Number.parseInt(match[1], 10);
+}
+
+function parseNodeTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	let current: Record<string, number> = {};
+	let last: Record<string, number> | undefined;
+	const commit = (): void => {
+		if (current.pass !== undefined || current.fail !== undefined) last = current;
+		current = {};
+	};
+	for (const line of lines) {
+		const match = /^(?:ℹ|#)\s+(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\s+(\d+(?:\.\d+)?)$/u.exec(line);
+		if (match !== null) {
+			const key = match[1] as string;
+			const value = match[2] as string;
+			if (key !== "duration_ms" && key !== "suites") current[key] = Number.parseInt(value, 10);
+		} else if (line.length > 0) {
+			commit();
+		}
+	}
+	commit();
+	if (last === undefined) return undefined;
+	const passed = last.pass ?? 0;
+	const failed = (last.fail ?? 0) + (last.cancelled ?? 0);
+	const skipped = (last.skipped ?? 0) + (last.todo ?? 0);
+	const total = last.tests ?? passed + failed + skipped;
+	return { passed, failed, ...(skipped > 0 ? { skipped } : {}), total, runner: "node:test" };
+}
+
+function parseVitestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	for (let index = lines.length - 1; index >= 0; index -= 1) {
+		const match = /^Tests\s+(.+?)\s*\((\d+)\)$/u.exec(lines[index] as string);
+		if (match === null) continue;
+		const clause = match[1] as string;
+		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
+		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
+		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
+		const t = matchCount(clause, /\b(\d+)\s+todo\b/u);
+		if (p === undefined && f === undefined && s === undefined && t === undefined) continue;
+		const passed = p ?? 0;
+		const failed = f ?? 0;
+		const skipped = (s ?? 0) + (t ?? 0);
+		return {
+			passed,
+			failed,
+			...(skipped > 0 ? { skipped } : {}),
+			total: Number.parseInt(match[2] as string, 10),
+			runner: "vitest",
+		};
+	}
+	return undefined;
+}
+
+function parseJestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	for (let index = lines.length - 1; index >= 0; index -= 1) {
+		const match = /^Tests:\s+(.+?),\s*(\d+)\s+total$/u.exec(lines[index] as string);
+		if (match === null) continue;
+		const clause = match[1] as string;
+		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
+		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
+		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
+		const pending = matchCount(clause, /\b(\d+)\s+pending\b/u);
+		const todo = matchCount(clause, /\b(\d+)\s+todo\b/u);
+		if (p === undefined && f === undefined && s === undefined && pending === undefined && todo === undefined) continue;
+		const passed = p ?? 0;
+		const failed = f ?? 0;
+		const skipped = (s ?? 0) + (pending ?? 0) + (todo ?? 0);
+		return {
+			passed,
+			failed,
+			...(skipped > 0 ? { skipped } : {}),
+			total: Number.parseInt(match[2] as string, 10),
+			runner: "jest",
+		};
+	}
+	return undefined;
+}
+
+function parseCargoTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	let matched = false;
+	let passed = 0;
+	let failed = 0;
+	let ignored = 0;
+	for (const line of lines) {
+		const match = /^test result:\s+(?:ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored\b/u.exec(line);
+		if (match === null) continue;
+		matched = true;
+		passed += Number.parseInt(match[1] as string, 10);
+		failed += Number.parseInt(match[2] as string, 10);
+		ignored += Number.parseInt(match[3] as string, 10);
+	}
+	if (!matched) return undefined;
+	return {
+		passed,
+		failed,
+		...(ignored > 0 ? { skipped: ignored } : {}),
+		total: passed + failed + ignored,
+		runner: "cargo test",
+	};
+}
+
+function parsePytestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	for (let index = lines.length - 1; index >= 0; index -= 1) {
+		const match = /^=*\s*(.+?)\s+in\s+\d+(?:\.\d+)?s(?:\s+\([^)]*\))?\s*=*$/u.exec(lines[index] as string);
+		if (match === null) continue;
+		const clause = match[1] as string;
+		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
+		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
+		const err = matchCount(clause, /\b(\d+)\s+errors?\b/u);
+		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
+		const xf = matchCount(clause, /\b(\d+)\s+xfailed\b/u);
+		const xp = matchCount(clause, /\b(\d+)\s+xpassed\b/u);
+		if (p === undefined && f === undefined && err === undefined && s === undefined) continue;
+		const passed = (p ?? 0) + (xp ?? 0);
+		const failed = (f ?? 0) + (err ?? 0);
+		const skipped = (s ?? 0) + (xf ?? 0);
+		return {
+			passed,
+			failed,
+			...(skipped > 0 ? { skipped } : {}),
+			total: passed + failed + skipped,
+			runner: "pytest",
+		};
+	}
+	return undefined;
+}
+
+function parseGoTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
+	let passed = 0;
+	let failed = 0;
+	let skipped = 0;
+	for (const line of lines) {
+		const match = /^---\s+(PASS|FAIL|SKIP):\s+\S+/u.exec(line);
+		if (match === null) continue;
+		if (match[1] === "PASS") passed += 1;
+		else if (match[1] === "FAIL") failed += 1;
+		else skipped += 1;
+	}
+	if (passed + failed + skipped > 0) {
+		return {
+			passed,
+			failed,
+			...(skipped > 0 ? { skipped } : {}),
+			total: passed + failed + skipped,
+			runner: "go test",
+		};
+	}
+	let pkgOk = 0;
+	let pkgFail = 0;
+	for (const line of lines) {
+		const match = /^(ok|FAIL)\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))/u.exec(line);
+		if (match === null) continue;
+		if (match[1] === "ok") pkgOk += 1;
+		else pkgFail += 1;
+	}
+	if (pkgOk + pkgFail > 0) {
+		return { passed: pkgOk, failed: pkgFail, total: pkgOk + pkgFail, runner: "go test" };
+	}
+	return undefined;
+}
+
+function formatGateTally(tally: ResearchGateTally): string {
+	const parts: string[] = [];
+	if (tally.passed > 0 || tally.failed === 0) parts.push(`${tally.passed} passed`);
+	if (tally.failed > 0 || (tally.passed === 0 && (tally.skipped ?? 0) === 0)) parts.push(`${tally.failed} failed`);
+	if (tally.skipped !== undefined && tally.skipped > 0) parts.push(`${tally.skipped} skipped`);
+	return parts.join(", ");
+}
+
+function clipText(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 3)}...` : text;
+}
+
+/**
+ * Summarize a gate check's output into a parsed test-runner tally when recognized (node:test, vitest, jest,
+ * pytest, cargo test, go test) or the last meaningful non-empty lines otherwise.
+ */
+export function summarizeGateOutput(text: string): { tally?: ResearchGateTally; summary: string } {
+	const lines = stripAnsi(text)
+		.split(/\r?\n/u)
+		.map((line) => line.trim());
+	const tally =
+		parseNodeTestTally(lines) ??
+		parseVitestTally(lines) ??
+		parseJestTally(lines) ??
+		parseCargoTestTally(lines) ??
+		parsePytestTally(lines) ??
+		parseGoTestTally(lines);
+	if (tally !== undefined) return { tally, summary: formatGateTally(tally) };
+	const meaningful = lines.filter((line) => line.length > 0 && !SEPARATOR_LINE.test(line));
+	const summary = clipText(meaningful.slice(-2).join(" | "), GATE_SUMMARY_MAX_CHARS);
+	return { summary };
+}
+
+function formatGateResult(gate: ResearchGateResult): string {
+	const status = `${gate.check} ${gate.passed ? "pass" : "fail"}`;
+	const details: string[] = [];
+	if (gate.exitCode !== undefined && gate.exitCode !== null) details.push(`exit ${gate.exitCode}`);
+	const note = gate.tally !== undefined ? formatGateTally(gate.tally) : clipText(gate.summary, GATE_DISPLAY_MAX_CHARS);
+	if (note.length > 0) details.push(note);
+	else if (gate.exitCode === null && gate.execution.length > 0) details.push(gate.execution);
+	return details.length > 0 ? `${status} (${details.join(", ")})` : status;
+}
 
 /**
  * One line for a grade. Given the objective, an `unchanged` verdict whose interval excludes zero is named for what
@@ -84,10 +305,7 @@ export function campaignStatusLines(view: ResearchCampaignView): string[] {
 		);
 	for (const iteration of view.iterations) {
 		const graded = iteration.grade !== null ? `; ${describeGrade(iteration.grade, objective)}` : "";
-		const gates =
-			iteration.gates.length > 0
-				? `; gates ${iteration.gates.map((gate) => `${gate.check} ${gate.passed ? "pass" : "fail"}`).join(", ")}`
-				: "";
+		const gates = iteration.gates.length > 0 ? `; gates ${iteration.gates.map(formatGateResult).join(", ")}` : "";
 		lines.push(
 			`  it-${String(iteration.iteration).padStart(4, "0")}  ${iteration.outcome}${graded}${gates}${autonomyText(iteration.autonomy)}; cost ${costText(iteration.cost)}${iteration.outcome !== "ratcheted" && iteration.detail.length > 0 && iteration.grade === null ? `; ${iteration.detail}` : ""}`,
 		);
