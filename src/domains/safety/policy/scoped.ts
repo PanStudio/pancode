@@ -32,8 +32,10 @@ import {
 	YOLO_SANDBOX_REQUIRED_RULE_ID,
 } from "../policy-floor-scripts.js";
 import { type createStartupPathChecker, EXECUTION_TOOLS, startupPathPolicyInput } from "../policy-write-landing.js";
+import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import { mutationCandidates } from "../skill-authority.js";
+import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
 import { YOLO_FLOOR_RULE_IDS } from "../yolo-floor.js";
 import type { createEngineAuthority } from "./authority.js";
 import { baseDecision, gateDecision, resolveVerifyJudgment } from "./decisions.js";
@@ -315,6 +317,8 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		if (decision.kind !== "allow" || scope?.scriptSandbox !== "sandboxed") return decision;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
+		if (decision.ruleId === HUB_CONFIRM_RULE_ID && judgedCommand !== null && isStandaloneHubStateMutation(judgedCommand))
+			return decision;
 		const places = () => outwardPlaces(scope, callCwd);
 		if (yoloRequiredSandbox(rawCall, call, classify(call), judgedCommand, scope, places) !== "sandboxed") return decision;
 		const shellSandbox = {

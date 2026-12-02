@@ -19,6 +19,8 @@ import {
 	snapshotRecoverableRule,
 } from "../policy-damage-resort.js";
 import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-engine.js";
+import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
+import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
 import { type DecisionBase, gateDecision } from "./decisions.js";
 
 /** What {@link OperatorDefaultScope} resolves to for one evaluation. */
@@ -158,7 +160,16 @@ export function createEngineResort(
 		} else if (deferred !== null) {
 			out = { ...out, reasons: [...out.reasons, ...deferred.reasons] };
 		}
-		if (resort.contained) {
+		// A standalone `pancode hub` or `pancode archive import` mutation writes
+		// `.pancode/` and PanCode's state/config dirs, which the sandbox binds
+		// read-only; keeping it sandboxed guarantees failure and forces a second card.
+		const uncontainedHubMutation =
+			resort.readOnly !== true &&
+			deferred === null &&
+			out.ruleId === HUB_CONFIRM_RULE_ID &&
+			base.command !== undefined &&
+			isStandaloneHubStateMutation(base.command);
+		if (resort.contained && !uncontainedHubMutation) {
 			out = {
 				...out,
 				shellSandbox: {
