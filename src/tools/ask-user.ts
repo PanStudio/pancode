@@ -981,6 +981,10 @@ export async function closeAskUserInterviewOnAssistantTurn(
 	const now = new Date().toISOString();
 	policy.status = "complete";
 	policy.cancelled = false;
+	// Mid-turn work (`stopReason === "toolUse"`) auto-closes the finished interview
+	// without blocking a later, distinct question in the same turn from reaching the
+	// operator or headless `--answers` file.
+	if (message.stopReason === "toolUse") policy.asksAfterClose = true;
 	policy.endedAt = policy.endedAt ?? now;
 	policy.updatedAt = now;
 	await persistAskUserTranscript(policy, options);
