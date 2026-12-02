@@ -25,10 +25,9 @@
 - Over ACP a no-answer turn returns the stop reason `refusal`, so other ACP clients do not treat it as complete. Its cause travels in the turn's metadata, and a reopened session replays it the same way.
 - Writing an artifact (plan, review or report) no longer ends the turn. The model writes it, then closes with a short reply. A worker that writes several artifacts hands every one of them back.
 - A Copilot conversation that ended on `finish` is saved, so the next process continues it without sending the whole transcript again.
-- A resumed or retried session answers a tool call that PanCode stopped in the middle of. The model reads that the call may have partly run and to check its effects before running it again, and the transcript shows one notice per interrupted turn.
+- A resumed or retried session answers a tool call that PanCode stopped in the middle of. The model reads that the call may have partly run and to check its effects before running it again, and gets one notice per interrupted turn.
 - A stalled stream that ignores its abort is cut at most 5 seconds later.
 - The model is warned once when 5 or fewer calls are left of a turn's soft tool-call budget. A turn the budget stops reads "Stopped at call budget", never Done.
-- `read` warns when a whole-file read takes more than 75% of the turn's remaining budget or half of the context window.
 - Closing replies state what is done or left, without next-step announcements.
 
 ### Approvals and questions
@@ -43,19 +42,17 @@
 - When several decisions wait, the rail shows a chip for each.
 - `p` in `/decisions` pins the calls allowed this session in the footer, for this process only.
 - Fleet run approval keeps isolation and budget beside its buttons, and says so when the terminal is too short to dispatch.
-- An `ask_user` question nobody answers closes as "timed out, no answer". It never picks an option, installs anything or widens scope.
+- An `ask_user` question nobody answers closes as "timed out, no answer". It never picks an option or widens scope.
 - A typed Enter cannot pick an answer as an `ask_user` question opens, and a question still on screen closes when another tool starts.
 - `operator_only` questions run as their own rounds after an interview closes.
+- A later `ask_user` question still reaches the operator or the `--answers` file after an interview closes itself mid-turn. A standalone question is kept in its own interview transcript.
 - A malformed `ask_user` call is refused in one line that names the field.
 - The footer tells work that needs approval or input from work that is running, queued or waiting.
-- Alt+U shows notices in full. Startup warnings and `/trust` notices also go to the transcript.
-- A prompt submitted during startup and rejected stays editable, with a notice.
 
 ### Panes
 
 - Panes run only inside the pane host PanCode opens. `--with-panes`, `pancode panes theme`, `panes install --if-missing`, the `interface.panes.notifications` setting and pane-host toasts are gone.
 - `pancode panes install` downloads nothing when the pinned host is present, unless `--force`. Its `--json` carries `ok`, `version`, `skipped`, `pruned`, `failureKind` and `message`, and the installers print its result.
-- `pancode doctor` reports the pane mode, socket, binary, layout and journal directory.
 - The `panes` tool names panes and tabs, never host ids. It opens, focuses, renames, resizes, zooms, parks, wakes, arranges, closes, shows, hands off, sends, waits and reads.
 - It opens the files, workers, board, logs and shell views beside, below, in a tab or in the background, and arranges them as columns, rows, a grid, main-left or main-top.
 - A model's `focus` and `zoom` always ask the operator, at yolo too. They are denied when nobody is there, and the safety judge cannot clear them.
@@ -78,7 +75,7 @@
 - When no compete candidate wins, the candidate diffs and recovery refs are reported, without secret-bearing files. The `apply_winner` card shows the branch, destination, mode and subject.
 - `fleet land --discard` works on a compete group and archives its candidates under `refs/pancode/compete`. Merged, clean task worktrees and compete checkpoints that are merged or older than 14 days are pruned at startup and when a task lands.
 - A task that forbids writes is also refused for an added seat whose output is a written artifact. Read-only seats are exempt.
-- Tools a worker's recipe lacks, including MCP tools, are named before it runs.
+- MCP tools a task names that its worker's recipe lacks are named before it runs.
 - A verifier stopped by the environment or the network is reported as not run. It counts neither as a code failure nor as green.
 - Read-only and council runs record which paths they read.
 - A dispatch result reports the approvals the operator gave. The dispatch card shows the estimate and the hard stop.
@@ -87,18 +84,23 @@
 - A fleet result that cannot be saved is reported as `result_not_saved` by monitor, list, wait and stop. A fleet resume verifies sealed records and reruns from the first step it cannot verify.
 - The dispatch board groups a resumed session's runs under the current session.
 - A `thinking` level PanCode maps to another is reported once per session, and an implicit `off` is not reported.
+- Council seats that declare no writes, and architect seats with `intent.write_roots: []`, run read-only and answer inline without a write or artifact grant.
+- A pipeline stage that ends with partial changes hands them to the next tester, verifier or reviewer stage instead of stopping the pipeline.
+- A run whose worker has answered while the host still verifies it no longer shows as dead.
+- Checks a worker was refused show as not run in the reviewer's evidence. The dispatch result counts the package checks that need the main session.
+- Reviewers without declared write roots run read-only, also in a parallel batch, and a writer conflict names the role of each worker.
+- A coder added to a collective with no declared write roots stays a writer, and the result shows its admission notices.
 
 ### Sessions and rewind
 
 - Resuming warns when the kept model was rejected before or is missing from the catalog, and names the configured chat model.
-- A snapshot is taken before a task branch lands. Rewinding to it resets HEAD when you are still on that branch.
+- A snapshot is taken before a task branch lands. Rewinding to it resets HEAD when you are still on the branch it landed onto.
 - Each turn that changes files gets its own rewind point. After `/rewind` the model gets one note with the snapshot and the files it restored.
 - The rewind list counts gitignored files apart.
 - `/export` covers the whole active branch, including turns before a compaction. A capped HTML export keeps the first prompt and the newest turns and says what it left out.
 - `session remove` deletes the session's memory bank. Its telemetry stays until retention removes it.
 - `PanCode-Decision` commit trailers carry only decisions recorded since the previous commit.
-- `/trust` works after `/restart`.
-- An armed skill is released when its package is removed, disabled or untrusted.
+- Compaction keeps one line for each decision, commit and file the session authored, and keeps separate findings apart.
 
 ### ACP and headless runs
 
@@ -119,7 +121,7 @@
 - A skill the hub offers during a turn is installed only after the operator approves it. An unanswered or timed-out question never installs or declines a skill.
 - `/skill` opens the hub on project scope when a folder's packs are all project scope.
 - `hub install ./plugin --project` says when a missing workspace trust is the reason a requirement is inactive.
-- A remote index that returns 404 falls back to the bundled index with a notice. A local path, a scoped list and `--from` skip the remote refresh.
+- A remote index that returns 404 says the bundled index is in use, unless a verified index is kept. A local-path install and a list that is scoped or uses `--from` skip the remote refresh.
 - `hub list` shows the installed copy's version and says when the bundled copy is newer. Startup says so once when a loaded pack is behind.
 - A project-scope install says that it waits for `/trust`.
 - A failed install save rolls back.
@@ -127,6 +129,7 @@
 - `extension:research` 0.1.8 reports each gate's exit code and test tally and does not count interrupted iterations against the limit. It marks kept results "noise not measured" when the A/A check is inconclusive, refuses a `--scope` that lies wholly inside protected paths, and deletes its unused branch when nothing was kept.
 - `extension:campaign` 0.1.7 fails an entry that declares `not_done` or whose probe fails or finds no records. It reports which `--answers` rules matched and the question that ended an unscripted entry.
 - `extension:arena` 0.1.1 tells voters to show the contenders' real diffs and gives the saved diff's path after the vote. `extension:music` 0.1.1 plays in PanCode's pane host.
+- An armed skill is released when its package is removed, disabled or untrusted.
 
 ### Trust, extensions and MCP
 
@@ -134,26 +137,27 @@
 - The trust review includes package manifests, `mcp.json` and `SKILL.md`. It names files it left out because they are symlinked or over 64 KiB.
 - An unchanged approved package stays trusted when another is installed, and a partly refused trust says which part failed. `/trust` also lists untrusted MCP servers.
 - A retired extension's hooks fail closed until `/trust` and `/reload`. `ask_user` and `finish` still work.
-- Tool schemas stay fixed until `/new` or `/restart`.
+- `/reload` says that tool schemas stay fixed until `/new` or `/restart`.
 - `extensions list --json` has a `trust` field, and an extension's write roots are created when first needed.
 - `/mcp trust` takes `--network`, `--allow <host:port>`, `--surface` and `--hash`. Trusting or untrusting a server refreshes the live gateway at once.
 - `/reload` refreshes the catalogs of trusted MCP servers that were added or changed, for at most 10 seconds each, and reports problems. An MCP skill card names the skill and its digest.
 - A plugin MCP server that another one shadows is a warning. The gateway says so when nested arguments arrive as null.
+- `/trust` works after `/restart`.
+- An extension's `test` and `validate` cards say that they run package code.
+- Extension commands that read (such as `pancode arena show`) run inside an agent sandbox, where `.pancode/` is read-only. Commands that write still refuse.
+- An invalid `.pancode/mcp.yaml` write is refused before its card.
 
 ### Safety and sandbox
 
 - A project script counts as a check only when its name says so and nothing in its name writes: `fix`, `format`, `gen`, `update`, `write`, `record`, `snapshot`, `bless`, `accept`, `build`, `clean`, `seed` and `migrate`, with or without `auto` or `re`, are never checks. A `run_script` call with environment variables is judged as the command it runs.
 - Mount points the bubblewrap sandbox creates for absent startup paths, and the placeholders it creates for absent git config files, are tracked per process, host and PID namespace, so a shared home on NFS or inside Apptainer never removes another launch's mount. A damaged record is moved aside and nothing is removed because of it.
 - An egress approval card can no longer appear after its turn has ended. Closing a turn records its unanswered egress asks.
-- Standalone `pancode hub` state verbs and `archive import` run outside the sandbox after one confirmation, and chained hub commands are refused.
-- An extension's `test` and `validate` cards say that they run package code.
-- An invalid `.pancode/mcp.yaml` write is refused before its card.
-- Git aliases set on the command line, through `GIT_CONFIG_*`, `--config-env` or a nested `sh -c` are inspected, and nesting deeper than three levels is blocked. An unknown git subcommand takes a snapshot first.
+- Standalone `pancode hub` state verbs and `archive import` run outside the sandbox after one confirmation. A chained hub command stays in the sandbox.
+- Git aliases set on the command line, through `GIT_CONFIG_*`, `--config-env` or a nested `sh -c` are inspected, and nesting deeper than three levels is blocked. At default autonomy an unknown git subcommand takes a snapshot first.
 - A git command that changes the stash asks, and the safety judge cannot clear it.
 - Cards say when a `pkill` or `killall` matches by pattern and when a sandbox escape starts a background or long-running process.
 - The safety judge no longer reads script and `package.json` excerpts that information-flow rules bar.
 - A worker's sandboxed `cd` outside the workspace no longer asks on its own.
-- Every check a bash command's clean exit attests is recorded, reading `set -e` and `;`.
 - Egress cards show the tool and command, and one card lists all of a preset's origins. Each origin is admitted on its own, and answers last until the session ends or restarts.
 - An egress refusal tells an operator's no from a timeout and from policy.
 - On Linux, when `TMPDIR` names a writable directory other than `/tmp`, sandboxed main-session commands see it as `/tmp`.
@@ -162,6 +166,8 @@
 - A nested `pancode` in a sandboxed agent shell keeps its state and cache under `TMPDIR`, and a child shell's `pancode` is the running build.
 - Cancel ends a bash command's whole process tree on Linux, including detached children. A command that only leaves a detached wrapper behind no longer holds the turn.
 - Secrets are masked in more shapes: `aws configure set` credentials, quoted CLI passwords, more provider keys, quoted `Authorization` headers and command substitutions. Shell references in a quoted header, and usage and timing figures, are no longer masked.
+- Backticks and `$(...)` in a quoted heredoc fed on its own to `python`, `python3`, `node`, `cat` or `tee` no longer trip the safety floor.
+- `git worktree remove` and `prune` work in the sandbox for linked worktrees in scratch, inside the workspace or with a deleted checkout.
 
 ### Settings, install and the desktop app
 
@@ -173,17 +179,20 @@
 - The desktop app repairs an invalid Windows launcher record after checking the shortcut's target, and resolves its background state folder through symlinks.
 - A crafted SVG can no longer stall the desktop app's board view.
 - An `@`-referenced image over 20 MB names the limit and its size.
-- `config export` names the machine-bound keys it left out, in its header, output and JSON. The `config import` preview compares against the raw file.
+- `config export` names the machine-bound keys it left out, in its header, output and JSON. The `config import` preview shows current values only for keys your settings file sets, so a default reads as an addition.
 - `copilot-sdk` connections default to the `long_context` tier when the model lists it. `contextTier: default` opts out.
 - Doctor never suggests removing another install.
 - The usage tabs show recorded Copilot premium requests. A partial API equivalent names the unpriced models and their share.
 - The workspace picker reloads layered settings for the folder you pick.
 - The desktop app's lifecycle log records the idle-exit time and why it stopped.
+- `pancode programs install` reports a tool root it cannot write as an install failure.
 
 ### Keyboard and terminals
 
 - PanCode detects the terminal or multiplexer it runs in and adapts its shortcuts: a leader key where the host takes Alt, layout and macOS Option aliases, and hints on the quick-help card. `pancode doctor` reports the key host and includes a tmux extended-keys hint.
 - `interface.keybindings` is in Settings and reloads live. The new keyboard and terminals guide covers each host.
+- Alt+U shows notices in full. Startup warnings and `/trust` notices also go to the transcript.
+- A prompt submitted during startup and rejected stays editable, with a notice.
 
 ### Tools and data
 
@@ -193,6 +202,7 @@
 - The codewiki resolves Python absolute imports against `src/` and `from` imports of submodules.
 - `/context init` writes config rules that name each file exactly, and the handbook header says which workers read it.
 - The board records figures and datasets that tools name, without opening the dock first.
+- `read` warns when a whole-file read takes more than 75% of the turn's remaining budget or half of the context window.
 
 ### CI and release
 
@@ -201,7 +211,7 @@
 ### Dependencies
 
 - react-router 8.5.3, minimatch 11.0.10, `ws` 8.23.0 and `cross-spawn` 7.1.0, which close the advisories against the earlier versions.
-- `@earendil-works/pi-agent-core` is gone: PanCode runs every agent on its own loop, and pi-ai and pi-tui stay at 1.7.0. Doctor's engine check and the desktop System page no longer read it.
+- `@earendil-works/pi-agent-core` is gone: PanCode runs every agent on its own loop, and pi-ai and pi-tui stay at 1.7.0. Doctor's engine check and the desktop System page no longer read it, and the version report drops its pi-agent-core field.
 
 ## 0.9.5 - 2026-11-30
 
