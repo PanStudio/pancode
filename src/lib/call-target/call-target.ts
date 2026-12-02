@@ -256,7 +256,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	credential_present: ["name", "source", "file"],
 	write: ["path"],
 	edit: ["path"],
-	bash: ["command", "cwd", "timeout_ms", "output_policy"],
+	bash: ["command", "url", "cwd", "timeout_ms", "output_policy"],
 	git: [
 		"op",
 		"mode",
@@ -293,7 +293,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
 	web_read: ["url", "timeout_ms", "max_bytes", "format"],
 	web_fetch: ["url", "method", "timeout_ms", "max_bytes", "format"],
-	run_script: ["interpreter", "script", "args", "interpreter_args", "cwd", "timeout_ms", "inputs", "outputs"],
+	run_script: ["interpreter", "script", "url", "args", "interpreter_args", "cwd", "timeout_ms", "inputs", "outputs"],
 	pancode_docs: ["query", "limit"],
 	pancode_hub: ["query", "kind", "ref", "limit", "offset"],
 	data: ["op", "path", "format", "offset", "limit", "columns", "pointer", "sample_rows", "max_rows"],

@@ -334,7 +334,7 @@ export function createRegistryRun(reg: RegistryScope) {
 						? { operatorYolo: true as const }
 						: {}),
 					...(decision.policy?.shellSandbox !== undefined
-						? { shellSandbox: reg.shellSandboxPolicy(decision.policy.shellSandbox, options) }
+						? { shellSandbox: reg.shellSandboxPolicy(decision.policy.shellSandbox, options, call) }
 						: {}),
 					...(landing !== undefined && landing !== null ? { hookLanding: landing } : {}),
 					...(deps.flow !== undefined && !reg.trueYolo()

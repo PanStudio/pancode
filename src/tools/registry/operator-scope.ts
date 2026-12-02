@@ -158,6 +158,7 @@ export function createOperatorScopes(reg: RegistryScope) {
 	const shellSandboxPolicy = (
 		roots: { workspace: string; scratchRoots: ReadonlyArray<string>; readOnly?: true },
 		options: ToolInvokeOptions | undefined,
+		sourceCall?: ClassifierCall,
 	): MainSandboxPolicy => {
 		const scope = { workspace: roots.workspace, scratchRoots: roots.scratchRoots, ...shellSandboxScope(deps) };
 		return shellEgress.apply(
@@ -168,6 +169,7 @@ export function createOperatorScopes(reg: RegistryScope) {
 					})
 				: mainSandboxPolicy(scope),
 			options,
+			sourceCall,
 		);
 	};
 	/**

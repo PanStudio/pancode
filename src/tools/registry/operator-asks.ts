@@ -5,6 +5,7 @@ import type { EgressOrigin, EgressPresetPacks } from "../../core/sandbox/egress/
 import {
 	egressGrants,
 	egressPresetForOrigin,
+	egressPresetOrigins,
 	installedEgressPresetPacks,
 	originKey,
 } from "../../core/sandbox/egress/policy.js";
@@ -95,6 +96,7 @@ export function createShellEgress(
 		key: string,
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
+		sourceCall?: ClassifierCall,
 	): Promise<boolean | "unasked"> => {
 		const url =
 			origin.port === 443
@@ -102,18 +104,37 @@ export function createShellEgress(
 				: origin.port === 80
 					? `http://${origin.host}/`
 					: `tcp://${origin.host}:${origin.port}`;
-		const call: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
+		const probe: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
+		const sourceCommand =
+			typeof sourceCall?.args?.command === "string" && sourceCall.args.command.trim().length > 0
+				? sourceCall.args.command
+				: undefined;
+		const sourceScript =
+			typeof sourceCall?.args?.script === "string" && sourceCall.args.script.trim().length > 0
+				? sourceCall.args.script
+				: undefined;
+		const cardArgs: Record<string, unknown> = {
+			url,
+			...(sourceCommand !== undefined ? { command: sourceCommand } : {}),
+			...(sourceScript !== undefined ? { script: sourceScript } : {}),
+		};
+		const call: ClassifierCall = Object.freeze({
+			tool: sourceCall?.tool ?? ToolNames.Bash,
+			args: Object.freeze(cardArgs),
+		});
 		const preset = egressPresetForOrigin(origin);
+		const bundleKeys = preset !== null ? egressPresetOrigins(preset) : [key];
+		const targetLabel = preset !== null && bundleKeys.length > 1 ? `${bundleKeys.join(", ")} (preset ${preset})` : key;
 		const packs = preset !== null ? presetPacks?.[preset] : undefined;
 		const how = "Settings -> Safety -> Sandbox, pancode configure --settings, or user settings.yaml";
 		const grantNote =
 			preset !== null
 				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants it for good (${how}).`
 				: `safety.egress.main.allow grants it for good (${how}).`;
-		const detail = `Allow your session's sandboxed commands to connect to ${key}? Approving lasts until this session ends; ${grantNote}`;
+		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends; ${grantNote}`;
 		const admission = evaluateAdmission({
 			principal: "main",
-			effects: [call],
+			effects: [probe],
 			safety: deps.safety,
 			autonomy: "default",
 			confirmationRuleId: SHELL_EGRESS_RULE_ID,
@@ -127,7 +148,7 @@ export function createShellEgress(
 			...admission.decision,
 			kind: "ask",
 			confirmationRuleId: SHELL_EGRESS_RULE_ID,
-			rejection: { short: `Sandboxed command wants network access: ${key}`, detail, hints: [DENY_HINT] },
+			rejection: { short: `Sandboxed command wants network access: ${targetLabel}`, detail, hints: [DENY_HINT] },
 		};
 		const meta: PermissionRequiredMeta = {
 			requestId: queue.nextRequestId(),
@@ -176,6 +197,7 @@ export function createShellEgress(
 		origin: EgressOrigin,
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
+		sourceCall?: ClassifierCall,
 	): Promise<boolean | "session" | "unasked"> => {
 		const key = originKey(origin);
 		const state = session(options);
@@ -189,14 +211,18 @@ export function createShellEgress(
 			deps.unattendedAsks?.() === true
 		)
 			return "unasked";
-		const askKey = `${sessionKey(options)}\u0000${key}`;
+		const preset = egressPresetForOrigin(origin);
+		const bundleKeys = preset !== null ? egressPresetOrigins(preset) : [key];
+		const askKey = `${sessionKey(options)}\u0000${preset !== null ? `preset:${preset}` : key}`;
 		const pending = asks.get(askKey);
 		if (pending !== undefined) return await pending;
-		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks)).then((outcome) => {
-			if (outcome === true) state.granted.add(key);
-			else if (outcome === false) state.denied.add(key);
-			return outcome;
-		});
+		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks, sourceCall)).then(
+			(outcome) => {
+				if (outcome === true) for (const entry of bundleKeys) state.granted.add(entry);
+				else if (outcome === false) for (const entry of bundleKeys) state.denied.add(entry);
+				return outcome;
+			},
+		);
 		asks.set(askKey, asked);
 		try {
 			return await asked;
@@ -212,7 +238,11 @@ export function createShellEgress(
 		 * with the operator's grants and the origins approved this session, and
 		 * asks the operator about any other while the call runs.
 		 */
-		apply(policy: MainSandboxPolicy, options: ToolInvokeOptions | undefined): MainSandboxPolicy {
+		apply(
+			policy: MainSandboxPolicy,
+			options: ToolInvokeOptions | undefined,
+			sourceCall?: ClassifierCall,
+		): MainSandboxPolicy {
 			const settings = deps.sandboxEgress?.();
 			if (settings === undefined || settings.main.mode === "open") return policy;
 			if (settings.main.mode === "off") return { ...policy, network: false };
@@ -222,7 +252,7 @@ export function createShellEgress(
 				...policy,
 				egress: {
 					grants: egressGrants(settings.main.allow, settings.main.presets, session(options).granted),
-					ask: (origin) => requestApproval(origin, options, presetPacks),
+					ask: (origin) => requestApproval(origin, options, presetPacks, sourceCall),
 					denyHint:
 						"the operator can allow it when asked, or add it to safety.egress.main.presets or safety.egress.main.allow in Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml",
 					...(presetPacks !== undefined ? { presetPacks } : {}),
