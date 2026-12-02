@@ -184,8 +184,9 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
  * its quotes dropped, where only `config` as the program's verb counts.
  */
 export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
-	const texts = [command];
-	if (/<<(?!<)/u.test(command)) texts.push(...withoutDataHeredocBodies(command, "all", "rails").split(/\r?\n/u));
+	const effective = withoutNonShellQuotedHeredocs(command);
+	const texts = [effective];
+	if (/<<(?!<)/u.test(effective)) texts.push(...withoutDataHeredocBodies(effective, "all", "rails").split(/\r?\n/u));
 	return texts.some((text) =>
 		shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)),
 	);
