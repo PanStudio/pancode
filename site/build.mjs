@@ -215,7 +215,10 @@ const repository = product.repository.replace(/\/$/, "");
 const releaseHeading = (await readFile(join(root, "..", "CHANGELOG.md"), "utf8")).match(/^## (.+)$/m)?.[1] ?? "";
 if (!releaseHeading.startsWith(`${product.version} `))
 	throw new Error(`CHANGELOG.md's first section is not ${product.version}: ${releaseHeading}`);
-const releaseNotes = `${repository}/blob/${ref}/CHANGELOG.md#${releaseHeading.toLowerCase().replace(/[^\w\- ]/g, "").replaceAll(" ", "-")}`;
+const releaseNotes = `${repository}/blob/${ref}/CHANGELOG.md#${releaseHeading
+	.toLowerCase()
+	.replace(/[^\w\- ]/g, "")
+	.replaceAll(" ", "-")}`;
 const sourceMap = new Map([
 	...index.map((item) => [item.source, docUrl(item.path)]),
 	...articles.map((item) => [`site/${item.folder}/${item.source}`, item.url]),
