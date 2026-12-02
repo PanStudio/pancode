@@ -658,45 +658,6 @@ function captureCompeteCandidates(input: {
 	return { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate, commitsByCandidate };
 }
 
-async function mergeCompeteWinnerYolo(input: {
-	root: string;
-	group: string;
-	planHash: string | undefined;
-	worktree: CandidateWorktree;
-	winnerRef: NonNullable<GateDecisionArtifact["winner"]>;
-	recorded: { artifact: GateDecisionArtifact };
-	verdictId: string | null | undefined;
-	board: ContestBoard | null;
-	mergeWinner: typeof mergeWinnerBranch;
-	recordDecision: (draft: GateDecisionDraft) => Promise<{ artifact: GateDecisionArtifact; path: string }>;
-}): Promise<{ applied: boolean; needsDecision?: string }> {
-	const merge = input.mergeWinner(input.root, input.worktree.branch);
-	if (!merge.ok) {
-		return {
-			applied: false,
-			needsDecision: `winner candidate ${competeCandidateTag(input.worktree.index, input.worktree.member)} merge was refused (${merge.reason}); its branch ${input.worktree.branch} is preserved`,
-		};
-	}
-	try {
-		await input.recordDecision({
-			group: input.group,
-			topology: "compete",
-			cycle: 1,
-			outcome: "yolo-applied",
-			subjects: [input.winnerRef.subject],
-			winner: input.winnerRef,
-			confirmation: { id: input.recorded.artifact.id, digest: input.recorded.artifact.integrity.digest },
-			detail: `yolo applied ${input.worktree.branch} under dispatch plan ${input.planHash ?? "unavailable"}`,
-		});
-		if (input.verdictId) input.board?.recordDecision(input.verdictId, "apply");
-	} catch (error) {
-		throw new Error(
-			`winner ${input.worktree.branch} merged but yolo application evidence failed: ${competeErrorMessage(error)}; branch preserved for recovery`,
-		);
-	}
-	return { applied: true };
-}
-
 /**
  * Best-of-N compete: N candidate builders run the same task in isolated
  * scratch git worktrees, each candidate's work is committed on its branch, a
@@ -940,14 +901,7 @@ export async function runCompete(
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
 			const { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate, commitsByCandidate } =
-				captureCompeteCandidates({
-					deps,
-					base,
-					group,
-					root,
-					worktrees,
-					candidateRuns,
-				});
+				captureCompeteCandidates({ deps, base, group, root, worktrees, candidateRuns });
 			const packetWorktrees =
 				teamSize > 1 ? worktrees.map((worktree, position) => ({ ...worktree, index: position + 1 })) : worktrees;
 			const judgePacket = buildCompeteJudgePacket(packetWorktrees, candidateEvidence);
@@ -1028,20 +982,29 @@ export async function runCompete(
 				const { recorded, verdictId } = await recordVerdictDecision("winner", detail, packet, winnerRef, judge);
 				winner = { ...identity, applied: false };
 				if (autonomy !== "yolo") return finishOutcome(winner);
-				const applied = await mergeCompeteWinnerYolo({
-					root,
-					group,
-					planHash: base.plan?.hash,
-					worktree: pickedWorktree,
-					winnerRef,
-					recorded,
-					verdictId,
-					board,
-					mergeWinner: deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch,
-					recordDecision,
-				});
-				winner = { ...identity, applied: applied.applied };
-				return finishOutcome(winner, applied.needsDecision);
+				const merge = (deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch)(root, branch);
+				if (!merge.ok)
+					return finishOutcome(
+						winner,
+						`winner candidate ${competeCandidateTag(pick, member)} merge was refused (${merge.reason}); its branch ${branch} is preserved`,
+					);
+				try {
+					await recordDecision({
+						...gateBase,
+						outcome: "yolo-applied",
+						subjects: [winnerRef.subject],
+						winner: winnerRef,
+						confirmation: { id: recorded.artifact.id, digest: recorded.artifact.integrity.digest },
+						detail: `yolo applied ${branch} under dispatch plan ${base.plan?.hash ?? "unavailable"}`,
+					});
+					if (verdictId) board?.recordDecision(verdictId, "apply");
+				} catch (error) {
+					throw new Error(
+						`winner ${branch} merged but yolo application evidence failed: ${competeErrorMessage(error)}; branch preserved for recovery`,
+					);
+				}
+				winner = { ...identity, applied: true };
+				return finishOutcome(winner);
 			};
 			const noWinner = async (detail: string) => {
 				await recordVerdictDecision("no-winner", detail, judgePacket.digest);
@@ -1186,12 +1149,12 @@ export async function runCompete(
 	await board?.close(boardCloseOutcome, group);
 
 	if (finalizationErrors.length > 0) {
-		const unique = [...new Set(finalizationErrors)];
-		const suffix = unique.map(competeErrorMessage).join("; ");
-		if (primaryError !== null) {
-			throw new Error(`${competeErrorMessage(primaryError)}; compete finalization also failed: ${suffix}`);
-		}
-		throw new Error(`compete finalization failed: ${suffix}`);
+		const suffix = [...new Set(finalizationErrors)].map(competeErrorMessage).join("; ");
+		throw new Error(
+			primaryError !== null
+				? `${competeErrorMessage(primaryError)}; compete finalization also failed: ${suffix}`
+				: `compete finalization failed: ${suffix}`,
+		);
 	}
 	if (primaryError !== null) throw primaryError;
 	if (outcome === null) throw new Error("compete lifecycle produced no outcome");
