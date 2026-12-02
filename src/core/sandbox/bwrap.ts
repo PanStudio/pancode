@@ -115,6 +115,8 @@ function restrictionVisibility(
 export function buildBwrapInvocation(
 	spec: SandboxInvocationSpec,
 	bwrapPath: string = DEFAULT_BWRAP_PATH,
+	pdeathsigHelper: string | null = null,
+	ownerPid: number | null = process.pid,
 ): SandboxInvocation {
 	const args: string[] = ["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts"];
 	if (!spec.network) args.push("--unshare-net");
@@ -278,13 +280,18 @@ export function buildBwrapInvocation(
 			: spec.seccompFilter === SECCOMP_FILTER_STDIN
 				? ` ${fd}<&0 0</dev/null`
 				: ` ${fd}<"$filter"`;
+	const armPdeathsig = retry && pdeathsigHelper !== null && pdeathsigHelper.length > 0;
 	return {
 		file: "/bin/sh",
 		args: [
 			"-c",
-			retry ? PDEATHSIG_BOOTSTRAP : `filter=$1; shift; exec "$@"${source}`,
+			armPdeathsig ? PDEATHSIG_BOOTSTRAP : retry ? retryingLaunch(source) : `filter=$1; shift; exec "$@"${source}`,
 			"pancode-sandbox",
-			...(retry ? [retryingLaunch(source)] : []),
+			...(armPdeathsig
+				? [pdeathsigHelper, ownerPid !== null ? String(ownerPid) : "", retryingLaunch(source)]
+				: retry
+					? [""]
+					: []),
 			spec.seccompFilter ?? "",
 			...(retry ? [vanishableSpans.join(" ")] : []),
 			bwrapPath,
@@ -298,17 +305,11 @@ export function buildBwrapInvocation(
  * bwrap's own `--die-with-parent` watches its direct parent (this shell), not PanCode: without this,
  * `kill -9` on PanCode or an abrupt worker exit reparents the wrapper shell to init and orphans the
  * sandboxed command. `exec setpriv` preserves this process's PID and parent, and re-checking `$PPID`
- * closes the window before `prctl` runs.
+ * against the TS-supplied owner PID closes the window between fork and `prctl`.
  */
 const PDEATHSIG_BOOTSTRAP = [
-	"script=$1; shift; ppid=$PPID",
-	"for sp in /usr/bin/setpriv /bin/setpriv; do",
-	'	if [ -x "$sp" ]; then',
-	'		sh=/bin/sh; [ -n "$BASH_VERSION" ] && [ -x /bin/bash ] && sh=/bin/bash',
-	'		exec "$sp" --pdeathsig KILL "$sh" -c "$script" pancode-sandbox "$ppid" "$@"',
-	"	fi",
-	"done",
-	'exec /bin/sh -c "$script" pancode-sandbox "" "$@"',
+	"sp=$1; owner=$2; script=$3; shift 3",
+	'exec "$sp" --pdeathsig KILL /bin/sh -c "$script" pancode-sandbox "$owner" "$@"',
 ].join("\n");
 
 /**

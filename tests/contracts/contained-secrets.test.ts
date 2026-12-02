@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runBashCommand } from "../../src/core/bash-exec.js";
-import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import { pdeathsigHelperPath, sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { buildBwrapInvocation } from "../../src/core/sandbox/bwrap.js";
 import {
 	holdsNamedCredential,
@@ -328,6 +328,68 @@ test("under bwrap a masked launch's timeout and abort still reach the command th
 	});
 	strictEqual(aborted.aborted, true);
 	ok(existsSync(join(cwd, "abort.txt")), "the abort's SIGTERM reached the command");
+});
+
+test("under bwrap a masked launch dies when its parent is SIGKILLed and falls back cleanly without setpriv", async (t) => {
+	const availability = sandboxAvailability();
+	const helper = pdeathsigHelperPath();
+	if (!availability.available || availability.backend !== "bwrap" || helper === null) {
+		t.skip("requires Linux bwrap with setpriv --pdeathsig");
+		return;
+	}
+	// Null helper (old util-linux / busybox setpriv) must still run masked launches without calling setpriv.
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-pdeathsig-")));
+	const fake = fakeBwrap(root);
+	const fallback = buildBwrapInvocation(fakeSpec(root, "echo ok"), fake, null, process.pid);
+	strictEqual(
+		fallback.args.some((arg) => arg.includes("setpriv")),
+		false,
+	);
+	strictEqual(spawnSync(fallback.file, fallback.args, { encoding: "utf8" }).stdout.trim(), "ok");
+
+	// Live kill -9 of a parent running a masked bwrap command kills sh, bwrap and the inner sleep.
+	const cwd = join(root, "proj");
+	mkdirSync(cwd, { recursive: true });
+	writeFileSync(join(cwd, ".env"), "SECRET=1\n");
+	const ready = join(cwd, "ready");
+	const survived = join(cwd, "survived");
+	const driver = join(root, "parent.mts");
+	writeFileSync(
+		driver,
+		[
+			`import { runBashCommand } from ${JSON.stringify(join(process.cwd(), "src/core/bash-exec.ts"))};`,
+			`import { mainSandboxPolicy } from ${JSON.stringify(join(process.cwd(), "src/core/sandbox/main-session.ts"))};`,
+			`const shellSandbox = mainSandboxPolicy({ workspace: ${JSON.stringify(cwd)}, scratchRoots: [] });`,
+			`await runBashCommand("echo ready > ${ready}; sleep 6; echo yes > ${survived}", { cwd: ${JSON.stringify(cwd)}, shellSandbox, timeoutMs: 30000 });`,
+		].join("\n"),
+	);
+	const parent = spawn(process.execPath, ["--import", "tsx", "--import", "./tests/harness/tmp-root.ts", driver], {
+		stdio: "ignore",
+	});
+	t.after(() => {
+		try {
+			parent.kill("SIGKILL");
+		} catch {}
+	});
+	for (let i = 0; i < 200 && !existsSync(ready); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+	ok(existsSync(ready), "sandboxed command started");
+	const shPid = Number(readFileSync(`/proc/${parent.pid}/task/${parent.pid}/children`, "utf8").trim().split(/\s+/u)[0]);
+	const bwrapPid = Number(readFileSync(`/proc/${shPid}/task/${shPid}/children`, "utf8").trim().split(/\s+/u)[0]);
+	parent.kill("SIGKILL");
+	await new Promise((resolve) => parent.once("close", resolve));
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	const alive = (pid: number): boolean => {
+		if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	strictEqual(alive(shPid), false, "wrapper sh must die with SIGKILLed parent");
+	strictEqual(alive(bwrapPid), false, "bwrap must die with wrapper sh");
+	strictEqual(existsSync(survived), false, "inner command must not outlive parent");
 });
 
 test("task worktrees nested in a checkout past the walk budget leave its .env and their own secrets masked", () => {
