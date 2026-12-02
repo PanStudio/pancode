@@ -15,7 +15,7 @@ test("model ids resolve to their training family through gateway prefixes and al
 	const cases: Array<[string, string]> = [
 		["mini/qwen3.8-27b-iq4r-v4", "alibaba"],
 		["openrouter/qwen/qwen3-coder", "alibaba"],
-		["claude-sonnet-4-5", "anthropic"],
+		["claude-sonnet-5-5", "anthropic"],
 		["bedrock/us.anthropic.claude-opus-4", "anthropic"],
 		["gpt-5-codex", "openai"],
 		["o3-mini", "openai"],
@@ -38,7 +38,7 @@ test("a second opinion takes a reachable model of another family, never one of t
 	const main = { connection: "gw", model: "qwen3-27b" };
 	const route = chooseSecondOpinionRoute(main, [
 		{ connection: "gw", model: "qwen3-coder", health: "healthy", available: true },
-		{ connection: "down", model: "claude-sonnet-4-5", health: "down", available: true },
+		{ connection: "down", model: "claude-sonnet-5-5", health: "down", available: true },
 		{ connection: "gw", model: "gemma-3-27b", health: "healthy", available: true },
 		{ connection: "other", model: "gpt-5", health: "healthy", available: true },
 		{ connection: "alias", model: "smart", health: "healthy", available: true },

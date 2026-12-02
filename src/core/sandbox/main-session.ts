@@ -1316,7 +1316,12 @@ function planMainSandboxLaunch(
 		policy.readOnly === true
 			? { readOnlyPaths: [], masks: [], mountPoints: [] }
 			: startupPathProtection(
-					[policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots].map(physicalSandboxPath),
+					[
+						policy.secretRoots.workspace,
+						...policy.secretRoots.scratchRoots.filter(
+							(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+						),
+					].map(physicalSandboxPath),
 					availability.backend,
 				);
 	const homeCacheMask =

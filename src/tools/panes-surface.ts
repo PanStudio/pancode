@@ -5,11 +5,12 @@ import { PANE_PEER_IDS } from "../core/pane-peers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
 import {
-	type BoundKeyboardTarget,
+	type BoundFocusTarget,
+	type BoundZoomTarget,
+	type KeyboardTargetMiss,
 	PANE_INTERRUPT_KEYS,
 	PANES_VIEWS,
 	type PanesOperations,
-	type ResolvedKeyboardTarget,
 } from "../domains/panes/operations.js";
 import { PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { StringEnum } from "../engine/ai.js";
@@ -25,7 +26,8 @@ import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
  * the exact target identity the operator approved.
  */
 export type BoundKeyboardAdmission =
-	| { kind: "resolved"; target: BoundKeyboardTarget }
+	| { kind: "focus"; target: BoundFocusTarget }
+	| { kind: "zoom"; target: BoundZoomTarget; zoomMode: "on" | "off" }
 	| { kind: "refused"; message: string };
 
 const boundKeyboardAdmissions = new WeakMap<Record<string, unknown>, BoundKeyboardAdmission>();
@@ -37,10 +39,7 @@ export function consumeBoundKeyboardAdmission(args: Record<string, unknown>): Bo
 	return bound;
 }
 
-function formatKeyboardTargetRefusal(
-	action: "focus" | "zoom",
-	result: Exclude<ResolvedKeyboardTarget, { status: "resolved" }>,
-): string {
+function formatKeyboardTargetRefusal(action: "focus" | "zoom", result: KeyboardTargetMiss): string {
 	if (result.status === "not-found") {
 		return action === "focus"
 			? `panes: no pane or tab matches '${result.target}'`
@@ -62,42 +61,36 @@ export function createPanesAdmissionHooks(
 			const action = typeof rawArgs.action === "string" ? rawArgs.action : "";
 			if (action !== "focus" && action !== "zoom") return rawArgs;
 			const boundArgs: Record<string, unknown> = { ...rawArgs };
+			const bind = (entry: BoundKeyboardAdmission): Record<string, unknown> => {
+				boundKeyboardAdmissions.set(boundArgs, entry);
+				return boundArgs;
+			};
 			const rawTarget = typeof rawArgs.target === "string" ? rawArgs.target.trim() : "";
-			if (rawTarget.length === 0) {
-				boundKeyboardAdmissions.set(boundArgs, { kind: "refused", message: `panes: action=${action} requires target` });
-				return boundArgs;
+			if (rawTarget.length === 0) return bind({ kind: "refused", message: `panes: action=${action} requires target` });
+			if (action === "zoom") {
+				const zoomMode = rawArgs.zoom === "on" || rawArgs.zoom === "off" ? rawArgs.zoom : null;
+				if (zoomMode === null)
+					return bind({ kind: "refused", message: "panes: action=zoom requires zoom ('on' or 'off')" });
+				const resolved = await panes.resolveKeyboardTarget("zoom", rawTarget);
+				return bind(
+					resolved.status === "resolved"
+						? { kind: "zoom", target: resolved, zoomMode }
+						: { kind: "refused", message: formatKeyboardTargetRefusal("zoom", resolved) },
+				);
 			}
-			if (action === "zoom" && rawArgs.zoom !== "on" && rawArgs.zoom !== "off") {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: "panes: action=zoom requires zoom ('on' or 'off')",
-				});
-				return boundArgs;
-			}
-			if (!panes.resolveKeyboardTarget) {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: "panes: pane target resolution is unavailable in this session",
-				});
-				return boundArgs;
-			}
-			const resolved = await panes.resolveKeyboardTarget(action, rawTarget);
-			if (resolved.status === "resolved") {
-				boundKeyboardAdmissions.set(boundArgs, { kind: "resolved", target: resolved });
-			} else {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: formatKeyboardTargetRefusal(action, resolved),
-				});
-			}
-			return boundArgs;
+			const resolved = await panes.resolveKeyboardTarget("focus", rawTarget);
+			return bind(
+				resolved.status === "resolved"
+					? { kind: "focus", target: resolved }
+					: { kind: "refused", message: formatKeyboardTargetRefusal("focus", resolved) },
+			);
 		},
 
 		confirmationFor(args): ToolConfirmation | undefined {
 			const action = typeof args.action === "string" ? args.action : "";
 			if (action !== "focus" && action !== "zoom") return undefined;
 			const bound = boundKeyboardAdmissions.get(args);
-			if (bound?.kind !== "resolved" || bound.target.action !== action) return undefined;
+			if (bound?.kind !== action) return undefined;
 			return {
 				ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
 				detail: `Panos wants to move your keyboard to ${bound.target.name}`,

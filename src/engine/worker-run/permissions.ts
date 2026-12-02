@@ -104,6 +104,7 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 	 */
 	const endAtRefusalLimit = (reason: string): void => {
 		scope.permissionFailure = true;
+		scope.wakeRecoveryWait?.();
 		phase.endAfterRound(scope.workerModelRound + 1);
 		if (helperForcedChoiceAvailable) phase.forceResult("refusals");
 		const directive = workerRefusalReportDirective(helperForcedChoiceAvailable ? INTERNAL_HELPER_RESULT_TOOL : null);
@@ -186,6 +187,7 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 		} as PancodeWorkerEvent);
 		if (effectiveFail) {
 			scope.permissionFailure = true;
+			scope.wakeRecoveryWait?.();
 			registry.cancelParkedCalls(reason);
 			agent.abort();
 			return true;
@@ -496,6 +498,7 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 		} as PancodeWorkerEvent);
 		if (onPermission === "fail") {
 			scope.permissionFailure = true;
+			scope.wakeRecoveryWait?.();
 			registry.cancelParkedCalls(reason);
 			process.stderr.write(`[worker] ${reason}\n`);
 			agent.abort();

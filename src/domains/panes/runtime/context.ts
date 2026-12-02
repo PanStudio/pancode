@@ -55,8 +55,6 @@ export interface MuxOpenUtilityPaneRequest {
 	share?: number;
 	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
 	onRefused?: (reason: string) => void;
-	/** Reports the actual applied split share when an explicit `share` was clamped or capped. */
-	onShareApplied?: (applied: { share: number; capped: boolean; capReason?: "anchor-floor" | "dock-column" }) => void;
 	env?: Readonly<Record<string, string>>;
 	/**
 	 * Free text appended as the last argument. It travels in the pane's
@@ -81,11 +79,6 @@ export interface MuxOpenUtilityPaneRequest {
 	dock?: { slot: DockSlot; share?: number; hidden?: boolean; minCells?: number };
 }
 
-export interface AnchorlessParkedPane {
-	tabId: string;
-	share: number;
-}
-
 export interface MuxRuntimeContext {
 	detection: MuxDetection;
 	log: MuxLog;
@@ -93,8 +86,6 @@ export interface MuxRuntimeContext {
 	registry: MuxPaneRegistry;
 	anchorPaneId: string | null;
 	docks: DockController | null;
-	/** Tracks parked background panes when no anchor pane (and therefore no dock controller) exists. */
-	anchorlessParked: Map<string, AnchorlessParkedPane>;
 	ownedTabs: Map<string, MuxOwnedTab>;
 	exitedPanes: Map<string, { name: string; kind: MuxPaneKind; tabName: string }>;
 	failedUtilityPanes: Set<string>;

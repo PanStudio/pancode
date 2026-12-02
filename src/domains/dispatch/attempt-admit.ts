@@ -384,11 +384,12 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	if (req.contextSeed) persistWorkerContextSeed(req.contextSeed);
 	const queuedIdentity =
 		req.lineage === undefined && req.runIdHint !== undefined
-			? {
-					...attemptEventIdentity(req.runIdHint, req, lifecycle),
-					sessionId: req.ownerSessionId ?? null,
-					...fleetBoardFields(req, lifecycle, endpoint, placement),
-				}
+			? // The session follows the run id, the key order journals and the dispatch golden record.
+				Object.assign(
+					{ runId: req.runIdHint, sessionId: req.ownerSessionId ?? null },
+					attemptEventIdentity(req.runIdHint, req, lifecycle),
+					fleetBoardFields(req, lifecycle, endpoint, placement),
+				)
 			: null;
 	const launch = await rt.capacity.acquireDispatchLaunch(
 		req,

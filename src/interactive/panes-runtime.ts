@@ -25,9 +25,10 @@ import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
 import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
 import {
 	type MuxContract,
+	type MuxOpenedPaneRef,
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneRecord,
-	type MuxPaneRef,
+	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
 } from "../domains/panes/index.js";
 import {
@@ -170,6 +171,9 @@ async function openSingletonDockView(
 					: "the board dock is not wired in this session",
 		};
 	}
+	if (hidden && deps.mux.detection().self.paneId === null) {
+		return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
+	}
 	const opened = await controller.ensureOpen({
 		...(hidden ? { hidden: true } : {}),
 		...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
@@ -184,6 +188,9 @@ async function openSingletonDockView(
 		paneId: null,
 	};
 }
+
+/** Strip mux-internal tab/workspace ids so an opened pane ref spreads straight into `PanesOpenResult`. */
+const openedPlacement = ({ tabId: _tabId, workspaceId: _workspaceId, ...opened }: MuxOpenedPaneRef) => opened;
 
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const probe = deps.resolveBinaryPath ?? resolveBinary;
@@ -268,7 +275,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	 */
 	const openUtility = async (
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
-	): Promise<MuxPaneRef | { refused: string } | null> => {
+	): Promise<MuxOpenedPaneRef | { refused: string } | null> => {
 		let refused: string | null = null as string | null;
 		const ref = await deps.mux.openUtilityPane({
 			...request,
@@ -317,6 +324,12 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		}
 		if (!yaziController) {
 			return { status: "unavailable", reason: "the files pane return path is not ready" };
+		}
+		if (options.hidden && !deps.mux.available()) {
+			return { status: "unavailable", reason: unavailableReason(deps.mux) };
+		}
+		if (options.hidden && deps.mux.detection().self.paneId === null) {
+			return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
 		}
 		const pendingId = beginPendingOpen(preset.id);
 		try {
@@ -544,9 +557,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						};
 					}
 					const pendingId = beginPendingOpen(effectiveName);
-					let effectiveShare = appliedShare;
-					let shareCapped = false;
-					let shareCapReason: "anchor-floor" | "dock-column" | undefined;
 					try {
 						const ref = await openUtility({
 							argv,
@@ -558,11 +568,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(request.where !== undefined ? { where: request.where } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(appliedShare !== undefined ? { share: appliedShare } : {}),
-							onShareApplied: (applied) => {
-								effectiveShare = applied.share;
-								shareCapped = applied.capped;
-								shareCapReason = applied.capReason;
-							},
 						});
 						if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
 						if ("refused" in ref) return { status: "refused", reason: ref.refused };
@@ -572,10 +577,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(validatedName !== undefined ? { name: effectiveName } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(request.where !== undefined ? { where: request.where } : {}),
-							...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
-							...(shareCapped ? { shareCapped: true } : {}),
-							...(shareCapReason !== undefined ? { shareCapReason } : {}),
-							paneId: ref.paneId,
+							...openedPlacement(ref),
 						};
 					} finally {
 						pendingOpens.delete(pendingId);
@@ -588,9 +590,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const collision = await checkOpenNames(deps.mux, label, resolvedTab);
 				if (collision !== null) return { status: "refused", reason: collision };
 				const pendingId = beginPendingOpen(label);
-				let effectiveShare = appliedShare;
-				let shareCapped = false;
-				let shareCapReason: "anchor-floor" | "dock-column" | undefined;
 				try {
 					const ref = await openUtility({
 						argv,
@@ -600,23 +599,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						...(request.where !== undefined ? { where: request.where } : {}),
 						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 						...(appliedShare !== undefined ? { share: appliedShare } : {}),
-						onShareApplied: (applied) => {
-							effectiveShare = applied.share;
-							shareCapped = applied.capped;
-							shareCapReason = applied.capReason;
-						},
 					});
 					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 					if ("refused" in ref) return { status: "refused", reason: ref.refused };
-					return {
-						status: "opened",
-						label,
-						name: label,
-						...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
-						...(shareCapped ? { shareCapped: true } : {}),
-						...(shareCapReason !== undefined ? { shareCapReason } : {}),
-						paneId: ref.paneId,
-					};
+					return { status: "opened", label, name: label, ...openedPlacement(ref) };
 				} finally {
 					pendingOpens.delete(pendingId);
 				}

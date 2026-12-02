@@ -26,7 +26,6 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	TranscriptContext,
-	Transport,
 	Usage,
 } from "@earendil-works/pi-ai";
 import type { Static } from "typebox";
@@ -41,9 +40,6 @@ export type AgentToolCall = ToolCall;
 
 /** How the tool calls of one assistant message run: one at a time, or prepared in order and then run together. */
 export type ToolExecutionMode = "sequential" | "parallel";
-
-/** How many queued messages one drain point takes: every one, or only the oldest. */
-export type QueueMode = "all" | "one-at-a-time";
 
 /** A tool's final or partial result. */
 export interface AgentToolResult<T = JsonValue | undefined> {
@@ -210,11 +206,6 @@ export type PrepareNextTurnWithContext = (
 	signal?: AbortSignal,
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
-/** Runs after `turn_end` when the run continues; the same hook without the completed turn. */
-export type PrepareNextTurn = (
-	signal?: AbortSignal,
-) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
-
 /** The state a new agent starts from; `systemPrompt` and `tools` become the leading system message. */
 type AgentInitialState = Partial<Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">>;
 
@@ -229,10 +220,7 @@ export interface AgentOptions {
 	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
 	beforeToolCall?: (context: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined>;
 	finishTurn?: FinishTurn;
-	prepareNextTurn?: PrepareNextTurn;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext;
-	steeringMode?: QueueMode;
-	followUpMode?: QueueMode;
 	/** Forwarded to providers for cache-aware backends. */
 	sessionId?: string;
 	/** The longest provider-requested retry delay a request sits out. */
@@ -253,13 +241,9 @@ export interface EngineAgent {
 	getApiKey?: ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
 	onPayload?: SimpleStreamOptions["onPayload"] | undefined;
 	finishTurn?: FinishTurn | undefined;
-	prepareNextTurn?: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
 	sessionId?: string | undefined;
-	transport: Transport;
 	maxRetryDelayMs?: number | undefined;
-	steeringMode: QueueMode;
-	followUpMode: QueueMode;
 	/** The current run's abort signal, if a run is active. */
 	readonly signal: AbortSignal | undefined;
 	/** Listeners are awaited in subscription order and count toward the run's settlement. */

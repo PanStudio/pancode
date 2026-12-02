@@ -22,7 +22,7 @@ test("the Claude SDK runtime sends each model the thinking form the catalog says
 	deepStrictEqual(options("claude-haiku-5-5", "off"), { thinking: { type: "disabled" } });
 	deepStrictEqual(options("claude-haiku-5-5", "medium"), { thinking: adaptive, effort: "medium" });
 	// A budget model gets its token budget and no effort level.
-	deepStrictEqual(options("claude-sonnet-4-5", "medium"), {
+	deepStrictEqual(options("claude-haiku-4-5", "medium"), {
 		thinking: { type: "enabled", budgetTokens: 8192, display: "summarized" },
 	});
 });

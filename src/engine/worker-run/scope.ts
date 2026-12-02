@@ -80,6 +80,18 @@ export interface WorkerRunScope {
 	contractResponseFormat: Record<string, unknown> | undefined;
 	permissionFailure: boolean;
 	activeEscalation: ActiveEscalation | null;
+	/** Requests the run sent again in place after a transient failure (GAP 2). */
+	recoveryAttempts: number;
+	/** Where the current attempt's messages start; null before a retry, when the failed request is the attempt. */
+	recoveryAttemptFrom: number | null;
+	/** What the run's in-place retries have waited, which the provider-wait budget bounds. */
+	recoveryWaitedMs: number;
+	/** A failed run's agent_end, held off the output while its request goes out again after `delayMs`. */
+	heldRunEnd: { event: Extract<AgentEvent, { type: "agent_end" }>; message: string; delayMs: number } | null;
+	/** The retry's continue is starting, so its agent_start stays off the output. */
+	recoveryResuming: boolean;
+	/** Aborts an in-flight recovery backoff wait when a bound, seal or stop fires during the delay. */
+	wakeRecoveryWait: (() => void) | null;
 	readonly registry: ReturnType<typeof createWorkerToolRegistry>;
 	readonly agent: ReturnType<typeof createEngineAgent>["agent"];
 	readonly safety: ReturnType<typeof prepareNativeWorker>["safety"];

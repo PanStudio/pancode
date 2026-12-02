@@ -135,12 +135,12 @@ test("Anthropic call and target retention override the existing environment fall
 	const previous = process.env.PANCODE_ANTHROPIC_CACHE_RETENTION;
 	process.env.PANCODE_ANTHROPIC_CACHE_RETENTION = "long";
 	try {
-		const fallback = JSON.stringify(await request(anthropic, "claude-sonnet-4-5"));
+		const fallback = JSON.stringify(await request(anthropic, "claude-sonnet-5-5"));
 		ok(fallback.includes('"ttl":"1h"'));
-		const short = JSON.stringify(await request(anthropic, "claude-sonnet-4-5", "short"));
+		const short = JSON.stringify(await request(anthropic, "claude-sonnet-5-5", "short"));
 		ok(short.includes('"type":"ephemeral"'));
 		strictEqual(short.includes('"ttl":"1h"'), false);
-		const disabled = JSON.stringify(await request(anthropic, "claude-sonnet-4-5", "long", "none"));
+		const disabled = JSON.stringify(await request(anthropic, "claude-sonnet-5-5", "long", "none"));
 		strictEqual(disabled.includes("cache_control"), false);
 	} finally {
 		if (previous === undefined) delete process.env.PANCODE_ANTHROPIC_CACHE_RETENTION;
