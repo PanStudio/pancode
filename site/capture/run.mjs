@@ -252,9 +252,11 @@ function prepareHome(dir, scenario) {
 // configured scenario adds the one copilot connection as chat and fleet default; a
 // `login` scenario starts from the login alone, so first launch or guided setup
 // finds it. Settings stay as the scenario lists them.
-// A scenario's own `copilot` (model and source) overrides the shared spec, so captures can show a model mix.
+// A configured scenario's own `copilot.model` and `copilot.source` override the shared spec, so captures can show a
+// model mix; a login take configures nothing, so it keeps the shared model and source.
 function copilotOf(scenario) {
-	return { ...spec.copilot, ...scenario.copilot };
+	const { model, source } = scenario.profile === "configured" ? (scenario.copilot ?? {}) : {};
+	return { ...spec.copilot, ...(model ? { model } : {}), ...(source ? { source } : {}) };
 }
 
 function writeCopilotHome(home, scenario) {
