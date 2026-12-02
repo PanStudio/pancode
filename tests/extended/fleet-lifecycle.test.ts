@@ -664,7 +664,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		};
 		strictEqual(
 			formatBudgetLine(preview as unknown as Parameters<typeof formatBudgetLine>[0]),
-			"budget: admitted under $5.00 session ceiling, $1.25 spent, playbook ceiling $2.00",
+			"budget: admitted under $5.00 session ceiling, $1.25 spent, playbook ceiling $2.00 (stops once settled steps reach cap; in-flight steps may overshoot)",
 		);
 		const subCent = {
 			budget: {
@@ -686,7 +686,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 		};
 		strictEqual(
 			formatBudgetLine(zero as unknown as Parameters<typeof formatBudgetLine>[0]),
-			"budget: admitted under $5.00 session ceiling, $0.00 spent, playbook ceiling $1.00",
+			"budget: admitted under $5.00 session ceiling, $0.00 spent, playbook ceiling $1.00 (stops once settled steps reach cap; in-flight steps may overshoot)",
 		);
 	});
 });
