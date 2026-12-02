@@ -8,6 +8,7 @@ import {
 	type ShellToken,
 	scanShellLike,
 	shellCommandArguments,
+	shellCommandWords,
 	splitSegments,
 } from "./shell-scan.js";
 import { expandedShellSegments, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
@@ -136,59 +137,65 @@ export function hasChainedHubOperators(command: string, depth = 0): boolean {
  */
 export function invokesPancodeSkillMutation(command: string, excludeHub = false): boolean {
 	for (const segment of expandedShellSegments(command)) {
-		const argv = shellCommandArguments(segment);
+		const words = shellCommandWords(segment);
+		const argv = words.map((token) => token.value);
 		const index = commandTokenIndex(argv);
 		if (index === null) continue;
-		let args = argv.slice(index);
-		const executable = basenameToken(args[0]);
-		if (executable === "npx" || (executable === "npm" && args[1] === "exec")) {
-			args = args.slice(executable === "npm" ? 2 : 1);
-			while (args[0]?.startsWith("-")) args = args.slice(1);
+		let tokenArgs = words.slice(index);
+		const executable = basenameToken(tokenArgs[0]?.value);
+		if (executable === "npx" || (executable === "npm" && tokenArgs[1]?.value === "exec")) {
+			tokenArgs = tokenArgs.slice(executable === "npm" ? 2 : 1);
+			while (tokenArgs[0]?.value.startsWith("-")) tokenArgs = tokenArgs.slice(1);
 		}
-		const program = args[0] ?? "";
+		const program = tokenArgs[0]?.value ?? "";
 		if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
 			// The checked-in and built entry points are also operator CLIs.
-			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(args[1] ?? "")) continue;
-			args = args.slice(2);
+			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(tokenArgs[1]?.value ?? "")) continue;
+			tokenArgs = tokenArgs.slice(2);
 		} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
-			args = args.slice(1);
+			tokenArgs = tokenArgs.slice(1);
 		} else continue;
-		if (args.includes("--version") || args.includes("-v")) continue;
+		if (tokenArgs.some((token) => token.value === "--version" || token.value === "-v")) continue;
 		let rootHelp = false;
 		let firstRootFlag: string | undefined;
-		while (args[0]?.startsWith("-")) {
-			const flag = args[0];
+		while (tokenArgs[0]?.value.startsWith("-")) {
+			const flag = tokenArgs[0].value;
 			// Startup flags are consumed before dispatch. Help is terminal only
 			// when it is the first flag left in the root dispatcher's argv.
 			if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
 			rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
-			args = args.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
+			tokenArgs = tokenArgs.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
 		}
 		if (rootHelp) continue;
+		// Unquoted brace expansion in the resource name (`pancode {hub,skills} ...`) cannot be ruled read-only.
+		if (!excludeHub && tokenArgs[0]?.value.includes("{") && (!tokenArgs[0].quoted || hasUnquotedMeta(command, /\{/u)))
+			return true;
 		// `pancode dev archive` dispatches to `pancode archive`.
-		if (args[0] === "dev" && args[1] === "archive") args = args.slice(1);
+		if (tokenArgs[0]?.value === "dev" && tokenArgs[1]?.value === "archive") tokenArgs = tokenArgs.slice(1);
+		const resource = tokenArgs[0]?.value;
 		if (
-			args[0] !== "skills" &&
-			args[0] !== "hub" &&
-			args[0] !== "plugins" &&
-			args[0] !== "extensions" &&
-			args[0] !== "interop" &&
-			args[0] !== "archive"
+			resource !== "skills" &&
+			resource !== "hub" &&
+			resource !== "plugins" &&
+			resource !== "extensions" &&
+			resource !== "interop" &&
+			resource !== "archive"
 		)
 			continue;
-		if (excludeHub && args[0] === "hub") continue;
-		if (resourceCliMutatesSkills(args[0], args.slice(1), !excludeHub)) return true;
+		if (excludeHub && resource === "hub") continue;
+		if (resourceCliMutatesSkills(resource, tokenArgs.slice(1), !excludeHub, command)) return true;
 	}
 	return false;
 }
 
 function resourceCliMutatesSkills(
 	resource: "skills" | "hub" | "plugins" | "extensions" | "interop" | "archive",
-	args: ReadonlyArray<string>,
+	args: ReadonlyArray<ShellToken>,
 	confirmable: boolean,
+	rawCommand: string,
 ): boolean {
 	// Both resource parsers accept flags before the verb. Consume their value
-	// options so a catalog path called --yes or --help is not treated as a flag.
+	// options so a catalog path or filter called --yes or --help is not treated as a flag.
 	const valueOptions =
 		resource === "skills"
 			? ["--name", "--category", "--scenario", "--workspace", "--timeout"]
@@ -196,14 +203,15 @@ function resourceCliMutatesSkills(
 				? ["--out"]
 				: resource === "extensions"
 					? ["--kind", "--from", "--model", "--session-tokens"]
-					: ["--kind", "--from"];
-	let verb: string | undefined;
+					: ["--kind", "--from", "--source"];
+	let verbToken: ShellToken | undefined;
 	let confirmed = false;
 	let dryRun = false;
 	let assignsExtensionService = false;
 	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === undefined) continue;
+		const token = args[index];
+		if (token === undefined) continue;
+		const arg = token.value;
 		if (resource === "extensions" && (arg === "--model" || arg.startsWith("--model=") || arg === "--clear")) {
 			assignsExtensionService = true;
 		}
@@ -214,8 +222,12 @@ function resourceCliMutatesSkills(
 		if (arg === "--help" || arg === "-h") return false;
 		if (arg === "--yes" || arg === "-y") confirmed = true;
 		if (arg === "--dry-run") dryRun = true;
-		if (!arg.startsWith("-")) verb ??= arg;
+		if (!arg.startsWith("-")) verbToken ??= token;
 	}
+	const verb = verbToken?.value;
+	// Unquoted brace expansion in the verb (`pancode hub {install,push}`) can expand to a mutating verb.
+	if (confirmable && verbToken?.value.includes("{") && (!verbToken.quoted || hasUnquotedMeta(rawCommand, /\{/u)))
+		return true;
 	if (resource === "skills") return verb === "install" || verb === "update" || verb === "sync";
 	// An archive import installs packages and writes resources from an archive the
 	// model may have authored; its dry run only plans.
