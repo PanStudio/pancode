@@ -21,6 +21,7 @@ import type { DecisionPresentation } from "../domains/safety/decision-presentati
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { describeCallTarget } from "../lib/call-target/call-target.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import { islandButtons, islandVerdict, wordCut } from "./decision-island.js";
 import {
 	type PlanScope,
 	type PlanSummary,
@@ -36,15 +37,13 @@ import { MUTATION_PREVIEW_KEY, PERMISSION_TERMS_KEY, permissionKeyLabel } from "
 import {
 	FUNCTION_GLYPH,
 	isFileMutationTool,
-	NO_TURN_STOP_VERB,
 	permissionChoices,
 	permissionDecisionPresentation,
 	permissionRiskTone,
-	RISK_MARK,
 	STOP_VERB,
 	workerGrantAuthority,
 } from "./permission-overlay-model.js";
-import type { Choice, Fact, PancodeTheme, Tone } from "./theme/index.js";
+import type { Fact, PancodeTheme, Tone } from "./theme/index.js";
 import {
 	chip,
 	chipRow,
@@ -60,7 +59,6 @@ import {
 	toneRole,
 	toolFunction,
 } from "./theme/index.js";
-import { keyName } from "./theme/labels.js";
 
 /** The tool as the transcript draws it: its function glyph and its function color. */
 function toolChip(theme: PancodeTheme, tool: string): string {
@@ -261,20 +259,10 @@ export function verdictRows(theme: PancodeTheme, view: ApprovalRequestView, widt
 	const said = theme.style("heading", `${who} ${actionWords(view, workers)}`, { bold: true });
 	const left =
 		where.length === 0 ? said : `${said}${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", where)}`;
-	const mark = theme.style(toneRole(tone), `${RISK_MARK[tone].glyph} ${RISK_MARK[tone].word}`, { bold: true });
-	const gap = width - visibleWidth(left) - visibleWidth(mark);
-	const verdict = gap >= 2 ? [`${left}${" ".repeat(gap)}${mark}`] : wrapTextWithAnsi(`${mark}  ${left}`, width);
+	const verdict = islandVerdict(theme, left, tone, width);
 	// What this call is known to do is why it earns its mark, so it stays beside the verdict in every view.
 	const effects = (view.consequence ?? []).flatMap((line) => wrapTextWithAnsi(theme.fg(toneRole(tone), line), width));
 	return [...verdict, ...effects];
-}
-
-/** One row of prose, cut after the last whole word that fits; the full text is on the back of the island. */
-function wordCut(text: string, width: number): string {
-	if (visibleWidth(text) <= width) return text;
-	const head = truncateToWidth(text, Math.max(1, width - visibleWidth(GLYPH.ellipsis)), "", false);
-	const space = head.lastIndexOf(" ");
-	return `${space > 0 ? head.slice(0, space) : head}${GLYPH.ellipsis}`;
 }
 
 /** Each button's words, then the short form a narrow island falls back to; the key beside them says how to press it. */
@@ -283,58 +271,7 @@ const BUTTON_LABEL: Readonly<Record<string, readonly [string, string]>> = {
 	"allow for this session": ["Allow session", "Session"],
 	deny: ["Deny", "Deny"],
 	[STOP_VERB]: ["Deny + end turn", "End turn"],
-	[NO_TURN_STOP_VERB]: ["Deny, no turn to end", "Deny"],
 };
-
-/**
- * One answer as a button. The one Enter presses is lit by its background, never by a brighter word, so the default
- * reads as the default without any answer looking safer than another. A button Enter cannot press yet goes quiet.
- */
-function button(theme: PancodeTheme, choice: Choice, lit: boolean, short: boolean): string {
-	const label = BUTTON_LABEL[choice.verb]?.[short ? 1 : 0] ?? choice.verb;
-	const key = keyName(choice.key);
-	if (theme.depth === "none")
-		return theme.style("body", `[${lit ? GLYPH.cursor : " "}${label}  ${key} ]`, { bold: lit });
-	const bg = lit ? "selectionBadge" : "selectionBackground";
-	const quiet = choice.dimmed === true;
-	return `${theme.paint(` ${label}  `, { fg: lit ? "onSelection" : quiet ? "annotation" : "body", bg, bold: !quiet })}${theme.paint(`${key} `, { fg: lit ? "onSelection" : "annotation", bg })}`;
-}
-
-function islandButtons(
-	theme: PancodeTheme,
-	choices: ReadonlyArray<Choice>,
-	inspectable: boolean,
-	width: number,
-): { rows: string[]; readingOnCard: boolean } {
-	const paint = (short: boolean): string[] =>
-		choices.map((choice) => button(theme, choice, choice.key === "Enter" && choice.dimmed !== true, short));
-	// The short words take over only when the long ones would wrap the row.
-	const long = paint(false);
-	const buttons = visibleWidth(long.join("  ")) <= width ? long : paint(true);
-	const rows: string[] = [];
-	let row = "";
-	for (const part of buttons) {
-		const joined = row.length === 0 ? part : `${row}  ${part}`;
-		if (row.length > 0 && visibleWidth(joined) > width) {
-			rows.push(row);
-			row = part;
-		} else row = joined;
-	}
-	rows.push(row);
-	const reading = [
-		`${theme.fg("decisionKey", keyName(permissionKeyLabel(PERMISSION_TERMS_KEY)))} ${theme.fg("keyboardHint", "terms")}`,
-		...(inspectable
-			? [
-					`${theme.fg("decisionKey", keyName(permissionKeyLabel(MUTATION_PREVIEW_KEY)))} ${theme.fg("keyboardHint", "inspect")}`,
-				]
-			: []),
-	].join(theme.fg("separator", ` ${GLYPH.sep} `));
-	const last = rows[rows.length - 1] ?? "";
-	const gap = width - visibleWidth(last) - visibleWidth(reading);
-	const readingOnCard = gap >= 3;
-	if (readingOnCard) rows[rows.length - 1] = `${last}${" ".repeat(gap)}${reading}`;
-	return { rows, readingOnCard };
-}
 
 /** The verdict and the exact call, which every view of the island keeps on top so no key answers an unnamed call. */
 export function islandCallRows(
@@ -437,7 +374,20 @@ export function islandParts(
 	const choices = permissionChoices(view, presentation, hasDraft, mainTurn).map((choice) =>
 		(settling || hasDraft) && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
-	const buttons = islandButtons(theme, choices, inspectable, inner);
+	const buttons = islandButtons(
+		theme,
+		choices.map((choice) => ({
+			label: BUTTON_LABEL[choice.verb] ?? [choice.verb, choice.verb],
+			key: choice.key,
+			...(choice.dimmed === true ? { dimmed: true } : {}),
+		})),
+		permissionRiskTone(view),
+		[
+			{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" },
+			...(inspectable ? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect" }] : []),
+		],
+		inner,
+	);
 	return {
 		verdict: verdictRows(theme, view, inner),
 		body,

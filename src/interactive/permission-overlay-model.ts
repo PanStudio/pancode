@@ -20,6 +20,7 @@ import {
 import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import type { IslandRisk } from "./decision-island.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import {
@@ -65,7 +66,7 @@ export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWin
  * delete, a call with your credentials. Info is what stays contained or readable: a read, a sandboxed shell, a
  * workspace write whose diff the operator can open. Warning is everything else, which changes things.
  */
-export function permissionRiskTone(view: ApprovalRequestView): "info" | "warning" | "error" {
+export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
 	const destructive = !["read", "write", "execute", "dispatch"].includes(view.actionClass);
 	const escapes =
 		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
@@ -78,13 +79,6 @@ export function permissionRiskTone(view: ApprovalRequestView): "info" | "warning
 		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
 	return contained ? "info" : "warning";
 }
-
-/** The verdict's risk tag: each step's glyph and word travel with its hue, so the scale reads without color. */
-export const RISK_MARK: Readonly<Record<ReturnType<typeof permissionRiskTone>, { glyph: string; word: string }>> = {
-	info: { glyph: GLYPH.hollow, word: "low risk" },
-	warning: { glyph: GLYPH.degraded, word: "medium risk" },
-	error: { glyph: GLYPH.running, word: "high risk" },
-};
 
 export const FUNCTION_GLYPH: Readonly<Record<HarnessFunction, string>> = {
 	builtin: GLYPH.toolHeader,
@@ -159,14 +153,22 @@ export function permissionOverlayHint(
 	terms: PermissionTermsHint = "closed",
 	scrollable = false,
 	choicesShown = true,
-	stopVerb?: string,
+	stopVerb?: string | null,
 	readingKeysShown = false,
 ): string {
 	// With a view open, or the island's buttons scrolled away, the rail carries the answer keys; while the buttons
 	// are on screen they are the keys, so the rail keeps only what the island does not show.
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
-	const entries = permissionHintEntries(composerHasDraft, inspection, terms, scrollable, stopVerb, choices);
+	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
+	const entries = permissionHintEntries(
+		composerHasDraft,
+		inspection,
+		terms,
+		scrollable,
+		stopVerb ?? undefined,
+		choices,
+	).filter((entry) => stopVerb !== null || entry.key !== permissionKeyLabel(PERMISSION_STOP_KEY));
 	const onCard = new Set<string>(
 		choices === "on-card"
 			? [
@@ -193,8 +195,6 @@ export function isFileMutationTool(tool: string): boolean {
 
 /** What the stop key does: it denies the call and ends the main turn, which is what its button and rail say. */
 export const STOP_VERB = "deny and end turn";
-/** On a worker card with no main turn running, the stop key only denies; it says so rather than promise an end. */
-export const NO_TURN_STOP_VERB = "deny; no turn to end";
 
 export function actionConsequence(presentation: DecisionPresentation, id: "deny" | "stop"): string {
 	return presentation.requiredActions.find((action) => action.id === id)?.consequence ?? "";
@@ -232,18 +232,15 @@ export function permissionChoices(
 			{ key: "Esc", verb: "deny", consequence: "skips it; an identical call in this run is refused without asking" },
 			{
 				key: permissionKeyLabel(PERMISSION_STOP_KEY),
-				// A worker asks while the main agent is often idle, and a key cannot end a turn that is not running.
-				verb: mainTurn === false ? NO_TURN_STOP_VERB : STOP_VERB,
+				verb: STOP_VERB,
 				consequence: endsWithTurn
 					? "denies it and ends the main turn, which also stops this worker"
 					: mainTurn === undefined
 						? "denies it and ends any main turn; this worker keeps running"
-						: mainTurn
-							? "denies it and ends the main turn; this worker keeps running"
-							: "denies it; no main turn is running, and this worker keeps running",
-				tone: "error",
+						: "denies it and ends the main turn; this worker keeps running",
+				tone: "error" as const,
 			},
-		];
+		].filter((choice) => mainTurn !== false || choice.verb !== STOP_VERB);
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
 		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
