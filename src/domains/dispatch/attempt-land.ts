@@ -119,7 +119,7 @@ export async function landAttemptWorktree(
 			// changed nothing leaves the branch at its base.
 			if (worktreeReceipt.commit !== undefined && (worktreeReceipt.changedPaths?.length ?? 0) > 0) {
 				detailNotes.push(
-					`its work is committed on the preserved branch ${req.taskWorktree.branch}, \`pancode fleet land ${req.taskWorktree.branch}\` previews the merge and \`pancode fleet land ${req.taskWorktree.branch} --yes\` lands it if you accept the failed check; ${landCardClause(req.taskWorktree.branch)}`,
+					`its work is committed on the preserved branch ${req.taskWorktree.branch}, \`pancode fleet land ${req.taskWorktree.branch}\` previews the merge and \`pancode fleet land ${req.taskWorktree.branch} --yes\` lands it if you accept the result; ${landCardClause(req.taskWorktree.branch)}`,
 				);
 				attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 			}

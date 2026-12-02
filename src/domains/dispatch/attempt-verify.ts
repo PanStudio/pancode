@@ -243,11 +243,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	}
 	// Its branch is kept like a host-rejected one, committed for the operator's one land command.
 	const assuranceHeld = req.taskWorktree !== undefined && attempt.outcomeCode === "assurance_compromised";
-	// A merge-mode run the worker finished but host verification rejected
-	// keeps its branch like a withheld merge, so its tree is committed there
-	// for the operator's one merge command instead of left as loose edits.
-	const hostRejectedMerge =
-		req.taskWorktree !== undefined && (req.apply ?? "merge") === "merge" && hostRejection !== null && workerSucceeded;
+	// Any worktree run whose worker finished cleanly but failed host verification or contract grading
+	// commits its edits onto its preserved branch (whether apply is merge or preserve) so every
+	// finished worktree worker hands back one committed shape (#94).
+	const hostRejectedMerge = req.taskWorktree !== undefined && workerSucceeded && settling.finalOutcome !== "succeeded";
 	// A worker stopped at its tool-call cap, or one that reported it did not
 	// finish, commits what it changed on its preserved branch as a partial
 	// result: never merged, never dropped.
