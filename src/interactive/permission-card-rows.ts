@@ -379,12 +379,12 @@ function timerRows(
 	const escWords = "Esc denies";
 	const workerOutcome = view.workerFallback === "fail" ? "worker-fail" : "worker-deny";
 	if (countdown === "held") {
-		return hangingWrap(theme.fg("annotation", `${GLYPH.phaseBlocked} No time limit now. ${answer}, ${escWords}.`), width);
+		return hangingWrap(theme.fg("annotation", `No time limit now. ${answer}, ${escWords}.`), width);
 	}
 	if (isWorkerWindow(countdown)) {
 		const unanswered = unansweredWords(formatCountdown(countdown.remainingMs), workerOutcome);
 		const sentence = countdown.held
-			? `${GLYPH.phaseBlocked} Extended for you. ${unanswered} ${answer}, ${escWords}.`
+			? `Extended for you. ${unanswered} ${answer}, ${escWords}.`
 			: `${GLYPH.warn} ${unanswered} Any key holds the card.`;
 		const tone = !countdown.held || countdown.remainingMs <= HELD_WINDOW_WARNING_MS ? "warning" : "annotation";
 		return hangingWrap(theme.fg(tone, sentence), width);

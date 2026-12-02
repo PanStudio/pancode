@@ -69,10 +69,11 @@ export function renderCountdown(state: AskUserPresentationState, width: number, 
 	if (countdown === null) return [];
 	if (countdown.state() === "held") {
 		// The keys are the rail's; this row only says the clock stopped, which nothing else on screen says.
-		return hangingRows(
-			"annotation",
-			GLYPH.phaseBlocked,
-			headers ? `no time limit now${SEP}nothing is chosen until you answer` : "no time limit now",
+		return wrapTextWithAnsi(
+			pancodeTheme().fg(
+				"annotation",
+				headers ? `no time limit now${SEP}nothing is chosen until you answer` : "no time limit now",
+			),
 			width,
 		);
 	}

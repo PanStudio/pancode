@@ -372,13 +372,13 @@ export function compactCountdownClause(
 	countdown: CardCountdown,
 ): { outcome: string; holds: string; tone: PancodeToken } | null {
 	if (countdown === null) return null;
-	if (countdown === "held") return { outcome: `${GLYPH.phaseBlocked} no time limit now`, holds: "", tone: "annotation" };
+	if (countdown === "held") return { outcome: "no time limit now", holds: "", tone: "annotation" };
 	if (isWorkerWindow(countdown)) {
 		const left = formatCountdown(countdown.remainingMs);
 		const ending = view.workerFallback === "fail" ? "fails the run" : "denies";
 		if (!countdown.held) return { outcome: `${GLYPH.warn} ${left} ${ending}`, holds: "key holds", tone: "warning" };
 		return {
-			outcome: `${GLYPH.phaseBlocked} extended ${GLYPH.sep} no answer in ${left} ${ending}`,
+			outcome: `extended ${GLYPH.sep} no answer in ${left} ${ending}`,
 			holds: "",
 			tone: countdown.remainingMs <= HELD_WINDOW_WARNING_MS ? "warning" : "annotation",
 		};

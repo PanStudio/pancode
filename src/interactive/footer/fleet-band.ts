@@ -391,9 +391,11 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 		phaseText = theme.fg("error", truncateToWidth(`${GLYPH.error} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
 	} else if (isWaiting && fact.approval) {
 		const waitWords = fact.approval.words(Math.max(1, phaseRoom - 2));
-		phaseText = theme.fg(
-			"warning",
-			truncateToWidth(`${GLYPH.phaseBlocked} ${waitWords}`, phaseRoom, GLYPH.ellipsis, false),
+		phaseText = truncateToWidth(
+			`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", waitWords)}`,
+			phaseRoom,
+			GLYPH.ellipsis,
+			false,
 		);
 	} else if (fact.outcome === "cancelled") {
 		phaseText = theme.fg("annotation", truncateToWidth(fact.reason ?? "stopping", phaseRoom, GLYPH.ellipsis, false));
