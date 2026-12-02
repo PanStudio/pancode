@@ -230,10 +230,22 @@ function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string>
 	return states;
 }
 
-/** Live claims by other authors whose scope overlaps this claim's. */
-function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: ReadonlySet<string>): string[] {
+function isWorktreeMember(entry: BoardEntry, joins: ReadonlyMap<string, BoardEntry>): boolean {
+	if (entry.author.principal !== "member" || entry.author.member === undefined) return false;
+	const join = joins.get(`${entry.collective}/${entry.author.member}`);
+	return join?.body.kind === "member.join" && join.body.worktree === true;
+}
+
+/** Live claims by other authors whose scope overlaps this claim's (worktree-isolated members never conflict). */
+function overlaps(
+	entry: BoardEntry,
+	entries: ReadonlyArray<BoardEntry>,
+	gone: ReadonlySet<string>,
+	joins: ReadonlyMap<string, BoardEntry>,
+): string[] {
 	if (entry.body.kind !== "claim") return [];
 	const scope = entry.body.scope;
+	const entryWorktree = isWorktreeMember(entry, joins);
 	return entries
 		.filter(
 			(other) =>
@@ -241,6 +253,7 @@ function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: R
 				other.body.kind === "claim" &&
 				!gone.has(other.id) &&
 				authorKey(other) !== authorKey(entry) &&
+				!(entryWorktree && isWorktreeMember(other, joins)) &&
 				other.body.scope.some((peer) => scope.some((mine) => prefixesOverlap(mine, peer))),
 		)
 		.map((other) => other.id);
@@ -258,6 +271,7 @@ interface RenderContext {
 	released: ReadonlySet<string>;
 	proposals: ReadonlyMap<string, string>;
 	submissions: ReadonlyMap<string, ClassifiedSubmission>;
+	joins: ReadonlyMap<string, BoardEntry>;
 	all: ReadonlyArray<BoardEntry>;
 }
 
@@ -279,7 +293,9 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 		case "message":
 			return `${entry.id} message${addressed(entry)}: ${oneLine(body.text)}`;
 		case "claim": {
-			const overlapping = context.released.has(entry.id) ? [] : overlaps(entry, context.all, context.released);
+			const overlapping = context.released.has(entry.id)
+				? []
+				: overlaps(entry, context.all, context.released, context.joins);
 			const note = overlapping.length > 0 ? ` (overlaps ${overlapping.join(", ")})` : "";
 			return `${entry.id} claim ${body.scope.join(" ")}${note}: ${oneLine(body.intent)}${marks(entry, context)}`;
 		}
@@ -343,18 +359,20 @@ function renderGroups(
 	entries: ReadonlyArray<BoardEntry>,
 	all: ReadonlyArray<BoardEntry>,
 	submissions: ReadonlyMap<string, ClassifiedSubmission>,
+	rosterEntries: ReadonlyArray<BoardEntry> = [],
 ): string {
+	const joins = new Map<string, BoardEntry>();
+	for (const entry of [...rosterEntries, ...all])
+		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
 	const context: RenderContext = {
 		states: corroboration(all),
 		disputed: disputed(all),
 		released: released(all),
 		proposals: proposalStates(all),
 		submissions,
+		joins,
 		all,
 	};
-	const joins = new Map<string, BoardEntry>();
-	for (const entry of all)
-		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
 	const groups = new Map<string, { heading: string; lines: string[] }>();
 	for (const entry of entries) {
 		const line = renderLine(entry, context);
@@ -430,7 +448,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 			...(submissionLine !== null ? [submissionLine] : []),
 			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0
-				? [renderGroups(visible, ordered, classifiedSubmissions)]
+				? [renderGroups(visible, ordered, classifiedSubmissions, options.roster?.entries)]
 				: assignments.length === 0 && findings.length === 0 && submissionLine === null
 					? ["No peer contributions yet."]
 					: []),

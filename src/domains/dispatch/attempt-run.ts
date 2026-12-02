@@ -135,6 +135,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				node: placed.id,
 				route: { connection: lifecycle.connection.connection.id, model: lifecycle.connection.wireModelId },
 				capabilities,
+				...(req.taskWorktree !== undefined || req.candidateWorktree !== undefined ? { worktree: true } : {}),
 			});
 			// The pager starts at cursor 0, so this worker's first pages are a
 			// snapshot of its view whatever its spawn timing was, then deltas. A

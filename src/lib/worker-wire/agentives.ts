@@ -193,6 +193,8 @@ const HOST_BODIES = {
 			},
 			Strict,
 		),
+		/** True when this member runs in its own isolated task or compete worktree. */
+		worktree: Type.Optional(Type.Boolean()),
 	}),
 	"attempt.end": Body("attempt.end", {
 		member: SeatId,
