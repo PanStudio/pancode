@@ -375,31 +375,17 @@ function rawCdOperand(words: ReadonlyArray<string>, at: number): string | null {
  * `printf` ({@link withPrintedArgumentsBlanked}). Null when the line has no such shape; `overflow` when its
  * candidates hold more text than the floor reads.
  */
-/** Commands whose stdin may execute shell syntax directly; their quoted heredocs stay in the raw-text check. */
-const HEREDOC_SHELL_CONSUMERS: ReadonlySet<string> = new Set([
-	...SCRIPT_SHELLS,
-	"eval",
-	"source",
-	".",
-	"env",
-	"exec",
-	"command",
-	"builtin",
-	"sudo",
-	"doas",
-	"su",
-	"xargs",
-	"nohup",
-	"timeout",
-	"nice",
-]);
+/** Plain interpreters and sinks whose unpiped top-level quoted heredoc body bash never executes or expands. */
+const QUOTED_HEREDOC_ALLOWLIST: ReadonlySet<string> = new Set(["python", "python3", "node", "cat", "tee"]);
 
 /**
- * Remove top-level quoted here-document bodies fed to a known non-shell command
- * (e.g. `python3 - <<'PY'`). Bash performs no expansion or command substitution
- * inside a quoted heredoc, so backticks or `$(...)` in its body are literal
- * data, not shell substitutions. Unquoted heredocs, shell consumers, unclosed
- * heredocs and heredocs nested inside `$(...)` stay intact (fail-closed).
+ * Remove top-level quoted here-document bodies fed directly to an allowlisted
+ * non-shell interpreter or plain sink (`python`, `python3`, `node`, `cat`,
+ * `tee`) with no wrapper, no assignments and no pipeline out of that stage.
+ * Bash performs no expansion or command substitution inside a quoted heredoc,
+ * so backticks or `$(...)` in its body are literal data, not shell
+ * substitutions. Any wrapper, pipe (`cat <<'X' | bash`), unquoted heredoc,
+ * unclosed heredoc or heredoc nested inside `$(...)` stays intact (fail-closed).
  */
 function withoutNonShellQuotedHeredocs(command: string): string {
 	if (!command.includes("<<")) return command;
@@ -408,15 +394,16 @@ function withoutNonShellQuotedHeredocs(command: string): string {
 	const spans: Array<{ start: number; end: number }> = [];
 	for (const item of script.items) {
 		for (const pipeline of item.andOr.pipelines) {
-			for (const step of pipeline.commands) {
-				const name = staticCommandName(step);
-				const base = name === null ? null : path.posix.basename(name);
-				if (base === null || HEREDOC_SHELL_CONSUMERS.has(base)) continue;
-				for (const redirect of step.redirects) {
-					const doc = redirect.heredoc;
-					if (doc?.quoted !== true) continue;
-					spans.push({ start: doc.bodyStart, end: doc.bodyEnd });
-				}
+			if (pipeline.commands.length !== 1) continue;
+			const step = pipeline.commands[0];
+			if (step === undefined || step.assignments.length > 0) continue;
+			const name = staticCommandName(step);
+			const base = name === null ? null : path.posix.basename(name);
+			if (base === null || !QUOTED_HEREDOC_ALLOWLIST.has(base)) continue;
+			for (const redirect of step.redirects) {
+				const doc = redirect.heredoc;
+				if (doc?.quoted !== true) continue;
+				spans.push({ start: doc.bodyStart, end: doc.bodyEnd });
 			}
 		}
 	}
