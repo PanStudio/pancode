@@ -213,7 +213,7 @@ const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELIN
 
 // GitHub Copilot: https://docs.github.com/en/copilot/get-started/plans,
 // https://docs.github.com/en/copilot/reference/ai-models/supported-models,
-// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-11-30).
+// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-12-02).
 const COPILOT_PRO_MODELS = tierModels(
 	"claude-sonnet-5.5 claude-sonnet-5 claude-sonnet-4.6 claude-haiku-5.5 claude-haiku-4.5 " +
 		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna gemini-4-hydrogen gemini-3.8-flash",
@@ -223,7 +223,7 @@ const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels(
 	"claude-opus-5.5 claude-sonnet-5.5 claude-sonnet-5 claude-haiku-5.5 claude-haiku-4.5 " +
 		"gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-sol gpt-5.6-sol " +
 		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna " +
-		"gemini-4-carbon gemini-4-neon gemini-4-hydrogen gemini-3.8-flash",
+		"gemini-4-carbon gemini-4-neon gemini-4-argon gemini-4-hydrogen gemini-3.8-flash",
 );
 const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
 
@@ -370,13 +370,13 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"pro",
 				"Copilot Pro",
 				COPILOT_PRO_MODELS,
-				"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, and Carbon.",
+				"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, Argon, and Carbon. Sonnet 4.6 is limited to annual plans.",
 			],
 			[
 				"pro-plus",
 				"Copilot Pro+",
 				[...tierModels(`${COPILOT_FABLE_IDS} claude-opus-4.8 claude-sonnet-4.6`), ...COPILOT_FRONTIER_NON_FABLE_MODELS],
-				"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups.",
+				"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups. Opus 4.8 and Sonnet 4.6 are limited to annual plans.",
 			],
 			[
 				"max",
