@@ -59,47 +59,19 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 			json,
 		);
 	}
-	if (rest.includes("--if-missing")) {
-		const { resolveVendoredBinary } = await import("../lib/programs/index.js");
-		const vendored = resolveVendoredBinary("herdr");
-		if (vendored !== null) {
-			const message = `terminal pane host ${vendored.version} is already installed; nothing downloaded`;
-			if (json) {
-				const document = {
-					ok: true,
-					version: vendored.version,
-					skipped: true,
-					pruned: [],
-					message,
-				};
-				process.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
-				return 0;
-			}
-			process.stdout.write(`${message}\n`);
-			return 0;
-		}
-	}
-	const { installProgram } = await import("../lib/programs/index.js");
-	const force = rest.includes("--force") || rest.includes("-f");
-	const result = await installProgram("herdr", { force });
-	const message = result.ok
-		? `terminal pane host ${result.version} installed`
-		: "terminal pane host could not be installed; run `pancode doctor` for details";
-	if (json) {
-		const document = {
-			ok: result.ok,
-			version: result.version,
-			skipped: false,
-			pruned: result.pruned,
-			message,
-		};
-		process.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
-		return result.ok ? 0 : 1;
-	}
-	if (!result.ok) {
-		printError(message);
-		return 1;
-	}
-	printOk(message);
-	return 0;
+	const { installProgram, resolveVendoredBinary } = await import("../lib/programs/index.js");
+	const installed = rest.includes("--if-missing") ? resolveVendoredBinary("herdr") : null;
+	const { ok, version, skipped, pruned } = installed
+		? { ok: true, version: installed.version, skipped: true, pruned: [] }
+		: await installProgram("herdr", { force: rest.includes("--force") || rest.includes("-f") });
+	const message = !ok
+		? "terminal pane host could not be installed; run `pancode doctor` for details"
+		: skipped
+			? `terminal pane host ${version} is already installed; nothing downloaded`
+			: `terminal pane host ${version} installed`;
+	if (json) process.stdout.write(`${JSON.stringify({ ok, version, skipped, pruned, message }, null, 2)}\n`);
+	else if (!ok) printError(message);
+	else if (skipped) process.stdout.write(`${message}\n`);
+	else printOk(message);
+	return ok ? 0 : 1;
 }
