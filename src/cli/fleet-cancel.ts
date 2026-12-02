@@ -19,6 +19,7 @@
  */
 
 import { hostname } from "node:os";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -44,7 +45,6 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 

@@ -32,6 +32,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildStampText } from "../core/build-info.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { stampLocal } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { ensureProjectIgnore } from "../core/project-root.js";
@@ -59,7 +60,6 @@ import { formatUnreadableSessionMessage, type PancodeSessionOwner } from "../eng
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
