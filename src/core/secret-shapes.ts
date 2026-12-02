@@ -131,7 +131,14 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	},
 	{ kind: "cookie", re: /(\b(?:set-)?cookie\s*["']?\s*:\s*)([^\r\n"']{8,})/gi, keepsHead: true },
 	{ kind: "cli-password", re: /(\bsshpass\s+(?:-[a-oq-zA-Z]\S*\s+)*-p\s*)([^\s"']+)/g, keepsHead: true },
-	{ kind: "cli-password", re: /(\bdocker\s+login\b[^\n|;&]*?\s-p(?:\s+|=))([^\s"']+)/g, keepsHead: true },
+	{
+		kind: "cli-password",
+		re: new RegExp(
+			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|configure[ \t]+set[ \t]+${ENV_SECRET_NAME}[ \t]+))(?:"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\s"';&|]+)`,
+			"g",
+		),
+		keepsHead: true,
+	},
 ];
 
 export const CREDENTIAL_SHAPES: ReadonlyArray<CredentialShape> = [
@@ -153,13 +160,11 @@ export function replaceCredentialShapes(
 	shapes: ReadonlyArray<CredentialShape>,
 	marker: (kind: string, match: string) => string,
 ): string {
-	let out = value;
-	for (const shape of shapes) {
-		out = out.replace(shape.re, (match: string, head: unknown) => {
-			return shape.keepsHead && typeof head === "string"
-				? `${head}${marker(shape.kind, match)}`
-				: marker(shape.kind, match);
-		});
+	for (const { re, kind, keepsHead } of shapes) {
+		value = value.replace(
+			re,
+			(match: string, head: unknown) => (keepsHead && typeof head === "string" ? head : "") + marker(kind, match),
+		);
 	}
-	return out;
+	return value;
 }
