@@ -886,7 +886,7 @@
 				},
 				{
 					"shot": "cli-hub-list-plugin",
-					"rows": [1, 21]
+					"rows": [1, 24]
 				},
 				{
 					"keys": ["C-l"]

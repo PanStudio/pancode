@@ -626,14 +626,14 @@
 			"image": "assets/guides/cli-hub-list-plugin.webp",
 			"original": "assets/guides/cli-hub-list-plugin.png",
 			"width": 2268,
-			"height": 904,
+			"height": 1024,
 			"label": "Plugins",
 			"alt": "Terminal output of pancode hub list --kind plugin: eleven bundled plugins, autotldr, data-analytics, hpc, keepindex, life-science, literature, pancite, panwrite, science-data, ts-simplify and zulipchat, each with its version, the state available, its publisher and license, and a one-line description.",
 			"caption": "The bundled plugins, listed without installing them.",
 			"interface": "Terminal",
 			"version": "0.9.6",
 			"capturedAt": "2026-12-02",
-			"source": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: Gemini 4 Neon through GitHub Copilot (connection copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"cli-hub-list-plugin\" marker, rows 1-21, rendered by the site's player at 2x."
+			"source": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: Gemini 4 Neon through GitHub Copilot (connection copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"cli-hub-list-plugin\" marker, rows 1-24, rendered by the site's player at 2x."
 		},
 		"tui-hub-skill-tdd": {
 			"image": "assets/guides/tui-hub-skill-tdd.webp",

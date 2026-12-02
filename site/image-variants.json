@@ -426,26 +426,26 @@
   },
   "assets/guides/cli-hub-list-plugin.webp": {
     "width": 2268,
-    "height": 904,
-    "sha256": "8e79880fd619a537de239bac06cf1b869a1c5602bbb654c2a641e8fd696df520",
+    "height": 1024,
+    "sha256": "6b7997410c019d0ec4602af20605641bc316a56dbc861cd7ac86448573775a94",
     "variants": [
       {
         "path": "assets/responsive/cli-hub-list-plugin-640.webp",
         "width": 640,
-        "height": 255,
-        "sha256": "88132f6eacef9e991954024f0dc73d76edc4ba51cd71306de9feb588deca321b"
+        "height": 289,
+        "sha256": "5e2e13f589c4a6744af9ff5673caeb0bf7c87e0c72d99fe02d4208361f916be6"
       },
       {
         "path": "assets/responsive/cli-hub-list-plugin-1024.webp",
         "width": 1024,
-        "height": 408,
-        "sha256": "b13efd9482a076c4d5f3266e774e9cea36de4648352afd1a59915d3286cae0f4"
+        "height": 462,
+        "sha256": "91b0a751817266c4f800e75538ed1e57c6281ee320fde62a8a3b970da2032346"
       },
       {
         "path": "assets/responsive/cli-hub-list-plugin-1600.webp",
         "width": 1600,
-        "height": 638,
-        "sha256": "a7e05a9a347e5771da0cee4608285e1f1d2905e55946954cf558f69874cf596f"
+        "height": 722,
+        "sha256": "c428d3f66d8b89695dd9cfae201da343b2d267ebe4a297174bb341d364b09dff"
       }
     ]
   },
