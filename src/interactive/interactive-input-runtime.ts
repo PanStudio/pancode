@@ -263,6 +263,16 @@ function buildOverlayKeyDeps(
 		deps.editor.handleInput?.(input);
 		deps.requestRender();
 	};
+	// Both opening steer and submitting steer (when a card opened over existing text or after an earlier steer cleared
+	// boardSteer) route through one target sync so worker cards always address the asking worker.
+	const syncApprovalSteerTarget = (): void => {
+		const target = deps.overlay.approvalSteerTarget?.();
+		if (target?.kind === "worker") {
+			deps.editor.markSteerTarget?.({ runId: target.runId, agentId: target.agentId });
+		} else if (target?.kind === "main" && deps.editor.getText().length === 0) {
+			deps.editor.dropSteerTarget?.();
+		}
+	};
 	return {
 		cancelPermission: () => deps.overlay.cancelPermission?.(),
 		confirmPermission: () => deps.overlay.confirmPermission(),
@@ -273,12 +283,7 @@ function buildOverlayKeyDeps(
 		isSteeringApproval: steer.isSteering,
 		openApprovalSteer: (input) => {
 			steer.setSteering(true);
-			const target = deps.overlay.approvalSteerTarget?.();
-			if (target?.kind === "worker") {
-				deps.editor.markSteerTarget?.({ runId: target.runId, agentId: target.agentId });
-			} else if (target?.kind === "main" && deps.editor.getText().length === 0) {
-				deps.editor.dropSteerTarget?.();
-			}
+			syncApprovalSteerTarget();
 			typeIntoEditor(input);
 		},
 		steerComposerInput: typeIntoEditor,
@@ -294,6 +299,7 @@ function buildOverlayKeyDeps(
 				deps.requestRender();
 				return;
 			}
+			syncApprovalSteerTarget();
 			// Focus stays in the steer until Esc so a second Enter on the emptied composer never approves the card.
 			typeIntoEditor(input);
 		},

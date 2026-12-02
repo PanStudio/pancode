@@ -2,27 +2,34 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { isSameOrDescendant } from "../../core/path-containment.js";
+import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { DOCK_SLOTS, PARKING_TAB_LABEL } from "../../domains/panes/dock-controller.js";
-import type { MuxContract, MuxOwnedTab, MuxPaneRecord } from "../../domains/panes/index.js";
-import {
-	PANE_LAYOUTS,
-	type PanesArrangeResult,
-	type PanesBoardController,
-	type PanesCloseResult,
-	type PanesDockReport,
-	type PanesFocusResult,
-	type PanesFullInventory,
-	type PanesInventoryPane,
-	type PanesInventoryTab,
-	type PanesOperations,
-	type PanesParkResult,
-	type PanesRenameResult,
-	type PanesResizeResult,
-	type PanesWakeResult,
-	type PanesWatchController,
-	type PanesYaziController,
-	type PanesZoomResult,
+import { findOwnedTabByName, type MuxContract, type MuxPaneRecord, PANE_LAYOUTS } from "../../domains/panes/index.js";
+import type {
+	BoundFocusTarget,
+	BoundKeyboardTarget,
+	BoundZoomTarget,
+	KeyboardTargetMiss,
+	PanesArrangeResult,
+	PanesBoardController,
+	PanesCloseResult,
+	PanesDockReport,
+	PanesFocusResult,
+	PanesFullInventory,
+	PanesInventoryPane,
+	PanesInventoryTab,
+	PanesOperations,
+	PanesParkResult,
+	PanesRenameResult,
+	PanesResizeResult,
+	PanesWakeResult,
+	PanesWatchController,
+	PanesYaziController,
+	PanesZoomResult,
+	ResolvedKeyboardTarget,
 } from "../../domains/panes/operations.js";
 
 const PANE_NAME_MAX_CHARS = 48;
@@ -53,19 +60,39 @@ export function validatePaneName(raw: string): { ok: true; name: string } | { ok
 	return { ok: true, name };
 }
 
-/** Resolve and validate a pane working directory. */
+/** Resolve and validate a pane working directory, bounded to the session workspace (symlinks included). */
 export function resolvePaneCwd(
 	requested: string | undefined,
 	baseCwd: string,
 ): { ok: true; cwd: string } | { ok: false; reason: string } {
 	if (requested === undefined) return { ok: true, cwd: baseCwd };
+	const trimmed = requested.trim();
+	if (trimmed.length === 0) return { ok: false, reason: "cwd must not be empty" };
+	const expanded =
+		trimmed === "~"
+			? homedir()
+			: trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+				? resolve(homedir(), trimmed.slice(2))
+				: trimmed;
+	let candidate: string;
 	try {
-		const resolved = realpathSync(isAbsolute(requested) ? requested : resolve(baseCwd, requested));
-		if (!statSync(resolved).isDirectory()) throw new Error("not a directory");
-		return { ok: true, cwd: resolved };
+		candidate = resolveSafeCwd(expanded, baseCwd);
+	} catch {
+		return { ok: false, reason: `cwd '${requested}' escapes the session workspace` };
+	}
+	let realRoot: string;
+	let realCandidate: string;
+	try {
+		realRoot = realpathSync(resolve(baseCwd));
+		realCandidate = realpathSync(candidate);
+		if (!statSync(realCandidate).isDirectory()) throw new Error("not a directory");
 	} catch {
 		return { ok: false, reason: `workspace path is not an existing directory: ${requested}` };
 	}
+	if (!isSameOrDescendant(realCandidate, realRoot)) {
+		return { ok: false, reason: `cwd '${requested}' escapes the session workspace through a symbolic link` };
+	}
+	return { ok: true, cwd: realCandidate };
 }
 
 /** Canonical human-facing name of an owned pane record. */
@@ -94,13 +121,6 @@ export function matchFuzzyPeerPane(owned: ReadonlyArray<MuxPaneRecord>, target: 
 		newestFirst.find((record) => record.purpose === needle) ??
 		null
 	);
-}
-
-function matchOwnedTab(tabs: ReadonlyArray<MuxOwnedTab>, target: string): MuxOwnedTab | null {
-	const trimmed = target.trim();
-	if (trimmed.length === 0) return null;
-	const needle = trimmed.toLowerCase();
-	return tabs.find((tab) => tab.name.toLowerCase() === needle) ?? null;
 }
 
 export interface PanesLayoutOperationsContext {
@@ -146,7 +166,7 @@ async function findNameCollision(
 				return `a tab named '${tab.name}' already exists; pane and tab names must be unique`;
 			}
 		}
-		for (const parkedTab of mux.parkedTabNames?.() ?? []) {
+		for (const parkedTab of mux.parkedTabNames()) {
 			if (parkedTab.toLowerCase() === lower) {
 				return `a tab named '${parkedTab}' is held by parked pane(s); pane and tab names must be unique`;
 			}
@@ -176,7 +196,20 @@ export async function checkOpenNames(
 
 export function createPanesLayoutOperations(
 	ctx: PanesLayoutOperationsContext,
-): Pick<PanesOperations, "inventory" | "focus" | "rename" | "resize" | "zoom" | "arrange" | "park" | "wake" | "close"> {
+): Pick<
+	PanesOperations,
+	| "inventory"
+	| "focus"
+	| "resolveKeyboardTarget"
+	| "executeKeyboardTarget"
+	| "rename"
+	| "resize"
+	| "zoom"
+	| "arrange"
+	| "park"
+	| "wake"
+	| "close"
+> {
 	/** Resolve singleton dock controllers strictly by owned pane identity, never by user-supplied name. */
 	const isFilesControllerPane = (record: MuxPaneRecord): boolean => {
 		const yazi = ctx.getYazi();
@@ -200,6 +233,147 @@ export function createPanesLayoutOperations(
 		if (isBoardControllerPane(record)) return await (ctx.getBoard()?.close() ?? Promise.resolve(false));
 		return await ctx.mux.closePane(record.ref.paneId);
 	};
+
+	const livePanes = async () => {
+		const snapshot = ctx.mux.available() ? await ctx.mux.liveSnapshot() : null;
+		return snapshot ? { snapshot, byId: new Map(snapshot.panes.map((entry) => [entry.paneId, entry])) } : null;
+	};
+	const parkedError = (action: "focus" | "zoom", name: string): string =>
+		action === "focus"
+			? `pane '${name}' is parked; call action=wake before focusing it`
+			: `pane '${name}' is parked; wake it before zooming`;
+
+	async function resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
+	async function resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
+	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
+	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget> {
+		const trimmed = target.trim();
+		if (trimmed.length === 0) return { status: "refused", reason: `action=${action} requires target` };
+		const live = await livePanes();
+		if (!live) return { status: "unavailable", reason: ctx.unavailableReason() };
+		if (trimmed.toLowerCase() === "self") {
+			const anchorId = ctx.mux.detection().self.paneId;
+			if (anchorId === null || !live.byId.has(anchorId)) {
+				return {
+					status: "unavailable",
+					reason: action === "focus" ? "could not focus PanCode" : "could not change zoom on PanCode",
+				};
+			}
+			return { status: "resolved", action, kind: "self", name: "PanCode", paneId: anchorId };
+		}
+		const pane = matchExactPane(ctx.mux.list(), trimmed);
+		if (pane) {
+			const name = paneDisplayName(pane);
+			if (!live.byId.has(pane.ref.paneId)) return { status: "not-found", target: trimmed };
+			if (ctx.mux.isParked(pane.ref.paneId)) return { status: "refused", reason: parkedError(action, name) };
+			return { status: "resolved", action, kind: "pane", name, paneId: pane.ref.paneId };
+		}
+		if (action === "focus") {
+			const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
+			if (tab) {
+				const ownedIds = new Set(ctx.mux.list().map((record) => record.ref.paneId));
+				const liveOwned = live.snapshot.panes.filter(
+					(entry) => entry.tabId === tab.tabId && ownedIds.has(entry.paneId) && !ctx.mux.isParked(entry.paneId),
+				);
+				const chosen = liveOwned.find((entry) => entry.focused) ?? liveOwned[0];
+				return chosen
+					? {
+							status: "resolved",
+							action: "focus",
+							kind: "tab",
+							name: tab.name,
+							tabId: tab.tabId,
+							ownedPaneId: chosen.paneId,
+						}
+					: { status: "refused", reason: `tab '${tab.name}' has no live PanCode-owned pane to focus` };
+			}
+		}
+		return { status: "not-found", target: trimmed };
+	}
+
+	const verifyLiveTarget = async (
+		bound: BoundKeyboardTarget,
+	): Promise<{ ok: true; label?: string } | { ok: false; status: "refused" | "unavailable"; reason: string }> => {
+		const live = await livePanes();
+		if (!live) return { ok: false, status: "unavailable", reason: ctx.unavailableReason() };
+		if (bound.kind === "self") {
+			return ctx.mux.detection().self.paneId === bound.paneId && live.byId.has(bound.paneId)
+				? { ok: true }
+				: { ok: false, status: "refused", reason: "approved target 'PanCode' is no longer available" };
+		}
+		if (bound.kind === "pane") {
+			const current = ctx.mux.list().find((record) => record.ref.paneId === bound.paneId);
+			if (
+				!current ||
+				paneDisplayName(current).toLowerCase() !== bound.name.toLowerCase() ||
+				!live.byId.has(bound.paneId)
+			) {
+				return {
+					ok: false,
+					status: "refused",
+					reason: `approved target '${bound.name}' changed or is no longer available`,
+				};
+			}
+			if (ctx.mux.isParked(bound.paneId)) {
+				return { ok: false, status: "refused", reason: parkedError(bound.action, bound.name) };
+			}
+			return { ok: true, label: current.label };
+		}
+		const tab = ctx.mux.ownedTabs().find((entry) => entry.tabId === bound.tabId);
+		const ownedRecord = ctx.mux.list().find((record) => record.ref.paneId === bound.ownedPaneId);
+		return tab &&
+			tab.name.toLowerCase() === bound.name.toLowerCase() &&
+			ownedRecord &&
+			!ctx.mux.isParked(bound.ownedPaneId) &&
+			live.byId.get(bound.ownedPaneId)?.tabId === bound.tabId
+			? { ok: true }
+			: { ok: false, status: "refused", reason: `approved tab '${bound.name}' changed or is no longer available` };
+	};
+
+	const executeFocusTarget = async (bound: BoundFocusTarget): Promise<PanesFocusResult> => {
+		const check = await verifyLiveTarget(bound);
+		if (!check.ok) return { status: check.status, reason: check.reason };
+		if (bound.kind === "self") {
+			return (await ctx.mux.focusSelf())
+				? { status: "focused", kind: "self", name: "PanCode" }
+				: { status: "unavailable", reason: "could not focus PanCode" };
+		}
+		if (bound.kind === "pane") {
+			await ctx.mux.unzoomSelf();
+			return (await ctx.mux.focusPane(bound.paneId))
+				? { status: "focused", kind: "pane", name: bound.name }
+				: { status: "unavailable", reason: `could not focus pane '${bound.name}'` };
+		}
+		// Focus an owned tab via its verified live owned pane so a mixed tab never lands keyboard focus in a foreign pane.
+		return (await ctx.mux.focusPane(bound.ownedPaneId))
+			? { status: "focused", kind: "tab", name: bound.name }
+			: { status: "unavailable", reason: `could not focus tab '${bound.name}'` };
+	};
+
+	const executeZoomTarget = async (
+		bound: BoundZoomTarget,
+		mode: "on" | "off" | "toggle" = "toggle",
+	): Promise<PanesZoomResult> => {
+		const check = await verifyLiveTarget(bound);
+		if (!check.ok) return { status: "unavailable", reason: check.reason };
+		if (bound.kind === "self") {
+			return (await ctx.mux.zoomSelf(mode))
+				? { status: "zoomed", paneId: "self", label: "PanCode", name: "PanCode", mode }
+				: { status: "unavailable", reason: "could not change zoom on PanCode" };
+		}
+		return (await ctx.mux.zoomPane(bound.paneId, mode))
+			? { status: "zoomed", paneId: bound.paneId, label: check.label ?? bound.name, name: bound.name, mode }
+			: { status: "unavailable", reason: `could not change zoom on pane '${bound.name}'` };
+	};
+
+	function executeKeyboardTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
+	function executeKeyboardTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
+	function executeKeyboardTarget(
+		target: BoundKeyboardTarget,
+		mode?: "on" | "off" | "toggle",
+	): Promise<PanesFocusResult | PanesZoomResult> {
+		return target.action === "focus" ? executeFocusTarget(target) : executeZoomTarget(target, mode);
+	}
 
 	return {
 		async inventory(): Promise<PanesFullInventory> {
@@ -252,36 +426,12 @@ export function createPanesLayoutOperations(
 			return { available: true, docks, tabs, panes };
 		},
 
+		resolveKeyboardTarget,
+		executeKeyboardTarget,
+
 		async focus(target: string): Promise<PanesFocusResult> {
-			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
-			const trimmed = target.trim();
-			if (trimmed.toLowerCase() === "self") {
-				const ok = await ctx.mux.focusSelf();
-				return ok
-					? { status: "focused", kind: "self", name: "PanCode" }
-					: { status: "unavailable", reason: "could not focus PanCode" };
-			}
-			const pane = matchExactPane(ctx.mux.list(), trimmed);
-			if (pane) {
-				const name = paneDisplayName(pane);
-				if (ctx.mux.isParked(pane.ref.paneId)) {
-					return { status: "refused", reason: `pane '${name}' is parked; call action=wake before focusing it` };
-				}
-				await ctx.mux.unzoomSelf();
-				const ok = await ctx.mux.focusPane(pane.ref.paneId);
-				return ok
-					? { status: "focused", kind: "pane", name }
-					: { status: "unavailable", reason: `could not focus pane '${name}'` };
-			}
-			await ctx.mux.liveSnapshot();
-			const tab = matchOwnedTab(ctx.mux.ownedTabs(), trimmed);
-			if (tab) {
-				const ok = await ctx.mux.focusTab(tab.tabId);
-				return ok
-					? { status: "focused", kind: "tab", name: tab.name }
-					: { status: "unavailable", reason: `could not focus tab '${tab.name}'` };
-			}
-			return { status: "not-found", target: trimmed };
+			const resolved = await resolveKeyboardTarget("focus", target);
+			return resolved.status === "resolved" ? executeFocusTarget(resolved) : resolved;
 		},
 
 		rename(target: string, newName: string): Promise<PanesRenameResult> {
@@ -291,7 +441,7 @@ export function createPanesLayoutOperations(
 				if (!checked.ok) return { status: "refused", reason: checked.reason };
 				const trimmed = target.trim();
 				await ctx.mux.liveSnapshot();
-				const tab = matchOwnedTab(ctx.mux.ownedTabs(), trimmed);
+				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 				if (tab) {
 					const collision = await findNameCollision(ctx.mux, checked.name, { excludeTabId: tab.tabId });
 					if (collision !== null) return { status: "refused", reason: collision };
@@ -327,31 +477,27 @@ export function createPanesLayoutOperations(
 			const name = paneDisplayName(pane);
 			const resized = await ctx.mux.resizePane(pane.ref.paneId, share);
 			if (!resized.ok) {
-				return { status: "refused", reason: `pane '${name}' cannot be resized (it may be the only pane in its tab)` };
+				return {
+					status: "refused",
+					reason: resized.reason ?? `pane '${name}' cannot be resized (it may be the only pane in its tab)`,
+				};
 			}
-			return { status: "resized", name, share: resized.share };
+			return {
+				status: "resized",
+				name,
+				share: resized.share,
+				...(resized.capped ? { shareCapped: true } : {}),
+				...(resized.capReason !== undefined ? { shareCapReason: resized.capReason } : {}),
+			};
 		},
 
 		async zoom(target: string, mode: "on" | "off" | "toggle" = "toggle"): Promise<PanesZoomResult> {
-			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
-			const trimmed = target.trim();
-			if (trimmed.toLowerCase() === "self") {
-				const ok = await ctx.mux.zoomSelf(mode);
-				return ok
-					? { status: "zoomed", paneId: "self", label: "PanCode", name: "PanCode", mode }
-					: { status: "unavailable", reason: "could not change zoom on PanCode" };
+			const effective = target.trim().length === 0 ? "workers" : target.trim();
+			const resolved = await resolveKeyboardTarget("zoom", effective);
+			if (resolved.status !== "resolved") {
+				return resolved.status === "refused" ? { status: "unavailable", reason: resolved.reason } : resolved;
 			}
-			const match = matchExactPane(ctx.mux.list(), trimmed.length === 0 ? "workers" : trimmed);
-			if (!match) return { status: "not-found", target: trimmed.length === 0 ? "workers" : trimmed };
-			const name = paneDisplayName(match);
-			if (ctx.mux.isParked(match.ref.paneId)) {
-				return { status: "unavailable", reason: `pane '${name}' is parked; wake it before zooming` };
-			}
-			const changed = await ctx.mux.zoomPane(match.ref.paneId, mode);
-			if (!changed) {
-				return { status: "unavailable", reason: `could not change zoom on pane '${name}'` };
-			}
-			return { status: "zoomed", paneId: match.ref.paneId, label: match.label, name, mode };
+			return executeZoomTarget(resolved, mode);
 		},
 
 		async arrange(request): Promise<PanesArrangeResult> {
@@ -429,6 +575,8 @@ export function createPanesLayoutOperations(
 					name,
 					...(woken.share !== undefined ? { share: woken.share } : {}),
 					...(woken.capped === true ? { shareCapped: true } : {}),
+					...(woken.capReason !== undefined ? { shareCapReason: woken.capReason } : {}),
+					...(woken.stacked === true ? { stacked: true } : {}),
 				};
 			});
 		},
@@ -469,7 +617,7 @@ export function createPanesLayoutOperations(
 						: { status: "not-found", target: trimmed };
 				}
 				await ctx.mux.liveSnapshot();
-				const tab = matchOwnedTab(ctx.mux.ownedTabs(), trimmed);
+				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 				if (tab) {
 					// Close any managed dock controllers sitting in this tab first so their transport files clean up.
 					const controllerClosed: string[] = [];
@@ -500,6 +648,32 @@ export function createPanesLayoutOperations(
 						};
 					}
 					return { status: "refused", reason: `could not confirm closure of tab '${tab.name}'` };
+				}
+				const parkedTabName = ctx.mux.parkedTabNames().find((name) => name.toLowerCase() === trimmed.toLowerCase());
+				if (parkedTabName !== undefined) {
+					const parkedIds = ctx.mux.parkedPaneIdsForTab(null, parkedTabName);
+					const closedLabels: string[] = [];
+					let anyFailed = false;
+					for (const paneId of parkedIds) {
+						const record = ctx.mux.list().find((entry) => entry.ref.paneId === paneId);
+						if (!record) {
+							anyFailed = true;
+							continue;
+						}
+						if (await closeOwnedPane(record)) closedLabels.push(paneDisplayName(record));
+						else anyFailed = true;
+					}
+					const stillReserved = anyFailed || ctx.mux.parkedPaneIdsForTab(null, parkedTabName).length > 0;
+					if (!stillReserved && closedLabels.length > 0) {
+						for (const exited of [...ctx.mux.exitedPanes()]) {
+							if (exited.tabName.toLowerCase() === parkedTabName.toLowerCase()) ctx.mux.forgetExited(exited.name);
+						}
+						return { status: "closed", closed: 1, labels: [parkedTabName], kind: "tab" };
+					}
+					if (closedLabels.length > 0) {
+						return { status: "closed", closed: closedLabels.length, labels: closedLabels, kind: "pane" };
+					}
+					return { status: "refused", reason: `could not confirm closure of tab '${parkedTabName}'` };
 				}
 				if (ctx.mux.forgetExited(trimmed)) {
 					return { status: "closed", closed: 1, labels: [trimmed], kind: "pane" };

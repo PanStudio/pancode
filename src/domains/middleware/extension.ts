@@ -48,7 +48,6 @@ export function createMiddlewareBundle(options: MiddlewareBundleOptions = {}): M
 	// the shared id namespace.
 	const host = createMiddlewareHost({
 		definitions: ruleDefinitions,
-		includeAsyncHook: true,
 		...(options.onDiagnostic !== undefined ? { onDiagnostic: options.onDiagnostic } : {}),
 		...(options.budgetTracker !== undefined ? { budgetTracker: options.budgetTracker } : {}),
 	});

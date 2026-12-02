@@ -357,7 +357,6 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		admitScriptFlow: createSafetyJudgeScriptFlow({
 			providers,
 			flow: flowLedger,
-			labelPaths: (paths, cwd) => safety.policy?.flowRestrictionsForPaths?.(paths, cwd) ?? null,
 		}),
 		session: () => session,
 		safety,

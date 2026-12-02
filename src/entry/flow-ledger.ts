@@ -69,6 +69,8 @@ interface FlowLedger {
 	 * request sends. Returns the policy's or the ledger's refusal, or null.
 	 */
 	labelCommand(command: string, cwd: string): string | null;
+	/** Labels that host-opened files would carry under the live policy, without absorbing them into the session. */
+	restrictionsForPaths(paths: ReadonlyArray<string>, cwd: string): FlowRestrictionSet | null;
 	/** Absorbs what host-opened files carry, attributed to `tool`, and returns those labels. */
 	labelPaths(paths: ReadonlyArray<string>, cwd: string, tool: string): FlowRestrictionSet | null;
 }
@@ -243,6 +245,9 @@ export function createFlowLedger(deps: {
 		flush();
 	};
 
+	const restrictionsForPaths = (paths: ReadonlyArray<string>, cwd: string): FlowRestrictionSet | null =>
+		deps.policy?.flowRestrictionsForPaths?.(paths, cwd) ?? null;
+
 	return {
 		current,
 		refusal,
@@ -270,8 +275,9 @@ export function createFlowLedger(deps: {
 			absorb(labels, { tool: "operator-bash" });
 			return refusal();
 		},
+		restrictionsForPaths,
 		labelPaths(paths, cwd, tool) {
-			const labels = deps.policy?.flowRestrictionsForPaths?.(paths, cwd) ?? null;
+			const labels = restrictionsForPaths(paths, cwd);
 			if (labels !== null) absorb(labels, { tool });
 			return labels;
 		},

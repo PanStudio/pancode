@@ -75,6 +75,8 @@ function fakeMux() {
 		list: () => records,
 		isParked: () => false,
 		ownedTabs: () => [],
+		parkedTabNames: () => [],
+		parkedPaneIdsForTab: () => [],
 		exitedPanes: () => [],
 		forgetExited: () => false,
 		liveSnapshot: async () => null,

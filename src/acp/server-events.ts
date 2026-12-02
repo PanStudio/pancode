@@ -117,9 +117,17 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			},
 		}),
 	);
+	const noticeSession = () => (scope.handshake.initialized ? (scope.activeSessionId ?? scope.boundSessionId) : null);
+	if (options.mcpCapabilities?.onPromptsChanged !== undefined) {
+		unsubscribeEvents.push(
+			options.mcpCapabilities.onPromptsChanged(() => {
+				const sessionId = noticeSession();
+				if (sessionId !== null) scope.commands.announceCommands(sessionId);
+			}),
+		);
+	}
 	if (options.bus !== undefined) {
 		const bus = options.bus;
-		const noticeSession = () => (scope.handshake.initialized ? (scope.activeSessionId ?? scope.boundSessionId) : null);
 		const sessionMeta = (owner: string | null, meta: Record<string, unknown>) => {
 			const sessionId = noticeSession();
 			if (sessionId === null || owner !== sessionId) return;

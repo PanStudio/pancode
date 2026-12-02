@@ -108,7 +108,9 @@ export function projectScriptConsequences(
 		} catch (error) {
 			refusal = error instanceof Error ? error.message : String(error);
 		}
-		if (refusal !== null) return ["package.json script body withheld by information-flow policy"];
+		if (refusal !== null) {
+			return [`package.json script body withheld by information-flow policy: ${refusal.replace(/\s+/gu, " ").trim()}`];
+		}
 	}
 	let scripts: Record<string, unknown> | undefined;
 	try {

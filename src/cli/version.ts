@@ -15,7 +15,7 @@ JSON line, the OS sandbox a worker on this host would start: available, backend,
 reason, and network (null when it can also isolate the network, else why not).
 --json prints the rest as
 one JSON document: version (the document schema, 1), pancodeVersion, label, commit,
-dirty, build, workerSpecs and herdr.
+dirty, build and workerSpecs.
 `;
 
 const VERSION_PATH = ["version"] as const;
@@ -87,8 +87,6 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 		process.stdout.write(`${WORKER_SPEC_VERSIONS.join(" ")}\n`);
 		return 0;
 	}
-	const { findPinnedProgram } = await import("../lib/programs/registry.js");
-	const herdr = findPinnedProgram("herdr");
 	if (flags.json) {
 		const { WORKER_SPEC_VERSIONS } = await import("../lib/worker-wire/spec-contract.js");
 		const build = readBuildProvenance();
@@ -101,7 +99,6 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 				dirty: build?.dirty ?? null,
 				build: runningBuildId ?? null,
 				workerSpecs: [...WORKER_SPEC_VERSIONS],
-				herdr: herdr === null ? null : { version: herdr.version, license: herdr.license },
 			}),
 		);
 		return 0;

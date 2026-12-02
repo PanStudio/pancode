@@ -23,9 +23,16 @@ import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
 import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
+	type MuxContract,
+	type MuxOpenUtilityPaneRequest,
+	type MuxPaneRecord,
+	type MuxPaneRef,
+	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
+	type PanesShareCapReason,
+} from "../domains/panes/index.js";
+import {
 	PANES_PRESETS,
 	PANES_VIEWS,
 	type PanesBoardController,
@@ -165,6 +172,9 @@ async function openSingletonDockView(
 					: "the board dock is not wired in this session",
 		};
 	}
+	if (hidden && deps.mux.detection().self.paneId === null) {
+		return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
+	}
 	const opened = await controller.ensureOpen({
 		...(hidden ? { hidden: true } : {}),
 		...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
@@ -262,16 +272,38 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	 * with no dock column to stack under) comes back as the refusal's own words; any other null is the host's.
 	 */
 	const openUtility = async (
-		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
-	): Promise<MuxPaneRef | { refused: string } | null> => {
+		request: Omit<MuxOpenUtilityPaneRequest, "onRefused" | "onShareApplied">,
+	): Promise<
+		| (MuxPaneRef & { share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason; stacked?: boolean })
+		| { refused: string }
+		| null
+	> => {
 		let refused: string | null = null as string | null;
+		let appliedShare = request.share;
+		let shareCapped = false;
+		let shareCapReason: PanesShareCapReason | undefined;
+		let stacked = false;
 		const ref = await deps.mux.openUtilityPane({
 			...request,
 			onRefused: (reason) => {
 				refused = reason;
 			},
+			onShareApplied: (applied) => {
+				if (applied.share !== undefined) appliedShare = applied.share;
+				shareCapped = applied.capped;
+				shareCapReason = applied.capReason;
+				if (applied.stacked) stacked = true;
+			},
 		});
-		if (ref !== null) return ref;
+		if (ref !== null) {
+			return {
+				...ref,
+				...(appliedShare !== undefined ? { share: appliedShare } : {}),
+				...(shareCapped ? { shareCapped: true } : {}),
+				...(shareCapReason !== undefined ? { shareCapReason } : {}),
+				...(stacked ? { stacked: true } : {}),
+			};
+		}
 		return refused === null ? null : { refused };
 	};
 
@@ -312,6 +344,12 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		}
 		if (!yaziController) {
 			return { status: "unavailable", reason: "the files pane return path is not ready" };
+		}
+		if (options.hidden && !deps.mux.available()) {
+			return { status: "unavailable", reason: unavailableReason(deps.mux) };
+		}
+		if (options.hidden && deps.mux.detection().self.paneId === null) {
+			return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
 		}
 		const pendingId = beginPendingOpen(preset.id);
 		try {
@@ -539,8 +577,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						};
 					}
 					const pendingId = beginPendingOpen(effectiveName);
-					let effectiveShare = appliedShare;
-					let shareCapped = false;
 					try {
 						const ref = await openUtility({
 							argv,
@@ -552,10 +588,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(request.where !== undefined ? { where: request.where } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(appliedShare !== undefined ? { share: appliedShare } : {}),
-							onShareApplied: (applied) => {
-								effectiveShare = applied.share;
-								shareCapped = applied.capped;
-							},
 						});
 						if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
 						if ("refused" in ref) return { status: "refused", reason: ref.refused };
@@ -565,8 +597,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(validatedName !== undefined ? { name: effectiveName } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(request.where !== undefined ? { where: request.where } : {}),
-							...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
-							...(shareCapped ? { shareCapped: true } : {}),
+							...(ref.share !== undefined ? { share: ref.share } : {}),
+							...(ref.shareCapped ? { shareCapped: true } : {}),
+							...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
+							...(ref.stacked ? { stacked: true } : {}),
 							paneId: ref.paneId,
 						};
 					} finally {
@@ -580,8 +614,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const collision = await checkOpenNames(deps.mux, label, resolvedTab);
 				if (collision !== null) return { status: "refused", reason: collision };
 				const pendingId = beginPendingOpen(label);
-				let effectiveShare = appliedShare;
-				let shareCapped = false;
 				try {
 					const ref = await openUtility({
 						argv,
@@ -591,10 +623,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						...(request.where !== undefined ? { where: request.where } : {}),
 						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 						...(appliedShare !== undefined ? { share: appliedShare } : {}),
-						onShareApplied: (applied) => {
-							effectiveShare = applied.share;
-							shareCapped = applied.capped;
-						},
 					});
 					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 					if ("refused" in ref) return { status: "refused", reason: ref.refused };
@@ -602,8 +630,10 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						status: "opened",
 						label,
 						name: label,
-						...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
-						...(shareCapped ? { shareCapped: true } : {}),
+						...(ref.share !== undefined ? { share: ref.share } : {}),
+						...(ref.shareCapped ? { shareCapped: true } : {}),
+						...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
+						...(ref.stacked ? { stacked: true } : {}),
 						paneId: ref.paneId,
 					};
 				} finally {

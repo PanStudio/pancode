@@ -70,6 +70,8 @@ export interface McpResourceHost {
 	closeClient(state: ServerState): Promise<unknown> | undefined;
 	/** Write the catalog again after the prompt list changed. */
 	publish(state: ServerState): void;
+	/** Called after a server's visible live prompt list arrives, updates, or clears. */
+	promptsChanged?(): void;
 }
 
 /** Whether the server's handshake declared this capability. */
@@ -469,7 +471,9 @@ export async function readResourceFor(
 export function refreshPrompts(host: McpResourceHost, state: ServerState): Promise<void> {
 	const client = state.client;
 	if (client === null || !declares(client, "prompts")) {
+		const hadPrompts = (state.prompts?.prompts.length ?? 0) > 0 || (state.catalog?.prompts?.prompts.length ?? 0) > 0;
 		delete state.prompts;
+		if (client !== null && hadPrompts) host.promptsChanged?.();
 		return Promise.resolve();
 	}
 	state.promptsListing ??= (async () => {
@@ -478,9 +482,11 @@ export function refreshPrompts(host: McpResourceHost, state: ServerState): Promi
 		try {
 			const prompts = await client.listPrompts();
 			if (state.client !== client) return;
+			const hadPrompts = (state.prompts?.prompts.length ?? 0) > 0 || (state.catalog?.prompts?.prompts.length ?? 0) > 0;
 			state.prompts = prompts;
 			state.promptsObservedAt = Date.now();
 			host.publish(state);
+			if (hadPrompts || prompts.prompts.length > 0) host.promptsChanged?.();
 		} catch {
 			// The slash menu keeps the last list; invoking a prompt reports the server's own failure.
 		}

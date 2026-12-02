@@ -361,6 +361,8 @@ export interface McpCapabilitySource {
 	 * them again in the background.
 	 */
 	promptCommands(): McpPromptCommand[];
+	/** Called when a server's live prompt list arrives, updates, or clears (connect or `prompts/list_changed`). Returns the unregister. */
+	onPromptsChanged?(handler: () => void): () => void;
 	/** Ids of launch-trusted servers that declare resources, live or as recorded, for `@<id>:<uri>` mentions. */
 	resourceServerIds(): string[];
 	/** The server's resources and templates, for completion; launches a trusted server, cached per its ttlMs. */

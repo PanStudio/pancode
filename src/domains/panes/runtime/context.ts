@@ -13,6 +13,7 @@ import {
 	type MuxPanePlacement,
 	type MuxPanePurpose,
 	type MuxPaneRef,
+	type PanesShareCapReason,
 } from "../types.js";
 
 /** Metadata source for everything PanCode's pane layer writes. */
@@ -55,8 +56,13 @@ export interface MuxOpenUtilityPaneRequest {
 	share?: number;
 	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
 	onRefused?: (reason: string) => void;
-	/** Reports the actual applied split share when an explicit `share` was clamped or capped to PanCode's 60-column floor. */
-	onShareApplied?: (applied: { share: number; capped: boolean }) => void;
+	/** Reports the actual applied split share and stack fallback when placing beside the anchor. */
+	onShareApplied?: (applied: {
+		share?: number;
+		capped: boolean;
+		capReason?: PanesShareCapReason;
+		stacked?: boolean;
+	}) => void;
 	env?: Readonly<Record<string, string>>;
 	/**
 	 * Free text appended as the last argument. It travels in the pane's
@@ -98,6 +104,14 @@ export interface MuxRuntimeContext {
 		onError?: (error: unknown) => void,
 	) => Promise<T>;
 	followMove: (previousPaneId: string, ref: MuxPaneRef) => void;
+}
+
+/** Drop entries from `ownedTabs` that are no longer present in `liveTabs`. */
+export function pruneOwnedTabs(ownedTabs: Map<string, MuxOwnedTab>, liveTabs: ReadonlyArray<{ tabId: string }>): void {
+	const liveIds = new Set(liveTabs.map((entry) => entry.tabId));
+	for (const id of [...ownedTabs.keys()]) {
+		if (!liveIds.has(id)) ownedTabs.delete(id);
+	}
 }
 
 export function hasOwnedPaneToken(tokens: Readonly<Record<string, string>>): boolean {

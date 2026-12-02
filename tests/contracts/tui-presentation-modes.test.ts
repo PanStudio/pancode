@@ -39,7 +39,7 @@ test("ASCII glyph selection is startup-wide and keeps decision marks, frames, an
 		settings.chat.model = "test-model";
 		settings.interface.outputDetail = "detailed";
 		const lines = frame(theme, "Approval", ["target /work/example", "[Enter] allow [Esc] deny"], 40);
-		const rail = renderEditorRail(theme, 40, {}, { phase: "working", yolo: false });
+		const rail = renderEditorRail(theme, 40, {}, { yolo: false });
 		const overlay = new PancodeOverlayFrame({ render: () => ["target /work/example"], invalidate() {} }, "Approval", "[Enter] allow / [Esc] deny").render(40);
 		const card = [...cardHead(GLYPH.toolHeader + " read /work/example", " " + GLYPH.ok, 40), ...cardRows("target /work/example", 40, true)];
 		const welcome = createBootWelcome(settings).render(80);

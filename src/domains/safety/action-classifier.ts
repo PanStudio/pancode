@@ -210,7 +210,8 @@ function baseClassify(tool: string): ActionClass | null {
 		// detail reads a stored compact tool result from this session's store.
 		case ToolNames.Detail:
 		// Non-handoff panes actions operate on PanCode-owned terminal surfaces and
-		// expose only fixed utility presets. The peer handoff action is classified
+		// expose only PanCode-owned views, layout actions, and bare shells (focus
+		// and zoom confirm separately). The peer handoff action is classified
 		// as dispatch above because its coding CLI may edit the workspace.
 		case ToolNames.Panes:
 		// limitation appends a typed receipt to the session ledger and touches

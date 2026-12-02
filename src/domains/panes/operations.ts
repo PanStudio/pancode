@@ -18,14 +18,7 @@
 
 import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
-import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout } from "./types.js";
-import { PANE_LAYOUTS } from "./types.js";
-
-export { PANE_LAYOUTS };
-
-export const PANE_PLACEMENTS = ["beside", "below", "background", "tab"] as const;
-export type PanePlacement = MuxPanePlacement;
-export type PaneLayout = MuxTabLayout;
+import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
 export const PANES_VIEWS = ["files", "workers", "board", "logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
@@ -252,6 +245,29 @@ export interface PanesBoardController {
 	dispose(): void;
 }
 
+/**
+ * Authoritative, snapshot-verified target for one model-initiated `focus` or `zoom` call,
+ * bound to a concrete host identity (`paneId` / `tabId`) at admission so execution acts
+ * only on that exact target and refuses if it moved, closed, parked, or was replaced.
+ */
+export type BoundFocusTarget =
+	| { status: "resolved"; action: "focus"; kind: "self"; name: "PanCode"; paneId: string }
+	| { status: "resolved"; action: "focus"; kind: "pane"; name: string; paneId: string }
+	| { status: "resolved"; action: "focus"; kind: "tab"; name: string; tabId: string; ownedPaneId: string };
+
+export type BoundZoomTarget =
+	| { status: "resolved"; action: "zoom"; kind: "self"; name: "PanCode"; paneId: string }
+	| { status: "resolved"; action: "zoom"; kind: "pane"; name: string; paneId: string };
+
+export type BoundKeyboardTarget = BoundFocusTarget | BoundZoomTarget;
+
+export type KeyboardTargetMiss =
+	| { status: "refused"; reason: string }
+	| { status: "not-found"; target: string }
+	| { status: "unavailable"; reason: string };
+
+export type ResolvedKeyboardTarget = BoundKeyboardTarget | KeyboardTargetMiss;
+
 export type PanesOpenResult =
 	/** `existing` is true when the preset already had a live pane and it was focused instead of split again. */
 	| {
@@ -259,9 +275,11 @@ export type PanesOpenResult =
 			label: string;
 			name?: string;
 			tab?: string;
-			where?: PanePlacement;
+			where?: MuxPanePlacement;
 			share?: number;
 			shareCapped?: boolean;
+			shareCapReason?: PanesShareCapReason;
+			stacked?: boolean;
 			paneId: string | null;
 			existing?: boolean;
 			revealed?: boolean;
@@ -284,13 +302,13 @@ export type PanesFocusResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesResizeResult =
-	| { status: "resized"; name: string; share: number }
+	| { status: "resized"; name: string; share: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type PanesArrangeResult =
-	| { status: "arranged"; count: number; layout: PaneLayout; tab: string }
+	| { status: "arranged"; count: number; layout: MuxTabLayout; tab: string }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -302,7 +320,14 @@ export type PanesParkResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesWakeResult =
-	| { status: "woken"; name: string; share?: number; shareCapped?: boolean }
+	| {
+			status: "woken";
+			name: string;
+			share?: number;
+			shareCapped?: boolean;
+			shareCapReason?: PanesShareCapReason;
+			stacked?: boolean;
+	  }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -403,7 +428,7 @@ export interface PanesOperations {
 		argv?: ReadonlyArray<string>;
 		once?: boolean;
 		name?: string;
-		where?: PanePlacement;
+		where?: MuxPanePlacement;
 		tab?: string;
 		cwd?: string;
 		share?: number;
@@ -413,10 +438,23 @@ export interface PanesOperations {
 	/** Each peer and whether its executable is on this machine, so `/peer` alone can say which ones would open. */
 	peers?(): ReadonlyArray<{ peer: PanePeerId; binary: string; found: boolean }>;
 	focus(target: string): Promise<PanesFocusResult>;
+	/**
+	 * Authoritatively resolve the live, owned target for a focus or zoom call
+	 * using a fresh host snapshot before showing an approval card.
+	 */
+	resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
+	resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
+	resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
+	/**
+	 * Execute a previously admitted keyboard target binding, re-verifying against
+	 * a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
+	 */
+	executeKeyboardTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
+	executeKeyboardTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
-	arrange(request: { tab?: string; layout: PaneLayout }): Promise<PanesArrangeResult>;
+	arrange(request: { tab?: string; layout: MuxTabLayout }): Promise<PanesArrangeResult>;
 	park(target: string): Promise<PanesParkResult>;
 	wake(target: string): Promise<PanesWakeResult>;
 	close(target: string): Promise<PanesCloseResult>;

@@ -13,6 +13,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readSettings, settingsPath, updateSavedSettingsDocument, updateSettings } from "../core/config.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { getAtPath } from "../core/session-routing.js";
@@ -35,7 +36,6 @@ import {
 } from "../core/workspace-trust.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";

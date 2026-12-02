@@ -35,6 +35,7 @@ import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
 import { openUtilityPaneImpl } from "./runtime/open-utility.js";
 import type { MuxClient, MuxSubscription } from "./socket-client.js";
 import {
+	findOwnedTabByName,
 	type MuxAgentState,
 	MuxError,
 	type MuxEvent,
@@ -44,9 +45,11 @@ import {
 	type MuxPanePurpose,
 	type MuxPaneRecord,
 	type MuxPaneRef,
+	type MuxResizePaneResult,
 	type MuxSelfReport,
 	type MuxSnapshot,
 	type MuxTabLayout,
+	type MuxWakePaneResult,
 } from "./types.js";
 
 export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
@@ -124,15 +127,12 @@ export interface MuxContract extends DomainContract {
 	zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean>;
 	/** Zoom or unzoom PanCode's own anchor pane. */
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	/** Set an owned pane's share of its split (or its remembered share while parked); returns the applied clamped share. */
-	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
+	/** Set an owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	/** Park any owned pane into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<boolean>;
 	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */
@@ -141,6 +141,8 @@ export interface MuxContract extends DomainContract {
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
 	/** Logical owned tab names remembered by parked panes whose tab may have closed while empty. */
 	parkedTabNames(): ReadonlyArray<string>;
+	/** Parked pane ids belonging to a logical owned tab (by live tab id or remembered tab name). */
+	parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string>;
 	/** Focus an owned tab by id. Refuses unowned tabs. */
 	focusTab(tabId: string): Promise<boolean>;
 	/** Rename an owned tab by id. Refuses unowned tabs. */
@@ -247,13 +249,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					},
 					isOwnedPane: (paneId) => registry.owns(paneId),
 					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
-					liveTabIdForName: (name) => {
-						const lower = name.trim().toLowerCase();
-						for (const tab of ownedTabs.values()) {
-							if (tab.name.toLowerCase() === lower) return tab.tabId;
-						}
-						return null;
-					},
+					liveTabIdForName: (name) => findOwnedTabByName(ownedTabs.values(), name)?.tabId ?? null,
 					onTabRecreated: (tabId, workspaceId, name) => {
 						ownedTabs.set(tabId, { tabId, workspaceId, name });
 					},

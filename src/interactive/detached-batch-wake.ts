@@ -26,6 +26,7 @@
  */
 
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-record.js";
 import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
@@ -59,6 +60,8 @@ export interface DetachedBatchWakeDeps {
 	operatorIdle(): boolean;
 	/** Paint the wake turn into the transcript once it is admitted, as the composer does for typed text. */
 	showTurn(text: string, origin: string): void;
+	/** Called once a wake turn warning about an unsaved fleet root is admitted, so turn-end nudges do not repeat it. */
+	onUnsavedNotified?(rootId: string): void;
 	pollMs?: number;
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
@@ -99,6 +102,7 @@ function buildDetachedBatchWakeMessage(
 	ready: ReadonlyArray<DetachedBatchNudgeView>,
 	running: ReadonlyArray<DetachedBatchNudgeView>,
 	decisions: ReadonlyArray<DetachedBatchDecision> = [],
+	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
 ): string {
 	const parts = ["[PanCode] Detached dispatch work changed while this session was idle."];
 	if (ready.length > 0)
@@ -106,6 +110,12 @@ function buildDetachedBatchWakeMessage(
 			`${ready.length} batch(es) settled:\n` +
 				ready.map((view) => `  - batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`).join("\n") +
 				`\nTheir results are collected into this turn. Any batch that is not, collect with monitor mode="collect" batch_id=<id>. Act on the results and continue the work they were dispatched for.`,
+		);
+	if (unsaved.length > 0)
+		parts.push(
+			`Warning: ${unsaved.length} fleet root(s) finished with result not saved:\n` +
+				unsaved.map((view) => `  - ${fleetRootResultNotSavedMessage(view.id, view.resultNotSaved)}`).join("\n") +
+				`\nDo not wait for them as running; inspect with monitor mode="collect" or report the persistence failure.`,
 		);
 	if (decisions.length > 0)
 		parts.push(
@@ -144,7 +154,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		}
 	};
 
-	const wake = (text: string): void => {
+	const wake = (text: string, unsavedIds: ReadonlyArray<string>): void => {
 		const origin = DETACHED_BATCH_WAKE_ORIGIN;
 		const sessionId = deps.chat.getSessionId();
 		waking = true;
@@ -155,7 +165,10 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 				display: { text, note: origin },
 				origin,
 				isAdmissionCurrent: () => !disposed && deps.chat.getSessionId() === sessionId,
-				onAdmitted: () => deps.showTurn(text, origin),
+				onAdmitted: () => {
+					for (const id of unsavedIds) deps.onUnsavedNotified?.(id);
+					deps.showTurn(text, origin);
+				},
 			})
 			.catch(() => {})
 			.finally(() => {
@@ -174,23 +187,27 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		} catch {
 			return;
 		}
-		const open = new Set(views.filter((view) => view.resultNotSaved === undefined).map((view) => view.id));
-		// A collected or failed-save root leaves the watched set; an answered request leaves the pending list.
+		const open = new Set(views.map((view) => view.id));
+		// A collected batch leaves the open list, whoever collected it; an answered request leaves the pending list.
 		for (const id of [...watching]) if (!open.has(id)) watching.delete(id);
 		const pending = new Set(decisions.map((decision) => decision.id));
 		for (const id of [...raised]) if (!pending.has(id)) raised.delete(id);
 		for (const view of views) if (view.resultNotSaved === undefined && !finished(view)) watching.add(view.id);
 		const ready = views.filter((view) => view.resultNotSaved === undefined && finished(view) && watching.has(view.id));
+		const unsaved = views.filter((view) => view.resultNotSaved !== undefined && watching.has(view.id));
 		const fresh = decisions.filter((decision) => watching.has(decision.batchId) && !raised.has(decision.id));
-		if ((ready.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
+		if ((ready.length > 0 || unsaved.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
 			for (const view of ready) watching.delete(view.id);
+			for (const view of unsaved) watching.delete(view.id);
 			for (const decision of fresh) raised.add(decision.id);
 			wake(
 				buildDetachedBatchWakeMessage(
 					ready,
 					views.filter((view) => view.resultNotSaved === undefined && !finished(view)),
 					fresh,
+					unsaved,
 				),
+				unsaved.map((view) => view.id),
 			);
 		}
 		syncTimer();

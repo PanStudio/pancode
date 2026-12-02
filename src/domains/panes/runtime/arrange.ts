@@ -10,8 +10,18 @@
  */
 
 import type { MuxClient } from "../socket-client.js";
-import type { MuxOwnedTab, MuxPaneKind, MuxPaneRef, MuxSnapshot, MuxTabLayout } from "../types.js";
-import { METADATA_SOURCE, type MuxRuntimeContext } from "./context.js";
+import {
+	findOwnedTabByName,
+	MuxError,
+	type MuxOwnedTab,
+	type MuxPaneKind,
+	type MuxPaneRef,
+	type MuxResizePaneResult,
+	type MuxSnapshot,
+	type MuxTabLayout,
+	type MuxWakePaneResult,
+} from "../types.js";
+import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs } from "./context.js";
 
 const ARRANGE_STAGING_LABEL = "pancode arrange";
 const MAIN_SHARE = 0.55;
@@ -193,7 +203,6 @@ async function arrangeTabImpl(
 }
 
 export interface MuxCloseTabResult {
-	ok: boolean;
 	closedTab: boolean;
 	closedPanes: ReadonlyArray<string>;
 	keptForeign: boolean;
@@ -201,16 +210,14 @@ export interface MuxCloseTabResult {
 
 export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	parkPane(paneId: string): Promise<boolean>;
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
 	parkedTabNames(): ReadonlyArray<string>;
+	parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string>;
 	focusTab(tabId: string): Promise<boolean>;
 	renameTab(tabId: string, name: string): Promise<boolean>;
 	renamePane(paneId: string, name: string): Promise<boolean>;
@@ -236,7 +243,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }> {
+		async resizePane(paneId: string, share: number): Promise<MuxResizePaneResult> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 		},
@@ -255,10 +262,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async wakePane(
-			paneId: string,
-			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }> {
+		async wakePane(paneId: string, wakeOptions?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt(
 				"wakePane",
@@ -270,6 +274,8 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 						ok: true,
 						...(result.share !== undefined ? { share: result.share } : {}),
 						...(result.capped === true ? { capped: true } : {}),
+						...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
+						...(result.stacked === true ? { stacked: true } : {}),
 					};
 				},
 				{ ok: false },
@@ -286,13 +292,9 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 				async (live) => {
 					const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
 					const liveTabs = await live.tabList(workspaceId);
-					const liveTabIds = new Set(liveTabs.map((entry) => entry.tabId));
-					for (const id of [...ownedTabs.keys()]) {
-						if (!liveTabIds.has(id)) ownedTabs.delete(id);
-					}
+					pruneOwnedTabs(ownedTabs, liveTabs);
 					if (request.tab !== undefined) {
-						const needle = request.tab.trim().toLowerCase();
-						const owned = [...ownedTabs.values()].find((entry) => entry.name.toLowerCase() === needle);
+						const owned = findOwnedTabByName(ownedTabs.values(), request.tab);
 						if (!owned) return { ok: false, reason: `no tab named '${request.tab}'` };
 						const panes = await live.paneList(workspaceId);
 						const sample = panes.find((entry) => entry.tabId === owned.tabId);
@@ -324,6 +326,10 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		parkedTabNames(): ReadonlyArray<string> {
 			return docks?.parkedTabNames() ?? [];
+		},
+
+		parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string> {
+			return docks?.parkedPaneIdsForTab(tabId, tabName) ?? [];
 		},
 
 		async focusTab(tabId: string): Promise<boolean> {
@@ -358,14 +364,15 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		},
 
 		async renamePane(paneId: string, name: string): Promise<boolean> {
-			const existing = registry.byPaneId(paneId);
-			if (!existing) return false;
+			if (!registry.owns(paneId)) return false;
 			return await attempt(
 				"renamePane",
 				async (live) => {
 					await live.paneRename(paneId, name);
 					await live.paneReportMetadata({ paneId, source: METADATA_SOURCE, title: name }).catch(() => undefined);
-					registry.record({ ...existing, name });
+					const current = registry.byPaneId(paneId);
+					if (!current) return false;
+					registry.record({ ...current, name });
 					return true;
 				},
 				false,
@@ -374,32 +381,40 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		async closeTab(tabId: string): Promise<MuxCloseTabResult> {
 			const closedPanes: string[] = [];
-			const unconfirmed = { ok: false, closedTab: false, closedPanes, keptForeign: false };
+			const unconfirmed: MuxCloseTabResult = { closedTab: false, closedPanes, keptForeign: false };
 			const owned = ownedTabs.get(tabId);
 			if (!owned) return unconfirmed;
 			return await attempt<MuxCloseTabResult>(
 				"closeTab",
 				async (live) => {
 					const livePanes = (await live.paneList(owned.workspaceId)).filter((pane) => pane.tabId === tabId);
-					const ownedPanes = livePanes.filter((pane) => registry.owns(pane.paneId));
-					for (const pane of ownedPanes) {
-						const record = registry.byPaneId(pane.paneId);
-						await live.paneClose(pane.paneId);
-						registry.forget(pane.paneId);
-						docks?.notePaneGone(pane.paneId);
+					const ownedLiveIds = livePanes.filter((pane) => registry.owns(pane.paneId)).map((pane) => pane.paneId);
+					const parkedIds = (docks?.parkedPaneIdsForTab(tabId, owned.name) ?? []).filter((id) => registry.owns(id));
+					for (const paneId of new Set([...ownedLiveIds, ...parkedIds])) {
+						const record = registry.byPaneId(paneId);
+						try {
+							await live.paneClose(paneId);
+						} catch (error) {
+							if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
+						}
+						registry.forget(paneId);
+						docks?.notePaneGone(paneId);
 						if (record) {
 							const displayName = record.name ?? record.label;
 							closedPanes.push(displayName);
 							exitedPanes.delete(displayName.toLowerCase());
 						}
 					}
+					for (const [key, exited] of exitedPanes) {
+						if (exited.tabName.toLowerCase() === owned.name.toLowerCase()) exitedPanes.delete(key);
+					}
 					// The host removes an empty tab. Never close it wholesale: another pane can arrive during the loop.
 					const after = await live.snapshot();
-					const closedTab = !after.tabs.some((tab) => tab.tabId === tabId);
+					const remainingParked = (docks?.parkedPaneIdsForTab(tabId, owned.name).length ?? 0) > 0;
+					const closedTab = !after.tabs.some((tab) => tab.tabId === tabId) && !remainingParked;
 					const remaining = after.panes.filter((pane) => pane.tabId === tabId);
 					if (!remaining.some((pane) => registry.owns(pane.paneId))) ownedTabs.delete(tabId);
 					return {
-						ok: closedTab || closedPanes.length > 0,
 						closedTab,
 						closedPanes,
 						keptForeign: remaining.some((pane) => !registry.owns(pane.paneId)),
@@ -414,10 +429,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 				"liveSnapshot",
 				async (live) => {
 					const snap = await live.snapshot();
-					const liveTabIds = new Set(snap.tabs.map((entry) => entry.tabId));
-					for (const id of [...ownedTabs.keys()]) {
-						if (!liveTabIds.has(id)) ownedTabs.delete(id);
-					}
+					pruneOwnedTabs(ownedTabs, snap.tabs);
 					return snap;
 				},
 				null,

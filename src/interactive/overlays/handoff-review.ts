@@ -8,6 +8,7 @@
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
+import { motionEnabled } from "../../core/terminal-preferences.js";
 import { isKeyRelease, matchesKey, type OverlayHandle, type TUI, visibleWidth } from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
 import type { IslandWindow } from "../decision-island.js";
@@ -21,7 +22,7 @@ import {
 	wordCut,
 } from "../decision-island.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
-import { animationStep, GLYPH, markdownTheme, pancodeTheme, spinnerFrame } from "../theme/index.js";
+import { ACTIVITY_STEP_MS, activityCue, GLYPH, markdownTheme, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
 
@@ -115,16 +116,20 @@ export function openHandoffReviewOverlay(
 		];
 		if (preparing) {
 			const stamp = now();
-			const elapsed = formatWaitClock(stamp - openedAt);
 			const status = theme.fg(
 				"activity",
-				wordCut(`${spinnerFrame(animationStep(stamp), true)} ${elapsed} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`, inner),
+				wordCut(
+					`${activityCue(stamp)} ${formatWaitClock(stamp - openedAt)} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`,
+					inner,
+				),
 			);
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
-			window.buttonsShown = budget > 1;
+			const room = budget - 1;
+			window.buttonsShown = room >= buttons.length;
+			if (rows > 0 && rows <= 2) return [status];
 			const face = [
 				status,
-				...facts.slice(0, Math.max(0, budget - 1 - buttons.length)),
+				...facts.slice(0, window.buttonsShown ? room - buttons.length : room),
 				...(window.buttonsShown ? buttons : []),
 			];
 			return islandFrame(theme, face, island, null);
@@ -158,12 +163,15 @@ export function openHandoffReviewOverlay(
 		return islandFrame(theme, face, island, null);
 	});
 
-	// Nothing else redraws an idle screen, so the wait's clock keeps its own time.
+	// Nothing else redraws an idle screen, so the wait's clock keeps its own time; without motion it ticks once a second.
 	let clock: ReturnType<typeof setInterval> | null = preparing
-		? setInterval(() => {
-				body.touch();
-				tui.requestRender();
-			}, 250)
+		? setInterval(
+				() => {
+					body.touch();
+					tui.requestRender();
+				},
+				motionEnabled() ? ACTIVITY_STEP_MS : 1000,
+			)
 		: null;
 	clock?.unref?.();
 	const stopClock = (): void => {

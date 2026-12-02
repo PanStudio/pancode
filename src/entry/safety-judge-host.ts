@@ -21,12 +21,7 @@ import {
 	ESCAPE_SCOPE_CUSTOM_TYPE,
 	type EscapeScopeLedger,
 } from "../domains/safety/escape-scope.js";
-import {
-	type FlowDestination,
-	type FlowRestrictionSet,
-	type InformationFlowPolicy,
-	resolveModelDestination,
-} from "../domains/safety/index.js";
+import { type FlowDestination, type FlowRestrictionSet, resolveModelDestination } from "../domains/safety/index.js";
 import {
 	createSafetyJudge,
 	resolveSafetyJudgeConfig,
@@ -331,19 +326,17 @@ export function createJudgeScreen(deps: {
 
 /**
  * Information-flow gate for script files the safety judge would read before sending excerpts to its route.
- * Labels each script through the project's flow policy first, checks whether those labels may reach the
- * judge route without tainting the session when the excerpt is withheld, and absorbs the label through
- * `flow.labelPaths` once the route admits it (matching consult's fail-closed check).
+ * Labels each script once without tainting the session when the excerpt is withheld, checks whether those
+ * labels may reach the judge route, and absorbs the computed labels once admitted.
  */
 export function createSafetyJudgeScriptFlow(deps: {
 	providers: Pick<ProvidersContract, "getConnection">;
 	flow: {
-		policy(): InformationFlowPolicy;
 		refusal(): string | null;
+		absorb(set: FlowRestrictionSet, origin: { tool?: string; toolCallId?: string }): void;
 		admitDestination(destination: FlowDestination, inherited?: FlowRestrictionSet | null): string | null;
-		labelPaths(paths: ReadonlyArray<string>, cwd: string, tool: string): FlowRestrictionSet | null;
+		restrictionsForPaths(paths: ReadonlyArray<string>, cwd: string): FlowRestrictionSet | null;
 	};
-	labelPaths: (paths: ReadonlyArray<string>, cwd: string) => FlowRestrictionSet | null;
 	cwd?: () => string;
 }): SafetyJudgeScriptFlow {
 	return (input) => {
@@ -351,10 +344,8 @@ export function createSafetyJudgeScriptFlow(deps: {
 		if (connection === null) return `connection '${input.connectionId}' is not configured`;
 		const wireModelId = input.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) return `connection '${input.connectionId}' names no model to ask`;
-		const unusable = deps.flow.policy().refusal ?? deps.flow.refusal();
-		if (unusable !== null) return unusable;
 		const cwd = deps.cwd?.() ?? process.cwd();
-		const labels = deps.labelPaths(input.paths, cwd);
+		const labels = deps.flow.restrictionsForPaths(input.paths, cwd);
 		const destination = resolveModelDestination({
 			connectionId: connection.id,
 			runtimeId: connection.runtime,
@@ -364,9 +355,8 @@ export function createSafetyJudgeScriptFlow(deps: {
 		const refusal = deps.flow.admitDestination(destination, labels);
 		if (refusal !== null) return refusal;
 		if (labels !== null && labels.restrictions.length > 0) {
-			deps.flow.labelPaths(input.paths, cwd, "safety-judge");
-			const absorbed = deps.flow.refusal();
-			if (absorbed !== null) return absorbed;
+			deps.flow.absorb(labels, { tool: "safety-judge" });
+			return deps.flow.refusal();
 		}
 		return null;
 	};

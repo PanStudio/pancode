@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import { headlessRouteFailureText } from "../../core/model-router-routing.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -20,7 +22,6 @@ import {
 import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { sealCompletion } from "../../tools/finish.js";
 import { toolResultText } from "../../tools/result-disposition.js";
-import { EXPLORATION_STALLED_EXIT_CODE } from "../lib/exit-codes.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
 import { runResultV2Active } from "../run-failure.js";
 import { type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
