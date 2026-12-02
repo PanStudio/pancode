@@ -949,6 +949,8 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 	let signal: string | null = null;
 	let names: string[] = [];
 	const narrowing = new Map<string, string>();
+	let fullMatch = false;
+	let exactMatch = false;
 	let endOfOptions = false;
 	for (let index = 0; index < args.length; index += 1) {
 		const word = args[index];
@@ -965,7 +967,11 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 		const value = inline ?? args[index + 1];
 		const consumesNext = inline === undefined;
 		const selector = option === undefined ? undefined : selectors[option];
-		if (option !== undefined && signalOptions.includes(option)) {
+		if (option === "--full" || option === "-f") {
+			fullMatch = true;
+		} else if (option === "--exact" || option === "-x") {
+			exactMatch = true;
+		} else if (option !== undefined && signalOptions.includes(option)) {
 			signal = value ?? null;
 			if (consumesNext) index += 1;
 		} else if (selector !== undefined) {
@@ -975,6 +981,10 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 			if (consumesNext) index += 1;
 		} else if (signal === null && /^-(?:\d+|[A-Z][A-Z0-9]+)$/u.test(word)) {
 			signal = word.slice(1);
+		} else if (word.startsWith("-") && !word.startsWith("--")) {
+			const flags = word.slice(1);
+			if (flags.includes("f")) fullMatch = true;
+			if (flags.includes("x")) exactMatch = true;
 		}
 	}
 	// Signal 0 only tests whether a process exists.
@@ -987,6 +997,14 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 		return `${verb} every process you can signal${narrowed.length > 0 ? ` ${narrowed}` : ""} (the pattern ${shown(everything)} matches all)`;
 	}
 	names = names.slice(0, 64);
+	if (names.length > 0 && fullMatch) {
+		const scope = narrowed.length > 0 ? ` ${narrowed}` : "";
+		return `${verb} every matching process (full command line, may also match the calling shell) matching ${list(names)}${scope}`;
+	}
+	if (command === "pkill" && names.length > 0 && !exactMatch) {
+		const scope = narrowed.length > 0 ? ` ${narrowed}` : "";
+		return `${verb} every matching process (substring name match) matching ${list(names)}${scope}`;
+	}
 	const parts = [...(names.length > 0 ? [`matching ${list(names)}`] : []), ...(narrowed.length > 0 ? [narrowed] : [])];
 	return `${verb} processes ${parts.join(" ")}`;
 }
