@@ -3,7 +3,7 @@
 
 import { aaLabel } from "./grader.ts";
 import { renderUsdLimit, renderUsdSpend } from "./render.ts";
-import type { ResearchCampaignView } from "./report.ts";
+import { countedIterations, type ResearchCampaignView } from "./report.ts";
 import type {
 	ResearchAgentAutonomy,
 	ResearchCost,
@@ -295,6 +295,8 @@ export function campaignStatusLines(view: ResearchCampaignView): string[] {
 	const { campaign } = view;
 	const objective = campaign.objective;
 	const aaInconclusive = isAaInconclusive(view.aa);
+	const usedIterations = countedIterations(view.iterations);
+	const interruptedIterations = view.iterations.filter((entry) => entry.outcome === "interrupted").length;
 	const lines = [
 		`campaign ${campaign.id} (${view.state}${view.stop !== null ? `: ${view.stop.reason}` : ""})`,
 		`objective: ${objective.direction} ${objective.metric} from check ${objective.check}; min improvement ${pct(objective.minImprovement)}, ${objective.trials} pairs`,
@@ -302,7 +304,7 @@ export function campaignStatusLines(view: ResearchCampaignView): string[] {
 		`protected: ${campaign.protected.join(", ")}`,
 		`agent: autonomy ${campaign.agent.autonomy === "yolo" ? "yolo (contained: sandbox, safety judge and autonomous caps on; a call that needs you is refused and recorded as an open decision)" : "default"}`,
 		`branch: ${campaign.ref.replace("refs/heads/", "")} at ${view.best.slice(0, 12)} (base ${campaign.base.slice(0, 12)}, ${view.ratchets} ratchet${view.ratchets === 1 ? "" : "s"}${aaInconclusive && view.ratchets > 0 ? "; noise not measured" : ""})`,
-		`budget: ${view.iterations.length}/${campaign.budget.maxIterations} iterations${campaign.budget.maxWallMinutes !== undefined ? `, ${campaign.budget.maxWallMinutes} min wall` : ""}${campaign.budget.maxCostUsd !== undefined ? `, ${renderUsdLimit(campaign.budget.maxCostUsd)} cap` : ""}; spend ${spendText(view)}`,
+		`budget: ${usedIterations}/${campaign.budget.maxIterations} iterations${interruptedIterations > 0 ? ` (${interruptedIterations} interrupted, not counted)` : ""}${campaign.budget.maxWallMinutes !== undefined ? `, ${campaign.budget.maxWallMinutes} min wall` : ""}${campaign.budget.maxCostUsd !== undefined ? `, ${renderUsdLimit(campaign.budget.maxCostUsd)} cap` : ""}; spend ${spendText(view)}`,
 	];
 	if (view.aa !== null)
 		lines.push(

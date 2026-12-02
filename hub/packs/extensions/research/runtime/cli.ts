@@ -7,7 +7,13 @@
  */
 import { campaignStatusLines, describeGrade } from "./format.ts";
 import type { ResearchRunOutcome } from "./loop.ts";
-import { listCampaigns, type ResearchCampaignView, recomputeCampaign, summarizeCampaign } from "./report.ts";
+import {
+	countedIterations,
+	listCampaigns,
+	type ResearchCampaignView,
+	recomputeCampaign,
+	summarizeCampaign,
+} from "./report.ts";
 import { isResearchCampaignId, readCampaign } from "./store.ts";
 import {
 	RESEARCH_DEFAULT_MIN_IMPROVEMENT,
@@ -432,7 +438,7 @@ function list(operands: ReadonlyArray<string>, json: boolean, host: ResearchHost
 		.map((view) => {
 			if ("error" in view) return `${view.id}  unreadable: ${view.error}\n`;
 			const objective = view.campaign.objective;
-			return `${view.campaign.id}  ${view.state === "stopped" ? (view.stop?.reason ?? "stopped") : "running"}  ${objective.direction} ${objective.metric} (${objective.check})  ${view.iterations.length}/${view.campaign.budget.maxIterations} iterations, ${view.ratchets} kept\n`;
+			return `${view.campaign.id}  ${view.state === "stopped" ? (view.stop?.reason ?? "stopped") : "running"}  ${objective.direction} ${objective.metric} (${objective.check})  ${countedIterations(view.iterations)}/${view.campaign.budget.maxIterations} iterations, ${view.ratchets} kept\n`;
 		})
 		.join("");
 }
