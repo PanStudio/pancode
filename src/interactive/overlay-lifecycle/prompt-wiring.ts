@@ -69,7 +69,6 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				invocation,
 				advisory,
 				countdown,
-				undefined,
 				() => app.chat.isStreaming(),
 				workerWindow,
 				isPermissionSettling,

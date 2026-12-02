@@ -72,9 +72,6 @@ export type PermissionAdvisoryReader = () => string;
 export type PermissionCountdownReader = () => PermissionCountdown;
 export type WorkerWindowReader = () => WorkerWindowCountdown | null;
 
-/** Whether the composer holds a draft, read once per frame: Enter is inert while it does (#186). */
-export type PermissionDraftReader = () => boolean;
-
 /** Whether a main-agent turn is running, read once per frame: a worker card's stop ends one only if it is. */
 export type PermissionMainTurnReader = () => boolean;
 
@@ -144,7 +141,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly invocation?: () => unknown,
 		private readonly advisory?: PermissionAdvisoryReader,
 		private readonly countdown?: PermissionCountdownReader,
-		_draft?: PermissionDraftReader,
 		private readonly mainTurn?: PermissionMainTurnReader,
 		private readonly workerWindow?: WorkerWindowReader,
 		private readonly settling?: PermissionSettlingReader,
@@ -482,7 +478,6 @@ export function createPermissionOverlayBody(
 	invocation?: () => unknown,
 	advisory?: PermissionAdvisoryReader,
 	countdown?: PermissionCountdownReader,
-	draft?: PermissionDraftReader,
 	mainTurn?: PermissionMainTurnReader,
 	workerWindow?: WorkerWindowReader,
 	settling?: PermissionSettlingReader,
@@ -494,7 +489,6 @@ export function createPermissionOverlayBody(
 		invocation,
 		advisory,
 		countdown,
-		draft,
 		mainTurn,
 		workerWindow,
 		settling,

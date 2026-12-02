@@ -31,16 +31,15 @@ import {
 	createOverlayPermissionLifecycle,
 	type OverlayPermissionLifecycle,
 } from "../../src/interactive/overlay-permission-lifecycle.js";
-import { permissionHintEntries, slashDraftUnderApprovalNotice } from "../../src/interactive/permission-hint.js";
+import { permissionHintEntries } from "../../src/interactive/permission-hint.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
 import { createPermissionSettleWindow, PERMISSION_SETTLE_MS } from "../../src/interactive/permission-settle.js";
 import { renderToolAwaitingApproval } from "../../src/interactive/renderers/tool-approval-cards.js";
-import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
+import { compactKeyLabel, GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import {
 	fitSides,
 	heightClass,
-	keyCap,
 	type SideUnit,
 	statusChip,
 	widthClass,
@@ -70,7 +69,7 @@ test("a worker bash target keeps command boundaries without terminal controls", 
 		target,
 		origin: { kind: "worker", runId: "worker-1", agentId: "coder" },
 	});
-	match(plain(body.render(76)).join(" "), /scratch-a ⏎ rm -rf scratch-b/u);
+	match(plain(body.render(76)).join("\n"), /│\s+rm -rf scratch-a\s+│\n│\s+rm -rf scratch-b\s+│/u);
 	const bounded = describeCallTarget("bash", { command: `${command}\n`.repeat(30) });
 	ok(bounded.length <= CALL_TARGET_MAX_CHARS);
 	ok(/ … \+\d+ more characters$/u.test(bounded));
@@ -91,7 +90,7 @@ test("an escape card shows the agent's stated reason as its words, sanitized, an
 	const view = mainApprovalRequestView({ tool: ToolNames.Bash, args }, escapeAsk, undefined, "default", undefined);
 	strictEqual(view.escapeReason, "the sandbox hides ~/.npmrc, which the publish needs");
 	const rows = plain(createPermissionOverlayBody(view).render(contentWidth(120))).join("\n");
-	match(rows, /agent says\s+the sandbox hides/u);
+	match(rows, /“the sandbox hides ~\/\.npmrc, which the publish needs”/u);
 	const contained = {
 		...escapeAsk,
 		classification: { actionClass: "execute", reasons: [] },
@@ -117,6 +116,12 @@ const WRITE_VIEW: ApprovalRequestView = {
 
 function plain(lines: ReadonlyArray<string>): string[] {
 	return lines.map((line) => stripTerminalSequences(line));
+}
+
+function content(lines: ReadonlyArray<string>): string[] {
+	return plain(lines)
+		.slice(1, -1)
+		.map((line) => line.slice(2, -2).trimEnd());
 }
 
 /** The content width a boxed frame hands the card at a terminal width: the box, clamped, minus borders and pads. */
@@ -167,27 +172,31 @@ test("a fresh card shows allow dimmed while Enter cannot answer it yet, in the s
 		undefined,
 		undefined,
 		undefined,
-		undefined,
 		() => settling,
 	);
+	const allow = `${compactKeyLabel("Enter")} Allow`;
 	const allowRow = (lines: ReadonlyArray<string>): string => {
-		const row = lines.find((line) => /\[Enter\] allow/u.test(stripTerminalSequences(line)));
+		const row = lines.find((line) => stripTerminalSequences(line).includes(allow));
 		ok(row !== undefined, "the card shows the allow row");
 		return row;
 	};
 	const denyRow = (lines: ReadonlyArray<string>): string =>
-		lines.find((line) => /\[Esc\]\s+deny/u.test(stripTerminalSequences(line))) ?? "";
+		lines.find((line) => /Esc deny/u.test(stripTerminalSequences(line))) ?? "";
+	const lit = theme.paint(` ${allow} `, { fg: "info", inverse: true, bold: true });
 	for (const rows of [0, 9]) {
 		body.setBodyRows(rows);
 		settling = true;
 		const held = body.render(76);
-		ok(allowRow(held).includes(theme.fg("annotation", "[Enter]")), `allow is dimmed (rows ${rows})`);
-		ok(!allowRow(held).includes(keyCap(theme, "Enter")), `allow lost its key color (rows ${rows})`);
-		ok(denyRow(held).includes(keyCap(theme, "Esc")), `deny keeps its key color (rows ${rows})`);
+		ok(allowRow(held).includes(theme.fg("annotation", allow)), `allow is dimmed (rows ${rows})`);
+		ok(!allowRow(held).includes(lit), `allow is not the lit default (rows ${rows})`);
+		ok(denyRow(held).includes(theme.fg("body", "deny")), `deny stays available (rows ${rows})`);
 		settling = false;
 		const live = body.render(76);
-		ok(allowRow(live).includes(keyCap(theme, "Enter")), `allow returns to the key color (rows ${rows})`);
-		deepStrictEqual(plain(held), plain(live));
+		ok(allowRow(live).includes(lit), `allow becomes the lit default (rows ${rows})`);
+		deepStrictEqual(
+			content(held).map((line) => line.trim().replace(/\s+/gu, " ")),
+			content(live).map((line) => line.trim().replace(/\s+/gu, " ")),
+		);
 	}
 });
 
@@ -199,12 +208,12 @@ test("a permission card refreshes portable hints when the menu key changes", () 
 	try {
 		const body = createPermissionOverlayBody(WRITE_VIEW);
 		const text = () => plain(body.render(contentWidth(120))).join(" ");
-		match(text(), /\[Ctrl\+G X\] deny and stop/u);
+		match(text(), /Ctrl\+G X end turn/u);
 		manager.reload({ "pancode.leader": "ctrl+b" });
-		match(text(), /\[Ctrl\+B X\] deny and stop/u);
+		match(text(), /Ctrl\+B X end turn/u);
 		doesNotMatch(text(), /Ctrl\+G/u);
 		manager.reload({ "pancode.leader": [] });
-		match(text(), /\[Alt\+X\] deny and stop/u);
+		match(text(), /Alt\+X end turn/u);
 	} finally {
 		setKeybindings(previous);
 		if (terminal === undefined) delete process.env.TERM_PROGRAM;
@@ -218,9 +227,9 @@ for (const columns of [80, 120, 160]) {
 		const body = createPermissionOverlayBody(WRITE_VIEW);
 		const lines = plain(body.render(width));
 		for (const line of lines) ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}: ${line}`);
-		strictEqual(lines[0], "± write · default autonomy");
+		match(lines[1] ?? "", /Panos wants to write a file in this workspace\./u);
 		// The path is folded under its label, never cut: every token survives.
-		const joined = lines
+		const joined = content(lines)
 			.join(" ")
 			.replace(/\s*▌\s*/gu, " ")
 			.replace(/\s+/g, " ");
@@ -232,17 +241,14 @@ for (const columns of [80, 120, 160]) {
 		ok(lines.length <= 10, `${lines.length} rows: the folded card stays short`);
 		ok(!joined.includes("Hard-blocked actions remain blocked"), "standing terms are folded");
 		ok(!joined.includes("Consequence:"), "standing terms are folded");
-		match(
-			joined,
-			/\[Enter\] allow\s+runs this one call \[Esc\] deny\s+skips it \[Alt\+X\] deny and stop\s+ends the turn/u,
-		);
-		match(lines[0] ?? "", /default autonomy/u);
+		match(joined, /↵ Allow Esc deny Alt\+X end turn/u);
 
 		body.toggleTerms();
-		const opened = plain(body.render(width)).join(" ");
+		const opened = content(body.render(width)).join(" ").replace(/\s+/gu, " ");
 		ok(opened.includes("Hard-blocked actions remain blocked."));
 		ok(opened.includes("Approval allows this one call to write, which writes files."));
 		ok(opened.includes("Reversible: not guaranteed."));
+		match(opened, /asked under default autonomy/u);
 		body.toggleTerms();
 		strictEqual(body.isShowingTerms(), false);
 	});
@@ -260,9 +266,11 @@ test("in a wide dock the card's sentences stop at the callout width, its facts a
 		() => ({ command }),
 		() => advisory,
 	);
-	const card = plain(body.render(dock));
-	const sentences = card.filter((line) => /^\s*(?:\[(?:Enter|Esc|Alt\+X)\]|!)/u.test(line));
-	ok(sentences.length >= 3, card.join("\n"));
+	const card = content(body.render(dock));
+	const sentences = card
+		.filter((line) => /^\s*(?:↵ Allow|!)/u.test(line))
+		.map((row) => row.split(/\s{3,}Alt\+/u)[0] ?? row);
+	strictEqual(sentences.length, 1, card.join("\n"));
 	for (const line of sentences) ok(visibleWidth(line) <= CARD_CALLOUT_MAX_WIDTH, `${visibleWidth(line)}: ${line}`);
 	ok(
 		card.some((line) => /^\s*advisory\b/u.test(line) && visibleWidth(line) > CARD_CALLOUT_MAX_WIDTH),
@@ -277,25 +285,21 @@ test("in a wide dock the card's sentences stop at the callout width, its facts a
 			.includes("x".repeat(150)),
 		"the whole target survives the narrower card",
 	);
-	match(joined, /\[Enter\] allow\s+runs this one call/u);
+	match(joined, /↵ Allow Esc deny Alt\+X end turn/u);
 	body.toggleTerms();
 	// Terms reads as the card does: its sentences stop at the callout, the call and its rule keep the dock's width.
-	const terms = plain(body.render(dock));
+	const terms = content(body.render(dock));
 	const rule = terms.findIndex((line) => /\bTerms\b/u.test(line));
 	ok(rule >= 0 && visibleWidth(terms[rule] ?? "") > CARD_CALLOUT_MAX_WIDTH, terms.join("\n"));
 	ok(
-		terms
-			.slice(0, rule)
-			.join("")
-			.replace(/[\s▌│]/gu, "")
-			.includes("x".repeat(150)),
+		terms.slice(0, rule).some((line) => /^ +x+/.test(line) && visibleWidth(line) > CARD_CALLOUT_MAX_WIDTH),
 		"the call in Terms takes the dock's width",
 	);
 	for (const line of terms.slice(rule + 1)) ok(visibleWidth(line) <= CARD_CALLOUT_MAX_WIDTH, line);
 	body.toggleTerms();
 	body.toggleInspect();
 	ok(
-		plain(body.render(dock)).some((line) => visibleWidth(line) > CARD_CALLOUT_MAX_WIDTH),
+		content(body.render(dock)).some((line) => visibleWidth(line) > CARD_CALLOUT_MAX_WIDTH),
 		"the inspection lays the call out across the dock",
 	);
 });
@@ -305,40 +309,33 @@ test("worker terms say an approval covers one call and a denial holds within the
 		...WRITE_VIEW,
 		origin: { kind: "worker", agentId: "coder", runId: "run-1" },
 	});
-	const folded = plain(body.render(76)).join(" ").replace(/\s+/g, " ");
-	match(folded, /allow\s+runs this one call; an identical call asks again/u);
-	match(folded, /deny\s+skips it; an identical call in this run is refused without asking/u);
 	body.toggleTerms();
-	const terms = plain(body.render(76)).join(" ").replace(/\s+/g, " ");
+	const terms = content(body.render(76)).join(" ").replace(/\s+/g, " ");
+	match(terms, /allow\s+runs this one call; an identical call asks again/u);
 	match(terms, /remembers a denial of exactly this call/u);
 	match(terms, /Each call still passes the safety net/u);
 	match(terms, /refuses identical calls/u);
 	doesNotMatch(terms, /authorizes one|only.*exact request/u);
 });
 
-test("the footer names the terms key and drops it before any answer key", () => {
+test("the footer fills in keys not shown on the island", () => {
 	const wide = permissionOverlayHint(100, "closed", "closed");
 	match(wide, /\[Alt\+T\] terms/u);
-	match(wide, /\[Enter\] allow/u);
+	doesNotMatch(wide, /\[Enter\] allow/u);
 	doesNotMatch(wide, /allow once/u);
-	match(wide, /\[Alt\+X\] deny and stop/u);
+	doesNotMatch(wide, /\[Alt\+X\] deny and end turn/u);
 	const open = permissionOverlayHint(100, "closed", "open");
 	match(open, /\[Esc\] hide terms/u);
 	doesNotMatch(open, /\[Alt\+T\]/u);
-	// The longer modifier labels shorten at the 80-column box.
-	strictEqual(
-		permissionOverlayHint(80, "closed", "closed"),
-		"[Enter] allow · [Alt+T] terms · [Alt+V] inspect · [Alt+X] stop · [Esc] deny",
-	);
-	// Narrower still, both reading keys yield to the decision keys.
-	strictEqual(permissionOverlayHint(60, "closed", "closed"), "[Enter] allow · [Alt+X] stop · [Esc] deny");
+	// Browsing keys stay reachable while the answers live on the island.
+	strictEqual(permissionOverlayHint(80, "closed", "closed"), "[Alt+T] terms · [Alt+V] inspect details");
+	strictEqual(permissionOverlayHint(60, "closed", "closed"), "[Alt+T] terms · [Alt+V] inspect details");
 	const narrow = permissionOverlayHint(36, "closed", "closed");
-	doesNotMatch(narrow, /terms/u);
-	match(narrow, /allow/u);
-	// On the card view the choice rows name stop with its consequence, so the narrow rail keeps Esc (7.4).
-	strictEqual(narrow, "[Enter] allow · [Esc] deny");
+	match(narrow, /terms/u);
+	doesNotMatch(narrow, /allow/u);
+	strictEqual(narrow, "[Alt+T] terms · [Alt+V] inspect");
 	// With the terms open nothing else names stop, so the rail keeps it.
-	match(permissionOverlayHint(36, "closed", "open"), /stop/u);
+	match(permissionOverlayHint(36, "closed", "open"), /end turn/u);
 	// The composer rail asks without a terms state and stays as it was.
 	ok(!permissionHintEntries("closed").some((entry) => entry.key === "alt+t"));
 });
@@ -362,23 +359,24 @@ test("Alt+T folds the terms while the card owns the keys and yields while the mu
 	ok(calls.includes("confirm"));
 });
 
-test("Enter on a /fork draft under the card allows nothing and names the card and its keys (bt-11 p)", () => {
+test("Enter in an open approval steer sends the steer and never allows the card (#186)", () => {
 	const calls: string[] = [];
+	let steering = true;
 	const deps = {
 		cancelPermission: () => calls.push("cancel"),
 		confirmPermission: () => calls.push("confirm"),
 		stopTurnFromPermission: () => calls.push("stop"),
-		composerHasDraft: () => true,
-		explainHeldDraft: () => calls.push("explain"),
+		isSteeringApproval: () => steering,
+		submitApprovalSteer: () => calls.push("steer"),
+		closeApprovalSteer: () => {
+			steering = false;
+		},
 	};
 	ok(routeOverlayKey("\r", "permission-confirm", deps as never, () => false));
-	deepStrictEqual(calls, ["explain"]);
-	const notice = slashDraftUnderApprovalNotice("/fork");
-	match(
-		notice ?? "",
-		/^\/fork waits for the approval card: Esc denies the call or .+ stops the turn, then Enter runs \/fork\.$/u,
-	);
-	strictEqual(slashDraftUnderApprovalNotice("please fork it"), null);
+	deepStrictEqual(calls, ["steer"]);
+	routeOverlayKey("\x1b", "permission-confirm", deps as never, () => false);
+	routeOverlayKey("\r", "permission-confirm", deps as never, () => false);
+	deepStrictEqual(calls, ["steer", "confirm"]);
 });
 
 test("local invocation inspection scrolls complete redacted arguments without adding them to the shared approval view", () => {
@@ -391,7 +389,7 @@ test("local invocation inspection scrolls complete redacted arguments without ad
 	}));
 	ok(body.canInspect());
 	body.toggleInspect();
-	match(plain(body.render(60)).join("\n"), /bash[^\n]*\nExact invocation/);
+	match(plain(body.render(60)).join("\n"), /Panos wants to run a command\.[^\n]*\n│ Exact invocation/u);
 	body.scrollInspect(1000);
 	const tail = plain(body.render(60)).join("\n");
 	match(tail, /final-command/);
@@ -433,7 +431,7 @@ test("a dispatch card reads write roots against the workspace, and its every-fie
 			return createPermissionOverlayBody(view, undefined, () => ({ tasks: [] }));
 		};
 		const scope = (writes: string) =>
-			plain(card(writes).render(76)).find((row) => row.trimStart().startsWith("scope")) ?? "";
+			content(card(writes).render(76)).find((row) => row.trimStart().startsWith("scope")) ?? "";
 		for (const inside of [
 			`roots ${workspace}/src/math.js, ${workspace}/src/mul.js`,
 			`roots ${base}/alias/src/new.js`,
@@ -453,7 +451,7 @@ test("a dispatch card reads write roots against the workspace, and its every-fie
 		const body = card(`roots ${workspace}/src/math.js`);
 		body.toggleInspect();
 		body.scrollInspect(-1000);
-		const detail = plain(body.render(200)).join("\n");
+		const detail = content(body.render(200)).join(" ").replace(/\s+/gu, " ");
 		match(detail, /each response stops at 10m, and the run stops at its 30m wall clock/u);
 		match(
 			plain(card(`roots ${workspace}/src/math.js`).render(76)).join("\n"),
@@ -468,24 +466,24 @@ test("a dispatch card reads write roots against the workspace, and its every-fie
 	}
 });
 
-test("a target the safety layer cut at its cap ends in an ellipsis on the card and the transcript row", () => {
+test("a target cut at the safety layer cap is marked on the island and in the transcript", () => {
 	const command = `cd /tmp/work/demo-repo && npm test -- ${"--reporter spec ".repeat(12)}`;
 	const cut = describeCallTarget("bash", { command });
 	ok(cut.length <= CALL_TARGET_MAX_CHARS, "the safety layer cuts at its cap");
 	ok(/ … \+\d+ more characters$/u.test(cut), "the source marks a cut for every consumer");
 	const view: ApprovalRequestView = { ...WRITE_VIEW, tool: "bash", actionClass: "execute", target: cut };
 	delete view.mutation;
-	const card = plain(createPermissionOverlayBody(view).render(76)).join(" ").replace(/\s+/g, " ");
-	match(card, /▌ cd \/tmp\/work\/demo-repo && npm test -- .*… \+\d+ more characters/u, card);
+	const card = content(createPermissionOverlayBody(view).render(76)).join(" ").replace(/\s+/g, " ");
+	match(card, /cd \/tmp\/work\/demo-repo && npm test -- .*first \d+ of \d+ characters/u, card);
 	const row = plain(
 		renderToolAwaitingApproval({ toolCallId: "b", toolName: "bash", args: { command } }, 100, view),
 	).join(" ");
 	match(row, /target · cd .*…/u, row);
 	// A target under the cap is whole, so it carries no mark.
 	const whole = describeCallTarget("bash", { command: "npm test" });
-	const short = plain(createPermissionOverlayBody({ ...view, target: whole }).render(76)).join(" ");
-	match(short, /▌ npm test/u);
-	doesNotMatch(short, /npm test…/u);
+	const short = content(createPermissionOverlayBody({ ...view, target: whole }).render(76)).join(" ");
+	match(short, /\bnpm test\b/u);
+	doesNotMatch(short, /first \d+ of \d+ characters/u);
 	const exact = "x".repeat(CALL_TARGET_MAX_CHARS);
 	strictEqual(describeCallTarget("bash", { command: exact }), exact, "an exactly sized target remains whole");
 });
@@ -600,18 +598,12 @@ test("a card nobody answers denies its call after the window, and the turn conti
 		const card = plain(
 			createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, f.countdowns[0]).render(76),
 		);
-		match(
-			card.join(" "),
-			/No answer in 0:05 denies this call and PanCode continues without it\.\s+Any\s+key\s+holds the card\./u,
-		);
-		// The clock keeps one m:ss shape across the minute (bt-11 q).
-		for (const [ms, shown] of [
-			[61_000, "1:01"],
-			[59_000, "0:59"],
-		] as const) {
-			const at = plain(createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, () => ms).render(76));
-			match(at.join(" "), new RegExp(`No answer in ${shown} denies this call`, "u"));
-		}
+		match(card.at(-1) ?? "", /0:05/u);
+		// The timer edge gives the exact remaining time in the final 30 seconds; before then it shows the bar alone.
+		const edge = (ms: number) =>
+			plain(createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, () => ms).render(76)).at(-1) ?? "";
+		match(edge(30_000), /0:30/u);
+		doesNotMatch(edge(31_000), /\d:\d\d/u);
 		f.clock.advance(5_000);
 		const settled = await verdict;
 		strictEqual(settled.kind, "blocked");
@@ -627,6 +619,10 @@ test("a card nobody answers denies its call after the window, and the turn conti
 		const repeat = await f.registry.invoke(OUTSIDE_WRITE, { turnId: "turn-1" });
 		strictEqual(repeat.kind, "blocked");
 		strictEqual(f.countdowns.length, 1, "the repeat never parked");
+		match(
+			card.join(" "),
+			/No answer in 0:05 denies this call and PanCode continues without it\.\s+Any\s+key\s+holds the card\./u,
+		);
 	} finally {
 		f.cleanup();
 	}
