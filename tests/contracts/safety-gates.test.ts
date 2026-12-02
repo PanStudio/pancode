@@ -773,7 +773,7 @@ describe("safety gate boundary", () => {
 			["bash -o", "ask"],
 			["bash -c", "ask"],
 			["npm run build && cat ~/.ssh/id_rsa", "block"],
-			["npm run build && pancode hub install skill:example --yes", "ask"],
+			["npm run build && pancode hub install skill:example --yes", "block"],
 			["gcloud iam policies", "ask"],
 		] as const) {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo").kind, kind, command);

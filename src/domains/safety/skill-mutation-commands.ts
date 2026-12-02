@@ -8,8 +8,9 @@ import {
 	type ShellToken,
 	scanShellLike,
 	shellCommandArguments,
+	splitSegments,
 } from "./shell-scan.js";
-import { expandedShellSegments } from "./shell-segments.js";
+import { expandedShellSegments, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
 type PancodeResource = "skills" | "hub" | "plugins" | "extensions" | "interop" | "archive";
 
@@ -92,6 +93,26 @@ export function isStandaloneHubStateMutation(command: string): boolean {
 	const parsed = parsePancodeResourceArgs(shellCommandArguments(tokens), false);
 	if (parsed === null || (parsed.resource !== "hub" && parsed.resource !== "archive")) return false;
 	return resourceCliMutatesSkills(parsed.resource, parsed.args, true);
+}
+
+/**
+ * True when `command` chains multiple commands or uses pipes, subshells, or
+ * command/process substitution (`;`, `&&`, `||`, `|`, `&`, `(`, `)`, newline
+ * command separation, `$(...)`, backticks, `<(...)`, `>(...)`), including
+ * inside a `sh -c` wrapper.
+ */
+export function hasChainedHubOperators(command: string, depth = 0): boolean {
+	const tokens = scanShellLike(command);
+	for (const token of tokens) {
+		if (token.substitutions?.length) return true;
+		if (token.operator && COMMAND_SEPARATORS.has(token.value)) return true;
+	}
+	const segments = splitSegments(tokens);
+	if (segments.length > 1) return true;
+	const only = segments[0];
+	if (only === undefined || depth >= INNER_SHELL_MAX_DEPTH) return false;
+	const inner = segmentShellScript(shellCommandArguments(only));
+	return typeof inner === "string" && hasChainedHubOperators(inner, depth + 1);
 }
 
 /** Recognizable operator CLI installation paths invoked through a model shell.

@@ -51,7 +51,7 @@ import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID, ROUTING_PIN_HINT
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import { candidatesReachAny, type MutationCandidate, mutationCandidates } from "../skill-authority.js";
-import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
+import { hasChainedHubOperators, invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import type { createEngineAuthority } from "./authority.js";
 import { allowDecision, baseDecision, type DecisionBase, gateDecision, resolveVerifyJudgment } from "./decisions.js";
 import type { EnginePathPolicies } from "./paths.js";
@@ -355,6 +355,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// default and yolo. Checked ahead of bash-hidden-quoting so ANSI-C/locale
 		// quoting in the same command cannot shadow the operator-only ask.
 		if (mutationCommand !== null && invokesPancodeSkillMutation(mutationCommand)) {
+			if (hasChainedHubOperators(mutationCommand)) return gateDecision("block", base, hubChainedBlockInput());
 			return settle(confirmDecision(base, hubConfirmInput(posture), posture));
 		}
 
@@ -603,6 +604,17 @@ function hubConfirmInput(posture: string | undefined): DeferredAsk {
 	};
 }
 
+function hubChainedBlockInput(): DeferredAsk {
+	return {
+		ruleId: HUB_CONFIRM_RULE_ID,
+		reasonCode: HUB_CONFIRM_RULE_ID,
+		reasons: [
+			"Hub confirmation requires a single command with no ;, &&, ||, pipe, or substitution; run each hub action alone in its own bash call (run any --dry-run preview first, then the hub change by itself).",
+		],
+		policySource: "builtin-classifier",
+	};
+}
+
 /**
  * Yolo-held rails rechecked when `evaluateCall` returned a non-held block or
  * ask (such as damage-control, `dist/` read-only, or `startup-path-confirm`),
@@ -645,6 +657,7 @@ function createYoloHeldDecision(
 		const projectMutation = projectSettingsConfirmInput(projectRoots, candidates);
 		if (projectMutation !== null) return confirmDecision(base, projectMutation, posture);
 		if (command !== null && invokesPancodeSkillMutation(command)) {
+			if (hasChainedHubOperators(command)) return gateDecision("block", base, hubChainedBlockInput());
 			return confirmDecision(base, hubConfirmInput(posture), posture);
 		}
 		return null;

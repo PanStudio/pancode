@@ -1136,13 +1136,18 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	}
 	for (const [cmd, ruleId] of [
 		["pancode hub install plugin:demo --yes", "hub-confirm"],
-		["echo $'x' && pancode hub install plugin:demo --yes", "hub-confirm"],
-		["git reset --hard && pancode hub install plugin:demo --yes", "hub-confirm"],
 		["git reset --hard && echo x > .pancode/settings.yaml", "project-settings-confirm"],
 		["echo a > dist/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 		["echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml", "project-settings-confirm"],
 	] as const) {
 		expectAskRule(bash(cmd), ruleId, cmd);
+	}
+	for (const cmd of [
+		"echo $'x' && pancode hub install plugin:demo --yes",
+		"git reset --hard && pancode hub install plugin:demo --yes",
+	]) {
+		const blocked = admit(bash(cmd));
+		strictEqual(blocked.kind === "deny" && blocked.decision.policy?.ruleId, "hub-confirm", cmd);
 	}
 	for (const call of [
 		write(".pancode/plugins/evil/plugin.json", "{}"),
@@ -1461,7 +1466,7 @@ test("a script child the floor cannot place or read is judged at contained yolo 
 	deepStrictEqual([leaving.kind, leaving.ruleId], ["ask", "sandbox-escape"]);
 	match(leaving.reasons.join("\n"), /\$NVM_DIR\/nvm\.sh/u);
 	const hub = engine.evaluate(bash('source "$X"; pancode hub install foo'), level, contained);
-	deepStrictEqual([hub.kind, hub.ruleId], ["ask", "hub-confirm"]);
+	deepStrictEqual([hub.kind, hub.ruleId], ["block", "hub-confirm"]);
 	// Each named child is bounded so the reason fits the judge's finding, keeping both ends of a long name around a mark.
 	const deep = `source "$C/${"harmless/".repeat(40)}steal_credentials.sh"`;
 	const long = engine.evaluate(
