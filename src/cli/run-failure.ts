@@ -256,7 +256,7 @@ interface MainRunNoteV2 {
 	tools?: { calls: number; refused: number; writes: number };
 	/** A `run --agent` run's route from its receipt; a main run's comes from its session frame. */
 	route?: { connection: string; model: string };
-	/** Scripted answers supplied from `--answers`, naming each rule that matched. */
+	/** Scripted answers from `--answers`: matched answers in order, followed by any unused rules (`unused: true`). */
 	scriptedAnswers?: RecordedScriptedAnswer[];
 }
 
