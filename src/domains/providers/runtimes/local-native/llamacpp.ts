@@ -39,24 +39,76 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
 
-function connectionUrl(connection: ConnectionDescriptor): string | null {
-	return connectionRootUrl(connection);
+export function llamaCppRuntimeBase(
+	defaultCapabilities: CapabilityFlags,
+): Pick<
+	RuntimeDescriptor,
+	"kind" | "tier" | "apiFamily" | "auth" | "defaultCapabilities" | "probeModels" | "synthesizeModel"
+> {
+	return {
+		kind: "http",
+		tier: "local-native",
+		apiFamily: "openai-completions",
+		auth: "api-key",
+		defaultCapabilities,
+		async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+			const base = connectionRootUrl(connection);
+			if (!base) return [];
+			return probeOpenAIModels(base, ctx);
+		},
+		synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+			return synthLocalModel({
+				connection,
+				wireModelId,
+				kb,
+				defaultCapabilities,
+				apiFamily: "openai-completions",
+				provider: "llamacpp",
+				baseUrlForConnection: withV1,
+			});
+		},
+	};
+}
+
+export async function probeLlamaCppHealth(
+	connection: ConnectionDescriptor,
+	ctx: ProbeContext,
+): Promise<{ ok: true; base: string; health: ProbeResult } | { ok: false; result: ProbeResult }> {
+	const base = connectionRootUrl(connection);
+	if (!base) return { ok: false, result: { ok: false, error: "connection has no url" } };
+	const health = await probeHttp({
+		url: `${base}/health`,
+		timeoutMs: ctx.httpTimeoutMs,
+		...(ctx.signal ? { signal: ctx.signal } : {}),
+	});
+	return health.ok ? { ok: true, base, health } : { ok: false, result: health };
+}
+
+export async function probeLlamaCppMetadataOnly(
+	connection: ConnectionDescriptor,
+	ctx: ProbeContext,
+	note: string,
+): Promise<ProbeResult> {
+	const check = await probeLlamaCppHealth(connection, ctx);
+	if (!check.ok) return check.result;
+	// Inference POSTs can load a model. Even /props?model=<id> can load a
+	// router worker, so ordinary discovery reads only the root metadata.
+	const props = await probeLlamaCppProps(check.base, ctx);
+	const result: ProbeResult = { ok: true, notes: [note] };
+	if (check.health.latencyMs !== undefined) result.latencyMs = check.health.latencyMs;
+	if (props.discoveredCapabilities) result.discoveredCapabilities = props.discoveredCapabilities;
+	if (props.serverVersion) result.serverVersion = props.serverVersion;
+	return result;
 }
 
 const llamacppRuntime: RuntimeDescriptor = {
 	id: "llamacpp",
 	displayName: "llama.cpp",
-	kind: "http",
-	tier: "local-native",
-	apiFamily: "openai-completions",
-	auth: "api-key",
-	defaultCapabilities,
+	...llamaCppRuntimeBase(defaultCapabilities),
 	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionUrl(connection);
-		if (!base) return { ok: false, error: "connection has no url" };
-		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
-		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
-		if (!health.ok) return health;
+		const check = await probeLlamaCppHealth(connection, ctx);
+		if (!check.ok) return check.result;
+		const { base, health } = check;
 		const status = await probeLlamaCppModelStatus(base, connection, ctx);
 		// A router answers /props?model=<id> by loading that model, and with
 		// --models-max 1 that evicts whatever is resident: every probe of a
@@ -90,22 +142,6 @@ const llamacppRuntime: RuntimeDescriptor = {
 		if (notes.length > 0) result.notes = notes;
 		if (status.cacheAdvisories && status.cacheAdvisories.length > 0) result.cacheAdvisories = status.cacheAdvisories;
 		return result;
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionUrl(connection);
-		if (!base) return [];
-		return probeOpenAIModels(base, ctx);
-	},
-	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		return synthLocalModel({
-			connection,
-			wireModelId,
-			kb,
-			defaultCapabilities,
-			apiFamily: "openai-completions",
-			provider: "llamacpp",
-			baseUrlForConnection: withV1,
-		});
 	},
 };
 
