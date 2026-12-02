@@ -17,6 +17,7 @@ import {
 	ownerGoneFleetDocument,
 	readFleetResult,
 	readFleetRootRecord,
+	resultNotSavedFleetDocument,
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -138,6 +139,13 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 				message: `fleet root ${rootId} sealed without a readable fleet result`,
 				json,
 			});
+			return 1;
+		}
+		if (state === "result_not_saved") {
+			const document = resultNotSavedFleetDocument(record);
+			const detail = record.resultError ? ` (${record.resultError})` : "";
+			process.stderr.write(`pancode fleet wait: fleet root ${rootId} finished, but its result was not saved${detail}\n`);
+			writeDocument(document, json);
 			return 1;
 		}
 		if (state === "orphaned") {

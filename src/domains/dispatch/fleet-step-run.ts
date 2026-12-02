@@ -3,10 +3,11 @@
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { freeClaim, type PricingSum, sumFacts, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { readVerifiedRun } from "../telemetry/run-record.js";
+import { readSealedScopeRecords, readVerifiedRun } from "../telemetry/run-record.js";
 import type { CodeStepRecord } from "./code-step.js";
-import type { ExecutionPlan } from "./execution-plan.js";
+import type { ExecutionPlan, ExecutionPlanStep } from "./execution-plan.js";
 import { gateRouteCorrelation } from "./execution-role.js";
+import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { type GateDecisionCorrelation, type ReviewerInspection, reviewerInspectionOf } from "./gate-decisions.js";
 import { type DispatchIntent, declaredScopeIntent } from "./intent.js";
 import type { RunResult } from "./types.js";
@@ -45,9 +46,15 @@ export function stepRunOf(result: RunResult): StepRun {
 }
 
 /** A replayed step's run from its sealed scope; null when it never settled under the digest the fleet recorded. */
-export function replayedStepRun(runId: string, digest: string): StepRun | null {
-	const record = readVerifiedRun(pancodeStateDir(), runId, digest);
-	if (record === null) return null;
+function replayedStepRun(runId: string, digest: string): StepRun | null {
+	let record: ReturnType<typeof readVerifiedRun>;
+	try {
+		record = readVerifiedRun(pancodeStateDir(), runId, digest);
+	} catch {
+		// Invalid run ids or unreadable state directories never verify as a sealed run.
+		return null;
+	}
+	if (record === null || record.settled.outcome !== "succeeded") return null;
 	const settled = record.settled;
 	const delivered = record.result?.state === "resolved" ? record.result.value : null;
 	// The run's folded spend keeps a measured subtotal its settled fact collapses to unknown once any call is (#434).
@@ -67,6 +74,48 @@ export function replayedStepRun(runId: string, digest: string): StepRun | null {
 		},
 		inspection: reviewerInspectionOf({ outcomeCode: settled.outcomeCode, verdict: settled.verdict ?? null }),
 	};
+}
+
+/** Verify a replayed code step against the sealed `code_step.settled` record in its root telemetry scope. */
+function verifyReplayedCodeStep(
+	stepId: string,
+	result: Pick<ExecutionStepResult, "terminalRunId" | "runDigest" | "commandRecord">,
+): boolean {
+	const commandRecord = result.commandRecord;
+	if (commandRecord === undefined || commandRecord.digest !== result.runDigest) return false;
+	let records: ReturnType<typeof readSealedScopeRecords>;
+	try {
+		records = readSealedScopeRecords(pancodeStateDir(), { kind: "run", id: commandRecord.journal });
+	} catch {
+		// Invalid journal ids or unreadable state directories never verify as a sealed code step.
+		return false;
+	}
+	if (records === null) return false;
+	return records.some(
+		(record) =>
+			record.k === "code_step.settled" &&
+			record.data.stepId === stepId &&
+			record.data.runId === result.terminalRunId &&
+			record.data.reportDigest === result.runDigest &&
+			record.data.exitCode === 0 &&
+			!record.data.timedOut &&
+			record.data.signal === null,
+	);
+}
+
+/**
+ * Verify a candidate replayed step against its sealed run record on disk: agent steps require a verified run record
+ * matching `runDigest`; code steps require a verified `code_step.settled` record in their sealed root journal.
+ */
+export function verifyReplayedStep(
+	step: ExecutionPlanStep,
+	result: ExecutionStepResult,
+): { ok: true; run: StepRun | null } | { ok: false } {
+	if (step.kind === "agent") {
+		const run = replayedStepRun(result.terminalRunId, result.runDigest);
+		return run === null ? { ok: false } : { ok: true, run };
+	}
+	return verifyReplayedCodeStep(step.id, result) ? { ok: true, run: null } : { ok: false };
 }
 
 export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDecisionCorrelation {

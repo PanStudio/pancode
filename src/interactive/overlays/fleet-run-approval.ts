@@ -13,9 +13,9 @@
  */
 
 import { onPresentationTierChange, type TierPolicy, tierPolicy } from "../../core/presentation-tier.js";
-import { renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import type { ExecutionPlan, ExecutionPlanStep } from "../../domains/dispatch/execution-plan.js";
 import { executionPlanIsolationText, executionPlanStepScope } from "../../domains/dispatch/execution-plan.js";
+import { fleetRunBudgetText } from "../../domains/dispatch/fleet-run-card.js";
 import type { FleetRunPreview, FleetRunPreviewStep } from "../../domains/dispatch/index.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -160,15 +160,7 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 }
 
 export function formatBudgetLine(preview: FleetRunPreview): string {
-	const playbook =
-		preview.budget.playbookUsd === null
-			? "playbook declares no ceiling"
-			: `playbook ceiling ${renderUsdLimit(preview.budget.playbookUsd)}`;
-	const ceiling =
-		preview.budget.ceilingUsd === 0
-			? "no session ceiling"
-			: `${renderUsdLimit(preview.budget.ceilingUsd)} session ceiling`;
-	return `budget: admitted under ${ceiling}, ${renderUsdSpend(preview.budget.currentUsd, preview.budget.pricing)} spent, ${playbook}`;
+	return `budget: ${fleetRunBudgetText(preview)}`;
 }
 
 /** The budget fact in `formatBudgetLine`'s words, toned by how near the spend is to the session ceiling. */

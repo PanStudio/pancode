@@ -5,8 +5,15 @@
  * TUI's `/fleet run`, an ACP session, or the main agent's `dispatch(playbook=...)`. `fleet wait` and `monitor` read it.
  */
 
+import type { FactSum } from "../../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../../core/telemetry/known.js";
-import { renderCountSum, renderCountSumKnown, renderPricingSum } from "../../core/telemetry/render.js";
+import {
+	renderCountSum,
+	renderCountSumKnown,
+	renderPricingSum,
+	renderUsdLimit,
+	renderUsdSum,
+} from "../../core/telemetry/render.js";
 import type { FleetRunOutcome, FleetRunStepOutcome } from "./fleet-run-types.js";
 import type { FleetKeptWorktree } from "./fleet-task-worktree.js";
 
@@ -24,11 +31,17 @@ export type FleetEndCause = { readonly code: string; readonly message?: string }
 export interface FleetEndLimits {
 	maxCostUsd: number | null;
 	maxCostSource: "flag" | "playbook" | null;
-	/** Only an enforced cap stops a running fleet; a playbook budgetUsd alone is a preflight check. */
+	/** True when a spend cap stops the running fleet once settled steps reach it (playbook budgetUsd or --max-cost-usd). */
 	enforced: boolean;
 	/** A step already in flight finishes its spend before the stop lands. */
 	overshootPossible: boolean;
 	timeoutMs: number | null;
+}
+
+/** Non-null stop notice once settled steps reach an enforced fleet spend cap. */
+export function fleetCostCapStopMessage(spent: FactSum, maxCostUsd: number | null): string | null {
+	if (maxCostUsd === null || factKnownValue(spent) < maxCostUsd) return null;
+	return `fleet spend ${renderUsdSum(spent, false)} reached the ${renderUsdLimit(maxCostUsd)} cap; stopping the fleet`;
 }
 
 /** What one fleet run learned on its way to its end. */

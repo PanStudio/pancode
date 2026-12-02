@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
 	buildProjectTrustCard,
+	formatTrustProjectCardFailure,
 	type ProjectTrustCardModel,
 	trustProjectCard,
 	untrustedProjectMcpServers,
@@ -73,20 +74,22 @@ export function createProjectTrustSession(deps: ProjectTrustSessionDeps): Projec
 				decline(model);
 				return;
 			}
-			try {
-				trustProjectCard(model);
-			} catch (error) {
-				deps.notice("warn", error instanceof Error ? error.message : String(error));
+			const recorded = trustProjectCard(model);
+			const failure = formatTrustProjectCardFailure(recorded);
+			if (recorded.trusted.length === 0) {
+				if (failure !== null) deps.notice("warn", failure);
 				return;
 			}
 			pendingRestart = true;
 			settle(null);
+			if (failure !== null) deps.notice("warn", failure);
 			const remainingMcp = model.untrustedMcp ?? [];
+			const trustedLabel = failure === null ? "Project configuration" : `Project ${recorded.trusted.join(", ")}`;
 			deps.notice(
 				"info",
 				remainingMcp.length > 0
-					? `Project configuration trusted ${GLYPH.sep} restarting to apply it. Untrusted MCP server(s) still need /mcp trust: ${remainingMcp.map((s) => `${s.id} (${s.scope})`).join(", ")}.`
-					: `Project configuration trusted ${GLYPH.sep} restarting to apply it`,
+					? `${trustedLabel} trusted ${GLYPH.sep} restarting to apply it. Untrusted MCP server(s) still need /mcp trust: ${remainingMcp.map((s) => `${s.id} (${s.scope})`).join(", ")}.`
+					: `${trustedLabel} trusted ${GLYPH.sep} restarting to apply it`,
 			);
 			deps.restart();
 		});
