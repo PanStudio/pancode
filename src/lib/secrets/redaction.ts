@@ -113,7 +113,8 @@ const ENV_REFERENCE_RE = /^"?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"?
 const AUTH_HEADER_VAR_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/u;
 const AUTH_HEADER_SUBSHELL_RE = /^\$\(([^()\n\r"';&|]+)\)$/u;
 const SUBSHELL_READER_RE =
-	/^(?:cat|head|tail|tr|cut|sed|awk|base64|jq|gpg|sops|age|pass|op|bw|vault|secret-tool|security|gh\s+auth|aws\s+secretsmanager|gcloud\s+secrets|az\s+keyvault|kubectl\s+get|doppler\s+secrets)\b/u;
+	/^(?:cat|head|tail|cut|base64|jq|gpg|sops|age|pass|op|bw|vault|secret-tool|security|gh\s+auth|aws\s+secretsmanager|gcloud\s+secrets|az\s+keyvault|kubectl\s+get|doppler\s+secrets)\b/u;
+const PATH_OPERAND_RE = /^(?:[/~.]|[a-z][a-z0-9+.-]*:\/\/)/iu;
 const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
 
 function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
@@ -123,8 +124,10 @@ function isAuthHeaderShellReference(quote: string, name: string, value: string):
 	if (subshell === null) return false;
 	const body = (subshell[1] ?? "").trim();
 	if (!SUBSHELL_READER_RE.test(body) || redactSecretString(body) !== body) return false;
-	const operands = body.split(/\s+/u).slice(1);
-	return !operands.some((operand) => operand.length >= 16 && !operand.includes("/") && !operand.includes("~"));
+	return !body
+		.split(/\s+/u)
+		.slice(1)
+		.some((op) => op.length >= 16 && !PATH_OPERAND_RE.test(op));
 }
 
 /** Whether a whole value names a variable rather than holding a credential. */
