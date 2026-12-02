@@ -1552,12 +1552,7 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 		const extraRoots = inputs.extraReadRoots ?? [];
 		const readOnlyBody =
 			extraRoots.length > 0
-				? [
-						"# Read-only run",
-						"This dispatch is read-only: the run must leave every user file unchanged. Inspection is permitted inside the workspace and in the operator-approved external read-only root(s) below:",
-						extraRoots.map((root) => `- ${root}`).join("\n"),
-						"Do not write files or read outside the workspace and those approved external read-only roots. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
-					].join("\n\n")
+				? `${readOnly.body.trimEnd()}\n\nOperator-approved external read-only root(s) for this run (inspection permitted in addition to the workspace; never write to them):\n${extraRoots.map((root) => `- ${root}`).join("\n")}`
 				: readOnly.body;
 		push("dispatch.read-only", readOnlyBody);
 	}

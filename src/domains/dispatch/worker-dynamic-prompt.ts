@@ -708,12 +708,15 @@ export function buildDynamicPromptMessages(
 		messages.push({ id: "dispatch-safety-posture", body, contentHash: sha256Hex(body) });
 	}
 	if (dynamicContext.readOnly === true) {
-		const hasExtraReads = req.extraReadRoots !== undefined && req.extraReadRoots.length > 0;
+		const extraRoots = req.extraReadRoots ?? [];
 		const body = [
 			"# Read-only run",
-			hasExtraReads
-				? "This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace and its approved external read roots. Do not write files or read outside those roots. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent."
-				: "This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace. Do not write files or read outside the workspace. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
+			"This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace. Do not write files or read outside the workspace. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
+			...(extraRoots.length > 0
+				? [
+						`Operator-approved external read-only root(s) for this run (inspection permitted in addition to the workspace; never write to them):\n${extraRoots.map((root) => `- ${root}`).join("\n")}`,
+					]
+				: []),
 		].join("\n\n");
 		messages.push({ id: "dispatch-read-only", body, contentHash: sha256Hex(body) });
 	}
