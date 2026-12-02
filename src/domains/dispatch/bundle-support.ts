@@ -11,12 +11,15 @@ import type { CapabilityFlags } from "../providers/index.js";
 import { ceilChars } from "../session/context-accounting.js";
 import type { DispatchLifecycleStage } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./drain-allowance.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
+import { recordRunTimingBestEffort } from "./phase-timing.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import { type RunCallUsage, unobservedRunUsageFacts } from "./run-call-usage.js";
-import type { DispatchRequestOrigin, RunNodeIdentity, RunResultDraft } from "./types.js";
+import type { RunRegistry } from "./state.js";
+import type { DispatchRequestOrigin, RunNodeIdentity, RunPhaseMarks, RunResultDraft } from "./types.js";
 import { buildDynamicPromptMessages } from "./worker-dynamic-prompt.js";
 
 /** How long after a long-lived surface asks for it route history warming begins. */
@@ -133,6 +136,43 @@ export function conservativeRouteAdmissionEstimateUsd(
 
 export function rootOriginFields(req: DispatchRequest): { rootRequestOrigin?: DispatchRequestOrigin } {
 	return req.rootRequestOrigin !== undefined ? { rootRequestOrigin: req.rootRequestOrigin } : {};
+}
+
+export function runProvenanceFields(
+	req: Pick<DispatchRequest, "contextSeed" | "gate" | "council" | "plan">,
+	lifecycle: Pick<DispatchLifecycleStage, "pipeline" | "briefing" | "personaOverride" | "decisionRefs">,
+) {
+	return {
+		...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
+		...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
+		...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
+		...(req.gate !== undefined ? { gate: req.gate } : {}),
+		...(req.council !== undefined ? { council: req.council } : {}),
+		...(req.plan !== undefined ? { plan: req.plan } : {}),
+		...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
+		...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
+	};
+}
+
+export function recordFinalRunTimingAndDrops(
+	runId: string,
+	eventPump: { droppedEvents: () => number },
+	timing: RunPhaseMarks,
+	runRegistryRef: Pick<RunRegistry, "update">,
+): string {
+	if (eventPump.droppedEvents() > 0) {
+		reportDispatchDiagnostic(
+			`run ${runId}`,
+			new Error(`${eventPump.droppedEvents()} event(s) dropped from the bounded consumer tee`),
+		);
+	}
+	const endedAt = new Date().toISOString();
+	timing.endedAt = endedAt;
+	recordRunTimingBestEffort(
+		() => runRegistryRef.update(runId, { timing: { ...timing } }),
+		(error) => reportDispatchDiagnostic(`record final timing for run ${runId}`, error),
+	);
+	return endedAt;
 }
 
 /** The move a start event names: only one that actually left the route it came from. */
