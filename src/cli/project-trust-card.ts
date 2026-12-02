@@ -215,7 +215,13 @@ const REVIEW_FILE_MAX_BYTES = 64 * 1024;
 function readReviewFile(filePath: string): { path: string; text: string } | null {
 	try {
 		const stat = lstatSync(filePath);
-		if (!stat.isFile() || stat.isSymbolicLink() || stat.size > REVIEW_FILE_MAX_BYTES) return null;
+		if (!stat.isFile() || stat.isSymbolicLink()) return null;
+		if (stat.size > REVIEW_FILE_MAX_BYTES) {
+			return {
+				path: filePath,
+				text: `[omitted from review: ${stat.size} bytes exceeds the ${REVIEW_FILE_MAX_BYTES}-byte limit; inspect on disk before approving]`,
+			};
+		}
 		return { path: filePath, text: readFileSync(filePath, "utf8") };
 	} catch {
 		return null;
@@ -236,7 +242,7 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		files.push(loaded);
 	};
 	for (const entry of entries) {
-		if (!/^[a-zA-Z0-9._-]+$/u.test(entry.id)) continue;
+		if (entry.id === "." || entry.id === ".." || !/^[a-zA-Z0-9._-]+$/u.test(entry.id)) continue;
 		const root = join(snapshot.workspaceRoot, ".pancode", snapshot.surface, entry.id);
 		try {
 			const stat = lstatSync(root);
