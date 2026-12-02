@@ -411,6 +411,10 @@ export function renderCampaign(result: CampaignResult): string {
 		const lines: string[] = [];
 		const name = entryName(result, entry);
 		if (entry.metrics.gates.reached.length > 0) lines.push(`${name}: gates ${entry.metrics.gates.reached.join(", ")}`);
+		if ((entry.scriptedAnswers?.length ?? 0) > 0)
+			lines.push(
+				`${name}: scripted answers ${(entry.scriptedAnswers ?? []).map((item) => `${item.header ?? item.question ?? "question"} (${item.rule})`).join(", ")}`,
+			);
 		const facts = entry.completion?.facts ?? [];
 		if (facts.length > 0) lines.push(`${name}: completion facts ${facts.join(", ")}`);
 		const unsplit = entry.metrics.tokens?.unsplitCalls;

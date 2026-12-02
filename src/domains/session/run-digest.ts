@@ -47,7 +47,20 @@ export function foldRunDigest(
 		const payload = record(entry.payload);
 		const result = record(payload?.result);
 		const details = record(result?.details);
-		if (!isExtensionResult(payload, details)) continue;
+		if (!isExtensionResult(payload, details)) {
+			if (payload?.toolName === "ask_user" && details !== null) {
+				const interview = record(details.interview);
+				const answers = Array.isArray(details.answers) ? details.answers : [];
+				if (interview !== null || answers.length > 0) {
+					gates.interviews += 1;
+					if (interview?.event === "unscripted") gates.unscripted += 1;
+					else if (answers.length > 0 && interview?.status !== "cancelled" && interview?.timed_out !== true)
+						gates.answered += 1;
+					else gates.unanswered += 1;
+				}
+			}
+			continue;
+		}
 		const interview = record(details?.interview);
 		if (interview === null) {
 			if (payload?.isError === true) refusals.toolRefusals += 1;
