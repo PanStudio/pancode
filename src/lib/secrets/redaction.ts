@@ -22,10 +22,10 @@ import {
 	GITLAB_TOKEN_SHAPE,
 	PASS_KEY_WORDS,
 	PROVIDER_KEY_SHAPE,
+	passesSkDigitRule,
 	replaceCredentialShapes,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
-	skHasDigit,
 } from "../../core/secret-shapes.js";
 import { isRecord } from "../../core/type-guards.js";
 
@@ -289,10 +289,8 @@ const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 	...CREDENTIAL_LEAD_SHAPES,
 ];
 
-function redactTokenShapes(value: string): string {
-	return replaceCredentialShapes(value, DISPLAY_TOKEN_SHAPES, (kind, match) =>
-		skHasDigit(kind, match) ? "[redacted]" : match,
-	);
+function redactTokenShapes(v: string): string {
+	return replaceCredentialShapes(v, DISPLAY_TOKEN_SHAPES, (k, m) => (passesSkDigitRule(k, m) ? "[redacted]" : m));
 }
 
 // `auth` stops short of `author` and `authority`, so prose such as "operator-authority ask" keeps its next word.
