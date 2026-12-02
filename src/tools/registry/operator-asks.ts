@@ -91,19 +91,25 @@ export function createShellEgress(
 		return state;
 	};
 
+	const originUrl = (host: string, port: number): string =>
+		port === 443 ? `https://${host}/` : port === 80 ? `http://${host}/` : `tcp://${host}:${port}`;
+
+	const parseOriginKey = (entry: string): EgressOrigin | null => {
+		const idx = entry.lastIndexOf(":");
+		if (idx <= 0) return null;
+		const port = Number(entry.slice(idx + 1));
+		if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+		return { host: entry.slice(0, idx), port };
+	};
+
 	const park = (
 		origin: EgressOrigin,
 		key: string,
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
-	): Promise<boolean | "unasked"> => {
-		const url =
-			origin.port === 443
-				? `https://${origin.host}/`
-				: origin.port === 80
-					? `http://${origin.host}/`
-					: `tcp://${origin.host}:${origin.port}`;
+	): Promise<{ outcome: boolean | "unasked"; grantedKeys: string[] }> => {
+		const url = originUrl(origin.host, origin.port);
 		const probe: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
 		const sourceCommand =
 			typeof sourceCall?.args?.command === "string" && sourceCall.args.command.trim().length > 0
@@ -123,27 +129,49 @@ export function createShellEgress(
 			args: Object.freeze(cardArgs),
 		});
 		const preset = egressPresetForOrigin(origin);
-		const bundleKeys = preset !== null ? egressPresetOrigins(preset) : [key];
-		const targetLabel = preset !== null && bundleKeys.length > 1 ? `${bundleKeys.join(", ")} (preset ${preset})` : key;
-		const packs = preset !== null ? presetPacks?.[preset] : undefined;
+		const candidateKeys = preset !== null ? egressPresetOrigins(preset) : [key];
 		const how = "Settings -> Safety -> Sandbox, pancode configure --settings, or user settings.yaml";
-		const grantNote =
-			preset !== null
-				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants it for good (${how}).`
-				: `safety.egress.main.allow grants it for good (${how}).`;
-		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends or restarts; ${grantNote}`;
+		const packs = preset !== null ? presetPacks?.[preset] : undefined;
 		const admission = evaluateAdmission({
 			principal: "main",
 			effects: [probe],
 			safety: deps.safety,
 			autonomy: "default",
 			confirmationRuleId: SHELL_EGRESS_RULE_ID,
-			confirmationText: { detail, hints: [DENY_HINT] },
+			confirmationText: { detail: `Allow your session's sandboxed commands to connect to ${key}?`, hints: [DENY_HINT] },
 		});
 		if (admission.kind !== "ask") {
 			if (admission.kind === "deny") queue.record(call, admission.decision, "blocked");
-			return Promise.resolve(false);
+			return Promise.resolve({ outcome: false, grantedKeys: [key] });
 		}
+		// Evaluate every sibling origin in the preset through admission; grant only the origins admission admits.
+		const admittedKeys: string[] = [key];
+		for (const candidate of candidateKeys) {
+			if (candidate === key) continue;
+			const parsed = parseOriginKey(candidate);
+			if (parsed === null) continue;
+			const siblingProbe: ClassifierCall = Object.freeze({
+				tool: ToolNames.WebRead,
+				args: Object.freeze({ url: originUrl(parsed.host, parsed.port) }),
+			});
+			const sibling = evaluateAdmission({
+				principal: "main",
+				effects: [siblingProbe],
+				safety: deps.safety,
+				autonomy: "default",
+				confirmationRuleId: SHELL_EGRESS_RULE_ID,
+				confirmationText: { detail: candidate, hints: [DENY_HINT] },
+			});
+			if (sibling.kind === "ask" || sibling.kind === "allow") admittedKeys.push(candidate);
+		}
+		const plural = admittedKeys.length > 1;
+		const targetLabel =
+			preset !== null && plural ? `${admittedKeys.join(", ")} (preset ${preset})` : (admittedKeys[0] ?? key);
+		const grantNote =
+			preset !== null
+				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants ${plural ? "them" : "it"} for good (${how}).`
+				: `safety.egress.main.allow grants it for good (${how}).`;
+		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends or restarts; ${grantNote}`;
 		const decision: SafetyDecision = {
 			...admission.decision,
 			kind: "ask",
@@ -154,12 +182,13 @@ export function createShellEgress(
 			requestId: queue.nextRequestId(),
 			axis: `net:${SHELL_EGRESS_RULE_ID}`,
 			approvalAuthority: "operator",
+			...(plural ? { egressOriginCount: admittedKeys.length } : {}),
 			...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
 			...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
 			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 		};
 		const reasonCode = `confirmation:${SHELL_EGRESS_RULE_ID}`;
-		return new Promise<boolean | "unasked">((resolve) => {
+		return new Promise<{ outcome: boolean | "unasked"; grantedKeys: string[] }>((resolve) => {
 			const entry: OperatorAskEntry = {
 				call,
 				decision,
@@ -167,14 +196,14 @@ export function createShellEgress(
 				closePark: () => {},
 				...(options !== undefined ? { options } : {}),
 				resolve(verdict) {
-					resolve(verdict.kind === "ok" && verdict.result.kind === "ok");
+					resolve({ outcome: verdict.kind === "ok" && verdict.result.kind === "ok", grantedKeys: admittedKeys });
 				},
 				approve(requestedBy) {
 					queue.record(call, decision, "allowed", { requestId: meta.requestId, reasonCode });
 					entry.resolve(egressApprovedVerdict(decision, meta.requestId, requestedBy));
 				},
 				cancelUnasked() {
-					resolve("unasked");
+					resolve({ outcome: "unasked", grantedKeys: admittedKeys });
 				},
 			};
 			enqueueOperatorAsk(queue, entry, reasonCode);
@@ -184,14 +213,15 @@ export function createShellEgress(
 	/**
 	 * The live ask: a contained command's connection to an origin outside its
 	 * grants waits while the operator decides on the approval card every
-	 * surface already renders. Approving grants that exact origin to the
-	 * session's contained commands until the session ends; a denial, the
-	 * card's unattended window or a cancelled call is remembered as a denial
-	 * for the session, while cancelling as unasked when the turn settles leaves
-	 * denial memory untouched so the next command asks again. Within its turn,
-	 * the card outlives a command that gives up waiting, and its answer still
-	 * holds for the session's next command. Workers, headless runs and contained
-	 * yolo, which nobody answers, are refused at once.
+	 * surface already renders. Approving grants that exact origin (or the
+	 * admitted origins of a matched preset bundle) to the session's contained
+	 * commands until the session ends; a denial, the card's unattended window
+	 * or a cancelled call is remembered as a denial for the session, while
+	 * cancelling as unasked when the turn settles leaves denial memory
+	 * untouched so the next command asks again. Within its turn, the card
+	 * outlives a command that gives up waiting, and its answer still holds for
+	 * the session's next command. Workers, headless runs and contained yolo,
+	 * which nobody answers, are refused at once.
 	 */
 	const requestApproval = async (
 		origin: EgressOrigin,
@@ -212,14 +242,13 @@ export function createShellEgress(
 		)
 			return "unasked";
 		const preset = egressPresetForOrigin(origin);
-		const bundleKeys = preset !== null ? egressPresetOrigins(preset) : [key];
 		const askKey = `${sessionKey(options)}\u0000${preset !== null ? `preset:${preset}` : key}`;
 		const pending = asks.get(askKey);
 		if (pending !== undefined) return await pending;
 		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks, sourceCall)).then(
-			(outcome) => {
-				if (outcome === true) for (const entry of bundleKeys) state.granted.add(entry);
-				else if (outcome === false) for (const entry of bundleKeys) state.denied.add(entry);
+			({ outcome, grantedKeys }) => {
+				if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
+				else if (outcome === false) for (const entry of grantedKeys) state.denied.add(entry);
 				return outcome;
 			},
 		);

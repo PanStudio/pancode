@@ -67,6 +67,8 @@ export interface ApprovalRequestView {
 	 * held by the inspector the overlay opener is given (issue #254).
 	 */
 	mutation?: MutationFacts;
+	/** Set on a shell-egress ask that grants a preset bundle of more than one origin. */
+	egressOriginCount?: number;
 	queueDepth?: number;
 	/**
 	 * The newest message the operator typed on the active path, sanitized and
