@@ -136,12 +136,7 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 		if (verified) {
 			earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
 			const check = candidate.check;
-			if (
-				check !== undefined &&
-				check.direction !== undefined &&
-				check.value !== undefined &&
-				Number.isFinite(check.value)
-			) {
+			if (check?.direction !== undefined && check.value !== undefined && Number.isFinite(check.value)) {
 				const better =
 					best === undefined || (check.direction === "min" ? check.value < best.value : check.value > best.value);
 				if (better) {
