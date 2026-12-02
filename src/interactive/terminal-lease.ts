@@ -290,18 +290,15 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const settings = options.settings;
 	const keybindings = createKeybindingManager(settings, process.env, detectTerminalKeyHost());
 	let editorChrome: EditorChrome = {
-		getMotionEnabled: () => true,
 		getAutonomy: () => settings.safety.autonomy,
 		getSubmitKeyLabel: () => keybindings.getKeys("tui.input.submit")[0] ?? "Enter",
 		getNewlineKeyLabel: () => keybindings.getKeys("tui.input.newLine")[0] ?? "Ctrl+J",
 	};
 	// Presentation drives the lease's editor through this proxy. Required makes
-	// the next new input-owned chrome field a type error here; the animation
-	// clock is a rendering-test seam that the editor already defaults.
-	const editorChromeProxy: Required<Omit<EditorChrome, "getAnimationTime" | "getBesideCard">> = {
+	// the next new input-owned chrome field a type error here.
+	const editorChromeProxy: Required<Omit<EditorChrome, "getBesideCard">> = {
 		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
 		getAutonomy: () => editorChrome.getAutonomy?.() ?? settings.safety.autonomy,
-		getMotionEnabled: () => editorChrome.getMotionEnabled?.() ?? true,
 		isStreaming: () => editorChrome.isStreaming?.() ?? false,
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,

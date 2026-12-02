@@ -8,13 +8,11 @@ export { GLYPH };
 
 const SPINNER_FRAMES = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"] as const;
 
-/** Shared presentation snapshot cadence. Most progress marks remain static. */
-const ANIMATION_STEP_MS = 120;
 /** How often the one live-activity spinner steps. */
 export const ACTIVITY_STEP_MS = 480;
 
 export function animationStep(nowMs: number): number {
-	return Math.floor(nowMs / ANIMATION_STEP_MS);
+	return Math.floor(nowMs / ACTIVITY_STEP_MS);
 }
 
 /** A steady mark unless the caller animates it; motion stays off when the terminal or the operator asks for none. */
