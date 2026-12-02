@@ -43,15 +43,12 @@ const DUCKDB_QUERY_TOOL = /^mcp_[a-z0-9_-]*duckdb[a-z0-9_-]*__(?:execute_)?query
 const COMMAND_DATA_PATH =
 	/(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:csv|tsv|parquet|xlsx|xls|jsonl|feather))(?=$|[\s'");|&])/giu;
 /** An image file named on a command line. */
-const COMMAND_IMAGE_PATH =
-	/(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:png|jpe?g|svg|gif|webp))(?=$|[\s'");|&])/giu;
+const COMMAND_IMAGE_PATH = /(?:^|[\s'"=(>])([^\s'"=;|&<>()]+\.(?:png|jpe?g|svg|gif|webp))(?=$|[\s'");|&])/giu;
 
 function expandCommandPath(raw: string, cwd: string): string {
 	const tmp = process.env.TMPDIR?.trim();
-	if (tmp && (raw === "$TMPDIR" || raw.startsWith("$TMPDIR/") || raw.startsWith("${TMPDIR}/"))) {
-		const rest = raw.startsWith("${TMPDIR}/") ? raw.slice("${TMPDIR}/".length) : raw.slice("$TMPDIR".length).replace(/^\/+/u, "");
-		return resolve(tmp, rest);
-	}
+	const match = tmp ? /^\$(?:TMPDIR|\{TMPDIR\})(?:\/(.*))?$/u.exec(raw) : null;
+	if (tmp && match !== null) return resolve(tmp, match[1] ?? "");
 	return resolve(cwd, raw);
 }
 

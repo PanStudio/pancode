@@ -1078,11 +1078,7 @@ function walkPathReasons(
 			landed.length > 0 &&
 			landed.every((dir) => isInsideCwd(dir) && isExistingDirectory(dir));
 		bases =
-			event.unmodeled || bases === null
-				? null
-				: unconditionalLand
-					? [...new Set(landed)]
-					: mergeBases(bases, landed);
+			event.unmodeled || bases === null ? null : unconditionalLand ? [...new Set(landed)] : mergeBases(bases, landed);
 	}
 	return [...writeReasons, ...cdReasons];
 }
