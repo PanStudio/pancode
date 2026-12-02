@@ -28,6 +28,7 @@ export function routeValidationProjection(
 ): { jobSpec: JobSpec; restore(validated: JobSpec): DispatchRequest } {
 	const {
 		externalReadRoot,
+		extraReadRoots,
 		externalReadApproval,
 		record,
 		// Generated-context sampling and its synthesis deadline are host-owned, outside model-authored job arguments.
@@ -89,6 +90,7 @@ export function routeValidationProjection(
 			...request,
 			...validated,
 			...(externalReadRoot !== undefined ? { externalReadRoot } : {}),
+			...(extraReadRoots !== undefined ? { extraReadRoots } : {}),
 			...(externalReadApproval !== undefined ? { externalReadApproval } : {}),
 			...(record !== undefined ? { record } : {}),
 			...(sampling !== undefined ? { sampling } : {}),
