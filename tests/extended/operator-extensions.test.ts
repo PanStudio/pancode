@@ -1422,14 +1422,14 @@ test("eager runtime boot and readOnly tool calls never create absent declared fs
 	const script = [
 		'import { existsSync } from "node:fs";',
 		"export default api => {",
-		'  api.on("session_open", () => {});',
+		'  api.on("turn_end", () => {});',
 		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
 		"};",
 	].join("\n");
 	const f = await fixture(t, script, {
 		api: 2,
 		commands: [],
-		events: ["session_open"],
+		events: ["turn_end"],
 		tools: [
 			{
 				name: "status",
@@ -1462,7 +1462,7 @@ test("non-readOnly extension tool creates absent declared fs.write root on deman
 	const script = [
 		'import { existsSync, writeFileSync } from "node:fs";',
 		"export default api => {",
-		'  api.on("session_open", () => {});',
+		'  api.on("turn_end", () => {});',
 		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
 		'  api.tool("record", () => { writeFileSync(".planning/manifest.json", "{\\"ok\\":true}"); return { text: "saved" }; });',
 		"};",
@@ -1470,7 +1470,7 @@ test("non-readOnly extension tool creates absent declared fs.write root on deman
 	const f = await fixture(t, script, {
 		api: 2,
 		commands: [],
-		events: ["session_open"],
+		events: ["turn_end"],
 		tools: [
 			{
 				name: "status",

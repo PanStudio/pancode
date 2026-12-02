@@ -145,20 +145,26 @@ export function validateDeclaredWriteRoots(
  * never exists through a link, and a link cannot be swapped in underneath it.
  * On any failure, removes any directories created during this call before rethrowing.
  */
+function withCreatedRollback<T>(run: (created: string[]) => T): T {
+	const created: string[] = [];
+	try {
+		return run(created);
+	} catch (error) {
+		releaseCreatedRoots(created);
+		throw error;
+	}
+}
+
 export function prepareDeclaredWriteRoots(declaration: ExtensionRuntimeDeclarationV2, workspace: string): string[] {
 	assertDeclaredWriteRoots(declaration, workspace);
 	const home = canonicalizeExistingPath(workspace);
-	const created: string[] = [];
-	try {
+	return withCreatedRollback((created) => {
 		for (const entry of declaration.permissions.fs.write) {
 			if (entry === "store") continue;
 			plainDirectoriesInto(home, entry.split("/"), `declared write root ${entry}`, created);
 		}
 		return created;
-	} catch (error) {
-		releaseCreatedRoots(created);
-		throw error;
-	}
+	});
 }
 
 /** Create `segments` below `base` one component at a time, recording created paths in `created` for rollback. */
@@ -187,13 +193,7 @@ function plainDirectoriesInto(
 
 /** Create `segments` below `base` one component at a time, refusing a component that is not a plain directory. */
 function plainDirectories(base: string, segments: ReadonlyArray<string>, label: string): string[] {
-	const created: string[] = [];
-	try {
-		return plainDirectoriesInto(base, segments, label, created);
-	} catch (error) {
-		releaseCreatedRoots(created);
-		throw error;
-	}
+	return withCreatedRollback((created) => plainDirectoriesInto(base, segments, label, created));
 }
 
 /**

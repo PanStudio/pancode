@@ -952,6 +952,7 @@ export class OperatorExtensionRuntimeV2 {
 	private rebindWriteRoots(
 		entry: ApiV2Extension,
 		previous: ExtensionRuntimeProcessV2,
+		options: { skipReplaySessionOpen?: boolean } = {},
 	): Promise<ExtensionRuntimeProcessV2> {
 		if (this.options.readOnly?.() === true || !previous.hasUnboundWriteRoots()) return Promise.resolve(previous);
 		const pending = this.rebinding.get(entry.id);
@@ -985,13 +986,15 @@ export class OperatorExtensionRuntimeV2 {
 			this.processes.set(entry.id, next);
 			if (this.options.onlyId === undefined) {
 				this.arm(next, context.workspace);
-				if (this.opened) this.observeOne(entry.id, { event: "session_open", reason: "reload" });
+				if (this.opened && options.skipReplaySessionOpen !== true)
+					this.observeOne(entry.id, { event: "session_open", reason: "reload" });
 				const active = this.surface.activeWorkspace;
 				if (active?.extensionId === entry.id) {
 					this.observeOne(entry.id, { event: "workspace_enter", workspace: active.workspaceId });
 				}
 			}
-			this.retire(previous, "write-roots-bound");
+			// Wait for any in-flight call on the previous runtime to settle before disposing it.
+			this.retire(previous, "write-roots-bound", previous.drainInFlight());
 			this.changed();
 			return next;
 		})().finally(() => {
@@ -1307,8 +1310,12 @@ export class OperatorExtensionRuntimeV2 {
 		}
 		const lifetime = this.lifetime;
 		try {
-			const result = await process.hook(event, timeoutMs, signal);
-			if (result.ui && lifetime === this.lifetime) this.apply(process, result.ui, "observation");
+			let active = process;
+			if (active.hasUnboundWriteRoots() && this.options.readOnly?.() !== true) {
+				active = await this.rebindWriteRoots(active.extension as ApiV2Extension, active);
+			}
+			const result = await active.hook(event, timeoutMs, signal);
+			if (result.ui && lifetime === this.lifetime) this.apply(active, result.ui, "observation");
 			return { kind: "ok", effects: result.effects ?? [] };
 		} catch (error) {
 			if (error instanceof ExtensionRequestTimeout) return { kind: "timeout" };
@@ -1497,9 +1504,21 @@ export class OperatorExtensionRuntimeV2 {
 				const event = queue.events.shift() as ExtensionObservationV2;
 				const lifetime = this.lifetime;
 				try {
-					const output = await process.observe(event);
+					let target = process;
+					if (target.hasUnboundWriteRoots() && this.options.readOnly?.() !== true) {
+						const remaining = queue.events.splice(0);
+						target = await this.rebindWriteRoots(target.extension as ApiV2Extension, target, {
+							skipReplaySessionOpen: event.event === "session_open",
+						});
+						const output = await target.observe(event);
+						queue.missed = 0;
+						if (output && lifetime === this.lifetime) this.apply(target, output, "observation");
+						for (const pendingEvent of remaining) this.enqueue(target, pendingEvent);
+						return;
+					}
+					const output = await target.observe(event);
 					queue.missed = 0;
-					if (output && lifetime === this.lifetime) this.apply(process, output, "observation");
+					if (output && lifetime === this.lifetime) this.apply(target, output, "observation");
 				} catch (error) {
 					const name = extensionOwnerLabel(process.extension.id);
 					// One late answer under load is not a fault the operator can act on, and the runtime stays up; a
