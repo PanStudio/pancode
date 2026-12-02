@@ -180,6 +180,7 @@ export interface ProbeMerge {
 	discoveredModelStates: NonNullable<ConnectionStatus["discoveredModelStates"]> | null;
 	probeCapabilities: NonNullable<ConnectionStatus["probeCapabilities"]> | null;
 	probeModelCapabilities: NonNullable<ConnectionStatus["probeModelCapabilities"]> | null;
+	probeModelContextWindows?: NonNullable<ConnectionStatus["probeModelContextWindows"]> | null;
 	probeModelId: NonNullable<ConnectionStatus["probeModelId"]> | null;
 	probeNotes?: ReadonlyArray<string>;
 	probeSurfaces?: NonNullable<ConnectionStatus["probeSurfaces"]>;
@@ -202,6 +203,7 @@ export function mergeProbeResult(
 	cachedModelLabels: Readonly<Record<string, string>> = {},
 	cachedModelCreatedAt?: Readonly<Record<string, string>>,
 	cachedModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>,
+	cachedModelContextWindows?: NonNullable<ConnectionStatus["probeModelContextWindows"]>,
 ): ProbeMerge {
 	const probeSucceeded = probe?.ok ?? false;
 	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
@@ -217,6 +219,11 @@ export function mergeProbeResult(
 		probe?.modelCapabilities ??
 		(preservePrevious ? previous.probeModelCapabilities : null) ??
 		(catalogProbe === null && cachedModelCapabilities ? { ...cachedModelCapabilities } : null) ??
+		null;
+	const probeModelContextWindows =
+		probe?.modelContextWindows ??
+		(preservePrevious ? previous.probeModelContextWindows : null) ??
+		(catalogProbe === null && cachedModelContextWindows ? { ...cachedModelContextWindows } : null) ??
 		null;
 	const probeModelId =
 		probe?.discoveredCapabilities !== undefined
@@ -297,6 +304,7 @@ export function mergeProbeResult(
 		discoveredModelStates,
 		probeCapabilities,
 		probeModelCapabilities,
+		...(probeModelContextWindows !== null ? { probeModelContextWindows } : {}),
 		probeModelId,
 	};
 	const discoveredModelCreatedAt =
@@ -469,6 +477,7 @@ function buildConnectionStatus(
 			capabilities: previous?.capabilities ?? EMPTY_CAPABILITIES,
 			probeCapabilities: previous?.probeCapabilities ?? null,
 			probeModelCapabilities: previous?.probeModelCapabilities ?? null,
+			...(previous?.probeModelContextWindows ? { probeModelContextWindows: previous.probeModelContextWindows } : {}),
 			probeModelId: previous?.probeModelId ?? null,
 			discoveredModels: previous?.discoveredModels ?? [],
 			discoveredModelsSource: previous?.discoveredModelsSource ?? "none",
@@ -491,6 +500,7 @@ function buildConnectionStatus(
 		cachedSnapshot?.modelLabels ?? {},
 		cachedSnapshot?.modelCreatedAt,
 		desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
+		desc.listsModelCapabilities ? cachedSnapshot?.modelContextWindows : undefined,
 	);
 	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, connection, merge, kb);
 	const healthProbe = probe?.modelsSource === "cache" ? null : probe;
@@ -527,6 +537,7 @@ function buildConnectionStatus(
 		contextWindowProvenance,
 		probeCapabilities: merge.probeCapabilities,
 		probeModelCapabilities: merge.probeModelCapabilities,
+		...(merge.probeModelContextWindows ? { probeModelContextWindows: merge.probeModelContextWindows } : {}),
 		probeModelId: merge.probeModelId,
 		discoveredModels: merge.discoveredModels,
 		discoveredModelLabels: merge.discoveredModelLabels,
