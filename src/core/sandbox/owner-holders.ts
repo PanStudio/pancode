@@ -140,18 +140,14 @@ export function acquireOwnerHolds(options: AcquireOwnerHoldsOptions): () => void
 					if (!create(entryPath)) continue;
 					createdThisCall.push(entryPath);
 				}
-				const live = reapStaleOnAcquire ? [...(next[entryPath] ?? [])] : (next[entryPath] ?? []).filter(isHolderLive);
-				live.push(self);
-				next[entryPath] = live;
-				held.push(entryPath);
-				dirty = true;
-			} else if ((next[entryPath] !== undefined || reclaimed.has(entryPath)) && isManaged(entryPath)) {
-				const live = reapStaleOnAcquire ? [...(next[entryPath] ?? [])] : (next[entryPath] ?? []).filter(isHolderLive);
-				live.push(self);
-				next[entryPath] = live;
-				held.push(entryPath);
-				dirty = true;
+			} else if ((next[entryPath] === undefined && !reclaimed.has(entryPath)) || !isManaged(entryPath)) {
+				continue;
 			}
+			const live = reapStaleOnAcquire ? [...(next[entryPath] ?? [])] : (next[entryPath] ?? []).filter(isHolderLive);
+			live.push(self);
+			next[entryPath] = live;
+			held.push(entryPath);
+			dirty = true;
 		}
 		// Remove stale entries inside the lock before updating the record so a crash cannot orphan them.
 		for (const stale of toReap) {
