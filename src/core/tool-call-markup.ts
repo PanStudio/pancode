@@ -21,10 +21,59 @@ export function stripDeadToolCallMarkup(text: string): string {
 	for (const pattern of DEAD_TOOL_CALL_MARKUP_PATTERNS) {
 		out = out.replace(pattern, "");
 	}
+	// Strip Anthropic-style <invoke>/<function_calls> only when trailing and outside fences so mid-answer quotes survive.
+	const trailingInvoke = readTrailingCalls(out, lastInvokeBlockStart, invokeCallNames, () => true);
+	if (trailingInvoke !== null) out = trailingInvoke.prose;
 	return out === text ? text : out.trim();
 }
 
+function parseInvokeSequence(inner: string, allowUnterminatedLast: boolean): string[] | null {
+	const names: string[] = [];
+	let rest = inner.trim();
+	while (rest.length > 0) {
+		const opener = /^<(?:antml:)?invoke(\s[^<>]*)>/iu.exec(rest);
+		if (opener === null) return null;
+		const name = /\bname\s*=\s*["']([\w.-]+)["']/iu.exec(opener[1] ?? "")?.[1];
+		if (name === undefined) return null;
+		const afterOpener = rest.slice(opener[0].length);
+		const close = /<\/(?:antml:)?invoke>/iu.exec(afterOpener);
+		if (close === null) {
+			if (allowUnterminatedLast && /<(?:antml:)?parameter\b/iu.test(afterOpener)) {
+				names.push(name);
+				return names;
+			}
+			return null;
+		}
+		names.push(name);
+		rest = afterOpener.slice(close.index + close[0].length).trimStart();
+	}
+	return names.length > 0 ? names : null;
+}
+
+function invokeCallNames(block: string): string[] | null {
+	const fcOpener = /^<(?:antml:)?function_calls(?:\s[^<>]*)?>/iu.exec(block);
+	if (fcOpener !== null) {
+		const body = block.slice(fcOpener[0].length);
+		const close = /<\/(?:antml:)?function_calls>/iu.exec(body);
+		if (close !== null) {
+			if (close.index + close[0].length !== body.length) return null;
+			return parseInvokeSequence(body.slice(0, close.index), false);
+		}
+		return parseInvokeSequence(body, true);
+	}
+	const opener = /^<(?:antml:)?invoke(\s[^<>]*)>/iu.exec(block);
+	if (opener === null) return null;
+	const name = /\bname\s*=\s*["']([\w.-]+)["']/iu.exec(opener[1] ?? "")?.[1];
+	if (name === undefined) return null;
+	const body = block.slice(opener[0].length);
+	const close = /<\/(?:antml:)?invoke>/iu.exec(body);
+	if (close !== null) return close.index + close[0].length === body.length ? [name] : null;
+	return /<(?:antml:)?parameter\b/iu.test(body) ? [name] : null;
+}
+
 function writtenCallNames(block: string): string[] | null {
+	const invoke = invokeCallNames(block);
+	if (invoke !== null) return invoke;
 	const opener = /^<tool_call(\s[^<>]*)?>\s*/iu.exec(block);
 	// An opener that names the tool takes the JSON body as that call's arguments (c2b-2b).
 	const named = /\bname\s*=\s*["']([\w.-]+)["']/iu.exec(opener?.[1] ?? "")?.[1];
@@ -58,13 +107,49 @@ function writtenCallNames(block: string): string[] | null {
 	return names.length > 0 ? names : null;
 }
 
-/** Where the last call block starts, taking a `<function=` that a `<tool_call>` wraps as that block's opener. */
+function lastIndexOfPattern(text: string, pattern: RegExp): number {
+	let last = -1;
+	for (const match of text.matchAll(pattern)) last = match.index;
+	return last;
+}
+
+function lastInvokeBlockStart(text: string): number {
+	const fc = lastIndexOfPattern(text, /<(?:antml:)?function_calls(?=[\s>])/giu);
+	const inv = lastIndexOfPattern(text, /<(?:antml:)?invoke(?=\s)/giu);
+	if (fc !== -1 && inv > fc && invokeCallNames(text.slice(fc)) !== null) return fc;
+	return Math.max(fc, inv);
+}
+
+/** Where the last call block starts, taking a `<tool_call>` or `<function_calls>` wrapper as that block's opener. */
 function lastCallBlockStart(text: string): number {
-	let tag = -1;
-	for (const match of text.matchAll(/<tool_call(?=[\s>])/giu)) tag = match.index;
+	const tag = lastIndexOfPattern(text, /<tool_call(?=[\s>])/giu);
 	const fn = text.toLowerCase().lastIndexOf("<function=");
-	if (fn > tag && !/<tool_call(?:\s[^<>]*)?>\s*$/iu.test(text.slice(0, fn))) return fn;
-	return tag;
+	const base = fn > tag && !/<tool_call(?:\s[^<>]*)?>\s*$/iu.test(text.slice(0, fn)) ? fn : tag;
+	return Math.max(base, lastInvokeBlockStart(text));
+}
+
+function readTrailingCalls(
+	text: string,
+	findStart: (value: string) => number,
+	parseNames: (block: string) => string[] | null,
+	onSurface: (tool: string) => boolean,
+): { prose: string; tools: string[] } | null {
+	let prose = text.trimEnd();
+	const tools: string[] = [];
+	let openedLine = false;
+	for (;;) {
+		const start = findStart(prose);
+		if (start === -1) break;
+		const names = parseNames(prose.slice(start));
+		if (names === null || !names.every(onSurface)) break;
+		tools.unshift(...names);
+		openedLine = /\n\s*$/u.test(prose.slice(0, start));
+		prose = prose.slice(0, start).trimEnd();
+	}
+	if (tools.length === 0) return null;
+	if (prose.length > 0 && !openedLine && !/[.!?:…]$/u.test(prose)) return null;
+	if ((prose.match(/```/gu)?.length ?? 0) % 2 === 1) return null;
+	return { prose, tools };
 }
 
 /**
@@ -77,22 +162,7 @@ export function readTrailingWrittenCalls(
 	text: string,
 	onSurface: (tool: string) => boolean,
 ): { prose: string; tools: string[] } | null {
-	let prose = text.trimEnd();
-	const tools: string[] = [];
-	let openedLine = false;
-	for (;;) {
-		const start = lastCallBlockStart(prose);
-		if (start === -1) break;
-		const names = writtenCallNames(prose.slice(start));
-		if (names === null || !names.every(onSurface)) break;
-		tools.unshift(...names);
-		openedLine = /\n\s*$/u.test(prose.slice(0, start));
-		prose = prose.slice(0, start).trimEnd();
-	}
-	if (tools.length === 0) return null;
-	if (prose.length > 0 && !openedLine && !/[.!?:…]$/u.test(prose)) return null;
-	if ((prose.match(/```/gu)?.length ?? 0) % 2 === 1) return null;
-	return { prose, tools };
+	return readTrailingCalls(text, lastCallBlockStart, writtenCallNames, onSurface);
 }
 
 const ANNOUNCED_ACTION =
