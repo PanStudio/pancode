@@ -312,10 +312,10 @@ const MANAGED_HOOK_SCRIPT = `#!/bin/sh
 
 hook_name=$(basename "$0")
 
+if [ -z "\${${CONFIG_BASE_COUNT_ENV}+set}" ]; then exit 0; fi
 base_count=$${CONFIG_BASE_COUNT_ENV}
 case "$base_count" in
-  '') exit 0 ;;
-  *[!0-9]*)
+  '' | *[!0-9]*)
     printf '%s\\n' '[pancode:attribution] invalid managed hook environment' >&2
     exit 0
     ;;
