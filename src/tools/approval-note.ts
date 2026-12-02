@@ -41,6 +41,16 @@ export const OPERATOR_APPROVAL_NOTE_PREFIX = "[operator approval]";
 /** Prefix for a grant no operator of this session gave. */
 export const APPROVAL_NOTE_PREFIX = "[approval]";
 
+/** Whether a grant's `requestedBy` names a person answering this session's approval card. */
+export function isOperatorApprovalSource(requestedBy: string | undefined): boolean {
+	return (
+		requestedBy === "tool:one_shot" ||
+		requestedBy === "gui:operator" ||
+		requestedBy === "escalation:operator" ||
+		requestedBy === "operator"
+	);
+}
+
 export interface ApprovalNoteInput {
 	actionClass: string;
 	/** `OneShotGrant.requestedBy`: which surface released the parked call. */
