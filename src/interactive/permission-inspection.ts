@@ -86,7 +86,7 @@ export function permissionInspectionLines(
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
 	const presentation = permissionDecisionPresentation(view);
-	const risk = permissionRiskTone(view.actionClass, view.exposure);
+	const risk = permissionRiskTone(view);
 	const diff = preview.heading.startsWith("Effective diff") || preview.heading.startsWith("Requested replacements");
 	const wrapped = preview.body
 		.flatMap((line) => wrapMutationLine(line, content))

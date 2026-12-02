@@ -62,7 +62,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 		getAutonomy: () => app.getSettings?.().safety.autonomy ?? "default",
 		getApprovalTask: (turnId) => sessionApprovalTask(app.session, turnId),
 		getOverlayState: () => overlayTransitions.state,
-		openPermissionOverlay: (view, inspect, invocation, advisory, countdown, workerWindow) => {
+		openPermissionOverlay: (view, inspect, invocation, advisory, countdown, workerWindow, window) => {
 			if (overlayTransitions.state === "permission-confirm") return false;
 			// The draft reader lets the card say that Enter is inert while a draft
 			// exists (#186), beside the rail that names the key that clears it.
@@ -76,6 +76,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				() => app.chat.isStreaming(),
 				workerWindow,
 				isPermissionSettling,
+				window,
 			);
 			setPermissionBody(body);
 			onPermissionSettleOpen();
