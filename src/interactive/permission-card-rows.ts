@@ -369,7 +369,7 @@ export function islandParts(
 	view: ApprovalRequestView,
 	width: number,
 	advisory: string,
-	hasDraft: boolean,
+	_hasDraft: boolean,
 	mainTurn: boolean | undefined,
 	inspectable: boolean,
 	settling: boolean,
@@ -433,9 +433,9 @@ export function islandParts(
 	];
 	if (body.length > 0 && details.length > 0) body.push("");
 	body.push(...details);
-	// Enter does nothing for a moment after the island opens, and nothing while a draft waits under it.
-	const choices = permissionChoices(view, presentation, hasDraft, mainTurn).map((choice) =>
-		(settling || hasDraft) && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
+	// Enter does nothing for a moment after the island opens.
+	const choices = permissionChoices(view, presentation, false, mainTurn).map((choice) =>
+		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
 	const buttons = islandButtons(theme, choices, inspectable, inner);
 	return {

@@ -47,36 +47,11 @@ export const permissionKeyLabel = (
 export type PermissionTermsHint = "closed" | "open";
 
 /**
- * The keys that answer a parked call, as data, so the dialog footer and the
- * composer rail render the same policy at any width.
- *
- * This is its own leaf because the composer is part of the Stage 0 boot shell
- * and the permission overlay is not: importing the overlay from the editor
- * pulled the safety domain's approval modules into the instant-shell closure.
- *
- * At 40 columns the old positional elider removed `[Alt+X] stop turn` and left
- * "allow once" and an ambiguous "close" in front of an operator trying to
- * refuse. The key kept working, so the layout was hiding a live safety action.
- * Allow and stop are marked critical, Esc is marked droppable, and
- * `fitHintEntries` shortens every label before it drops anything.
- *
- * Esc says `deny`, not `close`: the operator explicitly denies the call, and on the
- * one surface where a misread is a wrong decision about a tool call the key
- * names its effect. While the mutation is open Esc hides it instead, and the
- * entry says `hide details`, so backing out of the view never answers the call.
- *
- * With a draft in the composer, Enter is inert (issue #186): the habitual send
- * key must not resolve toward "allow" on a safety rail. The entry then says so
- * and names the key that clears the draft, which the router passes through.
- *
- * A parked `write` or `edit` adds the inspect key (issue #254). It is
- * droppable, and deliberately so: at 40 columns the four entries do not fit,
- * and the three keys that answer the call outrank the one that reads it. The
- * key keeps working at every width; the `/help` Autonomy & safety net topic is
- * where it is documented for the widths that cannot show it.
+ * The keys that answer a parked call, as data, so the dialog footer and composer rail render the same policy.
+ * Allow and stop are critical; reading keys drop first on narrow terminals while staying active.
  */
 export function permissionHintEntries(
-	composerHasDraft = false,
+	_composerHasDraft = false,
 	inspection: PermissionInspectionHint = "none",
 	terms?: PermissionTermsHint,
 	scrollable = false,
@@ -87,41 +62,27 @@ export function permissionHintEntries(
 	return [
 		below
 			? { key: GLYPH.down, verb: "read choices", critical: true }
-			: composerHasDraft
-				? { key: "Backspace", verb: "clear the draft to allow", short: "clear draft", critical: true }
-				: { key: "Enter", verb: "allow", short: "allow", critical: true },
-		// The terms key is the card's own and the most droppable entry: the folded
-		// card already states what the keys do in one row. It sits before the
-		// inspect key so the narrowing drops it first.
-		// The terms key is inert while the mutation is open, so the rail does not offer it then.
-		// Open, the terms close on Esc as well, and the Esc entry below already says so.
+			: { key: "Enter", verb: "allow", short: "allow", critical: true },
 		...(terms === undefined || terms === "open" || inspection === "open"
 			? []
 			: [{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms", short: "terms", critical: false }]),
-		// A card taller than its rows scrolls (BT-005). The open mutation names the
-		// same keys itself below.
 		...(scrollable && inspection !== "open" && !below ? [{ key: GLYPH.upDown, verb: "scroll", critical: false }] : []),
 		...(inspection === "none"
 			? []
 			: inspection === "open"
 				? [{ key: GLYPH.upDown, verb: "scroll", critical: false }]
 				: [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect details", short: "inspect", critical: false }]),
-		// On the card view the choice rows name stop with its consequence, so a narrow rail keeps Esc beside the answer
-		// instead; with a view open nothing else names it.
 		{
 			key: permissionKeyLabel(PERMISSION_STOP_KEY),
 			verb: stopVerb,
 			short: stopVerb === "deny and end turn" ? "end turn" : "deny",
 			critical: choices === undefined,
 		},
-		// With a draft, deny and the stop key are the only immediate answers, so Esc
-		// outranks the narrowing that would otherwise drop it first. With a view
-		// open, Esc closes it and the rail says so; deny is one more Esc.
-		escapeHintEntry(
-			permissionEscapeLayers(inspection, terms ?? "closed", NO_ACTIONS),
-			// An open view names its own way out in its rule, so on a narrow rail the answer keys outrank it.
-			inspection === "open" || terms === "open" ? false : composerHasDraft,
-		) ?? { key: "Esc", verb: "deny" },
+		// With a view open, Esc closes it and the rail says so; deny is one more Esc.
+		escapeHintEntry(permissionEscapeLayers(inspection, terms ?? "closed", NO_ACTIONS), false) ?? {
+			key: "Esc",
+			verb: "deny",
+		},
 	];
 }
 

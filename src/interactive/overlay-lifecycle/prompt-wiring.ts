@@ -48,7 +48,6 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 	const {
 		app,
 		tui,
-		editor,
 		busNoticeSink,
 		chatRenderer,
 		showOverlayFrame,
@@ -69,15 +68,13 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 		getOverlayState: () => overlayTransitions.state,
 		openPermissionOverlay: (view, inspect, invocation, advisory, countdown, workerWindow, window) => {
 			if (overlayTransitions.state === "permission-confirm") return false;
-			// The draft reader lets the card say that Enter is inert while a draft
-			// exists (#186), beside the rail that names the key that clears it.
 			const body = createPermissionOverlayBody(
 				view,
 				inspect,
 				invocation,
 				advisory,
 				countdown,
-				() => editor.getText().length > 0,
+				undefined,
 				() => app.chat.isStreaming(),
 				workerWindow,
 				isPermissionSettling,
@@ -86,35 +83,24 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			setPermissionBody(body);
 			onPermissionSettleOpen();
 			const handle = showOverlayFrame(tui, body, {
-				// The card takes the editor's rails and keeps the draft editable under
-				// it: a steer typed while the call is parked is what the CONFIRM rail
-				// is for.
 				keepComposer: true,
 				approval: true,
-				// Not derived from the title: that one is classified per decision
-				// axis and is one of five strings for the same modal.
 				markerId: "permission-confirm",
 				awaitingInput: true,
-				// Read per frame: a call that parks behind this one moves the count.
 				title: (context) =>
 					permissionRailTitle(view, {
 						actor: context?.actor ?? "",
 						room: context?.room ?? Number.POSITIVE_INFINITY,
-						// Every ask this card holds back, the worker asks behind it included:
-						// their windows run whether or not anything on screen counts them.
 						queueDepth:
 							(app.toolRegistry?.parkedCount() ?? 0) +
 							overlayPermission.queuedWorkerAsks() +
 							(view.origin.kind === "worker" ? 1 : 0),
 					}),
 				tone: permissionOverlayTone(view),
-				// Read per frame: the footer names what Enter does right now, and
-				// that depends on whether the composer holds a draft and on whether
-				// the mutation is open.
 				footerHint: (innerWidth) =>
 					permissionOverlayHint(
 						innerWidth,
-						editor.getText().length > 0,
+						false,
 						inspectionHint(),
 						body.isShowingTerms() ? "open" : "closed",
 						body.isCardScrollable(),
