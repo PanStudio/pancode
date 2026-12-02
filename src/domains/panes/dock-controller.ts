@@ -497,6 +497,28 @@ function anchorHorizontalResizeWidth(geometry: MuxTabGeometry, anchorPaneId: str
 	return Math.floor(separating.rect.width * anchorFraction);
 }
 
+async function fitHorizontalResize(
+	client: MuxClient,
+	anchorPaneId: string,
+	paneId: string,
+	share: number,
+	subject: string,
+): Promise<
+	{ ok: true; share: number; capped: boolean; effectiveWidth: number | null } | { ok: false; reason: string }
+> {
+	const geometry = await client.paneLayout(paneId);
+	const effectiveWidth = anchorHorizontalResizeWidth(geometry, anchorPaneId, paneId);
+	if (effectiveWidth === null) return { ok: true, share, capped: false, effectiveWidth: null };
+	const fitted = fitAnchorRightShare(effectiveWidth, share);
+	if (!fitted.ok) {
+		return {
+			ok: false,
+			reason: `${subject} would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
+		};
+	}
+	return { ok: true, share: fitted.share, capped: fitted.capped, effectiveWidth };
+}
+
 /** Resize an owned pane while enforcing PanCode's 60-column floor on any horizontal split beside the anchor. */
 async function resizeOwnedPane(
 	deps: {
@@ -524,21 +546,13 @@ async function resizeOwnedPane(
 		}
 		let targetShare = clamped;
 		let capped = false;
-		const spec = dockSpecWithFloor(slot, state.minCells);
-		if (spec.direction === "right") {
-			const geometry = await client.paneLayout(anchorPaneId);
-			const effectiveWidth = anchorHorizontalResizeWidth(geometry, anchorPaneId, state.paneId);
-			if (effectiveWidth !== null) {
-				const fitted = fitAnchorRightShare(effectiveWidth, clamped);
-				if (!fitted.ok) {
-					return {
-						ok: false,
-						reason: `resizing '${slot}' would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
-					};
-				}
-				targetShare = fitted.share;
-				capped = fitted.capped || Math.floor(effectiveWidth * (1 - requested)) < TUI_MIN_COLUMNS;
-			}
+		if (dockSpecWithFloor(slot, state.minCells).direction === "right") {
+			const checked = await fitHorizontalResize(client, anchorPaneId, state.paneId, clamped, `resizing '${slot}'`);
+			if (!checked.ok) return checked;
+			targetShare = checked.share;
+			capped =
+				checked.capped ||
+				(checked.effectiveWidth !== null && Math.floor(checked.effectiveWidth * (1 - requested)) < TUI_MIN_COLUMNS);
 		}
 		return (await applyShare(state, targetShare))
 			? { ok: true, share: targetShare, ...(capped ? { capped: true } : {}) }
@@ -556,19 +570,10 @@ async function resizeOwnedPane(
 	let targetShare = clamped;
 	let capped = false;
 	if (found.direction === "right" && found.siblingPaneIds.includes(anchorPaneId)) {
-		const geometry = await client.paneLayout(paneId);
-		const effectiveWidth = anchorHorizontalResizeWidth(geometry, anchorPaneId, paneId);
-		if (effectiveWidth !== null) {
-			const fitted = fitAnchorRightShare(effectiveWidth, clamped);
-			if (!fitted.ok) {
-				return {
-					ok: false,
-					reason: `resizing would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
-				};
-			}
-			targetShare = fitted.share;
-			capped = fitted.capped;
-		}
+		const checked = await fitHorizontalResize(client, anchorPaneId, paneId, clamped, "resizing");
+		if (!checked.ok) return checked;
+		targetShare = checked.share;
+		capped = checked.capped;
 	}
 	const ratio = found.paneIsSecond ? 1 - targetShare : targetShare;
 	await client.layoutSetSplitRatio({ tabId: tree.tabId, path: found.path, ratio });
