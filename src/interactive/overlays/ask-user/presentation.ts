@@ -43,6 +43,26 @@ function unattendedOutcome(state: Pick<AskUserPresentationState, "questions" | "
 	return "closes unanswered (no option picked)";
 }
 
+/** What running out does, in the one word the island's edge shows beside its digits (`0:05 · declines`). */
+export function timeoutWord(state: Pick<AskUserPresentationState, "questions" | "presentation">): string {
+	return !operatorOnly(state) && (state.presentation.tier === "outward" || escapes(state))
+		? "declines"
+		: "closes unanswered";
+}
+
+/**
+ * The timer's whole sentence, behind `?`: what running out does, and whether a key holds it (#421). Opening it is a
+ * key, which holds the round, so the held form still says what running out would have done.
+ */
+function timeoutSentence(state: AskUserPresentationState): string {
+	const outcome = operatorOnly(state)
+		? `${unattendedOutcome(state)}: nothing is chosen and the turn ends`
+		: `${unattendedOutcome(state)} and PanCode continues`;
+	return state.countdown?.state() === "held"
+		? `${outcome}, had no key held it. A key did, so the round waits for you.`
+		: `${outcome}. Any key holds the round.`;
+}
+
 /**
  * Detailed shows every overlay's full detail inline (`pickerDetail`), so the
  * request facts sit on the card there without a key; compact and standard
@@ -87,12 +107,7 @@ export function renderDecisionContext(
 				? []
 				: wrapLabeledValue(
 						`${theme.fg("annotation", "No answer:")} `,
-						theme.fg(
-							"decisionExplanation",
-							operatorOnly(state)
-								? `${unattendedOutcome(state)}; the turn ends`
-								: `${unattendedOutcome(state)} and PanCode continues`,
-						),
+						theme.fg("decisionExplanation", timeoutSentence(state)),
 						width,
 					);
 		lines.push(

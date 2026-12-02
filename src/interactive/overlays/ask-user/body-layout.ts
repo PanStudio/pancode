@@ -174,7 +174,7 @@ function composeBody(
 	const pointToMove = move !== null && !named.includes(move);
 	const otherPointer = named.includes("[t]")
 		? null
-		: !named.includes("[n]") && !named.includes("[?]") && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
+		: !named.includes("[n]") && !named.includes("[?]") && ctx.countdown === null && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
 			? OTHER_POINTER_ALL_KEYS
 			: OTHER_POINTER;
 	const position = ctx.harnessInterview

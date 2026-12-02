@@ -5,6 +5,7 @@
  * call, reason, facts, buttons), and the back of the island the terms key turns to.
  */
 
+import { formatCountdown } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import {
 	actionClassWords,
@@ -15,6 +16,7 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
+	unansweredWords,
 } from "../core/views/approval-words.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -32,9 +34,11 @@ import {
 } from "./dispatch-plan-summary.js";
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
-import { MUTATION_PREVIEW_KEY, PERMISSION_TERMS_KEY, permissionKeyLabel } from "./permission-hint.js";
+import { MUTATION_PREVIEW_KEY, permissionKeyLabel } from "./permission-hint.js";
+import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	isFileMutationTool,
+	isWorkerWindow,
 	permissionChoices,
 	permissionDecisionPresentation,
 	permissionRiskTone,
@@ -356,7 +360,6 @@ export function islandParts(
 			...(inspectable
 				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
 				: []),
-			{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" },
 		],
 		inner,
 	);
@@ -369,6 +372,23 @@ export function islandParts(
 }
 
 /**
+ * What the timer on the island's edge does, in words, from the same deadline the edge drains this frame. It says only
+ * what is true: a held main call has no limit, a held worker window still ends at its ceiling, and a window that runs
+ * inside the worker is one no key here reaches.
+ */
+function timerWords(view: ApprovalRequestView, countdown: CardCountdown): string {
+	if (countdown === null) return "";
+	if (countdown === "held") return "No time limit now.";
+	const worker = view.workerFallback === "fail" ? "worker-fail" : "worker-deny";
+	if (isWorkerWindow(countdown)) {
+		const unanswered = unansweredWords(formatCountdown(countdown.remainingMs), worker);
+		return countdown.held ? `Extended for you. ${unanswered}` : `${unanswered} Any key holds the card.`;
+	}
+	if (view.origin.kind === "worker") return `${unansweredWords(formatCountdown(countdown), worker)} No key pauses this.`;
+	return `${unansweredWords(formatCountdown(countdown), "deny-continue")} Any key holds the card.`;
+}
+
+/**
  * The back of the island, above the standing terms: what each key does and the facts every card of a kind repeats,
  * which the face leaves out.
  */
@@ -377,6 +397,7 @@ export function islandBackRows(
 	view: ApprovalRequestView,
 	width: number,
 	mainTurn: boolean | undefined,
+	countdown: CardCountdown,
 ): string[] {
 	const presentation = permissionDecisionPresentation(view);
 	const facts: Fact[] = [];
@@ -408,6 +429,7 @@ export function islandBackRows(
 	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
 	return [
 		...choiceRows(theme, permissionChoices(view, presentation, mainTurn), width),
+		...wrapTextWithAnsi(theme.fg("decisionExplanation", timerWords(view, countdown)), width),
 		...factRows(
 			theme,
 			facts.map((fact) => ({ ...fact, label: fact.label.padEnd(labelWidth) })),

@@ -271,8 +271,11 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	): string[] {
 		const theme = pancodeTheme();
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, mainTurn, settling);
-		return islandFrame(theme, rows, island, cardClock(countdownMs, this.windowMs));
+		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, countdownMs, mainTurn, settling);
+		// The face's edge names the key that opens the timer's sentence; an open view names its own way out.
+		const face = this.preview === null && !this.terms && !this.argumentsOpen;
+		const terms = { key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" };
+		return islandFrame(theme, rows, island, cardClock(this.view, countdownMs, this.windowMs), face ? terms : null);
 	}
 
 	/** Rows inside the island's frame, which takes one row above and one below. */
@@ -280,7 +283,13 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return this.bodyRows > 0 ? Math.max(1, this.bodyRows - 2) : 0;
 	}
 
-	private renderView(width: number, advisory: string, mainTurn: boolean | undefined, settling: boolean): string[] {
+	private renderView(
+		width: number,
+		advisory: string,
+		countdown: CardCountdown,
+		mainTurn: boolean | undefined,
+		settling: boolean,
+	): string[] {
 		if (this.argumentsOpen && this.invocation) {
 			const theme = pancodeTheme();
 			const content = Math.max(8, Math.floor(width));
@@ -334,7 +343,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		// The terms' sentences read as a callout: counted with the dock's 2-cell indent, no sentence row ends past
 		// column 88 on a wide terminal. The island itself takes the dock's width, so a command is not folded early.
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
-		if (this.preview === null && this.terms) return this.renderTerms(width, card, mainTurn);
+		if (this.preview === null && this.terms) return this.renderTerms(width, card, countdown, mainTurn);
 		if (this.preview === null) {
 			const parts = islandParts(this.view, width, advisory, mainTurn, this.canInspect(), settling, this.invocation);
 			this.readingOnCard = parts.readingOnCard;
@@ -353,37 +362,50 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	 * window with the facts and the choices, and at 40x15 the window had no row
 	 * left for a single sentence of them.
 	 */
-	private renderTerms(width: number, prose: number, mainTurn: boolean | undefined): string[] {
+	private renderTerms(width: number, prose: number, countdown: CardCountdown, mainTurn: boolean | undefined): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
 		// As on the card: the call, its rule and the position row take the dock's width, the terms stop at the callout.
 		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
-		// The call stays named beside the answer keys while the terms are read: two rows of it at most, marked when
-		// cut, so the terms keep the rest of the rows.
 		const target = islandCallRows(theme, this.view, content, this.invocation);
-		const targetRows = target.slice(0, 2);
-		const lastTarget = targetRows.at(-1);
-		if (lastTarget !== undefined && target.length > targetRows.length) {
-			targetRows[targetRows.length - 1] = markContinued(lastTarget, content);
-		}
-		const head = [
-			...verdictRows(theme, this.view, content),
-			...targetRows,
-			sectionRule(theme, content, "Terms", { meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides` }),
-		];
+		// The call stays named beside the terms, `count` rows of it, marked when cut.
+		const call = (count: number): string[] =>
+			target
+				.slice(0, count)
+				.map((row, index) => (index === count - 1 && target.length > count ? markContinued(row, content) : row));
+		const verdict = verdictRows(theme, this.view, content);
+		const rule = sectionRule(theme, content, "Terms", {
+			meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides`,
+		});
 		const rows = [
-			...islandBackRows(theme, this.view, callout, mainTurn),
+			...islandBackRows(theme, this.view, callout, mainTurn, countdown),
 			...permissionTermsRows(theme, this.view, callout),
 		];
 		this.face.maxScroll = 0;
 		const budget = this.innerRows();
-		const visible = budget <= 0 ? rows.length : Math.max(1, budget - head.length - 1);
+		// The pinned rows give way before the terms do, so a short frame still reads every term by scrolling: the
+		// verdict to its first row, the call to one row and then none, then the rule, then the verdict itself.
+		const heads = [
+			[...verdict, ...call(2), rule],
+			[...verdict.slice(0, 1), ...call(2), rule],
+			[...verdict.slice(0, 1), ...call(1), rule],
+			[...verdict.slice(0, 1), rule],
+			verdict.slice(0, 1),
+			[],
+		];
+		const head =
+			budget <= 0 ? (heads[0] ?? []) : (heads.find((rows_) => budget - rows_.length >= Math.min(rows.length, 2)) ?? []);
+		const room = budget <= 0 ? rows.length : Math.max(1, budget - head.length);
+		// The position row is counted inside the budget, and yields only when a single row is all there is.
+		const visible = rows.length <= room ? rows.length : room >= 2 ? room - 1 : room;
 		const pane = windowRows(rows, this.termsScroll, visible);
 		this.termsPageRows = visible;
 		this.termsScroll = pane.start;
 		this.termsMaxScroll = pane.maxScroll;
 		const footer =
-			pane.position === null ? [] : [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)];
+			pane.position === null || room < 2
+				? []
+				: [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)];
 		return [...head, ...pane.window, ...footer];
 	}
 
@@ -441,11 +463,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 }
 
 /** The card's clock for the island's edge, from the one deadline record the lifecycle hands the body. */
-function cardClock(countdown: CardCountdown, windowMs: number | null): IslandClock | null {
+function cardClock(view: ApprovalRequestView, countdown: CardCountdown, windowMs: number | null): IslandClock | null {
 	if (countdown === null) return null;
-	if (countdown === "held") return { remainingMs: null, held: true, windowMs };
-	if (isWorkerWindow(countdown)) return { remainingMs: countdown.remainingMs, held: countdown.held, windowMs };
-	return { remainingMs: countdown, held: false, windowMs };
+	const outcome = view.workerFallback === "fail" ? "fails the run" : "denies";
+	if (countdown === "held") return { remainingMs: null, held: true, windowMs, outcome };
+	if (isWorkerWindow(countdown)) return { remainingMs: countdown.remainingMs, held: countdown.held, windowMs, outcome };
+	return { remainingMs: countdown, held: false, windowMs, outcome };
 }
 
 /**

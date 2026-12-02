@@ -29,7 +29,7 @@ import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTime
 import { nextContentScrollOffset } from "../view/view-overlay.js";
 import { renderBody, textCaption, verdictFacts } from "./ask-user/body-layout.js";
 import { footerHint, ledgerEntries, railHint, scrollAction } from "./ask-user/hints.js";
-import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown } from "./ask-user/presentation.js";
+import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown, timeoutWord } from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { Mode, QuestionState } from "./ask-user-model.js";
 import {
@@ -367,7 +367,16 @@ class AskUserOverlayView implements Component {
 		const inner = Math.max(1, island - ISLAND_FRAME);
 		const verdict = this.verdict(theme, inner);
 		this.verdictRows = verdict.length;
-		const lines = islandFrame(theme, [...verdict, ...this.renderFresh(inner, this.maxInnerRows())], island, this.clock());
+		// While the round's timer runs, its edge names the key that opens what running out does.
+		const clock = this.clock();
+		const explain = clock === null ? null : { key: "?", verb: "details" };
+		const lines = islandFrame(
+			theme,
+			[...verdict, ...this.renderFresh(inner, this.maxInnerRows())],
+			island,
+			clock,
+			explain,
+		);
 		this.memo = { key, lines };
 		return lines;
 	}
@@ -386,8 +395,9 @@ class AskUserOverlayView implements Component {
 	/** The round's clock for the island's edge: held for good once the operator is present (#421). */
 	private clock(): IslandClock | null {
 		if (this.countdown === null || this.phase !== "asking") return null;
-		if (this.countdown.state() === "held") return { remainingMs: null, held: true, windowMs: this.windowMs };
-		return { remainingMs: this.countdown.remainingMs(), held: false, windowMs: this.windowMs };
+		const outcome = timeoutWord(this);
+		if (this.countdown.state() === "held") return { remainingMs: null, held: true, windowMs: this.windowMs, outcome };
+		return { remainingMs: this.countdown.remainingMs(), held: false, windowMs: this.windowMs, outcome };
 	}
 
 	/** Whether the round's questions list beside the body, which then names the active one itself. */
