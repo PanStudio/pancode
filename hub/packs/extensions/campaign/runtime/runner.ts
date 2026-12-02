@@ -250,6 +250,23 @@ async function followRun(runs: ExtensionRuns, id: string, path: string, signal: 
 	return runs.wait(id);
 }
 
+/**
+ * Whether a `--probe` result failed or reported empty state (e.g. 0 records).
+ * Returns a human-readable reason when the probe failed or found nothing, or null when it succeeded with records/state.
+ */
+function probeFailureReason(desk: CampaignProbeResult): string | null {
+	if (desk.error !== null) return `probe failed: ${desk.error}`;
+	if (desk.exitCode !== null && desk.exitCode !== 0) return `probe exited ${desk.exitCode}`;
+	if (isRecord(desk.data)) {
+		if (Array.isArray(desk.data.records) && desk.data.records.length === 0) return "probe found 0 records";
+		for (const key of ["recordCount", "recordsCount", "count", "total"] as const) {
+			if (typeof desk.data[key] === "number" && desk.data[key] === 0) return "probe found 0 records";
+		}
+	}
+	if (desk.text !== null && /\b(?:0 records|no records)\b/iu.test(desk.text)) return "probe found 0 records";
+	return null;
+}
+
 async function runEntry(
 	runs: ExtensionRuns,
 	verify: ExtensionVerify | undefined,
@@ -349,6 +366,23 @@ async function runEntry(
 		result.context = readContextFacts(home);
 		if (input.grader !== null && result.status !== "canceled")
 			result.grade = await gradeEntry(verify, input.grader, project, signal);
+		const declaredNotDone = result.completion?.claimed === "not_done" || result.completion?.assessed === "not_done";
+		const probeIssue = result.desk !== null ? probeFailureReason(result.desk) : null;
+		if (result.status !== "canceled" && (declaredNotDone || probeIssue !== null)) {
+			const reasons = [declaredNotDone ? "entry declared not_done" : null, probeIssue].filter(
+				(item): item is string => item !== null,
+			);
+			const summary = reasons.join("; ");
+			if (result.status === "completed") result.status = "failed";
+			if (result.verification !== null && result.verification.outcome === "succeeded") {
+				result.verification = {
+					...result.verification,
+					outcome: "failed",
+					outcomeDetail: result.verification.outcomeDetail ?? summary,
+				};
+			}
+			result.error = result.error ?? summary;
+		}
 	} catch (error) {
 		result.status = "error";
 		result.error = errorText(error);
