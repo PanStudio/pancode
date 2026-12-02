@@ -101,14 +101,10 @@ export function permissionRailTitle(
 	const waiting = context.waiting ?? [view];
 	if (waiting.length <= 1) return "";
 	const theme = pancodeTheme();
-	const row = (short: boolean, shown: number): string => {
-		const texts = waiting.map((entry) => `${RISK_MARK[permissionRiskTone(entry)].glyph} ${chipWords(entry, short)}`);
+	const row = (texts: string[], shown: number): string => {
 		const chips = waiting.slice(0, shown).map((entry, index) => {
 			const risk = permissionRiskTone(entry);
-			// Twin chips are numbered in queue order so each names one decision.
-			const twins = texts.filter((text) => text === texts[index]).length;
-			const nth = texts.slice(0, index + 1).filter((text) => text === texts[index]).length;
-			const text = twins > 1 ? `${texts[index]} ${nth}` : (texts[index] ?? "");
+			const text = texts[index] ?? "";
 			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
 			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
 			return theme.depth === "none"
@@ -119,8 +115,15 @@ export function permissionRailTitle(
 		return [...chips, ...(more > 0 ? [theme.fg("annotation", `+${more}`)] : [])].join("  ");
 	};
 	for (const short of [false, true]) {
+		// Twin chips are numbered in queue order so each names one decision.
+		const plain = waiting.map((entry) => `${RISK_MARK[permissionRiskTone(entry)].glyph} ${chipWords(entry, short)}`);
+		const texts = plain.map((text, i) =>
+			plain.indexOf(text) === plain.lastIndexOf(text)
+				? text
+				: `${text} ${plain.slice(0, i + 1).filter((t) => t === text).length}`,
+		);
 		for (let shown = waiting.length; shown >= (short ? 1 : waiting.length); shown -= 1) {
-			const candidate = row(short, shown);
+			const candidate = row(texts, shown);
 			if (visibleWidth(candidate) <= context.room) return candidate;
 		}
 	}
