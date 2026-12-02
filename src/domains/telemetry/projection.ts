@@ -233,6 +233,36 @@ function readRunningSnapshot(
 	return running;
 }
 
+function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): void {
+	// A lifecycle update must earn its trust again from the current run record.
+	delete summary.trust;
+	delete summary.resultContract;
+	if (typeof id.agentId === "string" && id.agentId.length > 0) summary.agentId = id.agentId;
+	if (typeof id.connectionId === "string" && id.connectionId.length > 0) summary.connectionId = id.connectionId;
+	if (typeof id.wireModelId === "string" && id.wireModelId.length > 0) summary.modelId = id.wireModelId;
+	if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
+	summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
+	const additions = {
+		agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
+		requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
+		rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
+		node: parseNonEmptyString(id.node) ?? summary.node,
+		endpoint: parseEndpointCapacity(id.endpoint) ?? summary.endpoint,
+		gate: parseGateBadge(id.gate) ?? summary.gate,
+		council: parseCouncilBadge(id.council) ?? summary.council,
+		rerouteCount: parsePositiveInt(id.rerouteCount) ?? summary.rerouteCount,
+		contextWindow: parsePositiveInt(id.contextWindow) ?? summary.contextWindow,
+		taskSummary: parseTaskSummary(id, summary.taskSummary),
+		budget: cloneRunToolBudgetEnvelope(id.budget) ?? summary.budget,
+	};
+	Object.assign(summary, Object.fromEntries(Object.entries(additions).filter(([, value]) => value !== undefined)));
+}
+
+/** A terminal payload crossed the bus untyped; only a spend in the run-usage shape replaces the live one (#434). */
+function applyRunTerminalTokens(summary: TelemetryRunSummary, payload: Record<string, unknown>): void {
+	if (Value.Check(RunUsageFactsSchema, payload.spend)) summary.spend = structuredClone(payload.spend);
+}
+
 export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionReadModel): TelemetryProjection {
 	const runs = new Map<string, RunEntry>();
 	// Settlement order is independent of enqueue order: an old active run
@@ -322,35 +352,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		};
 	}
 
-	function applyIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): void {
-		// A lifecycle update must earn its trust again from the current run record.
-		delete summary.trust;
-		delete summary.resultContract;
-		if (typeof id.agentId === "string" && id.agentId.length > 0) summary.agentId = id.agentId;
-		if (typeof id.connectionId === "string" && id.connectionId.length > 0) summary.connectionId = id.connectionId;
-		if (typeof id.wireModelId === "string" && id.wireModelId.length > 0) summary.modelId = id.wireModelId;
-		if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
-		summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
-		const additions = {
-			agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
-			requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
-			rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
-			node: parseNonEmptyString(id.node) ?? summary.node,
-			endpoint: parseEndpointCapacity(id.endpoint) ?? summary.endpoint,
-			gate: parseGateBadge(id.gate) ?? summary.gate,
-			council: parseCouncilBadge(id.council) ?? summary.council,
-			rerouteCount: parsePositiveInt(id.rerouteCount) ?? summary.rerouteCount,
-			contextWindow: parsePositiveInt(id.contextWindow) ?? summary.contextWindow,
-			taskSummary: parseTaskSummary(id, summary.taskSummary),
-			budget: cloneRunToolBudgetEnvelope(id.budget) ?? summary.budget,
-		};
-		Object.assign(summary, Object.fromEntries(Object.entries(additions).filter(([, value]) => value !== undefined)));
-	}
-
-	/** A terminal payload crossed the bus untyped; only a spend in the run-usage shape replaces the live one (#434). */
-	function applyTerminalTokens(summary: TelemetryRunSummary, payload: Record<string, unknown>): void {
-		if (Value.Check(RunUsageFactsSchema, payload.spend)) summary.spend = structuredClone(payload.spend);
-	}
+	const applyIdentity = applyRunIdentity;
+	const applyTerminalTokens = applyRunTerminalTokens;
 
 	function settleFromRunResult(summary: RunEntry): void {
 		delete summary.resultContract;

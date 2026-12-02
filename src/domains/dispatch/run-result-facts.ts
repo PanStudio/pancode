@@ -326,7 +326,19 @@ function validationFailureOf(
 	const contract = settled.quality?.resultContract;
 	const kind = contractKindOf(contract?.sourceId) ?? "result";
 	if (contract?.conformance === "fail") return `the answer did not match the ${kind} shape`;
-	if (contract?.quality === "fail") return "the answer itself reports a failing check";
+	if (contract?.quality === "fail") {
+		if (kind === "verifier-report") {
+			const failedChecks = reviewFindings(contract?.sourceId, facts.text ?? null) ?? [];
+			if (verifierChecksUnrun(kind, failedChecks, facts.refusedCalls ?? 0)) {
+				const envCheck = failedChecks.find((check) => VERIFIER_ENVIRONMENT_FAILURE.test(check.evidence)) ?? failedChecks[0];
+				if (envCheck !== undefined) {
+					return `verification check '${envCheck.name}' could not run: ${firstSentence(envCheck.evidence)}`;
+				}
+				return `verification could not run (${facts.refusedCalls ?? 0} refused call(s))`;
+			}
+		}
+		return "the answer itself reports a failing check";
+	}
 	return null;
 }
 
