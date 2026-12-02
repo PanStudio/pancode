@@ -45,7 +45,7 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 	const failure = classifyRecoveryFailure({
 		message: tail.errorMessage,
 		runtimeId: scope.input.runtime.id,
-		hasAttemptOutput: recoveryAttemptHasOutput(messages.slice(scope.recoveryAttemptFrom ?? scope.inheritedCount)),
+		hasAttemptOutput: recoveryAttemptHasOutput(messages.slice(scope.recoveryAttemptFrom ?? messages.length - 1)),
 		...(scope.lastProviderHttpStatus !== null ? { status: scope.lastProviderHttpStatus } : {}),
 	});
 	if (!isRetryableRecoveryFailure(failure)) return null;
