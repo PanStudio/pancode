@@ -478,6 +478,15 @@ function cloneSubjectRef(subject: RunGateSubjectRef): RunGateSubjectRef {
 	};
 }
 
+function cloneWinner(winner: NonNullable<GateDecisionArtifact["winner"]>): NonNullable<GateDecisionArtifact["winner"]> {
+	return {
+		index: winner.index,
+		...(winner.member !== undefined ? { member: winner.member } : {}),
+		subject: cloneSubjectRef(winner.subject),
+		branch: winner.branch,
+	};
+}
+
 function isSafeDecisionId(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0 && value.length <= 256 && /^[A-Za-z0-9._-]+$/.test(value);
 }
@@ -610,16 +619,7 @@ function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Rec
 		subjects: decision.subjects.map(cloneSubjectRef),
 		...(decision.decider !== undefined ? { decider: cloneSubjectRef(decision.decider) } : {}),
 		...(decision.correlation !== undefined ? { correlation: { ...decision.correlation } } : {}),
-		...(decision.winner !== undefined
-			? {
-					winner: {
-						index: decision.winner.index,
-						...(decision.winner.member !== undefined ? { member: decision.winner.member } : {}),
-						subject: cloneSubjectRef(decision.winner.subject),
-						branch: decision.winner.branch,
-					},
-				}
-			: {}),
+		...(decision.winner !== undefined ? { winner: cloneWinner(decision.winner) } : {}),
 		...(decision.confirmation !== undefined
 			? { confirmation: { id: decision.confirmation.id, digest: decision.confirmation.digest } }
 			: {}),
@@ -645,14 +645,7 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 	};
 	if (artifact.decider !== undefined) result.decider = cloneSubjectRef(artifact.decider);
 	if (artifact.correlation !== undefined) result.correlation = { ...artifact.correlation };
-	if (artifact.winner !== undefined) {
-		result.winner = {
-			index: artifact.winner.index,
-			...(artifact.winner.member !== undefined ? { member: artifact.winner.member } : {}),
-			subject: cloneSubjectRef(artifact.winner.subject),
-			branch: artifact.winner.branch,
-		};
-	}
+	if (artifact.winner !== undefined) result.winner = cloneWinner(artifact.winner);
 	if (artifact.confirmation !== undefined) result.confirmation = { ...artifact.confirmation };
 	if (artifact.detail !== undefined) result.detail = artifact.detail;
 	return result;
@@ -689,14 +682,7 @@ function buildGateDecisionArtifact(
 	};
 	if (draft.decider !== undefined) withoutIntegrity.decider = cloneSubjectRef(draft.decider);
 	if (draft.correlation !== undefined) withoutIntegrity.correlation = { ...draft.correlation };
-	if (draft.winner !== undefined) {
-		withoutIntegrity.winner = {
-			index: draft.winner.index,
-			...(draft.winner.member !== undefined ? { member: draft.winner.member } : {}),
-			subject: cloneSubjectRef(draft.winner.subject),
-			branch: draft.winner.branch,
-		};
-	}
+	if (draft.winner !== undefined) withoutIntegrity.winner = cloneWinner(draft.winner);
 	if (draft.confirmation !== undefined) withoutIntegrity.confirmation = { ...draft.confirmation };
 	if (draft.detail !== undefined) withoutIntegrity.detail = draft.detail;
 	const artifact: GateDecisionArtifact = {
