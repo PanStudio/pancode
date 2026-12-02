@@ -167,27 +167,6 @@ export function extensionLineCommands(
 		.map((row) => ({ name: row.invocation, description: row.description }));
 }
 
-/**
- * The `/name` lines a client may type besides the built-in commands: every loaded prompt with its argument hint
- * and marks, then every extension command, which wins a name it shares with a prompt.
- */
-export function typedLineCommands(
-	runtime: OperatorExtensions | undefined,
-	prompts: ReadonlyArray<PromptItem>,
-): TypedLine[] {
-	const listed = new Map<string, TypedLine>();
-	for (const { name, description = "", argumentHint, unavailable, displayOnly } of prompts)
-		listed.set(name, {
-			name,
-			description,
-			...(argumentHint !== undefined ? { argumentHint } : {}),
-			...(unavailable ? { unavailable } : {}),
-			...(displayOnly ? { displayOnly } : {}),
-		});
-	for (const line of extensionLineCommands(runtime, prompts)) listed.set(line.name, line);
-	return [...listed.values()];
-}
-
 /** A reason as one sentence: capitalised, with closing punctuation. */
 function sentence(text: string): string {
 	const trimmed = text.trim();
