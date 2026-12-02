@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { dirname } from "node:path";
+import { printError, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
-import { runProgramsCommand } from "./programs.js";
 
 const HELP = `pancode panes install [--if-missing] [--force|-f] [--json]
 
-install  Install the pane host PanCode runs its panes in (herdr, Apache-2.0).
-         This is an alias for \`pancode programs install herdr\`; the toolchain
-         command is where every pinned external program is managed. The
-         installer provisions it, and PanCode installs a new pin on launch
-         after an upgrade. Run this when the installer could not fetch it or
-         after \`npm install -g\`; a launch without it says so once. With
-         --if-missing nothing is downloaded when PanCode's own pinned copy is
-         already installed. A herdr of your own on PATH is never used to host
-         PanCode's panes and is never touched. --json prints one document,
-         the programs install --json shape, whether or not anything was downloaded.
+install  Install PanCode's terminal pane host. The installer provisions it,
+         and PanCode installs a new pin on launch after an upgrade. Run this
+         when the installer could not fetch it or after \`npm install -g\`; a
+         launch without it says so once. With --if-missing nothing is
+         downloaded when PanCode's pinned pane host is already installed.
+         --json prints one JSON result document whether or not anything was
+         downloaded.
 `;
 
 const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--if-missing", "--force", "-f", "--json"]);
@@ -29,9 +25,9 @@ function usageFailure(path: ReadonlyArray<string>, slug: ErrorSlug, message: str
 /**
  * The user-facing verb for the pane layer's setup.
  *
- * Panes are the feature; herdr is the program behind it. Naming the program in
- * a command an operator types is a leak, so the alias exists and routes to the
- * generic installer rather than the reverse.
+ * Panes are the feature; the backing program is managed through `pancode
+ * programs`. This command reports PanCode pane readiness without naming the
+ * backing binary or its filesystem paths.
  */
 export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise<number> {
 	if (argv.includes("--help") || argv.includes("-h")) {
@@ -67,26 +63,43 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 		const { resolveVendoredBinary } = await import("../lib/programs/index.js");
 		const vendored = resolveVendoredBinary("herdr");
 		if (vendored !== null) {
-			// The warm path prints the same document a cold install does, with
-			// skipped: true, so a caller parses one shape either way.
+			const message = `terminal pane host ${vendored.version} is already installed; nothing downloaded`;
 			if (json) {
 				const document = {
 					ok: true,
-					id: "herdr",
 					version: vendored.version,
-					dir: dirname(vendored.binaryPath),
-					binaries: [vendored.binaryPath],
-					documents: [],
 					skipped: true,
 					pruned: [],
-					message: `herdr ${vendored.version} already installed at ${vendored.binaryPath}; nothing downloaded`,
+					message,
 				};
 				process.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
 				return 0;
 			}
-			process.stdout.write(`herdr ${vendored.version} already installed at ${vendored.binaryPath}; nothing downloaded\n`);
+			process.stdout.write(`${message}\n`);
 			return 0;
 		}
 	}
-	return runProgramsCommand(["install", "herdr", ...rest.filter((arg) => arg !== "--if-missing")]);
+	const { installProgram } = await import("../lib/programs/index.js");
+	const force = rest.includes("--force") || rest.includes("-f");
+	const result = await installProgram("herdr", { force });
+	const message = result.ok
+		? `terminal pane host ${result.version} installed`
+		: "terminal pane host could not be installed; run `pancode doctor` for details";
+	if (json) {
+		const document = {
+			ok: result.ok,
+			version: result.version,
+			skipped: false,
+			pruned: result.pruned,
+			message,
+		};
+		process.stdout.write(`${JSON.stringify(document, null, 2)}\n`);
+		return result.ok ? 0 : 1;
+	}
+	if (!result.ok) {
+		printError(message);
+		return 1;
+	}
+	printOk(message);
+	return 0;
 }

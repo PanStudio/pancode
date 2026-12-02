@@ -9,7 +9,7 @@
  * opens a file descriptor.
  */
 
-import { isPancodeHostSocket } from "../../core/pane-host-socket.js";
+import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import { createMuxClient, type MuxClient } from "./socket-client.js";
 import type { MuxLog, MuxMode, MuxSelfLocation, MuxServerInfo } from "./types.js";
 
@@ -78,10 +78,10 @@ export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDete
 	if (enabled === "off") {
 		return { detection: none("panes are turned off"), client: null };
 	}
-	const socketPath = env.HERDR_SOCKET_PATH;
-	if (env.HERDR_ENV !== "1" || !isPancodeHostSocket(socketPath) || !socketPath) {
+	if (!isInsidePancodePaneHost(env)) {
 		return { detection: none("PanCode is not running inside its pane host"), client: null };
 	}
+	const socketPath = env.HERDR_SOCKET_PATH;
 
 	const candidates = [socketPath];
 	const openClient = options.openClient ?? ((path: string) => createMuxClient({ socketPath: path, log }));

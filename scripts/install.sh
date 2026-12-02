@@ -604,9 +604,9 @@ finish_install() {
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host identically.
 	if "$node_bin" "$entry" programs install herdr --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
-		ok "pane host ready: $("$node_bin" -e 'try { process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message || "herdr")); } catch { process.stdout.write("herdr"); }' "$work/workspace.out")"
+		ok "terminal panes ready"
 	else
-		warn "the pane host (herdr) was not installed; PanCode runs in the plain terminal until you run: pancode panes install"
+		warn "terminal panes were not set up; PanCode runs in the plain terminal until you run: pancode panes install"
 	fi
 }
 

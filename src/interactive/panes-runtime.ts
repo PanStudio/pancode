@@ -305,8 +305,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				mode: deps.mux.mode,
 				available: deps.mux.available(),
 				reason: detection.reason,
-				socketPath: detection.socketPath,
-				server: detection.server,
 				settings: {
 					layout: panes.layout,
 					journal: settings.fleet.history.journal,

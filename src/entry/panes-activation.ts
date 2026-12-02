@@ -17,10 +17,8 @@
  * PanCode's own host (`HERDR_ENV=1` and `isPancodeHostSocket(HERDR_SOCKET_PATH)`).
  */
 
-import { isPancodeHostSocket } from "../core/pane-host-socket.js";
+import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 
-export function resolvePanesEnablement(
-	env: Readonly<Record<string, string | undefined>> = process.env,
-): "auto" | "off" {
-	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH) ? "auto" : "off";
+export function resolvePanesEnablement(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+	return isInsidePancodePaneHost(env);
 }

@@ -126,7 +126,7 @@ function writeIfChanged(file: string, content: string): void {
 	writeFileSync(file, content);
 }
 
-/** What music needs from the host, present only in an interactive session inside herdr. */
+/** What music needs from the host, present only in an interactive session inside PanCode's pane host. */
 interface Player {
 	context: ExtensionContextV2;
 	pane: ExtensionPane;
@@ -145,7 +145,7 @@ interface Player {
 function player(context: ExtensionContextV2): Player | string {
 	const { pane, binaries, storeDir } = context;
 	if (!pane || !binaries || !storeDir)
-		return "music is unavailable: this session has no pane host; run PanCode inside herdr";
+		return "music is unavailable: this session has no pane host; start PanCode in a terminal to open its pane host";
 	return { context, pane, binaries, storeDir, home: join(storeDir, "home") };
 }
 
