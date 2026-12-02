@@ -31,7 +31,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
-import { renderPricingSum, renderUsdLimit, renderUsdSpend, renderUsdSum } from "../core/telemetry/render.js";
+import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
@@ -59,6 +59,7 @@ import {
 } from "../domains/dispatch/execution-role.js";
 import {
 	type FleetEndLimits,
+	fleetCostCapStopMessage,
 	fleetEndDocument as fleetEnd,
 	fleetEndStep,
 	fleetRunFailedMessage,
@@ -339,7 +340,7 @@ interface FleetRunTrack {
 	cleanRun: boolean | null;
 	/** The task worktree a `worktree` run kept for `fleet land`, with its work committed on the task branch. */
 	worktree: FleetKeptWorktree | null;
-	/** Only --max-cost-usd stops a running fleet; a playbook budgetUsd alone is a preflight check. */
+	/** Both --max-cost-usd and a playbook budgetUsd stop the running fleet once settled steps reach the cap. */
 	limits: FleetEndLimits;
 }
 
@@ -495,6 +496,8 @@ async function runFleetTracked(
 			options.maxCostUsd !== undefined && options.maxCostUsd <= (playbook.budgetUsd ?? Number.POSITIVE_INFINITY)
 				? "flag"
 				: "playbook";
+		track.limits.enforced = true;
+		track.limits.overshootPossible = true;
 	}
 	const preflightError = preflightPlaybook(playbook, {
 		agents,
@@ -773,16 +776,8 @@ async function runFleetTracked(
 								})}\n`,
 							);
 						}
-						if (
-							options.maxCostUsd !== undefined &&
-							track.limits.maxCostUsd !== null &&
-							factKnownValue(track.spent) >= track.limits.maxCostUsd
-						) {
-							stopFleet(
-								"max_cost_usd",
-								`fleet spend ${renderUsdSum(track.spent, false)} reached the ${renderUsdLimit(track.limits.maxCostUsd)} cap; stopping the fleet`,
-							);
-						}
+						const budgetStop = fleetCostCapStopMessage(track.spent, track.limits.maxCostUsd);
+						if (budgetStop !== null) stopFleet("max_cost_usd", budgetStop);
 						if (structured) return;
 						if (step.replayed === true && step.result !== undefined) {
 							reporter.stdout(
