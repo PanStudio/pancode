@@ -302,6 +302,8 @@ export class OperatorExtensionRuntimeV2 {
 	}
 	readonly surface: ExtensionSurfaceModel;
 	private processes = new Map<string, ExtensionRuntimeProcessV2>();
+	/** Extensions retired mid-session because they are no longer loadable (untrusted, disabled, removed); their hooks must not keep gating calls. */
+	private readonly unloadedHookIds = new Set<string>();
 	/** Eligible this generation and not yet started. */
 	private deferred = new Map<string, ApiV2Extension>();
 	private starting = new Map<string, Promise<ExtensionRuntimeProcessV2>>();
@@ -650,10 +652,31 @@ export class OperatorExtensionRuntimeV2 {
 				continue;
 			}
 			this.processes.delete(id);
-			this.failures.set(id, "installation disabled, removed, replaced, or changed; reload after reviewed installation");
+			const stillLoadable = list.some((candidate) => candidate.id === id && candidate.loadable);
+			const untrusted = list.some((candidate) => candidate.id === id && candidate.trustBlocked === true);
+			this.failures.set(
+				id,
+				untrusted
+					? "installation changed and is now untrusted; run /trust and then /reload"
+					: "installation disabled, removed, replaced, or changed; run /reload after reviewed installation",
+			);
 			this.retire(process, "installation-revoked");
 			void this.options.pane?.release(id);
 			if (this.surface.activeWorkspace?.extensionId === id) this.leaveWorkspace();
+			if (!stillLoadable) {
+				// An unloaded (untrusted, disabled or removed) package must not leave its old fail-closed hooks gating tool calls.
+				this.unloadedHookIds.add(id);
+				this.options.commitHooks?.();
+				this.options.onDiagnostic?.(
+					untrusted
+						? `extension '${id}' was stopped because its installed package changed and is now untrusted; its hooks were unloaded. Run /trust and then /reload to activate the new version.`
+						: `extension '${id}' was stopped because it is no longer loadable; its hooks were unloaded. Run /reload to refresh.`,
+				);
+			} else {
+				this.options.onDiagnostic?.(
+					`extension '${id}' was stopped because its installed package changed on disk; its hooks fail closed until you run /reload.`,
+				);
+			}
 			this.changed();
 		}
 		for (const [id, entry] of this.deferred) {
@@ -775,6 +798,7 @@ export class OperatorExtensionRuntimeV2 {
 				!this.restoreWorkspace &&
 				(this.sessionId === context.sessionId || (this.sessionId === null && context.sessionId !== null));
 			this.generation = next;
+			this.unloadedHookIds.clear();
 			this.sessionId = context.sessionId;
 			this.activeContext = key;
 			this.processes = staged;
@@ -1189,7 +1213,7 @@ export class OperatorExtensionRuntimeV2 {
 		timeoutMs: number,
 		signal?: AbortSignal,
 	): Promise<ExtensionHookOutcome> {
-		if (this.fenced(extensionId)) return { kind: "ok", effects: [] };
+		if (this.fenced(extensionId) || this.unloadedHookIds.has(extensionId)) return { kind: "ok", effects: [] };
 		const process = this.processes.get(extensionId);
 		if (!process || !this.current(process)) return { kind: "error", message: "runtime is not running" };
 		const lifetime = this.lifetime;

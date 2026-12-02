@@ -629,7 +629,11 @@ function printRefreshNote(apply: HubApplyResult): void {
 	process.stderr.write(
 		refresh.status === "not-applicable"
 			? apply.outcomes.some((item) => item.status === "committed" && item.identity.kind === "extension")
-				? "A running session loads this extension and its hooks after /reload.\n"
+				? apply.outcomes.some(
+						(item) => item.status === "committed" && item.identity.kind === "extension" && item.identity.scope === "project",
+					)
+					? "A running session stops the old extension runtime until /trust (for changed project code) and /reload.\n"
+					: "A running session stops the old extension runtime until /reload.\n"
 				: "A running session picks this up after /reload hub.\n"
 			: refresh.status === "failed"
 				? `session refresh failed: ${refresh.error}\n`
