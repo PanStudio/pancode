@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,11 +11,15 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import type { Playbook } from "../../src/domains/agents/playbook.js";
 import { capacityDrain, setCapacityDraining } from "../../src/domains/dispatch/capacity-lease.js";
+import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { compileExecutionPlan, executionPlanIdentityHash } from "../../src/domains/dispatch/execution-plan.js";
 import { gateRouteCorrelation } from "../../src/domains/dispatch/execution-role.js";
 import type { ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
 import { rememberSessionFleetNode } from "../../src/domains/dispatch/fleet-placement-preference.js";
+import { compileFleetExecutionPlan } from "../../src/domains/dispatch/fleet-plan.js";
 import {
 	FLEET_PREFLIGHT_MAX_AGE_MS,
 	fleetPreflightVerdict,
@@ -24,6 +28,7 @@ import {
 	runFleetNodePreflight,
 } from "../../src/domains/dispatch/fleet-preflight.js";
 import { planFleetResume } from "../../src/domains/dispatch/fleet-resume.js";
+import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
 import {
 	gateDecisionsDirectory,
 	materializePendingGateDecision,
@@ -36,8 +41,9 @@ import {
 	createFleetPlacementPreviewResolver,
 	createFleetPlacementResolver,
 } from "../../src/domains/dispatch/placement.js";
-import type { FleetRunRecord } from "../../src/domains/dispatch/state.js";
+import { type FleetRunRecord, readFleetRun } from "../../src/domains/dispatch/state.js";
 import { resolveSshConnectionLifecycle, type WorkerTransport } from "../../src/domains/dispatch/transport.js";
+import { ensurePancodeState } from "../../src/domains/install/index.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { formatBudgetLine } from "../../src/interactive/overlays/fleet-run-approval.js";
@@ -50,7 +56,7 @@ import {
 	removeCandidateWorktreeMapped,
 } from "../../src/tools/compete-worktrees.js";
 import { cleanupTaskWorktree, createTaskWorktree } from "../../src/tools/task-worktree.js";
-import { clearScratchPancodeHome, newScratchPancodeHome } from "../harness/scratch-env.js";
+import { clearScratchPancodeHome, isolatePancodeEnv, newScratchPancodeHome } from "../harness/scratch-env.js";
 
 const NODES = [
 	{ id: "blade", host: "blade.lan", maxWorkers: 1 },
@@ -235,6 +241,111 @@ describe("fleet lifecycle boundary", () => {
 			ok: false,
 			reason: "vars",
 		});
+	});
+
+	it("does not replay a step whose sealed telemetry record is missing and reruns from it with a notice (E9)", async () => {
+		const isolated = await isolatePancodeEnv("pancode-fleet-resume-e9-");
+		try {
+			ensurePancodeState();
+			const root = join(isolated.dir, "repo");
+			mkdirSync(root, { recursive: true });
+			const noop = {
+				id: "noop",
+				argv: [process.execPath, "-e", "process.exit(0)"],
+				cwd: ".",
+				env: [],
+				timeoutMs: 5_000,
+				description: "ok",
+			};
+			const commands = { version: 1 as const, path: join(root, "commands.yaml"), commands: new Map([["noop", noop]]) };
+			const playbook = {
+				version: 5,
+				name: "e9-resume",
+				description: "e9 regression",
+				path: join(root, "e9.md"),
+				body: "test",
+				maxWorkers: 1,
+				budgetUsd: null,
+				onFailure: "stop",
+				isolation: "shared",
+				steps: [
+					{ kind: "code", id: "step1", command: "noop", scope: "readonly", dependencies: [] },
+					{ kind: "code", id: "step2", command: "noop", scope: "readonly", dependencies: ["step1"] },
+				],
+			} as unknown as Playbook;
+			const plan = compileFleetExecutionPlan({
+				playbook,
+				commands,
+				task: "regression",
+				resolveAgent: () => {
+					throw new Error("no agent");
+				},
+			});
+
+			const stop = new AbortController();
+			let admissions = 0;
+			await executeFleetRun({
+				plan,
+				playbookName: "e9-resume",
+				commands,
+				workspaceRoot: root,
+				fleetRootId: "fleet-e90001",
+				dispatch: {} as DispatchContract,
+				agents: { getSpec: () => null },
+				attributionEnabled: false,
+				signal: stop.signal,
+				beforeStepAdmission: () => {
+					if (++admissions === 2) stop.abort();
+				},
+			}).catch(() => undefined);
+
+			const prior = readFleetRun("fleet-e90001");
+			ok(prior !== null);
+			const verifiedBefore = planFleetResume(prior, plan, playbook, {}, root, { verifySealed: true });
+			strictEqual(verifiedBefore.ok, true);
+			if (verifiedBefore.ok) deepStrictEqual([...verifiedBefore.replayed.keys()], ["step1"]);
+
+			rmSync(telemetryRunDirectory(pancodeStateDir(), "fleet-e90001"), { recursive: true, force: true });
+
+			const verifiedAfter = planFleetResume(prior, plan, playbook, {}, root, { verifySealed: true });
+			strictEqual(verifiedAfter.ok, true);
+			if (verifiedAfter.ok) deepStrictEqual([...verifiedAfter.replayed.keys()], []);
+
+			const stalePlan = planFleetResume(prior, plan, playbook, {}, root);
+			strictEqual(stalePlan.ok, true);
+			if (!stalePlan.ok) return;
+
+			const dispatched: Array<{ stepId: string; replayed?: boolean }> = [];
+			const settled: Array<{ stepId: string; replayed?: boolean; succeeded: boolean }> = [];
+			const notices: string[] = [];
+			const resumed = await executeFleetRun({
+				plan,
+				playbookName: "e9-resume",
+				commands,
+				workspaceRoot: root,
+				fleetRootId: "fleet-e90002",
+				dispatch: {} as DispatchContract,
+				agents: { getSpec: () => null },
+				attributionEnabled: false,
+				resume: { record: prior, replayed: stalePlan.replayed },
+				onNotice: (text) => notices.push(text),
+				onStepDispatched: (e) => dispatched.push({ stepId: e.stepId, ...(e.replayed ? { replayed: true } : {}) }),
+				onStepSettled: (e) =>
+					settled.push({ stepId: e.stepId, ...(e.replayed ? { replayed: true } : {}), succeeded: e.succeeded }),
+			});
+			strictEqual(resumed.cleanRun, true);
+			deepStrictEqual(dispatched, [{ stepId: "step1" }, { stepId: "step2" }]);
+			deepStrictEqual(settled, [
+				{ stepId: "step1", succeeded: true },
+				{ stepId: "step2", succeeded: true },
+			]);
+			ok(
+				notices.some((text) => text.includes("cannot be verified from its sealed run record") && text.includes("step1")),
+				notices.join("\n"),
+			);
+		} finally {
+			isolated.restore();
+		}
 	});
 
 	it("writes canonical gate seals and records their telemetry owner", async () => {
