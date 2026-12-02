@@ -205,9 +205,10 @@ export async function runGatewayCall(
 		// A schema the model read from an outdated recording is the likeliest
 		// reason for the rejection, so the catalog change line belongs here (K9).
 		const changed = isMcpToolName(spec.name) ? (ctx.deps.mcp?.takeCatalogChange(spec.name) ?? null) : null;
-		const rejection = withValidationHints(error instanceof Error ? error.message : String(error), [
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		const rejection = withValidationHints(errorMessage, [
 			misplacedFieldHint(spec.parameters, preparedArgs),
-			nulledNestedFieldHint(spec.parameters, preparedArgs),
+			nulledNestedFieldHint(errorMessage, preparedArgs),
 		]);
 		return {
 			kind: "error",
