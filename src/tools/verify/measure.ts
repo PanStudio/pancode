@@ -106,7 +106,8 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 							reason: `exited with code ${result.exitCode ?? "?"}${measureTail(result.stdout, result.stderr)}`,
 						} as const)
 					: objectiveFromOutput(check, metric, result.stdout, result.durationMs);
-	const execution = measured.ok ? "succeeded" : result.aborted ? "aborted" : result.timedOut ? "timed-out" : "failed";
+	const failedExecution = result.aborted ? "aborted" : result.timedOut ? "timed-out" : "failed";
+	const execution = measured.ok ? "succeeded" : failedExecution;
 	const receipt = sha256Hex(
 		JSON.stringify({
 			contract: "pancode.measure.receipt",
@@ -122,15 +123,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 			stdoutDigest: sha256Hex(result.stdout),
 		}),
 	);
-	if (measured.ok) {
-		return { ok: true, ran: true, value: measured.value, receipt, checkKind: check.kind, execution: "succeeded" };
-	}
-	return {
-		ok: false,
-		ran: true,
-		reason: measured.reason,
-		receipt,
-		checkKind: check.kind,
-		execution: execution === "succeeded" ? "failed" : execution,
-	};
+	return measured.ok
+		? { ok: true, ran: true, value: measured.value, receipt, checkKind: check.kind, execution: "succeeded" }
+		: { ok: false, ran: true, reason: measured.reason, receipt, checkKind: check.kind, execution: failedExecution };
 }
