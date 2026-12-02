@@ -373,38 +373,32 @@ type KeysAssignableFrom<T, V> = {
 /** Scoped helper that validates present keys from `raw` and assigns valid values onto `target`. */
 export function fieldReader<T extends object>(issues: Issues, path: string, raw: Record<string, unknown>, target: T) {
 	const fieldPath = (key: string): string => (path ? `${path}.${key}` : key);
-	const assign = <K extends keyof T & string>(key: K, parsed: Exclude<T[K], undefined> | undefined): void => {
-		if (parsed !== undefined) target[key] = parsed;
-	};
+	function assign<K extends keyof T & string>(key: K, parsed: Exclude<T[K], undefined> | undefined): void;
+	function assign<V>(key: KeysAssignableFrom<T, V>, parsed: V | undefined): void;
+	function assign(key: keyof T & string, parsed: unknown): void {
+		if (parsed !== undefined) Object.assign(target, { [key]: parsed });
+	}
 	return {
 		str(...keys: ReadonlyArray<KeysAssignableFrom<T, string>>): void {
-			for (const key of keys)
-				if (key in raw)
-					assign(key, expectString(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+			for (const key of keys) if (key in raw) assign(key, expectString(issues, fieldPath(key), raw[key]));
 		},
 		bool(...keys: ReadonlyArray<KeysAssignableFrom<T, boolean>>): void {
-			for (const key of keys)
-				if (key in raw)
-					assign(key, expectBoolean(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+			for (const key of keys) if (key in raw) assign(key, expectBoolean(issues, fieldPath(key), raw[key]));
 		},
 		int(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
-			if (key in raw)
-				assign(key, expectInteger(issues, fieldPath(key), raw[key], opts) as Exclude<T[typeof key], undefined> | undefined);
+			if (key in raw) assign(key, expectInteger(issues, fieldPath(key), raw[key], opts));
 		},
 		num(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
-			if (key in raw)
-				assign(key, expectNumber(issues, fieldPath(key), raw[key], opts) as Exclude<T[typeof key], undefined> | undefined);
+			if (key in raw) assign(key, expectNumber(issues, fieldPath(key), raw[key], opts));
 		},
 		oneOf<K extends keyof T & string, V extends string & Exclude<T[K], undefined>>(
 			key: K,
 			allowed: ReadonlyArray<V>,
 		): void {
-			if (key in raw)
-				assign(key, expectEnum(issues, fieldPath(key), raw[key], allowed) as Exclude<T[K], undefined> | undefined);
+			if (key in raw) assign(key, expectEnum(issues, fieldPath(key), raw[key], allowed));
 		},
 		strArray(key: KeysAssignableFrom<T, string[]>): void {
-			if (key in raw)
-				assign(key, expectStringArray(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+			if (key in raw) assign(key, expectStringArray(issues, fieldPath(key), raw[key]));
 		},
 		custom<K extends keyof T & string>(
 			key: K,
