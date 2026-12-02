@@ -55,27 +55,28 @@ interface PendingRewindNote {
 	removed: string[];
 }
 
+function readPendingRewindNotes(file: string): PendingRewindNote[] {
+	try {
+		if (!existsSync(file)) return [];
+		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter(
+			(entry): entry is PendingRewindNote =>
+				entry !== null &&
+				typeof entry === "object" &&
+				typeof (entry as PendingRewindNote).n === "number" &&
+				Array.isArray((entry as PendingRewindNote).restored) &&
+				Array.isArray((entry as PendingRewindNote).removed),
+		);
+	} catch {
+		return [];
+	}
+}
+
 function recordPendingRewindNote(dir: string, outcome: Extract<RewindOutcome, { kind: "restored" }>): void {
 	if (outcome.restored.length === 0 && outcome.removed.length === 0) return;
 	const file = path.join(dir, PENDING_REWIND_NOTES_FILE);
-	let existing: PendingRewindNote[] = [];
-	try {
-		if (existsSync(file)) {
-			const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-			if (Array.isArray(parsed)) {
-				existing = parsed.filter(
-					(entry): entry is PendingRewindNote =>
-						entry !== null &&
-						typeof entry === "object" &&
-						typeof (entry as PendingRewindNote).n === "number" &&
-						Array.isArray((entry as PendingRewindNote).restored) &&
-						Array.isArray((entry as PendingRewindNote).removed),
-				);
-			}
-		}
-	} catch {
-		existing = [];
-	}
+	const existing = readPendingRewindNotes(file);
 	existing.push({ n: outcome.n, restored: [...outcome.restored], removed: [...outcome.removed] });
 	if (existing.length > PENDING_REWIND_MAX_ENTRIES) existing.splice(0, existing.length - PENDING_REWIND_MAX_ENTRIES);
 	try {
@@ -99,27 +100,11 @@ export function consumePendingRewindNote(stateDir: string, sessionId: string): s
 	if (sessionIdProblem(sessionId) !== null) return null;
 	const file = path.join(snapshotsRoot(stateDir), sessionId, PENDING_REWIND_NOTES_FILE);
 	if (!existsSync(file)) return null;
-	let entries: PendingRewindNote[] = [];
+	const entries = readPendingRewindNotes(file);
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-		if (Array.isArray(parsed)) {
-			entries = parsed.filter(
-				(entry): entry is PendingRewindNote =>
-					entry !== null &&
-					typeof entry === "object" &&
-					typeof (entry as PendingRewindNote).n === "number" &&
-					Array.isArray((entry as PendingRewindNote).restored) &&
-					Array.isArray((entry as PendingRewindNote).removed),
-			);
-		}
+		rmSync(file, { force: true });
 	} catch {
-		entries = [];
-	} finally {
-		try {
-			rmSync(file, { force: true });
-		} catch {
-			// Best-effort cleanup.
-		}
+		// Best-effort cleanup.
 	}
 	if (entries.length === 0) return null;
 	const lines = entries.map((entry) => {
