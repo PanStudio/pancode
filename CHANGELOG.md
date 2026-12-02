@@ -27,6 +27,7 @@
 - A Copilot conversation that ended on `finish` is saved, so the next process continues it without sending the whole transcript again.
 - A resumed or retried session answers a tool call that PanCode stopped in the middle of. The model reads that the call may have partly run and to check its effects before running it again, and gets one notice per interrupted turn.
 - A stalled stream that ignores its abort is cut at most 5 seconds later.
+- A steer you queue while a tool runs waits for that call to finish and is read at the next model step. It no longer ends a running call after 10 seconds. Esc still cancels the running call.
 - The model is warned once when 5 or fewer calls are left of a turn's soft tool-call budget. A turn the budget stops reads "Stopped at call budget", never Done.
 - Closing replies state what is done or left, without next-step announcements.
 
@@ -39,6 +40,7 @@
 - Typing or pasting under an open card writes a steer to the agent that asked. Enter sends it and never answers the card, and Esc returns to the card.
 - A card that opens over a non-empty composer opens with the composer focused. A slash command typed there runs after you answer the card.
 - Any key holds a permission card open. A call whose card never opened keeps its deny countdown, and a window that runs inside a worker cannot be held.
+- A permission card keeps the indentation and blank lines of a heredoc.
 - When several decisions wait, the rail shows a chip for each.
 - `p` in `/decisions` pins the calls allowed this session in the footer, for this process only.
 - Fleet run approval keeps isolation and budget beside its buttons, and says so when the terminal is too short to dispatch.
@@ -63,7 +65,7 @@
 
 ### Workers and fleet
 
-- A native worker resends a transient provider failure in place, under the `chat.retry` settings. It keeps its confirmed tool results, sits out a wait the provider states, and cancel ends the wait.
+- A native worker resends a transient provider failure in place, under the `chat.retry` settings. It keeps its confirmed tool results, sits out a wait the provider states, and ends that wait at once when the run is cancelled or stopped.
 - In an attended session, a task worktree that would merge on its own waits for a Land card. Contained yolo still merges.
 - Sequential and pipeline worktree stages build on the previous stage's commit, stop at a failure, keep the branch and land once.
 - A partial branch commits as `partial: ...` and is squashed without that prefix when it lands. Worktree commits use the worker's `commitMessage`.
@@ -90,6 +92,7 @@
 - Checks a worker was refused show as not run in the reviewer's evidence. The dispatch result counts the package checks that need the main session.
 - Reviewers without declared write roots run read-only, also in a parallel batch, and a writer conflict names the role of each worker.
 - A coder added to a collective with no declared write roots stays a writer, and the result shows its admission notices.
+- A coder that finished the requested work reports it done when the only gap is a test or wider check nobody asked for, so the run no longer settles as partial work for that.
 
 ### Sessions and rewind
 
@@ -100,6 +103,7 @@
 - `/export` covers the whole active branch, including turns before a compaction. A capped HTML export keeps the first prompt and the newest turns and says what it left out.
 - `session remove` deletes the session's memory bank. Its telemetry stays until retention removes it.
 - `PanCode-Decision` commit trailers carry only decisions recorded since the previous commit.
+- The managed git hook, run outside PanCode, runs the repository's own hook instead of warning and skipping it. It still warns when its PanCode environment is set but invalid.
 - Compaction keeps one line for each decision, commit and file the session authored, and keeps separate findings apart.
 
 ### ACP and headless runs
@@ -160,7 +164,7 @@
 - A worker's sandboxed `cd` outside the workspace no longer asks on its own.
 - Egress cards show the tool and command, and one card lists all of a preset's origins. Each origin is admitted on its own, and answers last until the session ends or restarts.
 - An egress refusal tells an operator's no from a timeout and from policy.
-- On Linux, when `TMPDIR` names a writable directory other than `/tmp`, sandboxed main-session commands see it as `/tmp`.
+- On Linux, when `TMPDIR` names a writable directory other than `/tmp`, sandboxed main-session commands see it as `/tmp`. Protections on host paths under `/tmp` stay in place whenever the sandbox shows the host `/tmp`, and a stray host `/tmp/.git` leaves nothing in scratch.
 - `ALL_PROXY` in the sandbox is an HTTP proxy instead of SOCKS. bun's package cache, and every package cache in a read-only sandbox, go to writable scratch, and under bubblewrap workers and host verification get a private `~/.cache`.
 - Task worktrees inside the repository are writable and share dependencies, and sibling worktrees are read-only.
 - A nested `pancode` in a sandboxed agent shell keeps its state and cache under `TMPDIR`, and a child shell's `pancode` is the running build.
@@ -186,6 +190,8 @@
 - The workspace picker reloads layered settings for the folder you pick.
 - The desktop app's lifecycle log records the idle-exit time and why it stopped.
 - `pancode programs install` reports a tool root it cannot write as an install failure.
+- Setup's model map follows the vendors' current plans. Codex Enterprise lists GPT-6.1 Sol and GPT-6 Luna as administrator opt-in. Copilot Pro+, Max, Business and Enterprise include Gemini 4 Argon. Antigravity Enterprise includes Gemini 4 Argon and Gemini 3.8 Flash and lists its Claude models as `claude-opus-5-5-medium` and `claude-sonnet-5-5-medium`.
+- `claude-sonnet-4-5`, which Anthropic retired, is no longer offered for Claude connections.
 
 ### Keyboard and terminals
 
@@ -203,6 +209,7 @@
 - `/context init` writes config rules that name each file exactly, and the handbook header says which workers read it.
 - The board records figures and datasets that tools name, without opening the dock first.
 - `read` warns when a whole-file read takes more than 75% of the turn's remaining budget or half of the context window.
+- `run_script` writes its logs without blocking PanCode, and a script that outpaces the disk is paused, so memory stays bounded.
 
 ### CI and release
 
