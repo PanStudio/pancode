@@ -49,7 +49,7 @@ test("open terms that overflow the frame scroll inside it and every row is reach
 
 	// The terms are a layer of their own: the answer keys move to the rail while they are open.
 	strictEqual(body.isShowingChoices(), false);
-	match(permissionOverlayHint(COLUMNS - 4, false, "none", "open", true, false), /\[Enter\] allow/u);
+	match(permissionOverlayHint(COLUMNS - 4, "none", "open", true, false), /\[Enter\] allow/u);
 	for (let step = 0; step < 20; step++) {
 		ok(body.scrollCard(1), "a scrollable card consumes the arrow even at its end");
 		screen = plain(frame.render(COLUMNS));
@@ -128,6 +128,6 @@ test("arrows and pages reach the card's scroll while it owns the keys, and the f
 	ok(routeOverlayKey("\x1b[B", "permission-confirm", deps as never, matches));
 	strictEqual(deltas.length, 3);
 
-	match(permissionOverlayHint(100, false, "none", "open", true), /\[↑↓\] scroll/u);
-	doesNotMatch(permissionOverlayHint(100, false, "none", "open", false), /scroll/u);
+	match(permissionOverlayHint(100, "none", "open", true), /\[↑↓\] scroll/u);
+	doesNotMatch(permissionOverlayHint(100, "none", "open", false), /scroll/u);
 });

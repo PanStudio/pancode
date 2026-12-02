@@ -100,7 +100,6 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				footerHint: (innerWidth) =>
 					permissionOverlayHint(
 						innerWidth,
-						false,
 						inspectionHint(),
 						body.isShowingTerms() ? "open" : "closed",
 						body.isCardScrollable(),

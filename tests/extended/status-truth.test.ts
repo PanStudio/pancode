@@ -2302,11 +2302,11 @@ test("Esc on a permission card folds open terms before it denies, and every rail
 		},
 		isShowingPermissionTerms: () => terms,
 	};
-	match(permissionOverlayHint(100, false, "closed", "open"), /\[Esc\] hide terms/u);
+	match(permissionOverlayHint(100, "closed", "open"), /\[Esc\] hide terms/u);
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
 	strictEqual(terms, false, "the first Esc folds the terms");
 	strictEqual(denied, 0, "reading the terms never answers the call");
-	match(permissionOverlayHint(100, false, "closed", "closed"), /\[Esc\] deny/u);
+	match(permissionOverlayHint(100, "closed", "closed"), /\[Esc\] deny/u);
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
 	strictEqual(denied, 1, "from the card itself Esc denies");
 });

@@ -131,10 +131,7 @@ export function confirmRailHint(
 	inspection: PermissionInspectionHint,
 	terms: PermissionTermsHint = "closed",
 ): string {
-	return theme.fg(
-		"decisionKey",
-		fitHintEntries(permissionHintEntries(false, inspection, terms), Math.max(1, width - 3)),
-	);
+	return theme.fg("decisionKey", fitHintEntries(permissionHintEntries(inspection, terms), Math.max(1, width - 3)));
 }
 
 /** The line the empty composer shows for the mode it is in. */

@@ -154,7 +154,6 @@ export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken 
  */
 export function permissionOverlayHint(
 	innerWidth: number,
-	composerHasDraft = false,
 	inspection: PermissionInspectionHint = "none",
 	terms: PermissionTermsHint = "closed",
 	scrollable = false,
@@ -166,12 +165,11 @@ export function permissionOverlayHint(
 	// are on screen they are the keys, so the rail keeps only what the island does not show.
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
-	const entries = permissionHintEntries(composerHasDraft, inspection, terms, scrollable, stopVerb, choices);
+	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb, choices);
 	const onCard = new Set<string>(
 		choices === "on-card"
 			? [
 					"Enter",
-					"Backspace",
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
 					// The island's position row names the arrows beside the window they move.
@@ -210,7 +208,6 @@ export function actionConsequence(presentation: DecisionPresentation, id: "deny"
 export function permissionChoices(
 	view: ApprovalRequestView,
 	presentation: DecisionPresentation,
-	_hasDraft: boolean,
 	mainTurn?: boolean,
 ): Parameters<typeof choiceRows>[1] {
 	const stopWords = "ends the turn";
