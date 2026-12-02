@@ -306,8 +306,7 @@ function renderDetailedTaskRow(theme: PancodeTheme, state: FooterDashboardRender
 	const head = `${theme.fg("fieldName", "Tasks")} ${theme.fg("counter", `${counts.completed}/${counts.total}`)}`;
 	if (!active) return visibleWidth(head) <= room ? head : null;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const marker =
-		active.status === "blocked" ? theme.fg("attention", GLYPH.phaseBlocked) : theme.fg("activity", GLYPH.running);
+	const marker = active.status === "blocked" ? theme.fg("warning", GLYPH.warn) : theme.fg("activity", GLYPH.running);
 	const titleRoom = room - visibleWidth(head) - 5;
 	if (titleRoom < 6) return visibleWidth(head) <= room ? head : null;
 	const title = truncateToWidth(clean(active.title), titleRoom, GLYPH.ellipsis, false);

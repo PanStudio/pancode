@@ -340,7 +340,7 @@ function draw(view: View, width: number, theme: PancodeTheme): RenderedView {
 				done: { mark: GLYPH.ok, role: TONE_ROLES.positive },
 				active: { mark: GLYPH.cursor, role: TONE_ROLES.accent },
 				todo: { mark: GLYPH.queued, role: TONE_ROLES.muted },
-				blocked: { mark: GLYPH.phaseBlocked, role: "attention" },
+				blocked: { mark: GLYPH.warn, role: TONE_ROLES.warning },
 			} as const;
 			const track = view.items
 				.map((item) => theme.fg(states[item.state].role, `${states[item.state].mark} ${inline(item.label)}`))
