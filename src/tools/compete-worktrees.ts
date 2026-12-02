@@ -376,30 +376,22 @@ function candidateDirName(index: number, member?: number): string {
 	return member !== undefined ? `candidate-${index}-${member}` : `candidate-${index}`;
 }
 
-function parseCompeteCandidateSuffix(suffix: string): { index: number; member?: number } | null {
-	const match = /^([1-9]\d*)(?:\.([1-9]\d*))?$/u.exec(suffix);
-	if (match === null) return null;
-	const index = Number.parseInt(match[1] ?? "", 10);
-	const member = match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
-	return member !== undefined ? { index, member } : { index };
-}
-
-function parseCompeteCandidateDir(name: string): { index: number; member?: number } | null {
-	const match = /^candidate-([1-9]\d*)(?:-([1-9]\d*))?$/u.exec(name);
-	if (match === null) return null;
-	const index = Number.parseInt(match[1] ?? "", 10);
-	const member = match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
+function parseCompeteCandidateSuffix(suffix: string, sep: "." | "-" = "."): { index: number; member?: number } | null {
+	const parts = suffix.split(sep);
+	if (parts.length > 2 || parts.some((part) => !/^[1-9]\d*$/u.test(part))) return null;
+	const index = Number.parseInt(parts[0] as string, 10);
+	const member = parts[1] !== undefined ? Number.parseInt(parts[1], 10) : undefined;
 	return member !== undefined ? { index, member } : { index };
 }
 
 /** Parse a `pancode/compete/<group>/<n>` or `pancode/compete/<group>/<slot>.<member>` branch name. */
 export function parseCompeteBranch(branch: string): { group: string; index: number; member?: number } | null {
-	const match = /^pancode\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)(?:\.([1-9]\d*))?$/u.exec(branch);
-	if (match === null) return null;
-	const group = match[1] ?? "";
-	const index = Number.parseInt(match[2] ?? "", 10);
-	const member = match[3] !== undefined ? Number.parseInt(match[3], 10) : undefined;
-	return member !== undefined ? { group, index, member } : { group, index };
+	const parts = branch.split("/");
+	if (parts.length !== 4 || parts[0] !== "pancode" || parts[1] !== "compete") return null;
+	const group = parts[2] ?? "";
+	if (!SAFE_GROUP.test(group)) return null;
+	const suffix = parseCompeteCandidateSuffix(parts[3] ?? "");
+	return suffix === null ? null : { group, ...suffix };
 }
 
 function competeBranch(group: string, index: number, member?: number): string {
@@ -701,16 +693,7 @@ function registeredWorktreePaths(root: string): string[] {
 function exactGroupBranches(root: string, group: string): string[] {
 	return git(root, ["branch", "--list", "--format=%(refname:short)"])
 		.split("\n")
-		.filter((branch) => {
-			const parts = branch.split("/");
-			return (
-				parts.length === 4 &&
-				parts[0] === "pancode" &&
-				parts[1] === "compete" &&
-				parts[2] === group &&
-				parseCompeteCandidateSuffix(parts[3] ?? "") !== null
-			);
-		});
+		.filter((branch) => parseCompeteBranch(branch)?.group === group);
 }
 
 /** The branch of a group's candidate (or team member). */
@@ -804,7 +787,10 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalPathInside(ownership.directory, path)) continue;
-		const parsed = parseCompeteCandidateDir(path.split(/[\\/]/).at(-1) ?? "");
+		const leaf = path.split(/[\\/]/).at(-1) ?? "";
+		const parsed = leaf.startsWith("candidate-")
+			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
+			: null;
 		if (parsed !== null) preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
 		removeRegisteredWorktree(ownership.root, path);
 	}
@@ -820,7 +806,7 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 	}
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
-		const parsed = parseCompeteCandidateSuffix(branch.split("/").at(-1) ?? "");
+		const parsed = parseCompeteBranch(branch);
 		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
 		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
 		try {
@@ -1022,7 +1008,7 @@ export function settleRecoveredCompeteDecision(
 	}
 	ownership = markCompeteGroupWinnerPreserved(ownership, winnerIndex, winnerMember);
 	for (const branch of branches) {
-		const parsed = parseCompeteCandidateSuffix(branch.split("/").at(-1) ?? "");
+		const parsed = parseCompeteBranch(branch);
 		if (parsed === null) continue;
 		if (parsed.index === winnerIndex && parsed.member === winnerMember) continue;
 		removeCandidateWorktree(

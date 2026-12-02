@@ -268,6 +268,7 @@ export function competeStanceLiner(stance: CompeteStance): string {
  * Teammates share one peers board and one stance while working in isolated worktrees.
  */
 export function renderCompeteTeamMemberTask(originalTask: string, teamSize: number): string {
+	if (teamSize <= 1) return originalTask;
 	const liner = `You are one of ${teamSize} teammates holding this same task in isolated copies of the repository. Use the team board to share findings, approaches, and what works with your teammates; your worktrees are separate, so you will not overwrite each other's files. The team is scored by its best verified member.`;
 	return `${originalTask}\n\n${liner}`;
 }

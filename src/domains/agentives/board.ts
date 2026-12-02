@@ -136,10 +136,6 @@ function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string>
 /** Live claims by other authors whose scope overlaps this claim's. */
 function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: ReadonlySet<string>): string[] {
 	if (entry.body.kind !== "claim") return [];
-	// Compete team members work in isolated worktrees, so overlapping file claims never conflict.
-	if (entries.some((item) => item.body.kind === "collective.open" && item.body.origin.startsWith("compete:"))) {
-		return [];
-	}
 	const scope = entry.body.scope;
 	return entries
 		.filter(

@@ -91,10 +91,7 @@ export function contestIsolationOf(
 }
 
 function teamSlotFromView(view: CollectiveView): number | undefined {
-	const assigned = view.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
-	if (assigned !== undefined) return assigned;
-	const match = /:slot-([1-9]\d*)$/u.exec(view.policy.origin);
-	return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : undefined;
+	return view.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
 }
 
 /**
@@ -120,9 +117,9 @@ function renderCollectiveBoard(
 		);
 		for (const team of ordered) {
 			const slot = teamSlotFromView(team);
-			const slotTag = slot !== undefined ? `slot ${slot}` : team.id;
+			const label = slot !== undefined ? `slot ${slot} (${team.id}, ` : `${team.id} (`;
 			lines.push(
-				`  team ${slotTag} (${team.id}, status=${team.status}, members=${team.members.length}, attempts=${team.attempts.length})`,
+				`  team ${label}status=${team.status}, members=${team.members.length}, attempts=${team.attempts.length})`,
 			);
 		}
 	}
@@ -348,7 +345,8 @@ async function openBoard(
 export async function openContestBoard(options: ContestBoardOptions): Promise<ContestBoard | null> {
 	const teamSize = Math.max(1, Math.floor(options.teamSize ?? 1));
 	const workers = Math.max(1, options.candidateCount * teamSize);
-	const collectiveRoot = options.collectiveRoot ? clampText(options.collectiveRoot, 128, "compete") : undefined;
+	const collectiveRoot =
+		teamSize > 1 && options.collectiveRoot ? clampText(options.collectiveRoot, 128, "compete") : undefined;
 	const board = await openBoard(
 		options,
 		1,
@@ -466,10 +464,22 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 		},
 		renderBoard: board.renderBoard,
 		async close(outcome, manifestSeed) {
+			const errors: unknown[] = [];
 			for (const team of teamCollectives.values()) {
-				await closeCollective(team.ledger, team.collective, outcome === "canceled").catch(() => {});
+				try {
+					await closeCollective(team.ledger, team.collective, outcome === "canceled");
+				} catch (err) {
+					errors.push(err);
+				}
 			}
 			await board.close(outcome, manifestSeed);
+			if (errors.length === 1) throw errors[0];
+			if (errors.length > 1) {
+				throw new AggregateError(
+					errors,
+					`failed to close ${errors.length} team collectives: ${errors.map((e) => (e instanceof Error ? e.message : String(e))).join("; ")}`,
+				);
+			}
 		},
 	};
 }

@@ -366,10 +366,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 }
 
 function teamSlotOf(collective: ScopedCollectiveView): number | undefined {
-	const assigned = collective.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
-	if (assigned !== undefined) return assigned;
-	const match = /:slot-([1-9]\d*)$/u.exec(collective.policy.origin);
-	return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : undefined;
+	return collective.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
 }
 
 function contestTeamsByParent(collectives: ReadonlyArray<ScopedCollectiveView>): {
@@ -449,8 +446,9 @@ export function renderCollectivesView(
 			if (teams !== undefined && teams.length > 0) {
 				lines.push(`teams (${teams.length}):`);
 				for (const team of teams) {
-					const slotLabel = team.slot !== undefined ? `slot ${team.slot}` : team.collective.id;
-					lines.push(truncatePlain(`  team ${slotLabel} (${team.collective.id}):`, columns));
+					const header =
+						team.slot !== undefined ? `  team slot ${team.slot} (${team.collective.id}):` : `  team ${team.collective.id}:`;
+					lines.push(truncatePlain(header, columns));
 					for (const teamLine of renderOneCollective(team.collective, Math.max(MIN_WIDTH, columns - 4))) {
 						lines.push(`    ${teamLine}`);
 					}
