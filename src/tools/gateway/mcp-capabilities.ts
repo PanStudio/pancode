@@ -262,6 +262,17 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		return owner === null ? null : (all.get(owner.declaration.id) ?? null);
 	};
 
+	const promptListeners = new Set<() => void>();
+	const notifyPromptsChanged = (): void => {
+		for (const listener of [...promptListeners]) {
+			try {
+				listener();
+			} catch {
+				// A listener's failure never interrupts prompt refresh or other subscribers.
+			}
+		}
+	};
+
 	const resourceHost: McpResourceHost = {
 		admitted: options.admitted,
 		discover: (state, signal) => discover(state, signal),
@@ -272,6 +283,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			cachedCatalog(state);
 			publishMcpCatalog(scope, state);
 		},
+		promptsChanged: notifyPromptsChanged,
 	};
 
 	const scope: McpCapabilityScope = {
@@ -382,6 +394,12 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 				promptCommandsOf(resourceHost, state, state.declaration.trust.status === "trusted" ? cachedCatalog(state) : null),
 			);
 		},
+		onPromptsChanged(handler) {
+			promptListeners.add(handler);
+			return () => {
+				promptListeners.delete(handler);
+			};
+		},
 		resourceServerIds() {
 			return [...resolveStates().values()]
 				.filter(
@@ -437,6 +455,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		close() {
 			if (closePromise !== null) return closePromise;
 			closed = true;
+			promptListeners.clear();
 			if (idleSweep !== null) clearInterval(idleSweep);
 			closePromise = (async () => {
 				const all = [...(states?.values() ?? [])];
