@@ -391,6 +391,18 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		executionRole: requestRunRole({ agentId: ORACLE_AGENT_ID, readOnly: true }, ctx.getAgentRoleFacts),
 		requestOrigin: "internal",
 		readOnly: true,
+		// Host-packed session context (compaction summary, decisions, tasks) can quote
+		// slash commands or absolute paths; declare an explicit read-only intent so
+		// scope inference meant for model-authored briefings never refuses /oracle.
+		intent: {
+			version: 2,
+			readRoots: [],
+			writeRoots: [],
+			relevantPaths: [],
+			pathProvenance: [],
+			expectedOutputs: [],
+			verification: [],
+		},
 		...(crossLineage ? { connection: crossLineage.connection, model: crossLineage.model } : {}),
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
