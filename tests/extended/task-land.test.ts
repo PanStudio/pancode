@@ -182,4 +182,39 @@ describe("fleet land", () => {
 		match(taskBranchRefusal("review pancode/task/t4 against main", root, "reviewer") ?? "", /--review t4 /u);
 		strictEqual(taskBranchRefusal("review pancode/task/t4.", task.path, "reviewer"), null);
 	});
+
+	it("squashes a partial:-tip branch through fleet land without losing or capturing staged work", () => {
+		const task = createTaskWorktree(root, "t7");
+		writeFileSync(join(task.path, "a.txt"), "partial-work\n");
+		git(task.path, "add", "a.txt");
+		git(task.path, "commit", "-q", "-m", "partial: finish parser cleanup");
+		settleTaskWorktree(task);
+
+		// Staged change to the same file must refuse without losing the staged content.
+		writeFileSync(join(root, "a.txt"), "operator-staged\n");
+		git(root, "add", "a.txt");
+		const blockedPlan = planTaskLand({ root, ref: "t7", mode: "merge" });
+		strictEqual(blockedPlan.mode, "squash");
+		let threw = false;
+		try {
+			executeTaskLand(blockedPlan);
+		} catch {
+			threw = true;
+		}
+		strictEqual(threw, true);
+		strictEqual(git(root, "show", ":a.txt"), "operator-staged");
+
+		// Reset a.txt, stage an unrelated file b.txt: squash lands cleanly without sweeping b.txt into the commit.
+		git(root, "reset", "--hard", "HEAD");
+		writeFileSync(join(root, "b.txt"), "unrelated-staged\n");
+		git(root, "add", "b.txt");
+		const plan = planTaskLand({ root, ref: "t7", mode: "merge" });
+		strictEqual(plan.mode, "squash");
+		const result = executeTaskLand(plan);
+		strictEqual(result.cleaned, true);
+		strictEqual(git(root, "log", "-1", "--format=%s"), "finish parser cleanup");
+		strictEqual(git(root, "show", "HEAD:a.txt"), "partial-work");
+		strictEqual(git(root, "show", ":b.txt"), "unrelated-staged");
+		strictEqual(git(root, "diff", "--cached", "--name-only"), "b.txt");
+	});
 });

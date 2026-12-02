@@ -257,7 +257,10 @@ export function planTaskLand(input: {
 	const commits = git(root, ["log", "--format=%h %s", "-n", "20", `${base}..${tip}`])
 		.split("\n")
 		.filter((line) => line.length > 0);
-	const planId = sha256Hex([tip, sourceTree, destinationHead, input.mode].join("\0")).slice(0, 12);
+	const tipSubject = git(root, ["log", "-1", "--format=%s", tip]);
+	// Partial-work branches are squashed on landing so `partial:` checkpoints do not pollute the destination history.
+	const effectiveMode: TaskLandMode = /^partial:\s*/iu.test(tipSubject) ? "squash" : input.mode;
+	const planId = sha256Hex([tip, sourceTree, destinationHead, effectiveMode].join("\0")).slice(0, 12);
 	return {
 		root,
 		runId,
@@ -271,7 +274,7 @@ export function planTaskLand(input: {
 		base,
 		destination,
 		destinationHead,
-		mode: input.mode,
+		mode: effectiveMode,
 		fastForward,
 		alreadyLanded,
 		tree,
@@ -280,6 +283,14 @@ export function planTaskLand(input: {
 		planId,
 		refusal: refusals.length > 0 ? refusals.join("; ") : null,
 	};
+}
+
+function stripPartialPrefix(message: string, fallback: string): string {
+	const newline = message.indexOf("\n");
+	const first = newline === -1 ? message : message.slice(0, newline);
+	if (!/^partial:\s*/iu.test(first)) return message;
+	const cleaned = first.replace(/^partial:\s*/iu, "").trim() || fallback;
+	return newline === -1 ? cleaned : `${cleaned}${message.slice(newline)}`;
 }
 
 /**
@@ -295,7 +306,7 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 	if (only !== undefined) {
 		const [name, email, date] = git(plan.root, ["log", "-1", "--format=%an%x00%ae%x00%aI", only]).split("\0");
 		return {
-			message: git(plan.root, ["log", "-1", "--format=%B", only]),
+			message: stripPartialPrefix(git(plan.root, ["log", "-1", "--format=%B", only]), `PanCode task ${plan.runId}`),
 			env: {
 				...(name ? { GIT_AUTHOR_NAME: name } : {}),
 				...(email ? { GIT_AUTHOR_EMAIL: email } : {}),
@@ -304,8 +315,9 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 		};
 	}
 	const subjects = shas.map((sha) => git(plan.root, ["log", "-1", "--format=%s", sha]));
+	const headline = stripPartialPrefix(subjects.at(-1) ?? `PanCode task ${plan.runId}`, `PanCode task ${plan.runId}`);
 	return {
-		message: `${subjects.at(-1) ?? `PanCode task ${plan.runId}`}\n\nSquashes ${shas.length} commits from ${plan.branch}:\n${subjects.map((subject) => `- ${subject}`).join("\n")}\n\nPanCode task ${plan.runId}`,
+		message: `${headline}\n\nSquashes ${shas.length} commits from ${plan.branch}:\n${subjects.map((subject) => `- ${subject}`).join("\n")}\n\nPanCode task ${plan.runId}`,
 		env: {},
 	};
 }
