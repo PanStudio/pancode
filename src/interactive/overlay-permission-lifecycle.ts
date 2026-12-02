@@ -73,6 +73,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}
 	};
 	const announcedRequestIds = new Set<string>();
+	/** The card each main ask was given as it parked, read back while the registry still holds the ask. */
+	const mainViews = new Map<string, ApprovalRequestView>();
 	const onScreenRequestId = (): string | undefined => state.pendingPermission?.meta?.requestId;
 	const scope: PermissionLifecycleScope = { deps, state, cardShown, onScreenRequestId };
 	const mainCountdowns = createMainCountdowns(scope);
@@ -98,6 +100,7 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				deps.toolRegistry?.parkedCount(),
 				approvalRequestTask(meta, (turnId) => deps.getApprovalTask?.(turnId)),
 			);
+			mainViews.set(view.requestId, view);
 			// The window runs from the park whether or not a card can show yet: an
 			// operator who left a picker open is as absent as one who left the card.
 			mainCountdowns.arm(meta, call.tool, decision.classification.actionClass);
@@ -131,6 +134,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}) ?? (() => {});
 
 	const workers = createWorkerEscalations(scope);
+	const cardOnScreen = (): ApprovalRequestView | null =>
+		state.pendingPermission?.view ?? (state.pendingWorker !== null ? state.pendingWorkerView : null);
 
 	const retryPending = (): void => {
 		workers.maybeOpen();
@@ -309,8 +314,13 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				state.pendingPermission !== null || state.pendingWorker !== null ? workers.notePresence() : false;
 			if (mainChanged || workerChanged) deps.requestRender();
 		},
-		queuedWorkerAsks: () => workers.queuedCount(),
-		cardOnScreen: () => state.pendingPermission?.view ?? (state.pendingWorker !== null ? state.pendingWorkerView : null),
+		waitingViews: () => {
+			const onScreen = cardOnScreen();
+			for (const id of mainViews.keys()) if (deps.toolRegistry?.isParked(id) !== true) mainViews.delete(id);
+			const main = [...mainViews.values()].filter((view) => view.requestId !== onScreen?.requestId);
+			return [...(onScreen === null ? [] : [onScreen]), ...main, ...workers.queuedViews()];
+		},
+		cardOnScreen,
 		answerOnScreen: (requestId, decision, by) => {
 			const onScreen = state.pendingPermission?.meta?.requestId ?? state.pendingWorker?.requestId;
 			if (onScreen === undefined || onScreen !== requestId || state.stopping) return false;
