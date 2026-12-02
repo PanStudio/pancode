@@ -223,6 +223,36 @@ function negotiableTimeout(value: unknown): boolean {
 	);
 }
 
+type AttendedOptInOutcome = { accepted: true; timeoutMs: number | null } | { accepted: false; reason: string };
+
+function evaluateAttendedOptIn(
+	raw: unknown,
+	hostEnabled: boolean,
+	methodField: "request" | "withdraw",
+	expectedMethod: string,
+	pinnedTimeoutMs: number | undefined,
+): AttendedOptInOutcome {
+	if (!hostEnabled) return { accepted: false, reason: "disabled by host" };
+	if (!isRecord(raw)) {
+		return { accepted: false, reason: `expected an object with version: 1 and ${methodField}: "${expectedMethod}"` };
+	}
+	if (raw.version !== 1) return { accepted: false, reason: "expected version: 1" };
+	if (raw[methodField] !== expectedMethod) {
+		return { accepted: false, reason: `expected ${methodField}: "${expectedMethod}"` };
+	}
+	if (!negotiableTimeout(raw.timeoutMs)) {
+		return { accepted: false, reason: `timeoutMs must be an integer from 1 to ${ACP_MAX_NEGOTIATED_TIMEOUT_MS}` };
+	}
+	return {
+		accepted: true,
+		timeoutMs: raw.timeoutMs !== undefined ? (pinnedTimeoutMs ?? (raw.timeoutMs as number)) : null,
+	};
+}
+
+function optInStatus(outcome: AttendedOptInOutcome): { accepted: true } | { accepted: false; reason: string } {
+	return outcome.accepted ? { accepted: true } : { accepted: false, reason: outcome.reason };
+}
+
 /** The front and the bound server use one handshake and one capability projection. */
 export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake {
 	let initialized = false;
@@ -338,31 +368,6 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 					? clientMeta[ACP_TOOL_PROGRESS_META_KEY]
 					: null;
 			toolProgressEnabled = toolProgressRequest !== null && toolProgressRequest.version === 1;
-			type AttendedOptInOutcome = { accepted: true; timeoutMs: number | null } | { accepted: false; reason: string };
-			const evaluateAttendedOptIn = (
-				raw: unknown,
-				hostEnabled: boolean,
-				methodField: "request" | "withdraw",
-				expectedMethod: string,
-			): AttendedOptInOutcome => {
-				if (!hostEnabled) return { accepted: false, reason: "disabled by host" };
-				if (!isRecord(raw)) {
-					return { accepted: false, reason: `expected an object with version: 1 and ${methodField}: "${expectedMethod}"` };
-				}
-				if (raw.version !== 1) return { accepted: false, reason: "expected version: 1" };
-				if (raw[methodField] !== expectedMethod) {
-					return { accepted: false, reason: `expected ${methodField}: "${expectedMethod}"` };
-				}
-				if (!negotiableTimeout(raw.timeoutMs)) {
-					return { accepted: false, reason: `timeoutMs must be an integer from 1 to ${ACP_MAX_NEGOTIATED_TIMEOUT_MS}` };
-				}
-				return {
-					accepted: true,
-					timeoutMs: raw.timeoutMs !== undefined ? (features.pinnedTimeoutMs ?? (raw.timeoutMs as number)) : null,
-				};
-			};
-			const optInStatus = (outcome: AttendedOptInOutcome): { accepted: true } | { accepted: false; reason: string } =>
-				outcome.accepted ? { accepted: true } : { accepted: false, reason: outcome.reason };
 			// One switch for "a person is here": the client names the request method it
 			// will answer, so a client that advertises an older or different shape is
 			// treated as unattended instead of being sent a call it cannot read.
@@ -373,6 +378,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							features.interviews === true,
 							"request",
 							ACP_INTERVIEW_REQUEST_METHOD,
+							features.pinnedTimeoutMs,
 						)
 					: null;
 			interviewsEnabled = interviewOutcome?.accepted === true;
@@ -384,6 +390,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							features.elicitation === true,
 							"request",
 							ACP_ELICITATION_REQUEST_METHOD,
+							features.pinnedTimeoutMs,
 						)
 					: null;
 			elicitationEnabled = elicitationOutcome?.accepted === true;
@@ -395,6 +402,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 							features.workerPermissions === true,
 							"withdraw",
 							ACP_PERMISSION_WITHDRAW_METHOD,
+							features.pinnedTimeoutMs,
 						)
 					: null;
 			workerPermissionsEnabled = workerPermissionsOutcome?.accepted === true;
