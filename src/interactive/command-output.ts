@@ -54,9 +54,14 @@ function noticeRoom(width: number, source: NoticeSource | undefined): number {
 	return Math.max(1, Math.min(CARD_CALLOUT_MAX_WIDTH, width - CARD_GUTTER.length) - 4);
 }
 
+/** A full 64-hex SHA-256 digest (optional `sha256:` prefix or punctuation) must wrap whole rather than truncate with `…`. */
+const FULL_DIGEST_TOKEN = /^[([]?(?:sha256:)?[a-f0-9]{64}[)\],.;:]?$/u;
+
 /** Every word wider than a row cut with `…`, so the wrap below breaks only at spaces. */
 function cutWideTokens(text: string, room: number): string {
-	return text.replace(/\S+/gu, (token) => (visibleWidth(token) > room ? cutToken(token, room) : token));
+	return text.replace(/\S+/gu, (token) =>
+		visibleWidth(token) > room && !FULL_DIGEST_TOKEN.test(token) ? cutToken(token, room) : token,
+	);
 }
 
 /** The leading characters of plain text that fit `room` cells, at least one so a row always advances. */
@@ -104,7 +109,7 @@ function wrapWords(text: string, firstRoom: number, restRoom: number, whole: boo
 		if (line.length > 0) rows.push(line);
 		line = word;
 		if (visibleWidth(line) <= room()) continue;
-		if (!whole) {
+		if (!whole && !FULL_DIGEST_TOKEN.test(line)) {
 			line = cutToken(line, room());
 			cut = true;
 			continue;

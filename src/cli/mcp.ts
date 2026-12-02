@@ -1108,13 +1108,17 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 			tools,
 		});
 	if (before.status === "approved" || (options.hash === undefined && options.record !== true)) {
+		const heading =
+			before.status === "approved"
+				? `mcp: ${id} surface already approved (${served.digest})`
+				: `mcp: ${id} surface ${served.digest} (not recorded)`;
 		const hint =
 			before.status === "approved"
 				? "surface already approved"
 				: `not recorded; to approve this surface: pancode mcp trust ${id} --surface --hash ${served.digest}`;
 		return {
 			code: 0,
-			text: [`mcp: ${id} surface ${served.digest}`, ...toolLines, hint].join("\n"),
+			text: [heading, ...toolLines, hint].join("\n"),
 			data: { ok: true, recorded: false, surface: report(before), tools },
 		};
 	}
@@ -1123,7 +1127,7 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 	const after = judgeMcpSurface(server, approved.surface, served);
 	return {
 		code: 0,
-		text: [`mcp: ${id} surface ${served.digest}`, ...toolLines, `approved surface of ${id}`].join("\n"),
+		text: [`mcp: approved surface of ${id} (${served.digest})`, ...toolLines, `approved surface of ${id}`].join("\n"),
 		data: { ok: true, recorded: true, surface: report(after), tools, record: approved.surface },
 	};
 }
