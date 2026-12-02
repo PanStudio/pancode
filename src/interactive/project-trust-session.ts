@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { buildProjectTrustCard, type ProjectTrustCardModel, trustProjectCard } from "../cli/project-trust-card.js";
+import {
+	buildProjectTrustCard,
+	type ProjectTrustCardModel,
+	trustProjectCard,
+	untrustedProjectMcpServers,
+} from "../cli/project-trust-card.js";
 import { GLYPH } from "../core/glyphs.js";
-import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/index.js";
+import { MCP_TRUST_ACTION_CLASSES } from "../domains/mcp/index.js";
 
 const PROJECT_CONFIG_INACTIVE = `Project configuration not active ${GLYPH.sep} /trust`;
 const PROJECT_CONFIG_PENDING_RESTART = `Project configuration trusted ${GLYPH.sep} restart PanCode to apply it`;
@@ -76,7 +81,13 @@ export function createProjectTrustSession(deps: ProjectTrustSessionDeps): Projec
 			}
 			pendingRestart = true;
 			settle(null);
-			deps.notice("info", `Project configuration trusted ${GLYPH.sep} restarting to apply it`);
+			const remainingMcp = model.untrustedMcp ?? [];
+			deps.notice(
+				"info",
+				remainingMcp.length > 0
+					? `Project configuration trusted ${GLYPH.sep} restarting to apply it. Untrusted MCP server(s) still need /mcp trust: ${remainingMcp.map((s) => `${s.id} (${s.scope})`).join(", ")}.`
+					: `Project configuration trusted ${GLYPH.sep} restarting to apply it`,
+			);
 			deps.restart();
 		});
 		if (!opened) deps.notice("warn", "Close the open panel first, then run /trust.");
@@ -88,27 +99,17 @@ export function createProjectTrustSession(deps: ProjectTrustSessionDeps): Projec
 		settle(model);
 	});
 
-	function untrustedMcpIds(cwd: string): string[] {
-		try {
-			return resolveMcpServers({ cwd })
-				.servers.filter((server) => server.trust.status !== "trusted")
-				.map((server) => server.id);
-		} catch {
-			return [];
-		}
-	}
-
 	return {
 		reminder: () => reminder,
 		open() {
 			const model = read();
 			settle(model);
 			if (model === null) {
-				const pendingMcp = untrustedMcpIds(deps.cwd());
+				const pendingMcp = untrustedProjectMcpServers(deps.cwd());
 				deps.notice(
 					"info",
 					pendingMcp.length > 0
-						? `No project configuration is waiting for /trust. Untrusted MCP server(s): ${pendingMcp.join(", ")}. Trust them with /mcp trust <id> [${MCP_TRUST_ACTION_CLASSES.join("|")}], then /mcp trust <id> --surface and /reload mcp.`
+						? `No project configuration is waiting for /trust. Untrusted MCP server(s): ${pendingMcp.map((s) => `${s.id} (${s.scope})`).join(", ")}. Trust them with /mcp trust <id> [${MCP_TRUST_ACTION_CLASSES.join("|")}], then /mcp trust <id> --surface and /reload mcp.`
 						: "No project configuration is waiting for trust.",
 				);
 				return;
