@@ -116,7 +116,11 @@ export class DispatchPathScopeInferenceError extends Error {
 	readonly token: string;
 
 	constructor(code: DispatchPathScopeInferenceErrorCode, source: "task" | "briefing", token: string, detail: string) {
-		super(`${code}: ${source} contains ${detail} '${token}'; declare intent explicitly`);
+		const hint =
+			code === "scope_path_absolute"
+				? " (for an outside directory, put that single absolute directory in intent.read_roots with no write_roots, expected_outputs or verification on Scout)"
+				: "";
+		super(`${code}: ${source} contains ${detail} '${token}'; declare intent explicitly${hint}`);
 		this.name = "DispatchPathScopeInferenceError";
 		this.code = code;
 		this.source = source;
