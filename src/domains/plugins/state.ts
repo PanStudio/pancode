@@ -10,7 +10,9 @@ import {
 	readdirSync,
 	realpathSync,
 	renameSync,
+	rmdirSync,
 	rmSync,
+	unlinkSync,
 } from "node:fs";
 import path from "node:path";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
@@ -20,6 +22,7 @@ import { derivedPublisher, publisherCollision, readPublisher } from "../../core/
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
+import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -877,7 +880,8 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
 	const cwd = options.cwd ?? process.cwd();
 	const scope = selectedScope(id, options);
-	return withMutation(scope, cwd, () => {
+	let pruneEmptyProjectDir = false;
+	const result = withMutation(scope, cwd, () => {
 		const { state, bytes, invalid } = readState(scope, cwd);
 		assertExpectedState(options.expect, cwd);
 		const target = path.join(pluginBaseDir(scope, cwd), id);
@@ -917,6 +921,20 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 		}
 		if (moved && !preserve) preserve = retainRecovery(backup, previousDigest);
 		if (moved && preserve) sweepRecoveryCopies(target);
+		if (
+			scope === "project" &&
+			!preserve &&
+			Object.keys(state.installed).length === 0 &&
+			state.disabled.length === 0 &&
+			kept.length === 0
+		) {
+			try {
+				unlinkSync(pluginStatePath(scope, cwd));
+				pruneEmptyProjectDir = true;
+			} catch {
+				// Best-effort cleanup of empty project install state.
+			}
+		}
 		const diagnostics: PluginDiagnostic[] = preserve
 			? [
 					{
@@ -943,6 +961,15 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 			diagnostics,
 		};
 	});
+	if (pruneEmptyProjectDir) {
+		try {
+			rmdirSync(pluginBaseDir(scope, cwd));
+		} catch {
+			// Directory still holds another entry (e.g. a recovery backup).
+		}
+		pruneGeneratedProjectIgnore(cwd);
+	}
+	return result;
 }
 
 /** Doctor's read of one scope's install records, or null when that scope has no state file. Throws when the file is unreadable. */
