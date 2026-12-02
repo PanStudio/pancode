@@ -40,6 +40,8 @@ export function createLoopGuardBudget(options: LoopGuardBudgetOptions) {
 	 * turn at its tool boundary (XR-6).
 	 */
 	const rolledBatchByTurn = new Map<string, string>();
+	/** Per turn: whether the advance soft-budget warning (<= 5 remaining) has already been injected. */
+	const budgetWarnedByTurn = new Map<string, true>();
 	/** The turn and effective soft budget the latest budgeted call was judged against, for the footer meter (FX-30). */
 	let latestTurnBudget: { key: string; soft: number } | undefined;
 	/** Per turn under a step policy: its step tool succeeded ("done"), then a second call locked the turn ("locked"). */
@@ -249,7 +251,14 @@ export function createLoopGuardBudget(options: LoopGuardBudgetOptions) {
 		}
 		// Warn once when nearing the soft budget (when the budget is at least 10 calls) so the model can reach a clean commit/stop point.
 		const warnRemaining = turnBudget.soft - callsThisTurn;
-		if (!continues && turnBudget.soft >= 10 && warnRemaining === 5) {
+		if (
+			!continues &&
+			turnBudget.soft >= 10 &&
+			warnRemaining > 0 &&
+			warnRemaining <= 5 &&
+			!budgetWarnedByTurn.has(turnKey)
+		) {
+			setBoundedEntry(budgetWarnedByTurn, turnKey, true);
 			return [
 				{
 					kind: "inject_reminder",
