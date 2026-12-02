@@ -9,7 +9,9 @@
 import { randomUUID } from "node:crypto";
 import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { CallFailureRecord } from "../core/call-failure.js";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
+import { type ModelRouteRefusal, modelRouteRefusalOf } from "../core/response-model-id.js";
 import type { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { ToolNames } from "../core/tool-names.js";
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
@@ -100,6 +102,10 @@ export interface ActivePrompt {
 	guardStopped?: boolean;
 	errored: boolean;
 	errorMessage?: string;
+	/** Structured failure record from a stop=error message, when present. */
+	failure?: CallFailureRecord;
+	/** Typed model-route refusal from a stop=error message, when present. */
+	modelRouteRefusal?: ModelRouteRefusal;
 	/** Machine-readable reason from the first admission notice of this turn. */
 	admissionReason?: string;
 	/** Agent text sent across the whole prompt; only says whether any text went out. */
@@ -689,6 +695,28 @@ export function acpTurnEnding(input: {
 	};
 }
 
+const CALL_FAILURE_STAGES: ReadonlySet<CallFailureRecord["stage"]> = new Set([
+	"auth",
+	"admission",
+	"transport",
+	"provider",
+	"harness",
+]);
+
+function callFailureOf(value: unknown): CallFailureRecord | null {
+	if (!isRecord(value)) return null;
+	if (typeof value.invoked !== "boolean") return null;
+	if (typeof value.stage !== "string" || !CALL_FAILURE_STAGES.has(value.stage as CallFailureRecord["stage"])) {
+		return null;
+	}
+	return {
+		invoked: value.invoked,
+		stage: value.stage as CallFailureRecord["stage"],
+		httpStatus: typeof value.httpStatus === "number" ? value.httpStatus : null,
+		errorClass: typeof value.errorClass === "string" ? value.errorClass : "",
+	};
+}
+
 /** Applies a message's stop reason to the active prompt, tracking the error sentinel. */
 function applyStopReason(active: ActivePrompt, message: unknown): void {
 	const mapped = mapAcpStopReason(isRecord(message) ? message.stopReason : undefined);
@@ -697,9 +725,15 @@ function applyStopReason(active: ActivePrompt, message: unknown): void {
 		const explicit = isRecord(message) && typeof message.errorMessage === "string" ? message.errorMessage : "";
 		const text = explicit.length > 0 ? explicit : assistantText(message);
 		if (text.length > 0) active.errorMessage = text;
+		const refusal = modelRouteRefusalOf(message);
+		if (refusal !== null) active.modelRouteRefusal = refusal;
+		const failure = isRecord(message) ? callFailureOf(message.failure) : null;
+		if (failure !== null) active.failure = failure;
 		return;
 	}
 	active.errored = false;
+	delete active.failure;
+	delete active.modelRouteRefusal;
 	// ACP has no stop reason for a harness limit other than max_turn_requests; cancelled is the client's.
 	active.stopReason = mapped === "cancelled" && active.guardStopped === true ? "max_turn_requests" : mapped;
 }

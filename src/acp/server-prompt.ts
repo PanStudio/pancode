@@ -71,42 +71,20 @@ function promptResponse(
 }
 
 /**
- * Classify a host-authored pre-model failure into a safe, path-free, secret-free reason code and summary
- * for ACP `error.data` (never echoing raw provider prose, paths, or credentials across the wire).
+ * Structured pre-model failure fields for ACP `error.data`, derived solely from
+ * typed host refusal/failure records (never from model-written or provider prose).
  */
-function localTurnFailureInfo(message: string | undefined): { reason: string; detail: string } | null {
-	if (message === undefined || message.length === 0) return null;
-	if (/\bEROFS\b|read-only file system/iu.test(message)) {
-		return {
-			reason: "local_readonly_fs",
-			detail: "a required local state or config file is on a read-only filesystem",
-		};
+function preModelFailureData(active: ActivePrompt): Record<string, string> | null {
+	if (active.modelRouteRefusal !== undefined) {
+		return { reason: active.modelRouteRefusal.code };
 	}
-	if (/\b(?:EACCES|EPERM)\b/u.test(message)) {
-		return {
-			reason: "local_permission_denied",
-			detail: "permission denied accessing a required local state or config file",
-		};
-	}
-	if (/information-flow snapshot|workspace-trust|trust record does not approve/iu.test(message)) {
-		return {
-			reason: "trust_policy_refused",
-			detail: "workspace trust or information-flow policy refused the transfer before the model call",
-		};
-	}
-	if (/no model\b|unknown model\b|no connection\b|connection .* is unavailable/iu.test(message)) {
-		return {
-			reason: "route_unavailable",
-			detail: "the selected connection or model is unavailable",
-		};
-	}
-	if (/credential|authentication required|not authenticated|api key/iu.test(message)) {
-		return {
-			reason: "auth_required",
-			detail: "credentials are missing or expired for the selected connection",
-		};
-	}
-	return null;
+	const failure = active.failure;
+	if (failure === undefined || failure.invoked !== false) return null;
+	const errorClass = /^[A-Za-z0-9_.:-]{1,64}$/u.test(failure.errorClass) ? failure.errorClass : "";
+	return {
+		stage: failure.stage,
+		...(errorClass.length > 0 ? { errorClass } : {}),
+	};
 }
 
 export function registerAcpServerPrompt(scope: AcpServerScope): void {
@@ -411,14 +389,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			}
 			// A missing runtime component is the host's own refusal, so its id and remedy may cross (gui-verify 2).
 			const component = missingRuntimeComponent(active.errorMessage);
-			const localFailure = component === null ? localTurnFailureInfo(active.errorMessage) : null;
+			const preModel = component === null ? preModelFailureData(active) : null;
 			throw new AcpRequestError(-32603, ACP_TURN_FAILED_MESSAGE, {
 				code: "turn_failed",
-				...(component !== null
-					? { reason: "component-missing", component }
-					: localFailure !== null
-						? { reason: localFailure.reason, detail: localFailure.detail }
-						: {}),
+				...(component !== null ? { reason: "component-missing", component } : (preModel ?? {})),
 			});
 		}
 		return respond(active.stopReason);
