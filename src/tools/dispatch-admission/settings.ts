@@ -168,7 +168,7 @@ export function reviewSettingsFromArgs(
 	return { ok: true, review };
 }
 
-function competeSelectFromArgs(
+export function competeSelectFromArgs(
 	args: Record<string, unknown>,
 	cwd: string | undefined,
 ): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {

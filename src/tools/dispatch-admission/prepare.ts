@@ -54,7 +54,12 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import type {
+	DispatchCompeteSelect,
+	DispatchEnvelopeSettings,
+	DispatchMode,
+	DispatchToolDeps,
+} from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitLandCall,
@@ -62,6 +67,7 @@ import {
 	COMPETE_NO_REVIEW_MESSAGE,
 	COMPETE_SELECT_ONLY_MESSAGE,
 	COMPETE_SINGLE_TASK_MESSAGE,
+	competeSelectFromArgs,
 	competeSettingsFromArgs,
 	councilSettingsFromArgs,
 	REVIEW_SINGLE_TASK_MESSAGE,
@@ -87,6 +93,27 @@ function validateWorktreeRequests(
 		}
 	}
 	return null;
+}
+
+function parseBatchSelect(
+	args: Record<string, unknown>,
+	mode: DispatchMode,
+	review: unknown,
+	requests: ReadonlyArray<DispatchRequest>,
+): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
+	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
+	const worktreeBatch =
+		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);
+	if (!worktreeBatch) {
+		return {
+			ok: false,
+			message:
+				mode === "parallel"
+					? "dispatch: select on a parallel batch requires worktree: true on every task (and no review gate)"
+					: COMPETE_SELECT_ONLY_MESSAGE,
+		};
+	}
+	return competeSelectFromArgs(args, requests[0]?.cwd ?? process.cwd());
 }
 
 /**
@@ -350,9 +377,10 @@ export function prepareStrippedArguments(
 	if (mode === "compete" && (parsed.requests.length !== 1 || parsed.requests[0] === undefined)) {
 		return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 	}
-	if (mode !== "compete" && args.select !== undefined) {
-		return shapeRejection(args, COMPETE_SELECT_ONLY_MESSAGE);
-	}
+	const batchSelectResult = parseBatchSelect(args, mode, reviewResult.review, parsed.requests);
+	if (!batchSelectResult.ok) return shapeRejection(args, batchSelectResult.message);
+	const batchSelect = batchSelectResult.select;
+	if (batchSelect !== undefined) for (const request of parsed.requests) request.submissionSelect = batchSelect;
 	const competeResult =
 		mode === "compete" ? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? process.cwd()) : undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
@@ -391,6 +419,7 @@ export function prepareStrippedArguments(
 		compete: competeResult?.ok === true ? competeResult.compete : undefined,
 		council: councilResult?.ok === true ? councilResult.council : undefined,
 		...(envelopeResult.envelope !== undefined ? { envelope: envelopeResult.envelope } : {}),
+		...(batchSelect !== undefined ? { select: batchSelect } : {}),
 	};
 	if (
 		parsed.requests.some((request) => request.externalReadRoot !== undefined) &&

@@ -91,6 +91,10 @@ const PROPOSED_BODIES = {
 			{ minItems: 1, maxItems: 8 },
 		),
 	}),
+	/** Request a host-stamped mid-run submission from this member's worktree; optionally cites earlier submissions. */
+	submit: Body("submit", {
+		builtOn: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+	}),
 };
 
 const TaskDef = Type.Object(
@@ -199,6 +203,8 @@ const HOST_BODIES = {
 			},
 			Strict,
 		),
+		/** True when this member runs in its own isolated task or compete worktree. */
+		worktree: Type.Optional(Type.Boolean()),
 	}),
 	"attempt.end": Body("attempt.end", {
 		member: SeatId,
@@ -308,8 +314,12 @@ const HOST_BODIES = {
 		tree: GitHash,
 		base: GitHash,
 		run: Text(128),
-		/** Entry id of the run's `attempt.end`, the point at which teammates can first be exposed to its result. */
+		/** Exposure entry id: `attempt.end` for settlement submissions, or the member's `submit` entry for mid-run ones. */
 		end: EntryId,
+		/** Present and true when emitted mid-run in answer to a member's `submit` proposal. */
+		midRun: Type.Optional(Type.Boolean()),
+		/** How `commit` is retained: pinned by its preserved task branch (settlement) or unreferenced for git's prune window (mid-run). */
+		retention: Type.Optional(Type.Enum(["branch", "unreferenced"] as const)),
 		seen: Count(0),
 		patch: PatchId,
 		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),
@@ -318,6 +328,8 @@ const HOST_BODIES = {
 				{
 					id: Text(128),
 					status: Type.Enum(["passed", "failed", "skipped"] as const),
+					metric: Type.Optional(Text(200)),
+					direction: Type.Optional(Type.Enum(["min", "max"] as const)),
 					value: Type.Optional(Type.Number()),
 					receipt: Type.Optional(Digest),
 				},

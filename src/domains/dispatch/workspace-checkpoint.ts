@@ -12,10 +12,16 @@ export function workspaceCheckpointRef(kind: "loop" | "compete", identity: strin
 	return `refs/pancode/${kind}/${sha256Hex(identity)}`;
 }
 
-/** Capture tracked and nonignored untracked state without modifying HEAD or the user's index.
- * The immutable ref makes retries idempotent and keeps the object alive across GC. */
-export function captureWorkspaceCheckpoint(cwd: string, ref: string, message: string): string {
-	if (!/^refs\/pancode\/(loop|compete)\/[a-f0-9]{64}$/.test(ref)) throw new Error("invalid workspace checkpoint ref");
+export interface WorkspaceSnapshot {
+	commit: string;
+	tree: string;
+}
+
+/**
+ * Capture tracked and nonignored untracked state into a commit without modifying HEAD or the user's index.
+ * When `ref` is supplied, pins the commit at that ref (idempotent if the ref already exists).
+ */
+export function captureWorkspaceSnapshot(cwd: string, message: string, ref?: string): WorkspaceSnapshot {
 	const directory = mkdtempSync(join(tmpdir(), "pancode-checkpoint-index-"));
 	const env = buildSafeToolEnv({
 		GIT_INDEX_FILE: join(directory, "index"),
@@ -34,11 +40,14 @@ export function captureWorkspaceCheckpoint(cwd: string, ref: string, message: st
 			maxBuffer: 1024 * 1024,
 		}).trim();
 	try {
-		try {
-			git(["rev-parse", "--verify", ref]);
-			return ref;
-		} catch {
-			/* First capture owns this immutable reference. */
+		if (ref !== undefined) {
+			try {
+				const existing = git(["rev-parse", "--verify", `${ref}^{commit}`]);
+				const existingTree = git(["rev-parse", "--verify", `${existing}^{tree}`]);
+				return { commit: existing, tree: existingTree };
+			} catch {
+				/* First capture owns this immutable reference. */
+			}
 		}
 		// A repository with no commits checkpoints as a parentless commit from an
 		// empty index rather than failing on rev-parse (D4).
@@ -58,9 +67,17 @@ export function captureWorkspaceCheckpoint(cwd: string, ref: string, message: st
 		git(["add", "-A", "--", "."]);
 		const tree = git(["write-tree"]);
 		const commit = git(["commit-tree", "--no-gpg-sign", tree, ...(head === null ? [] : ["-p", head]), "-m", message]);
-		git(["update-ref", ref, commit, ""]);
-		return ref;
+		if (ref !== undefined) git(["update-ref", ref, commit, ""]);
+		return { commit, tree };
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+}
+
+/** Capture tracked and nonignored untracked state without modifying HEAD or the user's index.
+ * The immutable ref makes retries idempotent and keeps the object alive across GC. */
+export function captureWorkspaceCheckpoint(cwd: string, ref: string, message: string): string {
+	if (!/^refs\/pancode\/(loop|compete)\/[a-f0-9]{64}$/.test(ref)) throw new Error("invalid workspace checkpoint ref");
+	captureWorkspaceSnapshot(cwd, message, ref);
+	return ref;
 }

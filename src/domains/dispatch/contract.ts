@@ -9,6 +9,7 @@ import type { QuotaAccess, QuotaOverage, RunUsageFacts } from "../../core/teleme
 import type { DeclaredCheckKind, GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
+import type { DeclaredCheck } from "../../tools/verify/catalog.js";
 import type { NumericTolerance } from "../../tools/verify/numeric.js";
 import type { PerfBudgetSpec } from "../../tools/verify/perf.js";
 import type { DeclaredReproduce } from "../../tools/verify/reproduce.js";
@@ -156,6 +157,8 @@ export interface DispatchRequest extends JobSpec {
 	 * argv.
 	 */
 	resolvedVerification?: ReadonlyArray<ResolvedVerificationCheck>;
+	/** Host-measured scalar objective for worktree batch submissions (settlement and mid-run). */
+	submissionSelect?: { check: string; metric: string; direction: "min" | "max"; resolved: DeclaredCheck };
 	/**
 	 * Role of the first attempt, derived once by `execution-role.ts` and never inferred later, because it separates
 	 * builder, gate, reconnaissance and recovery route statistics. Never model-authored.

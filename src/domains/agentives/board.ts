@@ -189,7 +189,11 @@ function submissionSummaryLine(summary: DerivationSummary): string | null {
 		clauses.length > 0 ? ` (${clauses.join("; ")}; exposure reflects cursor delivery, not proof of reading)` : "";
 	const subs = `${summary.total} ${summary.total === 1 ? "submission" : "submissions"}`;
 	const discs = `${summary.discoveries} ${summary.discoveries === 1 ? "discovery" : "discoveries"}`;
-	return `Submissions: ${subs}, ${discs}${note}`;
+	const best =
+		summary.best === undefined
+			? ""
+			: `; best ${summary.best.member}#${summary.best.id} (${summary.best.metric ?? summary.best.check}=${summary.best.value}, ${summary.best.direction})`;
+	return `Submissions: ${subs}, ${discs}${best}${note}`;
 }
 
 function disputed(entries: ReadonlyArray<BoardEntry>): Set<string> {
@@ -226,10 +230,22 @@ function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string>
 	return states;
 }
 
-/** Live claims by other authors whose scope overlaps this claim's. */
-function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: ReadonlySet<string>): string[] {
+function isWorktreeMember(entry: BoardEntry, joins: ReadonlyMap<string, BoardEntry>): boolean {
+	if (entry.author.principal !== "member" || entry.author.member === undefined) return false;
+	const join = joins.get(`${entry.collective}/${entry.author.member}`);
+	return join?.body.kind === "member.join" && join.body.worktree === true;
+}
+
+/** Live claims by other authors whose scope overlaps this claim's (worktree-isolated members never conflict). */
+function overlaps(
+	entry: BoardEntry,
+	entries: ReadonlyArray<BoardEntry>,
+	gone: ReadonlySet<string>,
+	joins: ReadonlyMap<string, BoardEntry>,
+): string[] {
 	if (entry.body.kind !== "claim") return [];
 	const scope = entry.body.scope;
+	const entryWorktree = isWorktreeMember(entry, joins);
 	return entries
 		.filter(
 			(other) =>
@@ -237,6 +253,7 @@ function overlaps(entry: BoardEntry, entries: ReadonlyArray<BoardEntry>, gone: R
 				other.body.kind === "claim" &&
 				!gone.has(other.id) &&
 				authorKey(other) !== authorKey(entry) &&
+				!(entryWorktree && isWorktreeMember(other, joins)) &&
 				other.body.scope.some((peer) => scope.some((mine) => prefixesOverlap(mine, peer))),
 		)
 		.map((other) => other.id);
@@ -254,6 +271,7 @@ interface RenderContext {
 	released: ReadonlySet<string>;
 	proposals: ReadonlyMap<string, string>;
 	submissions: ReadonlyMap<string, ClassifiedSubmission>;
+	joins: ReadonlyMap<string, BoardEntry>;
 	all: ReadonlyArray<BoardEntry>;
 }
 
@@ -275,7 +293,9 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 		case "message":
 			return `${entry.id} message${addressed(entry)}: ${oneLine(body.text)}`;
 		case "claim": {
-			const overlapping = context.released.has(entry.id) ? [] : overlaps(entry, context.all, context.released);
+			const overlapping = context.released.has(entry.id)
+				? []
+				: overlaps(entry, context.all, context.released, context.joins);
 			const note = overlapping.length > 0 ? ` (overlaps ${overlapping.join(", ")})` : "";
 			return `${entry.id} claim ${body.scope.join(" ")}${note}: ${oneLine(body.intent)}${marks(entry, context)}`;
 		}
@@ -296,7 +316,7 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 			const check =
 				body.check === undefined
 					? "check none"
-					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : `=${body.check.value}`}`;
+					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : ` ${body.check.metric ?? "value"}=${body.check.value}`}`;
 			const tag =
 				classified === undefined || classified.classification === "distinct" || classified.source === undefined
 					? "distinct"
@@ -305,7 +325,9 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 						: classified.classification === "derived"
 							? `derived from ${classified.source.member}#${classified.source.id} (after cursor exposure)`
 							: `independent reproduction of ${classified.source.member}#${classified.source.id} (without cursor exposure)`;
-			return `${entry.id} submission tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)} ${check} [${tag}]`;
+			const prefix = body.midRun === true ? "mid-run submission" : "submission";
+			const retention = body.retention === undefined ? "" : ` (${body.retention})`;
+			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check} [${tag}]`;
 		}
 		default:
 			return null;
@@ -337,18 +359,20 @@ function renderGroups(
 	entries: ReadonlyArray<BoardEntry>,
 	all: ReadonlyArray<BoardEntry>,
 	submissions: ReadonlyMap<string, ClassifiedSubmission>,
+	rosterEntries: ReadonlyArray<BoardEntry> = [],
 ): string {
+	const joins = new Map<string, BoardEntry>();
+	for (const entry of [...rosterEntries, ...all])
+		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
 	const context: RenderContext = {
 		states: corroboration(all),
 		disputed: disputed(all),
 		released: released(all),
 		proposals: proposalStates(all),
 		submissions,
+		joins,
 		all,
 	};
-	const joins = new Map<string, BoardEntry>();
-	for (const entry of all)
-		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
 	const groups = new Map<string, { heading: string; lines: string[] }>();
 	for (const entry of entries) {
 		const line = renderLine(entry, context);
@@ -424,7 +448,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 			...(submissionLine !== null ? [submissionLine] : []),
 			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0
-				? [renderGroups(visible, ordered, classifiedSubmissions)]
+				? [renderGroups(visible, ordered, classifiedSubmissions, options.roster?.entries)]
 				: assignments.length === 0 && findings.length === 0 && submissionLine === null
 					? ["No peer contributions yet."]
 					: []),
