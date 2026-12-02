@@ -5,12 +5,11 @@ import {
 	clampPaneShare,
 	fitAnchorRightShare,
 	fitDockColumnStackShare,
-	PARKING_TAB_LABEL,
 	planUtilityPlacement,
 } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import { findOwnedTabByName, MuxError, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
+import { findOwnedTabByName, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -98,19 +97,8 @@ export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
 ): Promise<MuxPaneRef | null> {
-	const {
-		log,
-		now,
-		registry,
-		anchorPaneId,
-		docks,
-		anchorlessParked,
-		ownedTabs,
-		exitedPanes,
-		failedUtilityPanes,
-		attempt,
-		detection,
-	} = ctx;
+	const { log, now, registry, anchorPaneId, docks, ownedTabs, exitedPanes, failedUtilityPanes, attempt, detection } =
+		ctx;
 	const report = reporter(request.onFailure);
 	// Idempotence for docks: a slot that already has a pane answers with it.
 	const dockSlot = request.dock?.slot;
@@ -166,50 +154,14 @@ export async function openUtilityPaneImpl(
 				if (placed === null) return null;
 				ref = placed;
 			} else if (request.where === "background") {
-				if (docks) {
-					ref = await docks.openBackground({
-						cwd: request.cwd,
-						...(env ? { env } : {}),
-						...(request.share !== undefined ? { share: request.share } : {}),
-					});
-				} else {
-					const existingParkedId = anchorlessParked.keys().next().value;
-					let spawned: MuxPaneRef | null = null;
-					if (existingParkedId !== undefined) {
-						try {
-							const pane = await live.paneSplit({
-								direction: "down",
-								targetPaneId: existingParkedId,
-								cwd: request.cwd,
-								focus: false,
-								...(env ? { env } : {}),
-							});
-							spawned = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
-						} catch (error) {
-							if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
-							anchorlessParked.delete(existingParkedId);
-						}
-					}
-					if (spawned === null) {
-						const created = await live.tabCreate({
-							...(detection.self.workspaceId ? { workspaceId: detection.self.workspaceId } : {}),
-							cwd: request.cwd,
-							label: PARKING_TAB_LABEL,
-							focus: false,
-							...(env ? { env } : {}),
-						});
-						spawned = {
-							paneId: created.rootPane.paneId,
-							tabId: created.rootPane.tabId,
-							workspaceId: created.rootPane.workspaceId,
-						};
-					}
-					ref = spawned;
-					anchorlessParked.set(ref.paneId, {
-						tabId: ref.tabId,
-						share: clampPaneShare(request.share ?? 0.5),
-					});
+				if (!docks) {
+					return refusePlacement("cannot open a background pane without an anchor PanCode pane");
 				}
+				ref = await docks.openBackground({
+					cwd: request.cwd,
+					...(env ? { env } : {}),
+					...(request.share !== undefined ? { share: request.share } : {}),
+				});
 			} else if (request.where === "tab") {
 				const tabName = request.tab ?? request.name ?? request.label;
 				const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;

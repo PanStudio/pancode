@@ -82,11 +82,6 @@ export interface MuxOpenUtilityPaneRequest {
 	dock?: { slot: DockSlot; share?: number; hidden?: boolean; minCells?: number };
 }
 
-export interface AnchorlessParkedPane {
-	tabId: string;
-	share: number;
-}
-
 export interface MuxRuntimeContext {
 	detection: MuxDetection;
 	log: MuxLog;
@@ -94,8 +89,6 @@ export interface MuxRuntimeContext {
 	registry: MuxPaneRegistry;
 	anchorPaneId: string | null;
 	docks: DockController | null;
-	/** Tracks parked background panes when no anchor pane (and therefore no dock controller) exists. */
-	anchorlessParked: Map<string, AnchorlessParkedPane>;
 	ownedTabs: Map<string, MuxOwnedTab>;
 	exitedPanes: Map<string, { name: string; kind: MuxPaneKind; tabName: string }>;
 	failedUtilityPanes: Set<string>;
