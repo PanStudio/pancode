@@ -1,5 +1,5 @@
 Tutorial cover stills
-Recorded with PanCode 0.9.2. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == cli-report-preview
 
@@ -33,7 +33,7 @@ nothing listed
 
 ### Environment
 
-- PanCode: 0.9.2
+- PanCode: 0.9.6
 - Platform: linux-x64
 - Node: 24.22
 - Install: npm
@@ -43,11 +43,11 @@ nothing listed
 
 ```pancode-report
 v: 1
-id: rpt_01M8KX4VS31K8SMNNSYF864BBQ
+id: rpt_01M8T2TE2WT67KB0XGG9ES9DYH
 kind: bug
 area: none
 surface: headless
-version: 0.9.2
+version: 0.9.6
 os: linux
 install: npm
 trigger: operator
@@ -80,7 +80,7 @@ dry run: nothing sent
 saved connection mercury (runtime=inception)
   model      mercury-3
   apiKeyEnv  INCEPTION_API_KEY
-  probe ok (6ms) 3 models
+  probe ok (8ms) 3 models
 
 settings written to /home/researcher/.config/pancode/settings.yaml
 warning: INCEPTION_API_KEY is not set in this shell; export it before using connection mercury
@@ -98,27 +98,27 @@ mercury: cached list, not verified live
 
 ~/projects/calibration-lab $ pancode configure --list | sed -n '/Local HTTP/,$p'
 Local HTTP:
-  anthropic-compat key-optional  connections=0
+  anthropic-compat key-optional    connections=0
     Generic Anthropic-compatible · models=listed once connected
-  openai-compat    key-optional  connections=0
+  openai-compat    key-optional    connections=0
     Generic OpenAI-compatible · models=listed once connected
-  lemonade         key-optional  connections=0
+  lemonade         key-optional    connections=0
     Lemonade (OpenAI-compat) · models=listed once connected
-  litellm          key-optional  connections=0
+  litellm          key-optional    connections=0
     LiteLLM gateway · models=listed once connected
-  llamacpp         key-optional  connections=0
+  llamacpp         key-optional    connections=0
     llama.cpp · models=listed once connected
-  lmstudio         key-optional  connections=0
+  lmstudio         key-optional    connections=0
     LM Studio · models=listed once connected
-  ollama           none          connections=0
+  ollama           none            connections=0
     Ollama (native) · models=listed once connected
-  sglang           key-optional  connections=0
+  sglang           key-optional    connections=0
     SGLang · models=listed once connected
-  vllm             key-optional  connections=0
+  vllm             key-optional    connections=0
     vLLM · models=listed once connected
 every registered runtime. run `pancode auth list` for the ones PanCode
-authenticates itself; the rest authenticate through their own tool (claude-cli,
-copilot login) or need no credential.
+authenticates itself; the rest authenticate through their own tool (agy acp
+--login, claude-cli, copilot login) or need no credential.
 ~/projects/calibration-lab $
 
 == cli-flow-trust

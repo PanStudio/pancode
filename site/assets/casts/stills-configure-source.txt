@@ -1,5 +1,5 @@
 Guided setup stills
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == tui-configure-source
 

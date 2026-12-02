@@ -120,8 +120,8 @@
 		{
 			"id": "tui-boot-png",
 			"source": "assets/screenshots/tui-boot.png",
-			"sha256": "4023f29c74a3dea2a19d20137e95f335d68c599514ae248bb4c46a47ddfb227f",
-			"provenance": "Actual capture of PanCode 0.9.1, packed from branch site/v080-sprint at 0d1f36358 ahead of the release and installed with npm install -g, on 2026-11-12. Recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh bubblewrap profile (home /home/researcher, host lab) with its own network namespace, interface.demo on and interface.outputDetail set to detailed. Fixed 120x44 terminal recorded as asciinema v2 and rendered by the site's player in IBM Plex Mono at 2x. Qwen 3.8 27B through a LiteLLM gateway, reached through the capture harness's alias proxy, so the model id shows no host name. Fresh launch in ~/projects/calibration-lab, no prompt sent. Welcome panel, composer and footer (rows 3-24).",
+			"sha256": "ef8275dd0513c711d73a25f561b6ad05de0a4d351de7e353ff149e8193a8f2f7",
+			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
 			"dimensions": {
 				"width": 2268,
 				"height": 1308
@@ -136,13 +136,13 @@
 			"copies": [
 				"site/assets/tui-boot.png"
 			],
-			"capturedVersion": "0.9.1"
+			"capturedVersion": "0.9.6"
 		},
 		{
 			"id": "tui-boot-webp",
 			"source": "assets/screenshots/tui-boot.webp",
-			"sha256": "75c2c27082c8324494cc3d1aea4c99d05f63341126894257df5e6f2be4ebc0e0",
-			"provenance": "Actual capture of PanCode 0.9.1, packed from branch site/v080-sprint at 0d1f36358 ahead of the release and installed with npm install -g, on 2026-11-12. Recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh bubblewrap profile (home /home/researcher, host lab) with its own network namespace, interface.demo on and interface.outputDetail set to detailed. Fixed 120x44 terminal recorded as asciinema v2 and rendered by the site's player in IBM Plex Mono at 2x. Qwen 3.8 27B through a LiteLLM gateway, reached through the capture harness's alias proxy, so the model id shows no host name. Fresh launch in ~/projects/calibration-lab, no prompt sent. Welcome panel, composer and footer (rows 3-24).",
+			"sha256": "fc812cd31a2130e8fc2a822ca5c5291e013c4ed98d3ef0c2799320f7b8f462ba",
+			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
 			"dimensions": {
 				"width": 2268,
 				"height": 1308
@@ -157,7 +157,7 @@
 			"copies": [
 				"site/assets/tui-boot.webp"
 			],
-			"capturedVersion": "0.9.1"
+			"capturedVersion": "0.9.6"
 		},
 		{
 			"id": "gui-conversation-png",
@@ -462,8 +462,8 @@
 		{
 			"id": "animation-fix-a-test",
 			"source": "assets/animations/anim-fix-a-test.gif",
-			"sha256": "bc4c5dc42b43ee8c3adefe89a8a157275b73950c978b2db27ecca5a13cafc111",
-			"provenance": "Rendered by agg from site/assets/casts/anim-fix-a-test.cast, recorded from PanCode 0.9.1 by site/capture/animation.mjs.",
+			"sha256": "c1826ca8330d4e38ebfbf7f7d3aed12bf513b0da988e8b849b7fc0aa288c62c8",
+			"provenance": "Rendered by agg from site/assets/casts/anim-fix-a-test.cast, recorded from PanCode 0.9.6 by site/capture/animation.mjs.",
 			"dimensions": {
 				"width": 897,
 				"height": 694
@@ -473,15 +473,15 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of PanCode on gpt-6-luna: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 5 searches and 2 files, runs the test check and sees 6 pass and 1 fail, edits one line of temperature.mjs, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that all 7 tests passed, in 11s.",
+			"altTextSeed": "Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7.",
 			"representation": "captured-recording",
 			"copies": []
 		},
 		{
 			"id": "animation-model-switch",
 			"source": "assets/animations/anim-model-switch.gif",
-			"sha256": "0704c73531a6bf5a58d8a6b5be969bd926bf10607999934158df4c52e114076a",
-			"provenance": "Rendered by agg from site/assets/casts/anim-model-switch.cast, recorded from PanCode 0.9.1 by site/capture/animation.mjs.",
+			"sha256": "9634bc92ad2674ad50efad34d2b83ec166e75332ff4f26b47051ebefd1b9ce73",
+			"provenance": "Rendered by agg from site/assets/casts/anim-model-switch.cast, recorded from PanCode 0.9.6 by site/capture/animation.mjs.",
 			"dimensions": {
 				"width": 897,
 				"height": 694
@@ -491,15 +491,15 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+			"altTextSeed": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 25 models on the copilot connection, and claude-opus-5.5 and gemini-4-neon are chosen in turn by typing the name, changing the status bar's model each time and its context size from 272k to 200k, before typing luna returns the session to gpt-6-luna at 272k.",
 			"representation": "captured-recording",
 			"copies": []
 		},
 		{
 			"id": "animation-api-fix",
 			"source": "assets/animations/anim-api-fix.gif",
-			"sha256": "6f204bea87ec32ff266707dfec58f3a0b7ccbed18807359d54bb4988145b27c8",
-			"provenance": "Rendered by agg from site/assets/casts/anim-api-fix.cast, recorded from PanCode 0.9.1 by site/capture/animation.mjs.",
+			"sha256": "38aeb7843cab3bd731c20b151f83b8a50f8d6625214f7a8ba45a93b537b74209",
+			"provenance": "Rendered by agg from site/assets/casts/anim-api-fix.cast, recorded from PanCode 0.9.6 by site/capture/animation.mjs.",
 			"dimensions": {
 				"width": 897,
 				"height": 694
@@ -509,15 +509,15 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of PanCode on gpt-6-luna in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos explores with 6 searches and 3 files, edits one line of src/paginate.ts, runs the test check with exit 0, and explains that paginate used Math.floor and reported 2 pages for 25 books at 10 per page, so it changed it to Math.ceil and the full test check passes, 7/7, in 11s.",
+			"altTextSeed": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests.",
 			"representation": "captured-recording",
 			"copies": []
 		},
 		{
 			"id": "animation-api-models",
 			"source": "assets/animations/anim-api-models.gif",
-			"sha256": "2f95ecadd44ee6d955a9a39b02bbd60e1bd701de1f6174096a88b7a5ae8a756c",
-			"provenance": "Rendered by agg from site/assets/casts/anim-api-models.cast, recorded from PanCode 0.9.1 by site/capture/animation.mjs.",
+			"sha256": "1393def1c3e8d168cc93440ecf585d61795a2591586495f290215755f110fe96",
+			"provenance": "Rendered by agg from site/assets/casts/anim-api-models.cast, recorded from PanCode 0.9.6 by site/capture/animation.mjs.",
 			"dimensions": {
 				"width": 897,
 				"height": 694
@@ -527,7 +527,7 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+			"altTextSeed": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 25 models on the copilot connection, and claude-opus-5.5 and gemini-4-neon are chosen in turn by typing the name, changing the status bar's model each time and its context size from 272k to 200k, before typing luna returns the session to gpt-6-luna at 272k.",
 			"representation": "captured-recording",
 			"copies": []
 		}
