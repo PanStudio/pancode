@@ -358,6 +358,78 @@ function buildCompeteJudgeRequest(input: {
 	};
 }
 
+function captureCompeteCandidates(input: {
+	deps: RegisteredDispatchToolDeps;
+	base: DispatchRequest;
+	group: string;
+	root: string;
+	worktrees: ReadonlyArray<CandidateWorktree>;
+	candidateRuns: ReadonlyArray<CompletedRun>;
+}) {
+	const { deps, base, group, root, worktrees, candidateRuns } = input;
+	const stats = worktrees.map((worktree, index) => {
+		const candidate = candidateRuns[index];
+		const receipt = candidate?.receipt;
+		const failed = receipt !== undefined && isPipelineStepFailure(receipt);
+		if (candidate !== undefined && candidate.readOnly !== true) {
+			// Without a write record whose tool trail was complete the host cannot
+			// tell the candidate's new files from its byproducts, so it takes them all.
+			const attribution = deps.dispatch.observedRunWriteAttribution?.(candidate.receipt.runId) ?? null;
+			const recorded =
+				attribution === null || (attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
+					? null
+					: attribution.recorded;
+			const authored = extractStructuredCommitAuthorship(receipt?.output);
+			const commitMessage =
+				taskWorktreeCommitMessage({
+					task: base.task,
+					partial: failed,
+					commitMessage: authored.commitMessage,
+					summary: authored.summary,
+				}) ?? `pancode compete ${group} candidate ${worktree.index}`;
+			const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
+			const mergeRoots =
+				baseWriteRoots !== undefined && baseWriteRoots.length > 0
+					? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
+					: undefined;
+			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
+			const left = leftUncommittedReport(
+				committed.outsideRoots.length > 0
+					? [...committed.leftUncommitted, ...committed.outsideRoots]
+					: committed.leftUncommitted,
+			);
+			if (left !== undefined) candidate.leftUncommitted = left;
+		}
+		const diffStat = candidateDiffStat(root, worktree.branch);
+		return failed ? `builder failed (${diffStat})` : diffStat;
+	});
+	const candidateEvidence = candidateRuns.map((run, index) => {
+		const worktree = worktrees[index];
+		return {
+			receipt: run.receipt,
+			resultPath: runResultPath(run.receipt),
+			diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
+		};
+	});
+	const preservedDiffs: PreservedCandidateDiff[] = [];
+	for (let index = 0; index < candidateRuns.length; index += 1) {
+		const worktree = worktrees[index];
+		const run = candidateRuns[index];
+		const diff = candidateEvidence[index]?.diff ?? null;
+		if (worktree === undefined || run === undefined || diff === null || diff.stat === "no changes") continue;
+		const bounded = truncateCandidateDiff(diff.patch);
+		preservedDiffs.push({
+			candidate: worktree.index,
+			runId: run.receipt.runId,
+			ref: workspaceCheckpointRef("compete", `${group}:${worktree.index}`),
+			stat: diff.stat,
+			diff: bounded.diff,
+			truncated: bounded.truncated,
+		});
+	}
+	return { stats, candidateEvidence, preservedDiffs };
+}
+
 /**
  * Best-of-N compete: N candidate builders run the same task in isolated
  * scratch git worktrees, each candidate's work is committed on its branch, a
@@ -602,67 +674,14 @@ export async function runCompete(
 				: observedIsolation;
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
-			const stats = worktrees.map((worktree, index) => {
-				const candidate = candidateRuns[index];
-				const receipt = candidate?.receipt;
-				const failed = receipt !== undefined && isPipelineStepFailure(receipt);
-				if (candidate !== undefined && candidate.readOnly !== true) {
-					// Without a write record whose tool trail was complete the host cannot
-					// tell the candidate's new files from its byproducts, so it takes them all.
-					const attribution = deps.dispatch.observedRunWriteAttribution?.(candidate.receipt.runId) ?? null;
-					const recorded =
-						attribution === null ||
-						(attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
-							? null
-							: attribution.recorded;
-					const authored = extractStructuredCommitAuthorship(receipt?.output);
-					const commitMessage =
-						taskWorktreeCommitMessage({
-							task: base.task,
-							partial: failed,
-							commitMessage: authored.commitMessage,
-							summary: authored.summary,
-						}) ?? `pancode compete ${group} candidate ${worktree.index}`;
-					const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
-					const mergeRoots =
-						baseWriteRoots !== undefined && baseWriteRoots.length > 0
-							? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
-							: undefined;
-					const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
-					const left = leftUncommittedReport(
-						committed.outsideRoots.length > 0
-							? [...committed.leftUncommitted, ...committed.outsideRoots]
-							: committed.leftUncommitted,
-					);
-					if (left !== undefined) candidate.leftUncommitted = left;
-				}
-				const diffStat = candidateDiffStat(root, worktree.branch);
-				return failed ? `builder failed (${diffStat})` : diffStat;
+			const { stats, candidateEvidence, preservedDiffs } = captureCompeteCandidates({
+				deps,
+				base,
+				group,
+				root,
+				worktrees,
+				candidateRuns,
 			});
-			const candidateEvidence = candidateRuns.map((run, index) => {
-				const worktree = worktrees[index];
-				return {
-					receipt: run.receipt,
-					resultPath: runResultPath(run.receipt),
-					diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
-				};
-			});
-			const preservedDiffs: PreservedCandidateDiff[] = [];
-			for (let index = 0; index < candidateRuns.length; index += 1) {
-				const worktree = worktrees[index];
-				const run = candidateRuns[index];
-				const diff = candidateEvidence[index]?.diff ?? null;
-				if (worktree === undefined || run === undefined || diff === null || diff.stat === "no changes") continue;
-				const bounded = truncateCandidateDiff(diff.patch);
-				preservedDiffs.push({
-					candidate: worktree.index,
-					runId: run.receipt.runId,
-					ref: workspaceCheckpointRef("compete", `${group}:${worktree.index}`),
-					stat: diff.stat,
-					diff: bounded.diff,
-					truncated: bounded.truncated,
-				});
-			}
 			const judgePacket = buildCompeteJudgePacket(worktrees, candidateEvidence);
 			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
 				boardCloseOutcome = nextWinner !== null ? "succeeded" : "failed";
