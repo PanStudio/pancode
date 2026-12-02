@@ -129,37 +129,65 @@ export function hasChainedHubOperators(command: string, depth = 0): boolean {
 	return typeof inner === "string" && hasChainedHubOperators(inner, depth + 1);
 }
 
+interface ParsedPancodeInvocation {
+	resource: string;
+	args: ShellToken[];
+	braceResource: boolean;
+}
+
+function parsePancodeInvocation(
+	segment: ReadonlyArray<ShellToken>,
+	rawCommand: string,
+): ParsedPancodeInvocation | null {
+	const words = shellCommandWords(segment);
+	const argv = words.map((token) => token.value);
+	const index = commandTokenIndex(argv);
+	if (index === null) return null;
+	let tokenArgs = words.slice(index);
+	const executable = basenameToken(tokenArgs[0]?.value);
+	if (executable === "npx" || (executable === "npm" && tokenArgs[1]?.value === "exec")) {
+		tokenArgs = tokenArgs.slice(executable === "npm" ? 2 : 1);
+		while (tokenArgs[0]?.value.startsWith("-")) tokenArgs = tokenArgs.slice(1);
+	}
+	const program = tokenArgs[0]?.value ?? "";
+	if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
+		// The checked-in and built entry points are also operator CLIs.
+		if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(tokenArgs[1]?.value ?? "")) return null;
+		tokenArgs = tokenArgs.slice(2);
+	} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
+		tokenArgs = tokenArgs.slice(1);
+	} else return null;
+	if (tokenArgs.some((token) => token.value === "--version" || token.value === "-v")) return null;
+	let rootHelp = false;
+	let firstRootFlag: string | undefined;
+	while (tokenArgs[0]?.value.startsWith("-")) {
+		const flag = tokenArgs[0].value;
+		// Startup flags are consumed before dispatch. Help is terminal only
+		// when it is the first flag left in the root dispatcher's argv.
+		if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
+		rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
+		tokenArgs = tokenArgs.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
+	}
+	if (rootHelp) return null;
+	const first = tokenArgs[0];
+	if (first === undefined) return null;
+	// Unquoted brace expansion in the resource name (`pancode {hub,skills} ...`) cannot be ruled read-only.
+	if (first.value.includes("{") && (!first.quoted || hasUnquotedMeta(rawCommand, /\{/u))) {
+		return { resource: first.value, args: tokenArgs.slice(1), braceResource: true };
+	}
+	// `pancode dev archive` dispatches to `pancode archive`.
+	if (tokenArgs[0]?.value === "dev" && tokenArgs[1]?.value === "archive") tokenArgs = tokenArgs.slice(1);
+	const resource = tokenArgs[0]?.value;
+	if (resource === undefined) return null;
+	return { resource, args: tokenArgs.slice(1), braceResource: false };
+}
+
 /** True when `command` invokes `pancode extensions test` or `validate`, which execute package code rather than mutating hub state. */
 export function invokesExtensionPackageCode(command: string): boolean {
 	for (const segment of expandedShellSegments(command)) {
-		const words = shellCommandWords(segment);
-		const argv = words.map((token) => token.value);
-		const index = commandTokenIndex(argv);
-		if (index === null) continue;
-		let tokenArgs = words.slice(index);
-		const executable = basenameToken(tokenArgs[0]?.value);
-		if (executable === "npx" || (executable === "npm" && tokenArgs[1]?.value === "exec")) {
-			tokenArgs = tokenArgs.slice(executable === "npm" ? 2 : 1);
-			while (tokenArgs[0]?.value.startsWith("-")) tokenArgs = tokenArgs.slice(1);
-		}
-		const program = tokenArgs[0]?.value ?? "";
-		if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
-			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(tokenArgs[1]?.value ?? "")) continue;
-			tokenArgs = tokenArgs.slice(2);
-		} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
-			tokenArgs = tokenArgs.slice(1);
-		} else continue;
-		if (tokenArgs.some((token) => token.value === "--version" || token.value === "-v")) continue;
-		while (tokenArgs[0]?.value.startsWith("-")) {
-			const flag = tokenArgs[0].value;
-			if (flag === "--help" || flag === "-h") {
-				tokenArgs = [];
-				break;
-			}
-			tokenArgs = tokenArgs.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
-		}
-		if (tokenArgs[0]?.value !== "extensions") continue;
-		const rest = tokenArgs.slice(1).map((token) => token.value);
+		const parsed = parsePancodeInvocation(segment, command);
+		if (parsed === null || parsed.braceResource || parsed.resource !== "extensions") continue;
+		const rest = parsed.args.map((token) => token.value);
 		if (rest.includes("--help") || rest.includes("-h")) continue;
 		const verb = firstPositionalVerb(rest, ["--kind", "--from", "--model", "--session-tokens"]);
 		if (verb === "test" || verb === "validate") return true;
@@ -175,42 +203,13 @@ export function invokesExtensionPackageCode(command: string): boolean {
  */
 export function invokesPancodeSkillMutation(command: string, excludeHub = false): boolean {
 	for (const segment of expandedShellSegments(command)) {
-		const words = shellCommandWords(segment);
-		const argv = words.map((token) => token.value);
-		const index = commandTokenIndex(argv);
-		if (index === null) continue;
-		let tokenArgs = words.slice(index);
-		const executable = basenameToken(tokenArgs[0]?.value);
-		if (executable === "npx" || (executable === "npm" && tokenArgs[1]?.value === "exec")) {
-			tokenArgs = tokenArgs.slice(executable === "npm" ? 2 : 1);
-			while (tokenArgs[0]?.value.startsWith("-")) tokenArgs = tokenArgs.slice(1);
+		const parsed = parsePancodeInvocation(segment, command);
+		if (parsed === null) continue;
+		if (parsed.braceResource) {
+			if (!excludeHub) return true;
+			continue;
 		}
-		const program = tokenArgs[0]?.value ?? "";
-		if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
-			// The checked-in and built entry points are also operator CLIs.
-			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(tokenArgs[1]?.value ?? "")) continue;
-			tokenArgs = tokenArgs.slice(2);
-		} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
-			tokenArgs = tokenArgs.slice(1);
-		} else continue;
-		if (tokenArgs.some((token) => token.value === "--version" || token.value === "-v")) continue;
-		let rootHelp = false;
-		let firstRootFlag: string | undefined;
-		while (tokenArgs[0]?.value.startsWith("-")) {
-			const flag = tokenArgs[0].value;
-			// Startup flags are consumed before dispatch. Help is terminal only
-			// when it is the first flag left in the root dispatcher's argv.
-			if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
-			rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
-			tokenArgs = tokenArgs.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
-		}
-		if (rootHelp) continue;
-		// Unquoted brace expansion in the resource name (`pancode {hub,skills} ...`) cannot be ruled read-only.
-		if (!excludeHub && tokenArgs[0]?.value.includes("{") && (!tokenArgs[0].quoted || hasUnquotedMeta(command, /\{/u)))
-			return true;
-		// `pancode dev archive` dispatches to `pancode archive`.
-		if (tokenArgs[0]?.value === "dev" && tokenArgs[1]?.value === "archive") tokenArgs = tokenArgs.slice(1);
-		const resource = tokenArgs[0]?.value;
+		const { resource, args } = parsed;
 		if (
 			resource !== "skills" &&
 			resource !== "hub" &&
@@ -221,7 +220,7 @@ export function invokesPancodeSkillMutation(command: string, excludeHub = false)
 		)
 			continue;
 		if (excludeHub && resource === "hub") continue;
-		if (resourceCliMutatesSkills(resource, tokenArgs.slice(1), !excludeHub, command)) return true;
+		if (resourceCliMutatesSkills(resource, args, !excludeHub, command)) return true;
 	}
 	return false;
 }
