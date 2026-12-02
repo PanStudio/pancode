@@ -60,6 +60,7 @@ import {
 	admitLandCall,
 	announceOverlappingWriteRoots,
 	COMPETE_NO_REVIEW_MESSAGE,
+	COMPETE_SELECT_ONLY_MESSAGE,
 	COMPETE_SINGLE_TASK_MESSAGE,
 	competeSettingsFromArgs,
 	councilSettingsFromArgs,
@@ -288,7 +289,13 @@ export function prepareStrippedArguments(
 	if (mode === "compete" && (parsed.requests.length !== 1 || parsed.requests[0] === undefined)) {
 		return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 	}
-	const competeResult = mode === "compete" ? competeSettingsFromArgs(args) : undefined;
+	if (mode !== "compete" && args.select !== undefined) {
+		return shapeRejection(args, COMPETE_SELECT_ONLY_MESSAGE);
+	}
+	const competeResult =
+		mode === "compete"
+			? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? deps.getWorkspaceRoot?.() ?? process.cwd())
+			: undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
 	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
 	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
