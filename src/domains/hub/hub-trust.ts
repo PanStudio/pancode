@@ -336,6 +336,10 @@ function hubIndexNeedsRefresh(options: { now?: () => Date; stateDir?: string } =
 
 /** One line naming the reason and the kept sequence. */
 export function describeRefusal(result: Extract<HubRefreshResult, { ok: false }>): string {
+	if (result.reason === "unreachable" && /\bHTTP 404\b/u.test(result.message) && !result.kept) {
+		const url = /https?:\/\/\S+/u.exec(result.message)?.[0]?.replace(/[.,;:]+$/u, "") ?? configuredHubIndexUrl();
+		return `using the bundled hub index (remote index not published at ${url || "the configured URL"})`;
+	}
 	const kept = result.kept ? `keeping sequence ${result.kept.indexSequence}` : "no verified index kept";
 	return `The hub index not refreshed (${result.reason}): ${result.message}; ${kept}`;
 }
