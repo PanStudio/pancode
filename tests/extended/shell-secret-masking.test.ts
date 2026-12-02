@@ -129,9 +129,9 @@ it("masks a value assigned to a secret variable name, even split across writes, 
 it("masks AWS configure set credentials without hiding the region", () => {
 	strictEqual(
 		redactSecretString(
-			"aws configure set aws_secret_access_key example-short; aws configure set aws_session_token 'example token'; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key flagged-example; aws configure set profile.dev.aws_session_token dotted-example",
+			"aws configure set aws_secret_access_key example-short; aws configure set aws_session_token 'example token'; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key flagged-example; aws configure set profile.dev.aws_session_token dotted-example; aws configure --profile p set aws_secret_access_key between-example",
 		),
-		"aws configure set aws_secret_access_key [redacted]; aws configure set aws_session_token [redacted]; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key [redacted]; aws configure set profile.dev.aws_session_token [redacted]",
+		"aws configure set aws_secret_access_key [redacted]; aws configure set aws_session_token [redacted]; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key [redacted]; aws configure set profile.dev.aws_session_token [redacted]; aws configure --profile p set aws_secret_access_key [redacted]",
 	);
 });
 

@@ -141,7 +141,7 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	{
 		kind: "cli-password",
 		re: new RegExp(
-			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|aws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+))${CLI_PASSWORD_VALUE}`,
+			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|aws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+${CONFIGURE_FLAGS}set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+))${CLI_PASSWORD_VALUE}`,
 			"g",
 		),
 		keepsHead: true,

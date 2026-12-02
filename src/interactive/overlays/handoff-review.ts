@@ -93,7 +93,6 @@ export function openHandoffReviewOverlay(
 	let route: string | null = null;
 	const now = options.now ?? Date.now;
 	const openedAt = now();
-	const animate = motionEnabled();
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
 	let settled = false;
 	// One Markdown render per (document, width, skin): the review is read for
@@ -116,11 +115,13 @@ export function openHandoffReviewOverlay(
 			theme.fg("decisionConsequence", consequence),
 		];
 		if (preparing) {
-			const stamp = animate ? now() : openedAt;
-			const elapsed = animate ? `${formatWaitClock(stamp - openedAt)} ${GLYPH.sep} ` : "";
+			const stamp = now();
 			const status = theme.fg(
 				"activity",
-				wordCut(`${activityCue(stamp, animate)} ${elapsed}${PREPARATION_WORDS[stage]}`, inner),
+				wordCut(
+					`${activityCue(stamp)} ${formatWaitClock(stamp - openedAt)} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`,
+					inner,
+				),
 			);
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
 			const room = budget - 1;
@@ -162,14 +163,16 @@ export function openHandoffReviewOverlay(
 		return islandFrame(theme, face, island, null);
 	});
 
-	// Preparation alone must not trigger motion when the operator asks for a static surface.
-	let clock: ReturnType<typeof setInterval> | null =
-		preparing && animate
-			? setInterval(() => {
+	// Nothing else redraws an idle screen, so the wait's clock keeps its own time; without motion it ticks once a second.
+	let clock: ReturnType<typeof setInterval> | null = preparing
+		? setInterval(
+				() => {
 					body.touch();
 					tui.requestRender();
-				}, ACTIVITY_STEP_MS)
-			: null;
+				},
+				motionEnabled() ? ACTIVITY_STEP_MS : 1000,
+			)
+		: null;
 	clock?.unref?.();
 	const stopClock = (): void => {
 		if (clock !== null) clearInterval(clock);
