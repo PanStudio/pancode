@@ -1292,6 +1292,7 @@ export function renderStatusLineParts(
 					state.compactKeysDoor ? 1 : 0,
 					state.fleetBandVisible ? 1 : 0,
 					state.fleetBoardOpen ? 1 : 0,
+					state.approvalDocked ? 1 : 0,
 					state.whisper ?? "",
 					state.contextualMoment ?? "",
 					state.workspaceLine ?? "",
@@ -1302,7 +1303,7 @@ export function renderStatusLineParts(
 	if (memoKey !== null && lastMemo !== null && lastMemo.key === memoKey) return lastMemo.parts;
 
 	const theme = themeOverride ?? pancodeTheme();
-	const surfaceOwnsKeys = keyContext === "surface";
+	const surfaceOwnsKeys = keyContext === "surface" || state.approvalDocked === true;
 	const reduced = w < FOOTER_W1_CELLS || terminalRows < FOOTER_H1_ROWS || surfaceOwnsKeys;
 	const showRow2 = !deckOpen && policy.hintRow && !reduced;
 	const staticMemo =
@@ -1359,7 +1360,7 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: true,
+				includePhase: state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),
