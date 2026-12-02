@@ -241,12 +241,12 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		gradeFacts.assurance = assuranceFact;
 		applyGrade(grade(gradeContract, gradeFacts));
 	}
-	// Its branch is kept like a host-rejected one, committed for the operator's one land command.
+	// Its branch is kept like any failed verification, committed for the operator's one land command.
 	const assuranceHeld = req.taskWorktree !== undefined && attempt.outcomeCode === "assurance_compromised";
-	// Any worktree run whose worker finished cleanly but failed host verification or contract grading
+	// Any worktree run whose worker finished cleanly but failed host verification or post-worker grading
 	// commits its edits onto its preserved branch (whether apply is merge or preserve) so every
 	// finished worktree worker hands back one committed shape (#94).
-	const hostRejectedMerge = req.taskWorktree !== undefined && workerSucceeded && settling.finalOutcome !== "succeeded";
+	const failedVerification = req.taskWorktree !== undefined && workerSucceeded && settling.finalOutcome !== "succeeded";
 	// A worker stopped at its tool-call cap, or one that reported it did not
 	// finish, commits what it changed on its preserved branch as a partial
 	// result: never merged, never dropped.
@@ -287,7 +287,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		withheldVerdict,
 		mergeWithheld,
 		assuranceHeld,
-		hostRejectedMerge,
+		failedVerification,
 		cappedPartial,
 		onAccounted,
 		landingAttempted,
