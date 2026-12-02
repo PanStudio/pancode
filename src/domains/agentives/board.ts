@@ -94,16 +94,11 @@ function runOf(entry: BoardEntry): string | undefined {
 function corroboration(entries: ReadonlyArray<BoardEntry>): Map<string, CorroborationState> {
 	const seenByRun = new Map<string, number>();
 	const seenByMember = new Map<string, number>();
-	const noteSeen = (run: string | undefined, member: string, seen: number): void => {
-		if (run !== undefined) seenByRun.set(run, Math.max(seenByRun.get(run) ?? 0, seen));
-		seenByMember.set(member, Math.max(seenByMember.get(member) ?? 0, seen));
-	};
-	for (const entry of entries) {
-		if (entry.body.kind === "submission") {
-			noteSeen(entry.body.run, `${entry.collective}/${entry.body.member}`, entry.body.seen);
-		} else if (entry.body.kind === "attempt.end" && entry.body.seen !== undefined) {
-			noteSeen(entry.body.run, `${entry.collective}/${entry.body.member}`, entry.body.seen);
-		}
+	for (const { collective, body } of entries) {
+		if ((body.kind !== "submission" && body.kind !== "attempt.end") || body.seen === undefined) continue;
+		const member = `${collective}/${body.member}`;
+		if (body.run !== undefined) seenByRun.set(body.run, Math.max(seenByRun.get(body.run) ?? 0, body.seen));
+		seenByMember.set(member, Math.max(seenByMember.get(member) ?? 0, body.seen));
 	}
 	const runsByPath = new Map<string, Map<string, { seq: number; member?: string }>>();
 	for (const entry of entries) {
