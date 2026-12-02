@@ -21,7 +21,7 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
-import { ownerIdentity, ownerIsThisProcess } from "../process-identity.js";
+import { ownerIdentity } from "../process-identity.js";
 import { withStateFileLockSync } from "../state-file-lock.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
@@ -56,6 +56,7 @@ import {
 	moveCorruptRecordAside,
 	type OwnerHolders,
 	readOwnerHolders,
+	releaseOwnerHolds,
 	writeOwnerHolders,
 } from "./owner-holders.js";
 import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
@@ -1732,36 +1733,7 @@ function holdAbsentGitConfigFiles(candidates: ReadonlyArray<string>): () => void
 	return () => {
 		if (released) return;
 		released = true;
-		try {
-			withStateFileLockSync(recordPath, () => {
-				const holders = readOwnerHolders(recordPath);
-				if (holders === "corrupt") {
-					// Move aside without removing any file so another live holder's placeholder stays intact.
-					moveCorruptRecordAside(recordPath);
-					return;
-				}
-				for (const file of heldFiles) {
-					const list = holders[file];
-					if (!list) continue;
-					const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
-					if (idx !== -1) list.splice(idx, 1);
-				}
-				const next: OwnerHolders = {};
-				const toRemove = new Set<string>();
-				for (const [file, list] of Object.entries(holders)) {
-					const live = list.filter(isHolderLive);
-					if (live.length > 0) next[file] = live;
-					else toRemove.add(file);
-				}
-				// Remove inside the lock before updating the record so no concurrent launch races unlink and a crash cannot orphan them.
-				for (const file of toRemove) {
-					removeGitConfigPlaceholder(file);
-				}
-				writeOwnerHolders(recordPath, next);
-			});
-		} catch {
-			// Release runs from child exit listeners; leave any unremoved placeholder for the next sweep instead of throwing.
-		}
+		releaseOwnerHolds(recordPath, heldFiles, self, removeGitConfigPlaceholder);
 	};
 }
 

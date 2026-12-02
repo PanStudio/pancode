@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync, renameSync } from "node:fs";
-import { type OwnerIdentity, ownerState } from "../process-identity.js";
+import { type OwnerIdentity, ownerIsThisProcess, ownerState } from "../process-identity.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
+import { withStateFileLockSync } from "../state-file-lock.js";
 
 /** Map from managed host path to the live process identities holding it. */
 export type OwnerHolders = Record<string, OwnerIdentity[]>;
@@ -74,5 +75,54 @@ export function moveCorruptRecordAside(recordPath: string): boolean {
 	} catch {
 		// Leave the record alone if renaming fails; callers fail closed without overwriting or deleting it.
 		return false;
+	}
+}
+
+/**
+ * Release `self`'s holds on `held` in `recordPath` under the state file lock, removing any recorded path
+ * whose live holders drop to zero (including dead-owner holds left by crashed processes) via `remove`.
+ * Non-throwing: callers run this from child exit listeners.
+ */
+export function releaseOwnerHolds(
+	recordPath: string,
+	held: ReadonlyArray<string>,
+	self: OwnerIdentity,
+	remove: (entryPath: string) => void,
+): void {
+	try {
+		withStateFileLockSync(recordPath, () => {
+			const holders = readOwnerHolders(recordPath);
+			if (holders === "corrupt") {
+				// Move aside without removing any path so another live holder's entry stays intact.
+				moveCorruptRecordAside(recordPath);
+				return;
+			}
+			// Only drop entries whose record actually lived in this file: if a corrupt record was moved aside
+			// after hold, a missing entry leaves the path alone so another live holder is not detached.
+			for (const entryPath of held) {
+				const list = holders[entryPath];
+				if (!list) continue;
+				const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
+				if (idx !== -1) list.splice(idx, 1);
+			}
+			const next: OwnerHolders = {};
+			const toRemove = new Set<string>();
+			for (const [entryPath, list] of Object.entries(holders)) {
+				const live = list.filter(isHolderLive);
+				if (live.length > 0) next[entryPath] = live;
+				else toRemove.add(entryPath);
+			}
+			// Remove inside the lock before updating the record so no concurrent launch races removal and a crash cannot orphan entries.
+			for (const entryPath of toRemove) {
+				try {
+					remove(entryPath);
+				} catch {
+					// Runs from a child's exit listener; a missing, non-empty, or operator-owned path stays.
+				}
+			}
+			writeOwnerHolders(recordPath, next);
+		});
+	} catch {
+		// Release runs from child exit listeners; leave any unremoved entry for the next sweep instead of throwing.
 	}
 }
