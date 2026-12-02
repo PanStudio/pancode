@@ -472,9 +472,10 @@ export function removeUnknownProjectSettingsKeys(
 			options?.renameSuggested === true,
 		);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
-		// Re-trust automatically only when effective settings are unchanged; a value-changing rename
-		// leaves the project settings untrusted for explicit operator review.
-		if (settingsUnchanged !== true) {
+		// Re-trust automatically only on pure removal where effective settings cannot change;
+		// any key rename activates a project-layer key (even if its value matches DEFAULT_SETTINGS,
+		// it can now override user settings.yaml) and must leave project settings untrusted for /trust.
+		if (settingsUnchanged !== true || (result.renamed?.length ?? 0) > 0) {
 			return {
 				...result,
 				trustNotice: "project settings changed by doctor --fix: review and re-trust with /trust",
