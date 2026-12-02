@@ -333,11 +333,9 @@ export class PancodeEditor extends Editor {
 	private static readonly DOCK_GUTTER = 2;
 
 	private railState(mode: ComposerMode): EditorRailState {
-		const attention = mode === "CONFIRM";
 		return {
-			phase: attention ? "attention" : mode !== "MESSAGE" ? "working" : "idle",
 			yolo: this.chrome.getAutonomy?.() === "yolo",
-			...(attention ? { tone: "attentionRail" as const } : {}),
+			...(mode === "CONFIRM" ? { tone: "attentionRail" as const } : {}),
 		};
 	}
 
@@ -1078,7 +1076,6 @@ export class PancodeEditor extends Editor {
 		if (docked !== null && !docked.keepComposer) {
 			this.autocompleteDockOpen = false;
 			const rail: EditorRailState = {
-				phase: docked.frame.dockAwaitingInput?.() === true ? "attention" : "idle",
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
