@@ -8,7 +8,7 @@
 
 import { formatCountdown } from "../core/format-time.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { GLYPH, keyName, type PancodeTheme, padAnsi, positionRow, toneRole } from "./theme/index.js";
+import { compactKeyLabel, GLYPH, type PancodeTheme, padAnsi, positionRow, toneRole } from "./theme/index.js";
 import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 
 /** The island's frame: a border cell and a space on each side. */
@@ -38,6 +38,7 @@ export interface IslandButton {
 	label: readonly [string, string];
 	key: string;
 	dimmed?: boolean;
+	tone?: "error";
 }
 
 /** Where the face's window stands. The island writes it, so the keys can scroll it and Enter waits for the buttons. */
@@ -97,31 +98,37 @@ export function islandVerdict(theme: PancodeTheme, said: string, risk: IslandRis
 	return gap >= 2 ? [`${said}${" ".repeat(gap)}${tag}`] : wrapTextWithAnsi(`${tag}  ${said}`, width);
 }
 
-/** One row of prose, cut after the last whole word that fits. */
-export function wordCut(text: string, width: number): string {
-	if (visibleWidth(text) <= width) return text;
-	const head = truncateToWidth(text, Math.max(1, width - visibleWidth(GLYPH.ellipsis)), "", false);
+/** One row of prose, cut after the last whole word that fits; when `quoted`, keeps the closing quote. */
+export function wordCut(text: string, width: number, quoted = false): string {
+	const open = quoted ? GLYPH.quoteOpen : "";
+	const close = quoted ? GLYPH.quoteClose : "";
+	const whole = `${open}${text}${close}`;
+	if (visibleWidth(whole) <= width) return whole;
+	const budget = Math.max(1, width - visibleWidth(open) - visibleWidth(GLYPH.ellipsis) - visibleWidth(close));
+	const head = truncateToWidth(text, budget, "", false);
 	const space = head.lastIndexOf(" ");
-	return `${space > 0 ? head.slice(0, space) : head}${GLYPH.ellipsis}`;
+	return `${open}${space > 0 ? head.slice(0, space) : head}${GLYPH.ellipsis}${close}`;
 }
 
 /**
- * One answer as a button. The one Enter presses is lit inverse in the card's risk hue, so the default reads as the
- * default and a high-risk default is a red button; a button Enter cannot press yet goes quiet and is not lit.
+ * One answer bar item. The one Enter presses is lit inverse in the card's risk hue, so the default reads as the
+ * default and a high-risk default is a red button; secondary answers sit quietly beside it in conversational notation
+ * (`↵ Allow   Esc deny   Alt+X end turn`), and a button Enter cannot press yet goes quiet and is not lit.
  */
 function button(theme: PancodeTheme, entry: IslandButton, risk: IslandRisk, short: boolean): string {
 	const label = entry.label[short ? 1 : 0];
-	const key = keyName(entry.key);
+	const key = compactKeyLabel(entry.key);
 	const lit = entry.key === "Enter" && entry.dimmed !== true;
-	if (theme.depth === "none")
-		return theme.style("body", `[${lit ? GLYPH.cursor : " "}${label}  ${key} ]`, { bold: lit });
-	if (lit) return theme.paint(` ${label}  ${key} `, { fg: toneRole(risk), inverse: true, bold: true });
-	const bg = "selectionBackground";
-	const quiet = entry.dimmed === true;
-	return `${theme.paint(` ${label}  `, { fg: quiet ? "annotation" : "body", bg, bold: !quiet })}${theme.paint(`${key} `, { fg: "annotation", bg })}`;
+	if (lit) {
+		if (theme.depth === "none") return theme.style("body", `[${GLYPH.cursor}${key} ${label}]`, { bold: true });
+		return theme.paint(` ${key} ${label} `, { fg: toneRole(risk), inverse: true, bold: true });
+	}
+	if (entry.dimmed === true) return theme.fg("annotation", `${key} ${label}`);
+	const verbRole = entry.tone === "error" ? "error" : "body";
+	return `${theme.fg("annotation", key)} ${theme.fg(verbRole, label)}`;
 }
 
-/** The buttons on as few rows as they take, short words only when the long ones would wrap, the reading keys at the right. */
+/** Single answer bar on as few rows as it takes, short words only when needed, quiet reading keys at the right. */
 export function islandButtons(
 	theme: PancodeTheme,
 	entries: ReadonlyArray<IslandButton>,
@@ -129,23 +136,26 @@ export function islandButtons(
 	reading: ReadonlyArray<{ key: string; verb: string }>,
 	width: number,
 ): { rows: string[]; readingOnCard: boolean } {
+	const spacer = width >= 90 ? "   " : "  ";
 	const long = entries.map((entry) => button(theme, entry, risk, false));
-	const parts = visibleWidth(long.join("  ")) <= width ? long : entries.map((entry) => button(theme, entry, risk, true));
+	const parts =
+		visibleWidth(long.join(spacer)) <= width ? long : entries.map((entry) => button(theme, entry, risk, true));
 	const rows: string[] = [];
 	let row = "";
 	for (const part of parts) {
-		const joined = row.length === 0 ? part : `${row}  ${part}`;
+		const joined = row.length === 0 ? part : `${row}${spacer}${part}`;
 		if (row.length > 0 && visibleWidth(joined) > width) {
 			rows.push(row);
 			row = part;
 		} else row = joined;
 	}
 	rows.push(row);
-	const keys = reading
-		.map(({ key, verb }) => `${theme.fg("decisionKey", keyName(key))} ${theme.fg("keyboardHint", verb)}`)
-		.join(theme.fg("separator", ` ${GLYPH.sep} `));
+	const keys = theme.fg(
+		"annotation",
+		reading.map(({ key, verb }) => `${compactKeyLabel(key)} ${verb}`).join(` ${GLYPH.sep} `),
+	);
 	const gap = width - visibleWidth(row) - visibleWidth(keys);
-	const readingOnCard = keys.length > 0 && gap >= 3;
+	const readingOnCard = reading.length > 0 && gap >= 2;
 	if (readingOnCard) rows[rows.length - 1] = `${row}${" ".repeat(gap)}${keys}`;
 	return { rows, readingOnCard };
 }

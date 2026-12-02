@@ -34,7 +34,7 @@ import {
 	permissionHintEntries,
 	permissionKeyLabel,
 } from "./permission-hint.js";
-import type { HarnessFunction, PancodeToken } from "./theme/index.js";
+import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH } from "./theme/index.js";
 
 /**
@@ -79,21 +79,6 @@ export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
 		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
 	return contained ? "info" : "warning";
 }
-
-export const FUNCTION_GLYPH: Readonly<Record<HarnessFunction, string>> = {
-	builtin: GLYPH.toolHeader,
-	shell: GLYPH.classExecute,
-	mutation: GLYPH.classMutate,
-	network: GLYPH.classNetwork,
-	dispatch: GLYPH.workerAgent,
-	shadowDispatch: GLYPH.workerAgent,
-	skill: GLYPH.classKnowledge,
-	mcp: GLYPH.classExternal,
-	extension: GLYPH.classExternal,
-	context: GLYPH.classKnowledge,
-	decision: GLYPH.classInteraction,
-	artifact: GLYPH.classExternal,
-};
 
 /** The card line for a worker ask routed through the main agent, or null for every other card. */
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
@@ -148,7 +133,6 @@ export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken 
  */
 export function permissionOverlayHint(
 	innerWidth: number,
-	composerHasDraft = false,
 	inspection: PermissionInspectionHint = "none",
 	terms: PermissionTermsHint = "closed",
 	scrollable = false,
@@ -161,19 +145,13 @@ export function permissionOverlayHint(
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
-	const entries = permissionHintEntries(
-		composerHasDraft,
-		inspection,
-		terms,
-		scrollable,
-		stopVerb ?? undefined,
-		choices,
-	).filter((entry) => stopVerb !== null || entry.key !== permissionKeyLabel(PERMISSION_STOP_KEY));
+	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).filter(
+		(entry) => stopVerb !== null || entry.key !== permissionKeyLabel(PERMISSION_STOP_KEY),
+	);
 	const onCard = new Set<string>(
 		choices === "on-card"
 			? [
 					"Enter",
-					"Backspace",
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
 					// The island's position row names the arrows beside the window they move.
@@ -210,11 +188,9 @@ export function actionConsequence(presentation: DecisionPresentation, id: "deny"
 export function permissionChoices(
 	view: ApprovalRequestView,
 	presentation: DecisionPresentation,
-	hasDraft: boolean,
 	mainTurn?: boolean,
 ): Parameters<typeof choiceRows>[1] {
 	const stopWords = "ends the turn";
-	const draftNote = hasDraft ? ` ${GLYPH.sep} clear your draft with Backspace first` : "";
 	// Approving answers the ask and leaves the sandbox as it is: a write outside its roots fails all the same.
 	const runs =
 		view.sandboxed === true ? "runs this one call in the sandbox; outside writes still fail" : "runs this one call";
@@ -227,7 +203,7 @@ export function permissionChoices(
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `${runs}; an identical call asks again${draftNote}`,
+				consequence: `${runs}; an identical call asks again`,
 			},
 			{ key: "Esc", verb: "deny", consequence: "skips it; an identical call in this run is refused without asking" },
 			{
@@ -248,7 +224,7 @@ export function permissionChoices(
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts${draftNote}`,
+				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts`,
 			},
 			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
@@ -259,7 +235,7 @@ export function permissionChoices(
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `runs it, and later test runners this session${draftNote}`,
+				consequence: "runs it, and later test runners this session",
 			},
 			{ key: "Esc", verb: "deny", consequence: "skips it; the next test runner asks again" },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
@@ -267,14 +243,14 @@ export function permissionChoices(
 	}
 	if (view.artifact?.kind === "mcp-skill") {
 		return [
-			{ key: "Enter", verb: "allow", consequence: `records this skill version as approved and loads it${draftNote}` },
+			{ key: "Enter", verb: "allow", consequence: "records this skill version as approved and loads it" },
 			{ key: "Esc", verb: "deny", consequence: "skips it; the skill stays listed and unloaded" },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
 	}
 	if (view.artifact?.kind === "settings-change") {
 		return [
-			{ key: "Enter", verb: "allow", consequence: `saves this change to your settings${draftNote}` },
+			{ key: "Enter", verb: "allow", consequence: "saves this change to your settings" },
 			{ key: "Esc", verb: "deny", consequence: "skips it; nothing is saved" },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
@@ -289,9 +265,7 @@ export function permissionChoices(
 				{
 					key: "Enter",
 					verb: "allow",
-					consequence: hasDraft
-						? `lands ${c.branch} onto ${dest} (${how}) after you clear the draft`
-						: `lands ${c.branch} onto ${dest} (${how})`,
+					consequence: `lands ${c.branch} onto ${dest} (${how})`,
 				},
 				{ key: "Esc", verb: "deny", consequence: `keeps ${c.branch} unmerged` },
 				{
@@ -325,7 +299,7 @@ export function permissionChoices(
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: hasDraft ? `starts ${workers} after you clear the draft` : `starts ${workers}${nowSuffix}`,
+				consequence: `starts ${workers}${nowSuffix}`,
 			},
 			{ key: "Esc", verb: "deny", consequence: "PanCode continues without this dispatch" },
 			{
@@ -337,14 +311,14 @@ export function permissionChoices(
 		];
 	}
 	return [
-		{ key: "Enter", verb: "allow", consequence: `${runs}${draftNote}` },
+		{ key: "Enter", verb: "allow", consequence: runs },
 		// A sandbox escape's session option names the scope it grants in full (M-7).
 		...(view.escapeScope !== undefined
 			? [
 					{
 						key: permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
 						verb: "allow for this session",
-						consequence: `${view.escapeScope.label.replace(/^Allow for this session:\s*/u, "")}; reruns of these unchanged files run without asking${draftNote}`,
+						consequence: `${view.escapeScope.label.replace(/^Allow for this session:\s*/u, "")}; reruns of these unchanged files run without asking`,
 					},
 				]
 			: []),

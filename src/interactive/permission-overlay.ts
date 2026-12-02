@@ -19,8 +19,6 @@ import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPre
 import { pageStep, type RowBudgetedBody, windowRows } from "./overlay-frame.js";
 import {
 	ARTIFACT_TITLES,
-	CARD_FACT_ROWS,
-	identityRow,
 	islandBackRows,
 	islandCallRows,
 	islandParts,
@@ -36,9 +34,9 @@ import {
 } from "./permission-hint.js";
 import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
-import { isWorkerWindow, permissionDecisionPresentation } from "./permission-overlay-model.js";
+import { isWorkerWindow } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
+import { GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Structural equality check used to mark when display redaction changed any tool argument. */
@@ -146,7 +144,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly invocation?: () => unknown,
 		private readonly advisory?: PermissionAdvisoryReader,
 		private readonly countdown?: PermissionCountdownReader,
-		private readonly draft?: PermissionDraftReader,
+		_draft?: PermissionDraftReader,
 		private readonly mainTurn?: PermissionMainTurnReader,
 		private readonly workerWindow?: WorkerWindowReader,
 		private readonly settling?: PermissionSettlingReader,
@@ -228,7 +226,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	render(width: number): string[] {
 		const advisory = this.readAdvisory();
 		const countdownMs = this.readCountdown();
-		const hasDraft = this.readDraft();
 		const mainTurn = this.readMainTurn();
 		const settling = this.readSettling();
 		this.windowMs = this.readWindow();
@@ -251,7 +248,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					? `${Math.ceil(countdownMs.remainingMs / 1000)}:${countdownMs.held}`
 					: (countdownMs ?? ""),
 			this.windowMs ?? "",
-			hasDraft,
 			mainTurn,
 			settling,
 			permissionKeyLabel(PERMISSION_STOP_KEY),
@@ -260,7 +256,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			tierRevision(),
 		].join("|");
 		if (this.memo?.key === key) return this.memo.lines;
-		const lines = this.renderFresh(width, advisory, countdownMs, hasDraft, mainTurn, settling);
+		const lines = this.renderFresh(width, advisory, countdownMs, mainTurn, settling);
 		this.memo = { key, lines };
 		return lines;
 	}
@@ -270,13 +266,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		width: number,
 		advisory: string,
 		countdownMs: CardCountdown,
-		hasDraft: boolean,
 		mainTurn: boolean | undefined,
 		settling = false,
 	): string[] {
 		const theme = pancodeTheme();
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, hasDraft, mainTurn, settling);
+		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, mainTurn, settling);
 		return islandFrame(theme, rows, island, cardClock(countdownMs, this.windowMs));
 	}
 
@@ -285,13 +280,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return this.bodyRows > 0 ? Math.max(1, this.bodyRows - 2) : 0;
 	}
 
-	private renderView(
-		width: number,
-		advisory: string,
-		hasDraft: boolean,
-		mainTurn: boolean | undefined,
-		settling: boolean,
-	): string[] {
+	private renderView(width: number, advisory: string, mainTurn: boolean | undefined, settling: boolean): string[] {
 		if (this.argumentsOpen && this.invocation) {
 			const theme = pancodeTheme();
 			const content = Math.max(8, Math.floor(width));
@@ -325,10 +314,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				);
 				this.lastLineCount = rows.length;
 			}
-			const identity = identityRow(theme, this.view, permissionDecisionPresentation(this.view), content);
 			const head = [
-				...identity.rows,
-				...(identity.ruleFact === null ? [] : factRows(theme, [identity.ruleFact], content, CARD_FACT_ROWS)),
+				...verdictRows(theme, this.view, content),
 				sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
 					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
 				}),
@@ -347,18 +334,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		// The terms' sentences read as a callout: counted with the dock's 2-cell indent, no sentence row ends past
 		// column 88 on a wide terminal. The island itself takes the dock's width, so a command is not folded early.
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
-		if (this.preview === null && this.terms) return this.renderTerms(width, card, hasDraft, mainTurn);
+		if (this.preview === null && this.terms) return this.renderTerms(width, card, mainTurn);
 		if (this.preview === null) {
-			const parts = islandParts(
-				this.view,
-				width,
-				advisory,
-				hasDraft,
-				mainTurn,
-				this.canInspect(),
-				settling,
-				this.invocation,
-			);
+			const parts = islandParts(this.view, width, advisory, mainTurn, this.canInspect(), settling, this.invocation);
 			this.readingOnCard = parts.readingOnCard;
 			return islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
 		}
@@ -375,7 +353,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	 * window with the facts and the choices, and at 40x15 the window had no row
 	 * left for a single sentence of them.
 	 */
-	private renderTerms(width: number, prose: number, hasDraft: boolean, mainTurn: boolean | undefined): string[] {
+	private renderTerms(width: number, prose: number, mainTurn: boolean | undefined): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
 		// As on the card: the call, its rule and the position row take the dock's width, the terms stop at the callout.
@@ -394,7 +372,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			sectionRule(theme, content, "Terms", { meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides` }),
 		];
 		const rows = [
-			...islandBackRows(theme, this.view, callout, hasDraft, mainTurn),
+			...islandBackRows(theme, this.view, callout, mainTurn),
 			...permissionTermsRows(theme, this.view, callout),
 		];
 		this.face.maxScroll = 0;
@@ -437,15 +415,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			return this.mainTurn();
 		} catch {
 			return undefined;
-		}
-	}
-
-	private readDraft(): boolean {
-		if (this.draft === undefined) return false;
-		try {
-			return this.draft();
-		} catch {
-			return false;
 		}
 	}
 

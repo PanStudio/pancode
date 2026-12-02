@@ -57,29 +57,22 @@ export interface PermissionOverlayKeyDeps {
 	confirmPermissionForSession?: () => void;
 	stopTurnFromPermission: () => void;
 	/**
-	 * Whether the composer holds text. Enter must not allow a parked call while
-	 * it does (issue #186): an operator who typed a message and pressed the
-	 * habitual send key meant to send, and on a safety rail the ambiguous key
-	 * resolves away from "allow". Absent means an empty composer.
-	 */
-	composerHasDraft?: () => boolean;
-	/** Enter met a draft and allowed nothing: say why, so a typed `/fork` is not silently dropped (bt-11 p). */
-	explainHeldDraft?: () => void;
-	/**
 	 * Whether the card opened too recently for Enter to be an answer to it. A
 	 * key already on its way (a double tap, two Enters in one read, an Enter
 	 * meant for the overlay the card interrupted) must not allow a call the
 	 * operator has not seen. Deny and stop still act at once.
 	 */
 	isPermissionSettling?: () => boolean;
-	/**
-	 * Deliver a draft-editing key to the composer while the prompt owns input,
-	 * so the draft that makes Enter inert can be cleared without first denying
-	 * the call. Only the deletion keys in `isDraftEditKey` arrive here.
-	 */
-	editDraft?: (operation: DraftEditOperation) => void;
-	/** Literal text stays in the composer while the approval owns the screen. */
-	editComposer?: (data: string) => void;
+	/** True while focus is in the explicit steer composer under the open approval card. */
+	isSteeringApproval?: () => boolean;
+	/** First printable key or paste moves focus into the steer composer and inserts `data`. */
+	openApprovalSteer?: (data: string) => void;
+	/** Editing, movement, paste, or newline input while the steer composer has focus. */
+	steerComposerInput?: (data: string) => void;
+	/** Enter while the steer composer has focus submits the steer and never allows the card. */
+	submitApprovalSteer?: (data: string) => void;
+	/** Esc while the steer composer has focus returns focus to the card and keeps the typed text. */
+	closeApprovalSteer?: () => void;
 	/** Whether this card has a mutation the operator can read locally (issue #254). */
 	canInspectMutation?: () => boolean;
 	isInspectingMutation?: () => boolean;
@@ -141,21 +134,12 @@ export function isEscapeKey(data: string): boolean {
 	return matchesKey(data, "escape") && !isKeyRelease(data);
 }
 
-export type DraftEditOperation =
-	| "deleteCharBackward"
-	| "deleteCharForward"
-	| "deleteToLineStart"
-	| "deleteToLineEnd"
-	| "deleteWordBackward";
-const DRAFT_EDITS: ReadonlyArray<readonly [import("../engine/tui.js").KeyId, DraftEditOperation]> = [
-	["backspace", "deleteCharBackward"],
-	["delete", "deleteCharForward"],
-	["ctrl+u", "deleteToLineStart"],
-	["ctrl+k", "deleteToLineEnd"],
-	["ctrl+w", "deleteWordBackward"],
-	["alt+backspace", "deleteWordBackward"],
-	["ctrl+backspace", "deleteWordBackward"],
-];
+function isPrintableInput(data: string): boolean {
+	return (
+		decodePrintableKey(data) !== undefined ||
+		(data.length > 0 && [...data].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127))
+	);
+}
 /** How far a key scrolls the open mutation or card, or 0 when the key is not a scroll key. A page is the pane's own window. */
 function mutationScrollDelta(data: string): number {
 	if (matchesKey(data, "up")) return -1;
@@ -198,27 +182,32 @@ function routePermissionOverlayKey(
 	matchesKeyId: (data: string, keyId: KeyId) => boolean,
 	optionAliases: boolean,
 ): boolean {
-	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
-		// Consumed either way: with a draft the press changes nothing, and the
-		// composer rail says what clears it. Letting it fall through would hand
-		// Enter to the editor, which is the send path this guard exists to block.
-		if (deps.composerHasDraft?.() ?? false) deps.explainHeldDraft?.();
-		else if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
+	if (deps.isSteeringApproval?.() === true) {
+		if (isEscapeKey(data)) {
+			deps.closeApprovalSteer?.();
+			return true;
+		}
+		if (matchesKeyId(data, PERMISSION_STOP_KEY) && !isKeyRelease(data) && !isKeyRepeat(data)) {
+			deps.stopTurnFromPermission();
+			return true;
+		}
+		if (matchesKey(data, "enter") && !isKeyRelease(data) && !isKeyRepeat(data)) {
+			deps.submitApprovalSteer?.(data);
+			return true;
+		}
+		deps.steerComposerInput?.(data);
 		return true;
 	}
-	// The session option of a sandbox escape (M-7): held like Enter while a draft is in the composer.
+	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
+		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermission();
+		return true;
+	}
 	if (
 		matchesKeyId(data, PERMISSION_SESSION_SCOPE_KEY) &&
 		!isKeyRelease(data) &&
 		(deps.canConfirmPermissionForSession?.() ?? false)
 	) {
-		if (deps.composerHasDraft?.() ?? false) deps.explainHeldDraft?.();
-		else if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermissionForSession?.();
-		return true;
-	}
-	const edit = DRAFT_EDITS.find(([key]) => matchesKey(data, key));
-	if (deps.editDraft && edit) {
-		deps.editDraft(edit[1]);
+		if (!(deps.isPermissionSettling?.() ?? false)) deps.confirmPermissionForSession?.();
 		return true;
 	}
 	// Reading the mutation is the one thing this dialog does that is not an
@@ -280,11 +269,8 @@ function routePermissionOverlayKey(
 		deps.stopTurnFromPermission();
 		return true;
 	}
-	if (
-		decodePrintableKey(data) !== undefined ||
-		(data.length > 0 && [...data].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127))
-	) {
-		deps.editComposer?.(data);
+	if (isPrintableInput(data)) {
+		deps.openApprovalSteer?.(data);
 		return true;
 	}
 	return false;
@@ -377,11 +363,16 @@ export function routeOverlayKey(
 	if (isKeyRelease(data)) return true;
 	if (overlayState === "permission-confirm") {
 		if (data.includes("\x1b[200~")) {
-			deps.editComposer?.(data);
+			if (deps.isSteeringApproval?.() === true) deps.steerComposerInput?.(data);
+			else deps.openApprovalSteer?.(data);
 			return true;
 		}
 		if (isKeyRepeat(data)) {
-			if (decodePrintableKey(data) !== undefined) deps.editComposer?.(data);
+			if (deps.isSteeringApproval?.() === true) {
+				if (!matchesKey(data, "enter") && !isEscapeKey(data)) deps.steerComposerInput?.(data);
+			} else if (decodePrintableKey(data) !== undefined) {
+				deps.openApprovalSteer?.(data);
+			}
 			return true;
 		}
 	}

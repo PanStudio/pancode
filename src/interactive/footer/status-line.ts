@@ -25,13 +25,15 @@ import { getKeybindings, truncateToWidth, visibleWidth } from "../../engine/tui.
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
+import { ordinal } from "../../session-control/retry-status-text.js";
+import type { RetryOverlay } from "../../session-control/status-types.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, loopSegment } from "../footer-panel.js";
 import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
-import { retryCountLabel, spinnerFrame } from "../status/index.js";
+import { spinnerFrame } from "../status/index.js";
 import {
 	brandMark,
 	GLYPH,
@@ -48,7 +50,6 @@ import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine, extensionFactsKey } from "./extension-facts.js";
 import { liveRunCounts } from "./fleet-band.js";
 import { footerKeyHint } from "./key-hints.js";
-import { phaseElapsedMs } from "./live-work.js";
 import { type Notification, notificationGlyph, notificationToken, topNotification } from "./notifications.js";
 
 /** Terminal rows under this are height class H1, reducing every tier to the status bar plus urgent/error alerts. */
@@ -160,6 +161,15 @@ export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
+/** Provider waits count up separately and do not spend PanCode's retry limit. */
+function retryCountLabel(retry: RetryOverlay | undefined): string | null {
+	if (retry?.onProviderWait === true) {
+		const waits = retry.providerWaits ?? 1;
+		return waits > 1 ? `${ordinal(waits)} wait` : null;
+	}
+	return `${(retry?.attempt ?? 0) - (retry?.providerWaits ?? 0)}/${retry?.maxAttempts ?? 0}`;
+}
+
 /** Concise phase/command phrase for Row 1 (and compact busy Row 1 / Work island). */
 export function renderPhaseSegment(
 	theme: PancodeTheme,
@@ -239,8 +249,9 @@ export function renderPhaseSegment(
 	}
 
 	const spin = theme.fg("harnessAction", spinnerFrame(state.tick));
-	// Show the live elapsed clock from the first frame (`0s`), never hiding it on phase transitions.
-	const clock = formatWaitClock(phaseElapsedMs(status, now));
+	const start =
+		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
+	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
 	const withClock = (
 		lead: string,
 		subject: string,
@@ -1360,7 +1371,7 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: state.approvalDocked !== true,
+				includePhase: state.status.phase !== "tool_blocked" || state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),

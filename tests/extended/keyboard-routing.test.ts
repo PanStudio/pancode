@@ -360,20 +360,23 @@ it("keeps search focused ahead of globals and Ctrl+C leaves the active run alive
 	assert.equal(f.counts.stop, 1);
 });
 it("permission deletion bypasses submit overrides and leaves nonempty Enter inert", () => {
-	const f = fixture({ "tui.input.submit": "ctrl+u", "tui.editor.deleteToLineStart": "ctrl+x" });
+	const f = fixture();
 	f.editor.setText("draft");
 	f.active.parked = true;
 	f.terminal.input("\r");
 	assert.equal(f.state(), "permission-confirm");
 	assert.equal(f.counts.submit, 0);
 	assert.equal(f.editor.getText(), "draft");
+	// Card opened with text in the composer, so focus starts in the steer: Enter sends the steer and never allows.
 	f.terminal.input("\r");
 	assert.equal(f.counts.allow, 0);
-	f.terminal.input("\x15");
-	assert.equal(f.editor.getText(), "");
-	assert.equal(f.counts.submit, 0);
+	assert.equal(f.counts.submit, 1);
+	// Typing opens steer again; Esc returns focus to the card keeping text, and from there Enter allows.
+	f.terminal.input("k");
+	f.terminal.input("\x1b");
 	assert.equal(f.counts.allow, 0);
-	f.terminal.input("\n");
+	assert.equal(f.editor.getText(), "k");
+	f.terminal.input("\r");
 	assert.equal(f.counts.allow, 1);
 });
 it("offers permission-local stop, inspection and terms through the portable menu", () => {

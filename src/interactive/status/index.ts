@@ -21,5 +21,4 @@ export {
 	buildSummary,
 	isGenerationGuardAbort,
 } from "./summary.js";
-export { retryCountLabel } from "./verbs.js";
 export { computeWatchdogTier } from "./watchdog.js";

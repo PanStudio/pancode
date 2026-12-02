@@ -22,7 +22,6 @@ import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
 import { releaseRegularDock } from "../layout.js";
 import { describePanesLeftBehind } from "../panes-runtime.js";
-import { slashDraftUnderApprovalNotice } from "../permission-hint.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
@@ -176,10 +175,6 @@ export function createAppInput(scope: ApplicationScope) {
 				text: `Draft cleared ${GLYPH.sep} ${undoKey} brings it back`,
 				ttlMs: 4_000,
 			}),
-		explainDraftUnderApproval: (draft) => {
-			const notice = slashDraftUnderApprovalNotice(draft);
-			if (notice !== null) notify("info", notice, "permission:slash-draft");
-		},
 		cancelSteerDraft: () => {
 			const agent = editor.dropSteerTarget();
 			if (agent === null) return false;

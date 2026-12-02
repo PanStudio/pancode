@@ -219,6 +219,11 @@ export interface OverlayLifecycleController {
 	confirmPermissionForSession(): void;
 	/** The live card opened less than `PERMISSION_SETTLE_MS` ago, so Enter does not allow it yet. */
 	isPermissionSettling(): boolean;
+	/** True while focus is in the explicit steer composer under the open approval card. */
+	isSteeringApproval(): boolean;
+	setApprovalSteerFocused(focused: boolean): void;
+	/** Origin of the open approval card so the steer composer targets the asking agent. */
+	approvalSteerTarget(): import("../session-control/approval-request-view.js").ApprovalRequestView["origin"] | null;
 	cancelPermission(): void;
 	/** The approval card on screen, for a second decision source such as an attached approver. */
 	permissionCards(): Pick<
@@ -331,6 +336,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	 * reference when the dialog closes drops the text with it.
 	 */
 	let permissionBody: PermissionOverlayBodyHandle | null = null;
+	let approvalSteerFocused = false;
 	const permissionSettle = createPermissionSettleWindow({
 		now: deps.now ?? (() => performance.now()),
 		requestRender: () => tui.requestRender(),
@@ -350,6 +356,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		finishAuth: (dismiss) => overlayAuth.finish(dismiss),
 		onPermissionOverlayClosed: () => {
 			permissionBody = null;
+			approvalSteerFocused = false;
 			overlayPermission?.onPermissionOverlayClosed();
 			deps.onOverlayClosed?.();
 		},
@@ -393,7 +400,12 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		setPermissionBody: (body) => {
 			permissionBody = body;
 		},
-		onPermissionSettleOpen: () => permissionSettle.open(),
+		onPermissionSettleOpen: () => {
+			// If the operator was mid-message when the card opened, start with focus in the steer so habitual Enter
+			// sends the steer instead of allowing an unread call (#186).
+			approvalSteerFocused = editor.getText().length > 0;
+			permissionSettle.open();
+		},
 		isPermissionSettling,
 		inspectionHint,
 		...(deps.onToolResumed ? { onToolResumed: deps.onToolResumed } : {}),
@@ -660,6 +672,12 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		// The router holds Enter and the session grant while the card settles and while its choices are scrolled out of
 		// view (7.4); the card's own dimmed-allow row reads only the settle window.
 		isPermissionSettling: () => isPermissionSettling() || permissionBody?.choicesOutOfView() === true,
+		isSteeringApproval: () => overlayTransitions.state === "permission-confirm" && approvalSteerFocused,
+		setApprovalSteerFocused: (focused) => {
+			approvalSteerFocused = focused && overlayTransitions.state === "permission-confirm";
+		},
+		approvalSteerTarget: () =>
+			overlayTransitions.state === "permission-confirm" ? (overlayPermission?.cardOnScreen()?.origin ?? null) : null,
 		confirmPermission: () => {
 			overlayPermission?.confirm();
 			footer.refresh();

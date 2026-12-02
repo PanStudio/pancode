@@ -317,30 +317,30 @@ test("worker terms say an approval covers one call and a denial holds within the
 });
 
 test("the footer names the terms key and drops it before any answer key", () => {
-	const wide = permissionOverlayHint(100, false, "closed", "closed");
+	const wide = permissionOverlayHint(100, "closed", "closed");
 	match(wide, /\[Alt\+T\] terms/u);
 	match(wide, /\[Enter\] allow/u);
 	doesNotMatch(wide, /allow once/u);
 	match(wide, /\[Alt\+X\] deny and stop/u);
-	const open = permissionOverlayHint(100, false, "closed", "open");
+	const open = permissionOverlayHint(100, "closed", "open");
 	match(open, /\[Esc\] hide terms/u);
 	doesNotMatch(open, /\[Alt\+T\]/u);
 	// The longer modifier labels shorten at the 80-column box.
 	strictEqual(
-		permissionOverlayHint(80, false, "closed", "closed"),
+		permissionOverlayHint(80, "closed", "closed"),
 		"[Enter] allow · [Alt+T] terms · [Alt+V] inspect · [Alt+X] stop · [Esc] deny",
 	);
 	// Narrower still, both reading keys yield to the decision keys.
-	strictEqual(permissionOverlayHint(60, false, "closed", "closed"), "[Enter] allow · [Alt+X] stop · [Esc] deny");
-	const narrow = permissionOverlayHint(36, false, "closed", "closed");
+	strictEqual(permissionOverlayHint(60, "closed", "closed"), "[Enter] allow · [Alt+X] stop · [Esc] deny");
+	const narrow = permissionOverlayHint(36, "closed", "closed");
 	doesNotMatch(narrow, /terms/u);
 	match(narrow, /allow/u);
 	// On the card view the choice rows name stop with its consequence, so the narrow rail keeps Esc (7.4).
 	strictEqual(narrow, "[Enter] allow · [Esc] deny");
 	// With the terms open nothing else names stop, so the rail keeps it.
-	match(permissionOverlayHint(36, false, "closed", "open"), /stop/u);
+	match(permissionOverlayHint(36, "closed", "open"), /stop/u);
 	// The composer rail asks without a terms state and stays as it was.
-	ok(!permissionHintEntries(false, "closed").some((entry) => entry.key === "alt+t"));
+	ok(!permissionHintEntries("closed").some((entry) => entry.key === "alt+t"));
 });
 
 test("Alt+T folds the terms while the card owns the keys and yields while the mutation is open", () => {
