@@ -44,6 +44,32 @@ export function createRedactionTally(): RedactionTally {
  * escaped into free text, command output, or tool arguments. Key names come from {@link SECRET_KEY_WORDS}, which display
  * redaction shares.
  */
+const AWS_SECRET_KEY_PATTERN: CredentialShape = {
+	kind: "aws-secret-key",
+	// Exactly 40 base64 characters holding upper case, lower case and a digit; awsSecretKeyHolds then
+	// requires it to read as random, so a 40-character name or path stays.
+	re: /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*\d)[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g,
+};
+
+const ASSIGNMENT_PATTERN: CredentialShape = {
+	kind: "assignment",
+	// KEY=value / key: value / "api_key": "value" shapes where the key name
+	// is secret-flavored and the value is long enough to be a credential.
+	// A value that opens a call with no argument, a literal or a line break
+	// is code, not a credential: source constants such as
+	// `BASE_TOKENS = frozenset({` were redacted on every read (DF-12). A
+	// password like `Summer2024(!)` still reads as a value.
+	//
+	// A key spans one run of name characters and always reaches the run's end, so only the run's first word can
+	// start a match and the secret word need only be found once. Two stars around the word took 7.6 s on 8 KB of
+	// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
+	//
+	re: new RegExp(
+		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))([^\s"'\x60;,&|<>]{8,})`,
+		"g",
+	),
+};
+
 const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 	// Shares its patterns with display redaction so the two hide the same text (#446, #448). They run first because the
 	// assignment value below would swallow the `@` and host of `https://u:token=abcdefgh@h`.
@@ -71,12 +97,7 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		kind: "telegram-bot-token",
 		re: /(?:(?<=\/bot)|(?<![A-Za-z0-9_:-]))\d{5,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
 	},
-	{
-		kind: "aws-secret-key",
-		// Exactly 40 base64 characters holding upper case, lower case and a digit; awsSecretKeyHolds then
-		// requires it to read as random, so a 40-character name or path stays.
-		re: /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*\d)[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g,
-	},
+	AWS_SECRET_KEY_PATTERN,
 	// The shapes display redaction and the sandbox env scrub share; the first entries above repeat some of them.
 	...CREDENTIAL_SHAPES,
 	{
@@ -86,24 +107,7 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		re: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
 	},
 	AUTHORIZATION_SHAPE,
-	{
-		kind: "assignment",
-		// KEY=value / key: value / "api_key": "value" shapes where the key name
-		// is secret-flavored and the value is long enough to be a credential.
-		// A value that opens a call with no argument, a literal or a line break
-		// is code, not a credential: source constants such as
-		// `BASE_TOKENS = frozenset({` were redacted on every read (DF-12). A
-		// password like `Summer2024(!)` still reads as a value.
-		//
-		// A key spans one run of name characters and always reaches the run's end, so only the run's first word can
-		// start a match and the secret word need only be found once. Two stars around the word took 7.6 s on 8 KB of
-		// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
-		//
-		re: new RegExp(
-			String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))([^\s"'\x60;,&|<>]{8,})`,
-			"g",
-		),
-	},
+	ASSIGNMENT_PATTERN,
 ];
 
 /**
@@ -131,11 +135,12 @@ function awsSecretKeyHolds(value: string): boolean {
 	return value.split("/").length <= 4 && characterClassSwitchRate(value) >= 0.3;
 }
 
-const METRIC_KEY_RE = /^firstToken(?:Ms|At)?(?:$|[^A-Za-z0-9_-])/u;
+const METRIC_KEYS: ReadonlySet<string> = new Set(["firstToken", "firstTokenMs", "firstTokenAt"]);
+const METRIC_HEAD_RE = /^(?:firstToken(?:Ms|At)?)$/u;
 
 /** Whether a match of `kind` is the credential its pattern describes, for the patterns whose shape alone is not enough. */
 function secretShapeHolds(kind: string, value: string, head = ""): boolean {
-	if (kind === "assignment" && METRIC_KEY_RE.test(head)) return false;
+	if (kind === "assignment" && METRIC_HEAD_RE.test(head.replace(/\s*(?:["']\s*)?[:=]\s*["']?$/u, ""))) return false;
 	return kind !== "aws-secret-key" || awsSecretKeyHolds(value);
 }
 
@@ -193,11 +198,10 @@ export function headForRedaction(text: string, maxChars: number): string {
 }
 
 // Command output reaches the model and the operator as a program printed it, so it masks only the shapes that are almost
-// never anything but a credential. The assignment shape stays out: test and build output is full of `max_tokens: 128000000`
-// and fixture `secret: placeholder` lines whose values it would blank.
-const NON_COMMAND_OUTPUT_KINDS = new Set(["assignment", "aws-secret-key", "provider-key"]);
+// never anything but a credential. The assignment and aws-secret-key shapes stay out by pattern identity so provider-key
+// shapes stay masked.
 const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter(
-	(pattern) => CREDENTIAL_SHAPES.includes(pattern) || !NON_COMMAND_OUTPUT_KINDS.has(pattern.kind),
+	(pattern) => pattern !== AWS_SECRET_KEY_PATTERN && pattern !== ASSIGNMENT_PATTERN,
 );
 // A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not.
 const HAS_DIGIT_RE = /\d/u;
@@ -228,28 +232,14 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 const QUOTED_MARKER = "[redacted]";
 const WHOLE_MARKER_RE = /^\[redacted(?::[a-z-]+)?\]$/u;
 const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
-// A quoted header whose value only names a variable, `"Authorization: Bearer $TOKEN"`, which the quoted pass would hide.
-const QUOTED_HEADER_ENV_REFERENCE_RE =
-	/(["'])\s*[A-Za-z0-9_-]+\s*:\s*(?:(?:bearer|basic|token)\s+)?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})\1/giu;
-const HELD_SEGMENT_RE = /\uE000(\d+)\uE001/gu;
-const HELD_SEGMENT_SHAPE_RE = /\uE000\d+\uE001/u;
 
 /**
  * Replace a quoted credential value (`TOKEN="a b"`, `--password 'a b'`) whole, before the value-shaped patterns run:
  * they stop at whitespace, so a space inside the quotes left the rest of the secret in the text.
  */
 function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string {
-	// Only text already holding this pass's own token shape is skipped; a marker mask (`\uE000\uE1xx`) is not one.
-	if (HELD_SEGMENT_SHAPE_RE.test(text)) return text;
-	const held: string[] = [];
-	const guarded = text.replace(QUOTED_HEADER_ENV_REFERENCE_RE, (segment: string) => {
-		held.push(segment);
-		return `\uE000${held.length - 1}\uE001`;
-	});
-	const masked = redactQuotedSecrets(guarded);
-	if (masked === guarded) return text;
-	const quoted =
-		held.length === 0 ? masked : masked.replace(HELD_SEGMENT_RE, (_m, index: string) => held[Number(index)] ?? "");
+	const quoted = redactQuotedSecrets(text);
+	if (quoted === text) return text;
 	const parts = quoted.split(QUOTED_MARKER);
 	const added = parts.length - text.split(QUOTED_MARKER).length;
 	if (tally && added > 0) tally.count += added;
@@ -373,7 +363,7 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 export function secretRedactingReplacer(tally: RedactionTally): (key: string, value: unknown) => unknown {
 	return (key, value) => {
 		if (typeof value !== "string") return value;
-		if (value !== "" && !METRIC_KEY_RE.test(key) && SECRET_PROPERTY_NAME.test(key)) {
+		if (value !== "" && !METRIC_KEYS.has(key) && SECRET_PROPERTY_NAME.test(key)) {
 			tally.count += 1;
 			return "[redacted:assignment]";
 		}
