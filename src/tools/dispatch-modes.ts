@@ -143,6 +143,22 @@ export async function runSequential(
 	}
 }
 
+const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer", "debugger"]);
+
+function isVerificationOrReviewStep(req: DispatchRequest): boolean {
+	return (
+		req.executionRole === "checker" || req.executionRole === "reviewer" || VERIFICATION_OR_REVIEW_AGENTS.has(req.agentId)
+	);
+}
+
+function receiptHasChanges(receipt: CompletedRun["receipt"]): boolean {
+	return (
+		(receipt.checkoutChanges?.changedPaths.length ?? 0) > 0 ||
+		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
+		receipt.worktree?.commit !== undefined
+	);
+}
+
 /**
  * Chain worker outputs: each step runs to completion, then its final assistant
  * text is threaded to the next step as `pipelineInput` (data, not instruction
@@ -209,8 +225,26 @@ export async function runPipeline(
 			// own repair loops, so this condition belongs only to the pipeline.
 			const failedQuality = receipt.quality.resultContract?.quality === "fail";
 			if (isPipelineStepFailure(receipt) || failedQuality) {
+				const nextStep = requests[index + 1];
+				// A partial step with real changes handed to a tester/verifier/reviewer lets that stage
+				// judge the partial work instead of halting the pipeline prematurely.
+				if (
+					receipt.outcomeCode === "worker_partial_work" &&
+					receiptHasChanges(receipt) &&
+					nextStep !== undefined &&
+					isVerificationOrReviewStep(nextStep)
+				) {
+					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
+					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
+					previous = {
+						runId: receipt.runId,
+						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
+					};
+					continue;
+				}
 				const skipped = requests.length - (index + 1);
 				const reason = isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail";
+				const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
 				if (collective !== null) {
 					try {
 						skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
@@ -219,7 +253,7 @@ export async function runPipeline(
 					}
 				}
 				throw new PipelineHaltError(
-					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}); skipped ${skipped} later step(s)`,
+					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}${keptBranch}); skipped ${skipped} later step(s)`,
 					[...runs],
 				);
 			}
