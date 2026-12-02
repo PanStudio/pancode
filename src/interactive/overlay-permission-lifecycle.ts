@@ -7,6 +7,7 @@ import { operatorCallArgs, sanitizeCallTargetText } from "../lib/call-target/cal
 import { approvalRequestTask, mainApprovalRequestView } from "../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { resolvePermission } from "../session-control/index.js";
+import { rememberAllowedPermission } from "../session-control/permission-history.js";
 import { createMutationInspector, type MutationInspector } from "./mutation-preview.js";
 import { createMainCountdowns } from "./overlay-permission-lifecycle/main-countdowns.js";
 import {
@@ -195,17 +196,12 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			workers.dropCountdown(worker.requestId);
 			try {
 				const approve = deps.dispatch.resolveWorkerPermission;
+				approve?.call(deps.dispatch, worker.runId, worker.requestId, wasConfirmed ? "approve" : "deny");
 				if (approve && wasConfirmed && workerView && worker.sessionId && !worker.foreign) {
-					void resolvePermission(
-						{},
-						{
-							action: "worker-grant",
-							release: () => approve.call(deps.dispatch, worker.runId, worker.requestId, "approve"),
-							history: { sessionId: worker.sessionId, view: workerView, by: answerer?.name ?? "you", lifetime: "once" },
-						},
+					rememberAllowedPermission(
+						{ sessionId: worker.sessionId, view: workerView, by: answerer?.name ?? "you", lifetime: "once" },
+						Date.now(),
 					);
-				} else {
-					approve?.call(deps.dispatch, worker.runId, worker.requestId, wasConfirmed ? "approve" : "deny");
 				}
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
