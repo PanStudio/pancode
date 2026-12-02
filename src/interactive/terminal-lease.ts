@@ -304,6 +304,8 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		getMotionEnabled: () => editorChrome.getMotionEnabled?.() ?? true,
 		isStreaming: () => editorChrome.isStreaming?.() ?? false,
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
+		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
+		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
 		getPermissionInspection: () => editorChrome.getPermissionInspection?.() ?? "none",
 		getPermissionTerms: () => editorChrome.getPermissionTerms?.() ?? "closed",
 		getTurnPreparation: () => editorChrome.getTurnPreparation?.() ?? "idle",

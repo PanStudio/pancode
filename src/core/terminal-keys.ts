@@ -30,7 +30,7 @@ export type TerminalKeyLayerId =
 	| "tmux"
 	| "screen"
 	| "zellij"
-	| "herdr";
+	| "panes";
 
 export type TerminalLeaderKey = "ctrl+g" | "ctrl+\\";
 
@@ -54,7 +54,7 @@ export interface TerminalKeyHost {
 	readonly hint: string | null;
 }
 
-type TerminalEmulatorId = Exclude<TerminalKeyLayerId, "tmux" | "screen" | "zellij" | "herdr">;
+type TerminalEmulatorId = Exclude<TerminalKeyLayerId, "tmux" | "screen" | "zellij" | "panes">;
 
 const ALL_ALT_LETTERS: ReadonlyArray<string> = "abcdefghijklmnopqrstuvwxyz".split("");
 const DEFAULT_LEADER_KEYS: ReadonlyArray<TerminalLeaderKey> = ["ctrl+g"];
@@ -217,7 +217,11 @@ function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined
 	}
 	if (hasEnv(env, "HERDR_ENV") || termProgramLower === "herdr") {
 		specs.push({
-			layer: { id: "herdr", name: "herdr", signal: hasEnv(env, "HERDR_ENV") ? "HERDR_ENV" : "TERM_PROGRAM=herdr" },
+			layer: {
+				id: "panes",
+				name: "terminal panes",
+				signal: hasEnv(env, "HERDR_ENV") ? "HERDR_ENV" : "TERM_PROGRAM=herdr",
+			},
 		});
 	}
 	return specs;

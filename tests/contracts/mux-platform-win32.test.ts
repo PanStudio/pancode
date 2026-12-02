@@ -6,11 +6,11 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { isPancodeHostSocket } from "../../src/core/pane-host-socket.js";
 import { parseTomlDocument } from "../../src/core/toml.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { socketTransportPath } from "../../src/domains/panes/socket-client.js";
 import { workspaceSessionFor } from "../../src/domains/panes/workspace/exit-marker.js";
-import { isPancodeHostSocket } from "../../src/domains/panes/workspace/platform.js";
 import { createWin32HostPlatform, win32PaneLaunch } from "../../src/domains/panes/workspace/platform-win32.js";
 import { renderYaziKeymap } from "../../src/domains/panes/yazi/profile.js";
 

@@ -184,8 +184,9 @@ for (const [columns, rows] of [
 		ok(!text.some((row) => row.includes("[Enter]")), "rows carry no key affordance");
 		ok(!text.some((row) => row.includes("…")), "nothing is elided");
 		ok(!text.some((row) => row.includes("Question 1 of 1")), "a lone question has no position row");
+		match(text[0] ?? "", /^╭─+╮$/u, "the island's edge opens the dialog");
 		strictEqual(
-			text[0],
+			text[1]?.slice(2, -2).trimEnd(),
 			"Panos asks you · Research Exploration; Material Science",
 			"the speaker and question header lead the dialog",
 		);
@@ -293,10 +294,11 @@ test("later rounds fold earlier answers to one row until asked, and count rounds
 	view.handleInput(ENTER);
 	await first;
 	const waiting = plain(view.render(76));
-	ok(waiting[0]?.includes("waiting for the next question"), waiting.join("\n"));
+	match(waiting[0] ?? "", /^╭─+╮$/u, waiting.join("\n"));
+	ok(waiting[1]?.includes("waiting for the next question"), waiting.join("\n"));
 	const second = view.ask([{ header: "Researcher Context", question: "Career stage?", options: [{ label: "PI" }] }]);
 	const folded = plain(view.render(76));
-	ok(folded[0]?.includes("Round 2") && folded.some((line) => line.includes("Researcher Context")), folded.join("\n"));
+	ok(folded[1]?.includes("Round 2") && folded.some((line) => line.includes("Researcher Context")), folded.join("\n"));
 	ok(folded.some((row) => row.includes("1 earlier answer")));
 	ok(view.footerHint().includes("[a] answers"), "the rail names the key that opens the ledger");
 	ok(!folded.some((row) => row.includes("help me explore")), "the ledger is folded");
@@ -471,8 +473,18 @@ test("an unanswered round shows its countdown and closes as timed out; any key h
 		unattended: { windowMs: 5_000, timers: clock.timers },
 	});
 	match(
-		plain(idle.render(100)).join("\n"),
-		/No answer in 0:05 closes unanswered \(no option picked\) and PanCode continues/,
+		plain(idle.render(100)).at(-1) ?? "",
+		/0:05 · closes unanswered · \? details/u,
+		"the edge names the outcome and its key",
+	);
+	const explained = createAskUserViewForTesting({ rows: 40 });
+	void explained.ask([SAFE_DEFAULT_ROUND], undefined, { unattended: { windowMs: 5_000, timers: clock.timers } });
+	explained.handleInput("?");
+	match(
+		plain(explained.render(100))
+			.map((row) => row.slice(2, -2).trim())
+			.join(" "),
+		/No answer: closes unanswered \(no option picked\) and PanCode continues/,
 	);
 	clock.advance(5_000);
 	deepStrictEqual(await idlePending, { answers: [], timedOut: { afterSeconds: 5 } });
@@ -526,21 +538,21 @@ test("a pending interview fills a quarter-screen pane, reads its question first,
 	);
 	const first = plain(view.render(innerWidth(64)));
 	strictEqual(first.length, 23);
-	match(first.join("\n"), /No answer in 4:30/, "the timer row stays");
+	match(first.at(-1) ?? "", /^╰━+─*.*\? details ─╯$/u, "the timer stays on the island's edge");
 	ok(
 		first.some((row) => row.includes("Adapter and transport")),
 		"every option stays listed",
 	);
-	const shown = first.filter((row) => row.startsWith("Fact ")).length;
+	const shown = first.filter((row) => row.startsWith("│ Fact ")).length;
 	ok(shown >= 12, `the question keeps two thirds of the free rows, not three: ${shown}`);
 	view.handleInput(PAGE_DOWN);
 	const paged = plain(view.render(innerWidth(64)));
 	// The countdown held on the key and gave its row back, so the page is the region the operator was reading.
 	ok(
-		paged.some((row) => row.startsWith(`${GLYPH.up} ${shown} more`)),
+		paged.some((row) => row.startsWith(`│ ${GLYPH.up} ${shown} more`)),
 		`one PgDn moves a whole page: ${paged.join("|")}`,
 	);
-	ok(paged.some((row) => row.startsWith(`Fact ${shown + 1} `)));
+	ok(paged.some((row) => row.startsWith(`│ Fact ${shown + 1} `)));
 
 	// The layout settles whether the question overflows: the legend is drawn for the state the rail is drawn from, and
 	// two frames agree. Blank option spacing no longer costs a question its rows, and a windowed list whose scroll-key
@@ -563,16 +575,16 @@ test("a pending interview fills a quarter-screen pane, reads its question first,
 		return { card, body, rail };
 	};
 	const spaced = settles(25, 13, [{ label: "Keep" }, { label: "Drop" }]);
-	strictEqual(spaced.body.filter((row) => row.startsWith("Fact ")).length, 13, "the question reads whole");
+	strictEqual(spaced.body.filter((row) => row.startsWith("│ Fact ")).length, 13, "the question reads whole");
 	doesNotMatch(spaced.rail, /PgUp/);
 	const windowed = settles(18, 9, [
 		{ label: "Keep", description: "keeps it" },
 		{ label: "Drop", description: "drops it" },
 	]);
 	match(windowed.rail, /\[PgUp\/PgDn\] scroll/);
-	ok(windowed.body.some((row) => row.startsWith(`${GLYPH.down} 1 more`)));
+	ok(windowed.body.some((row) => row.startsWith(`│ ${GLYPH.down} 4 more`)));
 	windowed.card.handleInput(PAGE_DOWN);
-	ok(plain(windowed.card.renderDocked(innerWidth(76), 70).body).some((row) => row.startsWith("Fact 9 ")));
+	ok(plain(windowed.card.renderDocked(innerWidth(76), 70).body).some((row) => row.startsWith("│ Fact 9 ")));
 });
 
 test("a round whose recommended option leaves the workspace says the timeout declines it (bt-21)", () => {
@@ -589,8 +601,15 @@ test("a round whose recommended option leaves the workspace says the timeout dec
 		{ unattended: { windowMs: 5_000, timers: clock.timers } },
 	);
 	const text = plain(view.render(100)).join("\n");
-	match(text, /No answer in 0:05 declines the step outside the workspace and PanCode continues/);
+	match(text, /0:05 · declines · \? details/u);
 	doesNotMatch(text, /picks the recommended option/);
+	view.handleInput("?");
+	match(
+		plain(view.render(100))
+			.map((row) => row.slice(2, -2).trim())
+			.join(" "),
+		/No answer: declines the step outside the workspace and PanCode continues/,
+	);
 });
 
 test("a harness round drops Enter inside its input guard, takes Esc, and answers after the guard", async () => {

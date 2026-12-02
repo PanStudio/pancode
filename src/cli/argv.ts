@@ -79,8 +79,6 @@ export interface GlobalCliFlags {
 	/** `--no-mcp`: this run starts no MCP server and offers no MCP capability, nor do its workers. */
 	noMcp: boolean;
 	skillPaths: string[];
-	/** `--with-panes`: join the current pane host as a guest. */
-	panes?: "with";
 	/** `--autonomy <level>` before any subcommand: one interactive session at that level. */
 	autonomy?: AutonomyLevel;
 	/** `--allow-tools`/`--delegate-tools`/`--deny-tools` before any subcommand: the interactive session's tool limits. */
@@ -95,7 +93,7 @@ export interface GlobalCliFlags {
 	route?: { connection?: string; model?: string };
 	/**
 	 * The boot-option flags (`--api-key`, `--skill`, `--no-context-files`/`-nc`,
-	 * `--no-skills`, `--no-mcp`, `--with-panes`) as typed, in order, so a
+	 * `--no-skills`, `--no-mcp`) as typed, in order, so a
 	 * command that cannot honor one can refuse it by the name the operator used.
 	 */
 	bootFlags: string[];
@@ -123,9 +121,6 @@ const GLOBAL_ONLY_FLAGS: ReadonlyMap<string, string> = new Map([
 	["--no-mcp", "--no-mcp"],
 ]);
 
-/** Startup flags only the interactive session reads; no subcommand accepts them in either position. */
-const INTERACTIVE_ONLY_FLAGS: ReadonlySet<string> = new Set(["--with-panes"]);
-
 /**
  * Explain the ordering rule when a rejected option is a global one in the
  * wrong position. `pancode run --no-context-files` failed with nothing but
@@ -133,9 +128,6 @@ const INTERACTIVE_ONLY_FLAGS: ReadonlySet<string> = new Set(["--with-panes"]);
  * user guessing at a rule the help text states only by where it lists the flag.
  */
 export function globalFlagPositionHint(arg: string, command: string): string | null {
-	if (INTERACTIVE_ONLY_FLAGS.has(arg)) {
-		return `${arg} applies only to the interactive session; start it with pancode ${arg}`;
-	}
 	const usage = GLOBAL_ONLY_FLAGS.get(arg);
 	if (usage === undefined) return null;
 	return `${arg} is a global option and must come before the subcommand: pancode ${usage} ${command} ...`;
@@ -165,7 +157,6 @@ export function extractGlobalFlags(
 	let noSkills = false;
 	let noMcp = false;
 	let demo: boolean | undefined;
-	let panes: "with" | undefined;
 	let autonomy: AutonomyLevel | undefined;
 	let toolLimits: SessionToolLimits | undefined;
 	let sessionFile: string | undefined;
@@ -186,7 +177,6 @@ export function extractGlobalFlags(
 		rest,
 		error,
 		...(apiKey === undefined ? {} : { apiKey }),
-		...(panes === undefined ? {} : { panes }),
 	});
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
@@ -220,11 +210,6 @@ export function extractGlobalFlags(
 		}
 		if (arg === "--no-mcp") {
 			noMcp = true;
-			bootFlags.push(arg);
-			continue;
-		}
-		if (arg === "--with-panes") {
-			panes = "with";
 			bootFlags.push(arg);
 			continue;
 		}
@@ -324,7 +309,6 @@ export function extractGlobalFlags(
 		rootFlags,
 		rest,
 		...(apiKey === undefined ? {} : { apiKey }),
-		...(panes === undefined ? {} : { panes }),
 		...(autonomy === undefined ? {} : { autonomy }),
 		...(toolLimits === undefined ? {} : { toolLimits }),
 		...(sessionFile === undefined ? {} : { sessionFile }),

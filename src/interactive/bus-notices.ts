@@ -8,14 +8,7 @@
  */
 
 import type { PermissionRequestedPayload, SafetyBlockedPayload } from "../core/telemetry/live-events.js";
-import {
-	actionClassWords,
-	MCP_SKILL_APPROVAL_EFFECT_TEXT,
-	MCP_SKILL_APPROVAL_RULE_ID,
-	safetyNetRailText,
-} from "../core/views/approval-words.js";
-import { askAxis } from "../domains/safety/approval-axis.js";
-import type { SafetyDecision } from "../domains/safety/contract.js";
+import { actionClassWords, safetyNetRailText } from "../core/views/approval-words.js";
 import { describeBudgetBlock, readBudgetBlock } from "../domains/scheduling/budget.js";
 import type { NoticeSource } from "../session-control/notice-source.js";
 
@@ -88,44 +81,6 @@ function workerEscalationAxis(
 }
 
 export { middlewareHookFailedSessionNotice } from "../session-control/session-notices.js";
-
-/**
- * A tool call parked for one-shot approval (sd-01 §3.3). The text names the
- * axis that produced the ask: a safety-net rail asks at every level, the System
- * One gate asks only about an unrecognized command yolo would have run, and an
- * autonomy ask exists only because of the current level and can be widened in
- * .pancode/safety.yaml when it is an execute action.
- */
-export function approvalParkedNotice(tool: string, decision: SafetyDecision, autonomy: string): BusNotice {
-	const actionClass = decision.classification.actionClass;
-	const axis = askAxis(decision);
-	if (axis.kind === "net") {
-		const asker = safetyNetRailText(axis.ruleId);
-		if (axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
-			const info = decision.kind === "ask" ? decision.mcpSkill : undefined;
-			const summary = info !== undefined ? ` (${info.skill} from ${info.server}, ${info.digest})` : "";
-			return {
-				level: "warn",
-				text: `${tool} waits on you because it ${MCP_SKILL_APPROVAL_EFFECT_TEXT}${summary}: ${asker} asks for confirmation. Approve once, or Esc denies this call.`,
-				source: "approval",
-			};
-		}
-		return {
-			level: "warn",
-			text: `${tool} waits on you because it ${actionClassWords(actionClass)}: ${asker} asks for confirmation. Approve once, or Esc denies this call.`,
-			source: "approval",
-		};
-	}
-	const widen =
-		actionClass === "execute"
-			? " Approve once, or add it to .pancode/safety.yaml commands."
-			: " Approve once, or Esc denies this call.";
-	return {
-		level: "warn",
-		text: `${tool} waits on you because it ${actionClassWords(actionClass)}: autonomy ${autonomy} asks.${widen}`,
-		source: "approval",
-	};
-}
 
 export function workerEscalationNotice(payload: unknown): BusNotice | null {
 	if (!isWorkerEscalationPayload(payload)) return null;

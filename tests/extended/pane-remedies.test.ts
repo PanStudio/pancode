@@ -13,17 +13,16 @@ import { BUILTIN_SLASH_COMMANDS } from "../../src/session-control/slash-commands
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("contracts/pane refusal remedies", () => {
-	it("detects no pane host outside one, and no refusal", async () => {
-		const outside = await detectMux({ enabled: "auto", env: {} });
-		strictEqual(outside.detection.mode, "none");
-		strictEqual(outside.detection.refused, false);
-		strictEqual(outside.detection.reason, "HERDR_ENV is not 1, so PanCode is not running inside a pane host");
+	it("detects no pane host outside one", async () => {
+		const outside = await detectMux({ env: {} });
+		strictEqual(outside.detection.socketPath, null);
+		strictEqual(outside.detection.reason, "PanCode is not running inside its pane host");
 		strictEqual(outside.client, null);
 	});
 
 	it("names the canonical files-pane key when Yazi is disabled", async () => {
 		const panes = createPanesRuntime({
-			mux: { mode: "none" } as MuxContract,
+			mux: { available: () => false } as MuxContract,
 			getSettings: () => DEFAULT_SETTINGS,
 			getDispatchSnapshot: () => ({
 				generatedAt: "2026-09-01T00:00:00.000Z",
@@ -58,7 +57,7 @@ describe("contracts/pane refusal remedies", () => {
 				notice,
 				pinned
 					? "panes are inactive: terminal panes are not installed. Run `pancode panes install`, then restart `pancode`"
-					: "panes are inactive: this session started without panes. Restart `pancode` in a plain terminal to open its own pane host, or run `pancode --with-panes` inside herdr",
+					: "panes are inactive: this session started without panes. Restart `pancode` in a terminal to open its pane host",
 			);
 		} finally {
 			env.restore();

@@ -58,7 +58,7 @@ Some former domains now live elsewhere. The component snapshot and self-edit cha
 | mcp | `src/domains/mcp/**` | The MCP client: protocol framing, the stdio and Streamable HTTP transports, remote servers with OAuth, elicitation, strict configuration loading, and explicit trust. |
 | memory | `src/domains/memory/**` | Approved long-term memory, task bank, proactive task intervention, and the memory runtime contract the inline domain module publishes. |
 | middleware | `src/domains/middleware/**` | Declarative and programmatic lifecycle hooks and budgets. |
-| panes | `src/domains/panes/**` | Optional interactive pane-host integration: Herdr guest mode, the Yazi file pane, and the `extension` dock slot that extension panes open in. |
+| panes | `src/domains/panes/**` | PanCode's private terminal pane host, including the Yazi file pane and the `extension` dock slot. |
 | plugins | `src/domains/plugins/**` | Plugin packages, which are Agent Plugins carrying content: discovery, catalog, and lifecycle. Installing one never runs code; the MCP servers its `mcp.json` declares run only after the operator trusts them. |
 | prompts | `src/domains/prompts/**` | Prompt fragments, system prompt compiler, template hashing. |
 | providers | `src/domains/providers/**` | Connection-first runtime registry, model probing, credentials, pricing resolution. |
@@ -125,7 +125,7 @@ decision.
 | 16 | memory, module declared inline | context, dispatch, prompts, providers, safety, scheduling, session, telemetry |
 | 17 | panes, only when the pane tier is active | providers |
 
-Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `resolvePanesEnablement` ([panes-activation.ts](../../src/entry/panes-activation.ts)) does not resolve to `off`, so a headless or ACP boot, or one with panes off, loads no pane code.
+Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. The panes module is imported dynamically through [with-panes.ts](../../src/entry/with-panes.ts), and only on an interactive boot where `isInsidePancodePaneHost` ([pane-host-socket.ts](../../src/core/pane-host-socket.ts)) returns `true` inside PanCode's own pane host. A headless or ACP boot, or one outside PanCode's pane host, loads no pane code.
 
 Shutdown stops domains in reverse load order. Each `stop()` runs under a per-hook time budget, and a failure or timeout is logged with a `[pancode:domain-loader]` prefix and does not block the remaining domains.
 

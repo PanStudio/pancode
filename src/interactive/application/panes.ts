@@ -44,18 +44,15 @@ export function createAppPanes(scope: ApplicationScope) {
 	const { toggleDispatchBoardOverlay } = scope.appOverlays;
 	// Built only when a pane host answered detection, so a session with no
 	// panes subscribes to nothing and the bus handlers do not exist at all.
-	// The factories arrive from the `--with-panes` composition root (or a
-	// test); a plain session loads none of the bridge code.
+	// The factories arrive from the panes composition root (or a test); a plain
+	// session loads none of the bridge code.
 	const mux = deps.mux;
+	const muxActive = mux !== undefined && mux.detection().socketPath !== null;
 	const muxBridge =
-		mux && mux.mode !== "none" && deps.createMuxBridge
+		muxActive && deps.createMuxBridge
 			? deps.createMuxBridge({
 					bus: deps.bus,
 					mux,
-					notificationsPolicy: () => deps.getSettings?.().interface.panes.notifications ?? "failures",
-					log: (level, message) => {
-						if (level === "warning") notify("warning", message, "mux:bridge");
-					},
 					notice: (level, text) => appendNotice(level, text, busNoticeSink),
 				})
 			: null;
@@ -71,7 +68,7 @@ export function createAppPanes(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 	const peerInbox =
-		mux && mux.mode === "guest" && deps.createPeerInbox
+		muxActive && deps.createPeerInbox
 			? deps.createPeerInbox({
 					bus: deps.bus,
 					mux,
@@ -100,7 +97,7 @@ export function createAppPanes(scope: ApplicationScope) {
 	// the workers key, taken over for one run by `w` in the Fleet Runs board,
 	// `/panes show` and the panes tool through the shared operations object.
 	const watchPane =
-		mux && mux.mode !== "none" && deps.createWatchPane
+		muxActive && deps.createWatchPane
 			? deps.createWatchPane({
 					mux,
 					getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
@@ -120,7 +117,7 @@ export function createAppPanes(scope: ApplicationScope) {
 	const detachWatchPane = watchPane ? deps.attachWatchPane?.(watchPane) : undefined;
 	// The board dock: the analysis views in the right-hand column, which the workers dock parks to give it.
 	const boardDock =
-		mux && mux.mode !== "none" && deps.createBoardDock
+		muxActive && deps.createBoardDock
 			? deps.createBoardDock({
 					mux,
 					getCwd: () => process.cwd(),

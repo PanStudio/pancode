@@ -1,99 +1,34 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The capability ladder from spec 4.2.
+ * Pane host detection.
  *
- * Guest mode requires all of: `HERDR_ENV=1`, the one socket this process is
- * bound to being connectable, and a `ping` answered inside one second. The three conditions are checked in that order
- * and the first one that fails ends detection, which is what makes the `none`
- * path free: with `HERDR_ENV` unset nothing here opens a file descriptor, and a
- * contract test pins that by making `net.connect` throw for the duration of the
- * call.
- *
- * Hosting does not happen here. The workspace launcher
- * (src/cli/workspace-launch.ts) starts PanCode's private pane host and runs PanCode
- * in one of its panes, so the PanCode that reaches this ladder is already a guest
- * of that host, or of the operator's own herdr when the launcher stood down.
+ * The pane layer activates only when this process runs inside a pane of
+ * PanCode's own host (`HERDR_ENV=1` and `isPancodeHostSocket(HERDR_SOCKET_PATH)`)
+ * and that socket answers a `ping` inside one second. Outside that host nothing
+ * opens a file descriptor.
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import { createMuxClient, type MuxClient } from "./socket-client.js";
-import type { MuxLog, MuxMode, MuxSelfLocation, MuxServerInfo } from "./types.js";
+import type { MuxLog, MuxSelfLocation, MuxServerInfo } from "./types.js";
 
-/** Spec 4.2 gives the ping one second to answer before the rung is refused. */
 const PING_TIMEOUT_MS = 1_000;
 
-export type MuxEnablement = "auto" | "off";
-
 export interface MuxDetection {
-	mode: MuxMode;
 	socketPath: string | null;
 	server: MuxServerInfo | null;
 	self: MuxSelfLocation;
-	/** Socket paths considered, in resolution order, for doctor output. */
-	candidates: ReadonlyArray<string>;
-	/** Human-readable reason, always set; for `guest` it names the socket that answered. */
+	/** Human-readable reason, safe for session surfaces. */
 	reason: string;
-	/**
-	 * True when the operator asked for a rung PanCode cannot provide, as opposed to
-	 * asking for panes on a machine that has no pane host. The two are both
-	 * `none` and neither is an error, but only the first is a promise PanCode broke:
-	 * nothing about the environment would change the answer, and the operator has
-	 * to be told, because they configured a mode and got no panes. Callers raise
-	 * a refusal to a visible level; an ordinary `none` stays at debug.
-	 */
-	refused: boolean;
 }
 
 export interface DetectMuxOptions {
 	env?: NodeJS.ProcessEnv;
-	enabled?: MuxEnablement;
 	pingTimeoutMs?: number;
 	log?: MuxLog;
 	/** Injection seam for tests; production opens a real client. */
 	openClient?: (socketPath: string) => MuxClient;
-}
-
-/**
- * herdr resolves its config dir through `XDG_CONFIG_HOME` first and falls back
- * to the platform default, which on Linux is `~/.config/herdr`. Mirroring that
- * matters: a user with `XDG_CONFIG_HOME` set has no `~/.config/herdr` at all,
- * and the spec's literal `~/.config/herdr` would miss every one of their
- * sockets.
- */
-function herdrConfigDir(env: NodeJS.ProcessEnv): string {
-	const xdg = env.XDG_CONFIG_HOME;
-	if (typeof xdg === "string" && xdg.length > 0) return join(xdg, "herdr");
-	const home = typeof env.HOME === "string" && env.HOME.length > 0 ? env.HOME : homedir();
-	return join(home, ".config", "herdr");
-}
-
-/**
- * The socket this process is bound to. Exactly one, chosen by the most
- * explicit identity the environment carries.
- *
- * `HERDR_SOCKET_PATH` is what a pane host hands every pane it owns, so when it
- * is set it is the only target: the pane ids beside it (`HERDR_PANE_ID` and
- * the rest) mean something on that server and nowhere else. `HERDR_SESSION`
- * names a session and binds the same way. Only with neither does detection
- * look at the default session.
- *
- * There is deliberately no fallback from an explicit identity to the default
- * socket. Pane ids are small and repeat across servers (`w1:p1` exists in most
- * of them), so a PanCode whose own server has died and that fell back would report
- * its state onto, and open panes beside, whatever pane carries the same id in
- * the operator's default session. A dead explicit socket means no pane host.
- */
-export function resolveSocketCandidates(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
-	const explicit = env.HERDR_SOCKET_PATH;
-	if (typeof explicit === "string" && explicit.length > 0) return [explicit];
-	const configDir = herdrConfigDir(env);
-	const session = env.HERDR_SESSION;
-	if (typeof session === "string" && session.length > 0) {
-		return [join(configDir, "sessions", session, "herdr.sock")];
-	}
-	return [join(configDir, "herdr.sock")];
 }
 
 function readSelfLocation(env: NodeJS.ProcessEnv): MuxSelfLocation {
@@ -108,20 +43,17 @@ function readSelfLocation(env: NodeJS.ProcessEnv): MuxSelfLocation {
 	};
 }
 
-function none(reason: string, candidates: ReadonlyArray<string> = [], refused = false): MuxDetection {
+function none(reason: string): MuxDetection {
 	return {
-		mode: "none",
 		socketPath: null,
 		server: null,
 		self: { workspaceId: null, tabId: null, paneId: null },
-		candidates,
 		reason,
-		refused,
 	};
 }
 
 /**
- * The detected rung plus the live client when one was reached. The client is
+ * The detected host plus the live client when one was reached. The client is
  * the same connection the ping went over, so the caller inherits a warm socket
  * rather than reconnecting.
  */
@@ -132,47 +64,34 @@ export interface MuxDetectionResult {
 
 export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDetectionResult> {
 	const env = options.env ?? process.env;
-	const enabled = options.enabled ?? "auto";
 	const log = options.log ?? ((): void => undefined);
 
-	if (enabled === "off") {
-		return { detection: none("panes are turned off"), client: null };
+	if (!isInsidePancodePaneHost(env)) {
+		return { detection: none("PanCode is not running inside its pane host"), client: null };
 	}
-	if (env.HERDR_ENV !== "1") {
-		return { detection: none("HERDR_ENV is not 1, so PanCode is not running inside a pane host"), client: null };
-	}
+	const socketPath = env.HERDR_SOCKET_PATH;
 
-	const candidates = resolveSocketCandidates(env);
-	const openClient = options.openClient ?? ((socketPath: string) => createMuxClient({ socketPath, log }));
+	const openClient = options.openClient ?? ((path: string) => createMuxClient({ socketPath: path, log }));
 	const pingTimeoutMs = options.pingTimeoutMs ?? PING_TIMEOUT_MS;
-
-	for (const socketPath of candidates) {
-		const client = openClient(socketPath);
-		try {
-			const server = await client.ping({ timeoutMs: pingTimeoutMs });
-			return {
-				detection: {
-					mode: "guest",
-					socketPath,
-					server,
-					self: readSelfLocation(env),
-					candidates,
-					reason: `guest on ${socketPath}, herdr ${server.version}, protocol ${server.protocol}`,
-					refused: false,
-				},
-				client,
-			};
-		} catch (error) {
-			log("debug", `mux ping ${socketPath} failed: ${error instanceof Error ? error.message : String(error)}`);
-			await client.close().catch(() => undefined);
-		}
+	const client = openClient(socketPath);
+	try {
+		const server = await client.ping({ timeoutMs: pingTimeoutMs });
+		return {
+			detection: {
+				socketPath,
+				server,
+				self: readSelfLocation(env),
+				reason: `connected to PanCode's pane host (${server.version})`,
+			},
+			client,
+		};
+	} catch (error) {
+		log("debug", `mux ping ${socketPath} failed: ${error instanceof Error ? error.message : String(error)}`);
+		await client.close().catch(() => undefined);
 	}
 
 	return {
-		detection: none(
-			`the pane host socket this session is bound to did not answer a ping: ${candidates.join(", ")}`,
-			candidates,
-		),
+		detection: none("PanCode's pane host did not answer"),
 		client: null,
 	};
 }

@@ -23,6 +23,8 @@ export function createPresentationEditor(scope: PresentationScope) {
 		getMotionEnabled: () => motionEnabled(),
 		isStreaming: () => deps.chat.isStreaming(),
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
+		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
+		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),
 		...(deps.getPermissionInspection ? { getPermissionInspection: deps.getPermissionInspection } : {}),
 		...(deps.getPermissionTerms ? { getPermissionTerms: deps.getPermissionTerms } : {}),
 		getTurnPreparation: () => deps.chat.turnPreparation().phase,

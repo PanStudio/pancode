@@ -11,9 +11,8 @@
  *
  * Two ownership rules run through the whole file. PanCode acts only on panes it
  * created, tracked in `pane-registry.ts` and tagged with the `pancode_owner`
- * metadata token so `pancode doctor` can find orphans. The one documented
- * exception is PanCode's own hosting pane in guest mode, which `reportSelf`
- * writes to without requiring PanCode ownership.
+ * metadata token so `pancode doctor` can find orphans. PanCode can also focus,
+ * zoom or report its own hosting pane.
  *
  * Runs are viewed through the workers-view watch pane
  * (src/interactive/watch-pane.ts). This single utility pane follows a selection
@@ -25,28 +24,21 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { MuxDetection } from "./detect.js";
 import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
-import { muxSupportsMethod } from "./protocol.js";
 import {
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneOpenFailure,
 	type MuxRuntimeContext,
+	safeMuxFailureMessage,
 } from "./runtime/context.js";
 import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
 import { openUtilityPaneImpl } from "./runtime/open-utility.js";
-import type {
-	MuxClient,
-	MuxSubscription,
-	MuxWorktreeCreatedResult,
-	MuxWorktreeCreateRequest,
-} from "./socket-client.js";
+import type { MuxClient, MuxSubscription } from "./socket-client.js";
 import {
 	type MuxAgentState,
 	MuxError,
 	type MuxEvent,
 	type MuxLog,
-	type MuxMode,
-	type MuxNotificationSound,
 	type MuxPanePurpose,
 	type MuxPaneRecord,
 	type MuxPaneRef,
@@ -60,12 +52,6 @@ const SELF_AGENT_SOURCE = "pancode:coder";
 /** How long `available()` stays false after a transport failure before probing again. */
 const DEGRADE_COOLDOWN_MS = 5_000;
 
-export interface MuxNotifyRequest {
-	title: string;
-	body?: string;
-	sound?: MuxNotificationSound;
-}
-
 const MUX_INTERRUPT_KEYS = ["esc", "ctrl+c"] as const;
 export type MuxInterruptKey = (typeof MUX_INTERRUPT_KEYS)[number];
 
@@ -76,14 +62,9 @@ export type MuxPromptOutcome =
 	| { status: "failed"; reason: string };
 
 export interface MuxContract extends DomainContract {
-	readonly mode: MuxMode;
-	/** `mode !== "none"` and the socket is currently healthy. */
+	/** Connected to PanCode's pane host and the socket is currently healthy. */
 	available(): boolean;
-	/**
-	 * The rung detection resolved to, with the socket it answered on and the
-	 * protocol recorded from the handshake. `/panes` and `pancode doctor`
-	 * print it; the notify and worktree paths gate on its protocol.
-	 */
+	/** The host detection result, with the socket it answered on. `/panes` and `pancode doctor` read it. */
 	detection(): Readonly<MuxDetection>;
 	openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null>;
 	/** Close one PanCode-created pane by pane id. Refuses a pane PanCode did not create. */
@@ -129,8 +110,7 @@ export interface MuxContract extends DomainContract {
 	adoptPane(request: { purpose: MuxPanePurpose; label: string; dock?: DockSlot }): Promise<MuxPaneRef | null>;
 	/**
 	 * Focus one PanCode-created pane, switching the user's view to it (pane.focus
-	 * moves the focused tab too). Explicit-request only; refuses foreign panes
-	 * and servers below the pane.focus floor.
+	 * moves the focused tab too). Explicit-request only; refuses foreign panes.
 	 */
 	focusPane(paneId: string): Promise<boolean>;
 	/** Zoom one PanCode-created pane on, off, or toggled. Zooming steals focus; same rule as focusPane. */
@@ -138,15 +118,15 @@ export interface MuxContract extends DomainContract {
 	/**
 	 * Bring keyboard focus back to PanCode's own hosting pane. This is the return
 	 * half of every explicit pane interaction: a pick in the files pane, a
-	 * toggle that closed a pane the operator was looking at. False outside
-	 * guest mode, without an anchor pane, or below the pane.focus floor.
+	 * toggle that closed a pane the operator was looking at. False when the
+	 * anchor is absent or cannot be focused.
 	 */
 	focusSelf(): Promise<boolean>;
 	/**
 	 * Leave zoom on the tab that hosts PanCode, so a dock split from the anchor is
 	 * visible again. A zoomed tab hides every pane but one; opening or focusing
 	 * the files pane behind a zoom would report success for a pane the operator
-	 * cannot see. False when nothing was zoomed or the tier is absent.
+	 * cannot see. False when nothing was zoomed or the anchor cannot be reached.
 	 */
 	unzoomSelf(): Promise<boolean>;
 	/** Live dock geometry states, for `/panes` status. */
@@ -175,11 +155,6 @@ export interface MuxContract extends DomainContract {
 	 * never touched. Returns how many were closed.
 	 */
 	reapParkedOrphans(): Promise<number>;
-	notify(request: MuxNotifyRequest): Promise<void>;
-	/** Optional compete storage route. Protocol-gated with a native Git fallback at the caller. */
-	worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult | null>;
-	/** Remove a herdr worktree workspace. False tells the caller to use native Git cleanup. */
-	worktreeRemove(workspaceId: string, options?: { force?: boolean }): Promise<boolean>;
 	/**
 	 * Called when a pane PanCode owns leaves, whether the user closed it or the
 	 * program in it exited. Callers record it and do not reopen: a closed pane
@@ -190,7 +165,7 @@ export interface MuxContract extends DomainContract {
 	list(): ReadonlyArray<MuxPaneRecord>;
 	/**
 	 * Report PanCode's own state on its hosting pane (SA-3). Returns false when
-	 * there is no pane to report on, which is every mode but guest.
+	 * there is no connected hosting pane.
 	 */
 	reportSelf(report: MuxSelfReport): Promise<boolean>;
 	shutdown(): Promise<void>;
@@ -218,24 +193,16 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const now = options.now ?? Date.now;
 	const registry = createPaneRegistry();
 	const anchorPaneId = detection.self.paneId;
-	/**
-	 * The managed dock tier needs an anchor to split from and the protocol-17
-	 * layout methods to converge with. Absent either, dock requests degrade to
-	 * plain utility splits and the rest of the tier answers false/empty.
-	 */
+	/** The managed dock tier needs an anchor pane to split from. */
 	const docks: DockController | null =
-		client !== null && anchorPaneId !== null && muxSupportsMethod(detection.server, "layout.export")
+		client !== null && anchorPaneId !== null
 			? createDockController({
 					client,
 					anchorPaneId,
 					log,
-					...(muxSupportsMethod(detection.server, "pane.zoom")
-						? {
-								leaveZoom: async () => {
-									await client.paneZoom(anchorPaneId, "off");
-								},
-							}
-						: {}),
+					leaveZoom: async () => {
+						await client.paneZoom(anchorPaneId, "off");
+					},
 				})
 			: null;
 
@@ -253,11 +220,12 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			healthy = false;
 			probeHealthAt = now() + DEGRADE_COOLDOWN_MS;
 		}
-		log(transport ? "warning" : "debug", `mux ${what} failed: ${message}`);
+		log("debug", `mux ${what} failed: ${message}`);
+		if (transport) log("warning", safeMuxFailureMessage(error));
 	};
 
 	const usable = (): boolean => {
-		if (stopped || client === null || detection.mode === "none") return false;
+		if (stopped || client === null || detection.socketPath === null) return false;
 		return healthy || now() >= probeHealthAt;
 	};
 
@@ -358,8 +326,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	};
 
 	const contract: MuxContract = {
-		mode: detection.mode,
-
 		available(): boolean {
 			return usable();
 		},
@@ -422,7 +388,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					return { status: "refused", why: "unsupported" };
 				}
 				degrade("promptPane", error);
-				return { status: "failed", reason: error instanceof Error ? error.message : String(error) };
+				return { status: "failed", reason: safeMuxFailureMessage(error) };
 			}
 		},
 
@@ -461,7 +427,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			// Ownership first: focusing the user's own panes stays off the table
 			// even though the wire allows it.
 			if (!registry.owns(paneId)) return false;
-			if (!muxSupportsMethod(detection.server, "pane.focus")) return false;
 			return await attempt(
 				"focusPane",
 				async (live) => {
@@ -474,7 +439,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 
 		async zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean> {
 			if (!registry.owns(paneId)) return false;
-			if (!muxSupportsMethod(detection.server, "pane.zoom")) return false;
 			return await attempt(
 				"zoomPane",
 				async (live) => {
@@ -487,7 +451,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		},
 
 		async focusSelf(): Promise<boolean> {
-			if (anchorPaneId === null || !muxSupportsMethod(detection.server, "pane.focus")) return false;
+			if (anchorPaneId === null) return false;
 			return await attempt(
 				"focusSelf",
 				async (live) => {
@@ -499,7 +463,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		},
 
 		async unzoomSelf(): Promise<boolean> {
-			if (anchorPaneId === null || !muxSupportsMethod(detection.server, "pane.zoom")) return false;
+			if (anchorPaneId === null) return false;
 			return await attempt(
 				"unzoomSelf",
 				async (live) => {
@@ -517,52 +481,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		closeDock: dockAndAdoptOps.closeDock,
 		reapParkedOrphans: dockAndAdoptOps.reapParkedOrphans,
 
-		async notify(request: MuxNotifyRequest): Promise<void> {
-			if (!muxSupportsMethod(detection.server, "notification.show")) {
-				log("debug", `mux notify skipped, server protocol is below the notification.show floor: ${request.title}`);
-				return;
-			}
-			await attempt(
-				"notify",
-				async (live) => {
-					const result = await live.notificationShow({
-						title: request.title,
-						...(request.body ? { body: request.body } : {}),
-						...(request.sound ? { sound: request.sound } : {}),
-					});
-					// A suppressed toast is the operator's own herdr config talking
-					// (disabled, rate limited, no foreground client). Reporting it as a
-					// warning would turn their setting into PanCode's error.
-					if (!result.shown) log("debug", `mux notify not shown (${result.reason}): ${request.title}`);
-					return undefined;
-				},
-				undefined,
-			);
-		},
-
-		async worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult | null> {
-			if (!muxSupportsMethod(detection.server, "worktree.create")) {
-				log("debug", "mux worktree.create skipped, server protocol is below the worktree floor");
-				return null;
-			}
-			return await attempt("worktreeCreate", (live) => live.worktreeCreate(request), null);
-		},
-
-		async worktreeRemove(workspaceId: string, removeOptions = {}): Promise<boolean> {
-			if (!muxSupportsMethod(detection.server, "worktree.remove")) {
-				log("debug", "mux worktree.remove skipped, server protocol is below the worktree floor");
-				return false;
-			}
-			return await attempt(
-				"worktreeRemove",
-				async (live) => {
-					await live.worktreeRemove(workspaceId, removeOptions);
-					return true;
-				},
-				false,
-			);
-		},
-
 		onPaneGone(handler: (record: MuxPaneRecord) => void): () => void {
 			paneGoneHandlers.add(handler);
 			return () => {
@@ -576,7 +494,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 
 		async advertiseSelfToken(key: string, value: string | null): Promise<boolean> {
 			const paneId = detection.self.paneId;
-			if (detection.mode !== "guest" || !paneId) return false;
+			if (detection.socketPath === null || !paneId) return false;
 			if (value !== null && value.length > 80) return false;
 			return await attempt(
 				"advertiseSelfToken",
@@ -590,7 +508,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 
 		async reportSelf(report: MuxSelfReport): Promise<boolean> {
 			const paneId = detection.self.paneId;
-			if (detection.mode !== "guest" || !paneId) return false;
+			if (detection.socketPath === null || !paneId) return false;
 			return await attempt(
 				"reportSelf",
 				async (live) => {
@@ -647,7 +565,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	};
 
 	const start = async (): Promise<void> => {
-		if (detection.mode === "none" || client === null) return;
+		if (detection.socketPath === null || client === null) return;
 		try {
 			const kinds: ("pane.closed" | "pane.exited" | "pane.moved" | "layout.updated")[] = ["pane.closed", "pane.exited"];
 			if (docks) kinds.push("pane.moved", "layout.updated");

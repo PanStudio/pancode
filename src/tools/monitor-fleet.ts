@@ -5,6 +5,7 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-document.js";
 import {
 	type FleetRootRecord,
+	type FleetRootState,
 	fleetRootState,
 	readFleetResult,
 	readFleetRootRecord,
@@ -32,7 +33,7 @@ export type FleetRootMonitorMode = "status" | "peek" | "record" | "answer" | "wa
 
 interface FleetRootView {
 	record: FleetRootRecord;
-	state: "running" | "sealed" | "orphaned";
+	state: FleetRootState;
 	document: Record<string, unknown> | null;
 }
 
@@ -43,20 +44,29 @@ function readView(rootId: string): FleetRootView | null {
 	return { record, state: fleetRootState(record, document !== null), document };
 }
 
+function stepProgressLines(rootId: string): { summary: string; lines: string[] } {
+	const plan = readFleetRun(rootId);
+	if (plan === null) return { summary: "", lines: [] };
+	const settled = plan.steps;
+	const lines = settled.map(
+		({ stepId, result }) => `- ${stepId} ${result.succeeded ? "succeeded" : "failed"} run=${result.terminalRunId}`,
+	);
+	const settledIds = new Set(settled.map((step) => step.stepId));
+	const pending = plan.stepIds.filter((stepId) => !settledIds.has(stepId));
+	if (pending.length > 0) lines.push(`not settled: ${pending.join(", ")}`);
+	return { summary: `, ${settled.length} of ${plan.stepIds.length} steps settled`, lines };
+}
+
 function runningLines(view: FleetRootView): string[] {
 	const { record } = view;
-	const plan = readFleetRun(record.rootId);
-	const settled = plan?.steps ?? [];
-	const lines = [
-		`fleet ${record.playbook} root=${record.rootId}: ${view.state === "orphaned" ? `orphaned: its owner (pid ${record.pid} on ${record.host}) is gone and the root never sealed` : "running"}${plan !== null ? `, ${settled.length} of ${plan.stepIds.length} steps settled` : ""}`,
-	];
-	for (const { stepId, result } of settled) {
-		lines.push(`- ${stepId} ${result.succeeded ? "succeeded" : "failed"} run=${result.terminalRunId}`);
-	}
-	const settledIds = new Set(settled.map((step) => step.stepId));
-	const pending = plan?.stepIds.filter((stepId) => !settledIds.has(stepId)) ?? [];
-	if (pending.length > 0) lines.push(`not settled: ${pending.join(", ")}`);
-	return lines;
+	const progress = stepProgressLines(record.rootId);
+	const status =
+		view.state === "orphaned"
+			? `orphaned: its owner (pid ${record.pid} on ${record.host}) is gone and the root never sealed`
+			: view.state === "result_not_saved"
+				? `result not saved${record.resultError ? ` (${record.resultError})` : ""}`
+				: "running";
+	return [`fleet ${record.playbook} root=${record.rootId}: ${status}${progress.summary}`, ...progress.lines];
 }
 
 function viewDetails(view: FleetRootView): Record<string, unknown> {
@@ -65,6 +75,7 @@ function viewDetails(view: FleetRootView): Record<string, unknown> {
 		fleetRoot: true,
 		playbook: view.record.playbook,
 		state: view.state,
+		...(view.state === "result_not_saved" && view.record.resultError ? { resultError: view.record.resultError } : {}),
 		...(view.document !== null ? { fleetEnd: view.document } : {}),
 	};
 }
@@ -146,6 +157,13 @@ async function waitForSeal(
 		current = readView(rootId) ?? current;
 	}
 	const waitedMs = Math.round(performance.now() - startedAt);
+	if (current.state === "result_not_saved") {
+		return {
+			kind: "error",
+			message: viewLines(current).join("\n"),
+			details: { ...viewDetails(current), mode, timedOut: false, complete: false, waitedMs },
+		};
+	}
 	const answers = current.document !== null ? stepAnswerLines(current.document) : [];
 	return {
 		kind: "ok",
@@ -181,14 +199,25 @@ export async function monitorFleetRoot(input: {
 	}
 	if (mode === "wait" || mode === "collect") {
 		const result = await waitForSeal(rootId, view, mode, input.timeoutMs, input.signal);
-		if (result.kind === "ok" && result.details?.complete === true && result.details.fleetEnd !== undefined)
+		if (
+			(result.kind === "ok" && result.details?.complete === true && result.details.fleetEnd !== undefined) ||
+			result.details?.state === "result_not_saved"
+		) {
 			input.onCollected?.(rootId);
+		}
 		return result;
 	}
 	if (mode === "status") {
 		return { kind: "ok", output: viewLines(view).join("\n"), details: { ...viewDetails(view), mode } };
 	}
 	if (view.document === null) {
+		if (view.state === "result_not_saved") {
+			return {
+				kind: "error",
+				message: `monitor: ${viewLines(view)[0]}`,
+				details: { ...viewDetails(view), mode },
+			};
+		}
 		return {
 			kind: "error",
 			message: `monitor: fleet root '${rootId}' has not sealed (state=${view.state}); try mode="status" or mode="wait"`,

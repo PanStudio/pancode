@@ -191,14 +191,16 @@ export function activeRunEventIdentity(run: ActiveRun, runId = run.runId) {
 	};
 }
 
-export function runProvenanceFields(
+export function runProvenanceFields<S extends object>(
 	req: Pick<DispatchRequest, "contextSeed" | "gate" | "council" | "plan">,
 	lifecycle: Pick<DispatchLifecycleStage, "pipeline" | "briefing" | "personaOverride" | "decisionRefs">,
+	steering?: ReadonlyArray<S>,
 ) {
 	return {
 		...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
 		...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
 		...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
+		...(steering !== undefined && steering.length > 0 ? { steering: steering.map((entry) => ({ ...entry })) } : {}),
 		...(req.gate !== undefined ? { gate: req.gate } : {}),
 		...(req.council !== undefined ? { council: req.council } : {}),
 		...(req.plan !== undefined ? { plan: req.plan } : {}),

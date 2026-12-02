@@ -10,7 +10,6 @@ import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type {
 	CandidateWorktree,
 	CompeteGroupOwnership,
-	CompeteMuxWorktrees,
 	cleanupCompeteGroup,
 	mergeWinnerBranch,
 } from "./compete-worktrees.js";
@@ -156,8 +155,6 @@ export interface DispatchToolDeps {
 		) => CandidateWorktree | Promise<CandidateWorktree>;
 		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
 		mergeWinner?: typeof mergeWinnerBranch;
-		/** Optional herdr route; every operation retains native Git fallback. */
-		mux?: CompeteMuxWorktrees;
 	};
 	getAgentCatalog?: () => string;
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;

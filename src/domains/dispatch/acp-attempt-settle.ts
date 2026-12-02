@@ -160,8 +160,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			identity,
 			// An ACP peer is spawned by this process, so the run's node is this host.
 			node: LOCAL_RUN_NODE,
-			...runProvenanceFields(req, lifecycle),
-			...(steering.length > 0 ? { steering: steering.map((entry) => ({ ...entry })) } : {}),
+			...runProvenanceFields(req, lifecycle, steering),
 			budget: budgetEnvelope,
 			projectContext: lifecycle.projectContext,
 			rulesApplied: lifecycle.rulesApplied,

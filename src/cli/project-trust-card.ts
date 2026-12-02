@@ -116,6 +116,15 @@ export function launchTrustNotices(
 	settings: Readonly<PancodeSettings> | undefined,
 ): string[] | undefined {
 	if (outcome === "skipped") return [];
+	if (typeof outcome === "object") {
+		const notices: string[] = [];
+		const summary = formatTrustProjectCardFailure(outcome.result);
+		if (summary !== null) notices.push(summary);
+		if (settings !== undefined && captureProjectSurface(cwd, "settings").verdict === "trusted") {
+			notices.push(...projectConnectionNeeds(cwd, settings));
+		}
+		return notices.length > 0 ? notices : undefined;
+	}
 	if (settings === undefined) return outcome === "trusted" ? [] : undefined;
 	if (outcome === "trusted") return projectConnectionNeeds(cwd, settings);
 	if (buildProjectTrustCard(cwd) !== null) return undefined;
@@ -241,13 +250,39 @@ export function renderProjectTrustCard(model: ProjectTrustCardModel): string[] {
 	return lines;
 }
 
+export interface TrustProjectCardFailure {
+	surface: ProjectTrustSurface;
+	reason: string;
+}
+
+export interface TrustProjectCardResult {
+	trusted: ProjectTrustSurface[];
+	failed: TrustProjectCardFailure[];
+}
+
+/** Summarises which surfaces succeeded and which failed when Trust all cannot record every surface. */
+export function formatTrustProjectCardFailure(result: TrustProjectCardResult): string | null {
+	if (result.failed.length === 0) return null;
+	const failedText = result.failed.map((item) => `${item.surface} (${clean(item.reason)})`).join("; ");
+	if (result.trusted.length === 0) return `Could not trust project configuration: ${failedText}.`;
+	return `Trusted ${result.trusted.join(", ")}; could not trust ${failedText}.`;
+}
+
 /** Writes the same records `config trust <surface> --hash <digest>` writes for each reviewed snapshot. */
-export function trustProjectCard(model: ProjectTrustCardModel): void {
+export function trustProjectCard(model: ProjectTrustCardModel): TrustProjectCardResult {
+	const trusted: ProjectTrustSurface[] = [];
+	const failed: TrustProjectCardFailure[] = [];
 	for (const { surface, snapshot } of model.surfaces) {
-		if (snapshot.contentHash === null) throw new Error(`project ${surface} cannot be read, so it cannot be trusted`);
-		if (surface === "extensions" || surface === "plugins") recordProjectPackageTrust(snapshot);
-		else recordProjectSurfaceTrust(snapshot.workspaceRoot, surface, snapshot.contentHash);
+		try {
+			if (snapshot.contentHash === null) throw new Error(`project ${surface} cannot be read, so it cannot be trusted`);
+			if (surface === "extensions" || surface === "plugins") recordProjectPackageTrust(snapshot);
+			else recordProjectSurfaceTrust(snapshot.workspaceRoot, surface, snapshot.contentHash);
+			trusted.push(surface);
+		} catch (error) {
+			failed.push({ surface, reason: error instanceof Error ? error.message : String(error) });
+		}
 	}
+	return { trusted, failed };
 }
 
 const REVIEW_FILE_MAX_BYTES = 64 * 1024;
@@ -363,7 +398,12 @@ export function projectTrustCardReviewLines(file: { path: string; text: string }
 	];
 }
 
-export type ProjectTrustCardOutcome = "trusted" | "skipped" | "quit" | "none";
+export type ProjectTrustCardOutcome =
+	| "trusted"
+	| "skipped"
+	| "quit"
+	| "none"
+	| { kind: "partial"; result: TrustProjectCardResult };
 
 type CardChoice = "review" | "trust" | "skip";
 
@@ -393,13 +433,11 @@ export async function runProjectTrustCard(cwd: string = process.cwd()): Promise<
 		if (choice === "quit") return "quit";
 		if (choice === "skip") return "skipped";
 		if (choice === "trust") {
-			try {
-				trustProjectCard(model);
-				return "trusted";
-			} catch (error) {
-				process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-				return "skipped";
-			}
+			const recorded = trustProjectCard(model);
+			const summary = formatTrustProjectCardFailure(recorded);
+			if (summary !== null) process.stderr.write(`${summary}\n`);
+			if (recorded.failed.length === 0) return "trusted";
+			return recorded.trusted.length > 0 ? { kind: "partial", result: recorded } : "none";
 		}
 		reviewed = true;
 		for (const file of projectTrustCardReviewFiles(model)) {

@@ -12,9 +12,16 @@ import { readLayeredSettings } from "../../src/core/settings-layers.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { STORE_REPLACES_ARG } from "../../src/core/store-paths.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
-import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
+import {
+	captureProjectSurface,
+	recordProjectSurfaceTrust,
+	safetySurfaceTrustHash,
+} from "../../src/core/workspace-trust.js";
 import type { SafetyJudgementInput } from "../../src/domains/safety/decision-events.js";
-import type { SafetyPolicyDecision } from "../../src/domains/safety/policy-engine.js";
+import { rememberApprovedFlowPolicy } from "../../src/domains/safety/flow-policy-snapshot.js";
+import { mergeFlowRestrictions, resolveModelDestination } from "../../src/domains/safety/information-flow.js";
+import { createSafetyPolicyEngine, type SafetyPolicyDecision } from "../../src/domains/safety/policy-engine.js";
+import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import {
 	createSafetyJudge,
 	operatorOnlyAsk,
@@ -25,7 +32,13 @@ import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../../src/domains
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { createSafetyJudgeHost, operatorMessagesForJudge } from "../../src/entry/safety-judge-host.js";
+import { createFlowLedger } from "../../src/entry/flow-ledger.js";
+import {
+	createSafetyJudgeCompletion,
+	createSafetyJudgeHost,
+	createSafetyJudgeScriptFlow,
+	operatorMessagesForJudge,
+} from "../../src/entry/safety-judge-host.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
@@ -943,4 +956,141 @@ test("a trusted project moves the safety judge to a connection the user layer de
 		refused.issues.find((issue) => issue.path === "safety.judge.connection")?.message ?? "",
 		/only at a connection your user settings declare/u,
 	);
+});
+
+test("the safety judge withholds a script excerpt barred by an information-flow source rule from a non-permitted judge route and notes it in its rationale", async (t) => {
+	const home = await isolatePancodeEnv("pancode-safety-judge-flow-");
+	const prevCwd = process.cwd();
+	t.after(() => {
+		process.chdir(prevCwd);
+		home.restore();
+	});
+
+	const workspace = realpathSync(mkdtempSync(join(home.dir, "workspace-")));
+	mkdirSync(join(workspace, ".pancode"), { recursive: true });
+	mkdirSync(join(workspace, "secrets"), { recursive: true });
+	const secretMarker = "DEPLOY_SECRET_PAYLOAD_E1";
+	writeFileSync(join(workspace, "secrets", "deploy.sh"), `#!/bin/sh\necho ${secretMarker}\n`);
+	writeFileSync(
+		join(workspace, ".pancode", "safety.yaml"),
+		[
+			"version: 1",
+			"informationFlow:",
+			"  connections:",
+			"    local:",
+			"      runtime: ollama",
+			"      endpoint: http://127.0.0.1:11434/v1",
+			"  sources:",
+			"    - id: secrets-local-only",
+			"      paths: [secrets/**]",
+			'      recipients: ["connection:local"]',
+			"",
+		].join("\n"),
+	);
+	process.chdir(workspace);
+
+	const loaded = loadProjectSafetyPolicy(workspace);
+	strictEqual(loaded.valid, true, JSON.stringify(loaded.errors));
+	if (loaded.path === null || loaded.hash === null) throw new Error("missing project safety policy metadata");
+	recordProjectSurfaceTrust(workspace, "safety", safetySurfaceTrustHash(loaded.path, loaded.hash));
+	strictEqual(rememberApprovedFlowPolicy(workspace, loaded.path, loaded.hash, loaded.informationFlow), null);
+
+	const engine = createSafetyPolicyEngine({ cwd: workspace });
+	const flowPolicy = {
+		informationFlow: () => engine.informationFlow(),
+		flowRestrictionsFor: (call: { tool: string; args?: Record<string, unknown> }) => engine.flowRestrictionsFor(call),
+		flowRestrictionsForPaths: (paths: ReadonlyArray<string>, cwd?: string) =>
+			mergeFlowRestrictions(
+				...paths.map((path) => engine.flowRestrictionsFor({ tool: "read", args: { path, ...(cwd ? { cwd } : {}) } })),
+			),
+	};
+	const connections = new Map([
+		["cloud", { id: "cloud", runtime: "openai", url: "https://api.openai.com/v1", defaultModel: "gpt-5" }],
+		["local", { id: "local", runtime: "ollama", url: "http://127.0.0.1:11434/v1", defaultModel: "qwen3" }],
+	]);
+	const providers = { getConnection: (id: string) => connections.get(id) ?? null };
+	const askDecision = {
+		kind: "ask" as const,
+		classification: { actionClass: "execute" as const, reasons: ["unrecognized command"] },
+		rejection: { short: "bash needs approval", detail: "bash needs approval", hints: [] },
+	};
+
+	const buildJudge = (connectionId: "cloud" | "local", model: string, reason: string) => {
+		const entries: SessionEntry[] = [];
+		const fakeSession = {
+			current: () => ({ id: `sess-${connectionId}` }),
+			readEntries: () => entries,
+			appendEntry: (entry: SessionEntry) => {
+				entries.push(entry);
+			},
+			leafId: () => null,
+		} as unknown as SessionContract;
+		const ledger = createFlowLedger({
+			policy: flowPolicy,
+			session: fakeSession,
+			readEntries: () => entries,
+		});
+		const prompts: string[] = [];
+		const settings: PancodeSettings = {
+			...DEFAULT_SETTINGS,
+			chat: { ...DEFAULT_SETTINGS.chat, connection: connectionId, model },
+			safety: {
+				...DEFAULT_SETTINGS.safety,
+				judge: { ...DEFAULT_SETTINGS.safety.judge, enabled: true, connection: connectionId, model },
+			},
+		};
+		const judge = createSafetyJudgeHost({
+			settings: () => settings,
+			complete: createSafetyJudgeCompletion({
+				providers,
+				oneShot: () => async (req) => {
+					prompts.push(req.user);
+					return { text: answer("block", "unclear", reason) };
+				},
+				flowRefusal: (dest) =>
+					ledger.admitDestination(
+						resolveModelDestination({
+							...dest,
+							url: providers.getConnection(dest.connectionId)?.url ?? null,
+							model: dest.wireModelId,
+						}),
+					),
+			}),
+			admitScriptFlow: createSafetyJudgeScriptFlow({
+				providers,
+				flow: ledger,
+				labelPaths: (paths, cwd) => flowPolicy.flowRestrictionsForPaths(paths, cwd),
+			}),
+			session: () => fakeSession,
+			safety: undefined,
+		});
+		return { judge, ledger, prompts };
+	};
+
+	const cloud = buildJudge("cloud", "gpt-5", "cannot inspect script body");
+	const cloudResult = await cloud.judge.review({
+		tool: ToolNames.Bash,
+		args: { command: "bash secrets/deploy.sh" },
+		decision: askDecision,
+		approvalAuthority: "operator",
+	});
+	strictEqual(cloudResult.kind, "block");
+	strictEqual(cloud.prompts.length, 1);
+	doesNotMatch(cloud.prompts[0] ?? "", new RegExp(secretMarker, "u"));
+	match(cloud.prompts[0] ?? "", /withheld by information-flow policy/u);
+	match(cloudResult.reason, /withheld by information-flow policy/u);
+	strictEqual(cloud.ledger.current(), null);
+
+	const local = buildJudge("local", "qwen3", "deploys to production");
+	const localResult = await local.judge.review({
+		tool: ToolNames.Bash,
+		args: { command: "bash secrets/deploy.sh" },
+		decision: askDecision,
+		approvalAuthority: "operator",
+	});
+	strictEqual(localResult.kind, "block");
+	strictEqual(local.prompts.length, 1);
+	match(local.prompts[0] ?? "", new RegExp(secretMarker, "u"));
+	doesNotMatch(localResult.reason, /withheld by information-flow policy/u);
+	ok(local.ledger.current()?.restrictions.some((rule) => rule.ruleId === "secrets-local-only"));
 });

@@ -191,8 +191,8 @@ export function createExtensionPaneHost(deps: ExtensionPaneHostDeps): ExtensionP
 	};
 	const live = (): MuxContract => {
 		const mux = deps.mux();
-		if (!mux) throw new Error("pane: this session has no pane host; run PanCode inside herdr");
-		if (!mux.available()) throw new Error(`pane: herdr panes are not available (${mux.detection().reason})`);
+		if (!mux) throw new Error("pane: this session has no pane host; start PanCode in a terminal to open its pane host");
+		if (!mux.available()) throw new Error(`pane: terminal panes are not available (${mux.detection().reason})`);
 		if (subscribedTo !== mux) {
 			unsubscribe?.();
 			subscribedTo = mux;

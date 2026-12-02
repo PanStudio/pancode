@@ -11,9 +11,6 @@
  * domain exports to the rest of PanCode.
  */
 
-/** Which capability ladder rung the mux resolved to at interactive boot. */
-export type MuxMode = "embedded" | "guest" | "none";
-
 /** Locates one pane inside a herdr session. */
 export interface MuxPaneRef {
 	paneId: string;
@@ -76,27 +73,6 @@ export interface MuxPaneRead {
 	text: string;
 	/** True when the server cut the text to its own limit. */
 	truncated: boolean;
-}
-
-/** Git worktree metadata projected from herdr's worktree API. */
-export interface MuxWorktree {
-	path: string;
-	branch: string | null;
-	isBare: boolean;
-	isDetached: boolean;
-	isPrunable: boolean;
-	isLinkedWorktree: boolean;
-	openWorkspaceId: string | null;
-	label: string;
-}
-
-/** Repository identity accompanying a `worktree.list` result. */
-export interface MuxWorktreeSource {
-	repoKey: string;
-	repoName: string;
-	repoRoot: string;
-	sourceCheckoutPath: string;
-	sourceWorkspaceId: string | null;
 }
 
 /** Identity and capability facts recorded from the `ping` handshake. */
@@ -250,10 +226,7 @@ export function muxErrorKind(wireCode: string): MuxErrorKind {
 /** Diagnostic sink. The mux never throws at its callers, so this is how failures surface. */
 export type MuxLog = (level: "debug" | "info" | "warning", message: string) => void;
 
-/** The three sounds `notification.show` accepts, per protocol 17's schema. */
-export type MuxNotificationSound = "none" | "done" | "request";
-
-/** What PanCode reports about its own hosting pane in guest mode (SA-3). */
+/** What PanCode reports about its own hosting pane (SA-3). */
 export interface MuxSelfReport {
 	state: MuxReportableAgentState;
 	/** Short human line herdr may show beside the state. */

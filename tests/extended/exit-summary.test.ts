@@ -788,7 +788,7 @@ test("the exit card divides the session's spend over its distinct verified outco
 test("--session-file writes one atomic 0600 record from the exit snapshot, whichever exit path arrives first", () => {
 	strictEqual(extractGlobalFlags(["--session-file", "out/rec.json"]).sessionFile, resolve("out/rec.json"));
 	strictEqual(extractGlobalFlags(["--session-file"]).error, "--session-file requires a path");
-	strictEqual(extractGlobalFlags(["--session-file", "--with-panes"]).error, "--session-file requires a path");
+	strictEqual(extractGlobalFlags(["--session-file", "--no-skills"]).error, "--session-file requires a path");
 	deepStrictEqual([0, 130, 143, 129, 1].map(sessionFileOutcomeForExitCode), [
 		"quit",
 		"interrupted",

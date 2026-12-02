@@ -79,7 +79,7 @@ safety.resources.main: memoryMiB tasks cpuPercent
 safety.resources.workers: memoryMiB tasks cpuPercent
 safety: sandboxUnixSockets workerIsolation sandboxCacheMaxGiB homeReads.main homeReads.workers homeReads.toolchains snapshots unattendedAfterMs yoloConfinement judge.enabled
 interface: exitSummary demo terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity
-interface.panes: notifications layout inEditorTerminal workers.ratio board.ratio files.enabled files.mode files.profile files.followCwd files.ratio
+interface.panes: layout inEditorTerminal workers.ratio board.ratio files.enabled files.mode files.profile files.followCwd files.ratio
 integrations.externalAgents.defaults: connectTimeoutMs turnTimeoutMs permissionTimeoutMs toolGovernance
 integrations: hub.sync git.commitAttribution git.commitAuthor
 telemetry: mode research.content research.deltas research.providerHeaders research.busTrace

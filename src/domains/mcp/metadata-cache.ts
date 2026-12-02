@@ -161,13 +161,13 @@ function catalogKey(identity: McpCatalogIdentity): string {
 	return sha256Hex(canonical).slice(0, 32);
 }
 
-function catalogFilePath(identity: McpCatalogIdentity, subdirectory: string, cacheDir?: string): string {
+export function mcpCatalogFilePath(identity: McpCatalogIdentity, subdirectory: string, cacheDir?: string): string {
 	return path.join(cacheDir ?? pancodeCacheDir(), subdirectory, `${catalogKey(identity)}.json`);
 }
 
 /** One file per declared server, so two sessions refreshing different servers never overwrite each other. */
 export function mcpCatalogPath(identity: McpCatalogIdentity, cacheDir?: string): string {
-	return catalogFilePath(identity, CACHE_SUBDIRECTORY, cacheDir);
+	return mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, cacheDir);
 }
 
 /** Build the identity, version, truncation, and timestamp envelope shared by MCP server and skill catalogs. */
@@ -218,19 +218,12 @@ export function decodeMcpCatalogEnvelope<V extends number>(
 
 /** Read, decode, identity-check, and TTL-check one cached MCP catalog file, or return null on any miss. */
 export function readMcpCatalogFile<T extends McpCatalogIdentity & { observedAt: string }>(
+	file: string,
 	identity: McpCatalogIdentity,
-	subdirectory: string,
 	maxBytes: number,
 	decode: (value: unknown) => T | null,
-	options: McpCatalogOptions = {},
+	options: Pick<McpCatalogOptions, "nowMs" | "ttlMs"> = {},
 ): T | null {
-	let file: string;
-	try {
-		file = catalogFilePath(identity, subdirectory, options.cacheDir);
-	} catch {
-		// A cache root that cannot be made is a missing catalog, as an unwritable one is a skipped write.
-		return null;
-	}
 	const read = readBoundedFileText(file, maxBytes);
 	if (!read.ok) return null;
 	let parsed: unknown;
@@ -270,7 +263,7 @@ export function writeMcpCatalogFile(
 	const text = `${JSON.stringify(catalog, null, 2)}\n`;
 	if (Buffer.byteLength(text, "utf8") > maxBytes) return false;
 	try {
-		safeResourceWrite(catalogFilePath(identity, subdirectory, cacheDir), text, { encoding: "utf8", mode: 0o600 });
+		safeResourceWrite(mcpCatalogFilePath(identity, subdirectory, cacheDir), text, { encoding: "utf8", mode: 0o600 });
 		return true;
 	} catch {
 		// A cache write failure must never fail the live listing that produced it.
@@ -445,7 +438,14 @@ export function readMcpServerCatalog(
 	identity: McpCatalogIdentity,
 	options: McpCatalogOptions = {},
 ): McpServerCatalog | null {
-	return readMcpCatalogFile(identity, CACHE_SUBDIRECTORY, MCP_METADATA_CACHE_CAPS.fileBytes, decodeCatalog, options);
+	let file: string;
+	try {
+		file = mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, options.cacheDir);
+	} catch {
+		// A cache root that cannot be made is a missing catalog, as an unwritable one is a skipped write.
+		return null;
+	}
+	return readMcpCatalogFile(file, identity, MCP_METADATA_CACHE_CAPS.fileBytes, decodeCatalog, options);
 }
 
 /**

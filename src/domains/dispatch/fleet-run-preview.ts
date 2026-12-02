@@ -298,7 +298,14 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 		if (record === null) {
 			diagnostics.push(`resume run '${input.resume}' was not found in the durable fleet ledger`);
 		} else {
-			const planned = planFleetResume(record, plan, playbook, input.vars, input.workspaceRoot);
+			const planned = planFleetResume(
+				record,
+				plan,
+				playbook,
+				input.vars,
+				input.workspaceRoot,
+				input.readRun === undefined ? { verifySealed: true } : undefined,
+			);
 			if (planned.ok) resume = { fromRunId: input.resume, record, replayed: planned.replayed };
 			else if (planned.reason === "fleet-name") {
 				diagnostics.push(

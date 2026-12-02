@@ -461,7 +461,12 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	if (record.host !== hostname()) {
 		return refuse(STOP_PATH, `fleet root ${rootId} belongs to host ${record.host}; run fleet stop there`, json);
 	}
-	if (fleetRootState(record, false) === "orphaned") {
+	const initialState = fleetRootState(record, false);
+	if (initialState === "result_not_saved") {
+		const detail = record.resultError ? ` (${record.resultError})` : "";
+		return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+	}
+	if (initialState === "orphaned") {
 		return refuse(
 			STOP_PATH,
 			`fleet root ${rootId}'s owner (pid ${record.pid}) is gone and the root never sealed (owner_gone); cancel its runs by run id`,
@@ -475,7 +480,12 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 		result = readFleetResult(rootId);
 		if (result !== null || Date.now() >= deadline) break;
 		const current = readFleetRootRecord(rootId);
-		if (current !== null && fleetRootState(current, false) === "orphaned") {
+		const currentState = current !== null ? fleetRootState(current, false) : null;
+		if (currentState === "result_not_saved") {
+			const detail = current?.resultError ? ` (${current.resultError})` : "";
+			return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+		}
+		if (currentState === "orphaned") {
 			// The owner died after the request and before sealing: nothing will apply it, so the stop failed.
 			return refuse(
 				STOP_PATH,

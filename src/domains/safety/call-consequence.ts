@@ -79,7 +79,10 @@ const NPM_SCRIPT_ALIASES: Readonly<Record<string, string>> = {
  * judges that against the operator's words. Empty when no step runs a script
  * the manifest defines; a manifest that cannot be read says so.
  */
-export function projectScriptConsequences(call: ClassifierCall): string[] {
+export function projectScriptConsequences(
+	call: ClassifierCall,
+	admitPath?: (paths: ReadonlyArray<string>) => string | null,
+): string[] {
 	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return [];
 	const command = call.args?.command;
 	if (typeof command !== "string") return [];
@@ -95,9 +98,21 @@ export function projectScriptConsequences(call: ClassifierCall): string[] {
 	}
 	if (names.length === 0) return [];
 	const cwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : process.cwd();
+	const manifestPath = resolve(process.cwd(), cwd, "package.json");
+	if (admitPath !== undefined) {
+		const canonical = canonicalizePath(manifestPath);
+		const checkPaths = canonical !== null && canonical !== manifestPath ? [manifestPath, canonical] : [manifestPath];
+		let refusal: string | null;
+		try {
+			refusal = admitPath(checkPaths);
+		} catch (error) {
+			refusal = error instanceof Error ? error.message : String(error);
+		}
+		if (refusal !== null) return ["package.json script body withheld by information-flow policy"];
+	}
 	let scripts: Record<string, unknown> | undefined;
 	try {
-		const manifest = JSON.parse(readFileSync(resolve(process.cwd(), cwd, "package.json"), "utf8")) as {
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
 			scripts?: Record<string, unknown>;
 		};
 		scripts = manifest.scripts;
@@ -115,12 +130,8 @@ export function projectScriptConsequences(call: ClassifierCall): string[] {
 	return lines;
 }
 
-/** A script file a call runs, as the safety judge reads it: the canonical path, its size and its head. */
-export interface ScriptFileRun {
-	path: string;
-	bytes: number;
-	head: string;
-}
+/** A script file a call runs, as the safety judge reads it: the canonical path and either its head or why its excerpt was withheld. */
+export type ScriptFileRun = { path: string; bytes: number; head: string } | { path: string; withheld: string };
 
 /** Commands whose first operand is a script file they execute. */
 const SCRIPT_INTERPRETERS: ReadonlySet<string> = new Set([
@@ -162,7 +173,12 @@ export function stepScriptOperand(step: ShellCommandStep): string | undefined {
  * scratch roots), so approving a directory of scripts is not approving an unread file (M-5). A file outside them,
  * a link out of them, a binary or an inline `-c` script is not read. Each head is raw: the reader redacts it.
  */
-export function scriptFilesRun(call: ClassifierCall, roots: ReadonlyArray<string>): ScriptFileRun[] {
+export function scriptFilesRun(
+	call: ClassifierCall,
+	roots: ReadonlyArray<string>,
+	/** Returns a refusal reason when information-flow policy bars sending this script's content to the judge route. */
+	admitPath?: (paths: ReadonlyArray<string>) => string | null,
+): ScriptFileRun[] {
 	const cwd = resolve(process.cwd(), typeof call.args?.cwd === "string" ? call.args.cwd : ".");
 	const spelled: string[] = [];
 	if (call.tool === ToolNames.RunScript && typeof call.args?.script === "string") spelled.push(call.args.script);
@@ -175,12 +191,25 @@ export function scriptFilesRun(call: ClassifierCall, roots: ReadonlyArray<string
 	const found: ScriptFileRun[] = [];
 	for (const raw of spelled) {
 		if (found.length >= SCRIPTS_READ) break;
-		const file = canonicalizePath(resolve(cwd, raw));
+		const resolved = resolve(cwd, raw);
+		const file = canonicalizePath(resolved);
 		if (file === null || found.some((script) => script.path === file)) continue;
 		if (!roots.some((root) => isSameOrDescendant(file, root))) continue;
 		try {
 			const stat = statSync(file);
 			if (!stat.isFile() || stat.size > SCRIPT_MAX_BYTES) continue;
+			if (admitPath !== undefined) {
+				let refusal: string | null;
+				try {
+					refusal = admitPath(resolved === file ? [file] : [resolved, file]);
+				} catch (error) {
+					refusal = error instanceof Error ? error.message : String(error);
+				}
+				if (refusal !== null) {
+					found.push({ path: file, withheld: refusal });
+					continue;
+				}
+			}
 			const bytes = readFileSync(file);
 			const head = bytes.subarray(0, SCRIPT_HEAD_BYTES);
 			if (head.includes(0)) continue;
