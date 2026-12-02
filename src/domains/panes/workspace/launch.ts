@@ -51,6 +51,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
+import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
@@ -194,7 +195,7 @@ function resolveHost(
 		options,
 		platform,
 		layout,
-		hostEnv: workspaceHostEnv(env, layout),
+		hostEnv: workspaceHostEnv(relaunchPancodeProcessEnv(env), layout),
 		session: identity.session,
 		cwd: identity.cwd,
 		socketPath: layout.socketPath,
