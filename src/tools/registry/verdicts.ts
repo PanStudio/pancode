@@ -305,10 +305,11 @@ export function skillSurfaceBlockedVerdict(
 	const lifetime = violation.carriedSurface
 		? "The narrowing stays active for the rest of the session, across the operator's later turns, until a different skill replaces it or the operator clears it with /skill off."
 		: "The narrowing ends when the skill policy's turn or worker run ends.";
+	const armedSkills = (violation.disallowedBy.length > 0 ? violation.disallowedBy : violation.skills).join(", ");
 	const reason =
 		violation.disallowedBy.length > 0
-			? `${tool} is disallowed by the active skill(s) ${violation.disallowedBy.join(", ")} (disallowed-tools). ${lifetime} Work within the skill workflow; if it genuinely needs this step, use ask_user when available or state the blocker in your reply.`
-			: `${tool} is outside the tool surface declared by the active skill(s) ${violation.skills.join(", ")}. Tools are narrowed to: ${(violation.mergedAllowedTools ?? []).join(", ")} (plus context and ask_user). The finish and limitation receipts stay available unless explicitly disallowed. ${lifetime} Work within the skill workflow; if it genuinely needs this step, use ask_user when available or state the blocker in your reply.`;
+			? `${armedSkills} is armed and disallows ${tool} (disallowed-tools); you cannot release it — stop planning around ${tool} and ask the operator for /skill off. ${lifetime}`
+			: `${armedSkills} is armed; ${tool} is outside its allowed-tools (${(violation.mergedAllowedTools ?? []).join(", ")}, plus context and ask_user). The finish and limitation receipts stay available unless explicitly disallowed. You cannot release an armed skill — stop planning around ${tool} and ask the operator for /skill off. ${lifetime}`;
 	const blocked = blockDecision(
 		decision,
 		{
