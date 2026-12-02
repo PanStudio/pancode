@@ -116,7 +116,6 @@ const EXACT_PATHS: ReadonlyArray<
 			"src/cli/pancode.ts",
 			"src/cli/workspace-check.ts",
 			"src/cli/workspace-launch.ts",
-			"src/domains/panes/workspace/platform.ts",
 			"src/lib/programs/index.ts",
 			"src/domains/panes/workspace/launch.ts",
 			"src/domains/panes/child-env.ts",

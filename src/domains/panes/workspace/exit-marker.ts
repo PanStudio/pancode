@@ -17,9 +17,9 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
+import { isPancodeHostSocket } from "../../../core/pane-host-socket.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import { heldExitSummary } from "./exit-summary-handoff.js";
-import { isPancodeHostSocket } from "./platform.js";
 
 /**
  * Every pane host PanCode starts is named with this prefix and a hash, and PanCode

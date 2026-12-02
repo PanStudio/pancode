@@ -73,8 +73,7 @@ function fakeMux() {
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
 			candidates: [],
-			reason: "HERDR_ENV is not 1, so PanCode is not running inside a pane host",
-			refused: false,
+			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
 		async openUtilityPane(request: MuxOpenUtilityPaneRequest) {

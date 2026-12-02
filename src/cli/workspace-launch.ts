@@ -20,8 +20,6 @@
  * Inside the operator's own herdr, PanCode opens its own host nested in that pane
  * with a prefix that does not collide with the outer one. Inside PanCode's own
  * host it never opens another: that PanCode is the one the host was started for.
- * `--with-panes` keeps its meaning of joining the current host as a guest, so
- * it never opens a host either.
  */
 
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +27,7 @@ import { dirname, join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
 import { detectEditorTerminal, type EditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { isPancodeHostSocket } from "../core/pane-host-socket.js";
 import { relaunchScript } from "../core/relaunch-script.js";
 import type { BootOptions } from "../entry/boot-options.js";
 
@@ -36,7 +35,7 @@ import type { BootOptions } from "../entry/boot-options.js";
 const HOST_MULTIPLEXER_ENV = ["TMUX", "ZELLIJ", "STY"] as const;
 
 export interface WorkspaceEligibilityInput {
-	options: Pick<BootOptions, "headless" | "acp" | "panes">;
+	options: Pick<BootOptions, "headless" | "acp">;
 	env: Readonly<Record<string, string | undefined>>;
 	stdinIsTTY: boolean;
 	stdoutIsTTY: boolean;
@@ -58,7 +57,6 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 		...(editor !== undefined ? { editor } : {}),
 	});
 	if (input.options.headless || input.options.acp) return plain("not an interactive session");
-	if (input.options.panes === "with") return plain("--with-panes joins the current pane host");
 	if (!input.stdinIsTTY || !input.stdoutIsTTY) return plain("not a terminal");
 	if (input.env.TERM === "dumb") return plain("TERM is dumb");
 	for (const name of HOST_MULTIPLEXER_ENV) {
@@ -160,7 +158,7 @@ export function workspaceExitNotice(exitCode: number, failure: string | undefine
 	if (failure !== undefined) return `${head}:\n${failure.replace(/^/gmu, "  ")}\n`;
 	// A signal exit is the launcher's own hangup or a kill, not a boot failure with output to find.
 	if (exitCode >= 128) return `${head}.\n`;
-	return `${head}. Its output closed with the pane; run pancode --with-panes to start in this terminal and see it.\n`;
+	return `${head}. Its output closed with the pane.\n`;
 }
 
 /**
@@ -169,10 +167,9 @@ export function workspaceExitNotice(exitCode: number, failure: string | undefine
  * the caller should boot PanCode here.
  */
 export async function maybeLaunchWorkspace(
-	options: Pick<BootOptions, "headless" | "acp" | "panes">,
+	options: Pick<BootOptions, "headless" | "acp">,
 	settings: PancodeSettings,
 ): Promise<number | null> {
-	const { isPancodeHostSocket } = await import("../domains/panes/workspace/platform.js");
 	const eligibility = workspaceEligibility({
 		options,
 		env: process.env,

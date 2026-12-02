@@ -128,7 +128,7 @@ export interface PanesYaziStatus {
 
 /** What `/panes` with no subcommand answers. */
 export interface PanesStatus {
-	mode: "embedded" | "guest" | "none";
+	mode: "guest" | "none";
 	available: boolean;
 	/** Why the mux resolved the way it did, straight from detection. */
 	reason: string;

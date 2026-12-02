@@ -56,7 +56,6 @@ import type { OutputStyle } from "../../../core/defaults.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
-import { MUX_MIN_PROTOCOL } from "../protocol.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
 import type { MuxLog, MuxPane, MuxServerInfo } from "../types.js";
@@ -225,9 +224,6 @@ async function pingOnce(host: Host): Promise<{ client: MuxClient; server: MuxSer
 
 /** Why a running server cannot host this launch, or null when it can. */
 function serverMismatch(server: MuxServerInfo, wantedVersion: string | null): string | null {
-	if (server.protocol < MUX_MIN_PROTOCOL) {
-		return `it speaks protocol ${server.protocol}, below the ${MUX_MIN_PROTOCOL} PanCode drives`;
-	}
 	// herdr's client and server negotiate a private protocol of their own, and
 	// the only pairing known to work is a binary with the server it started.
 	if (wantedVersion !== null && server.version !== wantedVersion) {

@@ -3,11 +3,11 @@
 /**
  * Domain wiring for the pane layer.
  *
- * `createExtension` runs the detection ladder once at boot. This module only
- * loads on a `--with-panes` boot (src/entry/with-panes.ts), so a plain session
- * never reaches this code at all; within an active session, detection failures
- * are never fatal, and a wedged herdr server delays boot by at most the
- * one-second ping budget per socket candidate.
+ * `createExtension` runs detection once at boot. This module only loads when
+ * this process sits inside PanCode's own pane host (src/entry/with-panes.ts),
+ * so a plain session never reaches this code at all; within an active session,
+ * detection failures are never fatal, and a wedged pane host delays boot by at
+ * most the one-second ping budget.
  */
 
 import type { OutputStyle } from "../../core/defaults.js";
@@ -45,13 +45,7 @@ export async function createMuxBundle(
 ): Promise<DomainBundle<MuxContract>> {
 	const log = options.log ?? ((): void => undefined);
 	const { detection, client } = await detecting;
-	// A `none` that nobody asked for is background noise and stays at debug. A
-	// refusal is the operator's own setting being turned down, so it goes to
-	// `warning`, which the orchestrator routes to boot stderr.
-	log(
-		detection.refused ? "warning" : detection.mode === "none" ? "debug" : "info",
-		detection.refused ? `panes refused: ${detection.reason}` : `mux mode ${detection.mode}: ${detection.reason}`,
-	);
+	log(detection.mode === "none" ? "debug" : "info", `mux mode ${detection.mode}: ${detection.reason}`);
 
 	const runtime = createMuxRuntime({ detection, client, log });
 

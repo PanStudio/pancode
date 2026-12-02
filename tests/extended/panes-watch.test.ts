@@ -69,7 +69,6 @@ function fixture() {
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
 			candidates: [],
 			reason: "fixture",
-			refused: false,
 		},
 	});
 	const watch = (getOutputStyle: () => OutputStyle = () => "standard") =>
@@ -460,7 +459,6 @@ it("does not adopt a dock whose owning PanCode is still running", async () => {
 			self: { paneId: "self", tabId: "t1", workspaceId: "w1" },
 			candidates: [],
 			reason: "fixture",
-			refused: false,
 		},
 	});
 	const adopted = await runtime.contract.adoptPane({ purpose: "watch", label: "watch" });

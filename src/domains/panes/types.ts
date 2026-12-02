@@ -12,7 +12,7 @@
  */
 
 /** Which capability ladder rung the mux resolved to at interactive boot. */
-export type MuxMode = "embedded" | "guest" | "none";
+export type MuxMode = "guest" | "none";
 
 /** Locates one pane inside a herdr session. */
 export interface MuxPaneRef {

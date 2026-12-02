@@ -233,7 +233,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	// Yazi), where PanCode's own key handler is not the one that hears it; those
 	// hide the pane and hand the keyboard back to PanCode.
 	const dockKeys = createDockKeyGate();
-	// The factory arrives only from an active `--with-panes` boot (or a test); a
+	// The factory arrives only when terminal panes are active (or in a test); a
 	// plain session has no deps.panes and no factory, and loads no yazi code.
 	const yaziBridge =
 		deps.panes && deps.createYaziBridge

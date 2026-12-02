@@ -4,7 +4,6 @@
 import { processAlive } from "../../../core/process-identity.js";
 import { type DockSlot, type DockState, PARKING_TAB_LABEL } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
-import { muxSupportsMethod } from "../protocol.js";
 import type { MuxPanePurpose, MuxPaneRef } from "../types.js";
 import {
 	failureFrom,
@@ -89,7 +88,6 @@ export function createDockAndAdoptOps(
 			const before = docks?.stateFor(slot);
 			if (!docks || !before) return false;
 			if (before.hidden) return true;
-			if (!muxSupportsMethod(detection.server, "pane.move")) return false;
 			const report = reporter(hideOptions.onFailure);
 			return await attempt(
 				"hideDock",
@@ -109,7 +107,6 @@ export function createDockAndAdoptOps(
 			const before = docks?.stateFor(slot);
 			if (!docks || !before) return null;
 			if (!before.hidden) return { paneId: before.paneId, tabId: before.tabId, workspaceId: "" };
-			if (!muxSupportsMethod(detection.server, "pane.move")) return null;
 			const report = reporter(showOptions.onFailure);
 			return await attempt(
 				"showDock",

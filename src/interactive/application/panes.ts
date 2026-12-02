@@ -44,8 +44,8 @@ export function createAppPanes(scope: ApplicationScope) {
 	const { toggleDispatchBoardOverlay } = scope.appOverlays;
 	// Built only when a pane host answered detection, so a session with no
 	// panes subscribes to nothing and the bus handlers do not exist at all.
-	// The factories arrive from the `--with-panes` composition root (or a
-	// test); a plain session loads none of the bridge code.
+	// The factories arrive from the panes composition root (or a test); a plain
+	// session loads none of the bridge code.
 	const mux = deps.mux;
 	const muxBridge =
 		mux && mux.mode !== "none" && deps.createMuxBridge

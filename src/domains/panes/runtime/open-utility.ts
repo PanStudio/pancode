@@ -3,7 +3,6 @@
 
 import { planUtilityPlacement } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
-import { muxSupportsMethod } from "../protocol.js";
 import type { MuxClient } from "../socket-client.js";
 import type { MuxPaneRef } from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
@@ -76,7 +75,7 @@ export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
 ): Promise<MuxPaneRef | null> {
-	const { detection, log, now, registry, anchorPaneId, docks, failedUtilityPanes, attempt } = ctx;
+	const { log, now, registry, anchorPaneId, docks, failedUtilityPanes, attempt } = ctx;
 	const report = reporter(request.onFailure);
 	// Idempotence for docks: a slot that already has a pane answers with it.
 	const dockSlot = request.dock?.slot;
@@ -170,13 +169,11 @@ export async function openUtilityPaneImpl(
 			);
 			try {
 				const title = request.title;
-				const titleSupported = title !== undefined && muxSupportsMethod(detection.server, "pane.rename");
-				if (titleSupported) {
+				if (title !== undefined) {
 					try {
 						await live.paneRename(ref.paneId, title);
 					} catch {
-						// Presentation is optional. A server that advertises the floor but
-						// lacks or refuses rename must not strand an otherwise healthy pane.
+						// Presentation is optional; a rename failure must not strand an otherwise healthy pane.
 					}
 				}
 				// The `role` token is what adoptPane finds again after a restart.
@@ -189,7 +186,7 @@ export async function openUtilityPaneImpl(
 						// The pid lets a later session tell a parked orphan from a live session's dock.
 						...(request.dock ? { dock: token(request.dock.slot), pid: token(String(process.pid)) } : {}),
 					},
-					titleSupported ? title : undefined,
+					title,
 				);
 				if (win32Launch) {
 					// PowerShell submits a line on carriage return; a line feed only

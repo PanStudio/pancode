@@ -38,8 +38,7 @@ function fakeMux(available = true) {
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
 			candidates: [],
-			reason: "HERDR_ENV is not 1, so PanCode is not running inside a pane host",
-			refused: false,
+			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
 		async openUtilityPane(request: { argv: ReadonlyArray<string>; cwd: string; label: string }) {
@@ -163,21 +162,6 @@ describe("panes tool", () => {
 			errorMessage(await fixture().call({ action: "open", preset: "logs" })),
 			/no dispatched run has written a display feed under .* yet/,
 		);
-		deepStrictEqual(f.calls, []);
-	});
-
-	it("says why the pane layer is missing and what starts it", async () => {
-		const f = fixture({ available: false });
-		match(output(await f.call({ action: "list" })), /^panes mode=none unavailable;/);
-		for (const args of [
-			{ action: "open", preset: "shell" },
-			{ action: "show", target: "tester" },
-			{ action: "close", target: "all" },
-		]) {
-			const message = errorMessage(await f.call(args));
-			match(message, /HERDR_ENV is not 1/, JSON.stringify(args));
-			match(message, /pancode --with-panes/, JSON.stringify(args));
-		}
 		deepStrictEqual(f.calls, []);
 	});
 

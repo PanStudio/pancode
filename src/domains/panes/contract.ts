@@ -25,7 +25,6 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { MuxDetection } from "./detect.js";
 import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
-import { muxSupportsMethod } from "./protocol.js";
 import {
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
@@ -218,24 +217,16 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const now = options.now ?? Date.now;
 	const registry = createPaneRegistry();
 	const anchorPaneId = detection.self.paneId;
-	/**
-	 * The managed dock tier needs an anchor to split from and the protocol-17
-	 * layout methods to converge with. Absent either, dock requests degrade to
-	 * plain utility splits and the rest of the tier answers false/empty.
-	 */
+	/** The managed dock tier needs an anchor pane to split from. */
 	const docks: DockController | null =
-		client !== null && anchorPaneId !== null && muxSupportsMethod(detection.server, "layout.export")
+		client !== null && anchorPaneId !== null
 			? createDockController({
 					client,
 					anchorPaneId,
 					log,
-					...(muxSupportsMethod(detection.server, "pane.zoom")
-						? {
-								leaveZoom: async () => {
-									await client.paneZoom(anchorPaneId, "off");
-								},
-							}
-						: {}),
+					leaveZoom: async () => {
+						await client.paneZoom(anchorPaneId, "off");
+					},
 				})
 			: null;
 
@@ -461,7 +452,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			// Ownership first: focusing the user's own panes stays off the table
 			// even though the wire allows it.
 			if (!registry.owns(paneId)) return false;
-			if (!muxSupportsMethod(detection.server, "pane.focus")) return false;
 			return await attempt(
 				"focusPane",
 				async (live) => {
@@ -474,7 +464,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 
 		async zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean> {
 			if (!registry.owns(paneId)) return false;
-			if (!muxSupportsMethod(detection.server, "pane.zoom")) return false;
 			return await attempt(
 				"zoomPane",
 				async (live) => {
@@ -487,7 +476,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		},
 
 		async focusSelf(): Promise<boolean> {
-			if (anchorPaneId === null || !muxSupportsMethod(detection.server, "pane.focus")) return false;
+			if (anchorPaneId === null) return false;
 			return await attempt(
 				"focusSelf",
 				async (live) => {
@@ -499,7 +488,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		},
 
 		async unzoomSelf(): Promise<boolean> {
-			if (anchorPaneId === null || !muxSupportsMethod(detection.server, "pane.zoom")) return false;
+			if (anchorPaneId === null) return false;
 			return await attempt(
 				"unzoomSelf",
 				async (live) => {
@@ -518,10 +507,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		reapParkedOrphans: dockAndAdoptOps.reapParkedOrphans,
 
 		async notify(request: MuxNotifyRequest): Promise<void> {
-			if (!muxSupportsMethod(detection.server, "notification.show")) {
-				log("debug", `mux notify skipped, server protocol is below the notification.show floor: ${request.title}`);
-				return;
-			}
 			await attempt(
 				"notify",
 				async (live) => {
@@ -530,9 +515,9 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 						...(request.body ? { body: request.body } : {}),
 						...(request.sound ? { sound: request.sound } : {}),
 					});
-					// A suppressed toast is the operator's own herdr config talking
+					// A suppressed toast is the host config talking
 					// (disabled, rate limited, no foreground client). Reporting it as a
-					// warning would turn their setting into PanCode's error.
+					// warning would turn that setting into PanCode's error.
 					if (!result.shown) log("debug", `mux notify not shown (${result.reason}): ${request.title}`);
 					return undefined;
 				},
@@ -541,18 +526,10 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		},
 
 		async worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult | null> {
-			if (!muxSupportsMethod(detection.server, "worktree.create")) {
-				log("debug", "mux worktree.create skipped, server protocol is below the worktree floor");
-				return null;
-			}
 			return await attempt("worktreeCreate", (live) => live.worktreeCreate(request), null);
 		},
 
 		async worktreeRemove(workspaceId: string, removeOptions = {}): Promise<boolean> {
-			if (!muxSupportsMethod(detection.server, "worktree.remove")) {
-				log("debug", "mux worktree.remove skipped, server protocol is below the worktree floor");
-				return false;
-			}
 			return await attempt(
 				"worktreeRemove",
 				async (live) => {

@@ -123,11 +123,11 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				unattendedWindowMs: () => unattendedWindowMs(cells.getCurrentSettings().safety.unattendedAfterMs),
 			})
 		: undefined;
-	// The rung is settled once, before the config contract loads, off the
-	// `--with-panes` flag and whether this process runs in a pane host. An
-	// inactive rung loads nothing: the whole extension, mux domain included,
-	// lives behind the dynamic import below.
-	const muxEnablement = resolvePanesEnablement(options.panes);
+	// The rung is settled once, before the config contract loads, off whether
+	// this process runs inside PanCode's own pane host. An inactive rung loads
+	// nothing: the whole extension, mux domain included, lives behind the
+	// dynamic import below.
+	const muxEnablement = resolvePanesEnablement();
 	const withPanes = muxInteractive && muxEnablement !== "off" ? await import("../with-panes.js") : null;
 	// Session-only output style toggles, reported to PanCode's pane host so its chrome follows.
 	const outputStyleListeners = new Set<(style: OutputStyle) => void>();

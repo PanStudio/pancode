@@ -13,7 +13,6 @@ import { findPinnedProgram } from "../../../lib/programs/registry.js";
 import { describeResolution, programStatus, resolveProgramBinary } from "../../../lib/programs/resolve.js";
 import type { MuxContract } from "../contract.js";
 import type { MuxPaneRef } from "../types.js";
-import { isPancodeHostSocket } from "../workspace/platform.js";
 import { posixHostRuntimeDir } from "../workspace/platform-posix.js";
 import {
 	createYaziEventStream,
@@ -200,10 +199,7 @@ export async function createYaziSession(options: YaziSessionOptions): Promise<Ya
 	const ownerPath = join(sessionsDir, `${sessionId}.owner.json`);
 	const token = options.mode === "companion" ? (options.pickToken ?? randomUUID()) : null;
 	const socketPath = options.mux.detection().socketPath;
-	const runtimeDir =
-		process.platform !== "win32" && socketPath && isPancodeHostSocket(socketPath)
-			? posixHostRuntimeDir(socketPath)
-			: null;
+	const runtimeDir = process.platform !== "win32" && socketPath ? posixHostRuntimeDir(socketPath) : null;
 	const env: Record<string, string> = {
 		...(runtimeDir
 			? {

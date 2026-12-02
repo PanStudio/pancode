@@ -11,7 +11,6 @@ import {
 	type PanesStatus,
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
-import { isPancodeHostSocket } from "../domains/panes/workspace/platform.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import { pinnedProgramMissing } from "../lib/programs/index.js";
 import type { NoticeLevel } from "./notice-source.js";
@@ -108,9 +107,8 @@ export function answerUsage(
 function formatPanesStatus(status: PanesStatus): ReadonlyArray<string> {
 	// What an operator asks first: can PanCode open panes here, and which are open.
 	// The settings and wire facts follow on one details line, in words.
-	const host = status.server ? `Herdr ${status.server.version}` : "the pane host";
 	const lead = status.available
-		? `Panes: ${host} is available. PanCode opens panes beside this one, ${status.mode === "embedded" || isPancodeHostSocket(status.socketPath ?? undefined) ? "in its own workspace" : "as a guest in this workspace"}.`
+		? "Panes: available. PanCode opens panes beside this one in its own workspace."
 		: `Panes: unavailable. ${status.reason}`;
 	const row = (label: string, value: string): string => `  ${label.padEnd(12)} ${value}`;
 	const files =
@@ -293,8 +291,8 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			}
 			const panes = ctx.panes;
 			if (!panes) {
-				// Inactive by choice, not unavailable: the operations object exists in
-				// every `--with-panes` session, even one where no pane host answered.
+				// Inactive by choice, not unavailable: the operations object exists
+				// whenever terminal panes are active.
 				ctx.notice("info", panesInactiveWords("panes are inactive"));
 				return;
 			}
@@ -527,7 +525,7 @@ export function panesInactiveWords(
 	if (pinnedProgramMissing("herdr")) {
 		return `${lead}: terminal panes are not installed. Run \`pancode panes install\`, then restart \`pancode\``;
 	}
-	return `${lead}: this session started without panes. Restart \`pancode\` in a plain terminal to open its own pane host, or run \`pancode --with-panes\` inside herdr`;
+	return `${lead}: this session started without panes. Restart \`pancode\` in a terminal to open its pane host`;
 }
 
 const contextCommand = CANONICAL_SLASH_COMMANDS.find((entry) => entry.name === "context");
