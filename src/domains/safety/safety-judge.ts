@@ -85,11 +85,12 @@ const REASON_MAX_CHARS = 300;
 /**
  * Asks the judge never sees. Each is a decision only the operator can make:
  * the session's consent to run repository code, project settings and
- * persistent fleet routing, PanCode's own hub packs and state, and a git command
- * that would run hook files changed since the operator's baseline, and the
- * approval of a skill an MCP server serves. Dispatch plan
- * approvals, worker escalations, ask_user and configure_pancode are excluded by
- * kind in {@link operatorOnlyAsk}.
+ * persistent fleet routing, PanCode's own hub packs and state, a git command
+ * that would run hook files changed since the operator's baseline, a mutating
+ * git stash that alters uncommitted working-tree state and the stash stack
+ * without a workspace snapshot, and the approval of a skill an MCP server
+ * serves. Dispatch plan approvals, worker escalations, ask_user and
+ * configure_pancode are excluded by kind in {@link operatorOnlyAsk}.
  */
 const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	SESSION_CODE_CONSENT_RULE_ID,
@@ -97,6 +98,7 @@ const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
 	STARTUP_PATH_RULE_ID,
+	"git-stash-mutate",
 ]);
 
 /** The operator channel itself, PanCode's own settings tool and a restart of the running session. */

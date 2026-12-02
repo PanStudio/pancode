@@ -515,6 +515,39 @@ test("operator-only asks bypass the judge", async () => {
 	);
 });
 
+test("git-stash-mutate bypasses the safety judge so mutating git stash always parks as an operator card", async () => {
+	const decision = {
+		kind: "ask" as const,
+		classification: { actionClass: "system_modify" as const, reasons: ["damage-control:git-stash-mutate"] },
+		match: {
+			ruleId: "git-stash-mutate",
+			reason: "git stash modifies the working tree and stash stack",
+			actionClass: "system_modify" as const,
+			block: false,
+			ask: true,
+		},
+		rejection: { short: "git stash modifies the working tree and stash stack", detail: "git stash", hints: [] },
+	};
+	match(
+		operatorOnlyAsk({
+			tool: ToolNames.Bash,
+			args: { command: "git stash push -m probe" },
+			decision,
+			approvalAuthority: "operator",
+		}) ?? "",
+		/git-stash-mutate/u,
+	);
+	const { registry, ran, parks, prompts } = judgedRegistry(
+		() => answer("allow", "operator-named", "operator named git stash"),
+		["run git stash push -m probe"],
+	);
+	void registry.invoke({ tool: ToolNames.Bash, args: { command: "git stash push -m probe" } });
+	await new Promise((resolve) => setImmediate(resolve));
+	strictEqual(parks.length, 1);
+	strictEqual(ran.length, 0);
+	strictEqual(prompts.length, 0);
+});
+
 test("blocks under three different rules in a row hand the next call to the operator until an approval", async () => {
 	const rules = ["remote-code", "publish", "unclear"];
 	let rule = "";
