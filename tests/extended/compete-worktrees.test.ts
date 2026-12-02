@@ -10,7 +10,12 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import { readGateDecisionArtifacts } from "../../src/domains/dispatch/gate-decisions.js";
+import { foldLedger, readAgentLedgerFiles } from "../../src/domains/agentives/index.js";
+import {
+	materializePendingGateDecision,
+	readGateDecisionArtifacts,
+	stagePendingGateDecision,
+} from "../../src/domains/dispatch/gate-decisions.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
@@ -22,9 +27,12 @@ import {
 	commitCandidateWork,
 	createCandidateWorktree,
 	markCompeteGroupCleanupReady,
+	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
+	parseCompeteBranch,
 } from "../../src/tools/compete-worktrees.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
+import { runApplyWinner } from "../../src/tools/dispatch-compete.js";
 import { dispatchSchemaCompositionFor } from "../../src/tools/dispatch-schema.js";
 import { readTool } from "../../src/tools/read.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -694,6 +702,228 @@ it("compete with select lands the best host-measured candidate, records all valu
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("compete with team opens one peers collective per slot, assigns distinct member branches, and names slot and member in the verdict", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-compete-team-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	const previousCwd = process.cwd();
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "value.txt"), "base\n");
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	const memberTag = (cwd: string): string => {
+		const m = /\/candidate-(\d+)-(\d+)$/u.exec(cwd);
+		ok(m?.[1] && m[2], `expected candidate-<slot>-<member> path, got ${cwd}`);
+		return `${m[1]}.${m[2]}`;
+	};
+	const observedByTag = new Map<string, { task: string; collective?: string }>();
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const cwd = options?.cwd;
+			ok(cwd);
+			strictEqual(spec.agentId, "coder", "no judge run should spawn when team scores do not tie");
+			const tag = memberTag(cwd);
+			observedByTag.set(tag, {
+				task: spec.task,
+				...(spec.ledger?.collective !== undefined ? { collective: spec.ledger.collective } : {}),
+			});
+			writeFileSync(join(cwd, "value.txt"), `team-${tag}\n`);
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "value.txt" } };
+					yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+					yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: ["value.txt"],
+								validations: [],
+							}),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	const stubValues = new Map<string, number>([
+		["1.1", 4],
+		["1.2", 3],
+		["2.1", 1],
+		["2.2", 2],
+	]);
+	try {
+		const tool = createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "yolo",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+			competeWorktrees: {
+				measureCandidate: async ({ cwd }) => {
+					const tag = memberTag(cwd);
+					const value = stubValues.get(tag);
+					ok(value !== undefined, `unexpected team member worktree ${cwd}`);
+					return {
+						ok: true,
+						value,
+						receipt: tag.replace(".", "").repeat(32),
+						checkKind: "command",
+						execution: "succeeded",
+					};
+				},
+			},
+		});
+		const result = await withTelemetryContext(
+			{ sessionId: "compete-team-s2", agent: { role: "main", id: "compete-team-s2" } },
+			() =>
+				tool.run({
+					agent: "coder",
+					task: "Write value.txt.",
+					mode: "compete",
+					candidates: 2,
+					team: 2,
+					select: { check: "score", metric: "score", direction: "min" },
+					cwd: root,
+				}),
+		);
+		strictEqual(result.kind, "ok", JSON.stringify(result));
+		strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "team-2.1\n");
+		match(result.output, /candidate 2\.1 \(team 2, member 1\)/u);
+		const allRuns = bundle.contract.listRuns();
+		strictEqual(allRuns.length, 4);
+		strictEqual(allRuns.filter((run) => run.gate?.role === "judge").length, 0);
+		for (const tag of ["1.1", "1.2", "2.1", "2.2"]) {
+			match(observedByTag.get(tag)?.task ?? "", /best verified member/u);
+		}
+		const decision = readGateDecisionArtifacts().find(
+			({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
+		)?.artifact;
+		ok(decision);
+		strictEqual(decision.winner?.index, 2);
+		strictEqual(decision.winner?.member, 1);
+		strictEqual(decision.winner?.branch, `pancode/compete/${decision.group}/2.1`);
+		deepStrictEqual(decision.funnel, { produced: 4, verified: 4, tied: 0 });
+		const scan = readAgentLedgerFiles("compete-team-s2");
+		const state = foldLedger(scan.entries);
+		const contest = state.collectives.find((c) => c.policy.form === "competitors");
+		const peers = state.collectives.filter((c) => c.policy.form === "peers" && c.policy.root === decision.group);
+		ok(contest);
+		strictEqual(contest.policy.root, decision.group);
+		strictEqual(peers.length, 2, "expected one peers collective per slot");
+		strictEqual(observedByTag.get("1.1")?.collective, observedByTag.get("1.2")?.collective);
+		strictEqual(observedByTag.get("2.1")?.collective, observedByTag.get("2.2")?.collective);
+		ok(observedByTag.get("1.1")?.collective !== observedByTag.get("2.1")?.collective);
+		const verdict = contest.verdicts.at(-1);
+		ok(verdict);
+		strictEqual(verdict.winner, "m2");
+		strictEqual(verdict.winnerMember, 1);
+		strictEqual(verdict.scores?.length, 4);
+	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("compete member branches follow <slot>.<member> and apply_winner admits the preserved member branch", async () => {
+	const env = await isolatePancodeEnv("pancode-compete-member-branch-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "tracked.txt"), "baseline\n");
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	try {
+		const group = "compete-member-apply";
+		const ownership = claimCompeteGroup(root, group);
+		const m21 = createCandidateWorktree(ownership, 2, "HEAD", 1);
+		const m12 = createCandidateWorktree(ownership, 1, "HEAD", 2);
+		strictEqual(m21.branch, `pancode/compete/${group}/2.1`);
+		strictEqual(m12.branch, `pancode/compete/${group}/1.2`);
+		strictEqual(m21.member, 1);
+		strictEqual(m12.member, 2);
+		deepStrictEqual(parseCompeteBranch(m21.branch), { group, index: 2, member: 1 });
+		deepStrictEqual(parseCompeteBranch(`pancode/compete/${group}/2`), { group, index: 2 });
+		strictEqual(parseCompeteBranch(`pancode/compete/${group}/2.0`), null);
+		writeFileSync(join(m21.path, "tracked.txt"), "winner-2-1\n");
+		commitCandidateWork(m21, "member 2.1 work", null);
+		markCompeteGroupWinnerPreserved(ownership, 2, 1);
+		const winnerSubject = { runId: "run-2-1", digest: "a".repeat(64) };
+		await withTelemetryContext(
+			{ sessionId: "compete-member-apply", agent: { role: "main", id: "compete-member-apply" } },
+			async () => {
+				await materializePendingGateDecision(
+					stagePendingGateDecision({
+						group,
+						topology: "compete",
+						cycle: 1,
+						outcome: "winner",
+						subjects: [winnerSubject],
+						winner: { index: 2, member: 1, subject: winnerSubject, branch: m21.branch },
+						detail: "selected by score score.score=1 (min)",
+					}),
+				);
+				const mismatch = await runApplyWinner(
+					{ branch: `pancode/compete/${group}/2.2`, cwd: root },
+					"plan-hash",
+					{ outcome: "operator-confirmed", requestId: "req-1", requestedBy: "operator" },
+					undefined,
+				);
+				strictEqual(mismatch.kind, "error");
+				const applied = await runApplyWinner(
+					{ branch: m21.branch, cwd: root },
+					"plan-hash",
+					{ outcome: "operator-confirmed", requestId: "req-2", requestedBy: "operator" },
+					undefined,
+				);
+				strictEqual(applied.kind, "ok", JSON.stringify(applied));
+			},
+		);
+		strictEqual(readFileSync(join(root, "tracked.txt"), "utf8"), "winner-2-1\n");
+	} finally {
 		env.restore();
 	}
 });
