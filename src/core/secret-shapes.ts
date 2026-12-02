@@ -126,6 +126,10 @@ const CONFIGURE_FLAGS = String.raw`(?:--(?:[\w-]+=${CLI_PASSWORD_VALUE}|(?:ca-bu
 // An AWS key counts only when its last segment ends on a secret word, so `credential_process` and `token_cache_dir` stay readable.
 const AWS_SECRET_KEY = String.raw`(?:[\w-]+\.)*(?:[\w-]*_)?(?:secret_access_key|session_token|access_key_id|password|token|secret)`;
 
+function cliPassword(lead: string): CredentialShape {
+	return { kind: "cli-password", re: new RegExp(`(${lead})${CLI_PASSWORD_VALUE}`, "g"), keepsHead: true };
+}
+
 /** Shapes where the command or header names the credential that follows it. */
 // A shape that can match across a line break needs certifiedThinkingBreak (chat-panel.ts) and RAIL_FAMILIES (url-userinfo-hold.test.ts) updated.
 export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
@@ -137,15 +141,11 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 		keepsHead: true,
 	},
 	{ kind: "cookie", re: /(\b(?:set-)?cookie\s*["']?\s*:\s*)([^\r\n"']{8,})/gi, keepsHead: true },
-	{ kind: "cli-password", re: /(\bsshpass\s+(?:-[a-oq-zA-Z]\S*\s+)*-p\s*)([^\s"']+)/g, keepsHead: true },
-	{
-		kind: "cli-password",
-		re: new RegExp(
-			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|aws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+${CONFIGURE_FLAGS}set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+))${CLI_PASSWORD_VALUE}`,
-			"g",
-		),
-		keepsHead: true,
-	},
+	cliPassword(String.raw`\bsshpass\s+(?:-[a-oq-zA-Z]\S*\s+)*-p\s*`),
+	cliPassword(String.raw`\bdocker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)`),
+	cliPassword(
+		String.raw`\baws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+${CONFIGURE_FLAGS}set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+`,
+	),
 ];
 
 export const CREDENTIAL_SHAPES: ReadonlyArray<CredentialShape> = [
