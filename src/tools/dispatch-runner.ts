@@ -761,7 +761,9 @@ export async function runDispatchTool(
 			// Only the concurrent fan-out has peers, so only it has a board.
 			let board: string | null = null;
 			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId);
+				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
+					explicitPreserve: args.apply === "preserve",
+				});
 			} else if (mode === "sequential" || mode === "pipeline" || requests.length === 1) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.

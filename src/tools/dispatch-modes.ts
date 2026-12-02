@@ -204,6 +204,7 @@ export async function runPipeline(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	sessionId: string | null | undefined,
+	options: { explicitPreserve?: boolean } = {},
 ): Promise<CompletedRun[]> {
 	const collective = await openSerializedLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
@@ -231,19 +232,30 @@ export async function runPipeline(
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
 	try {
 		let previous: { runId: string; text: string } | null = null;
+		let chainedWorktreeBase: string | undefined;
+		const advanceChainedBase = (receipt: CompletedRun["receipt"]): void => {
+			if (receipt.worktree?.applied !== true && receipt.worktree?.commit !== undefined) {
+				chainedWorktreeBase = receipt.worktree.commit;
+			} else if (receipt.worktree?.applied === true) {
+				chainedWorktreeBase = undefined;
+			}
+		};
 		for (const [index, base] of requests.entries()) {
 			if (expired || signal?.aborted) {
 				throw new Error(
 					`pipeline dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
 			}
-			// Thread the previous step's output as data; the task string the
-			// orchestrator authored is sent verbatim. Step 1 (previous === null)
-			// carries no pipeline input.
+			// Thread the previous step's output as data and chain writing stages onto the
+			// previous writing stage's preserved commit (125 reopened), mirroring sequential (169).
+			const stageBase =
+				chainedWorktreeBase !== undefined && base.worktree === true
+					? { ...base, taskWorktreeBase: chainedWorktreeBase }
+					: base;
 			const request: DispatchRequest =
 				previous === null
-					? base
-					: { ...base, pipelineInput: { fromRunId: previous.runId, position: index + 1, text: previous.text } };
+					? stageBase
+					: { ...stageBase, pipelineInput: { fromRunId: previous.runId, position: index + 1, text: previous.text } };
 			const handle = await deps.dispatch.dispatch(request);
 			activeRunId = handle.runId;
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
@@ -265,6 +277,7 @@ export async function runPipeline(
 					nextStep !== undefined &&
 					isVerificationOrReviewStep(nextStep)
 				) {
+					advanceChainedBase(receipt);
 					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
 					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
 					previous = {
@@ -288,10 +301,46 @@ export async function runPipeline(
 					[...runs],
 				);
 			}
+			advanceChainedBase(receipt);
 			previous = {
 				runId: receipt.runId,
 				text: receipt.output?.state === "final" ? receipt.output.text : "",
 			};
+		}
+		// Writing stages default to preserve so intermediate commits never land mid-pipeline;
+		// when the caller did not explicitly ask for preserve, end at the Land task branch? card.
+		if (options.explicitPreserve !== true && deps.dispatch.landKeptTask !== undefined) {
+			let lastPreservedIndex = -1;
+			for (let i = runs.length - 1; i >= 0; i -= 1) {
+				const wt = runs[i]?.receipt.worktree;
+				if (wt !== undefined && wt.applied !== true && wt.commit !== undefined && (wt.changedPaths?.length ?? 0) > 0) {
+					lastPreservedIndex = i;
+					break;
+				}
+			}
+			const preservedRun = lastPreservedIndex === -1 ? undefined : runs[lastPreservedIndex];
+			const preservedWorktree = preservedRun?.receipt.worktree;
+			if (preservedRun !== undefined && preservedWorktree !== undefined && preservedWorktree.branch !== undefined) {
+				const landing = await deps.dispatch.landKeptTask({
+					ref: preservedWorktree.branch,
+					cwd: preservedRun.receipt.cwd ?? process.cwd(),
+					...(signal !== undefined ? { signal } : {}),
+				});
+				if (landing.outcome === "landed") {
+					runs[lastPreservedIndex] = {
+						...preservedRun,
+						receipt: {
+							...preservedRun.receipt,
+							worktree: {
+								...preservedWorktree,
+								apply: "merge",
+								applied: true,
+								detail: landing.detail,
+							},
+						},
+					};
+				}
+			}
 		}
 		return runs;
 	} finally {
