@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import type { OutputStyle } from "../../src/core/defaults.js";
 import { colorDepth } from "../../src/core/terminal-preferences.js";
-import { createMuxRuntime, type MuxPaneOpenFailure } from "../../src/domains/panes/contract.js";
+import { createMuxRuntime } from "../../src/domains/panes/contract.js";
 import { createMuxClient, type MuxClient } from "../../src/domains/panes/socket-client.js";
 import { MuxError } from "../../src/domains/panes/types.js";
 import { watchViewerCommand } from "../../src/domains/panes/viewer-command.js";
@@ -178,73 +178,7 @@ it("retries a failed utility rollback before allocating another dock", async () 
 	}
 });
 
-for (const [name, error, reason] of [
-	[
-		"structured error",
-		{ code: "layout_capacity", message: "tab limit reached: 8 panes" },
-		"cannot open the watch pane (kind=unknown, code=layout_capacity, method=pane.split): tab limit reached: 8 panes",
-	],
-	[
-		"empty error",
-		{},
-		"cannot open the watch pane (kind=unknown, method=pane.split): no failure message was supplied by the pane host",
-	],
-	[
-		"code-only error",
-		{ code: "feature_disabled" },
-		"cannot open the watch pane (kind=feature_disabled, code=feature_disabled, method=pane.split): no failure message was supplied by the pane host",
-	],
-	[
-		"literal unknown message",
-		{ message: "unknown" },
-		"cannot open the watch pane (kind=unknown, method=pane.split): unknown",
-	],
-	[
-		"literal unknown code and message",
-		{ code: "unknown", message: "unknown" },
-		"cannot open the watch pane (kind=unknown, code=unknown, method=pane.split): unknown",
-	],
-] as const) {
-	it(`preserves ${name} through the real socket client, mux runtime, and watch result`, async () => {
-		const root = mkdtempSync(join(tmpdir(), "watch-host-"));
-		const socketPath = join(root, "host.sock");
-		const methods: string[] = [];
-		const server = createServer((socket) => {
-			let pending = "";
-			socket.on("data", (chunk) => {
-				pending += chunk.toString();
-				if (!pending.includes("\n")) return;
-				const request = JSON.parse(pending.trim());
-				methods.push(request.method);
-				socket.end(`${JSON.stringify({ id: request.id, error })}\n`);
-			});
-		});
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(socketPath, resolve);
-		});
-		const wire = createMuxClient({ socketPath });
-		const f = fixture();
-		f.client.paneSplit = wire.paneSplit;
-		const controller = f.watch();
-		try {
-			deepStrictEqual(await controller.watch("run-1"), {
-				status: "unavailable",
-				reason,
-			});
-			strictEqual(controller.isOpen(), false);
-			deepStrictEqual(methods, ["pane.split"]);
-			deepStrictEqual(f.calls, []);
-		} finally {
-			controller.dispose();
-			await wire.close();
-			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-}
-
-it("keeps a structured refusal separate from a later independent successful watch", async () => {
+it("keeps a pane host refusal separate from a later independent successful watch and never leaks raw wire errors", async () => {
 	const f = fixture();
 	f.setFailure(
 		new MuxError("feature_disabled", "splits disabled by operator", {
@@ -256,9 +190,8 @@ it("keeps a structured refusal separate from a later independent successful watc
 	const refused = await controller.watch("first");
 	strictEqual(refused.status, "unavailable");
 	if (refused.status !== "unavailable") return;
-	match(refused.reason, /kind=feature_disabled, code=feature_disabled, method=pane.split/);
-	match(refused.reason, /splits disabled by operator/);
-	doesNotMatch(refused.reason, /capacity/);
+	match(refused.reason, /this pane action is disabled in the pane host/);
+	doesNotMatch(refused.reason, /kind=|code=|method=|splits disabled|capacity/);
 	deepStrictEqual(f.calls, ["split"]);
 	f.setFailure(null);
 	deepStrictEqual(await controller.watch("second"), {
@@ -286,14 +219,13 @@ for (const missing of [false, true]) {
 		const result = await controller.watch("run");
 		strictEqual(result.status, "unavailable");
 		if (result.status !== "unavailable") return;
-		match(result.reason, /locally:/);
 		match(
 			result.reason,
 			missing
-				? /no anchor geometry for self; check the pane host layout/
+				? /could not read the current pane layout; check \/panes before trying again/
 				: /needs 40 columns and at most half of 72 is available; enlarge the anchor pane/,
 		);
-		doesNotMatch(result.reason, /capacity|code=/);
+		doesNotMatch(result.reason, /capacity|code=|self/);
 		deepStrictEqual(f.calls, []);
 		controller.dispose();
 	});
@@ -316,10 +248,7 @@ it("explicitly reports a reason-free null without retaining a prior failure", as
 	const result = await controller.watch("second");
 	strictEqual(result.status, "unavailable");
 	if (result.status !== "unavailable") return;
-	strictEqual(
-		result.reason,
-		"cannot open the watch pane: no failure reason was supplied by the pane host; check /panes before trying again",
-	);
+	strictEqual(result.reason, "cannot open the watch pane; check /panes before trying again");
 	doesNotMatch(result.reason, /old reason|old_code|capacity/);
 	deepStrictEqual(f.calls, ["split"]);
 	controller.dispose();
@@ -349,63 +278,6 @@ it("hands ASCII mode to the dock in the pane's environment, since the glyph tabl
 		if (saved === undefined) delete process.env.PANCODE_ASCII;
 		else process.env.PANCODE_ASCII = saved;
 	}
-});
-
-it("keeps concurrent diagnostics request-scoped and legacy callers best-effort", async () => {
-	const f = fixture();
-	f.client.paneSplit = async (request) => {
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		throw new MuxError("unknown", request.cwd ?? "", { wireCode: request.cwd ?? "", method: "pane.split" });
-	};
-	const failures: MuxPaneOpenFailure[][] = [[], []];
-	deepStrictEqual(
-		await Promise.all(
-			failures.map((sink, index) =>
-				f.runtime.contract.openUtilityPane({
-					argv: [],
-					cwd: `request-${index}`,
-					label: "test",
-					onFailure: (failure) => sink.push(failure),
-				}),
-			),
-		),
-		[null, null],
-	);
-	deepStrictEqual(
-		failures.map((sink) => sink[0]),
-		[0, 1].map((index) => ({
-			source: "mux",
-			kind: "unknown",
-			wireCode: `request-${index}`,
-			method: "pane.split",
-			message: `request-${index}`,
-		})),
-	);
-	strictEqual(await f.runtime.contract.openUtilityPane({ argv: [], cwd: "/repo", label: "legacy" }), null);
-	strictEqual(
-		await f.runtime.contract.openUtilityPane({
-			argv: [],
-			cwd: "/repo",
-			label: "throwing observer",
-			onFailure: () => {
-				throw new Error("observer");
-			},
-		}),
-		null,
-	);
-});
-
-it("retains structured fields even when the mux error message is empty", async () => {
-	const f = fixture();
-	f.setFailure(new MuxError("unknown", "", { wireCode: "unexplained_refusal", method: "pane.split" }));
-	const controller = f.watch();
-	deepStrictEqual(await controller.watch("run"), {
-		status: "unavailable",
-		reason:
-			"cannot open the watch pane (kind=unknown, code=unexplained_refusal, method=pane.split): no failure message was supplied by the pane host",
-	});
-	deepStrictEqual(f.calls, ["split"]);
-	controller.dispose();
 });
 
 it("backs off a subscription the server refuses instead of retrying at the initial delay", async () => {

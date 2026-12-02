@@ -30,6 +30,7 @@ import {
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneOpenFailure,
 	type MuxRuntimeContext,
+	safeMuxFailureMessage,
 } from "./runtime/context.js";
 import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
 import { openUtilityPaneImpl } from "./runtime/open-utility.js";
@@ -227,7 +228,8 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			healthy = false;
 			probeHealthAt = now() + DEGRADE_COOLDOWN_MS;
 		}
-		log(transport ? "warning" : "debug", `mux ${what} failed: ${message}`);
+		log("debug", `mux ${what} failed: ${message}`);
+		if (transport) log("warning", safeMuxFailureMessage(error));
 	};
 
 	const usable = (): boolean => {
@@ -396,7 +398,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					return { status: "refused", why: "unsupported" };
 				}
 				degrade("promptPane", error);
-				return { status: "failed", reason: error instanceof Error ? error.message : String(error) };
+				return { status: "failed", reason: safeMuxFailureMessage(error) };
 			}
 		},
 

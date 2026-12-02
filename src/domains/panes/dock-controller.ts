@@ -509,7 +509,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			if (openOptions.hidden) return openParked(slot, spec, geometry.workspaceId, openOptions);
 			const anchorRect = geometry.panes.find((pane) => pane.paneId === anchorPaneId)?.rect;
 			if (!anchorRect) {
-				openOptions.onRefused?.(`no anchor geometry for ${anchorPaneId}; check the pane host layout before trying again`);
+				openOptions.onRefused?.("could not read the current pane layout; check /panes before trying again");
 				log("debug", `mux ${slot} dock open found no anchor rect for ${anchorPaneId}`);
 				return null;
 			}
@@ -553,7 +553,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			const geometry = await client.paneLayout(anchorPaneId);
 			const anchorRect = geometry.panes.find((pane) => pane.paneId === anchorPaneId)?.rect;
 			if (!anchorRect) {
-				showOptions.onRefused?.(`no anchor geometry for ${anchorPaneId}; check the pane host layout before trying again`);
+				showOptions.onRefused?.("could not read the current pane layout; check /panes before trying again");
 				return null;
 			}
 			// The remembered share, not the default: a drag made before the dock was
@@ -575,7 +575,12 @@ export function createDockController(options: DockControllerOptions): DockContro
 				},
 			});
 			if (!moved.changed && moved.reason !== "same_tab") {
-				showOptions.onRefused?.(`the pane host did not move the ${slot} dock: ${moved.reason ?? "no reason given"}`);
+				log("debug", `mux ${slot} dock show declined: ${moved.reason ?? "no reason given"}`);
+				showOptions.onRefused?.(
+					moved.reason === "zoomed_tab"
+						? `cannot show the ${slot} dock while the current tab is zoomed; unzoom it and try again`
+						: `the pane host could not move the ${slot} dock into the layout`,
+				);
 				return null;
 			}
 			state.paneId = moved.pane.paneId;

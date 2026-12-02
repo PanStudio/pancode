@@ -230,23 +230,15 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 			...(asciiOnly() ? { env: { PANCODE_ASCII: "1" } } : {}),
 		});
 
-	const describeFailure = (failure: MuxPaneOpenFailure): string => {
-		if (failure.source === "local") return `cannot open the watch pane locally: ${failure.message}`;
-		const details = [
-			`kind=${failure.kind}`,
-			...(failure.wireCode === null ? [] : [`code=${failure.wireCode}`]),
-			...(failure.method === null ? [] : [`method=${failure.method}`]),
-		];
-		return `cannot open the watch pane (${details.join(", ")}): ${failure.message || "no failure message was supplied by the pane host"}`;
-	};
+	const describeFailure = (failure: MuxPaneOpenFailure): string =>
+		`cannot open the watch pane: ${failure.message || "the pane host declined the request"}`;
 
 	const yieldRefusal = "the board dock did not leave the right-hand column";
 
 	/** Open a new dock, the board or a takeover already requested. */
 	const openNew = async (): Promise<{ ref: MuxPaneRef } | { reason: string }> => {
 		if (deps.yieldSlot && !(await deps.yieldSlot())) return { reason: yieldRefusal };
-		let reason =
-			"cannot open the watch pane: no failure reason was supplied by the pane host; check /panes before trying again";
+		let reason = "cannot open the watch pane; check /panes before trying again";
 		const opened = await openPane((failure) => {
 			reason = describeFailure(failure);
 		});
