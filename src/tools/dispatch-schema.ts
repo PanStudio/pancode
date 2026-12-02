@@ -539,6 +539,28 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							{ description: "Compete candidates, 2 to 4 (default 2), or one {connection, model} each." },
 						),
 					),
+					select: Type.Optional(
+						Type.Object(
+							{
+								check: Type.String({
+									minLength: 1,
+									description: "Declared catalog check id to measure each verified candidate.",
+								}),
+								metric: Type.String({
+									minLength: 1,
+									description: "Numeric key in the check's JSON output (or wall_ms for perf-budget).",
+								}),
+								direction: StringEnum(["min", "max"] as const, {
+									description: "Whether lower (min) or higher (max) wins.",
+								}),
+							},
+							{
+								additionalProperties: false,
+								description:
+									"Compete scored settlement: pick the best verified candidate by host-measured metric; exact ties go to the judge.",
+							},
+						),
+					),
 					apply_winner: Type.Optional(
 						Type.Object(
 							{

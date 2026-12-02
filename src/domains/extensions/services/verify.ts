@@ -25,11 +25,10 @@ import {
 	type DeclaredCheck,
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
-	resolveProjectVerifierExecutionCwd,
 } from "../../../tools/verify/catalog.js";
-import { extractNumericPayloadText, parseNumericPayload } from "../../../tools/verify/numeric.js";
+import { measureDeclaredCheck } from "../../../tools/verify/measure.js";
 import { resolveVerifyCall, sweepRunNames } from "../../../tools/verify/resolve.js";
-import { JUDGED_CHECK_MAX_OUTPUT_BYTES, runProjectCheck } from "../../../tools/verify/scripts.js";
+import { runProjectCheck } from "../../../tools/verify/scripts.js";
 import { type PancodeLaunch, type RunEnvPolicy, runEnv } from "./run-env.js";
 import type { ExtensionRequestScope } from "./scope.js";
 import { MAX_COPY_BYTES, MAX_COPY_FILES } from "./worktrees.js";
@@ -203,34 +202,6 @@ function checkId(value: unknown): string {
 	return value;
 }
 
-/** Read `metric` from a check's stdout; a perf-budget check's `wall_ms` falls back to the measured duration. */
-function objectiveFromOutput(
-	check: Pick<DeclaredCheck, "kind">,
-	metric: string,
-	stdout: string,
-	durationMs: number,
-): { ok: true; value: number } | { ok: false; reason: string } {
-	const payload = parseNumericPayload(extractNumericPayloadText(stdout), "objective output");
-	if (!(payload instanceof Error)) {
-		const value = payload[metric];
-		if (typeof value === "number" && Number.isFinite(value)) return { ok: true, value };
-		if (value !== undefined) return { ok: false, reason: `'${metric}' is not one finite number` };
-	}
-	if (check.kind === "perf-budget" && metric === "wall_ms") return { ok: true, value: durationMs };
-	return {
-		ok: false,
-		reason:
-			payload instanceof Error
-				? payload.message
-				: `the payload has no '${metric}' key (${Object.keys(payload).join(", ")})`,
-	};
-}
-
-function measureTail(stdout: string, stderr: string): string {
-	const tail = `${stdout}${stderr}`.trim().slice(-400);
-	return tail.length > 0 ? `: ${tail}` : "";
-}
-
 function lastJsonLine(stdout: string): { ok?: unknown; output?: unknown; error?: unknown; judgement?: unknown } | null {
 	try {
 		const value: unknown = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
@@ -368,49 +339,33 @@ export function createExtensionVerifyService(deps: ExtensionVerifyServiceDeps): 
 			if (typeof metric !== "string" || metric.length === 0 || metric.length > 200)
 				return { ok: false, reason: "a metric is a non-empty key" };
 			const { cwd, root } = await deps.resolvePlace(place);
-			const resolution = resolveVerifyCall(cwd, { check: name });
-			if (resolution.kind !== "catalog")
-				return {
-					ok: false,
-					reason: resolution.kind === "unresolved" ? resolution.message : `'${name}' is not a check the project declares`,
-				};
-			const check = resolution.check;
-			const [file, ...args] = check.command;
-			if (file === undefined) return { ok: false, reason: `check '${check.id}' has an empty argv` };
-			const at = resolveProjectVerifierExecutionCwd(check.cwd, cwd);
-			if (at instanceof Error) return { ok: false, reason: at.message };
 			const shellSandbox = sandbox(cwd);
-			const result = await runCommandVector(file, args, {
-				cwd: at,
-				workspaceRoot: cwd,
-				timeoutMs: check.timeoutMs,
-				maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
+			const measured = await measureDeclaredCheck({
+				cwd,
+				check: name,
+				metric,
 				...(scope !== undefined ? { signal: scope.signal } : {}),
 				...(shellSandbox !== undefined ? { shellSandbox } : {}),
 			});
-			const measured: { ok: true; value: number } | { ok: false; reason: string } = result.aborted
-				? { ok: false, reason: "aborted" }
-				: result.timedOut
-					? { ok: false, reason: `timed out after ${check.timeoutMs}ms` }
-					: result.outputCapped
-						? { ok: false, reason: "output exceeded the judged-check ceiling" }
-						: result.exitCode !== 0
-							? {
-									ok: false,
-									reason: `exited with code ${result.exitCode ?? "?"}${measureTail(result.stdout, result.stderr)}`,
-								}
-							: objectiveFromOutput(check, metric, result.stdout, result.durationMs);
+			if (!measured.ok && measured.checkKind === undefined) return { ok: false, reason: measured.reason };
 			// The run itself is the evidence a hypothesis test cites: a plain measurement names its execution, never a claim.
-			const execution = result.aborted ? "aborted" : result.timedOut ? "timed-out" : measured.ok ? "succeeded" : "failed";
 			const receipt = deps.receipts.put({
 				check: name,
 				result: measured.ok
-					? { kind: "ok", output: String(measured.value), details: { checkKind: check.kind, judgement: { execution } } }
-					: { kind: "error", message: measured.reason, details: { checkKind: check.kind, judgement: { execution } } },
+					? {
+							kind: "ok",
+							output: String(measured.value),
+							details: { checkKind: measured.checkKind, judgement: { execution: measured.execution } },
+						}
+					: {
+							kind: "error",
+							message: measured.reason,
+							details: { checkKind: measured.checkKind, judgement: { execution: measured.execution } },
+						},
 				checkout: root,
 				at: new Date().toISOString(),
 			});
-			return { ...measured, receipt };
+			return measured.ok ? { ok: true, value: measured.value, receipt } : { ok: false, reason: measured.reason, receipt };
 		},
 	};
 }

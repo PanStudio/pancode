@@ -55,10 +55,18 @@ export interface DispatchReviewSettings {
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
 
+export interface DispatchCompeteSelect {
+	check: string;
+	metric: string;
+	direction: "min" | "max";
+}
+
 export interface DispatchCompeteSettings {
 	candidates: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
+	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
+	select?: DispatchCompeteSelect;
 	judge?: { agent?: string; model?: string; connection?: string; node?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
