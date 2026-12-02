@@ -404,13 +404,9 @@ export function renderCollectivesView(
 	const columns = Math.max(MIN_WIDTH, options.width ?? DEFAULT_WIDTH);
 	const rule = GLYPH.rule.repeat(columns);
 	const filtered = filterSnapshot(snapshot, options.collectiveId);
-	const { teamsByContest, nestedIds } =
-		options.collectiveId === undefined
-			? contestTeamsByParent(filtered.collectives)
-			: {
-					teamsByContest: new Map<string, Array<{ slot: number | undefined; collective: ScopedCollectiveView }>>(),
-					nestedIds: new Set<string>(),
-				};
+	const { teamsByContest, nestedIds } = contestTeamsByParent(
+		options.collectiveId === undefined ? filtered.collectives : [],
+	);
 	const topLevel = filtered.collectives.filter((collective) => !nestedIds.has(collective.id));
 	const lines: string[] = [];
 
