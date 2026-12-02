@@ -10,7 +10,6 @@ export const Meta = Type.Object(
 		pancode: Type.String(),
 		node: Type.String(),
 		platform: Type.String(),
-		piAgentCore: Type.Union([Type.String(), Type.Null()]),
 		piAi: Type.Union([Type.String(), Type.Null()]),
 		piTui: Type.Union([Type.String(), Type.Null()]),
 		app: Type.String(),

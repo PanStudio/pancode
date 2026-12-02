@@ -8,8 +8,7 @@
  * document in the same commit.
  *
  * The agent types are PanCode's own: the transcript, events, tools, state and the agent surface
- * the turn loop works in, declared as far as PanCode uses them. `agent-core-parity.ts` holds them
- * interchangeable with pi-agent-core 1.7.0's while Pi's Agent still runs the loop.
+ * the turn loop (`loop.ts`) works in, declared as far as PanCode uses them.
  */
 
 import type {
@@ -23,7 +22,6 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	TextContent,
-	ThinkingBudgets,
 	Tool,
 	ToolCall,
 	ToolResultMessage,
@@ -53,8 +51,6 @@ export interface AgentToolResult<T = JsonValue | undefined> {
 	content: (TextContent | ImageContent)[];
 	/** Structured details for logs and the UI. */
 	details: T;
-	/** A machine-readable result for programmatic callers; never sent to the model. */
-	structuredContent?: JsonValue;
 	/** The tool execution's own usage, outside the main context accounting. */
 	usage?: Usage;
 	/** A failure reported without throwing: the model reads `content` as an error result. */
@@ -71,7 +67,7 @@ type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false;
 
 /** The arguments `execute` receives: TypeBox's static type of the tool's parameter schema, any for `AnyAgentTool`. */
 // biome-ignore lint/suspicious/noExplicitAny: a tool the loop holds without its schema type takes any arguments.
-export type AgentToolParams<TParameters extends object> = IsAny<TParameters> extends true ? any : Static<TParameters>;
+type AgentToolParams<TParameters extends object> = IsAny<TParameters> extends true ? any : Static<TParameters>;
 
 /** A tool the loop runs, typed by its parameter schema and the details its results carry. */
 // biome-ignore lint/suspicious/noExplicitAny: a tool's details are its own; the loop forwards them unread.
@@ -151,26 +147,10 @@ export interface AgentState {
 	/** True from the start of a run until its `agent_end` listeners settle. */
 	readonly isStreaming: boolean;
 	/** The partial assistant message being streamed, if any. */
-	readonly streamingMessage?: AgentMessage;
-	/** Ids of the tool calls running now. */
-	readonly pendingToolCalls: ReadonlySet<string>;
-	/** The error of the latest failed or aborted assistant turn, if any. */
-	readonly errorMessage?: string;
-}
-
-/**
- * Writable view onto the engine AgentState. The public typings mark
- * `errorMessage` as readonly because the agent itself is the canonical
- * mutator, but the chat-loop legitimately needs to clear it before retrying
- * after a recoverable failure (overflow recovery, transient retry chains).
- * Pi's runtime assigns to `_state.errorMessage = undefined` in the same
- * shape, so the field is writable in practice. Exposing the writable view
- * here keeps the engine boundary clean and lets call sites avoid `as unknown`
- * casts on the private surface.
- */
-export type MutableAgentState = Omit<AgentState, "errorMessage"> & {
+	readonly streamingMessage?: AgentMessage | undefined;
+	/** The error of the latest failed or aborted assistant turn, if any; turn recovery clears it before a retry. */
 	errorMessage?: string | undefined;
-};
+}
 
 /**
  * Sends one request. Never throws or rejects for a request, model or runtime failure: a failure ends the returned
@@ -191,7 +171,7 @@ export interface BeforeToolCallContext {
 }
 
 /** `block` keeps the call from running; the model reads `reason` as its error result. */
-export interface BeforeToolCallResult {
+interface BeforeToolCallResult {
 	block?: boolean;
 	reason?: string;
 	/** Stop after this batch, when every finalized result in it says so. */
@@ -209,7 +189,7 @@ export interface AgentTurnContext {
 }
 
 /** `continue` asks for one more request; `end` ends the run. Undefined keeps the normal scheduling. */
-export type AgentTurnDecision = { action: "continue" } | { action: "end" };
+type AgentTurnDecision = { action: "continue" } | { action: "end" };
 
 /** Runs after a turn's message and tool results, before `turn_end`. Error and aborted turns end the run regardless. */
 export type FinishTurn = (
@@ -222,16 +202,11 @@ export interface AgentLoopTurnUpdate {
 	context?: AgentContext;
 	/** Appended with the normal message events. */
 	messages?: AgentMessage[];
-	model?: Model<Api>;
-	thinkingLevel?: ThinkingLevel;
 }
-
-/** The completed turn a continuing run is about to follow. */
-export type PrepareNextTurnContext = AgentTurnContext;
 
 /** Runs after `turn_end` when the run continues, before the next turn starts. */
 export type PrepareNextTurnWithContext = (
-	context: PrepareNextTurnContext,
+	context: AgentTurnContext,
 	signal?: AbortSignal,
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
@@ -241,9 +216,7 @@ export type PrepareNextTurn = (
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
 /** The state a new agent starts from; `systemPrompt` and `tools` become the leading system message. */
-export type AgentInitialState = Partial<
-	Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">
->;
+type AgentInitialState = Partial<Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">>;
 
 /** What PanCode configures an agent with. */
 export interface AgentOptions {
@@ -275,19 +248,16 @@ export interface AgentOptions {
 export interface EngineAgent {
 	readonly state: AgentState;
 	convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
-	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
+	transformContext?: ((messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined;
 	streamFunction: StreamFn;
-	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
-	onPayload?: SimpleStreamOptions["onPayload"];
-	onResponse?: SimpleStreamOptions["onResponse"];
-	onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
-	finishTurn?: FinishTurn;
-	prepareNextTurn?: PrepareNextTurn;
-	prepareNextTurnWithContext?: PrepareNextTurnWithContext;
-	sessionId?: string;
-	thinkingBudgets?: ThinkingBudgets;
+	getApiKey?: ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
+	onPayload?: SimpleStreamOptions["onPayload"] | undefined;
+	finishTurn?: FinishTurn | undefined;
+	prepareNextTurn?: PrepareNextTurn | undefined;
+	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
+	sessionId?: string | undefined;
 	transport: Transport;
-	maxRetryDelayMs?: number;
+	maxRetryDelayMs?: number | undefined;
 	steeringMode: QueueMode;
 	followUpMode: QueueMode;
 	/** The current run's abort signal, if a run is active. */
@@ -307,7 +277,7 @@ export interface EngineAgent {
 	reset(): void;
 	prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
 	prompt(input: string, images?: ImageContent[]): Promise<void>;
-	/** Continues from the transcript, whose last message must be a user or tool result message. */
+	/** Continues from the transcript; after an assistant message a queued steer or follow-up goes first. */
 	continue(): Promise<void>;
 }
 

@@ -4,7 +4,7 @@
  * Worker-only event projection applied just before an event is serialized to
  * the worker subprocess NDJSON stdout channel.
  *
- * pi-agent-core's `message_update` event carries the full cumulative assistant
+ * The engine loop's `message_update` event carries the full cumulative assistant
  * message twice: once at the top level (`message: AgentMessage`) and once
  * nested under `assistantMessageEvent.partial: AssistantMessage`. Only the
  * event's `delta` is incremental. Because both cumulative snapshots are

@@ -136,7 +136,7 @@ export async function copilotSdkSignedInAccount(options?: CopilotQuotaReadOption
 export const stream = engineStream;
 
 /**
- * The dispatcher a turn runs on. `createEngineAgent` hands this to pi-agent-core
+ * The dispatcher a turn runs on. `createEngineAgent` hands this to the engine loop
  * as its `streamFn`, so a caller that needs a request byte-identical to the one
  * the next turn would send (the session pre-warm) sends it through here rather
  * than through `stream`, whose bare-call path has to guess a thinking level.

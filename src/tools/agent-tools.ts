@@ -15,7 +15,7 @@
  *
  * The engine validates attached schemas. A projected schema is then checked
  * against the canonical schema before admission. Inside the agent loop pi-ai's
- * `validateToolArguments` (called by pi-agent-core's `prepareToolCall`)
+ * `validateToolArguments` (called by the engine loop's `prepareToolCall`)
  * coerces and schema-checks args before they reach `AgentTool.execute`. For
  * direct callers (tests, scripts, future RPC paths) `invokeRegisteredTool`
  * validates first and then funnels into the same shared executor as the loop.

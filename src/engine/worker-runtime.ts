@@ -4,7 +4,7 @@
 /**
  * Worker-subprocess engine boundary.
  *
- * Owns the pi-agent-core Agent instance for a worker run and forwards every
+ * Owns the engine agent for a worker run and forwards every
  * AgentEvent to an emit callback (the worker entry serializes events to NDJSON
  * stdout). Post-W5 the surface takes a resolved ConnectionDescriptor +
  * RuntimeDescriptor + wire model id, not a provider/model pair. HTTP/native
@@ -48,7 +48,7 @@ import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput } from "./worker-
 export { workerProviderSupportsTools };
 
 /**
- * Spin up a pi-agent-core Agent for the worker subprocess. Subscribes an event
+ * Spin up an engine agent for the worker subprocess. Subscribes an event
  * sink that forwards every AgentEvent to `emit`. Starts one run via
  * `agent.prompt(task)`. Returns a handle with the final promise and an abort
  * function; the promise resolves when `agent.waitForIdle()` returns.

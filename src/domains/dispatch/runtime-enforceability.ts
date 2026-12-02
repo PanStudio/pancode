@@ -48,7 +48,7 @@ export function runtimeLimitations(runtimeKind: RunKind, runtimeId: string): str
 			"Pi CLI owns its tools; PanCode can select a built-in read-only allowlist, but cannot mediate individual calls or confine edits to declared write roots",
 		];
 	}
-	// HTTP/native runtimes run through pi-agent-core, which PanCode observes and
+	// HTTP/native runtimes run on PanCode's loop, which PanCode observes and
 	// controls directly, so there are no runtime-imposed dispatch limitations.
 	return [];
 }

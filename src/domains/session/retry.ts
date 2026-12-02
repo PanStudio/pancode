@@ -3,7 +3,7 @@
 /**
  * Retry settings and countdown helper.
  *
- * pi-agent-core surfaces provider failures as a terminal assistant message
+ * The engine loop surfaces provider failures as a terminal assistant message
  * with `stopReason: "error"` + `errorMessage: <provider text>`. It does not
  * schedule retries itself; application wrappers decide whether to treat the
  * error as transient, wait, and call `agent.continue()`. pi-mono's

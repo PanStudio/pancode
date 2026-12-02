@@ -337,7 +337,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	}
 	findings.push({ ok: true, name: "node version", detail: version.node });
 	findings.push({ ok: true, name: "platform", detail: version.platform });
-	const engineReady = Boolean(version.piAgentCore && version.piAi && version.piTui);
+	const engineReady = Boolean(version.piAi && version.piTui);
 	findings.push({
 		ok: engineReady,
 		name: "engine runtime",

@@ -29237,7 +29237,6 @@
 										"pancode",
 										"node",
 										"platform",
-										"piAgentCore",
 										"piAi",
 										"piTui",
 										"app",
@@ -29258,16 +29257,6 @@
 										},
 										"platform": {
 											"type": "string"
-										},
-										"piAgentCore": {
-											"anyOf": [
-												{
-													"type": "string"
-												},
-												{
-													"type": "null"
-												}
-											]
 										},
 										"piAi": {
 											"anyOf": [

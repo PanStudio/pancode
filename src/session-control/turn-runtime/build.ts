@@ -224,7 +224,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 		getApiKey: streamAdmission.getApiKey,
 	});
 	scope.getCurrentAgentSignal = () => handle.agent.signal;
-	// The stream Pi's loop reads for each request of a run. Only a request under the run's own signal can be cut: a
+	// The stream the engine loop reads for each request of a run. Only a request under the run's own signal can be cut: a
 	// prewarm sends through the same function without it (MD11).
 	const runStream = handle.agent.streamFunction;
 	handle.agent.streamFunction = async (requestModel, requestContext, requestOptions) => {

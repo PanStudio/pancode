@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-const PI_PACKAGES = ["@earendil-works/pi-ai", "@earendil-works/pi-agent-core", "@earendil-works/pi-tui"] as const;
+const PI_PACKAGES = ["@earendil-works/pi-ai", "@earendil-works/pi-tui"] as const;
 
 const SNAPSHOT_SCHEMA_VERSION = 1;
 

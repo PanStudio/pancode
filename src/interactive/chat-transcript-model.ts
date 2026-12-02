@@ -25,7 +25,7 @@ import type { TurnSpend } from "./turn-spend.js";
 
 /**
  * An assistant turn is a sequence of text and tool segments interleaved in
- * pi-agent-core event order. A tool turn emits assistant `message_update`
+ * the engine loop's event order. A tool turn emits assistant `message_update`
  * events carrying `toolcall_*` formation, then `message_end`, then the
  * `tool_execution_*` lifecycle before the next assistant message. Tool calls
  * therefore sit BETWEEN the assistant's pre-tool narration and the post-tool summary. Storing a flat

@@ -1,60 +1,6 @@
 {
 	"schemaVersion": 1,
 	"packages": {
-		"@earendil-works/pi-agent-core": {
-			"version": "1.7.0",
-			"entryPoints": {
-				".": {
-					"declaration": "dist/index.d.ts",
-					"exports": {
-						"AfterToolCallContext": "099df42c940c2a48e6d311344ca5e0081b656d1e901bb974e1d5a62f68db438a",
-						"AfterToolCallResult": "f7046721bb31197093429399dd791564a84f5333548efa88cff5f9e6aa4ba690",
-						"Agent": "56e4a4c4d4b04f9ada9297c7783af4b4c5b05d23a6969cea6aba337c67d336c1",
-						"AgentContext": "e06a0b7119b407c651a7d8bd78c8dd8b8dc950239ab0ff65379347767c120c54",
-						"AgentEvent": "8ab2704c8febc1c7d6e4da039b4a60a488ea7bdce738c4700eadeebc943f1b11",
-						"AgentEventSink": "d4530fbdbbbacb76d96ac25b752daa5bfbd53ebd1d128676b8105ffda0233f27",
-						"AgentInitialState": "f236d9b383de48e5c61f5da511e9e817fb5d43f8c42958b71c5e8797bcb50601",
-						"agentLoop": "fb2687cd13f146a8a8a893b5102c9af11bf92e1b17b32eede434cea7ed567647",
-						"AgentLoopConfig": "25dd51bb3e48f55eddfff960869a4c4d517718998f84b909c3790a96fb6b0496",
-						"agentLoopContinue": "04c0635636d42e6eaec0a9322548916b39622df3fad355039d35e186b76afadf",
-						"AgentLoopTurnUpdate": "1c5b7fbec24271ff70f84b53a25a886dd688e9f48126169b600fc2aa34c8fa51",
-						"AgentMessage": "99d179020fe5305d4038abfc7a3b02af2de6b1fa37df8b6187307833f0bde482",
-						"AgentOptions": "f644eab424a2e72cb53c58f060e07186523fedcddd23287ad6c60ba1b9beb2b7",
-						"AgentRequestUpdate": "90b1420f158d6d766ffb55981dfe22f272cb4569cd477878f8c19a7389d4eace",
-						"AgentState": "0aa36b9761a9920de6ce1eb469fabc7c2c93c1d87acf23e310ebc745cbd2e7a4",
-						"AgentTool": "cdf600109b87618dd7ae3c42993b5089fdb34535a60811446e577c63326e333f",
-						"AgentToolCall": "c90db9d5424071494c4d9b3dcef0c532565fa6f6730c92ee6c9412e0dde34c72",
-						"AgentToolCallOutcome": "cd0e872bedc5cb4b01cf84ff8f0a6a9c270fb0b7a06eb81934c658a792cf756a",
-						"AgentToolParams": "b82d172a392aae326008ba18a8cc9786f3acbe07818545158506b232c47d0d5a",
-						"AgentToolResult": "87d59fc91222120165142bf0592271d85a1a8f80f1eda5ed0e707437556bb2ba",
-						"AgentToolUpdateCallback": "c51851ad37d053ecf8df8c79a0e3daac83c4bf03f78a7fe333b8871436bdd540",
-						"AgentTurnContext": "6b8d444d4c22fc7bb37a901c4685b284944a0485983c66e922f35e6b0484b679",
-						"AgentTurnDecision": "3a237054aa59fed033dac0d8855bd4801ffaf76f49458545dcdd55f5e220f9c6",
-						"BeforeToolCallContext": "9ae4c0f6b5812a9fb8629c1e3f98d7c93edeae7cc139659db1da35a32edb35ea",
-						"BeforeToolCallResult": "8f9d6073eef93fb13b8a1ae531595a15c9fa025531582f0fe1d1d0e22b12fc39",
-						"CustomAgentMessages": "ec5ac1a1ff19ade3f84f8f1b0e3f2ca9b328fc1e1c20ff4f52b9b5ebc20ed14b",
-						"DEFAULT_AGENT_IDENTITY": "17e53468c16fbeedcbfb4cb69791671142aefac39202b3bd828785ba414d9ae0",
-						"FinishTurn": "8d1010a8c3fdf172a8d5667adc4e42cbf5cc6f949ffba21bcb1081afa0627d0a",
-						"PrepareNextTurnContext": "4c0292c2b9d9d95df7861acf7176d108c328d346a409fc6a3f56bc92deb9bd3b",
-						"PrepareRequest": "63bccdac6eb9273a82d3b8193c80113d065ecaaadef72eb9fca6f4c9325df7cc",
-						"PrepareRequestContext": "c32020f1d47b9aedfe163ed72d35375349ca42ce050574ecae073851f6cb64d0",
-						"ProxyAssistantMessageEvent": "f1f30230548d34f15c6678bcd5983df8e9ab62d74eb5ede054a1591c214ecd90",
-						"ProxyStreamOptions": "4dd77be755f40921c28786e9489d96a8fa64254462d3c127a187714b2569f78d",
-						"QueueMode": "3b16bdf310c526ff39678940e2e547311455629050d8b69b39ff48771de83b59",
-						"runAgentLoop": "ac2b15285e1faadb282035e00d9642463707ad89fd93366a3c4105e4eabe9fc7",
-						"runAgentLoopContinue": "f24ca4f686d65d0e4efb8a6dfc16fd77224a543c93f6df7c64a3d1d14f22bb16",
-						"runToolCall": "cfc9e14bb4e9f0d1de8b680b08630d0c1af3fbea5ac6cab55dda92de0e0aa087",
-						"RunToolCallOptions": "5a8a6cc2f52da4eee38960fc7d72e14390d476851ca1a230de730c54462d2561",
-						"setDefaultStreamFn": "516461718215a139380a11e8d4ae4f722e740e7424f908f918fd4291dcbac9c5",
-						"StreamFn": "de0d0a42a7e6157ba09ec040aa3d86c3a4a582a5072d3cad95ce32ff1ed28c5f",
-						"streamProxy": "7437a16707c747969183a266ba75d594420b5d0ec7cec79f45ac0d85873b87aa",
-						"ThinkingLevel": "28296d0c9dd2da1ec28c2ebef9d85047f0b576d8e913c98631a968d695e6daf6",
-						"ToolCallHooks": "a53136d4b3915e7dfadcc839138dedb851a7fb1f2b880666b446d9bce6e79a0e",
-						"ToolExecutionMode": "03dd69dd25f7cbbcf76639ae27f560be2e5c27aeb965774ef3410ad88f9b2318"
-					}
-				}
-			}
-		},
 		"@earendil-works/pi-ai": {
 			"version": "1.7.0",
 			"entryPoints": {
