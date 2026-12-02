@@ -37,6 +37,27 @@ import {
 	recordWorkerVerifyCall,
 } from "./worker-event-fold.js";
 
+/**
+ * Records the provider failure a call ended on. A later call the provider answered means a native worker sent the
+ * failed request again in place, so that failure is no longer the run's.
+ */
+function foldProviderFailure(
+	attempt: SpawnedAttempt,
+	message: Record<string, unknown>,
+	errorMessage: string | null,
+): void {
+	if (errorMessage !== null) {
+		attempt.failureMessage = errorMessage;
+		attempt.providerErrorMessage = errorMessage;
+		return;
+	}
+	const answered = message.stopReason === "stop" || message.stopReason === "toolUse" || message.stopReason === "length";
+	if (attempt.providerErrorMessage === null || !answered) return;
+	if (isRecord(message.usage) && message.usage.callInvoked === false) return;
+	if (attempt.failureMessage === attempt.providerErrorMessage) attempt.failureMessage = undefined;
+	attempt.providerErrorMessage = null;
+}
+
 export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
 	const { context } = rt;
 	const {
@@ -381,10 +402,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			}
 			const { wireModelId } = lifecycle.connection;
 			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, wireModelId);
-			if (errorMessage !== null) {
-				attempt.failureMessage = errorMessage;
-				attempt.providerErrorMessage = errorMessage;
-			}
+			foldProviderFailure(attempt, event.message, errorMessage);
 		}
 		if (event.type === "pancode_permission_resolved" && typeof event.payload?.requestId === "string") {
 			rt.grants.workerApprovalWindows.settle(event.payload.requestId);

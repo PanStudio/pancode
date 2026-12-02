@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { asDirectoryPathBoundary } from "../../src/core/path-boundary.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
+import openAICompat from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { setGlobalDefaultMaxOutputTokens } from "../../src/engine/apis/output-budget.js";
 import type { WorkerRunHandle } from "../../src/engine/worker-run-types.js";
@@ -261,3 +262,83 @@ for (const abortRecovery of [false, true]) {
 		}
 	});
 }
+
+it("a native worker whose request fails with a 502 after a confirmed write sends it again in place, without repeating the write", {
+	timeout: 10000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-worker-retry-");
+	const originalCwd = process.cwd();
+	process.chdir(env.dir);
+	const output = join(env.dir, "page.md");
+	const requests: Array<{ messages?: unknown }> = [];
+	const boundaries: string[] = [];
+	let writes = 0;
+	let worker: WorkerRunHandle | undefined;
+	const server = createServer(async (req, res) => {
+		requests.push(JSON.parse(await readRequestBody(req)) as { messages?: unknown });
+		if (requests.length === 2) {
+			res.writeHead(502, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "Bad Gateway" } }));
+			return;
+		}
+		res.setHeader("content-type", "text/event-stream");
+		res.end(
+			requests.length === 1
+				? responseBody([JSON.stringify({ path: output, content: "# Page\n" })], "tool_calls")
+				: `data: ${JSON.stringify({ model: modelId, choices: [{ index: 0, delta: { content: ARTIFACT_REPORT }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+		);
+	});
+	try {
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.chat.retry = { ...settings.chat.retry, baseDelayMs: 1 };
+		mkdirSync(join(env.dir, "config"), { recursive: true });
+		writeFileSync(join(env.dir, "config", "settings.yaml"), JSON.stringify(settings));
+		worker = startWorkerRun(
+			{
+				agentId: "wiki-writer",
+				systemPrompt: "Write the requested artifact and finish with one factual line.",
+				task: "Write page.md.",
+				connection: {
+					id: "fixture",
+					runtime: "openai-compat",
+					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+				},
+				runtime: openAICompat,
+				wireModelId: modelId,
+				apiKey: "fixture",
+				modelCapabilities: { contextWindow: 131072, maxTokens: 8192, tools: true },
+				allowedTools: [ToolNames.Write],
+				budget: { mode: "advisory", toolCalls: 40, synthesis: true, hardCap: 60 },
+				resultContract: { kind: "artifact-report" },
+				noSkills: true,
+				cwd: env.dir,
+				writeRoots: [asDirectoryPathBoundary(env.dir)],
+			},
+			(event) => {
+				if (event.type === "agent_start" || event.type === "agent_end") boundaries.push(event.type);
+				if (event.type === "tool_execution_end" && !event.isError) writes += 1;
+			},
+		);
+		const result = await worker.promise;
+		strictEqual(result.exitCode, 0);
+		strictEqual(writes, 1, "the confirmed write is not run again");
+		strictEqual(readFileSync(output, "utf8"), "# Page\n");
+		strictEqual(requests.length, 3);
+		match(
+			JSON.stringify(requests[2]?.messages),
+			/"tool_call_id":"tool_calls-0"/u,
+			"the retry carries the write's result",
+		);
+		deepStrictEqual(boundaries, ["agent_start", "agent_end"], "the retry is the same run to the parent");
+		const final = result.messages.at(-1);
+		ok(final?.role === "assistant");
+		deepStrictEqual(final.content, [{ type: "text", text: ARTIFACT_REPORT }]);
+	} finally {
+		worker?.abort();
+		await worker?.promise;
+		await closeServer(server);
+		process.chdir(originalCwd);
+		env.restore();
+	}
+});
