@@ -38,6 +38,8 @@ export function taskWorktreeManifestsChanged(worktree: Pick<TaskWorktree, "path"
 	}
 }
 
+const EPHEMERAL_DEPENDENCY_ENTRIES = new Set([".tmp", ".cache", ".vite"]);
+
 const DEPENDENCY_INPUTS = {
 	node_modules: [
 		"package.json",
@@ -169,7 +171,10 @@ export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] 
 			// A real ignored directory keeps links out of commits even with a `node_modules/` rule.
 			mkdirSync(destination);
 			try {
-				for (const entry of readdirSync(source)) symlinkSync(join(source, entry), join(destination, entry));
+				for (const entry of readdirSync(source)) {
+					if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
+					symlinkSync(join(source, entry), join(destination, entry));
+				}
 			} catch (error) {
 				rmSync(destination, { recursive: true, force: true });
 				throw error;

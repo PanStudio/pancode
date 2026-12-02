@@ -15,7 +15,7 @@ import path from "node:path";
 import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../artifact-paths.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { pancodeConfigPath } from "../xdg.js";
 import { adoptProbedSandboxBackend, sandboxAvailability, sandboxNetworkIsolation, wslKind } from "./availability.js";
 import type { EgressBridgePlan } from "./egress/bridge.js";
@@ -91,10 +91,14 @@ export function workerReadOnlyTargetViolation(
 		)
 			artifactPolicyRoot = path.join(workspace, PANCODE_PROJECT_DIR);
 	}
+	const writableRoots = active.writableRoots.map(physicalSandboxPath);
 	for (const entry of active.readOnlyPaths) {
 		const root = physicalSandboxPath(entry);
 		if (root === artifactPolicyRoot) continue;
-		if (isSameOrDescendant(candidate, root)) {
+		if (
+			isSameOrDescendant(candidate, root) &&
+			!writableRoots.some((writable) => isStrictDescendant(writable, root) && isSameOrDescendant(candidate, writable))
+		) {
 			return `sandbox: ${target} is read-only`;
 		}
 	}

@@ -153,11 +153,29 @@ export function buildBwrapInvocation(
 	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
 	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
 	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
-	for (const entry of uniquePaths(spec.writableRoots)) {
+	const writableRoots = uniquePaths(spec.writableRoots);
+	const readOnlyPaths = uniquePaths(spec.readOnlyPaths);
+	// A read-only parent checkout (such as a dependency root) that strictly contains a writable task
+	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only;
+	// protected subpaths inside the worktree (.git, .pancode, hooks, startup paths) still bind AFTER.
+	const ancestorReadOnly = readOnlyPaths.filter((entry) =>
+		writableRoots.some((root) => isStrictDescendant(root, entry)),
+	);
+	const innerReadOnly = readOnlyPaths.filter((entry) => !writableRoots.some((root) => isStrictDescendant(root, entry)));
+	for (const entry of ancestorReadOnly) {
+		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
+	}
+	for (const entry of writableRoots) {
 		if (tmpSource !== undefined && entry === SANDBOX_TMP) continue;
 		args.push("--bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null && ancestorReadOnly.some((parent) => isStrictDescendant(entry, parent))) {
+			args.push("--bind-try", entry, aliased);
+		}
 	}
-	for (const entry of uniquePaths(spec.readOnlyPaths)) {
+	for (const entry of innerReadOnly) {
 		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
 		const aliased = aliasUnderTmp(entry);
 		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
