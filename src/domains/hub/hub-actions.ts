@@ -8,7 +8,7 @@
  * verification, actual component admission and host refresh as separate facts.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
@@ -877,10 +877,22 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 
 type InstallBaselines = Partial<Record<"extensions" | "plugins", ProjectInstallBaseline | null>>;
 
+function isWritableDirectory(dir: string): boolean {
+	try {
+		accessSync(dir, fsConstants.W_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBaselines): HubStepOutcome {
 	const peer = peerOf(step.identity.scope);
+	// A peer scope lock prevents concurrent edits to the peer dir; skip it when the peer dir is absent or read-only
+	// (e.g. a sandboxed project-scope install where the user config dir is mounted read-only).
 	const holdPeer =
-		step.expected.some((fact) => fact.scope === peer) && existsSync(hubPackBaseDir(step.identity.kind, peer, plan.cwd));
+		step.expected.some((fact) => fact.scope === peer) &&
+		isWritableDirectory(hubPackBaseDir(step.identity.kind, peer, plan.cwd));
 	let result: PluginMutationResult;
 	try {
 		result = holdPeer
