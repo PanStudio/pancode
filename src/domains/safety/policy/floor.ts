@@ -248,7 +248,7 @@ export function createEngineFloor(
 		if (invokesTrustMutation(command, rawText)) {
 			return floorMatch({
 				ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
-				reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants require the operator CLI`,
+				reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
 			});
 		}
 		if (invokesSettingsMutation(command, homes)) {
