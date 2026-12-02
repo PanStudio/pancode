@@ -676,6 +676,11 @@ export interface PermissionRequiredMeta {
 	 */
 	dispatchTask?: DispatchReadRootTask;
 	/**
+	 * Set on an operator-started dispatch (`/council`, `/poll`): the operator's own request text,
+	 * so the approval card quotes it instead of an earlier unrelated session prompt (#85).
+	 */
+	operatorTask?: string;
+	/**
 	 * The scope a session option offers for a parked sandbox escape (M-7), as the harness read it from the call.
 	 * A surface shows its label beside the one-call approval; picking it grants the scope before the call re-admits.
 	 */

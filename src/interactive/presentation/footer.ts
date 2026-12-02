@@ -24,6 +24,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		fleetBand,
 		contextProgress,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
+		isApprovalOpen: () => deps.getOverlayState?.() === "permission-confirm",
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
 		...(deps.getLastCommand ? { getLastCommand: deps.getLastCommand } : {}),

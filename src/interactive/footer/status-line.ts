@@ -173,6 +173,9 @@ export function renderPhaseSegment(
 	const busy = isMainBusy(status);
 
 	if (!busy) {
+		if (state.approvalOpen === true) {
+			return `${theme.fg("warning", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
+		}
 		const readiness: HarnessRouteReadinessData | null | undefined = state.readiness;
 		if (readiness && !readiness.available) {
 			const why = clean(readiness.reason).trim();
@@ -1290,6 +1293,7 @@ export function renderStatusLineParts(
 					state.compactKeysDoor ? 1 : 0,
 					state.fleetBandVisible ? 1 : 0,
 					state.fleetBoardOpen ? 1 : 0,
+					state.approvalOpen ? 1 : 0,
 					state.whisper ?? "",
 					state.contextualMoment ?? "",
 					state.workspaceLine ?? "",

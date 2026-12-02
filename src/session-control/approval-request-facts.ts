@@ -256,16 +256,23 @@ export function sessionApprovalTask(
  * operator's newest message, which `operatorTask` reads only when needed (CLI-P35).
  */
 export function approvalRequestTask(
-	meta: Pick<PermissionRequiredMeta, "turnId" | "dispatchTask">,
+	meta: Pick<PermissionRequiredMeta, "turnId" | "dispatchTask" | "operatorTask">,
 	operatorTask: ((turnId: string | undefined) => ApprovalRequestView["task"]) | undefined,
 ): ApprovalRequestView["task"] {
 	const dispatched = meta.dispatchTask;
-	if (dispatched === undefined) return operatorTask?.(meta.turnId);
-	const chars = Array.from(sanitizeCallTargetText(dispatched.text));
-	const text =
-		chars.length > APPROVAL_TASK_MAX_CHARS ? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…` : chars.join("");
-	if (text.trim().length === 0) return operatorTask?.(meta.turnId);
-	return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
+	if (dispatched !== undefined) {
+		const chars = Array.from(sanitizeCallTargetText(dispatched.text));
+		const text =
+			chars.length > APPROVAL_TASK_MAX_CHARS ? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…` : chars.join("");
+		if (text.trim().length > 0) return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
+	}
+	if (meta.operatorTask !== undefined) {
+		const chars = Array.from(redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(meta.operatorTask))));
+		const text =
+			chars.length > APPROVAL_TASK_MAX_CHARS ? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…` : chars.join("");
+		if (text.trim().length > 0) return { text };
+	}
+	return operatorTask?.(meta.turnId);
 }
 
 export function mainApprovalRequestView(
