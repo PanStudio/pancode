@@ -36,10 +36,12 @@ import { MUTATION_PREVIEW_KEY, PERMISSION_TERMS_KEY, permissionKeyLabel } from "
 import {
 	FUNCTION_GLYPH,
 	isFileMutationTool,
+	NO_TURN_STOP_VERB,
 	permissionChoices,
 	permissionDecisionPresentation,
 	permissionRiskTone,
 	RISK_MARK,
+	STOP_VERB,
 	workerGrantAuthority,
 } from "./permission-overlay-model.js";
 import type { Choice, Fact, PancodeTheme, Tone } from "./theme/index.js";
@@ -275,20 +277,21 @@ function wordCut(text: string, width: number): string {
 	return `${space > 0 ? head.slice(0, space) : head}${GLYPH.ellipsis}`;
 }
 
-/** The button words; the keys beside them say how to press them. */
-const BUTTON_LABEL: Readonly<Record<string, string>> = {
-	allow: "Allow",
-	"allow for this session": "Allow session",
-	deny: "Deny",
-	"deny and stop": "Stop",
+/** Each button's words, then the short form a narrow island falls back to; the key beside them says how to press it. */
+const BUTTON_LABEL: Readonly<Record<string, readonly [string, string]>> = {
+	allow: ["Allow", "Allow"],
+	"allow for this session": ["Allow session", "Session"],
+	deny: ["Deny", "Deny"],
+	[STOP_VERB]: ["Deny + end turn", "End turn"],
+	[NO_TURN_STOP_VERB]: ["Deny, no turn to end", "Deny"],
 };
 
 /**
  * One answer as a button. The one Enter presses is lit by its background, never by a brighter word, so the default
  * reads as the default without any answer looking safer than another. A button Enter cannot press yet goes quiet.
  */
-function button(theme: PancodeTheme, choice: Choice, lit: boolean): string {
-	const label = BUTTON_LABEL[choice.verb] ?? choice.verb;
+function button(theme: PancodeTheme, choice: Choice, lit: boolean, short: boolean): string {
+	const label = BUTTON_LABEL[choice.verb]?.[short ? 1 : 0] ?? choice.verb;
 	const key = keyName(choice.key);
 	if (theme.depth === "none")
 		return theme.style("body", `[${lit ? GLYPH.cursor : " "}${label}  ${key} ]`, { bold: lit });
@@ -303,7 +306,11 @@ function islandButtons(
 	inspectable: boolean,
 	width: number,
 ): { rows: string[]; readingOnCard: boolean } {
-	const buttons = choices.map((choice) => button(theme, choice, choice.key === "Enter" && choice.dimmed !== true));
+	const paint = (short: boolean): string[] =>
+		choices.map((choice) => button(theme, choice, choice.key === "Enter" && choice.dimmed !== true, short));
+	// The short words take over only when the long ones would wrap the row.
+	const long = paint(false);
+	const buttons = visibleWidth(long.join("  ")) <= width ? long : paint(true);
 	const rows: string[] = [];
 	let row = "";
 	for (const part of buttons) {

@@ -191,6 +191,11 @@ export function isFileMutationTool(tool: string): boolean {
 	return tool === "write" || tool === "edit";
 }
 
+/** What the stop key does: it denies the call and ends the main turn, which is what its button and rail say. */
+export const STOP_VERB = "deny and end turn";
+/** On a worker card with no main turn running, the stop key only denies; it says so rather than promise an end. */
+export const NO_TURN_STOP_VERB = "deny; no turn to end";
+
 export function actionConsequence(presentation: DecisionPresentation, id: "deny" | "stop"): string {
 	return presentation.requiredActions.find((action) => action.id === id)?.consequence ?? "";
 }
@@ -227,8 +232,8 @@ export function permissionChoices(
 			{ key: "Esc", verb: "deny", consequence: "skips it; an identical call in this run is refused without asking" },
 			{
 				key: permissionKeyLabel(PERMISSION_STOP_KEY),
-				verb: "deny and stop",
 				// A worker asks while the main agent is often idle, and a key cannot end a turn that is not running.
+				verb: mainTurn === false ? NO_TURN_STOP_VERB : STOP_VERB,
 				consequence: endsWithTurn
 					? "denies it and ends the main turn, which also stops this worker"
 					: mainTurn === undefined
@@ -249,7 +254,7 @@ export function permissionChoices(
 				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts${draftNote}`,
 			},
 			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
+			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
@@ -260,21 +265,21 @@ export function permissionChoices(
 				consequence: `runs it, and later test runners this session${draftNote}`,
 			},
 			{ key: "Esc", verb: "deny", consequence: "skips it; the next test runner asks again" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
+			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
 	}
 	if (view.artifact?.kind === "mcp-skill") {
 		return [
 			{ key: "Enter", verb: "allow", consequence: `records this skill version as approved and loads it${draftNote}` },
 			{ key: "Esc", verb: "deny", consequence: "skips it; the skill stays listed and unloaded" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
+			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
 	}
 	if (view.artifact?.kind === "settings-change") {
 		return [
 			{ key: "Enter", verb: "allow", consequence: `saves this change to your settings${draftNote}` },
 			{ key: "Esc", verb: "deny", consequence: "skips it; nothing is saved" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
+			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 		];
 	}
 	if (view.artifact !== undefined) {
@@ -294,7 +299,7 @@ export function permissionChoices(
 				{ key: "Esc", verb: "deny", consequence: `keeps ${c.branch} unmerged` },
 				{
 					key: permissionKeyLabel(PERMISSION_STOP_KEY),
-					verb: "deny and stop",
+					verb: STOP_VERB,
 					consequence: "denies this land and ends the turn",
 					tone: "error",
 				},
@@ -328,7 +333,7 @@ export function permissionChoices(
 			{ key: "Esc", verb: "deny", consequence: "PanCode continues without this dispatch" },
 			{
 				key: permissionKeyLabel(PERMISSION_STOP_KEY),
-				verb: "deny and stop",
+				verb: STOP_VERB,
 				consequence: "denies this call and ends the turn",
 				tone: "error",
 			},
@@ -347,7 +352,7 @@ export function permissionChoices(
 				]
 			: []),
 		{ key: "Esc", verb: "deny", consequence: "skips it" },
-		{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
+		{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
 	];
 }
 

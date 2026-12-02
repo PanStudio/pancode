@@ -80,7 +80,7 @@ export function permissionHintEntries(
 	inspection: PermissionInspectionHint = "none",
 	terms?: PermissionTermsHint,
 	scrollable = false,
-	stopVerb = "deny and stop",
+	stopVerb = "deny and end turn",
 	choices?: PermissionChoicesHint,
 ): HintEntry[] {
 	const below = choices === "below";
@@ -111,10 +111,10 @@ export function permissionHintEntries(
 		{
 			key: permissionKeyLabel(PERMISSION_STOP_KEY),
 			verb: stopVerb,
-			short: "stop",
+			short: stopVerb === "deny and end turn" ? "end turn" : "deny",
 			critical: choices === undefined,
 		},
-		// With a draft, deny and stop are the only immediate answers, so Esc
+		// With a draft, deny and the stop key are the only immediate answers, so Esc
 		// outranks the narrowing that would otherwise drop it first. With a view
 		// open, Esc closes it and the rail says so; deny is one more Esc.
 		escapeHintEntry(
