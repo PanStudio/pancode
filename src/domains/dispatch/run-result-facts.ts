@@ -18,7 +18,7 @@ import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { reviewFindings } from "../agents/result-contract-gate.js";
+import { reviewFindings, unrunVerifierCheck } from "../agents/result-contract-gate.js";
 import { type GateReview, readRunGateIndex, readRunTrust } from "../evidence/run-trust.js";
 import { integrityClause, trustStateWord, validationClause } from "../evidence/trust-projection.js";
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
@@ -131,20 +131,6 @@ function contractKindOf(sourceId: string | undefined): RunPresentedResultContrac
 
 type SettledRun = RunTelemetryV1 & { settled: NonNullable<RunTelemetryV1["settled"]> };
 
-/** Evidence text indicating a verifier check could not execute due to sandbox/network/environment refusal rather than finding a code defect. */
-const VERIFIER_ENVIRONMENT_FAILURE =
-	/\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EROFS|ETIMEDOUT|Temporary failure in name resolution|Could not resolve host|Failed to download|Failed to fetch|no network|network is unreachable|Read-only file system|could not run)\b/iu;
-
-function verifierChecksUnrun(
-	contractKind: RunPresentedResultContract | undefined,
-	failedChecks: ReadonlyArray<{ name: string; passed: boolean; evidence: string }>,
-	refusedCalls: number,
-): boolean {
-	if (contractKind !== "verifier-report") return false;
-	if (refusedCalls > 0) return true;
-	return failedChecks.some((check) => VERIFIER_ENVIRONMENT_FAILURE.test(check.evidence));
-}
-
 /**
  * Project a run DTO onto the facts a worker block renders; null when the run has not settled. `gates` are the
  * journaled review decisions about the run, so its trust agrees with its evidence view (#434).
@@ -196,13 +182,9 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	const guardedCalls = Math.min(refusedCalls, settled.guardBlockedAttempts?.length ?? 0);
 	const trust = readRunTrust(record, gates).trust;
 	const grounding = trust.validationGrounding;
-	const failedReviewChecks =
-		settled.outcome === "succeeded" && grounding.state === "failed" && grounding.authority.id === "result-quality"
-			? reviewFindings(quality?.resultContract?.sourceId, text ?? null)
-			: null;
 	const found =
-		failedReviewChecks !== null && !verifierChecksUnrun(contractKind, failedReviewChecks, refusedCalls)
-			? failedReviewChecks.length
+		settled.outcome === "succeeded" && grounding.state === "failed" && grounding.authority.id === "result-quality"
+			? reviewFindings(quality?.resultContract?.sourceId, text ?? null, { refusedCalls })?.length
 			: undefined;
 	return {
 		trust,
@@ -327,15 +309,12 @@ function validationFailureOf(
 	const kind = contractKindOf(contract?.sourceId) ?? "result";
 	if (contract?.conformance === "fail") return `the answer did not match the ${kind} shape`;
 	if (contract?.quality === "fail") {
-		if (kind === "verifier-report") {
-			const failedChecks = reviewFindings(contract?.sourceId, facts.text ?? null) ?? [];
-			if (verifierChecksUnrun(kind, failedChecks, facts.refusedCalls ?? 0)) {
-				const envCheck = failedChecks.find((check) => VERIFIER_ENVIRONMENT_FAILURE.test(check.evidence)) ?? failedChecks[0];
-				if (envCheck !== undefined) {
-					return `verification check '${envCheck.name}' could not run: ${firstSentence(envCheck.evidence)}`;
-				}
-				return `verification could not run (${facts.refusedCalls ?? 0} refused call(s))`;
+		const unrun = unrunVerifierCheck(contract?.sourceId, facts.text ?? null, facts.refusedCalls ?? 0);
+		if (unrun !== null) {
+			if (unrun.check !== undefined) {
+				return `verification check '${unrun.check.name}' could not run: ${firstSentence(unrun.check.evidence)}`;
 			}
+			return `verification could not run (${unrun.refusedCalls} refused call(s))`;
 		}
 		return "the answer itself reports a failing check";
 	}

@@ -238,19 +238,57 @@ export function parseReviewVerdict(output: string | null): VerifierResult | null
 
 const REVIEW_CONTRACT_KINDS = ["review-verdict", "verifier-report"] as const;
 
+/** Evidence text indicating a verifier check could not execute due to sandbox/network/environment refusal rather than finding a code defect. */
+const VERIFIER_ENVIRONMENT_FAILURE =
+	/\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EROFS|ETIMEDOUT|Temporary failure in name resolution|Could not resolve host|Failed to download|Failed to fetch|no network|network is unreachable|Read-only file system|could not run)\b/iu;
+
+function verifierChecksUnrun(
+	kind: (typeof REVIEW_CONTRACT_KINDS)[number],
+	failedChecks: ReadonlyArray<VerifierCheck>,
+	refusedCalls: number,
+): boolean {
+	if (kind !== "verifier-report") return false;
+	if (refusedCalls > 0) return true;
+	return failedChecks.some((check) => VERIFIER_ENVIRONMENT_FAILURE.test(check.evidence));
+}
+
+/**
+ * When a `verifier-report` ended with a failing verdict because checks could not execute (refused calls or
+ * sandbox/network/environment failure), returns the unrun check (if named) and refused-call count; null otherwise.
+ */
+export function unrunVerifierCheck(
+	contractSourceId: string | undefined,
+	output: string | null,
+	refusedCalls = 0,
+): { check?: VerifierCheck; refusedCalls: number } | null {
+	if (!contractSourceId?.startsWith("agent-result-contract:verifier-report:")) return null;
+	const parsed = validateVerifier({ kind: "verifier-report" }, output).verifier;
+	if (parsed?.verdict !== "fail") return null;
+	const failed = parsed.checks.filter((check) => !check.passed);
+	if (!verifierChecksUnrun("verifier-report", failed, refusedCalls)) return null;
+	const check = failed.find((entry) => VERIFIER_ENVIRONMENT_FAILURE.test(entry.evidence)) ?? failed[0];
+	return { ...(check !== undefined ? { check } : {}), refusedCalls };
+}
+
 /**
  * What a review found: the failed checks of a conforming `fail` verdict under a review or verifier contract, named by
  * the run's settled contract source id. A failing verdict is the review's result, not a failure of the run that gave
- * it. Null for any other contract, answer or verdict.
+ * it. Null for any other contract, answer or verdict, or for a verifier report whose checks could not run.
  */
-export function reviewFindings(contractSourceId: string | undefined, output: string | null): VerifierCheck[] | null {
+export function reviewFindings(
+	contractSourceId: string | undefined,
+	output: string | null,
+	options?: { refusedCalls?: number },
+): VerifierCheck[] | null {
 	const kind = REVIEW_CONTRACT_KINDS.find((candidate) =>
 		contractSourceId?.startsWith(`agent-result-contract:${candidate}:`),
 	);
 	if (kind === undefined) return null;
 	const parsed = validateVerifier({ kind }, output).verifier;
 	if (parsed?.verdict !== "fail") return null;
-	return parsed.checks.filter((check) => !check.passed);
+	const failed = parsed.checks.filter((check) => !check.passed);
+	if (verifierChecksUnrun(kind, failed, options?.refusedCalls ?? 0)) return null;
+	return failed;
 }
 
 /** A judge's answer: a compete winner with typed checks, or a council synthesis's verdict and text. */
