@@ -11,9 +11,7 @@
  *
  * Two ownership rules run through the whole file. PanCode acts only on panes it
  * created, tracked in `pane-registry.ts` and tagged with the `pancode_owner`
- * metadata token so `pancode doctor` can find orphans. The one documented
- * exception is PanCode's own hosting pane in guest mode, which `reportSelf`
- * writes to without requiring PanCode ownership.
+ * metadata token so `pancode doctor` can find orphans. PanCode can also focus, zoom or report its own hosting pane.
  *
  * Runs are viewed through the workers-view watch pane
  * (src/interactive/watch-pane.ts). This single utility pane follows a selection
@@ -119,8 +117,7 @@ export interface MuxContract extends DomainContract {
 	adoptPane(request: { purpose: MuxPanePurpose; label: string; dock?: DockSlot }): Promise<MuxPaneRef | null>;
 	/**
 	 * Focus one PanCode-created pane, switching the user's view to it (pane.focus
-	 * moves the focused tab too). Explicit-request only; refuses foreign panes
-	 * and servers below the pane.focus floor.
+	 * moves the focused tab too). Explicit-request only; refuses foreign panes.
 	 */
 	focusPane(paneId: string): Promise<boolean>;
 	/** Zoom one PanCode-created pane on, off, or toggled. Zooming steals focus; same rule as focusPane. */
@@ -152,15 +149,14 @@ export interface MuxContract extends DomainContract {
 	/**
 	 * Bring keyboard focus back to PanCode's own hosting pane. This is the return
 	 * half of every explicit pane interaction: a pick in the files pane, a
-	 * toggle that closed a pane the operator was looking at. False outside
-	 * guest mode, without an anchor pane, or below the pane.focus floor.
+	 * toggle that closed a pane the operator was looking at. False when the anchor is absent or cannot be focused.
 	 */
 	focusSelf(): Promise<boolean>;
 	/**
 	 * Leave zoom on the tab that hosts PanCode, so a dock split from the anchor is
 	 * visible again. A zoomed tab hides every pane but one; opening or focusing
 	 * the files pane behind a zoom would report success for a pane the operator
-	 * cannot see. False when nothing was zoomed or the tier is absent.
+	 * cannot see. False when nothing was zoomed or the anchor cannot be reached.
 	 */
 	unzoomSelf(): Promise<boolean>;
 	/** Live dock geometry states, for `/panes` status. */
@@ -199,7 +195,7 @@ export interface MuxContract extends DomainContract {
 	list(): ReadonlyArray<MuxPaneRecord>;
 	/**
 	 * Report PanCode's own state on its hosting pane (SA-3). Returns false when
-	 * there is no pane to report on, which is every mode but guest.
+	 * there is no connected hosting pane.
 	 */
 	reportSelf(report: MuxSelfReport): Promise<boolean>;
 	shutdown(): Promise<void>;

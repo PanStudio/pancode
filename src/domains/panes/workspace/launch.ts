@@ -6,9 +6,8 @@
  * The process that runs here is a launcher and never boots PanCode. It starts
  * (or finds) this project's private herdr host, makes a
  * workspace for the project, runs PanCode in that workspace's first pane, and then
- * hands the terminal to herdr's client until the operator leaves. The PanCode that
- * runs in the pane sees `HERDR_ENV=1` and joins as a guest through the ordinary
- * detection ladder, so there is one pane code path, not two.
+ * hands the terminal to herdr's client until the operator leaves. Inside that pane,
+ * PanCode detects its own host and connects to it.
  *
  * Three ownership rules. The host is PanCode's own, one per project and PanCode state directory
  * and named for it, laid out by the platform (src/domains/panes/workspace/

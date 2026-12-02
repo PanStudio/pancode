@@ -87,7 +87,6 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 	const detection = deps.mux.detection();
 	const paneId = detection.self.paneId;
 	const socketPath = detection.socketPath;
-	// Only a PanCode that is a guest in a pane has a pane to advertise an inbox on.
 	if (paneId === null || socketPath === null) return null;
 
 	let disposed = false;
@@ -235,7 +234,7 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 		}
 	};
 
-	// The 250 ms backstop poll runs off the event loop so idle guest panes do not issue
+	// The 250 ms backstop poll runs off the event loop so idle panes do not issue
 	// four synchronous directory reads a second while the watcher handles active bursts.
 	const poll = (gen: Generation): void => {
 		if (disposed || !gen.live || gen.polling) return;
