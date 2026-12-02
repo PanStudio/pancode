@@ -78,7 +78,9 @@ export type PermissionAdvisoryReader = () => string;
 
 export type PermissionCountdownReader = () => PermissionCountdown;
 export type WorkerWindowReader = () => WorkerWindowCountdown | null;
+/** A worker card's stop ends a main turn only if one runs. */
 export type PermissionMainTurnReader = () => boolean;
+/** Whole window from configured main wait, worker arrival window, or held worker ceiling; null when none runs. */
 export type PermissionWindowReader = () => number | null;
 export type PermissionSettlingReader = () => boolean;
 
@@ -89,7 +91,9 @@ export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody 
 	scrollInspect(delta: number): void;
 	isShowingTerms(): boolean;
 	toggleTerms(): void;
+	/** True while the island shows its answer buttons, so the rail carries only the keys the island omits. */
 	isShowingChoices(): boolean;
+	/** True while the island carries the reading keys beside its answers, so the rail does not repeat them. */
 	isShowingReadingKeys(): boolean;
 	/** True while the card face is up and its buttons are scrolled out of view, keeping Enter inert. */
 	choicesOutOfView(): boolean;
@@ -318,6 +322,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return rendered.lines;
 	}
 
+	/** Terms are a layer of their own because folded into the face they had no row left at 40x15. */
 	private renderTerms(width: number, prose: number, countdown: CardCountdown, mainTurn: boolean | undefined): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
