@@ -415,12 +415,18 @@ function dispatchRequestFromArgs(
 			return { ok: false, message: error instanceof Error ? error.message : String(error) };
 		}
 	}
-	// An agent whose deliverable is a written artifact cannot honor a task that forbids writing any file (D-C).
-	if (forbidsFileWrites(task) && options.writesArtifact?.(agentId) === true)
+	// An agent whose deliverable is a written artifact cannot honor a task that forbids writing any file (D-C),
+	// except inside a council or explicit readOnly dispatch where seats answer inline without writing artifacts.
+	if (
+		forbidsFileWrites(task) &&
+		options.writesArtifact?.(agentId) === true &&
+		args.mode !== "council" &&
+		request.readOnly !== true
+	)
 		return {
 			ok: false,
 			reason: "task_forbids_writes",
-			message: `task_forbids_writes: the task forbids writing any file, but ${agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or drop the no-write wording.`,
+			message: `task_forbids_writes: the task forbids writing any file, but ${agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope — never drop or reword an operator's read-only constraint to get a task admitted.`,
 		};
 	return { ok: true, request: withRunRole(request, options.resolveFacts) };
 }
