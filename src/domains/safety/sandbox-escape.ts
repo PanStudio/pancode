@@ -37,7 +37,8 @@ export function sandboxEscapeLongRunningWarning(
 	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return null;
 	if (call.args?.background === true) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
 	const command = typeof call.args?.command === "string" ? call.args.command : "";
-	if (command.length > 0 && LONG_RUNNING_COMMAND_RE.test(command)) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
+	const unquoted = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/gu, "");
+	if (unquoted.length > 0 && LONG_RUNNING_COMMAND_RE.test(unquoted)) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
 	return null;
 }
 
