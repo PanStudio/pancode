@@ -40,8 +40,6 @@ import type { RecoveryScope } from "./turn-recovery/ladder.js";
 import { createRetryLadder, waitFacts } from "./turn-recovery/ladder.js";
 import type { AgentRuntime, StallAbortReadState, StallAbortState, TurnRecoveryState } from "./turn-state.js";
 
-export { recoveryAttemptHasOutput } from "../domains/session/retry.js";
-
 export type { RetryStatusPhase };
 
 /** One route as a status row names it. */

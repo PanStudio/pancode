@@ -23,6 +23,7 @@ import { resolveRuntimeConnection } from "../../src/domains/providers/runtime-re
 import type { SessionContract, SessionEntryInput } from "../../src/domains/session/contract.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
+import { recoveryAttemptHasOutput } from "../../src/domains/session/retry.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import {
 	freshShareSource,
@@ -53,7 +54,6 @@ import {
 	stepTurnOutcome,
 } from "../../src/session-control/step-start.js";
 import { thinkingLengthRecoveryMessages } from "../../src/session-control/thinking-length-recovery.js";
-import { recoveryAttemptHasOutput } from "../../src/session-control/turn-recovery.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { runResultPath } from "../../src/tools/worker-evidence.js";

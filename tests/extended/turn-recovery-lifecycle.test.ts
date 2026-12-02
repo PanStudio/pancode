@@ -16,6 +16,7 @@ import {
 	classifyRecoveryFailure,
 	DEFAULT_RETRY_SETTINGS,
 	isRetryableRecoveryFailure,
+	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 } from "../../src/domains/session/retry.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
@@ -23,7 +24,7 @@ import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../../src/engine/apis/output-budg
 import type { AgentMessage } from "../../src/engine/types.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import type { TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
-import { createTurnRecovery, recoveryAttemptHasOutput } from "../../src/session-control/turn-recovery.js";
+import { createTurnRecovery } from "../../src/session-control/turn-recovery.js";
 import type { AgentRuntime } from "../../src/session-control/turn-state.js";
 import { createTurnState } from "../../src/session-control/turn-state.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
