@@ -692,6 +692,7 @@ function mainSandboxCacheEnv(
 	return {
 		XDG_CACHE_HOME: cache,
 		npm_config_cache: path.join(cache, "npm"),
+		BUN_INSTALL_CACHE_DIR: path.join(cache, "bun"),
 		...(storeChosen ? {} : { PNPM_HOME: home, pnpm_config_store_dir: path.join(home, "store") }),
 		...(npmUserConfig !== undefined && !envHas(env, "npm_config_userconfig")
 			? { NPM_CONFIG_USERCONFIG: npmUserConfig }
@@ -992,7 +993,16 @@ export function mainSandboxInvocationSpec(
 			? {
 					privateTmp: true,
 					readableRoots: [policy.secretRoots.workspace],
-					setEnv: { TMPDIR: "/tmp", TMP: "/tmp", TEMP: "/tmp" },
+					setEnv: {
+						TMPDIR: "/tmp",
+						TMP: "/tmp",
+						TEMP: "/tmp",
+						XDG_CACHE_HOME: "/tmp/cache",
+						UV_CACHE_DIR: "/tmp/uv-cache",
+						PIP_CACHE_DIR: "/tmp/pip-cache",
+						npm_config_cache: "/tmp/npm-cache",
+						BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache",
+					},
 				}
 			: {
 					privateTmp: false,
