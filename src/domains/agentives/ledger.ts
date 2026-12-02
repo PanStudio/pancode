@@ -249,14 +249,12 @@ export class AgentLedger {
 			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
 				return refuse("invalid", missing(id));
 		}
-		if (proposal.body.kind === "submit" && proposal.body.builtOn !== undefined) {
-			for (const id of proposal.body.builtOn) {
-				const target = this.entry(id);
-				if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
-					return refuse("invalid", missing(id));
-				if (target.body.kind !== "submission")
-					return refuse("invalid", `${id} is not a submission; builtOn may cite only submission entries`);
-			}
+		for (const id of proposal.body.kind === "submit" ? (proposal.body.builtOn ?? []) : []) {
+			const target = this.entry(id);
+			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
+				return refuse("invalid", missing(id));
+			if (target.body.kind !== "submission")
+				return refuse("invalid", `${id} is not a submission; builtOn may cite only submission entries`);
 		}
 		if (proposal.task !== undefined && !view.tasks.some((task) => task.id === proposal.task))
 			return refuse("invalid", missing(proposal.task));
