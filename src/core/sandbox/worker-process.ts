@@ -244,7 +244,15 @@ export function workerSandboxMasks(): ReadonlyArray<SandboxMaskedPath> {
  * The config subtrees readable inside a masked config directory: those PanCode points the model at (read-scope.ts) and
  * the operator-written recipes a contained read-only `pancode` loads. None holds a secret.
  */
-const CONFIG_READ_SUBTREES = ["skills", "plugins", "extensions", "agents", "playbooks", "prompts"] as const;
+const CONFIG_READ_SUBTREES = [
+	"skills",
+	"plugins",
+	"extensions",
+	"agents",
+	"playbooks",
+	"prompts",
+	"workspace-trust",
+] as const;
 
 /**
  * Under bubblewrap, PanCode's config directory as one empty tmpfs with the installed skills, plugins and extensions
