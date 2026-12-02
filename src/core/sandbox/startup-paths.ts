@@ -4,7 +4,7 @@ import { lstatSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:
 import { homedir } from "node:os";
 import path from "node:path";
 import { makeDirectorySync } from "../make-directory.js";
-import { ownerIdentity, ownerIsThisProcess } from "../process-identity.js";
+import { ownerIdentity } from "../process-identity.js";
 import { withStateFileLockSync } from "../state-file-lock.js";
 import { pancodeStatePath } from "../xdg.js";
 import {
@@ -12,6 +12,7 @@ import {
 	moveCorruptRecordAside,
 	type OwnerHolders,
 	readOwnerHolders,
+	releaseOwnerHolds,
 	writeOwnerHolders,
 } from "./owner-holders.js";
 import type { SandboxBackend, SandboxMaskedPath } from "./types.js";
@@ -229,41 +230,6 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 	return () => {
 		if (released) return;
 		released = true;
-		try {
-			withStateFileLockSync(recordPath, () => {
-				const holders = readOwnerHolders(recordPath);
-				if (holders === "corrupt") {
-					// Move aside without removing any directory so the next launch can hold again cleanly.
-					moveCorruptRecordAside(recordPath);
-					return;
-				}
-				// Only remove points whose entry actually lived in this record: if a corrupt record was moved aside
-				// after hold, a missing entry must leave the directory alone so another live mask is not detached.
-				for (const point of heldPoints) {
-					const list = holders[point];
-					if (!list) continue;
-					const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
-					if (idx !== -1) list.splice(idx, 1);
-				}
-				const next: OwnerHolders = {};
-				const toRemove = new Set<string>();
-				for (const [point, list] of Object.entries(holders)) {
-					const live = list.filter(isHolderLive);
-					if (live.length > 0) next[point] = live;
-					else toRemove.add(point);
-				}
-				writeOwnerHolders(recordPath, next);
-				// Remove inside the lock so no concurrent launch can register a hold and spawn bwrap before rmdir runs.
-				for (const point of toRemove) {
-					try {
-						rmdirSync(point);
-					} catch {
-						// Runs from a child's exit listener; a missing or non-empty directory (operator created files) stays.
-					}
-				}
-			});
-		} catch {
-			// Release runs from child exit listeners; leave any unremoved mount point for the next sweep instead of throwing.
-		}
+		releaseOwnerHolds(recordPath, heldPoints, self, rmdirSync);
 	};
 }
