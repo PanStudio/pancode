@@ -792,10 +792,14 @@ function compactInterview(
 	event: string,
 	latestAnswers: ReadonlyArray<AskUserAnswer> = [],
 ): Record<string, unknown> {
+	const timedOutUnanswered =
+		event === "operator_choice_unanswered" ||
+		(event === "round_auto_resolved" && !latestAnswers.some((answer) => answer.auto === true));
 	return {
 		id: policy.id,
 		status: policy.status,
 		event,
+		...(timedOutUnanswered ? { timed_out: true } : {}),
 		rounds: policy.rounds.length,
 		max_rounds: policy.maxCalls,
 		transcript_path: policy.transcriptPath ?? null,
@@ -808,7 +812,9 @@ function compactInterview(
 				? "act on the recorded decisions or ask a new necessary follow-up round"
 				: policy.status === "cancelled"
 					? "the turn has ended; wait for the operator's next message and do not act on a guessed answer"
-					: "continue the task using the decisions/defaults; do not call ask_user again for this interview",
+					: timedOutUnanswered
+						? "the interview timed out unanswered; do not assume defaults or take unapproved steps, and report what is waiting on the operator"
+						: "continue the task using the decisions/defaults; do not call ask_user again for this interview",
 	};
 }
 
@@ -872,9 +878,17 @@ function renderAskUserState(
 			JSON.stringify({ interview }, null, 2),
 		].join("\n");
 	}
+	const scriptedStandalone =
+		event === "standalone_answered"
+			? latestAnswers.flatMap((answer) =>
+					answer.scripted !== undefined ? [`${answer.scripted.file} (${answer.scripted.rule})`] : [],
+				)
+			: [];
 	const guidance =
 		event === "standalone_answered"
-			? "The operator answered this standalone question. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged."
+			? scriptedStandalone.length > 0
+				? `This standalone question was answered by the headless --answers file: ${scriptedStandalone.join("; ")}. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged.`
+				: "The operator answered this standalone question. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged."
 			: policy.status === "active"
 				? "Act on the answers now. Ask another round only if a new necessary question remains; otherwise continue directly and the interview closes automatically with the recorded decisions below."
 				: event === "unscripted"
@@ -1068,19 +1082,19 @@ async function closeOperatorChoiceUnanswered(
 	standalone: boolean,
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
-	const answeredAt = new Date().toISOString();
+	const timedOutAt = new Date().toISOString();
 	policy.callCount += 1;
 	policy.askedQuestionKeys.add(questionKey(questions));
-	policy.updatedAt = answeredAt;
+	policy.updatedAt = timedOutAt;
 	policy.rounds.push({
 		round: policy.rounds.length + 1,
 		requestedAt,
-		answeredAt,
+		timedOutAt,
 		questions: transcriptQuestions(questions),
 		answers: [],
 	});
 	policy.status = "complete";
-	policy.endedAt = answeredAt;
+	policy.endedAt = timedOutAt;
 	const why = `The operator did not answer within ${reason.afterSeconds} s`;
 	const note = `${why}; this question is the operator's own choice, so nothing was chosen.`;
 	policy.summary = policy.summary === undefined ? note : `${policy.summary} ${note}`;
@@ -1342,6 +1356,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 				)
 					offer.accept();
 				const answeredAt = new Date().toISOString();
+				const timedOutUnanswered = timedOut !== undefined && !result.answers.some((answer) => answer.auto === true);
 				policy.callCount += 1;
 				policy.askedQuestionKeys.add(key);
 				policy.answerCount += result.answers.length;
@@ -1349,7 +1364,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 				const round = {
 					round: policy.rounds.length + 1,
 					requestedAt,
-					answeredAt,
+					...(timedOutUnanswered ? { timedOutAt: answeredAt } : { answeredAt }),
 					questions: transcriptQuestions(questions),
 					answers: transcriptAnswers(result.answers),
 					...(result.cancelled === true ? { cancelled: true } : {}),
@@ -1388,6 +1403,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 						upsertDecisions(turnPolicy, chosen);
 						await persistAskUserTranscript(turnPolicy, options);
 					}
+					await persistAskUserTranscript(policy, options);
 					return okInterviewResult(policy, "standalone_answered", result.answers);
 				}
 				const derived = deriveAnswerDecisions(questions, result.answers, policy);

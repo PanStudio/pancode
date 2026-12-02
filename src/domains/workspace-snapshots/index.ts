@@ -12,6 +12,7 @@ export type {
 	WorkspaceSnapshots,
 } from "./store.js";
 export {
+	consumePendingRewindNote,
 	createWorkspaceSnapshots,
 	pruneWorkspaceSnapshots,
 	workspaceSnapshotRepositoryPresent,

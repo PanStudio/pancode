@@ -925,7 +925,7 @@ function createImportResolver(cwd: string): {
 					const insidePackage = parent !== root || (root === resolve(cwd) && isFile("__init__.py"));
 					bases = insidePackage && !relativePathEscapes(relative(root, parent)) ? [join(parent, modulePath)] : [];
 				} else {
-					bases = [resolve(cwd, modulePath)];
+					bases = [resolve(cwd, modulePath), resolve(cwd, "src", modulePath)];
 					if (packageRoot !== fromDir && packageRoot !== ".") bases.push(resolve(cwd, packageRoot, modulePath));
 				}
 				candidates = [...new Set(bases.flatMap((base) => [join(base, "__init__.py"), `${base}.py`]))].map((candidate) =>

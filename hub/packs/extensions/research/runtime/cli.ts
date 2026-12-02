@@ -372,6 +372,9 @@ async function start(args: ReadonlyArray<string>, json: boolean, host: ResearchH
 	log(
 		`opened at ${campaign.base.slice(0, 12)} on ${campaign.ref.replace("refs/heads/", "")}, agent autonomy ${campaign.agent.autonomy === "yolo" ? "yolo (contained)" : "default"}`,
 	);
+	if (Array.isArray(campaign.protected) && campaign.protected.length > 0) {
+		log(`protected (from catalog & check arguments): ${campaign.protected.join(", ")}`);
+	}
 	return drive(host, campaign, json, log, host.run);
 }
 

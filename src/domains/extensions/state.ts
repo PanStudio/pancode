@@ -12,7 +12,6 @@ import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { isExtensionId, loadManifestFromRoot } from "./discovery.js";
@@ -641,6 +640,7 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 	}
 	if (!preserve) preserve = retainRecovery(backup, recordedDigest);
 	const remainingInvalid = stateResult.invalid.filter((entry) => entry.id !== id);
+	let pruneWarning: ExtensionDiagnostic | undefined;
 	if (
 		target.scope === "project" &&
 		!preserve &&
@@ -649,15 +649,17 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		remainingInvalid.length === 0
 	) {
 		let prunedState = false;
+		const file = statePath(target.scope, cwd);
 		try {
-			const file = statePath(target.scope, cwd);
-			withStateFileLockSync(file, () => {
-				assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
-				unlinkSync(file);
-				prunedState = true;
-			});
-		} catch {
-			// Best-effort cleanup; skip if a concurrent write updated state.json.
+			assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
+			unlinkSync(file);
+			prunedState = true;
+		} catch (error) {
+			pruneWarning = {
+				type: "warning",
+				message: `could not remove empty project extension state: ${error instanceof Error ? error.message : String(error)}`,
+				path: file,
+			};
 		}
 		if (prunedState) {
 			try {
@@ -670,18 +672,22 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 	}
 	const packageBackup = preserve ? backup : undefined;
 	recordLifecycleReceipt(receiptIdentity, options.lifecycle);
-	return {
-		removed: { id, scope: target.scope, path: target.rootPath },
-		...(packageBackup ? { recovery: { packageBackup } } : {}),
-		diagnostics: packageBackup
+	const diagnostics: ExtensionDiagnostic[] = [
+		...(packageBackup
 			? [
 					{
-						type: "warning",
+						type: "warning" as const,
 						message: "removed extension contained changed or unverified files; preserved recovery copy",
 						path: packageBackup,
 					},
 				]
-			: [],
+			: []),
+		...(pruneWarning ? [pruneWarning] : []),
+	];
+	return {
+		removed: { id, scope: target.scope, path: target.rootPath },
+		...(packageBackup ? { recovery: { packageBackup } } : {}),
+		diagnostics,
 	};
 }
 

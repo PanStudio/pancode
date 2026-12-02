@@ -109,6 +109,32 @@ function touchesProtected(path: string, protectedPaths: ReadonlyArray<string>): 
 }
 
 /**
+ * When every `--scope` pattern lies wholly inside `protectedPaths`, no iteration can ever keep a change.
+ * Returns the covering protected paths in that case, or an empty list when at least one scope entry can reach
+ * an unprotected file.
+ */
+export function scopeCoveredByProtected(scope: ReadonlyArray<string>, protectedPaths: ReadonlyArray<string>): string[] {
+	if (scope.length === 0 || protectedPaths.length === 0) return [];
+	const covering = new Set<string>();
+	for (const raw of scope) {
+		const cleaned = raw.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+		if (cleaned.length === 0) return [];
+		const segments = cleaned.split("/");
+		const literal: string[] = [];
+		for (const segment of segments) {
+			if (/[*?[{]/.test(segment)) break;
+			literal.push(segment);
+		}
+		if (literal.length === 0) return [];
+		const prefix = posix.normalize(literal.join("/"));
+		const matches = protectedPaths.filter((entry) => prefix === entry || prefix.startsWith(`${entry}/`));
+		if (matches.length === 0) return [];
+		for (const match of matches) covering.add(match);
+	}
+	return [...covering].sort();
+}
+
+/**
  * Whether a changed path reaches a protected file. `path` comes from the diff of the base tree against the candidate
  * with renames split, so a deletion, replacement or rename of a protected path shows up under its base name. It
  * reaches one when it is or lies under a protected path, when it is a parent component of one (a directory or link

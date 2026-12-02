@@ -906,6 +906,7 @@ async function runBootRuntime(
 		flowLedger: sessionStart.flowLedger,
 		getCurrentSettings: settings.getCurrentSettings,
 		getReadySkillCount: autonomy.getReadySkillCount,
+		isSkillStillAvailable: autonomy.isSkillStillAvailable,
 		interactive,
 		jobHost: tools.jobHost,
 		loopGuard: guards.loopGuard,

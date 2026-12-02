@@ -5,6 +5,8 @@ import { afterEach, beforeEach, it } from "node:test";
 import { rememberResolvedSecret } from "../../src/core/sandbox/env-scrub.js";
 import { runOperatorShellLine } from "../../src/domains/session/operator-shell.js";
 import { CommandOutputMask } from "../../src/lib/output-mask/output-mask.js";
+import { createRedactionTally, redactSecretsText } from "../../src/lib/secrets/redact.js";
+import { redactSecretString } from "../../src/lib/secrets/redaction.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -169,4 +171,30 @@ it("masks a stream to the same text wherever it is split and never shows the sec
 		ok(!masked.includes(secret), `split at ${points.join(",")} shows the secret`);
 		strictEqual(masked, whole, `split at ${points.join(",")} masks differently`);
 	}
+});
+
+it("keeps reader substitutions and variable refs in quoted Authorization headers while redacting literal echo/printf bodies", () => {
+	const literal = "q7Zr2LmX9vB4nK8sT1wY6pD3";
+	for (const cmd of [
+		`curl -H "Authorization: Bearer $(echo ${literal})"`,
+		`curl -H "Authorization: Bearer $(printf %s ${literal})"`,
+		`curl -H "Authorization: Bearer $(cat ${literal})"`,
+	]) {
+		const out = redactSecretString(cmd);
+		ok(!out.includes(literal) && out.includes("[redacted]"), out);
+	}
+	for (const kept of [
+		'curl -H "Authorization: Bearer $(cat ~/.tok)"',
+		'H="Authorization: Bearer $C"',
+		'curl -H "Authorization: Bearer $token"',
+	]) {
+		strictEqual(redactSecretString(kept), kept);
+	}
+});
+
+it("masks command-substitution assignment values through the matching closing parenthesis", () => {
+	const literal = "q7Zr2LmX9vB4nK8sT1wY6pD3";
+	const cmd = `TOKEN=$(echo ${literal}) ./run`;
+	strictEqual(redactSecretString(cmd), "TOKEN=[redacted] ./run");
+	strictEqual(redactSecretsText(cmd, createRedactionTally()), "TOKEN=[redacted:assignment] ./run");
 });

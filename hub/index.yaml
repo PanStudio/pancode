@@ -34,9 +34,9 @@ entries:
     name: arena
     description: Run one prompt on 2 to 4 connection/models side by side, compare
       their work blind, vote, and keep standings.
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/extensions/arena
-    sha256: 77e7c8e0722664e41c05d491616b35cb492b63531bbda0d78b8dfa134ed1eee1
+    sha256: c9867603209969e34392d7b02a05e2811f568483d54bd91764cf637c4a647169
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -174,9 +174,9 @@ entries:
     name: campaign
     description: Run one seeded project across a roster of models and report how
       each run ended, its gates, refusals and tokens.
-    version: 0.1.2
+    version: 0.1.6
     sourceUrl: packs/extensions/campaign
-    sha256: f1fb9063c9c06193b3c5416589a12a3f78c85fb0b947ccf25c3fa9d2bc285dc3
+    sha256: 235b56519111b7ba86fa4d22ab35fe497f87f9ecaadc376e8f1cb4856a6dafeb
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
@@ -1217,9 +1217,9 @@ entries:
     name: research
     description: Hill-climb one metric of a project check with agent runs, measured
       and kept only on a clear improvement.
-    version: 0.1.0
+    version: 0.1.4
     sourceUrl: packs/extensions/research
-    sha256: 84e60e024056e1ec9b3889e454bb1290d695bd49bd7933e54257b2759100c663
+    sha256: 2ed74a62289f648082cfee6084206af634cdf131c3fa156d10d3b5eafbde5592
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f

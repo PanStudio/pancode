@@ -601,11 +601,23 @@ export function runLedgerProjection(
 	scope: DispatchPathScope,
 	withheld: ReadonlyArray<WithheldCapability> = [],
 ): RunLedgerProjection {
-	const source = req.intent !== undefined ? "intent" : (req.writeRoots?.length ?? 0) > 0 ? "write-roots" : "none";
+	const externalReads = [
+		...(req.externalReadRoot !== undefined ? [req.externalReadRoot] : []),
+		...(req.extraReadRoots ?? []),
+	];
+	const source =
+		req.intent !== undefined
+			? "intent"
+			: (req.writeRoots?.length ?? 0) > 0
+				? "write-roots"
+				: externalReads.length > 0
+					? "read-roots"
+					: "none";
+	const readRoots = [...new Set([...(req.intent !== undefined ? req.intent.readRoots : []), ...externalReads])];
 	return {
 		version: 1,
 		board: req.ledger === undefined ? null : { ledger: req.ledger.id, collective: req.ledger.collective },
-		readRoots: req.intent !== undefined ? [...req.intent.readRoots] : [],
+		readRoots,
 		writeRoots: source === "none" ? [] : [...scope.writeBoundaries],
 		scopeSource: source,
 		...(withheld.length > 0 ? { withheld: withheld.map((entry) => ({ ...entry })) } : {}),

@@ -110,7 +110,11 @@ export function wireBootExtensions(input: BootExtensionsInput) {
 		hub: () => committedPluginSnapshot(process.cwd()),
 		reloadHub: reloadPlugins,
 		extensions: () => extensions?.snapshot()?.packages ?? [],
-		mcp: { source: () => cells.toolBootstrap.mcpCapabilities, idle: chatIdle },
+		mcp: {
+			source: () => cells.toolBootstrap.mcpCapabilities,
+			idle: chatIdle,
+			readOnly: () => options.headless?.constraints?.readOnly === true || cells.chat.toolLimits?.()?.readOnly === true,
+		},
 	});
 	// Every main session hosts api 2 runtimes: the TUI itself, a headless run
 	// and ACP through `startExtensionHost`. Workers never do.

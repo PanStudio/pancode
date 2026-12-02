@@ -13,11 +13,7 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
-	GITHUB_TOKEN_SHAPE,
-	GITLAB_TOKEN_SHAPE,
 	SECRET_KEY_WORDS,
-	SLACK_TOKEN_SHAPE,
-	SLACK_WEBHOOK_SHAPE,
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
@@ -44,6 +40,32 @@ export function createRedactionTally(): RedactionTally {
  * escaped into free text, command output, or tool arguments. Key names come from {@link SECRET_KEY_WORDS}, which display
  * redaction shares.
  */
+const AWS_SECRET_KEY_PATTERN: CredentialShape = {
+	kind: "aws-secret-key",
+	// Exactly 40 base64 characters holding upper case, lower case and a digit; awsSecretKeyHolds then
+	// requires it to read as random, so a 40-character name or path stays.
+	re: /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*\d)[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g,
+};
+
+const ASSIGNMENT_PATTERN: CredentialShape = {
+	kind: "assignment",
+	// KEY=value / key: value / "api_key": "value" shapes where the key name
+	// is secret-flavored and the value is long enough to be a credential.
+	// A value that opens a call with no argument, a literal or a line break
+	// is code, not a credential: source constants such as
+	// `BASE_TOKENS = frozenset({` were redacted on every read (DF-12). A
+	// password like `Summer2024(!)` still reads as a value.
+	//
+	// A key spans one run of name characters and always reaches the run's end, so only the run's first word can
+	// start a match and the secret word need only be found once. Two stars around the word took 7.6 s on 8 KB of
+	// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
+	//
+	re: new RegExp(
+		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s"'\x60;,&|<>]{8,})`,
+		"g",
+	),
+};
+
 const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 	// Shares its patterns with display redaction so the two hide the same text (#446, #448). They run first because the
 	// assignment value below would swallow the `@` and host of `https://u:token=abcdefgh@h`.
@@ -53,15 +75,11 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		kind: "pem",
 		re: /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----[\s\S]*?(?:-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----|$)/g,
 	},
-	{ kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g },
-	GITHUB_TOKEN_SHAPE,
+	...CREDENTIAL_SHAPES,
 	{ kind: "sk-key", re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g },
-	SLACK_TOKEN_SHAPE,
 	// Groq, Hugging Face, xAI, NVIDIA, Cerebras, Perplexity, Replicate and npm keys: a fixed prefix, then the key.
 	{ kind: "provider-key", re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g },
 	{ kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
-	GITLAB_TOKEN_SHAPE,
-	SLACK_WEBHOOK_SHAPE,
 	{
 		kind: "discord-webhook",
 		re: /\b(?:https?:\/\/)?(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]{20,}/gi,
@@ -71,14 +89,7 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		kind: "telegram-bot-token",
 		re: /(?:(?<=\/bot)|(?<![A-Za-z0-9_:-]))\d{5,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
 	},
-	{
-		kind: "aws-secret-key",
-		// Exactly 40 base64 characters holding upper case, lower case and a digit; awsSecretKeyHolds then
-		// requires it to read as random, so a 40-character name or path stays.
-		re: /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*\d)[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g,
-	},
-	// The shapes display redaction and the sandbox env scrub share; the first entries above repeat some of them.
-	...CREDENTIAL_SHAPES,
+	AWS_SECRET_KEY_PATTERN,
 	{
 		kind: "jwt",
 		// Group 1 is the run ahead of the token and stays in the text. The first `eyJ` of a run is the only start that can
@@ -86,24 +97,7 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		re: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
 	},
 	AUTHORIZATION_SHAPE,
-	{
-		kind: "assignment",
-		// KEY=value / key: value / "api_key": "value" shapes where the key name
-		// is secret-flavored and the value is long enough to be a credential.
-		// A value that opens a call with no argument, a literal or a line break
-		// is code, not a credential: source constants such as
-		// `BASE_TOKENS = frozenset({` were redacted on every read (DF-12). A
-		// password like `Summer2024(!)` still reads as a value.
-		//
-		// A key spans one run of name characters and always reaches the run's end, so only the run's first word can
-		// start a match and the secret word need only be found once. Two stars around the word took 7.6 s on 8 KB of
-		// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
-		//
-		re: new RegExp(
-			String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))([^\s"'\x60;,&|<>]{8,})`,
-			"g",
-		),
-	},
+	ASSIGNMENT_PATTERN,
 ];
 
 /**
@@ -112,18 +106,18 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
  * characters, hex on about half; words, dates and camel-case names rarely do.
  */
 export function characterClassSwitchRate(text: string): number {
-	let previous = "";
-	let counted = 0;
+	let prev = 0;
+	let count = 0;
 	let switches = 0;
-	for (const char of text) {
-		const kind =
-			char >= "A" && char <= "Z" ? "U" : char >= "a" && char <= "z" ? "L" : char >= "0" && char <= "9" ? "D" : "";
-		if (kind === "") continue;
-		counted += 1;
-		if (previous !== "" && kind !== previous) switches += 1;
-		previous = kind;
+	for (let i = 0; i < text.length; i += 1) {
+		const c = text.charCodeAt(i);
+		const k = c >= 65 && c <= 90 ? 1 : c >= 97 && c <= 122 ? 2 : c >= 48 && c <= 57 ? 3 : 0;
+		if (k === 0) continue;
+		count += 1;
+		if (prev !== 0 && k !== prev) switches += 1;
+		prev = k;
 	}
-	return counted === 0 ? 0 : switches / counted;
+	return count === 0 ? 0 : switches / count;
 }
 
 /** A path of 40 characters has several `/` and few class switches; an AWS secret key has neither. */
@@ -131,8 +125,12 @@ function awsSecretKeyHolds(value: string): boolean {
 	return value.split("/").length <= 4 && characterClassSwitchRate(value) >= 0.3;
 }
 
+const METRIC_KEYS: ReadonlySet<string> = new Set(["firstToken", "firstTokenMs", "firstTokenAt"]);
+const METRIC_HEAD_RE = /^(?:firstToken(?:Ms|At)?)$/u;
+
 /** Whether a match of `kind` is the credential its pattern describes, for the patterns whose shape alone is not enough. */
-function secretShapeHolds(kind: string, value: string): boolean {
+function secretShapeHolds(kind: string, value: string, head = ""): boolean {
+	if (kind === "assignment" && METRIC_HEAD_RE.test(head.replace(/\s*(?:["']\s*)?[:=]\s*["']?$/u, ""))) return false;
 	return kind !== "aws-secret-key" || awsSecretKeyHolds(value);
 }
 
@@ -190,27 +188,10 @@ export function headForRedaction(text: string, maxChars: number): string {
 }
 
 // Command output reaches the model and the operator as a program printed it, so it masks only the shapes that are almost
-// never anything but a credential. The assignment shape stays out: test and build output is full of `max_tokens: 128000000`
-// and fixture `secret: placeholder` lines whose values it would blank.
-const COMMAND_OUTPUT_SECRET_KINDS: ReadonlySet<string> = new Set([
-	"url-userinfo",
-	"url-username",
-	"pem",
-	"aws-access-key",
-	"github-token",
-	"sk-key",
-	"slack-token",
-	"google-api-key",
-	"gitlab-token",
-	"slack-webhook",
-	"discord-webhook",
-	"telegram-bot-token",
-	"jwt",
-	"authorization",
-	...CREDENTIAL_SHAPES.map((shape) => shape.kind),
-]);
-const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter((pattern) =>
-	COMMAND_OUTPUT_SECRET_KINDS.has(pattern.kind),
+// never anything but a credential. The assignment and aws-secret-key shapes stay out by pattern identity so provider-key
+// shapes stay masked.
+const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter(
+	(pattern) => pattern !== AWS_SECRET_KEY_PATTERN && pattern !== ASSIGNMENT_PATTERN,
 );
 // A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not.
 const HAS_DIGIT_RE = /\d/u;
@@ -241,28 +222,14 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 const QUOTED_MARKER = "[redacted]";
 const WHOLE_MARKER_RE = /^\[redacted(?::[a-z-]+)?\]$/u;
 const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
-// A quoted header whose value only names a variable, `"Authorization: Bearer $TOKEN"`, which the quoted pass would hide.
-const QUOTED_HEADER_ENV_REFERENCE_RE =
-	/(["'])\s*[A-Za-z0-9_-]+\s*:\s*(?:(?:bearer|basic|token)\s+)?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})\1/giu;
-const HELD_SEGMENT_RE = /\uE000(\d+)\uE001/gu;
-const HELD_SEGMENT_SHAPE_RE = /\uE000\d+\uE001/u;
 
 /**
  * Replace a quoted credential value (`TOKEN="a b"`, `--password 'a b'`) whole, before the value-shaped patterns run:
  * they stop at whitespace, so a space inside the quotes left the rest of the secret in the text.
  */
 function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string {
-	// Only text already holding this pass's own token shape is skipped; a marker mask (`\uE000\uE1xx`) is not one.
-	if (HELD_SEGMENT_SHAPE_RE.test(text)) return text;
-	const held: string[] = [];
-	const guarded = text.replace(QUOTED_HEADER_ENV_REFERENCE_RE, (segment: string) => {
-		held.push(segment);
-		return `\uE000${held.length - 1}\uE001`;
-	});
-	const masked = redactQuotedSecrets(guarded);
-	if (masked === guarded) return text;
-	const quoted =
-		held.length === 0 ? masked : masked.replace(HELD_SEGMENT_RE, (_m, index: string) => held[Number(index)] ?? "");
+	const quoted = redactQuotedSecrets(text);
+	if (quoted === text) return text;
 	const parts = quoted.split(QUOTED_MARKER);
 	const added = parts.length - text.split(QUOTED_MARKER).length;
 	if (tally && added > 0) tally.count += added;
@@ -270,9 +237,12 @@ function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string 
 	return added === parts.length - 1 ? parts.join(QUOTED_ASSIGNMENT_MARKER) : quoted;
 }
 
-const HEAD_KEEPING_KINDS: ReadonlySet<string> = new Set(
-	CREDENTIAL_SHAPES.filter((shape) => shape.keepsHead).map((shape) => shape.kind),
-);
+const HEAD_KEEPING_KINDS: ReadonlySet<string> = new Set([
+	"assignment",
+	"authorization",
+	"jwt",
+	...CREDENTIAL_SHAPES.filter((shape) => shape.keepsHead).map((shape) => shape.kind),
+]);
 
 /** The replacement for one {@link SECRET_PATTERNS} match: the head a pattern keeps, then its marker. */
 function replaceSecretMatch(kind: string, match: unknown[], tally?: RedactionTally): string {
@@ -282,11 +252,7 @@ function replaceSecretMatch(kind: string, match: unknown[], tally?: RedactionTal
 		return `${String(match[1])}[redacted:url-userinfo]`;
 	}
 	if (tally) tally.count += 1;
-	if (kind === "assignment" || kind === "authorization" || kind === "jwt" || HEAD_KEEPING_KINDS.has(kind)) {
-		// Keep the key and separator, or the run ahead of the token; replace only the value.
-		return `${String(match[1])}[redacted:${kind}]`;
-	}
-	return `[redacted:${kind}]`;
+	return HEAD_KEEPING_KINDS.has(kind) ? `${String(match[1])}[redacted:${kind}]` : `[redacted:${kind}]`;
 }
 
 /** Replace every secret-shaped value in `text`, tallying replacements. */
@@ -304,7 +270,7 @@ export function redactSecretsText(
 	let out = redactWholeQuotedSecrets(text, tally);
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
-			if (!secretShapeHolds(pattern.kind, String(match[0]))) return String(match[0]);
+			if (!secretShapeHolds(pattern.kind, String(match[0]), String(match[1] ?? ""))) return String(match[0]);
 			// The quoted pass already hid and counted this value; matching its marker again counted one secret twice (SF-6).
 			// It keeps the assignment kind on a bare marker, uncounted, so readers still see what was hidden.
 			if (pattern.kind === "assignment" && WHOLE_MARKER_RE.test(String(match[2]))) {
@@ -341,20 +307,21 @@ const MARKER_PLACEHOLDERS_MAX = 0xf8ff - 0xe100 + 1;
  */
 export function redactSecretsPreservingMarkers(text: string, tally: RedactionTally): string {
 	const markers: string[] = [];
-	const placeholderByMarker = new Map<string, string>();
-	const masked = text.replace(EXISTING_MARKER_RE, (marker) => {
-		let placeholder = placeholderByMarker.get(marker);
-		if (placeholder === undefined) {
-			if (markers.length === MARKER_PLACEHOLDERS_MAX) return marker;
-			placeholder = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
-			markers.push(marker);
-			placeholderByMarker.set(marker, placeholder);
+	const byMarker = new Map<string, string>();
+	const masked = text.replace(EXISTING_MARKER_RE, (m) => {
+		let p = byMarker.get(m);
+		if (p === undefined) {
+			if (markers.length === MARKER_PLACEHOLDERS_MAX) return m;
+			p = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
+			markers.push(m);
+			byMarker.set(m, p);
 		}
-		return placeholder;
+		return p;
 	});
-	const redacted = redactSecretsText(masked, tally);
-	if (markers.length === 0) return redacted;
-	return redacted.replace(RESTORE_MARKER_RE, (whole, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? whole);
+	const out = redactSecretsText(masked, tally);
+	return markers.length === 0
+		? out
+		: out.replace(RESTORE_MARKER_RE, (w, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? w);
 }
 
 /**
@@ -365,11 +332,9 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 	if (typeof value === "string") return redactSecretsText(value, tally) as unknown as T;
 	if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, tally)) as unknown as T;
 	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-		const out: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-			out[key] = redactSecretsDeep(item, tally);
-		}
-		return out as unknown as T;
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactSecretsDeep(v, tally)]),
+		) as unknown as T;
 	}
 	return value;
 }
@@ -386,7 +351,7 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 export function secretRedactingReplacer(tally: RedactionTally): (key: string, value: unknown) => unknown {
 	return (key, value) => {
 		if (typeof value !== "string") return value;
-		if (value !== "" && SECRET_PROPERTY_NAME.test(key)) {
+		if (value !== "" && !METRIC_KEYS.has(key) && SECRET_PROPERTY_NAME.test(key)) {
 			tally.count += 1;
 			return "[redacted:assignment]";
 		}
@@ -398,19 +363,13 @@ export function secretRedactingReplacer(tally: RedactionTally): (key: string, va
 export function redactSecretSegments(segments: string[], tally: RedactionTally): string[] {
 	const joined = segments.join("");
 	const ranges: { start: number; end: number; kind: string }[] = [];
-	for (const pattern of SECRET_PATTERNS) {
-		for (const match of joined.matchAll(new RegExp(pattern.re.source, pattern.re.flags))) {
-			if (!secretShapeHolds(pattern.kind, match[0])) continue;
-			const userinfo = pattern.kind === "url-userinfo";
-			if (userinfo && !urlUserinfoHoldsSecret(match[2] ?? "")) continue;
-			const keepsHead =
-				userinfo ||
-				pattern.kind === "assignment" ||
-				pattern.kind === "authorization" ||
-				pattern.kind === "jwt" ||
-				HEAD_KEEPING_KINDS.has(pattern.kind);
-			const start = match.index + (keepsHead ? (match[1]?.length ?? 0) : 0);
-			ranges.push({ start, end: match.index + match[0].length, kind: pattern.kind });
+	for (const { kind, re } of SECRET_PATTERNS) {
+		for (const m of joined.matchAll(new RegExp(re.source, re.flags))) {
+			if (!secretShapeHolds(kind, m[0], m[1] ?? "")) continue;
+			const userinfo = kind === "url-userinfo";
+			if (userinfo && !urlUserinfoHoldsSecret(m[2] ?? "")) continue;
+			const start = m.index + (userinfo || HEAD_KEEPING_KINDS.has(kind) ? (m[1]?.length ?? 0) : 0);
+			ranges.push({ start, end: m.index + m[0].length, kind });
 			tally.count += 1;
 		}
 	}
@@ -420,22 +379,21 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 		tally.count += 1;
 	}
 	ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-	let offset = 0;
-	let rangeStart = 0;
-	return segments.map((segment) => {
-		const start = offset;
-		offset += segment.length;
-		while (rangeStart < ranges.length && (ranges[rangeStart]?.end ?? 0) <= start) rangeStart += 1;
-		let cursor = start;
-		let result = "";
-		for (let i = rangeStart; i < ranges.length; i += 1) {
-			const range = ranges[i];
-			if (range === undefined || range.start >= offset) break;
-			if (range.end <= cursor) continue;
-			result += joined.slice(cursor, Math.max(cursor, range.start));
-			result += `[redacted:${range.kind}]`;
-			cursor = Math.min(offset, range.end);
+	let off = 0;
+	let idx = 0;
+	return segments.map((seg) => {
+		const start = off;
+		off += seg.length;
+		while (idx < ranges.length && (ranges[idx]?.end ?? 0) <= start) idx += 1;
+		let cur = start;
+		let res = "";
+		for (let i = idx; i < ranges.length; i += 1) {
+			const r = ranges[i];
+			if (r === undefined || r.start >= off) break;
+			if (r.end <= cur) continue;
+			res += `${joined.slice(cur, Math.max(cur, r.start))}[redacted:${r.kind}]`;
+			cur = Math.min(off, r.end);
 		}
-		return result + joined.slice(cursor, offset);
+		return res + joined.slice(cur, off);
 	});
 }

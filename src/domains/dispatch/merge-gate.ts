@@ -26,6 +26,47 @@ export function preservesPartialResult(
 }
 
 /**
+ * Extract `{ commitMessage, summary }` from a run's structured output (supporting both
+ * `{ data: { commitMessage, summary } }` and flat `{ commitMessage, summary }` envelopes)
+ * or from raw JSON text when structured output is absent.
+ */
+export function extractStructuredCommitAuthorship(
+	output:
+		| {
+				structured?: unknown;
+				text?: string | null;
+		  }
+		| null
+		| undefined,
+): { commitMessage: string | null; summary: string | null } {
+	const readFields = (candidate: unknown): { commitMessage: string | null; summary: string | null } | null => {
+		if (candidate === null || candidate === undefined || typeof candidate !== "object" || Array.isArray(candidate)) {
+			return null;
+		}
+		const rec = candidate as Record<string, unknown>;
+		const inner =
+			rec.data !== undefined && rec.data !== null && typeof rec.data === "object" && !Array.isArray(rec.data)
+				? (rec.data as Record<string, unknown>)
+				: rec;
+		const commitMessage =
+			typeof inner.commitMessage === "string" && inner.commitMessage.trim().length > 0 ? inner.commitMessage.trim() : null;
+		const summary = typeof inner.summary === "string" && inner.summary.trim().length > 0 ? inner.summary.trim() : null;
+		return commitMessage !== null || summary !== null ? { commitMessage, summary } : null;
+	};
+	const fromStructured = readFields(output?.structured);
+	if (fromStructured !== null) return fromStructured;
+	if (typeof output?.text === "string" && output.text.trim().startsWith("{")) {
+		try {
+			const parsed = readFields(JSON.parse(output.text));
+			if (parsed !== null) return parsed;
+		} catch {
+			// Non-JSON text carries no structured commitMessage.
+		}
+	}
+	return { commitMessage: null, summary: null };
+}
+
+/**
  * The commit message for a task worktree: the worker's own commitMessage, else its
  * summary, else its task. A partial result never takes the worker's words, which
  * either claim the change ("fix: ...") or report the failure ("Could not finish
@@ -146,9 +187,21 @@ function declaresTest(path: string, line: string): boolean {
 	return isTestFilePath(path) && TEST_DECLARATION.test(line);
 }
 
-function declarationKey(line: string): string {
-	const named = /^(test|it|specify)(?:\.\w+)*\s*\(\s*(["'`])((?:\\.|(?!\2).)*)\2/u.exec(line);
-	if (named !== null) return `${named[1]}(${JSON.stringify(named[3])})`;
+function isDisabledTestDeclaration(line: string): boolean {
+	return /^(?:x(?:test|it|specify)\b|(?:test|it|specify)(?:\.\w+)*\.(?:skip|todo)\b)/u.test(line);
+}
+
+function declarationKey(line: string, preserveDisabledModifier = false): string {
+	const named = /^(x?(?:test|it|specify))((?:\.\w+)*)\s*\(\s*(["'`])((?:\\.|(?!\3).)*)\3/u.exec(line);
+	if (named !== null) {
+		const base = named[1] ?? "";
+		const modifiers = named[2] ?? "";
+		const disabled =
+			preserveDisabledModifier && (base.startsWith("x") || /\.(?:skip|todo)\b/u.test(modifiers))
+				? `${base}${modifiers}`
+				: base.replace(/^x/u, "");
+		return `${disabled}(${JSON.stringify(named[4])})`;
+	}
 	const functionName = /^(?:(?:async\s+)?def|func|fn|(?:public\s+)?void)\s+(\w+)/u.exec(line);
 	if (functionName !== null) return functionName[1] ?? line;
 	return line
@@ -186,12 +239,13 @@ export function removedTestCases(diff: string): string[] {
 		if (!line.startsWith("-") && !line.startsWith("+")) continue;
 		const text = line.slice(1).trim();
 		if (!declaresTest(path, text) || /^(?:describe|context)\b/u.test(text)) continue;
-		if (line.startsWith("-")) removed.push({ path, line: text, deleted: deletedFile });
-		else added.push(declarationKey(text));
+		if (line.startsWith("-")) {
+			if (!isDisabledTestDeclaration(text)) removed.push({ path, line: text, deleted: deletedFile });
+		} else added.push(declarationKey(text, true));
 	}
 	const entries = new Set<string>();
 	for (const item of removed) {
-		const key = declarationKey(item.line);
+		const key = declarationKey(item.line, true);
 		let match = added.indexOf(key);
 		if (match < 0) {
 			match = added.findIndex((candidate) =>

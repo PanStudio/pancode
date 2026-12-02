@@ -516,7 +516,10 @@ async function remove(sessionId: string, yes: boolean, out: Out): Promise<number
 			confirmed.exitCode,
 		);
 	removeSessionAtRest(sessionId);
-	return out({ sessionId, removed: true }, `removed ${sessionId}`);
+	return out(
+		{ sessionId, removed: true },
+		`removed ${sessionId} (including its memory bank; sealed telemetry under state/telemetry/sessions/${sessionId}/ is kept and removed later by retention)`,
+	);
 }
 
 function replayed(sessionId: string): ReturnType<typeof replayedContextSize> {

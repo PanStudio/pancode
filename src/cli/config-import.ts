@@ -13,10 +13,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { parse as parseYaml } from "yaml";
 import { readSettings, settingsPath, settingsValuesEqual, updateSettings } from "../core/config.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { StateFileLockTimeoutError } from "../core/state-file-lock.js";
+import { isRecord } from "../core/type-guards.js";
 import {
 	BUNDLED_SETTINGS_PRESETS,
 	describeSettingsError,
@@ -108,9 +110,17 @@ export async function runConfigImportCommand(
 		);
 	}
 
+	let rawCurrent: Record<string, unknown> | null = null;
+	try {
+		const rawDoc = parseYaml(readFileSync(settingsPath(), "utf8"));
+		if (isRecord(rawDoc)) rawCurrent = rawDoc;
+	} catch {
+		rawCurrent = null;
+	}
+
 	let plan: ReturnType<typeof diffPortableImport>;
 	try {
-		plan = diffPortableImport(current, checked.document, checked.leafPaths);
+		plan = diffPortableImport(current, checked.document, checked.leafPaths, rawCurrent);
 	} catch (error) {
 		return fail("usage", `imported settings are invalid: ${describeSettingsError(error)}`, EXIT_CODES.notStarted);
 	}

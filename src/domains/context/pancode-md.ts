@@ -388,7 +388,7 @@ function validateForSerialization(input: SerializePancodeMdInput): void {
 
 /** The handbook's one header comment: how fleet workers receive its sections. */
 const WORKER_SCOPE_NOTE =
-	"<!-- Fleet workers get Conventions, Tests, Gotchas, Git or release, and Docs or prose rules in every path; other rules reach the workers that touch a path they cite. -->";
+	"<!-- Workers whose recipe uses projectContextTier: bounded (or reading this repo as a sister root) receive Hard invariants, Conventions, and audience-budgeted sections; recipes with projectContextTier: none receive no handbook unless reading a sister root. -->";
 
 function renderWithoutParse(input: SerializePancodeMdInput): string {
 	const lines: string[] = [

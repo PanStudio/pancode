@@ -482,7 +482,10 @@ export function registerBootTools(input: BootToolsInput) {
 			route: options.headless?.connection !== undefined || options.headless?.model !== undefined,
 			thinking: options.headless?.thinking !== undefined,
 		});
-		if (notice !== null) bootStderr(`PanCode: ${notice}\n`);
+		if (notice !== null) {
+			if (interactive) initialNotices.push(notice);
+			else bootStderr(`PanCode: ${notice}\n`);
+		}
 	}
 	return {
 		getTaskMemorySeedOffer,

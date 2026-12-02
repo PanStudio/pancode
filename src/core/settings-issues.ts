@@ -28,6 +28,8 @@ export interface SettingsIssue {
 	line?: number;
 	/** True when reported by `Issues.unknownKeys`. */
 	unknownKey?: true;
+	/** Closest valid dotted key path when an unknown key looks like a typo. */
+	suggestedKey?: string;
 }
 
 /**
@@ -174,6 +176,40 @@ export interface SettingsCoercion extends SettingsScalarRepair {
 	to: "on" | "off";
 }
 
+function levenshtein(a: string, b: string): number {
+	const m = a.length;
+	const n = b.length;
+	if (m === 0) return n;
+	if (n === 0) return m;
+	let prev = Array.from({ length: n + 1 }, (_, i) => i);
+	for (let i = 1; i <= m; i += 1) {
+		const curr = new Array<number>(n + 1);
+		curr[0] = i;
+		for (let j = 1; j <= n; j += 1) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			curr[j] = Math.min((prev[j] ?? i) + 1, (curr[j - 1] ?? j) + 1, (prev[j - 1] ?? i) + cost);
+		}
+		prev = curr;
+	}
+	return prev[n] ?? m;
+}
+
+function closestKnownKey(unknown: string, known: ReadonlyArray<string>): string | null {
+	const target = unknown.toLowerCase();
+	if (target.length < 2) return null;
+	const maxDistance = Math.max(2, Math.floor(target.length / 3));
+	let best: string | null = null;
+	let bestDistance = maxDistance + 1;
+	for (const candidate of known) {
+		const dist = levenshtein(target, candidate.toLowerCase());
+		if (dist < bestDistance) {
+			bestDistance = dist;
+			best = candidate;
+		}
+	}
+	return bestDistance <= maxDistance ? best : null;
+}
+
 export class Issues {
 	readonly list: SettingsIssue[] = [];
 	readonly coercions: SettingsCoercion[] = [];
@@ -189,8 +225,16 @@ export class Issues {
 	unknownKeys(path: string, raw: Record<string, unknown>, known: ReadonlyArray<SettingsFieldName>): void {
 		const knownSet = new Set<string>(known);
 		for (const key of Object.keys(raw)) {
-			if (!knownSet.has(key))
-				this.list.push({ path: path ? `${path}.${key}` : key, message: "unknown key", unknownKey: true });
+			if (!knownSet.has(key)) {
+				const suggestion = closestKnownKey(key, known);
+				const suggestedKey = suggestion !== null ? (path ? `${path}.${suggestion}` : suggestion) : undefined;
+				this.list.push({
+					path: path ? `${path}.${key}` : key,
+					message: suggestedKey !== undefined ? `unknown key (did you mean '${suggestedKey}'?)` : "unknown key",
+					unknownKey: true,
+					...(suggestedKey !== undefined ? { suggestedKey } : {}),
+				});
+			}
 		}
 	}
 }

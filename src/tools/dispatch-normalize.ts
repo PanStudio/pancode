@@ -98,6 +98,7 @@ function mayRunReadOnly(
 	request: DispatchRequest,
 	itemArgs: Record<string, unknown> | null,
 	capabilityClass: AgentSpec["capabilityClass"] | undefined,
+	allowArtifactWrite = false,
 ): itemArgs is Record<string, unknown> {
 	return (
 		itemArgs !== null &&
@@ -105,7 +106,7 @@ function mayRunReadOnly(
 		request.worktree !== true &&
 		request.storeTags === undefined &&
 		request.externalReadRoot === undefined &&
-		capabilityClass !== "artifact-write" &&
+		(allowArtifactWrite || capabilityClass !== "artifact-write") &&
 		!declaresVerification(itemArgs)
 	);
 }
@@ -119,6 +120,8 @@ export interface DispatchNormalizeInput {
 	readonly positions: ReadonlyArray<number>;
 	readonly mode: DispatchMode;
 	readonly specs: ReadonlyArray<AgentSpec>;
+	/** Collective additions keep undeclared builders as writers (skip row-146 parallel read-only narrowing). */
+	readonly skipParallelReadOnlyNarrowing?: boolean;
 }
 
 /** Normalize parsed dispatch requests in place; returns one notice line per rewrite. */
@@ -167,7 +170,7 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	for (const [index, request] of requests.entries()) {
 		const itemArgs = memberArgs(index);
 		const capabilityClass = classes.get(request.agentId);
-		if (!mayRunReadOnly(request, itemArgs, capabilityClass) || !declaresEmptyWriteRoots(itemArgs)) continue;
+		if (!mayRunReadOnly(request, itemArgs, capabilityClass, true) || !declaresEmptyWriteRoots(itemArgs)) continue;
 		// Normalization never removes a check the operator required: the request stays as parsed and admission
 		// decides, or refuses, with the check in place.
 		if (attachedChecks(request).length > 0) continue;
@@ -182,7 +185,7 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	// inspection: role explorer, no writes. writers: 1 asks for serialized writers.
 	// The reading is inferred, so it yields to evidence of a write: a named write root ("." included) or a check
 	// the operator named in the turn, which expects a change for the merge gate to judge.
-	if (mode === "parallel" && requests.length > 1 && args.writers !== 1) {
+	if (mode === "parallel" && input.skipParallelReadOnlyNarrowing !== true && requests.length > 1 && args.writers !== 1) {
 		for (const [index, request] of requests.entries()) {
 			const itemArgs = memberArgs(index);
 			const capabilityClass = classes.get(request.agentId);

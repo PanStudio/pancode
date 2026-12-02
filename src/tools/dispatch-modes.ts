@@ -98,13 +98,18 @@ export async function runSequential(
 	const timer = timeoutMs !== undefined ? setTimeout(() => abortActive(false), timeoutMs) : null;
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
 	try {
+		let chainedWorktreeBase: string | undefined;
 		for (const [index, request] of requests.entries()) {
 			if (expired || signal?.aborted) {
 				throw new Error(
 					`${mode} dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
 			}
-			const handle = await deps.dispatch.dispatch(request);
+			const stageRequest =
+				chainedWorktreeBase !== undefined && request.worktree === true
+					? { ...request, taskWorktreeBase: chainedWorktreeBase }
+					: request;
+			const handle = await deps.dispatch.dispatch(stageRequest);
 			activeRunId = handle.runId;
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
@@ -132,7 +137,33 @@ export async function runSequential(
 				);
 			}
 			activeRunId = null;
-			runs.push(completeRun(deps, settled.value.receipt, settled.value.summary));
+			const completed = completeRun(deps, settled.value.receipt, settled.value.summary);
+			runs.push(completed);
+			if (mode === "sequential" && requests.length > 1) {
+				const receipt = completed.receipt;
+				if (isPipelineStepFailure(receipt)) {
+					if (index + 1 < requests.length) {
+						const skipped = requests.length - (index + 1);
+						const reason = pipelineFailureReason(receipt);
+						const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
+						if (collective !== null) {
+							try {
+								skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
+							} catch (error) {
+								reportDispatchDiagnostic("record the sequential dispatch's skipped steps", error);
+							}
+						}
+						throw new PipelineHaltError(
+							`sequential dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}${keptBranch}); skipped ${skipped} later step(s)`,
+							[...runs],
+						);
+					}
+				} else if (receipt.worktree?.applied !== true && receipt.worktree?.commit !== undefined) {
+					chainedWorktreeBase = receipt.worktree.commit;
+				} else if (receipt.worktree?.applied === true) {
+					chainedWorktreeBase = undefined;
+				}
+			}
 		}
 		return runs;
 	} finally {
@@ -141,6 +172,22 @@ export async function runSequential(
 		if (collective !== null && !backgrounded)
 			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
+}
+
+const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer"]);
+
+function isVerificationOrReviewStep(req: DispatchRequest): boolean {
+	return (
+		req.executionRole === "checker" || req.executionRole === "reviewer" || VERIFICATION_OR_REVIEW_AGENTS.has(req.agentId)
+	);
+}
+
+function receiptHasChanges(receipt: CompletedRun["receipt"]): boolean {
+	return (
+		(receipt.checkoutChanges?.changedPaths.length ?? 0) > 0 ||
+		(receipt.worktree?.changedPaths?.length ?? 0) > 0 ||
+		receipt.worktree?.commit !== undefined
+	);
 }
 
 /**
@@ -209,8 +256,26 @@ export async function runPipeline(
 			// own repair loops, so this condition belongs only to the pipeline.
 			const failedQuality = receipt.quality.resultContract?.quality === "fail";
 			if (isPipelineStepFailure(receipt) || failedQuality) {
+				const nextStep = requests[index + 1];
+				// A partial step with real changes handed to a tester/verifier/reviewer lets that stage
+				// judge the partial work instead of halting the pipeline prematurely.
+				if (
+					receipt.outcomeCode === "worker_partial_work" &&
+					receiptHasChanges(receipt) &&
+					nextStep !== undefined &&
+					isVerificationOrReviewStep(nextStep)
+				) {
+					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
+					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
+					previous = {
+						runId: receipt.runId,
+						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
+					};
+					continue;
+				}
 				const skipped = requests.length - (index + 1);
 				const reason = isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail";
+				const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
 				if (collective !== null) {
 					try {
 						skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
@@ -219,7 +284,7 @@ export async function runPipeline(
 					}
 				}
 				throw new PipelineHaltError(
-					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}); skipped ${skipped} later step(s)`,
+					`pipeline dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}${keptBranch}); skipped ${skipped} later step(s)`,
 					[...runs],
 				);
 			}

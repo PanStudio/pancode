@@ -46,6 +46,7 @@ import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import {
 	isOrchestratorEligibleRuntime,
+	modelOfferForStatus,
 	resolveModelRuntimeCapabilitiesForProviders,
 	resolveRuntimeConnection,
 	THINKING_LEVELS,
@@ -522,6 +523,15 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 					bumpSessionState();
 				},
 				persistThinkingLevel: persistCurrentThinkingLevel,
+				configuredChatRoute: () => {
+					const chat = (config?.get() ?? readSettings()).chat;
+					return { connection: chat.connection ?? null, model: chat.model ?? null };
+				},
+				isModelNotOffered: (connectionId, modelId) =>
+					modelOfferForStatus(
+						providers.list().find((entry) => entry.connection.id === connectionId),
+						modelId,
+					).kind === "not-offered",
 			},
 			pinned,
 		);

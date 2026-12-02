@@ -4,6 +4,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readS
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
+import { isSecretBearingPath } from "../domains/safety/read-fetch-taint.js";
 import type { TaskWorktreeReceipt } from "./task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "./worktree-commit.js";
 import { git, gitBytes } from "./worktree-git.js";
@@ -38,11 +39,29 @@ const UNTRACKED_INLINE_BUDGET_BYTES = 24_000;
 export function worktreeBranchDiff(root: string, branch: string): MeasuredDiff | null {
 	try {
 		const range = `HEAD...${branch}`;
+		const changedPaths = gitBytes(root, ["diff", "--name-only", "-z", "--no-renames", range], {
+			maxBuffer: PACKET_DIFF_READ_BYTES,
+		})
+			.toString("utf8")
+			.split("\0")
+			.filter((entry) => entry.length > 0);
+		const secretPaths = changedPaths.filter((entry) => isSecretBearingPath(entry));
+		const diffArgs = ["diff", "--no-color", "--no-ext-diff", "--no-renames", range];
+		if (secretPaths.length > 0) {
+			diffArgs.push("--", ":/", ...secretPaths.map((entry) => `:(exclude,literal)${entry}`));
+		}
+		let patch = gitBytes(root, diffArgs, {
+			maxBuffer: PACKET_DIFF_READ_BYTES,
+		}).toString("utf8");
+		if (secretPaths.length > 0) {
+			const omitted = secretPaths
+				.map((entry) => `[diff omitted for secret-bearing path: ${entry}; inspect git ref locally]`)
+				.join("\n");
+			patch = patch.length > 0 ? `${patch.trimEnd()}\n${omitted}\n` : `${omitted}\n`;
+		}
 		return {
 			stat: git(root, ["diff", "--shortstat", range]) || "no changes",
-			patch: gitBytes(root, ["diff", "--no-color", "--no-ext-diff", range], {
-				maxBuffer: PACKET_DIFF_READ_BYTES,
-			}).toString("utf8"),
+			patch,
 			scope: "branch",
 		};
 	} catch {
@@ -75,7 +94,7 @@ export function builderChangeDiff(input: {
 				const range = `${worktree.base}..${worktree.commit}`;
 				return {
 					stat: git(worktree.root, ["diff", "--shortstat", range]) || "no changes",
-					patch: gitBytes(worktree.root, ["diff", "--no-color", "--no-ext-diff", range], {
+					patch: gitBytes(worktree.root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", range], {
 						maxBuffer: PACKET_DIFF_READ_BYTES,
 					}).toString("utf8"),
 					scope: "task-commit",

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { type Component, visibleWidth } from "../engine/tui.js";
+import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "./card.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
@@ -36,6 +37,20 @@ import {
 import { renderToolArguments } from "./renderers/tool-arguments.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, rule, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
+
+/** Structural equality check used to mark when display redaction changed any tool argument. */
+function valuesDiffer(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return false;
+	if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return true;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return true;
+		return a.some((item, index) => valuesDiffer(item, b[index]));
+	}
+	const keysA = Object.keys(a as Record<string, unknown>);
+	const keysB = Object.keys(b as Record<string, unknown>);
+	if (keysA.length !== keysB.length) return true;
+	return keysA.some((key) => valuesDiffer((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
 
 /** A boxed frame for the card: the card's own columns plus the frame's borders and padding. */
 export const PERMISSION_OVERLAY_WIDTH = CARD_CALLOUT_MAX_WIDTH + 4;
@@ -254,14 +269,24 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.argumentsOpen && this.invocation) {
 			const theme = pancodeTheme();
 			const content = Math.max(8, Math.floor(width));
+			const rawInvocation = this.invocation();
+			const safeInvocation = redactToolArgs(rawInvocation);
 			const rows = renderToolArguments(
-				this.invocation(),
+				safeInvocation,
 				content,
 				false,
 				Number.POSITIVE_INFINITY,
 				false,
 				this.view.tool === "bash" ? "shell" : undefined,
 			);
+			if (valuesDiffer(rawInvocation, safeInvocation)) {
+				rows.unshift(
+					theme.fg(
+						"muted",
+						"Note: literal secrets above are shown as [redacted]; the command runs with its original arguments.",
+					),
+				);
+			}
 			this.lastLineCount = rows.length;
 			// The sealed plan text is what an approval covers, field for field; it leads the details the card summarizes,
 			// a dispatch plan's durations in configured units.

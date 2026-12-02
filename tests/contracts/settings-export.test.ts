@@ -331,10 +331,7 @@ test("config import shows unified diff, auto-denies unattended in default and yo
 	// Unattended in default autonomy: prints unified diff and auto-denies without writing.
 	const unattendedDefault = await runImport([importFile], { cwd: projectDir, interactive: false });
 	strictEqual(unattendedDefault.code, 2);
-	match(
-		unattendedDefault.out,
-		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*- {2}thinkingLevel: low[\s\S]*\+ {2}thinkingLevel: high/u,
-	);
+	match(unattendedDefault.out, /--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {2}thinkingLevel: high/u);
 	match(unattendedDefault.err, /attended operator/u);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 

@@ -34,6 +34,7 @@ export interface SettingsRepairResult {
 export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
+	suggestedKey?: string;
 }
 
 export interface UnknownSettingsKeyRepairResult {
@@ -144,6 +145,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 		keys: unknowns.map((issue) => ({
 			path: issue.path,
 			...(issue.line !== undefined ? { line: issue.line } : {}),
+			...(issue.suggestedKey !== undefined ? { suggestedKey: issue.suggestedKey } : {}),
 		})),
 	};
 }
@@ -176,6 +178,28 @@ function blockPairRange(text: string, pair: Pair<unknown, unknown>): { start: nu
 	return { start: lineStart, end };
 }
 
+function flowMapWithoutPairs(
+	text: string,
+	parent: YAMLMap<unknown, unknown>,
+	drop: ReadonlySet<Pair<unknown, unknown>>,
+): TextEdit | null {
+	if (!Array.isArray(parent.range)) return null;
+	const [start, end] = parent.range;
+	const raw = text.slice(start, end);
+	// Leave flow maps with inline comments untouched so comments are never lost.
+	if (raw.includes("#") || !raw.startsWith("{") || !raw.endsWith("}")) return null;
+	const kept: string[] = [];
+	for (const item of parent.items) {
+		if (drop.has(item)) continue;
+		if (!isNode(item.key) || !Array.isArray(item.key.range)) return null;
+		const itemStart = item.key.range[0];
+		const itemEnd = isNode(item.value) && Array.isArray(item.value.range) ? item.value.range[1] : item.key.range[1];
+		if (itemStart < start || itemEnd > end) return null;
+		kept.push(text.slice(itemStart, itemEnd).trim());
+	}
+	return { start, end, replacement: kept.length === 0 ? "{}" : `{ ${kept.join(", ")} }` };
+}
+
 /**
  * Splice unknown keys out of `text` by editing only the removed pairs' own text ranges so top comments,
  * unrelated formatting, and trailing comments stay byte-identical.
@@ -202,7 +226,19 @@ function spliceUnknownKeyEdits(
 	const removed: UnknownSettingsKeyEntry[] = [];
 	for (const [parent, entries] of byParent) {
 		if (parent.flow) {
-			skipped.push(...entries.map((entry) => entry.issue.path));
+			const drop = new Set(entries.map((entry) => entry.pair));
+			const flowEdit = flowMapWithoutPairs(text, parent, drop);
+			if (flowEdit === null) {
+				skipped.push(...entries.map((entry) => entry.issue.path));
+				continue;
+			}
+			edits.push(flowEdit);
+			removed.push(
+				...entries.map((entry) => ({
+					path: entry.issue.path,
+					...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
+				})),
+			);
 			continue;
 		}
 		const groupEdits: TextEdit[] = [];

@@ -204,7 +204,9 @@ export function renderView(view: ArenaMatchView): string {
 		out.push(`vote: ${view.vote.choice}${view.vote.note ? ` (${view.vote.note})` : ""}  at ${view.vote.votedAt}`);
 	else if (view.status === "complete") {
 		const labels = view.entries.map((entry) => entry.label).join("|");
-		out.push(`blind: vote with pancode arena vote ${view.id} ${labels}|tie|both-bad`);
+		out.push(
+			`blind: vote with pancode arena vote ${view.id} ${labels}|tie|both-bad (show real per-contender diffs from \`pancode arena show ${view.id}\` before voting; label any written summary as a summary, never as full diffs)`,
+		);
 	}
 	for (const entry of view.entries) {
 		out.push("");
@@ -228,7 +230,11 @@ export function renderView(view: ArenaMatchView): string {
 		out.push("   final:");
 		out.push(indent(entry.finalText.length > 0 ? entry.finalText : "(no final text)", 30));
 		if (entry.diff !== null && entry.diff.length > 0) {
-			out.push("   diff:");
+			const diffLabel =
+				entry.reveal?.diffPath !== undefined
+					? `   diff (${entry.reveal.diffPath}):`
+					: `   diff (real contender ${entry.label} diff; full diff via \`pancode arena show ${view.id} --json\`):`;
+			out.push(diffLabel);
 			out.push(indent(entry.diff.trimEnd(), 60));
 		}
 	}

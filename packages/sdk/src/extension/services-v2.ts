@@ -195,6 +195,8 @@ export interface ExtensionWorktrees {
 		create(name: string, commit: string): Promise<void>;
 		/** Move `name` from `from` to `to` only when it still points at `from`. */
 		swap(name: string, to: string, from: string, message: string): Promise<boolean>;
+		/** Delete `name` only when it still points at `expectedCommit`. */
+		delete(name: string, expectedCommit: string): Promise<boolean>;
 	};
 }
 

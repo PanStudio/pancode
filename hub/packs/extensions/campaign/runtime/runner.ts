@@ -30,6 +30,7 @@ import {
 	type CampaignProbe,
 	type CampaignProbeResult,
 	type CampaignResult,
+	type CampaignScriptedAnswer,
 	type CampaignUnscriptedQuestion,
 	emptyDigest,
 	type RosterEntry,
@@ -250,6 +251,36 @@ async function followRun(runs: ExtensionRuns, id: string, path: string, signal: 
 	return runs.wait(id);
 }
 
+/**
+ * Whether a `--probe` result failed or reported empty state (e.g. 0 records).
+ * Returns a human-readable reason when the probe failed or found nothing, or null when it succeeded with records/state.
+ */
+function probeFailureReason(desk: CampaignProbeResult): string | null {
+	if (desk.error !== null) return `probe failed: ${desk.error}`;
+	if (desk.exitCode !== null && desk.exitCode !== 0) return `probe exited ${desk.exitCode}`;
+	if (isRecord(desk.data) && Array.isArray(desk.data.records) && desk.data.records.length === 0) {
+		return "probe found 0 records";
+	}
+	return null;
+}
+
+/** Extract scripted ask_user answers from a run_end frame when present. */
+function readScriptedAnswers(frame: Readonly<Record<string, unknown>> | null): CampaignScriptedAnswer[] {
+	if (frame === null || !Array.isArray(frame.scriptedAnswers)) return [];
+	const out: CampaignScriptedAnswer[] = [];
+	for (const item of frame.scriptedAnswers) {
+		if (!isRecord(item) || typeof item.rule !== "string" || typeof item.answer !== "string") continue;
+		out.push({
+			rule: item.rule,
+			answer: item.answer,
+			...(typeof item.header === "string" ? { header: item.header } : {}),
+			...(typeof item.question === "string" ? { question: item.question } : {}),
+			...(typeof item.file === "string" ? { file: item.file } : {}),
+		});
+	}
+	return out;
+}
+
 async function runEntry(
 	runs: ExtensionRuns,
 	verify: ExtensionVerify | undefined,
@@ -317,6 +348,8 @@ async function runEntry(
 			result.error = rawError === null ? null : rewriteTempAnswersPath(rawError, input.answersFile);
 		}
 		Object.assign(result, readRunEnd(end.end));
+		const scriptedAnswers = readScriptedAnswers(end.end);
+		if (scriptedAnswers.length > 0) result.scriptedAnswers = scriptedAnswers;
 		try {
 			result.metrics = await runs.digest(id);
 		} catch (error) {
@@ -349,6 +382,23 @@ async function runEntry(
 		result.context = readContextFacts(home);
 		if (input.grader !== null && result.status !== "canceled")
 			result.grade = await gradeEntry(verify, input.grader, project, signal);
+		const declaredNotDone = result.completion?.claimed === "not_done" || result.completion?.assessed === "not_done";
+		const probeIssue = result.desk !== null ? probeFailureReason(result.desk) : null;
+		if (result.status !== "canceled" && (declaredNotDone || probeIssue !== null)) {
+			const reasons = [declaredNotDone ? "entry declared not_done" : null, probeIssue].filter(
+				(item): item is string => item !== null,
+			);
+			const summary = reasons.join("; ");
+			if (result.status === "completed") result.status = "failed";
+			if (result.verification !== null && result.verification.outcome === "succeeded") {
+				result.verification = {
+					...result.verification,
+					outcome: "failed",
+					outcomeDetail: result.verification.outcomeDetail ?? summary,
+				};
+			}
+			result.error = result.error ?? summary;
+		}
 	} catch (error) {
 		result.status = "error";
 		result.error = errorText(error);

@@ -59,6 +59,13 @@ interface DispatchPlanHeadlineFacts {
 	/** `label` is the council label or role the plan gives a worker, when it has one. */
 	members: ReadonlyArray<{ label: string | null; agent: string }>;
 	sharedTask: string | null;
+	winnerConfirmation?: {
+		branch: string;
+		candidate: number;
+		destination: string | null;
+		mergeMode: string | null;
+		subject: string | null;
+	};
 }
 
 /**
@@ -67,6 +74,13 @@ interface DispatchPlanHeadlineFacts {
  * pins this sentence beside the answer keys and a council card must say what the council would be asked.
  */
 export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
+	if (plan.winnerConfirmation !== undefined) {
+		const c = plan.winnerConfirmation;
+		const dest = c.destination ?? "current branch";
+		const how = c.mergeMode ?? "merge";
+		const subject = c.subject ? `: ${c.subject}` : "";
+		return `Land ${c.branch} onto ${dest} (${how})${subject}`;
+	}
 	const count = plan.members.length;
 	const workers = `${count} ${count === 1 ? "worker" : "workers"}`;
 	const labels = plan.members.map((member) => member.label ?? member.agent).join(", ");
@@ -76,10 +90,20 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 			return task !== null
 				? `Council of ${count} (${labels}) answers: ${task}`
 				: `Council of ${count} (${labels}) answers the same task`;
-		case "compete":
-			return task !== null
-				? `${workers} compete on: ${task}; you pick the result to keep`
-				: `${workers} compete on the same task; you pick the result to keep`;
+		case "compete": {
+			const judges = plan.members.filter((member) => member.label !== null && /^judge(?:#\d+)?$/u.test(member.label));
+			const candidates = plan.members.filter((member) => member.label === null || !/^judge(?:#\d+)?$/u.test(member.label));
+			const candidateCount = candidates.length > 0 ? candidates.length : count;
+			const subject =
+				judges.length > 0
+					? `${candidateCount} ${candidateCount === 1 ? "candidate competes" : "candidates compete"}`
+					: `${workers} compete`;
+			const picker =
+				judges.length > 0
+					? `${judges.map((judge) => judge.label ?? judge.agent).join(", ")} picks, you confirm`
+					: "you pick the result to keep";
+			return task !== null ? `${subject} on: ${task}; ${picker}` : `${subject} on the same task; ${picker}`;
+		}
 		case "sequential":
 			return `${workers} run one after another`;
 		case "pipeline":

@@ -293,6 +293,8 @@ async function swapMcpDeclarations(
 		if (state.declaration.scope === "client") continue;
 		const next = resolved.find((declaration) => declaration.id === state.declaration.id);
 		if (next !== undefined && sameMcpAdmission(next, state.declaration)) {
+			// Clear any memoized null catalog so a catalog written since session start is picked up on reload.
+			state.catalog = undefined;
 			reload.unchanged.push(next.id);
 			continue;
 		}

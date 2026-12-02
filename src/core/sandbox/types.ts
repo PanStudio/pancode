@@ -246,6 +246,8 @@ export interface WorkerSandboxSpec {
 	 * commands, showing back its roots and these. Absent reads the whole filesystem.
 	 */
 	homeReads?: HomeReadList;
+	/** Set only when the host shared a read-only `.venv` into an isolated worktree, so uv runs offline without syncing. */
+	sharedVenv?: true;
 }
 
 /**

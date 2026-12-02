@@ -34,6 +34,7 @@ import {
 	fingerprintChanges,
 	fingerprintEntries,
 	measurePairs,
+	scopeCoveredByProtected,
 	withinEntries,
 } from "./protect.ts";
 import {
@@ -370,13 +371,27 @@ export async function openResearchCampaign(
 	// What the checks name is read where a candidate runs: a worktree at the base with the inputs copied in.
 	const probe = await worktrees.create({ base, copy: inputs });
 	let protectedPaths: string[];
+	const protectedByCheck = new Map<string, string[]>();
 	try {
-		protectedPaths = [
-			PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
-			...checks.flatMap((check) => filesNamedByCheck(check, probe.path)),
-		];
+		protectedPaths = [PROJECT_VERIFIER_CATALOG_RELATIVE_PATH];
+		for (const check of checks) {
+			const namedByCheck = filesNamedByCheck(check, probe.path);
+			if (namedByCheck.length > 0) protectedByCheck.set(check.id, namedByCheck);
+			protectedPaths.push(...namedByCheck);
+		}
 	} finally {
 		await worktrees.remove(probe.id).catch(() => undefined);
+	}
+	const uniqueProtected = [...new Set(protectedPaths)].sort();
+	const coveredBy = scopeCoveredByProtected(input.scope, uniqueProtected);
+	if (coveredBy.length > 0) {
+		const sources = [...protectedByCheck.entries()]
+			.filter(([, paths]) => paths.some((path) => coveredBy.includes(path)))
+			.map(([checkId, paths]) => `${checkId} (${paths.filter((path) => coveredBy.includes(path)).join(", ")})`);
+		const fromChecks = sources.length > 0 ? `; derived from check arguments: ${sources.join("; ")}` : "";
+		throw new ResearchOpenError(
+			`--scope (${input.scope.join(", ")}) lies wholly inside protected paths (${coveredBy.join(", ")})${fromChecks}; no iteration could keep a change`,
+		);
 	}
 	const now = input.now ?? new Date();
 	const id = newResearchCampaignId(now);
@@ -389,7 +404,7 @@ export async function openResearchCampaign(
 		objective: { ...input.objective },
 		gates: gateIds,
 		scope: [...input.scope],
-		protected: [...new Set(protectedPaths)].sort(),
+		protected: uniqueProtected,
 		budget: { ...input.budget },
 		allowNoisy: input.allowNoisy,
 		keep: input.keep,
@@ -555,7 +570,15 @@ async function runCampaignLoop(
 		for (const entry of await untrackedEntries(worktrees, place.id)) if (!known.has(entry)) checkArtifacts.add(entry);
 	};
 
+	const NON_RESUMABLE_ZERO_KEPT_REASONS: ReadonlySet<ResearchStopReason> = new Set([
+		"max-iterations",
+		"max-wall-minutes",
+		"max-cost-usd",
+		"noisy",
+	]);
+	let terminalZeroKept = false;
 	const finish = (reason: ResearchStopReason, detail: string): ResearchRunOutcome => {
+		if (best === campaign.base && NON_RESUMABLE_ZERO_KEPT_REASONS.has(reason)) terminalZeroKept = true;
 		journal({ type: "stopped", at: at(), reason, detail, best });
 		log(`stopped: ${reason}: ${detail}`);
 		return { reason, detail, best, iterations };
@@ -931,5 +954,15 @@ async function runCampaignLoop(
 	} finally {
 		for (const timer of timers) clearTimeout(timer);
 		operator?.removeEventListener("abort", onOperatorAbort);
+		if (terminalZeroKept) {
+			await worktrees.refs
+				.delete(campaign.id, campaign.base)
+				.then((deleted) => {
+					if (!deleted) log(`kept ${campaign.ref}: ref moved past ${campaign.base.slice(0, 12)}`);
+				})
+				.catch((err) => {
+					log(`could not delete unused ${campaign.ref}: ${errorText(err)}`);
+				});
+		}
 	}
 }

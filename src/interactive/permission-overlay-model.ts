@@ -294,20 +294,51 @@ export function permissionChoices(
 	}
 	if (view.artifact !== undefined) {
 		const plan = view.artifact.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
+		if (plan?.winnerConfirmation !== undefined) {
+			const c = plan.winnerConfirmation;
+			const dest = c.destination ?? "the current branch";
+			const how = c.mergeMode ?? "merge";
+			return [
+				{
+					key: "Enter",
+					verb: "allow",
+					consequence: hasDraft
+						? `lands ${c.branch} onto ${dest} (${how}) after you clear the draft`
+						: `lands ${c.branch} onto ${dest} (${how})`,
+				},
+				{ key: "Esc", verb: "deny", consequence: `keeps ${c.branch} unmerged` },
+				{
+					key: permissionKeyLabel(PERMISSION_STOP_KEY),
+					verb: "deny and stop",
+					consequence: "denies this land and ends the turn",
+					tone: "error",
+				},
+			];
+		}
 		const count = plan?.members.length ?? 0;
+		const firstAgent = plan?.members[0]?.agent;
 		const workers =
-			count === 1
-				? "the worker"
-				: count === 2
-					? "both workers"
-					: count > 2
-						? `all ${count} workers`
-						: "every worker in the plan";
+			plan?.topology === "pipeline" && count > 1
+				? firstAgent
+					? `the pipeline (${firstAgent} first)`
+					: "the pipeline"
+				: plan?.topology === "sequential" && count > 1
+					? firstAgent
+						? `the ${count} workers in sequence (${firstAgent} first)`
+						: `the ${count} workers in sequence`
+					: count === 1
+						? "the worker"
+						: count === 2
+							? "both workers"
+							: count > 2
+								? `all ${count} workers`
+								: "every worker in the plan";
+		const nowSuffix = plan?.topology === "pipeline" || plan?.topology === "sequential" ? "" : " now";
 		return [
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: hasDraft ? `starts ${workers} after you clear the draft` : `starts ${workers} now`,
+				consequence: hasDraft ? `starts ${workers} after you clear the draft` : `starts ${workers}${nowSuffix}`,
 			},
 			{ key: "Esc", verb: "deny", consequence: "PanCode continues without this dispatch" },
 			{

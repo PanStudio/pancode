@@ -1,6 +1,6 @@
 import { matchLabels } from "./blind.ts";
 import { renderCompactCount, renderUsdSum } from "./render.ts";
-import { readContenderDiff } from "./store.ts";
+import { contenderDiffPath, matchDir, readContenderDiff } from "./store.ts";
 import type {
 	ArenaCheckFact,
 	ArenaChoice,
@@ -46,6 +46,8 @@ export interface ArenaRevealView {
 	sessionId: string | null;
 	tokens: string;
 	cost: string;
+	/** Exact saved diff file path for this contender, exposed only after voting to preserve blindness. */
+	diffPath?: string;
 }
 
 export interface ArenaMatchView {
@@ -164,6 +166,7 @@ export function arenaMatchView(
 							cost: facts?.cost
 								? renderUsdSum(facts.cost.usd, facts.cost.free, facts.cost.freeRule, facts.cost.freeRuleMixed)
 								: "not measured",
+							...(diff !== null ? { diffPath: contenderDiffPath(matchDir(root, match.id), index) } : {}),
 						}
 					: null,
 		};

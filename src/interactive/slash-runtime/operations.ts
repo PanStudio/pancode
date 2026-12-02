@@ -151,7 +151,11 @@ export function createSlashOperations(
 					turns,
 					withContinuityReplay(
 						turns,
-						{ unboundedToolBodies: true, ...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}) },
+						{
+							unboundedToolBodies: true,
+							includePreCompaction: true,
+							...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}),
+						},
 						deps.session ? { current: () => sessionMeta } : undefined,
 					),
 				);

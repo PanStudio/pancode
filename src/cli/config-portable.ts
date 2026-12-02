@@ -187,6 +187,42 @@ function portableLeafProblem(path: string, value: unknown): string | null {
 	return null;
 }
 
+/**
+ * Derive omitted-section summaries directly from the operator's raw `settings.yaml`
+ * leaves that were stripped (not in `PORTABLE_SETTING_LEAVES` or dropped by portability
+ * checks), grouped by top-level section. Returns empty when raw settings are absent or
+ * empty so built-in defaults are never reported.
+ */
+export function listOmittedRawSettingKeys(
+	rawSettings: Record<string, unknown> | null,
+	exportedSettings: Record<string, unknown>,
+): string[] {
+	if (rawSettings === null) return [];
+	const countsBySection = new Map<string, number>();
+	const recordOmitted = (section: string): void => {
+		countsBySection.set(section, (countsBySection.get(section) ?? 0) + 1);
+	};
+	const walk = (node: Record<string, unknown>, section: string, prefix: string): void => {
+		for (const [key, value] of Object.entries(node)) {
+			if (value === undefined) continue;
+			const path = prefix.length > 0 ? `${prefix}.${key}` : key;
+			const top = section.length > 0 ? section : key;
+			if (PORTABLE_SETTING_LEAVES.has(path)) {
+				if (readNestedValue(exportedSettings, path) === undefined) recordOmitted(top);
+				continue;
+			}
+			if (isRecord(value)) {
+				if (Object.keys(value).length === 0) continue;
+				walk(value, top, path);
+				continue;
+			}
+			recordOmitted(top);
+		}
+	};
+	walk(rawSettings, "", "");
+	return [...countsBySection.entries()].map(([section, count]) => (count > 1 ? `${section} (${count})` : section));
+}
+
 /** Build the portable settings subset strictly from `PORTABLE_SETTING_LEAVES`. */
 export function extractPortableSettings(settings: Readonly<PancodeSettings>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
@@ -309,11 +345,15 @@ function checkSafetyLoosening(path: string, before: unknown, after: unknown): Sa
 /**
  * Overlay the imported portable leaves onto `current`, validate the resulting
  * settings and produce one unified diff over only the leaves that changed.
+ * When `rawCurrent` (the raw parsed `settings.yaml` document) is supplied, the
+ * "current" side renders only keys present in that file so defaulted settings
+ * read as additions rather than modifications.
  */
 export function diffPortableImport(
 	current: Readonly<PancodeSettings>,
 	imported: PortableSettingsExport,
 	leafPaths: ReadonlyArray<string>,
+	rawCurrent?: Record<string, unknown> | null,
 ): PortableImportDiff {
 	const candidate = structuredClone(current) as PancodeSettings;
 	for (const path of leafPaths) {
@@ -340,7 +380,9 @@ export function diffPortableImport(
 		changedPaths.push(path);
 		const loosened = checkSafetyLoosening(path, before, after);
 		if (loosened !== null) safetyLoosenings.push(loosened);
-		if (before !== undefined) setNestedValue(beforeSubset, path, before);
+		const previewBefore =
+			rawCurrent === undefined ? before : rawCurrent === null ? undefined : readNestedValue(rawCurrent, path);
+		if (previewBefore !== undefined) setNestedValue(beforeSubset, path, previewBefore);
 		if (after !== undefined) setNestedValue(afterSubset, path, after);
 	}
 	if (changedPaths.length === 0) {
@@ -357,7 +399,12 @@ export function diffPortableImport(
 		`import:${imported.name}`,
 		{ context: 3 },
 	).trimEnd();
-	return { candidate: revalidated.settings, changedPaths, safetyLoosenings, unifiedDiff };
+	return {
+		candidate: revalidated.settings,
+		changedPaths,
+		safetyLoosenings,
+		unifiedDiff,
+	};
 }
 
 export interface TextSink {

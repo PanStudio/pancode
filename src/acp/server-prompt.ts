@@ -70,6 +70,23 @@ function promptResponse(
 	};
 }
 
+/**
+ * Structured pre-model failure fields for ACP `error.data`, derived solely from
+ * typed host refusal/failure records (never from model-written or provider prose).
+ */
+function preModelFailureData(active: ActivePrompt): Record<string, string> | null {
+	if (active.modelRouteRefusal !== undefined) {
+		return { reason: active.modelRouteRefusal.code };
+	}
+	const failure = active.failure;
+	if (failure === undefined || failure.invoked !== false) return null;
+	const errorClass = /^[A-Za-z0-9_.:-]{1,64}$/u.test(failure.errorClass) ? failure.errorClass : "";
+	return {
+		stage: failure.stage,
+		...(errorClass.length > 0 ? { errorClass } : {}),
+	};
+}
+
 export function registerAcpServerPrompt(scope: AcpServerScope): void {
 	const { options } = scope;
 	options.transport.onRequest("session/prompt", async (params): Promise<AcpPromptResponse> => {
@@ -372,9 +389,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			}
 			// A missing runtime component is the host's own refusal, so its id and remedy may cross (gui-verify 2).
 			const component = missingRuntimeComponent(active.errorMessage);
+			const preModel = component === null ? preModelFailureData(active) : null;
 			throw new AcpRequestError(-32603, ACP_TURN_FAILED_MESSAGE, {
 				code: "turn_failed",
-				...(component !== null ? { reason: "component-missing", component } : {}),
+				...(component !== null ? { reason: "component-missing", component } : (preModel ?? {})),
 			});
 		}
 		return respond(active.stopReason);

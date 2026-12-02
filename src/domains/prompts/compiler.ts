@@ -16,7 +16,7 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { TOOL_RESULT_TRUST_CONTRACT } from "../../core/untrusted-content.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { isAutonomyLevel, modelMayActivateSkills, type YoloConfinement } from "../../lib/autonomy/autonomy.js";
-import type { FragmentTable, LoadedFragment } from "../../lib/fragments/fragment-loader.js";
+import { type FragmentTable, type LoadedFragment, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import {
 	type AutonomyCondition,
 	heldPreconditions,
@@ -162,6 +162,8 @@ export interface WorkerPromptInputs {
 	turnConstraints?: TurnConstraints;
 	/** Dispatch-owned restriction on this worker run. */
 	readOnly?: boolean;
+	/** Operator-approved read-only roots outside the workspace for this worker run. */
+	extraReadRoots?: ReadonlyArray<string>;
 	/**
 	 * Whether the selected connection can attach canonical PanCode tool schemas.
 	 * `null` means the delegated connection's inventory is not observable.
@@ -1498,6 +1500,22 @@ function prefixIdentity(identity: string, contract: string): { bytes: number; ha
  * path reads the same rule the session would. The section order is a
  * protocol invariant.
  */
+/**
+ * Render the read-only worker section from `dispatch.read-only`. When operator-approved
+ * extra read roots are present, amend the read restriction so it never forbids the
+ * approved roots it then lists.
+ */
+export function renderWorkerReadOnlySection(extraReadRoots?: ReadonlyArray<string>, fragmentBody?: string): string {
+	const base = (fragmentBody ?? loadFragments().byId.get("dispatch.read-only")?.body ?? "").trimEnd();
+	const roots = extraReadRoots ?? [];
+	if (roots.length === 0) return base;
+	const updated = base.replace(
+		"read outside the workspace.",
+		"read outside the workspace and the approved roots below.",
+	);
+	return `${updated}\n\nOperator-approved external read-only root(s) for this run (inspection permitted in addition to the workspace; never write to them):\n${roots.map((root) => `- ${root}`).join("\n")}`;
+}
+
 export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs): CompiledSessionPrompt {
 	if (inputs.persona.dynamic) {
 		throw new Error("prompts/compiler: worker persona must be a stable fragment");
@@ -1546,7 +1564,9 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 	if (steering) push("steering", steering.body);
 	push("tool-contract", renderWorkerToolContractBlock(inputs));
 	push("safety", renderWorkerSafetySection(safety, inputs));
-	if (readOnly) push("dispatch.read-only", readOnly.body);
+	if (readOnly) {
+		push("dispatch.read-only", renderWorkerReadOnlySection(inputs.extraReadRoots, readOnly.body));
+	}
 	push("persona", inputs.persona.body);
 	for (const fragment of inputs.additionalFragments ?? []) {
 		push(fragment.id, fragment.body);

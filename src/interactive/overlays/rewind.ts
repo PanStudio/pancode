@@ -67,7 +67,10 @@ function differenceChip(n: number, counts: RewindCounts): string {
 	if (counts.kind === "unavailable") return statusChip(theme, "warning", "not counted");
 	const count = counts.counts.get(n);
 	if (count === undefined) return statusChip(theme, "warning", "not counted");
-	if (count === 0) return statusChip(theme, "ok", "same as now");
+	const ignored = counts.ignored?.get(n) ?? 0;
+	if (count === 0 && ignored === 0) return statusChip(theme, "ok", "same as now");
+	if (count === 0) return statusChip(theme, "ok", `0 to restore ${GLYPH.sep} ${ignored} ignored`);
+	if (ignored > 0) return chip(theme, `${count} to restore ${GLYPH.sep} ${ignored} ignored`, "neutral");
 	return chip(theme, `${count} file${count === 1 ? "" : "s"} differ${count === 1 ? "s" : ""}`, "neutral");
 }
 

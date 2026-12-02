@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import {
 	type ContestBoard,
@@ -31,7 +32,9 @@ import {
 	JUDGE_GATE_PROMPT,
 } from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
+import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
+import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import {
@@ -101,6 +104,16 @@ export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge an
 
 type CompeteSettings = DispatchCompeteSettings;
 
+const PRESERVED_CANDIDATE_DIFF_MAX_BYTES = 16_384;
+
+interface PreservedCandidateDiff {
+	candidate: number;
+	runId: string;
+	ref: string;
+	stat: string;
+	diff: string;
+}
+
 interface CompeteOutcome {
 	runs: CompletedRun[];
 	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
@@ -109,6 +122,35 @@ interface CompeteOutcome {
 	isolation: ContestIsolation;
 	board?: string | null;
 	needsDecision?: string;
+	preservedDiffs?: PreservedCandidateDiff[];
+}
+
+function formatOutsideRootsSummary(paths: ReadonlyArray<string>): string {
+	const report = leftUncommittedReport(paths);
+	if (report === undefined) return "";
+	const more = report.count > report.paths.length ? `, +${report.count - report.paths.length} more` : "";
+	return `${report.count} (${report.paths.join(", ")}${more})`;
+}
+
+function truncateCandidateDiff(patch: string): string {
+	if (Buffer.byteLength(patch, "utf8") <= PRESERVED_CANDIDATE_DIFF_MAX_BYTES) return patch;
+	let cut = patch.slice(0, PRESERVED_CANDIDATE_DIFF_MAX_BYTES);
+	while (Buffer.byteLength(cut, "utf8") > PRESERVED_CANDIDATE_DIFF_MAX_BYTES) {
+		cut = cut.slice(0, -128);
+	}
+	return `${cut}\n... [truncated]`;
+}
+
+function formatPreservedCandidateDiffs(preserved: ReadonlyArray<PreservedCandidateDiff>): string {
+	if (preserved.length === 0) return "";
+	const lines = ["Preserved candidate diffs (inspect with `git show <ref>` or `git diff HEAD..<ref>`):"];
+	for (const entry of preserved) {
+		lines.push(`- candidate ${entry.candidate} (${entry.runId}): ${entry.stat} · ref ${entry.ref}`);
+		if (entry.diff.length > 0) {
+			lines.push("```diff", entry.diff.trimEnd(), "```");
+		}
+	}
+	return `\n\n${lines.join("\n")}`;
 }
 
 function recordCandidateBoardSettlement(
@@ -318,6 +360,83 @@ function buildCompeteJudgeRequest(input: {
 			? { reservation: { ownerId: base.reservation.ownerId, memberId: base.reservation.memberId } }
 			: {}),
 	};
+}
+
+function captureCompeteCandidates(input: {
+	deps: RegisteredDispatchToolDeps;
+	base: DispatchRequest;
+	group: string;
+	root: string;
+	worktrees: ReadonlyArray<CandidateWorktree>;
+	candidateRuns: ReadonlyArray<CompletedRun>;
+}) {
+	const { deps, base, group, root, worktrees, candidateRuns } = input;
+	const outsideRootsByCandidate = new Map<number, string[]>();
+	const stats = worktrees.map((worktree, index) => {
+		const candidate = candidateRuns[index];
+		const receipt = candidate?.receipt;
+		const failed = receipt !== undefined && isPipelineStepFailure(receipt);
+		let outsideNote = "";
+		if (candidate !== undefined && candidate.readOnly !== true) {
+			// Without a write record whose tool trail was complete the host cannot
+			// tell the candidate's new files from its byproducts, so it takes them all.
+			const attribution = deps.dispatch.observedRunWriteAttribution?.(candidate.receipt.runId) ?? null;
+			const recorded =
+				attribution === null || (attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
+					? null
+					: attribution.recorded;
+			const authored = extractStructuredCommitAuthorship(receipt?.output);
+			const commitMessage =
+				taskWorktreeCommitMessage({
+					task: base.task,
+					partial: failed,
+					commitMessage: authored.commitMessage,
+					summary: authored.summary,
+				}) ?? `pancode compete ${group} candidate ${worktree.index}`;
+			const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
+			const mergeRoots =
+				baseWriteRoots !== undefined && baseWriteRoots.length > 0
+					? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
+					: undefined;
+			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
+			const left = leftUncommittedReport(committed.leftUncommitted);
+			if (left !== undefined) candidate.leftUncommitted = left;
+			if (committed.outsideRoots.length > 0) {
+				outsideRootsByCandidate.set(worktree.index, committed.outsideRoots);
+				const label =
+					candidate.receipt.hostVerification !== undefined
+						? "outside write roots (uncommitted, verification stale)"
+						: "outside write roots (uncommitted)";
+				outsideNote = `; ${label}: ${formatOutsideRootsSummary(committed.outsideRoots)}`;
+			}
+		}
+		const diffStat = candidateDiffStat(root, worktree.branch);
+		return failed ? `builder failed (${diffStat}${outsideNote})` : `${diffStat}${outsideNote}`;
+	});
+	const candidateEvidence = candidateRuns.map((run, index) => {
+		const worktree = worktrees[index];
+		return {
+			receipt: run.receipt,
+			resultPath: runResultPath(run.receipt),
+			diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
+		};
+	});
+	const preservedDiffs: PreservedCandidateDiff[] = [];
+	for (let index = 0; index < candidateRuns.length; index += 1) {
+		const worktree = worktrees[index];
+		const run = candidateRuns[index];
+		const diff = candidateEvidence[index]?.diff ?? null;
+		if (worktree === undefined || run === undefined || diff === null || diff.stat === "no changes") continue;
+		const diffText = truncateCandidateDiff(diff.patch);
+		preservedDiffs.push({
+			candidate: worktree.index,
+			runId: run.receipt.runId,
+			ref: workspaceCheckpointRef("compete", `${group}:${worktree.index}`),
+			stat: diff.stat,
+			diff: diffText,
+		});
+	}
+	return { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate };
 }
 
 /**
@@ -564,34 +683,13 @@ export async function runCompete(
 				: observedIsolation;
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
-			const stats = worktrees.map((worktree, index) => {
-				const receipt = candidateRuns[index]?.receipt;
-				const failed = receipt !== undefined && isPipelineStepFailure(receipt);
-				if (failed) return "builder failed";
-				const candidate = candidateRuns[index];
-				if (candidate !== undefined && candidate.readOnly !== true) {
-					// Without a write record whose tool trail was complete the host cannot
-					// tell the candidate's new files from its byproducts, so it takes them all.
-					const attribution = deps.dispatch.observedRunWriteAttribution?.(candidate.receipt.runId) ?? null;
-					const recorded =
-						attribution === null ||
-						(attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
-							? null
-							: attribution.recorded;
-					const left = leftUncommittedReport(
-						commitCandidateWork(worktree, `pancode compete ${group} candidate ${worktree.index}`, recorded).leftUncommitted,
-					);
-					if (left !== undefined) candidate.leftUncommitted = left;
-				}
-				return candidateDiffStat(root, worktree.branch);
-			});
-			const candidateEvidence = candidateRuns.map((run, index) => {
-				const worktree = worktrees[index];
-				return {
-					receipt: run.receipt,
-					resultPath: runResultPath(run.receipt),
-					diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
-				};
+			const { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate } = captureCompeteCandidates({
+				deps,
+				base,
+				group,
+				root,
+				worktrees,
+				candidateRuns,
 			});
 			const judgePacket = buildCompeteJudgePacket(worktrees, candidateEvidence);
 			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
@@ -604,6 +702,7 @@ export async function runCompete(
 					isolation: effectiveIsolation,
 					board: board?.renderBoard(effectiveIsolation) ?? null,
 					...(needsDecision !== undefined ? { needsDecision } : {}),
+					...(nextWinner === null && preservedDiffs.length > 0 ? { preservedDiffs } : {}),
 				};
 			};
 			if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt))) {
@@ -701,6 +800,35 @@ export async function runCompete(
 				);
 				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
 				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
+			}
+			const pickedOutside = outsideRootsByCandidate.get(pick) ?? [];
+			if (pickedOutside.length > 0 && pickedRun.receipt.hostVerification !== undefined) {
+				const outsideSummary = formatOutsideRootsSummary(pickedOutside);
+				const recorded = await recordDecision(
+					noWinner(
+						`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification ran on the wider worktree and is stale`,
+					),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification is stale for the narrowed commit`,
+				);
+			}
+			const pickedHostVerification = pickedRun.receipt.hostVerification;
+			if (pickedHostVerification !== undefined && pickedHostVerification.status !== "verified") {
+				const recorded = await recordDecision(
+					noWinner(
+						`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status})`,
+					),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status}); refusing to land unverified work`,
+				);
 			}
 			const protectedChanges = protectedPathsChangedByCompeteBranch(root, pickedWorktree.branch, protectedPaths);
 			if (protectedChanges.length > 0) {
@@ -1008,6 +1136,9 @@ export function competeResult(
 				digest: artifact.integrity.digest,
 			})),
 			...(outcome.needsDecision !== undefined ? { needsDecision: outcome.needsDecision } : {}),
+			...(outcome.preservedDiffs !== undefined && outcome.preservedDiffs.length > 0
+				? { preservedDiffs: outcome.preservedDiffs }
+				: {}),
 		},
 	};
 	const isolationNotice =
@@ -1027,9 +1158,10 @@ export function competeResult(
 		];
 		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
 	}
+	const preservedNote = formatPreservedCandidateDiffs(outcome.preservedDiffs ?? []);
 	return {
 		kind: "error",
-		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}\n\n${body}`,
+		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}${preservedNote}\n\n${body}`,
 		details,
 	};
 }

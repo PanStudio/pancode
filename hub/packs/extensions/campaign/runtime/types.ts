@@ -117,6 +117,14 @@ export interface CampaignUnscriptedQuestion {
 	reason: string;
 }
 
+export interface CampaignScriptedAnswer {
+	rule: string;
+	header?: string;
+	question?: string;
+	answer: string;
+	file?: string;
+}
+
 export interface CampaignEntryResult {
 	schemaVersion: number;
 	/** The campaign's `--arm`; null without one. */
@@ -147,6 +155,7 @@ export interface CampaignEntryResult {
 	desk: CampaignProbeResult | null;
 	/** Details of the question that ended an `unscripted` entry; absent otherwise. */
 	unscripted?: CampaignUnscriptedQuestion;
+	scriptedAnswers?: CampaignScriptedAnswer[];
 	error: string | null;
 }
 

@@ -53,6 +53,7 @@ import { createInternalGitPolicy } from "../../domains/safety/internal-git-polic
 import { SAFETY_JUDGE_CONSECUTIVE_BLOCKS, type SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { SystemOne } from "../../domains/system-one/types.js";
+import { consumePendingRewindNote } from "../../domains/workspace-snapshots/index.js";
 import {
 	type AutonomyLevel,
 	admissionAutonomy,
@@ -264,6 +265,16 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			}),
 		);
 	}
+	middlewareRegistrar.registerHook({
+		id: "observer.rewind-context-note",
+		description: "inject a one-shot note when the operator restored workspace files with /rewind",
+		hooks: ["turn_start"],
+		evaluate(input) {
+			if (input.hook !== "turn_start" || input.sessionId === undefined) return [];
+			const message = consumePendingRewindNote(pancodeStateDir(), input.sessionId);
+			return message === null ? [] : [{ kind: "inject_reminder", audience: "model", message }];
+		},
+	});
 	// Marketplace self-promotion: coordinator-only by this wiring (never a dispatch worker), local matcher, no offer
 	// under yolo, operator-consented installs only, each offer and outcome journaled as `skill.offer`. The
 	// registration also checks the own-marketplace source gate before installing.
@@ -422,9 +433,20 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		// Resuming after a block streak is the operator's approval to review again.
 		if (cleared.kind === "judge") safetyJudge.operatorApproved();
 	};
+	const isSkillStillAvailable = (name: string): boolean => {
+		if (!resources) return true;
+		try {
+			const matching = resources.skillsForDisplay(process.cwd()).items.filter((skill) => skill.name === name);
+			if (matching.length === 0) return false;
+			return resources.skillsStillVerified(matching, process.cwd()).length > 0;
+		} catch {
+			return true;
+		}
+	};
 	return {
 		autonomyWindow,
 		getReadySkillCount,
+		isSkillStillAvailable,
 		hookDrift,
 		middlewareToolChoice,
 		operatorReturned,

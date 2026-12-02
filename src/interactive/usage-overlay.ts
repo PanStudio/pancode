@@ -312,6 +312,61 @@ function callRow(
 	return row(count(total), [...roles, ...(left > 0 ? [`${count(left)} more never sent`] : [])]);
 }
 
+interface PremiumBucket {
+	billed: number;
+	measured: number;
+	sum: number;
+	unknown: number;
+}
+
+function formatPremiumBucket(bucket: PremiumBucket): string | null {
+	if (bucket.billed === 0) return null;
+	if (bucket.measured === 0) return "unknown";
+	const shown = Number(bucket.sum.toFixed(2)).toLocaleString("en-US");
+	return bucket.unknown > 0 ? `at least ${shown} (${bucket.unknown} unknown)` : shown;
+}
+
+/**
+ * Sum recorded Copilot / seat-billed premium requests for the whole session and per `connection/model` key
+ * from the telemetry read model's settled calls. Null when no call journaled seat billing.
+ */
+function summarizePremiumRequests(view: TelemetryView): { session: string | null; byModel: Map<string, string> } {
+	const total: PremiumBucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
+	const models = new Map<string, PremiumBucket>();
+	try {
+		const calls = view.calls({ limit: 5000 }).calls;
+		for (const call of calls) {
+			if (call.billing === null) continue;
+			const reported = call.connection.reportedModel.fact;
+			const model = reported.kind === "measured" ? reported.value : call.connection.requestedModel;
+			const key = `${call.connection.connectionId}/${model}`;
+			let bucket = models.get(key);
+			if (bucket === undefined) {
+				bucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
+				models.set(key, bucket);
+			}
+			const fact = call.billing.premiumRequests.fact;
+			for (const target of [total, bucket]) {
+				target.billed += 1;
+				if (fact.kind === "measured") {
+					target.measured += 1;
+					target.sum += fact.value;
+				} else {
+					target.unknown += 1;
+				}
+			}
+		}
+	} catch {
+		return { session: null, byModel: new Map() };
+	}
+	const byModel = new Map<string, string>();
+	for (const [key, bucket] of models.entries()) {
+		const formatted = formatPremiumBucket(bucket);
+		if (formatted !== null) byModel.set(key, formatted);
+	}
+	return { session: formatPremiumBucket(total), byModel };
+}
+
 /**
  * The Session tab: every call this session paid for, across every branch, as the telemetry read model folds it
  * (#434 §11.3). Nothing here adds or subtracts; an unknown cache read reads `not measured`, never `0`. The totals show
@@ -324,6 +379,7 @@ function summaryRows(
 	sections: UsageSections,
 	receipt: readonly ReceiptPart[] = [],
 	credits: string | null = null,
+	premiumRequests: string | null = null,
 ): FactRow[] {
 	const session = view.session();
 	const byRole = view.cost("role");
@@ -357,6 +413,7 @@ function summaryRows(
 				: receiptNote !== undefined
 					? [["receipt", "", receiptNote] as const]
 					: []),
+		...(premiumRequests !== null ? [["premium requests", premiumRequests] as const] : []),
 		...(verified !== null ? verifiedRows(view, verified) : []),
 		...tokenRows(view, undefined, sections),
 		...(cached && sections === "provenance"
@@ -412,25 +469,81 @@ function receiptText(parts: readonly ReceiptPart[]): string {
 }
 
 /**
+ * When the session's API equivalent covers only some calls, name the unpriced
+ * models and their share of session tokens (or calls when tokens are unknown).
+ */
+function unpricedModelsNote(view: TelemetryView, economy: EconomyProjection): string | null {
+	const api = economy.total.apiEquivalent;
+	if ("refused" in api) return null;
+	if (api.sum.unknownCount === 0 || api.sum.coverage.measured + api.sum.coverage.estimated === 0) return null;
+	const unpricedKeys = economy.groups.model
+		.filter((group) => !("refused" in group.apiEquivalent) && group.apiEquivalent.sum.unknownCount > 0)
+		.map((group) => group.key);
+	if (unpricedKeys.length === 0) return null;
+	const byModel = view.cost("model");
+	const groupMap = new Map(byModel.groups.map((group) => [group.key, group]));
+	const knownNumber = (quantity: Quantity | undefined): number => {
+		if (quantity === undefined) return 0;
+		const value = factKnownValue(quantity.fact);
+		return Number.isFinite(value) && value > 0 ? value : 0;
+	};
+	const totalTokens = knownNumber(byModel.total.tokens);
+	const totalCalls = knownNumber(byModel.total.calls);
+	const basis: "tokens" | "calls" | null = totalTokens > 0 ? "tokens" : totalCalls > 0 ? "calls" : null;
+	const denominator = basis === "tokens" ? totalTokens : totalCalls;
+	const ranked = unpricedKeys
+		.map((key) => {
+			const group = groupMap.get(key);
+			const numerator = basis === "tokens" ? knownNumber(group?.tokens) : knownNumber(group?.calls);
+			const ratio = denominator > 0 ? numerator / denominator : 0;
+			return { key, ratio };
+		})
+		.sort((a, b) => b.ratio - a.ratio || a.key.localeCompare(b.key));
+	const formatShare = (ratio: number): string => {
+		if (basis === null || ratio <= 0) return "";
+		const pct = Math.round(ratio * 100);
+		return pct === 0 ? ` (<1% of ${basis})` : ` (${pct}% of ${basis})`;
+	};
+	const shown = ranked.slice(0, 3).map((entry) => `${entry.key}${formatShare(entry.ratio)}`);
+	const more = ranked.length > shown.length ? `, +${ranked.length - shown.length} more` : "";
+	return `unpriced: ${shown.join(", ")}${more}`;
+}
+
+/**
  * The session's receipt with the binding window of the quota accounts its calls draw on, linked by the calls' runtimes
  * and connections, when any is linked.
  */
-function sessionReceipt(economy: SessionEconomy, quota: QuotaProviders, now: number): ReceiptPart[] {
+function sessionReceipt(
+	economy: SessionEconomy,
+	quota: QuotaProviders,
+	now: number,
+	unpricedNote: string | null = null,
+): ReceiptPart[] {
 	const binding = bindingQuotaWindow(
 		linkedQuotaAccounts(quota, {
 			runtimeIds: economy.runtimeIds,
 			connectionIds: economy.projection.groups.connection.map((group) => group.key),
 		}),
 	);
-	return economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));
+	const parts = economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));
+	if (unpricedNote === null) return parts;
+	return parts.map((part) =>
+		part.text.startsWith("API equiv ") ? { ...part, text: `${part.text} (${unpricedNote})` } : part,
+	);
 }
 
 /** The receipt's evidence, expanded under the Session tab; a value with an unknown keeps the neutral tone. */
-function evidenceRows(economy: EconomyProjection): FactRow[] {
+function evidenceRows(economy: EconomyProjection, unpricedNote: string | null = null): FactRow[] {
 	const theme = pancodeTheme();
 	return economyEvidence(economy, "session").map(([label, value, note, unknown]) => {
 		const shown = unknown ? theme.fg("unknownValue", value) : value;
-		return note === undefined ? ([label, shown] as const) : ([label, shown, note] as const);
+		const fullNote =
+			label === "API equivalent" && unpricedNote !== null
+				? note === undefined
+					? unpricedNote
+					: `${note} ${GLYPH.sep} ${unpricedNote}`
+				: note;
+		return fullNote === undefined ? ([label, shown] as const) : ([label, shown, fullNote] as const);
 	});
 }
 
@@ -492,6 +605,7 @@ function modelLines(
 	contentWidth: number,
 	sections: UsageSections,
 	economies: readonly EconomyGroup[],
+	premiumByModel: ReadonlyMap<string, string> = new Map(),
 ): string[] {
 	const theme = pancodeTheme();
 	const groups = view.cost("model").groups;
@@ -503,6 +617,7 @@ function modelLines(
 		const economy = economies.find((candidate) => candidate.key === group.key);
 		const credits =
 			economy !== undefined && (!contributed(group.usd) || usageUnmeasured(group.usd)) ? creditCost(economy) : null;
+		const premium = premiumByModel.get(group.key) ?? null;
 		lines.push(
 			...kvBlock(
 				[
@@ -512,6 +627,7 @@ function modelLines(
 						: contributed(group.usd)
 							? [figureRow("cost", usageUnmeasured(group.usd) ? USAGE_NOT_MEASURED : group.usd.display)]
 							: []),
+					...(premium !== null ? [["premium requests", premium] as const] : []),
 					...tokenRows(view, group.key, sections),
 				],
 				contentWidth,
@@ -903,7 +1019,9 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						)),
 				...(data.economy ? poolLines(data.economy.projection, contentWidth) : []),
 			];
-		else if (this.tab === 2)
+		else if (this.tab === 2) {
+			const premium = data.view ? summarizePremiumRequests(data.view).session : null;
+			const unpricedNote = data.view && data.economy ? unpricedModelsNote(data.view, data.economy.projection) : null;
 			body = [
 				titledRule(contentWidth, "Session", "this session, every branch"),
 				...(data.view
@@ -913,10 +1031,11 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 								data.recall,
 								data.verified,
 								sections,
-								data.economy ? sessionReceipt(data.economy, quota, now) : [],
+								data.economy ? sessionReceipt(data.economy, quota, now, unpricedNote) : [],
 								data.economy ? creditCost(data.economy.projection.total) : null,
+								premium,
 							),
-							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection) : [],
+							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection, unpricedNote) : [],
 							contentWidth,
 						)
 					: [theme.fg("annotation", data.missing)]),
@@ -933,7 +1052,8 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 			];
-		else if (this.tab === 3) {
+		} else if (this.tab === 3) {
+			const premiumByModel = data.view ? summarizePremiumRequests(data.view).byModel : new Map<string, string>();
 			body = [
 				titledRule(contentWidth, "Models", "this session, every branch"),
 				...(sections === "provenance"
@@ -946,7 +1066,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 				...(data.view
-					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [])
+					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [], premiumByModel)
 					: [theme.fg("annotation", data.missing)]),
 			];
 		} else if (this.tab === 5) body = this.getHealthLines(contentWidth, sections);

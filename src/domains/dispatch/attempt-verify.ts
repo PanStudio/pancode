@@ -6,6 +6,7 @@ import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sa
 import { isTestFilePath } from "../../core/test-paths.js";
 import { taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
+import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
@@ -99,11 +100,14 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		onUnavailable: (error) => reportDispatchDiagnostic(`take the verification slot for ${envelope.id}`, error),
 	};
 	const { resolvedVerification: _skippedChecks, ...reqWithoutChecks } = req;
+	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
+	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
 	const hostVerificationInput = {
 		runId: envelope.id,
 		request: runHostChecks ? req : reqWithoutChecks,
 		workerSuccessful: settling.finalOutcome === "succeeded",
 		...(hostVerificationSandboxPolicy !== undefined ? { shellSandbox: hostVerificationSandboxPolicy } : {}),
+		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
 		slot: hostVerificationSlot,
 	};

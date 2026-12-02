@@ -98,14 +98,32 @@ const SECRET_URL_SEMICOLON_VALUE_RE = new RegExp(`"?${stringRun(String.raw`[^;\s
 // case-sensitive, so `pass=0`, `compass` and `bypass` keep their values. A name run takes `-` as evidence's does, so the
 // `-` of `db-pass` stays in the run its `pass` word needs.
 const SECRET_ASSIGNMENT_RE = new RegExp(
-	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
+	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s;&|]+)`,
 	"gu",
 );
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
-// written. A bare `$name` counts only in the uppercase environment shape, so a
-// literal secret that happens to start with `$` still redacts.
-const ENV_REFERENCE_RE = /^["']?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})["']?$/u;
+// written. A bare `$name` counts only in the uppercase environment shape, and
+// single-quoted values are never shell references, so a literal secret that
+// happens to start with `$` (or `'...'`) still redacts.
+const ENV_REFERENCE_RE = /^"?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"?$/u;
+// Lowercase `$name` or reader `$(...)` allowed ONLY inside a double-quoted Authorization header.
+const AUTH_HEADER_VAR_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/u;
+const AUTH_HEADER_SUBSHELL_RE = /^\$\(([^()\n\r"';&|]+)\)$/u;
+const SUBSHELL_READER_RE =
+	/^(?:cat|head|tail|tr|cut|sed|awk|base64|jq|gpg|sops|age|pass|op|bw|vault|secret-tool|security|gh\s+auth|aws\s+secretsmanager|gcloud\s+secrets|az\s+keyvault|kubectl\s+get|doppler\s+secrets)\b/u;
+const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
+
+function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
+	if (quote !== '"' || !/^authorization$/iu.test(name)) return false;
+	if (AUTH_HEADER_VAR_RE.test(value)) return true;
+	const subshell = AUTH_HEADER_SUBSHELL_RE.exec(value);
+	if (subshell === null) return false;
+	const body = (subshell[1] ?? "").trim();
+	if (!SUBSHELL_READER_RE.test(body) || redactSecretString(body) !== body) return false;
+	const operands = body.split(/\s+/u).slice(1);
+	return !operands.some((operand) => operand.length >= 16 && !operand.includes("/") && !operand.includes("~"));
+}
 
 /** Whether a whole value names a variable rather than holding a credential. */
 export function isEnvReference(value: string): boolean {
@@ -420,7 +438,12 @@ export function redactQuotedSecrets(
 ): string {
 	if ((!text.includes('"') && !text.includes("'")) || !QUOTED_SECRET_WORD_RE.test(text)) return text;
 	const headers = text.replace(QUOTED_HEADER_RE, (match, quote: string, head: string, name: string, value: string) =>
-		isSecretName(name) && value.length > 0 ? `${quote}${head}[redacted]${quote}` : match,
+		isSecretName(name) &&
+		value.length > 0 &&
+		!(quote === '"' && isEnvReference(value)) &&
+		!isAuthHeaderShellReference(quote, name, value)
+			? `${quote}${head}[redacted]${quote}`
+			: match,
 	);
 	return headers.replace(
 		QUOTED_VALUE_RE,
@@ -432,7 +455,9 @@ export function redactQuotedSecrets(
 				const inner = redactQuotedSecrets(value, isSecretName);
 				return inner === value ? match : `${lead}${quote}${inner}${quote}`;
 			}
-			return isEnvReference(`${quote}${value}${quote}`) ? match : `${lead}${quote}[redacted]${quote}`;
+			// Single-quoted shell values and JSON string values never expand environment variables.
+			const canExpand = quote === '"' && !JSON_KEY_LEAD_RE.test(lead);
+			return canExpand && isEnvReference(value) ? match : `${lead}${quote}[redacted]${quote}`;
 		},
 	);
 }

@@ -16,6 +16,7 @@
  */
 import { readFileSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
@@ -153,6 +154,8 @@ export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: str
  * Returns the failure reason when a stale snapshot could not be removed.
  */
 export function forgetApprovedFlowPolicy(workspaceRoot: string): string | null {
+	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never mutates it.
+	if (startedUnderPancodeAgent()) return null;
 	const file = snapshotPath(resolve(workspaceRoot));
 	try {
 		unlinkSync(file);
@@ -174,6 +177,8 @@ export function rememberApprovedFlowPolicy(
 	policyHash: string,
 	informationFlow: InformationFlowPolicyInput,
 ): string | null {
+	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never writes it.
+	if (startedUnderPancodeAgent()) return null;
 	const root = resolve(workspaceRoot);
 	const existing = recallApprovedFlowPolicy(root);
 	if (existing.kind === "approved" && existing.approved.policyHash === policyHash) return null;

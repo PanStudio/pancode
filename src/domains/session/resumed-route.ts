@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
+import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { planResumedRouting, type ResumedRoute, type RoutingPatch } from "../../core/session-routing.js";
 import type { SessionContract } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
@@ -56,6 +57,61 @@ export interface ResumedRouteRestorePorts {
 	applyPatch(patch: RoutingPatch): void;
 	/** Record the live thinking level on the session ledger. */
 	persistThinkingLevel(): void;
+	/** Configured user chat route, used only to name the fallback option in startup notices. */
+	configuredChatRoute?(): { connection: string | null; model: string | null };
+	/** True when the connection's live guard reports `modelId` as `not-offered`. */
+	isModelNotOffered?(connectionId: string, modelId: string): boolean;
+}
+
+function resumedModelFixAdvice(
+	effective: { connection: string; model: string },
+	configured: { connection: string | null; model: string | null } | undefined,
+): string {
+	const altModel = configured?.model?.trim();
+	const altConn = configured?.connection?.trim();
+	if (altModel && (altModel !== effective.model || (altConn && altConn !== effective.connection))) {
+		const label = altConn && altConn !== effective.connection ? `${altConn}/${altModel}` : altModel;
+		return `pick another model with /model (configured chat model: ${label})`;
+	}
+	return "pick another model with /model";
+}
+
+function resumedModelWarning(
+	entries: ReadonlyArray<SessionEntry>,
+	effective: { connection?: string | null; model?: string | null },
+	configured: { connection: string | null; model: string | null } | undefined,
+	isModelNotOffered: ((connectionId: string, modelId: string) => boolean) | undefined,
+): string | null {
+	const connection = effective.connection?.trim();
+	const model = effective.model?.trim();
+	if (!connection || !model) return null;
+	const fix = resumedModelFixAdvice({ connection, model }, configured);
+	for (let i = entries.length - 1; i >= 0; i -= 1) {
+		const entry = entries[i];
+		if (entry === undefined) continue;
+		if (entry.kind === "modelChange") {
+			if (entry.connection !== connection || entry.modelId !== model) break;
+			continue;
+		}
+		if (entry.kind !== "message" || entry.role !== "assistant") continue;
+		const payload =
+			entry.payload !== null && typeof entry.payload === "object" ? (entry.payload as { errorMessage?: unknown }) : null;
+		const refusal = modelRouteRefusalOf(entry.payload);
+		if (refusal !== null) {
+			if (refusal.code === "model_unavailable" && refusal.connection === connection && refusal.requested === model) {
+				return `resumed session kept model '${model}' on connection '${connection}', which previously failed (no model ${refusal.requested} on connection ${refusal.connection}); ${fix}.`;
+			}
+			if (refusal.code === "served_model_mismatch" && refusal.requested === model) {
+				return `resumed session kept model '${model}' on connection '${connection}', which previously failed (provider served ${refusal.served} instead of ${refusal.requested}); ${fix}.`;
+			}
+			continue;
+		}
+		if (payload !== null && (typeof payload.errorMessage !== "string" || payload.errorMessage.length === 0)) break;
+	}
+	if (isModelNotOffered?.(connection, model) === true) {
+		return `resumed session kept model '${model}' on connection '${connection}', which is absent from ${connection}'s listed model catalog; ${fix}.`;
+	}
+	return null;
 }
 
 /**
@@ -74,9 +130,11 @@ export function restoreResumedSessionRoute(
 	const session = ports.session;
 	const meta = session?.current();
 	if (!session || !meta) return null;
+	let entries: ReadonlyArray<SessionEntry>;
 	let recorded: ResumedRoute;
 	try {
-		recorded = resumedSessionRoute(meta, session.readEntries());
+		entries = session.readEntries();
+		recorded = resumedSessionRoute(meta, entries);
 	} catch {
 		// An unreadable ledger has no route to offer; the session keeps the
 		// current one, which is what resume did before it looked.
@@ -116,5 +174,6 @@ export function restoreResumedSessionRoute(
 		// Best effort, like the chat loop's own markers: a lost row only means
 		// the next resume restores the older route.
 	}
-	return plan.notice;
+	if (plan.notice !== null) return plan.notice;
+	return resumedModelWarning(entries, effective, ports.configuredChatRoute?.(), ports.isModelNotOffered);
 }

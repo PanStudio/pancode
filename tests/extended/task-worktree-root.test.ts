@@ -28,7 +28,7 @@ import {
 	withStrayWrites,
 } from "../../src/tools/task-worktree.js";
 import { recoverTaskWorktrees } from "../../src/tools/task-worktree-claims.js";
-import { shareTaskWorktreeDependencies } from "../../src/tools/task-worktree-dependencies.js";
+import { shareWorktreeDependencies } from "../../src/tools/task-worktree-dependencies.js";
 import { overlayTaskWorktree, restoreTaskWorktreeOverlay } from "../../src/tools/task-worktree-overlay.js";
 import { builderChangeDiff } from "../../src/tools/worktree-branch-diff.js";
 import {
@@ -221,12 +221,36 @@ describe("task worktree root", () => {
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		strictEqual(prepareWorktreeParent(resolved), null);
 		const task = createTaskWorktree(root, "run-ws", undefined, "merge", resolved.parent);
-		const roots = shareTaskWorktreeDependencies(task);
+		const roots = shareWorktreeDependencies(task).readOnlyRoots;
 		ok(existsSync(join(task.path, "node_modules", "root-dep")));
 		ok(existsSync(join(task.path, "apps", "one", "node_modules", "playwright-core")));
 		ok(existsSync(join(task.path, "apps", "two", "node_modules", "two-dep")));
 		ok(roots.includes(root));
 		ok(roots.includes(join(root, "apps", "one")));
+		strictEqual(git(task.path, "status", "--porcelain"), "");
+		cleanupTaskWorktree(task, true);
+	});
+
+	it("shares ignored node_modules and .venv into an in-repo .pancode/worktrees/<id> worktree while skipping .tmp", () => {
+		writeFileSync(join(root, ".gitignore"), "node_modules/\n.venv/\n");
+		writeFileSync(join(root, "package.json"), '{"name":"in-repo"}\n');
+		writeFileSync(join(root, "pyproject.toml"), '[project]\nname = "in-repo"\n');
+		git(root, "add", ".");
+		git(root, "commit", "-q", "-m", "in-repo deps");
+		mkdirSync(join(root, "node_modules", "dep-a"), { recursive: true });
+		mkdirSync(join(root, "node_modules", ".tmp"), { recursive: true });
+		writeFileSync(join(root, "node_modules", ".tmp", "old.tsbuildinfo"), "old");
+		mkdirSync(join(root, ".venv", "bin"), { recursive: true });
+		writeFileSync(join(root, ".venv", "bin", "pytest"), "#!/bin/sh\n");
+		const task = createTaskWorktree(root, "run-in-repo", undefined, "merge");
+		const shared = shareWorktreeDependencies(task);
+		ok(existsSync(join(task.path, "node_modules", "dep-a")));
+		ok(!existsSync(join(task.path, "node_modules", ".tmp")));
+		ok(existsSync(join(task.path, ".venv", "bin", "pytest")));
+		strictEqual(shared.sharedVenv, true);
+		ok(shared.readOnlyRoots.includes(root));
+		ok(shared.readOnlyRoots.includes(join(root, "node_modules")));
+		ok(shared.readOnlyRoots.includes(join(root, ".venv")));
 		strictEqual(git(task.path, "status", "--porcelain"), "");
 		cleanupTaskWorktree(task, true);
 	});

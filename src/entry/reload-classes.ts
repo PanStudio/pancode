@@ -75,9 +75,14 @@ interface ReloadClassesDeps {
 	extensions(): ReadonlyArray<InstalledExtension>;
 	mcp?: {
 		/** The session's MCP source; absent when this session loaded none. */
-		source(): Pick<McpCapabilitySource, "reloadDeclarations"> | null | undefined;
+		source():
+			| (Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>)
+			| null
+			| undefined;
 		/** No turn is streaming or preparing; a swap waits for it. */
 		idle(): boolean;
+		/** Whether this session is read-only; skips launching non-read MCP servers during /reload refresh. */
+		readOnly?(): boolean;
 	};
 	/** Fragment root to read; tests point it at a temporary tree. Defaults to the running package's. */
 	fragmentsRoot?: string;
@@ -88,9 +93,13 @@ function fragmentInventory(rootDir: string | undefined): Inventory {
 	return new Map([...table.byId].map(([id, fragment]) => [id, fragment.contentHash]));
 }
 
-function mcpSection(reload: McpDeclarationReload): { lines: string[]; failed: boolean } {
+function mcpSection(
+	reload: McpDeclarationReload,
+	refreshIssues: ReadonlyArray<string> = [],
+): { lines: string[]; failed: boolean } {
 	const count = (kind: string, ids: string[]) =>
 		`  ${kind}: ${ids.length}${ids.length === 0 ? "" : ` (${ids.join(", ")})`}`;
+	const allIssues = [...reload.diagnostics, ...refreshIssues];
 	return {
 		lines: [
 			"MCP servers",
@@ -100,10 +109,10 @@ function mcpSection(reload: McpDeclarationReload): { lines: string[]; failed: bo
 			`  unchanged: ${reload.unchanged.length}`,
 			`  needs trust: ${reload.needsTrust.length === 0 ? "none" : `${reload.needsTrust.join(", ")}; trust each with pancode mcp trust <id>, then /reload mcp`}`,
 			"  added and changed servers launch on their next use; removed ones are closed",
-			...reload.diagnostics.map((issue) => `  issue: ${issue}`),
-			...(reload.diagnostics.length === 0 ? ["  failed: none"] : []),
+			...allIssues.map((issue) => `  issue: ${issue}`),
+			...(allIssues.length === 0 ? ["  failed: none"] : []),
 		],
-		failed: reload.diagnostics.length > 0,
+		failed: allIssues.length > 0,
 	};
 }
 
@@ -131,14 +140,61 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 		mcpDeferralGen += 1;
 		mcpDeferral.cancel();
 	};
-	const deferMcpSwap = (source: Pick<McpCapabilitySource, "reloadDeclarations">): void => {
+	const MCP_RELOAD_REFRESH_TIMEOUT_MS = 10_000;
+	const refreshTrustedSwapped = async (
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>,
+		swap: McpDeclarationReload,
+	): Promise<string[]> => {
+		const refresh = source.refresh;
+		if (typeof refresh !== "function") return [];
+		const untrusted = new Set(swap.needsTrust);
+		const readOnly = deps.mcp?.readOnly?.() === true;
+		const readAllowed =
+			readOnly && typeof source.catalog === "function"
+				? new Set(
+						source
+							.catalog()
+							.servers.filter((server) => server.actionClass === "read" || server.status === "connected")
+							.map((server) => server.id),
+					)
+				: null;
+		const trusted = [...swap.added, ...swap.changed].filter(
+			(id) => !untrusted.has(id) && (readAllowed === null || readAllowed.has(id)),
+		);
+		if (trusted.length === 0) return [];
+		const results = await Promise.allSettled(
+			trusted.map((id) =>
+				refresh(id, {
+					signal: AbortSignal.timeout(MCP_RELOAD_REFRESH_TIMEOUT_MS),
+					...(readOnly ? { readOnly: true } : {}),
+				}),
+			),
+		);
+		const reasons: string[] = [];
+		for (let i = 0; i < trusted.length; i += 1) {
+			const id = trusted[i] ?? "";
+			const outcome = results[i];
+			if (outcome === undefined) continue;
+			if (outcome.status === "fulfilled") {
+				if (outcome.value.reason !== undefined) reasons.push(`${id}: ${outcome.value.reason}`);
+			} else {
+				const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+				reasons.push(`${id}: ${message}`);
+			}
+		}
+		return reasons;
+	};
+	const deferMcpSwap = (
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>,
+	): void => {
 		const gen = ++mcpDeferralGen;
 		mcpDeferral.defer(async () => {
 			try {
 				const swap = await source.reloadDeclarations();
 				if (gen !== mcpDeferralGen) return true;
 				if (swap === null) return false;
-				const section = mcpSection(swap);
+				const refreshIssues = await refreshTrustedSwapped(source, swap);
+				const section = mcpSection(swap, refreshIssues);
 				deps.bus.emit("reload.applied", {
 					target: "mcp",
 					text: `MCP servers swapped after the turn settled: ${section.lines
@@ -290,7 +346,8 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 								"  deferred: a turn or an MCP call is running; the swap runs once it settles and reports then",
 							);
 						} else {
-							const section = mcpSection(swap);
+							const refreshIssues = await refreshTrustedSwapped(source, swap);
+							const section = mcpSection(swap, refreshIssues);
 							lines.push(...section.lines);
 							if (section.failed) failed = true;
 						}

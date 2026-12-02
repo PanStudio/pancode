@@ -1247,6 +1247,7 @@ const WORKER_SANDBOX_KEYS = new Set([
 	"egress",
 	"unconfined",
 	"homeReads",
+	"sharedVenv",
 ]);
 
 function readAbsolutePaths(value: unknown, source: string): void {
@@ -1288,6 +1289,8 @@ function validateWorkerSandbox(value: unknown): void {
 	}
 	if (sandbox.unconfined !== undefined && (sandbox.unconfined !== true || sandbox.mode === "required"))
 		throw new Error("WorkerSpec.sandbox.unconfined must be true when present and only under mode auto");
+	if (sandbox.sharedVenv !== undefined && sandbox.sharedVenv !== true)
+		throw new Error("WorkerSpec.sandbox.sharedVenv must be true when present");
 	if (sandbox.homeReads !== undefined) validateWorkerHomeReads(sandbox.homeReads);
 }
 

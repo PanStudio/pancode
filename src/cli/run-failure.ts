@@ -581,13 +581,23 @@ function projectV1Frame(frame: RunJsonFrame, seen: SeenFrames, format: RunResult
 		case "message_end": {
 			const message = (
 				frame as {
-					message?: { role?: string; stopReason?: unknown; harnessStopped?: unknown; failure?: { stage?: unknown } };
+					message?: {
+						role?: string;
+						stopReason?: unknown;
+						harnessStopped?: unknown;
+						failure?: { stage?: unknown; invoked?: unknown };
+					};
 				}
 			).message;
-			// A harness stop (a repetition guard, or the context guard's `failure.stage` "harness") is not the provider's (FX-22).
+			// A harness stop (a repetition guard, or the context guard's `failure.stage` "harness") or a pre-send
+			// local/admission refusal (`invoked === false` or `stage === "admission"`) is not the provider's (FX-22).
 			if (message?.role === "assistant")
 				seen.providerError =
-					message.stopReason === "error" && message.harnessStopped !== true && message.failure?.stage !== "harness";
+					message.stopReason === "error" &&
+					message.harnessStopped !== true &&
+					message.failure?.stage !== "harness" &&
+					message.failure?.stage !== "admission" &&
+					message.failure?.invoked !== false;
 			// A user message starts the turn whose replies are the answer, unless it delivers a citation check (CLI-P43).
 			if (message?.role === "user" && seen.answerEntries.at(-1)?.kind !== "citation_check") seen.answerEntries = [];
 			break;

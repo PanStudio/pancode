@@ -130,6 +130,8 @@ export interface DispatchRequest extends JobSpec {
 		base: string;
 		ownerToken: string;
 	};
+	/** Host-only base commit for sequential worktree chaining; never model-authored. */
+	taskWorktreeBase?: string;
 	/**
 	 * A compete candidate's own checkout, the checkout it was cut from, and the commit it started at. Host verification
 	 * compares a candidate's failing check against that base, as it does a task worktree's. Set by compete only; never

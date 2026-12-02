@@ -26,6 +26,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
  */
 
 import { sha256Hex } from "../core/hash.js";
+import { gitExecFileSync } from "../core/internal-git-run.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
@@ -489,6 +490,33 @@ export function dispatchPlanTopology(args: Record<string, unknown>): DispatchPla
 	return "parallel";
 }
 
+function winnerLandPreview(
+	confirmation: NonNullable<ResolvedDispatchPlanArtifact["confirmation"]>,
+	fallbackCwd: string | undefined,
+): { destination: string; mode: "fast-forward" | "merge"; subject: string } | null {
+	const root = confirmation.cwd ?? fallbackCwd ?? process.cwd();
+	try {
+		const destination = gitExecFileSync(["-C", root, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
+		let mode: "fast-forward" | "merge" = "merge";
+		try {
+			gitExecFileSync(["-C", root, "merge-base", "--is-ancestor", "HEAD", confirmation.branch], { encoding: "utf8" });
+			mode = "fast-forward";
+		} catch {
+			mode = "merge";
+		}
+		const subject = gitExecFileSync(["-C", root, "log", "-1", "--format=%s", confirmation.branch], {
+			encoding: "utf8",
+		}).trim();
+		return {
+			destination: destination.length > 0 && destination !== "HEAD" ? destination : "HEAD",
+			mode,
+			subject,
+		};
+	} catch {
+		return null;
+	}
+}
+
 function renderPlanText(
 	topology: DispatchPlanTopology,
 	tasks: ReadonlyArray<DispatchPlanTaskView>,
@@ -500,14 +528,20 @@ function renderPlanText(
 	cwd: string | undefined,
 	confirmation?: ResolvedDispatchPlanArtifact["confirmation"],
 ): string {
+	const isWinnerLand = confirmation !== undefined && tasks.length === 0;
 	const lines = [
 		`dispatch plan: topology=${topology} tasks=${tasks.length}`,
-		`advisory session cost baseline: ${costCeilingUsd === undefined ? "unavailable" : costCeilingUsd === 0 ? "no ceiling" : renderUsdLimit(costCeilingUsd)}`,
+		...(isWinnerLand
+			? []
+			: [
+					`advisory session cost baseline: ${costCeilingUsd === undefined ? "unavailable" : costCeilingUsd === 0 ? "no ceiling" : renderUsdLimit(costCeilingUsd)}`,
+				]),
 		`deadline: ${deadlineMs === null ? "none (advisory planning)" : `${deadlineMs}ms whole-plan`}`,
 	];
 	if (confirmation !== undefined) {
+		const land = winnerLandPreview(confirmation, cwd);
 		lines.push(
-			`winner confirmation: group=${safeField(confirmation.group)} candidate=${confirmation.index} branch=${safeField(confirmation.branch)}${confirmation.cwd === undefined ? "" : ` cwd=${safeField(confirmation.cwd)}`}`,
+			`winner confirmation: group=${safeField(confirmation.group)} candidate=${confirmation.index} branch=${safeField(confirmation.branch)}${confirmation.cwd === undefined ? "" : ` cwd=${safeField(confirmation.cwd)}`}${land === null ? "" : ` destination=${safeField(land.destination)} mode=${land.mode} subject=${JSON.stringify(safeField(land.subject, false, true))}`}`,
 		);
 	}
 	if (source !== null) {

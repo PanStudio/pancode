@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { isStrictDescendant } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { sandboxCommandArgv } from "./bwrap.js";
 import type { SandboxInvocation, SandboxInvocationSpec } from "./types.js";
 
@@ -114,9 +114,10 @@ function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; p
 	);
 	if (writable > 0) {
 		const readOnlyList = spec.readOnlyPaths ?? [];
-		const hasAncestorReadOnly = spec.writableRoots.some((root) =>
-			readOnlyList.some((ro) => isStrictDescendant(root, ro)),
-		);
+		const isAncestorReadOnly = (ro: string): boolean =>
+			spec.writableRoots.some((root) => isStrictDescendant(root, ro)) &&
+			!spec.writableRoots.some((root) => !isSameOrDescendant(root, ro) && isStrictDescendant(ro, root));
+		const hasAncestorReadOnly = readOnlyList.some(isAncestorReadOnly);
 		if (!hasAncestorReadOnly) {
 			const roots = paramRule("WRITABLE_ROOT", writable);
 			lines.push(
@@ -128,7 +129,9 @@ function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; p
 			spec.writableRoots.forEach((root, rootIndex) => {
 				const rootRule = `(subpath (param "WRITABLE_ROOT_${rootIndex}"))`;
 				const excluded = readOnlyList
-					.map((ro, roIndex) => (isStrictDescendant(root, ro) ? null : `(subpath (param "READ_ONLY_PATH_${roIndex}"))`))
+					.map((ro, roIndex) =>
+						isStrictDescendant(root, ro) && isAncestorReadOnly(ro) ? null : `(subpath (param "READ_ONLY_PATH_${roIndex}"))`,
+					)
 					.filter((entry): entry is string => entry !== null);
 				lines.push(
 					excluded.length > 0

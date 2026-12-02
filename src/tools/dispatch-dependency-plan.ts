@@ -11,7 +11,7 @@ import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../
 import type { DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/writer-set.js";
-import { type DispatchRejectedTask, timeoutMsArg } from "./dispatch-arguments.js";
+import { type DispatchRejectedTask, taskForbidsWritesRefusal, timeoutMsArg } from "./dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "./dispatch-normalize.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
@@ -161,6 +161,35 @@ function automationAuthority(capabilityClass: string): AgentAutomationAuthority 
 		: null;
 }
 
+function normalizeAndEnforceWriteRules(
+	args: Record<string, unknown>,
+	parsed: { requests: DispatchRequest[]; positions: number[] },
+	specs: ReadonlyArray<ReturnType<DispatchToolDeps["getAgentSpecs"]>[number]>,
+	options?: { skipParallelReadOnlyNarrowing?: boolean },
+): { ok: true; notices: string[] } | { ok: false; message: string } {
+	const notices = normalizeDispatchAdmission({
+		args,
+		requests: parsed.requests,
+		positions: parsed.positions,
+		mode: "parallel",
+		specs,
+		...(options?.skipParallelReadOnlyNarrowing === true ? { skipParallelReadOnlyNarrowing: true } : {}),
+	});
+	const writesArtifact = (agentId: string): boolean =>
+		specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
+	for (const [index, request] of parsed.requests.entries()) {
+		const refusal = taskForbidsWritesRefusal(request, writesArtifact);
+		if (refusal !== null) {
+			const pos = parsed.positions[index] ?? index + 1;
+			return {
+				ok: false,
+				message: parsed.requests.length > 1 ? `dispatch: task ${pos}: ${refusal}` : `dispatch: ${refusal}`,
+			};
+		}
+	}
+	return { ok: true, notices };
+}
+
 /**
  * Admit a dependency plan: resolve every task's route like any batch member, compile the graph into a fleet
  * execution plan whose steps hold an authority grant only under yolo, and seal both for the runner. The plan always
@@ -176,13 +205,9 @@ export function admitDependencyPlan(
 		const refusal = dependencyPlanShapeRefusal(args, parsed.requests, parsed.rejectedTasks);
 		if (refusal !== null) return admission.fail(args, refusal);
 		const specs = admission.deps.getAgentSpecs();
-		const notices = normalizeDispatchAdmission({
-			args,
-			requests: parsed.requests,
-			positions: parsed.positions,
-			mode: "parallel",
-			specs,
-		});
+		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs);
+		if (!normalized.ok) return admission.fail(args, normalized.message);
+		const notices = normalized.notices;
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
 		const resolved = parsed.requests.map((request, index) => {
 			const ref = refs[(parsed.positions[index] ?? index + 1) - 1];
@@ -191,7 +216,12 @@ export function admitDependencyPlan(
 			const resolution = admission.state.taskResolutions.get(task);
 			const spec = specs.find((candidate) => candidate.id === task.agent);
 			if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
-			const authority = spec === undefined ? null : automationAuthority(spec.capabilityClass);
+			const authority =
+				spec === undefined
+					? null
+					: request.readOnly === true
+						? ("read-only" as const)
+						: automationAuthority(spec.capabilityClass);
 			if (spec === undefined || authority === null) {
 				throw new Error(
 					`dispatch: task '${ref.id}' runs '${task.agent}'; a dependency plan step runs a read-only, verification, artifact-write or workspace-edit recipe`,
@@ -351,6 +381,9 @@ export function admitCollectiveAddition(
 		const refsResult = collectiveAdditionTaskRefs(args, parsed.requests.length);
 		if (!refsResult.ok) return admission.fail(args, refsResult.message);
 		const specs = admission.deps.getAgentSpecs();
+		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs, { skipParallelReadOnlyNarrowing: true });
+		if (!normalized.ok) return admission.fail(args, normalized.message);
+		const notices = normalized.notices;
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
 		const resolved = parsed.requests.map((request, index) => {
 			const ref = refsResult.refs[(parsed.positions[index] ?? index + 1) - 1];
@@ -359,7 +392,12 @@ export function admitCollectiveAddition(
 			const resolution = admission.state.taskResolutions.get(task);
 			const spec = specs.find((candidate) => candidate.id === task.agent);
 			if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
-			const authority = spec === undefined ? null : automationAuthority(spec.capabilityClass);
+			const authority =
+				spec === undefined
+					? null
+					: request.readOnly === true
+						? ("read-only" as const)
+						: automationAuthority(spec.capabilityClass);
 			if (spec === undefined || authority === null) {
 				throw new Error(
 					`dispatch: task '${ref.id}' runs '${task.agent}'; a collective step runs a read-only, verification, artifact-write or workspace-edit recipe`,
@@ -401,6 +439,7 @@ export function admitCollectiveAddition(
 		const baseSnapshot = admission.dispatchExecutionSnapshot(marked, {
 			requests: parsed.requests,
 			positions: parsed.positions,
+			...(notices.length > 0 ? { notices } : {}),
 			mode: "parallel",
 			review: undefined,
 			compete: undefined,
@@ -419,6 +458,7 @@ export function admitCollectiveAddition(
 			authorities: resolved.map(({ authority }) => authority),
 			contracts: resolved.map(({ contract }) => contract),
 			...(admitProposal === undefined ? {} : { admitProposal }),
+			...(notices.length > 0 ? { notices } : {}),
 			readOnly,
 		});
 	} catch (error) {
