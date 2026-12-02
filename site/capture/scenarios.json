@@ -236,7 +236,7 @@
 			],
 			"capture": {
 				"label": "First task",
-				"alt": "Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests (Done · 6.0s work · 1.7s waiting on you · 4 calls), and a notice says checks passed but coverage of the change was not measured.",
+				"alt": "Terminal recording of a first task on copilot · claude-sonnet-5.5: asked to fix the failing absolute-zero test, an approval card asks once to allow test runners for the session; Panos runs the test check, which fails with pass 6 and fail 1, reads temperature.mjs, changes if (kelvin <= 0) to if (kelvin < 0) on line 21, and runs the test check again, which exits 0 with pass 7 and fail 0. It reports that the check passes 7 of 7 tests (Done · 4 calls), and a notice says checks passed but coverage of the change was not measured.",
 				"caption": "A first task at default autonomy: the agent finds the guard that rejects 0 K, edits one line, and runs the project's declared test check after one approval for test runners."
 			},
 			"shots": {
@@ -249,7 +249,7 @@
 				"tui-verify-result": {
 					"image": "assets/guides/tui-verify-result.webp",
 					"label": "Result",
-					"alt": "Terminal report after the fix: Panos says kelvinToCelsius in temperature.mjs (line 21) used kelvin <= 0, which rejected exactly 0 K, so it changed it to kelvin < 0, and that the test check now passes 7 of 7 tests; the turn ends Done · 6.0s work · 1.7s waiting on you · 4 calls, and a notice says checks passed but coverage of the change was not measured.",
+					"alt": "Terminal report after the fix: Panos says kelvinToCelsius in temperature.mjs (line 21) used kelvin <= 0, which rejected exactly 0 K, so it changed it to kelvin < 0, and that the test check now passes 7 of 7 tests; the turn ends Done · 4 calls, and a notice says checks passed but coverage of the change was not measured.",
 					"caption": "The report after the check: the cause, the change, and the test result."
 				}
 			},
@@ -339,7 +339,7 @@
 			],
 			"capture": {
 				"label": "Add a feature",
-				"alt": "Terminal recording in the bookshelf-api project on gpt-6.2-sol: asked to add a year filter to GET /books with a test, Panos searches the code, reads src/server.ts, src/books.ts, test/books.test.ts and src/paginate.ts, edits src/server.ts to read ?year=, answer 400 when it is not a whole number and filter before pagination, adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights, and runs the test check once test runners are allowed for the session, which exits 0 with pass 9 and fail 0 (Done · 15s work · 1.7s waiting on you · 8 calls).",
+				"alt": "Terminal recording in the bookshelf-api project on gpt-6.2-sol: asked to add a year filter to GET /books with a test, Panos searches the code, reads src/server.ts, src/books.ts, test/books.test.ts and src/paginate.ts, edits src/server.ts to read ?year=, answer 400 when it is not a whole number and filter before pagination, adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights, and runs the test check once test runners are allowed for the session, which exits 0 with pass 9 and fail 0 (Done · 8 calls).",
 				"caption": "A feature with its test, then the project's declared test check and its result."
 			},
 			"shots": {
@@ -350,7 +350,7 @@
 				},
 				"api-verify-result": {
 					"label": "Result",
-					"alt": "Terminal after the task: the end of the src/server.ts diff and the test/books.test.ts diff, which adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights; the test check exits 0 with pass 9 and fail 0, a first finish call fails because the response had no reply text, Panos reports that GET /books?year=1847 now returns only books published in 1847, that the filter runs before pagination and that the test check passed all 9 tests, the turn ends Done · 15s work · 1.7s waiting on you · 8 calls, and a notice says checks passed but coverage of the change was not measured.",
+					"alt": "Terminal after the task: the end of the src/server.ts diff and the test/books.test.ts diff, which adds a test that ?year=1847&limit=1&page=2 returns Wuthering Heights; the test check exits 0 with pass 9 and fail 0, a first finish call fails because the response had no reply text, Panos reports that GET /books?year=1847 now returns only books published in 1847, that the filter runs before pagination and that the test check passed all 9 tests, the turn ends Done · 8 calls, and a notice says checks passed but coverage of the change was not measured.",
 					"caption": "The report after the check: what changed and what the test check showed."
 				}
 			},
@@ -619,7 +619,7 @@
 			"shots": {
 				"api-blocked": {
 					"label": "Blocked",
-					"alt": "Terminal after the request to run grep -c DATABASE_URL .env: the bash row reads blocked, with rule: secret_path_bash and This is a hard block; confirmation cannot override it. Panos reports that the command did not run because .env matches a zero-access path, so whether DATABASE_URL is set remains unverified; the turn ends Done · 6.9s.",
+					"alt": "Terminal after the request to run grep -c DATABASE_URL .env: the bash row reads blocked, with rule: secret_path_bash and This is a hard block; confirmation cannot override it. Panos reports that the command did not run because .env matches a zero-access path, so whether DATABASE_URL is set remains unverified; the turn ends Done.",
 					"caption": "The blocked command, the rule that blocked it, and the agent's report."
 				}
 			},
@@ -1434,7 +1434,7 @@
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 1.4 s), saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure.",
+					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that the GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna, saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and, with the model role assignments step skipped, ends with how to start pancode and change the setup later with pancode configure.",
 					"caption": "Accepting the offer tests the recommended model and saves it as the default for chat and workers."
 				}
 			}
@@ -1881,7 +1881,7 @@
 			},
 			"capture": {
 				"label": "Fix a test",
-				"alt": "Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7, after 11s of work.",
+				"alt": "Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7.",
 				"caption": "A short task on Claude Sonnet 5.5 through GitHub Copilot: the agent finds the off-by-one guard, edits it, and runs the project's test check."
 			},
 			"profile": "configured",
@@ -1975,7 +1975,7 @@
 			},
 			"capture": {
 				"label": "Fix a test",
-				"alt": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests, after 14s of work.",
+				"alt": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests.",
 				"caption": "A short task on GPT-6.2 Sol through GitHub Copilot: the agent finds why the last page of results goes missing, fixes it, and runs the project's test check."
 			},
 			"profile": "configured",
@@ -2878,12 +2878,12 @@
 			"shots": {
 				"tui-experiment-contract": {
 					"label": "Contract",
-					"alt": "Terminal turn on gpt-6-luna through copilot with the experiment-protocol skill armed: a first noted limitation about validating the new .pancode/validation.yaml fails because its reason is not an accepted value, a second is recorded, and a repeated finish call is blocked as a loop; Panos says the contract is written, YAML parsing was not run because the requested scope ended after writing it, the limitation is recorded and no measurements were taken. The footer reads Done, 22s, 14 calls, and a notice says the model was nudged to continue because the change has no validation evidence yet.",
+					"alt": "Terminal turn on gpt-6-luna through copilot with the experiment-protocol skill armed: a first noted limitation about validating the new .pancode/validation.yaml fails because its reason is not an accepted value, a second is recorded, and a repeated finish call is blocked as a loop; Panos says the contract is written, YAML parsing was not run because the requested scope ended after writing it, the limitation is recorded and no measurements were taken. The footer reads Done, 14 calls, and a notice says the model was nudged to continue because the change has no validation evidence yet.",
 					"caption": "The experiment-protocol skill writes the thresholds down before anything is measured, and records that nothing was validated."
 				},
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "Terminal /usage dock after one gpt-6-luna turn through copilot: tabs for activity, accounts, session, models, workers and health; a 26 weeks activity bar with 1 session in this workspace; no file changes; the session at 28s so far, 0.5224 credits, 19,985 fresh and 206,047 cached tokens; 7 calls with no reasoning figure; no subscription window reported; and a receipt of 0.5224 credits.",
+					"alt": "Terminal /usage dock after one gpt-6-luna turn through copilot: tabs for activity, accounts, session, models, workers and health; a 26 weeks activity bar with 1 session in this workspace; no file changes; the session so far at 0.5224 credits, 19,985 fresh and 206,047 cached tokens; 7 calls with no reasoning figure; no subscription window reported; and a receipt of 0.5224 credits.",
 					"caption": "/usage after one turn on gpt-6-luna: what the session cost in credits and tokens."
 				},
 				"tui-tree": {
@@ -2996,7 +2996,7 @@
 				},
 				"tui-worker-list": {
 					"label": "Workers",
-					"alt": "Terminal Fleet Runs list opened with Alt+W after the poll: the council of 3 run done in 3.6s, and its participants p1 to p3 and the vote synthesis, each with its state, time, output tokens and answer. The capture ran inside tmux, where PanCode keeps workers in this in-app list instead of a Herdr dock beside the conversation.",
+					"alt": "Terminal Fleet Runs list opened with Alt+W after the poll: the council of 3 run done, and its participants p1 to p3 and the vote synthesis, each with its state, time, output tokens and answer. The capture ran inside tmux, where PanCode keeps workers in this in-app list instead of a Herdr dock beside the conversation.",
 					"caption": "Alt+W lists this session's workers. Inside tmux, as here, the list opens in PanCode rather than in a dock."
 				}
 			}

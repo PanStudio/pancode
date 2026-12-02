@@ -473,7 +473,7 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7, after 11s of work.",
+			"altTextSeed": "Fullscreen terminal recording of PanCode on claude-sonnet-5.5: the question why the absolute-zero test fails is typed into the composer and sent with a request to fix it and run the test check; Panos explores the project with 1 search, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, reads temperature.mjs, edits one line of it, runs the test check again with exit 0, and explains that kelvinToCelsius rejected 0 K because its check used <= 0 and that the test check now passes, 7 of 7.",
 			"representation": "captured-recording",
 			"copies": []
 		},
@@ -509,7 +509,7 @@
 				"repository",
 				"readme"
 			],
-			"altTextSeed": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests, after 14s of work.",
+			"altTextSeed": "Fullscreen terminal recording of PanCode on gpt-6.2-sol in the bookshelf-api project: the request that the last-page test fails, to find the cause, fix it and run the test check, is typed into the composer; Panos searches once, runs the test check once test runners are allowed for the session and sees 6 pass and 1 fail, explores 2 files and a symbol, runs one chained 2-step call, and explains that src/paginate.ts rounded 25 books at 10 per page down to 2 pages, so page 3 returned 404, that Math.ceil counts the partial page, and that the test check passed all 7 tests.",
 			"representation": "captured-recording",
 			"copies": []
 		},
