@@ -206,11 +206,9 @@ const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODE
 // ChatGPT and Codex: https://learn.chatgpt.com/docs/pricing, https://learn.chatgpt.com/docs/models,
 // https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex,
 // https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits,
-// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-11-30).
-const CODEX_GATED_IDS = "gpt-6.2-astra gpt-6-astra gpt-6.2-sol";
-const CODEX_BASELINE_MODELS = tierModels(
-	"gpt-6.1-sol gpt-6-sol gpt-5.6-sol gpt-6.1-terra gpt-5.6-terra gpt-6-luna gpt-5.6-luna",
-);
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-12-02).
+const CODEX_GATED_IDS = "gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-luna";
+const CODEX_BASELINE_MODELS = tierModels("gpt-6-sol gpt-5.6-sol gpt-6.1-terra gpt-5.6-terra gpt-5.6-luna");
 const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELINE_MODELS];
 
 // GitHub Copilot: https://docs.github.com/en/copilot/get-started/plans,
@@ -343,7 +341,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"enterprise",
 				"ChatGPT Enterprise",
 				[...tierModels(CODEX_GATED_IDS, "admin-opt-in"), ...CODEX_BASELINE_MODELS],
-				"GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra are off by default until a workspace administrator enables them.",
+				"GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6 Astra, and GPT-6 Luna are off by default until a workspace administrator enables them.",
 			],
 		]),
 	},
