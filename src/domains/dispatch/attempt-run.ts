@@ -3,6 +3,7 @@
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
+import { factKnownValue } from "../../core/telemetry/known.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
@@ -282,27 +283,6 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		announcedThinkingWarnings.add(key);
 		return true;
 	});
-	const eventPump = startDispatchEventPump(workerEvents, foldWorkerEvent, {
-		...(routeWarnings.length > 0
-			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
-			: {}),
-		onEvent: (workerEvent) => {
-			// A node worker words its missing-component remedy for its own machine.
-			const event =
-				placement?.node && placement.node.kind !== "local"
-					? nodeComponentRemedyEvent(workerEvent, placement.node.id)
-					: workerEvent;
-			context.bus.emit("run.progressed", {
-				...attemptEventIdentity(envelope.id, req, lifecycle),
-				event,
-			});
-		},
-		onError: (error) => {
-			attempt.toolTelemetryIngestionErrors += 1;
-			reportDispatchDiagnostic(`ingest events for run ${envelope.id}`, error);
-		},
-	});
-
 	const startedAt = envelope.startedAt;
 
 	const finalPromise = new Promise<RunResult>((res, rej) => {
@@ -360,6 +340,67 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		finalPromise,
 	};
 
+	const envelopeSeat = attempt.ledgerSeat;
+	const collectiveLimits =
+		envelopeSeat === null ? undefined : envelopeSeat.ledger.collective(envelopeSeat.ref.collective)?.policy.limits;
+	const tokenLimit = collectiveLimits?.tokens;
+	// Equal fixed share per collective member at admission; a member past its share gets a host stop and aborts.
+	const tokenShare =
+		tokenLimit !== undefined && collectiveLimits !== undefined
+			? Math.max(1, Math.floor(tokenLimit / Math.max(1, collectiveLimits.workers)))
+			: null;
+	let envelopeTokenStopped = false;
+	const enforceEnvelopeTokenShare = (): void => {
+		if (envelopeTokenStopped || tokenShare === null || tokenLimit === undefined || envelopeSeat === null) return;
+		if (activeRun.aborted || activeRun.stallKilled || activeRun.sealing === true || activeRun.awaitingOperator === true)
+			return;
+		const usage = tokenMeter.usage?.sums.usage;
+		if (usage === undefined) return;
+		const spent = factKnownValue(usage.input) + factKnownValue(usage.output);
+		if (spent < tokenShare) return;
+		// Wait until activateRun registers this run; startAttemptSettlement re-checks right after activation.
+		if (rt.control.currentAssignmentRun(envelope.id) === null) return;
+		envelopeTokenStopped = true;
+		const reason = `collective envelope token share exceeded (${spent}/${tokenShare} tokens; collective limit ${tokenLimit})`;
+		try {
+			envelopeSeat.ledger.record({
+				collective: envelopeSeat.ref.collective,
+				body: { kind: "stop", target: envelopeSeat.member, reason, limit: "tokens" },
+			});
+		} catch (error) {
+			reportDispatchDiagnostic(`record envelope stop for ${envelopeSeat.member} on ${envelopeSeat.ref.collective}`, error);
+		}
+		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
+	};
+
+	const eventPump = startDispatchEventPump(
+		workerEvents,
+		(raw) => {
+			foldWorkerEvent(raw);
+			enforceEnvelopeTokenShare();
+		},
+		{
+			...(routeWarnings.length > 0
+				? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
+				: {}),
+			onEvent: (workerEvent) => {
+				// A node worker words its missing-component remedy for its own machine.
+				const event =
+					placement?.node && placement.node.kind !== "local"
+						? nodeComponentRemedyEvent(workerEvent, placement.node.id)
+						: workerEvent;
+				context.bus.emit("run.progressed", {
+					...attemptEventIdentity(envelope.id, req, lifecycle),
+					event,
+				});
+			},
+			onError: (error) => {
+				attempt.toolTelemetryIngestionErrors += 1;
+				reportDispatchDiagnostic(`ingest events for run ${envelope.id}`, error);
+			},
+		},
+	);
+
 	const toolTelemetryCoverageOf = (
 		ingestionErrors: number,
 		unfinishedCount: number,
@@ -376,5 +417,13 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;
-	return { eventPump, startedAt, finalPromise, activeRun, toolTelemetryCoverageOf, telemetryIngestionErrorsOf };
+	return {
+		eventPump,
+		startedAt,
+		finalPromise,
+		activeRun,
+		enforceEnvelopeTokenShare,
+		toolTelemetryCoverageOf,
+		telemetryIngestionErrorsOf,
+	};
 }

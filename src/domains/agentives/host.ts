@@ -46,6 +46,7 @@ interface OpenPeerCollectiveInput {
 	isolation?: "enforced" | "unenforced";
 	root?: BodyOf<"collective.open">["root"];
 	resumes?: BodyOf<"collective.open">["resumes"];
+	envelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
 }
 
 export function oneLine(value: string, max: number): string {
@@ -90,7 +91,13 @@ export async function openCollective(input: OpenCollectiveInput): Promise<PeerCo
 		body: {
 			kind: "collective.open",
 			...policy,
-			limits: { workers, writers: Math.min(workers, Math.max(0, input.writers ?? workers)) },
+			limits: {
+				workers,
+				writers: Math.min(workers, Math.max(0, input.writers ?? workers)),
+				...(input.envelope?.deadlineAt !== undefined ? { deadlineAt: input.envelope.deadlineAt } : {}),
+				...(input.envelope?.tokens !== undefined ? { tokens: input.envelope.tokens } : {}),
+				...(input.envelope?.runs !== undefined ? { runs: input.envelope.runs } : {}),
+			},
 			origin: oneLine(input.origin, 200),
 			...(input.plan === undefined ? {} : { plan: input.plan }),
 			isolation: input.isolation ?? "unenforced",
@@ -279,6 +286,7 @@ export async function closeCollective(
 	collective: string,
 	canceled = false,
 	verdict?: CloseVerdict,
+	envelope?: BodyOf<"collective.close">["envelope"],
 ): Promise<void> {
 	const ledger = await hostLedger(ledgerId);
 	try {
@@ -328,6 +336,7 @@ export async function closeCollective(
 				outcome: verdict?.outcome ?? closeOutcome(settled, canceled),
 				manifest: completionManifest(settled),
 				...(verdict === undefined ? {} : { reason: verdict.reason }),
+				...(envelope === undefined ? {} : { envelope }),
 			},
 		});
 	} finally {

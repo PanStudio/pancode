@@ -33,6 +33,7 @@ import {
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
 import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
@@ -49,6 +50,20 @@ import type { RunPhaseMarks, RunResult, SafetyBlockedAttempt } from "./types.js"
 import { validateJobSpec } from "./validation.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
 import { protectedArtifactStateForRequest } from "./worker-spec.js";
+
+/** Attempts in a collective that reached spawn; any `noRun` failed before spawn and does not consume a run. */
+export function collectiveRunsUsed(
+	attempts: ReadonlyArray<{ id: string; end?: { noRun?: string } }>,
+	beforeAttemptId?: string,
+): number {
+	let used = 0;
+	for (const entry of attempts) {
+		if (entry.id === beforeAttemptId) break;
+		if (entry.end?.noRun !== undefined) continue;
+		used += 1;
+	}
+	return used;
+}
 
 export function openAttemptAdmission(
 	rt: DispatchRuntime,
@@ -198,6 +213,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		assertConnectionNotCoolingDown,
 		cooldownKey,
 		getEffectiveSettings,
+		now,
 		previewNode,
 		providers,
 		resolveNode,
@@ -208,6 +224,38 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const { options } = rt;
 	let req = attempt.req;
 	const { activeRouteObservation, checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
+
+	const seat = attempt.ledgerSeat;
+	const collectiveView = seat?.ledger.collective(seat.ref.collective);
+	const collectiveLimits = collectiveView?.policy.limits;
+	if (seat !== null && collectiveLimits !== undefined) {
+		const recordEnvelopeStop = (limit: "deadline" | "runs", reason: string): void => {
+			try {
+				seat.ledger.record({ collective: seat.ref.collective, body: { kind: "stop", target: seat.member, reason, limit } });
+			} catch (error) {
+				reportDispatchDiagnostic(`record envelope stop for ${seat.member} on ${seat.ref.collective}`, error);
+			}
+		};
+		if (collectiveLimits.runs !== undefined) {
+			const used = collectiveRunsUsed(collectiveView?.attempts ?? [], seat.attempt);
+			if (used >= collectiveLimits.runs) {
+				const reason = `dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`;
+				recordEnvelopeStop("runs", reason);
+				throw new Error(reason);
+			}
+		}
+		if (collectiveLimits.deadlineAt !== undefined) {
+			if (collectiveLimits.deadlineAt <= now()) {
+				const reason = "dispatch: admission denied: collective envelope deadline already reached";
+				recordEnvelopeStop("deadline", reason);
+				throw new Error(reason);
+			}
+			const startedAt = Date.parse(requestedAt);
+			const clampedDeadline = Math.min(req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY, collectiveLimits.deadlineAt);
+			const clampedWallMs = Math.max(1, Math.min(req.runWallMs ?? Number.POSITIVE_INFINITY, clampedDeadline - startedAt));
+			req = { ...req, assignmentDeadlineAt: clampedDeadline, runWallMs: clampedWallMs };
+		}
+	}
 
 	req =
 		routeAroundCoolingConnection(

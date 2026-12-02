@@ -53,6 +53,7 @@ import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-sc
 import type {
 	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
+	DispatchEnvelopeSummary,
 	DispatchLandExecutionSnapshot,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
@@ -779,21 +780,21 @@ export async function runDispatchTool(
 			let runs: CompletedRun[];
 			// Only the concurrent fan-out has peers, so only it has a board.
 			let board: string | null = null;
+			let envelopeSummary: DispatchEnvelopeSummary | undefined;
 			if (mode === "pipeline" && requests.length > 1) {
 				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
 					explicitPreserve: args.apply === "preserve",
 				});
-			} else if (mode === "sequential" || mode === "pipeline" || requests.length === 1) {
+			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !snapshot.envelope)) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.
 				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
 			} else {
 				const batch =
 					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId);
-				runs = batch.runs;
-				board = batch.board;
+						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId, snapshot.envelope)
+						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId, snapshot.envelope);
+				({ runs, board, envelope: envelopeSummary } = batch);
 			}
 			runs = await withNotRetried(deps, runs);
 			const output = [
@@ -806,12 +807,13 @@ export async function runDispatchTool(
 					resultForm,
 					deps.dispatch.agentTraits?.bind(deps.dispatch),
 					approvedExternal,
+					envelopeSummary,
 				),
 			]
 				.filter(Boolean)
 				.join("\n\n");
 			const details = {
-				...dispatchDetails(deps, mode, runs, board),
+				...dispatchDetails(deps, mode, runs, board, envelopeSummary),
 				...(rejectedExternal.length > 0 ? { rejectedTasks: rejectedExternal } : {}),
 			};
 			const failed = runs.filter((run) => run.receipt.exitCode !== 0);

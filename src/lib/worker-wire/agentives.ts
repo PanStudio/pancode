@@ -124,7 +124,16 @@ const HOST_BODIES = {
 		carry: Type.Enum(["none", "output"] as const),
 		failure: Type.Enum(["continue", "stop", "halt-on-quality"] as const),
 		settle: Settle,
-		limits: Type.Object({ workers: Count(1), writers: Count(0) }, Strict),
+		limits: Type.Object(
+			{
+				workers: Count(1),
+				writers: Count(0),
+				deadlineAt: Type.Optional(Count(1)),
+				tokens: Type.Optional(Count(1)),
+				runs: Type.Optional(Count(1)),
+			},
+			Strict,
+		),
 		origin: Text(200),
 		plan: Type.Optional(Digest),
 		isolation: Type.Enum(["enforced", "unenforced"] as const),
@@ -238,12 +247,34 @@ const HOST_BODIES = {
 		state: Type.Enum(GRANT_STATES),
 	}),
 	/** A request: only `attempt.end` proves a process ended. The target is one seat or the whole collective. */
-	stop: Body("stop", { target: Type.Union([SeatId, CollectiveId]), reason: Text(400) }),
+	stop: Body("stop", {
+		target: Type.Union([SeatId, CollectiveId]),
+		reason: Text(400),
+		limit: Type.Optional(Type.Enum(["deadline", "tokens", "runs"] as const)),
+	}),
 	"collective.close": Body("collective.close", {
 		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
 		manifest: Digest,
 		/** Why the outcome is not the one the attempts imply, such as an owner that died before its verdict. */
 		reason: Type.Optional(Text(400)),
+		/** Spend recorded against the collective's envelope limits, and which limit ended it if any. */
+		envelope: Type.Optional(
+			Type.Object(
+				{
+					spend: Type.Object(
+						{
+							elapsedMs: Type.Optional(Count(0)),
+							tokens: Type.Optional(Count(0)),
+							runs: Type.Optional(Count(0)),
+							seatCreditsNanoAiu: Type.Optional(Count(0)),
+						},
+						Strict,
+					),
+					endedBy: Type.Optional(Type.Enum(["deadline", "tokens", "runs"] as const)),
+				},
+				Strict,
+			),
+		),
 	}),
 	"collective.detach": Body("collective.detach", {
 		batchId: Type.Optional(Text(128)),

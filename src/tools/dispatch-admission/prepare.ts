@@ -54,7 +54,7 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type { DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitLandCall,
@@ -86,6 +86,50 @@ export interface StrippedArgumentScope {
 	resolveTask: DependencyPlanAdmission["resolveTask"];
 	markReservedPlan: DependencyPlanAdmission["markReservedPlan"];
 	readonly reservedWaveNotice: string | null;
+}
+
+const ENVELOPE_KEYS = new Set(["deadline_ms", "tokens", "runs"]);
+
+function envelopeSettingsFromArgs(
+	args: Record<string, unknown>,
+): { ok: true; envelope: DispatchEnvelopeSettings | undefined } | { ok: false; message: string } {
+	const raw = args.envelope;
+	if (raw === undefined) return { ok: true, envelope: undefined };
+	if (!isRecord(raw)) return { ok: false, message: "dispatch: envelope must be an options object" };
+	const unknown = Object.keys(raw).filter((key) => !ENVELOPE_KEYS.has(key));
+	if (unknown.length > 0) {
+		return {
+			ok: false,
+			message: `dispatch: envelope has unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; expected deadline_ms, tokens, or runs`,
+		};
+	}
+	const positiveInt = (
+		field: "deadline_ms" | "tokens" | "runs",
+	): { ok: true; value: number | undefined } | { ok: false; message: string } => {
+		const value = raw[field];
+		if (value === undefined) return { ok: true, value: undefined };
+		if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+			return { ok: false, message: `dispatch: envelope.${field} must be a positive integer` };
+		}
+		return { ok: true, value };
+	};
+	const deadlineMs = positiveInt("deadline_ms");
+	if (!deadlineMs.ok) return deadlineMs;
+	const tokens = positiveInt("tokens");
+	if (!tokens.ok) return tokens;
+	const runs = positiveInt("runs");
+	if (!runs.ok) return runs;
+	if (deadlineMs.value === undefined && tokens.value === undefined && runs.value === undefined) {
+		return { ok: false, message: "dispatch: envelope must specify at least one of deadline_ms, tokens, or runs" };
+	}
+	return {
+		ok: true,
+		envelope: {
+			...(deadlineMs.value !== undefined ? { deadlineMs: deadlineMs.value } : {}),
+			...(tokens.value !== undefined ? { tokens: tokens.value } : {}),
+			...(runs.value !== undefined ? { runs: runs.value } : {}),
+		},
+	};
 }
 
 export function prepareStrippedArguments(
@@ -236,6 +280,16 @@ export function prepareStrippedArguments(
 			"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
 		);
 	}
+	const envelopeResult = envelopeSettingsFromArgs(args);
+	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
+	if (envelopeResult.envelope !== undefined) {
+		if (mode !== "parallel") {
+			return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
+		}
+		if (args.detach === true) {
+			return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
+		}
+	}
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
@@ -314,6 +368,9 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
 		}
 	}
+	if (envelopeResult.envelope !== undefined && reviewResult.review !== undefined) {
+		return shapeRejection(args, "dispatch: envelope cannot combine with review");
+	}
 	const snapshotFields = {
 		requests: parsed.requests,
 		positions: parsed.positions,
@@ -323,6 +380,7 @@ export function prepareStrippedArguments(
 		review: reviewResult.review,
 		compete: competeResult?.ok === true ? competeResult.compete : undefined,
 		council: councilResult?.ok === true ? councilResult.council : undefined,
+		...(envelopeResult.envelope !== undefined ? { envelope: envelopeResult.envelope } : {}),
 	};
 	if (
 		parsed.requests.some((request) => request.externalReadRoot !== undefined) &&
@@ -514,9 +572,16 @@ export function prepareStrippedArguments(
 		}
 		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
 		const callTimeoutMs = timeoutMsArg(args);
-		if (callTimeoutMs !== undefined)
+		const envelopeDeadlineMs = envelopeResult.envelope?.deadlineMs;
+		const effectiveTimeoutMs =
+			callTimeoutMs === undefined
+				? envelopeDeadlineMs
+				: envelopeDeadlineMs === undefined
+					? callTimeoutMs
+					: Math.min(callTimeoutMs, envelopeDeadlineMs);
+		if (effectiveTimeoutMs !== undefined)
 			for (const task of tasks)
-				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, callTimeoutMs);
+				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, effectiveTimeoutMs);
 
 		// Scope has already been resolved on tasks. Rendering the raw call here
 		// would discard its typed intent and run legacy prose inference again.

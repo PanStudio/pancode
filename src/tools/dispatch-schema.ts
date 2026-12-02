@@ -477,6 +477,22 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		writers: Type.Optional(
 			Type.Literal(1, { description: "Serialize writer admission in task order while readers run concurrently." }),
 		),
+		envelope: Type.Optional(
+			Type.Object(
+				{
+					deadline_ms: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Collective deadline relative to dispatch, in ms." }),
+					),
+					tokens: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Uncached input plus output token allowance across members." }),
+					),
+					runs: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Total attempt allowance in the collective; retries count." }),
+					),
+				},
+				{ additionalProperties: false, description: "Shared collective envelope for parallel batches." },
+			),
+		),
 		worktree: Type.Optional(
 			Type.Boolean({
 				description: "true runs a singular writer task in an isolated git worktree; false or omitted works in place.",
