@@ -165,21 +165,19 @@ function projectMcpWriteTarget(
 }
 
 /**
- * Validate a project `.pancode/mcp.yaml` write or edit against the MCP loader's
- * strict schema before opening the operator's `project-settings-confirm` card,
- * loaded lazily so workers never statically pull in the orchestrator-only MCP domain.
+ * Validate a project `.pancode/mcp.yaml` write or edit synchronously against
+ * the MCP loader's strict schema before opening the operator's
+ * `project-settings-confirm` card.
  */
-async function invalidProjectMcpWriteVerdict(
+function invalidProjectMcpWriteVerdict(
 	resolved: string,
 	content: string,
 	decision: SafetyDecision,
-): Promise<Extract<RegistryVerdict, { kind: "blocked" }> | null> {
-	const { parseMcpConfigText } = await import("../../domains/mcp/index.js");
-	const root = path.dirname(path.dirname(resolved));
-	const parsed = parseMcpConfigText(content, { scope: "project", path: resolved, root });
-	const errors = parsed.diagnostics.filter((entry) => entry.severity !== "warning");
+	validate: (resolvedPath: string, content: string) => ReadonlyArray<string>,
+): Extract<RegistryVerdict, { kind: "blocked" }> | null {
+	const errors = validate(resolved, content);
 	if (errors.length === 0) return null;
-	const detail = `Project .pancode/mcp.yaml failed schema validation and would be rejected by PanCode's MCP loader: ${errors.map((entry) => entry.message).join("; ")}. Fix the YAML (project server cwd values must be repository-relative, not absolute) and retry.`;
+	const detail = `Project .pancode/mcp.yaml failed schema validation and would be rejected by PanCode's MCP loader: ${errors.join("; ")}. Fix the YAML (project server cwd values must be repository-relative, not absolute) and retry.`;
 	return blockedVerdict(decision, "write blocked: invalid .pancode/mcp.yaml", detail, {
 		kind: "block",
 		reasonCode: MCP_CONFIG_INVALID_CODE,
@@ -542,21 +540,28 @@ export function createRegistryRun(reg: RegistryScope) {
 		if (outcome.kind === "execute") {
 			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
 		}
-		const mcpTarget = projectMcpWriteTarget(admissionCall, outcome.decision);
-		if (mcpTarget !== null) {
-			const invalidMcp = await invalidProjectMcpWriteVerdict(mcpTarget.resolved, mcpTarget.content, outcome.decision);
-			if (invalidMcp !== null) {
-				disposeAdmissionArgs(tools.get(admissionCall.tool as ToolName), admissionCall.args ?? {});
-				reg.recordRegistryDisposition(admissionCall, invalidMcp.decision, "blocked", {
-					reasonCode: MCP_CONFIG_INVALID_CODE,
-				});
-				const verdict = reg.withDenial(
-					invalidMcp,
-					"pancode_policy",
-					"fixing the .pancode/mcp.yaml schema errors and retrying the write.",
-					MCP_CONFIG_INVALID_CODE,
+		if (deps.validateProjectMcpConfig !== undefined) {
+			const mcpTarget = projectMcpWriteTarget(admissionCall, outcome.decision);
+			if (mcpTarget !== null) {
+				const invalidMcp = invalidProjectMcpWriteVerdict(
+					mcpTarget.resolved,
+					mcpTarget.content,
+					outcome.decision,
+					deps.validateProjectMcpConfig,
 				);
-				return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
+				if (invalidMcp !== null) {
+					disposeAdmissionArgs(tools.get(admissionCall.tool as ToolName), admissionCall.args ?? {});
+					reg.recordRegistryDisposition(admissionCall, invalidMcp.decision, "blocked", {
+						reasonCode: MCP_CONFIG_INVALID_CODE,
+					});
+					const verdict = reg.withDenial(
+						invalidMcp,
+						"pancode_policy",
+						"fixing the .pancode/mcp.yaml schema errors and retrying the write.",
+						MCP_CONFIG_INVALID_CODE,
+					);
+					return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
+				}
 			}
 		}
 		return reg.routeAsk(admissionCall, factCall, outcome, options);

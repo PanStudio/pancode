@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import path from "node:path";
 import type { AcpInterviewChannel } from "../../acp/server-options.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setCommitDecisionRefsProvider } from "../../core/git-commit-attribution.js";
@@ -14,6 +15,7 @@ import { emitApproval } from "../../core/telemetry/approvals.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
+import { parseMcpConfigText } from "../../domains/mcp/index.js";
 import type { MiddlewareContract } from "../../domains/middleware/contract.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-choice-control.js";
 import type { MuxContract } from "../../domains/panes/contract.js";
@@ -168,6 +170,14 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		escapeScopes: safetyJudge.escapeScopes,
 		safetyJudge,
 		hookDrift,
+		validateProjectMcpConfig: (resolvedPath, content) =>
+			parseMcpConfigText(content, {
+				scope: "project",
+				path: resolvedPath,
+				root: path.dirname(path.dirname(resolvedPath)),
+			})
+				.diagnostics.filter((entry) => entry.severity !== "warning")
+				.map((entry) => entry.message),
 		// Recoverability for the main agent on every surface; workers never snapshot.
 		workspaceSnapshot: async ({ sessionId: requested, ...request }) => {
 			if (cells.getCurrentSettings().safety.snapshots === "off") return null;
