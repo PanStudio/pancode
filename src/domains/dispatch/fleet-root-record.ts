@@ -36,13 +36,18 @@ export interface FleetRootRecord {
 	/** The session whose ledger records the root's collective; null for a root that records on its own. */
 	session?: string | null;
 	/** What the owner last wrote; `orphaned` is never stored, it is read from a `running` record whose owner is gone. */
-	state: "running" | "sealed";
+	state: "running" | "sealed" | "result_not_saved";
 	startedAt: string;
 	sealedAt: string | null;
+	/** Why persisting the fleet result failed when `state === "result_not_saved"`. */
+	resultError?: string | null;
 }
 
 /** `running` includes an owner on another host, which cannot be probed from here. */
-export type FleetRootState = "running" | "sealed" | "orphaned";
+export type FleetRootState = "running" | "sealed" | "orphaned" | "result_not_saved";
+
+/** Process-local fallback when the state dir also rejects the owner record update after result write failure. */
+const unsavedResultErrors = new Map<string, { at: string; error: string }>();
 
 const ROOT_ID_PATTERN = /^fleet-[A-Za-z0-9._-]{1,120}$/;
 
@@ -109,7 +114,12 @@ export function readFleetRootRecord(rootId: string): FleetRootRecord | null {
 	if (parsed === null || parsed.version !== 1 || parsed.rootId !== rootId) return null;
 	const owner = parsed.owner as Partial<OwnerIdentity> | undefined;
 	if (typeof parsed.pid !== "number" || typeof owner?.pid !== "number") return null;
-	return parsed as unknown as FleetRootRecord;
+	const record = parsed as unknown as FleetRootRecord;
+	const fallback = unsavedResultErrors.get(rootId);
+	if (record.state === "running" && fallback !== undefined) {
+		return { ...record, state: "result_not_saved", sealedAt: fallback.at, resultError: fallback.error };
+	}
+	return record;
 }
 
 /**
@@ -118,9 +128,30 @@ export function readFleetRootRecord(rootId: string): FleetRootRecord | null {
  */
 export function writeFleetResult(rootId: string, document: Readonly<Record<string, unknown>>): void {
 	safeResourceWrite(resultPath(rootId), `${JSON.stringify(document)}\n`, { encoding: "utf8", mode: 0o600 });
+	unsavedResultErrors.delete(rootId);
 	const record = readFleetRootRecord(rootId);
 	if (record !== null && record.state !== "sealed") {
-		writeRecord({ ...record, state: "sealed", sealedAt: new Date().toISOString() });
+		const { resultError: _cleared, ...rest } = record;
+		writeRecord({ ...rest, state: "sealed", sealedAt: new Date().toISOString() });
+	}
+}
+
+/**
+ * Mark a finished root whose result document could not be persisted so readers stop treating it as running.
+ * Keeps a process-local fallback if the owner record itself cannot be written either.
+ */
+export function markFleetResultNotSaved(rootId: string, error: string): boolean {
+	const at = new Date().toISOString();
+	unsavedResultErrors.set(rootId, { at, error });
+	try {
+		const record = readFleetRootRecord(rootId);
+		if (record === null || record.state === "sealed") return false;
+		writeRecord({ ...record, state: "result_not_saved", sealedAt: at, resultError: error });
+		unsavedResultErrors.delete(rootId);
+		return true;
+	} catch {
+		// Disk full or read-only state dir may reject the owner record update too; the in-process overlay stays active.
+		return false;
 	}
 }
 
@@ -171,15 +202,33 @@ export function ownerGoneFleetDocument(record: FleetRootRecord): Record<string, 
 	);
 }
 
-/** The root's owner record while its owner may still be driving it: not sealed and not provably gone. */
+export function resultNotSavedFleetDocument(record: FleetRootRecord): Record<string, unknown> {
+	const detail =
+		typeof record.resultError === "string" && record.resultError.length > 0 ? `: ${record.resultError}` : "";
+	return unsettledFleetDocument(
+		record,
+		1,
+		{ state: "stopped", stopReason: "result_not_saved" },
+		{
+			code: "result_not_saved",
+			pid: record.pid,
+			host: record.host,
+			message: `the fleet run finished, but its result could not be saved${detail}`,
+		},
+	);
+}
+
+/** The root's owner record while its owner may still be driving it: not sealed, not failed-save, and not provably gone. */
 export function liveFleetRoot(rootId: string): FleetRootRecord | null {
 	const record = readFleetRootRecord(rootId);
 	return record !== null && fleetRootState(record, readFleetResult(rootId) !== null) === "running" ? record : null;
 }
 
-/** A root with a persisted result is sealed; a running record whose owner is provably gone is orphaned. */
+/** A root with a persisted result is sealed; a failed result write is result_not_saved; a running record with a gone owner is orphaned. */
 export function fleetRootState(record: FleetRootRecord, hasResult: boolean): FleetRootState {
-	if (hasResult || record.state === "sealed") return "sealed";
+	if (hasResult) return "sealed";
+	if (record.state === "result_not_saved") return "result_not_saved";
+	if (record.state === "sealed") return "sealed";
 	return ownerState(record.owner) === "gone" ? "orphaned" : "running";
 }
 

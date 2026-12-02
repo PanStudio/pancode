@@ -23,7 +23,7 @@ import {
 	fleetRunFailedMessage,
 	fleetStepFailureReason,
 } from "./fleet-end-document.js";
-import { writeFleetResult, writeFleetRootRecord } from "./fleet-root-record.js";
+import { markFleetResultNotSaved, writeFleetResult, writeFleetRootRecord } from "./fleet-root-record.js";
 import { executeFleetRun } from "./fleet-run.js";
 import type { FleetRunPreview, FleetRunPreviewRoute } from "./fleet-run-preview.js";
 import type {
@@ -102,6 +102,8 @@ export type FleetRunSettlement = {
 	/** The exit code the sealed document carries, which `fleet wait` returns. */
 	readonly exitCode: number;
 	readonly document: Readonly<Record<string, unknown>>;
+	/** Present when persisting the durable fleet result document failed. */
+	readonly resultError?: string;
 } & ({ readonly ok: true; readonly outcome: FleetRunOutcome } | { readonly ok: false; readonly error: unknown });
 
 export type FleetRunLaunch =
@@ -120,11 +122,13 @@ export interface FleetRunInFlight {
 	readonly origin: FleetRunOrigin;
 }
 
-/** A detached root whose sealed result the main agent has not read yet. */
+/** A detached root whose outcome the main agent has not read yet. */
 export interface FleetRunUncollected {
 	readonly rootId: string;
 	readonly name: string;
 	readonly sealed: boolean;
+	/** Present when the run finished but persisting its durable fleet result failed. */
+	readonly resultError?: string;
 }
 
 export interface FleetRunLauncherDeps {
@@ -319,9 +323,6 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 
 		const seal = (settledRun: { ok: true; outcome: FleetRunOutcome } | { ok: false; error: unknown }) => {
 			clearInterval(stopPoll);
-			running = null;
-			const pending = uncollected.get(rootId);
-			if (pending !== undefined) uncollected.set(rootId, { ...pending, sealed: true });
 			const outcome = settledRun.ok ? settledRun.outcome : null;
 			const refusedBeforeStep = !settledRun.ok && stoppedBy === null && !stepDispatched;
 			const cleanRun = outcome?.cleanRun ?? false;
@@ -366,12 +367,27 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				exitCode,
 				causes,
 			);
+			let resultError: string | null = null;
 			try {
-				// The result before the sealed mark, so `fleet wait` never sees a sealed root without its document.
+				// Persist the durable result FIRST, before marking sealed in memory or announcing settlement.
 				writeFleetResult(rootId, document);
-				clearRootCancelRequest(rootId);
 			} catch (error) {
-				observer.notice?.(`could not persist the fleet result for ${rootId}: ${errorText(error)}`);
+				resultError = errorText(error);
+				markFleetResultNotSaved(rootId, resultError);
+				observer.notice?.(`could not persist the fleet result for ${rootId}: ${resultError}`);
+			}
+			try {
+				clearRootCancelRequest(rootId);
+			} catch {
+				// A read-only or full state dir may reject cancel-request cleanup; never throw out of settlement.
+			}
+			running = null;
+			const pending = uncollected.get(rootId);
+			if (pending !== undefined) {
+				uncollected.set(
+					rootId,
+					resultError === null ? { ...pending, sealed: true } : { ...pending, sealed: false, resultError },
+				);
 			}
 			if (settledRun.ok) {
 				admit({
@@ -383,7 +399,14 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				// refused its reservation.
 				admit({ status: started ? "failed" : "refused", reason: errorText(settledRun.error) });
 			}
-			return { rootId, stoppedBy, exitCode, document, ...settledRun };
+			return {
+				rootId,
+				stoppedBy,
+				exitCode,
+				document,
+				...(resultError !== null ? { resultError } : {}),
+				...settledRun,
+			};
 		};
 
 		const execute = deps.run ?? executeFleetRun;

@@ -70,6 +70,7 @@ import {
 	type FleetRootRecord,
 	fleetRootLogPath,
 	isFleetRootId,
+	markFleetResultNotSaved,
 	readFleetRootRecord,
 	writeFleetResult,
 	writeFleetRootRecord,
@@ -403,11 +404,15 @@ async function runFleet(options: FleetRunOptions, reporter: ReturnType<typeof cr
 		try {
 			// The result before the sealed mark, so `fleet wait` never sees a sealed root without its document.
 			writeFleetResult(track.rootId, document);
-			clearRootCancelRequest(track.rootId);
 		} catch (err) {
-			reporter.stderr(
-				`pancode fleet: could not persist the fleet result for ${track.rootId}: ${err instanceof Error ? err.message : String(err)}\n`,
-			);
+			const message = err instanceof Error ? err.message : String(err);
+			markFleetResultNotSaved(track.rootId, message);
+			reporter.stderr(`pancode fleet: could not persist the fleet result for ${track.rootId}: ${message}\n`);
+		}
+		try {
+			clearRootCancelRequest(track.rootId);
+		} catch {
+			// A read-only or full state dir may reject cancel-request cleanup; never fail the CLI exit path.
 		}
 	}
 	return code;
