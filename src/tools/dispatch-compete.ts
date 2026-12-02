@@ -31,6 +31,7 @@ import {
 	JUDGE_GATE_PROMPT,
 } from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
+import { taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
@@ -565,10 +566,9 @@ export async function runCompete(
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
 			const stats = worktrees.map((worktree, index) => {
-				const receipt = candidateRuns[index]?.receipt;
-				const failed = receipt !== undefined && isPipelineStepFailure(receipt);
-				if (failed) return "builder failed";
 				const candidate = candidateRuns[index];
+				const receipt = candidate?.receipt;
+				const failed = receipt !== undefined && isPipelineStepFailure(receipt);
 				if (candidate !== undefined && candidate.readOnly !== true) {
 					// Without a write record whose tool trail was complete the host cannot
 					// tell the candidate's new files from its byproducts, so it takes them all.
@@ -578,12 +578,24 @@ export async function runCompete(
 						(attribution.downgrades ?? []).some((entry) => entry.reason === "incomplete_tool_telemetry")
 							? null
 							: attribution.recorded;
-					const left = leftUncommittedReport(
-						commitCandidateWork(worktree, `pancode compete ${group} candidate ${worktree.index}`, recorded).leftUncommitted,
-					);
+					const structured =
+						receipt?.output?.structured !== undefined &&
+						receipt.output.structured !== null &&
+						typeof receipt.output.structured === "object"
+							? (receipt.output.structured as { commitMessage?: unknown; summary?: unknown })
+							: null;
+					const commitMessage =
+						taskWorktreeCommitMessage({
+							task: base.task,
+							partial: failed,
+							commitMessage: typeof structured?.commitMessage === "string" ? structured.commitMessage : null,
+							summary: typeof structured?.summary === "string" ? structured.summary : null,
+						}) ?? `pancode compete ${group} candidate ${worktree.index}`;
+					const left = leftUncommittedReport(commitCandidateWork(worktree, commitMessage, recorded).leftUncommitted);
 					if (left !== undefined) candidate.leftUncommitted = left;
 				}
-				return candidateDiffStat(root, worktree.branch);
+				const diffStat = candidateDiffStat(root, worktree.branch);
+				return failed ? `builder failed (${diffStat})` : diffStat;
 			});
 			const candidateEvidence = candidateRuns.map((run, index) => {
 				const worktree = worktrees[index];
@@ -701,6 +713,20 @@ export async function runCompete(
 				);
 				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
 				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
+			}
+			const pickedHostVerification = pickedRun.receipt.hostVerification;
+			if (pickedHostVerification !== undefined && pickedHostVerification.status !== "verified") {
+				const recorded = await recordDecision(
+					noWinner(
+						`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status})`,
+					),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status}); refusing to land unverified work`,
+				);
 			}
 			const protectedChanges = protectedPathsChangedByCompeteBranch(root, pickedWorktree.branch, protectedPaths);
 			if (protectedChanges.length > 0) {

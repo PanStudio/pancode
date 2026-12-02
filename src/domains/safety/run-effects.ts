@@ -674,7 +674,13 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					failed,
 				});
 			if (failed) {
-				for (const target of reading.paths) failedMutationPaths.add(target);
+				// Only a refusal (blocked before running) or a non-opaque atomic write
+				// tool that errored proves the target path was not modified. A shell
+				// command (opaque) that ran and exited non-zero may still have edited
+				// files before failing, so marking its paths refused contradicts disk.
+				if (effects.outcome === "blocked" || !reading.opaque) {
+					for (const target of reading.paths) failedMutationPaths.add(target);
+				}
 				return;
 			}
 			if (

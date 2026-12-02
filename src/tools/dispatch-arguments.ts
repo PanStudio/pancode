@@ -307,7 +307,11 @@ function dispatchRequestFromArgs(
 	if (args.apply !== undefined) {
 		if (args.apply !== "merge" && args.apply !== "preserve")
 			return { ok: false, message: "apply must be merge or preserve" };
-		if (request.worktree !== true) return { ok: false, message: "apply requires worktree: true" };
+		if (request.worktree !== true && args.mode !== "compete")
+			return {
+				ok: false,
+				message: "apply requires worktree: true (or mode: 'compete', which creates candidate worktrees automatically)",
+			};
 		request.apply = args.apply;
 	}
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {
