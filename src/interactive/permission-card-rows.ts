@@ -256,17 +256,11 @@ export function islandCallRows(
 	const { plan } = cachedDispatchPlan(view, process.cwd());
 	if (plan !== null) return targetRows(theme, dispatchPlanHeadline(plan), width);
 	const target = islandTarget(view, invocation);
-	// Until worker-full-cmd lands a worker's target can still arrive cut at the seam; the island says it is a prefix.
-	const cut = CUT_MARK.exec(target);
-	const text = cut === null ? target : target.slice(0, cut.index);
 	const shell = view.tool === "bash";
-	const { command, fields } = shell ? splitShellFields(text) : { command: text, fields: [] };
+	const { command, fields } = shell ? splitShellFields(target) : { command: target, fields: [] };
 	return [
 		...(command.length === 0 ? [] : shell ? shellCommandRows(theme, command, width) : targetRows(theme, command, width)),
 		...(fields.length === 0 ? [] : wrapTextWithAnsi(theme.fg("annotation", fields.join(` ${GLYPH.sep} `)), width)),
-		...(cut === null
-			? []
-			: wrapTextWithAnsi(theme.fg("annotation", `first ${cut.index} of ${cut.index + Number(cut[1])} characters`), width)),
 	];
 }
 

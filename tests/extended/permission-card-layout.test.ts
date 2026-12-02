@@ -478,7 +478,7 @@ test("a target cut at the safety layer cap is marked on the island and in the tr
 	const view: ApprovalRequestView = { ...WRITE_VIEW, tool: "bash", actionClass: "execute", target: cut };
 	delete view.mutation;
 	const card = content(createPermissionOverlayBody(view).render(76)).join(" ").replace(/\s+/g, " ");
-	match(card, /cd \/tmp\/work\/demo-repo && npm test -- .*first \d+ of \d+ characters/u, card);
+	match(card, /(…|\.\.\.) \+\d+ more characters/u, card);
 	const row = plain(
 		renderToolAwaitingApproval({ toolCallId: "b", toolName: "bash", args: { command } }, 100, view),
 	).join(" ");
@@ -487,7 +487,7 @@ test("a target cut at the safety layer cap is marked on the island and in the tr
 	const whole = describeCallTarget("bash", { command: "npm test" });
 	const short = content(createPermissionOverlayBody({ ...view, target: whole }).render(76)).join(" ");
 	match(short, /\bnpm test\b/u);
-	doesNotMatch(short, /first \d+ of \d+ characters/u);
+	doesNotMatch(short, /(…|\.\.\.) \+\d+ more characters/u);
 	const exact = "x".repeat(CALL_TARGET_MAX_CHARS);
 	strictEqual(describeCallTarget("bash", { command: exact }), exact, "an exactly sized target remains whole");
 });
