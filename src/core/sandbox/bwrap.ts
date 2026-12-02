@@ -156,8 +156,27 @@ export function buildBwrapInvocation(
 	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
 	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
 	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
-	const writableRoots = uniquePaths(spec.writableRoots);
-	const readOnlyPaths = uniquePaths(spec.readOnlyPaths);
+	const writableRoots = uniquePaths(spec.writableRoots).filter(
+		(entry) => tmpSource === undefined || entry !== SANDBOX_TMP,
+	);
+	const tmpReplaced = tmpSource !== undefined || (spec.privateTmp !== false && !writableRoots.includes(SANDBOX_TMP));
+	const tmpBoundRoots = !tmpReplaced
+		? []
+		: uniquePaths([
+				spec.cwd,
+				...(spec.readableRoots ?? []),
+				...(spec.readRestriction?.exposed ?? []),
+				...writableRoots,
+				...(spec.gitWritablePaths ?? []),
+			]).filter((entry) => isStrictDescendant(entry, SANDBOX_TMP));
+	// When /tmp is replaced by a private tmpfs or a scratch tmpBind, host /tmp/... protections
+	// outside any explicitly bound /tmp/... root must not bind over the replacement (a bind onto
+	// tmpSource creates a host mountpoint such as <scratch>/.git).
+	const shadowedHostTmp = (entry: string): boolean =>
+		tmpReplaced &&
+		isStrictDescendant(entry, SANDBOX_TMP) &&
+		!tmpBoundRoots.some((root) => isSameOrDescendant(entry, root));
+	const readOnlyPaths = uniquePaths(spec.readOnlyPaths).filter((entry) => !shadowedHostTmp(entry));
 	// A read-only parent checkout (such as a dependency root) that strictly contains a writable task
 	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only —
 	// EXCEPT when another writable root (such as TMPDIR or HOME) contains that read-only path itself
@@ -175,7 +194,6 @@ export function buildBwrapInvocation(
 		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
 	}
 	for (const entry of writableRoots) {
-		if (tmpSource !== undefined && entry === SANDBOX_TMP) continue;
 		args.push("--bind-try", entry, entry);
 		const aliased = aliasUnderTmp(entry);
 		if (aliased !== null && ancestorReadOnly.some((parent) => isStrictDescendant(entry, parent))) {
@@ -213,23 +231,9 @@ export function buildBwrapInvocation(
 			if (vanishable) vanishableSpans.push(`${start}:3`);
 		}
 	};
-	const tmpBoundRoots =
-		tmpSource === undefined
-			? []
-			: uniquePaths([
-					spec.cwd,
-					...(spec.readableRoots ?? []),
-					...spec.writableRoots,
-					...(spec.readOnlyPaths ?? []),
-				]).filter((entry) => isStrictDescendant(entry, SANDBOX_TMP));
 	for (const mask of spec.maskedPaths.filter(maskKept)) {
 		const target = bindPath(mask.path);
-		if (
-			tmpSource !== undefined &&
-			isStrictDescendant(target, SANDBOX_TMP) &&
-			!tmpBoundRoots.some((root) => isSameOrDescendant(target, root))
-		)
-			continue;
+		if (shadowedHostTmp(target)) continue;
 		pushMask(mask, target);
 		const aliased = aliasUnderTmp(target);
 		if (aliased !== null) pushMask(mask, aliased);
