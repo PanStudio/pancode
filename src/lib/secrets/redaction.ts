@@ -101,11 +101,10 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
 	"gu",
 );
-// `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
-// holding a credential. Hiding it leaves the operator unable to see what was
-// written. A bare `$name` counts only in the uppercase environment shape, so a
-// literal secret that happens to start with `$` still redacts.
-const ENV_REFERENCE_RE = /^["']?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})["']?$/u;
+// `:_authToken=${NPM_TOKEN}`, `--token "$token"` or `"Bearer $(cat ~/.tok)"`
+// names a variable or command substitution instead of holding a literal
+// credential. Hiding it leaves the operator unable to see what was written.
+const ENV_REFERENCE_RE = /^["']?\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\([^()\n\r"']+\))["']?$/u;
 
 /** Whether a whole value names a variable rather than holding a credential. */
 export function isEnvReference(value: string): boolean {
