@@ -95,13 +95,24 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 			scope.emit(workerRunEnd(scope, held.event));
 			return;
 		}
-		agent.state.messages = agent.state.messages.slice(0, -1);
+		const ended = agent.state.messages;
+		const errorMessage = agent.state.errorMessage;
+		agent.state.messages = ended.slice(0, -1);
 		agent.state.errorMessage = undefined;
 		scope.recoveryAttemptFrom = agent.state.messages.length;
 		scope.recoveryResuming = true;
 		try {
 			await continueFailedRound(agent);
 			await agent.waitForIdle();
+		} catch (error) {
+			// The loop refuses before its run starts, so nothing went out: the run ends on the failure it held.
+			agent.state.messages = ended;
+			agent.state.errorMessage = errorMessage;
+			process.stderr.write(
+				`[worker] the request could not go out again: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
+			scope.emit(workerRunEnd(scope, held.event));
+			return;
 		} finally {
 			scope.recoveryResuming = false;
 		}
