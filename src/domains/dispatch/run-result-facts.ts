@@ -131,6 +131,20 @@ function contractKindOf(sourceId: string | undefined): RunPresentedResultContrac
 
 type SettledRun = RunTelemetryV1 & { settled: NonNullable<RunTelemetryV1["settled"]> };
 
+/** Evidence text indicating a verifier check could not execute due to sandbox/network/environment refusal rather than finding a code defect. */
+const VERIFIER_ENVIRONMENT_FAILURE =
+	/\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EROFS|ETIMEDOUT|Temporary failure in name resolution|Could not resolve host|Failed to download|Failed to fetch|no network|network is unreachable|Read-only file system|could not run)\b/iu;
+
+function verifierChecksUnrun(
+	contractKind: RunPresentedResultContract | undefined,
+	failedChecks: ReadonlyArray<{ name: string; passed: boolean; evidence: string }>,
+	refusedCalls: number,
+): boolean {
+	if (contractKind !== "verifier-report") return false;
+	if (refusedCalls > 0) return true;
+	return failedChecks.some((check) => VERIFIER_ENVIRONMENT_FAILURE.test(check.evidence));
+}
+
 /**
  * Project a run DTO onto the facts a worker block renders; null when the run has not settled. `gates` are the
  * journaled review decisions about the run, so its trust agrees with its evidence view (#434).
@@ -182,9 +196,13 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	const guardedCalls = Math.min(refusedCalls, settled.guardBlockedAttempts?.length ?? 0);
 	const trust = readRunTrust(record, gates).trust;
 	const grounding = trust.validationGrounding;
-	const found =
+	const failedReviewChecks =
 		settled.outcome === "succeeded" && grounding.state === "failed" && grounding.authority.id === "result-quality"
-			? reviewFindings(quality?.resultContract?.sourceId, text ?? null)?.length
+			? reviewFindings(quality?.resultContract?.sourceId, text ?? null)
+			: null;
+	const found =
+		failedReviewChecks !== null && !verifierChecksUnrun(contractKind, failedReviewChecks, refusedCalls)
+			? failedReviewChecks.length
 			: undefined;
 	return {
 		trust,
