@@ -611,7 +611,7 @@ export function runLedgerProjection(
 			: (req.writeRoots?.length ?? 0) > 0
 				? "write-roots"
 				: externalReads.length > 0
-					? "intent"
+					? "read-roots"
 					: "none";
 	const readRoots = [...new Set([...(req.intent !== undefined ? req.intent.readRoots : []), ...externalReads])];
 	return {
