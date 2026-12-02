@@ -12,7 +12,7 @@ src/
 ├── cli/             # pancode subcommands, argument parsing, headless run modes, developer tools under cli/dev
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
 ├── domains/         # 31 feature-domain directories, loaded through manifests or imported as libraries
-├── engine/          # Pi (pi-ai, pi-agent-core, pi-tui) boundary, runtime adapters, worker runtime
+├── engine/          # Pi (pi-ai, pi-tui) boundary, agent loop, runtime adapters, worker runtime
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
 ├── lib/             # domain-free shared libraries (autonomy, call-target, fragments, heartbeat, image,

@@ -4,7 +4,7 @@ PanCode can hand a bounded task to a fleet agent: a focused worker with its own 
 
 Every agent is a Markdown recipe. Recipes are data files, not hidden code plugins: YAML frontmatter declares identity, tool requirements, skill bindings, audience, capability and latency classes, budget, result contract, and optional permissions, and the Markdown body is the agent instruction text.
 
-The source of truth is `src/domains/agents/**`. PanCode's agent dispatch engine and execution boundaries are built upon the [@earendil-works/pi-agent-core](https://www.npmjs.com/package/@earendil-works/pi-agent-core) library.
+The source of truth is `src/domains/agents/**`. PanCode's agent dispatch engine and execution boundaries run on PanCode's own agent loop, `src/engine/loop.ts`.
 
 ---
 
