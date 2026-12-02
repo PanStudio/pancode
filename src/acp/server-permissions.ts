@@ -37,12 +37,7 @@ import { ACP_FLEET_META_KEY, projectFleetCard } from "./fleet-run.js";
 import { boundString, redactCallText, safeStoredIdentifier, safeStoredString } from "./server-bounds.js";
 import type { AcpClientSurface } from "./server-options.js";
 import type { AcpToolCallSnapshot } from "./server-tool-updates.js";
-import {
-	ACP_MAX_TOOL_TITLE_BYTES,
-	permissionTitle,
-	resolveDynamicToolActionClass,
-	toolKind,
-} from "./server-tool-updates.js";
+import { ACP_MAX_TOOL_TITLE_BYTES, permissionTitle, toolKind } from "./server-tool-updates.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpRequestPermissionResponse } from "./types.js";
 import { ACP_DECISION_META_KEY, ACP_PERMISSION_ASK_META_KEY, ACP_WORKER_ASK_META_KEY } from "./types.js";
@@ -708,6 +703,8 @@ export function installPermissionBridge(input: {
 				queuedRequestDetails.delete(meta.requestId);
 				return;
 			}
+			const askKind = toolKind(call.tool, decision.classification.actionClass);
+			snapshot.kind = askKind;
 			// The transport has no per-request abort, so a cancelled prompt races
 			// the outstanding request against a local deferral. The client's late
 			// answer resolves a promise nothing is waiting on any more.
@@ -763,10 +760,9 @@ export function installPermissionBridge(input: {
 										),
 										ACP_MAX_TOOL_TITLE_BYTES,
 									),
-									kind: toolKind(
-										call.tool,
-										resolveDynamicToolActionClass(input.toolRegistry, call.tool) ?? decision.classification.actionClass,
-									),
+									// Permission asks always reflect decision.classification.actionClass so metadata.readOnly
+									// can never understate an ask.
+									kind: askKind,
 									status: "pending",
 									rawInput: snapshot.rawInput,
 									...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
