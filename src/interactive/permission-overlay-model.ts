@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a permission card says about a parked call: the risk tone, the decision presentation and the answers it
- * offers with their consequences, the countdown words, and the rail title, tone and hint around the card. The card
- * rows draw these; the body in `permission-overlay.ts` owns the keyboard, the scroll and the frame.
+ * Permission card view model: risk scale, decision presentation, choice consequences, and rail title/hint formatting.
  */
 
 import {
@@ -37,35 +35,22 @@ import {
 import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH } from "./theme/index.js";
 
-/**
- * Milliseconds before an unanswered card denies itself (#421), `held` once the
- * operator is present, null when no window applies.
- */
+/** Milliseconds before an unanswered card denies itself (#421), `held` once present, null without a window. */
 export type PermissionCountdown = number | "held" | null;
 
-/**
- * A worker ask whose window the dispatching process runs, so a key can hold it.
- * A bare number on a worker card is a window inside the worker, which no key
- * reaches. A held window still ends, at its ceiling, so it keeps its time left.
- */
+/** A worker ask whose window the dispatching process runs, so a key can hold it up to its ceiling. */
 export interface WorkerWindowCountdown {
 	remainingMs: number;
 	held: boolean;
 }
 
-/** What a card's timer row is drawn from. */
 export type CardCountdown = PermissionCountdown | WorkerWindowCountdown;
 
 export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWindowCountdown {
 	return typeof countdown === "object" && countdown !== null;
 }
 
-/**
- * The risk a call carries, on the lane's three-step scale, as the tone its verdict tag, action chip and command gutter
- * take. Error is what leaves the sandbox or this machine, or cannot be undone: a sandbox escape, a publish or push, a
- * delete, a call with your credentials. Info is what stays contained or readable: a read, a sandboxed shell, a
- * workspace write whose diff the operator can open. Warning is everything else, which changes things.
- */
+/** Three-step risk scale: error (escape/destructive/outward/credentials), info (read/sandboxed/previewable workspace write), warning otherwise. */
 export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
 	const destructive = !["read", "write", "execute", "dispatch"].includes(view.actionClass);
 	const escapes =
@@ -80,7 +65,6 @@ export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
 	return contained ? "info" : "warning";
 }
 
-/** The card line for a worker ask routed through the main agent, or null for every other card. */
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
 	const grant = view.workerGrant;
 	if (grant === undefined && view.origin.kind !== "worker") return null;
@@ -108,10 +92,7 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 	);
 }
 
-/**
- * The rail's unit for the card: its place in the queue of asks, and nothing when it is the only one. The island
- * names who asks and what, and its edge carries the clock, so the rail says only what the island cannot see.
- */
+/** Queue position for the bottom rail when more than one ask waits; empty otherwise. */
 export function permissionRailTitle(
 	view: ApprovalRequestView,
 	context: { actor: string; room: number; queueDepth?: number },
@@ -126,11 +107,7 @@ export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken 
 	return "pendingAnswer";
 }
 
-/**
- * The footer for a box `innerWidth` columns wide inside its borders. The
- * three columns the bottom border spends on `─ ` and the trailing space come
- * off the top, which is what `buildResponsiveHint` does for every other frame.
- */
+/** Footer hint fitted to `innerWidth` (minus the 3 border cells); omits keys already shown on the island. */
 export function permissionOverlayHint(
 	innerWidth: number,
 	inspection: PermissionInspectionHint = "none",
@@ -140,8 +117,6 @@ export function permissionOverlayHint(
 	stopVerb?: string | null,
 	readingKeysShown = false,
 ): string {
-	// With a view open, or the island's buttons scrolled away, the rail carries the answer keys; while the buttons
-	// are on screen they are the keys, so the rail keeps only what the island does not show.
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
@@ -156,7 +131,6 @@ export function permissionOverlayHint(
 					"Enter",
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
-					// The island's position row names the arrows beside the window they move.
 					GLYPH.upDown,
 					...(readingKeysShown ? [permissionKeyLabel(MUTATION_PREVIEW_KEY)] : []),
 				]
@@ -168,118 +142,91 @@ export function permissionOverlayHint(
 	);
 }
 
-/** The tools whose parked call mutates a file, so a card without a preview owes the operator a reason. */
 export function isFileMutationTool(tool: string): boolean {
 	return tool === "write" || tool === "edit";
 }
 
-/** What the stop key does: it denies the call and ends the main turn, which is what its button and rail say. */
 export const STOP_VERB = "deny and end turn";
 
 export function actionConsequence(presentation: DecisionPresentation, id: "deny" | "stop"): string {
 	return presentation.requiredActions.find((action) => action.id === id)?.consequence ?? "";
 }
 
-/**
- * What each key does, in one clause each, for the folded card. These are the
- * facts `termsSummary` used to join into one sentence: allow runs this one
- * call (or, for a worker, holds for identical calls in its run; for the test
- * runner consent, covers later runners this session), deny skips it, stop ends
- * the turn. The full terms behind the terms key say the same at length.
- */
+type PermissionChoiceList = Parameters<typeof choiceRows>[1];
+
+function choiceList(
+	allow: string,
+	deny: string,
+	stop: string | null = "ends the turn",
+	extra: PermissionChoiceList = [],
+): PermissionChoiceList {
+	return [
+		{ key: "Enter", verb: "allow", consequence: allow },
+		...extra,
+		{ key: "Esc", verb: "deny", consequence: deny },
+		...(stop === null
+			? []
+			: [{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stop, tone: "error" as const }]),
+	];
+}
+
 export function permissionChoices(
 	view: ApprovalRequestView,
 	presentation: DecisionPresentation,
 	mainTurn?: boolean,
-): Parameters<typeof choiceRows>[1] {
-	const stopWords = "ends the turn";
-	// Approving answers the ask and leaves the sandbox as it is: a write outside its roots fails all the same.
+): PermissionChoiceList {
+	// Approving leaves the sandbox as it is: a write outside its roots fails all the same.
 	const runs =
 		view.sandboxed === true ? "runs this one call in the sandbox; outside writes still fail" : "runs this one call";
 	if (presentation.tier === "worker") {
-		// An approval is never remembered, only a denial (`deniedEscalations` in the
-		// worker runtime, F8). The stop key does not reach the worker's process
-		// unless the turn it ends is the one waiting on this worker.
+		// An approval is never remembered, only a denial (`deniedEscalations` in the worker runtime, F8).
 		const endsWithTurn = mainTurn !== false && view.origin.kind === "worker" && view.origin.endsWithTurn === true;
-		return [
-			{
-				key: "Enter",
-				verb: "allow",
-				consequence: `${runs}; an identical call asks again`,
-			},
-			{ key: "Esc", verb: "deny", consequence: "skips it; an identical call in this run is refused without asking" },
-			{
-				key: permissionKeyLabel(PERMISSION_STOP_KEY),
-				verb: STOP_VERB,
-				consequence: endsWithTurn
+		const stop =
+			mainTurn === false
+				? null
+				: endsWithTurn
 					? "denies it and ends the main turn, which also stops this worker"
 					: mainTurn === undefined
 						? "denies it and ends any main turn; this worker keeps running"
-						: "denies it and ends the main turn; this worker keeps running",
-				tone: "error" as const,
-			},
-		].filter((choice) => mainTurn !== false || choice.verb !== STOP_VERB);
+						: "denies it and ends the main turn; this worker keeps running";
+		return choiceList(
+			`${runs}; an identical call asks again`,
+			"skips it; an identical call in this run is refused without asking",
+			stop,
+		);
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
 		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
-		return [
-			{
-				key: "Enter",
-				verb: "allow",
-				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts`,
-			},
-			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
-		];
+		return choiceList(
+			`sandboxed commands reach ${pronoun} until this session ends or restarts`,
+			`refuses ${pronoun} until this session ends or restarts`,
+		);
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
-		return [
-			{
-				key: "Enter",
-				verb: "allow",
-				consequence: "runs it, and later test runners this session",
-			},
-			{ key: "Esc", verb: "deny", consequence: "skips it; the next test runner asks again" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
-		];
+		return choiceList("runs it, and later test runners this session", "skips it; the next test runner asks again");
 	}
 	if (view.artifact?.kind === "mcp-skill") {
-		return [
-			{ key: "Enter", verb: "allow", consequence: "records this skill version as approved and loads it" },
-			{ key: "Esc", verb: "deny", consequence: "skips it; the skill stays listed and unloaded" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
-		];
+		return choiceList(
+			"records this skill version as approved and loads it",
+			"skips it; the skill stays listed and unloaded",
+		);
 	}
 	if (view.artifact?.kind === "settings-change") {
-		return [
-			{ key: "Enter", verb: "allow", consequence: "saves this change to your settings" },
-			{ key: "Esc", verb: "deny", consequence: "skips it; nothing is saved" },
-			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
-		];
+		return choiceList("saves this change to your settings", "skips it; nothing is saved");
 	}
 	if (view.artifact !== undefined) {
 		const plan = view.artifact.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
 		if (plan?.winnerConfirmation !== undefined) {
 			const c = plan.winnerConfirmation;
-			const dest = c.destination ?? "the current branch";
-			const how = c.mergeMode ?? "merge";
-			return [
-				{
-					key: "Enter",
-					verb: "allow",
-					consequence: `lands ${c.branch} onto ${dest} (${how})`,
-				},
-				{ key: "Esc", verb: "deny", consequence: `keeps ${c.branch} unmerged` },
-				{
-					key: permissionKeyLabel(PERMISSION_STOP_KEY),
-					verb: STOP_VERB,
-					consequence: "denies this land and ends the turn",
-					tone: "error",
-				},
-			];
+			return choiceList(
+				`lands ${c.branch} onto ${c.destination ?? "the current branch"} (${c.mergeMode ?? "merge"})`,
+				`keeps ${c.branch} unmerged`,
+				"denies this land and ends the turn",
+			);
 		}
 		const count = plan?.members.length ?? 0;
 		const firstAgent = plan?.members[0]?.agent;
+		const serial = plan?.topology === "pipeline" || plan?.topology === "sequential";
 		const workers =
 			plan?.topology === "pipeline" && count > 1
 				? firstAgent
@@ -296,41 +243,24 @@ export function permissionChoices(
 							: count > 2
 								? `all ${count} workers`
 								: "every worker in the plan";
-		const nowSuffix = plan?.topology === "pipeline" || plan?.topology === "sequential" ? "" : " now";
-		return [
-			{
-				key: "Enter",
-				verb: "allow",
-				consequence: `starts ${workers}${nowSuffix}`,
-			},
-			{ key: "Esc", verb: "deny", consequence: "PanCode continues without this dispatch" },
-			{
-				key: permissionKeyLabel(PERMISSION_STOP_KEY),
-				verb: STOP_VERB,
-				consequence: "denies this call and ends the turn",
-				tone: "error",
-			},
-		];
+		return choiceList(
+			`starts ${workers}${serial ? "" : " now"}`,
+			"PanCode continues without this dispatch",
+			"denies this call and ends the turn",
+		);
 	}
-	return [
-		{ key: "Enter", verb: "allow", consequence: runs },
-		// A sandbox escape's session option names the scope it grants in full (M-7).
-		...(view.escapeScope !== undefined
-			? [
+	// A sandbox escape's session option names the scope it grants in full (M-7).
+	const sessionGrant: PermissionChoiceList =
+		view.escapeScope === undefined
+			? []
+			: [
 					{
 						key: permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
 						verb: "allow for this session",
 						consequence: `${view.escapeScope.label.replace(/^Allow for this session:\s*/u, "")}; reruns of these unchanged files run without asking`,
 					},
-				]
-			: []),
-		{ key: "Esc", verb: "deny", consequence: "skips it" },
-		{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stopWords, tone: "error" },
-	];
-}
-
-function taskVia(task: NonNullable<ApprovalRequestView["task"]>): string {
-	return task.via === undefined ? "" : ` ${GLYPH.sep} via ${task.via}`;
+				];
+	return choiceList(runs, "skips it", "ends the turn", sessionGrant);
 }
 
 /** The task row's value: the operator's words are theirs; a dispatch read-root ask names the dispatched task (CLI-P35). */
@@ -339,5 +269,5 @@ export function taskRowValue(task: NonNullable<ApprovalRequestView["task"]>): st
 		const { position, count } = task.dispatch;
 		return `dispatch${count > 1 ? ` task ${position} of ${count}` : ""}: "${task.text}"`;
 	}
-	return `"${task.text}" ${GLYPH.sep} you${taskVia(task)}`;
+	return `"${task.text}" ${GLYPH.sep} you${task.via === undefined ? "" : ` ${GLYPH.sep} via ${task.via}`}`;
 }
