@@ -4,6 +4,7 @@ import { tierRevision } from "../../core/presentation-tier.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
+	getKeybindings,
 	Input,
 	matchesKey,
 	type OverlayHandle,
@@ -265,8 +266,11 @@ class AskUserOverlayView implements Component {
 			// commit guard briefly so its trailing Enter never picks or submits an answer unread,
 			// while navigation and text editing still respond immediately.
 			this.inputGuardUntil = Math.max(this.inputGuardUntil, now + 250);
+			const kb = getKeybindings();
 			const isCommitKey =
 				matchesKey(data, "enter") ||
+				kb.matches(data, "tui.select.confirm") ||
+				kb.matches(data, "tui.input.submit") ||
 				data === "\n" ||
 				data === "\r" ||
 				(state.mode === "select" && question.multi_select === true && data === " ");
