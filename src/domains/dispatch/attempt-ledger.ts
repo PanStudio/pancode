@@ -125,10 +125,10 @@ export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "m
 	}
 }
 
-function seatProposalGuard(seat: AttemptLedgerSeat): LedgerProposalAnswer | null {
+function seatIngress(seat: AttemptLedgerSeat): LedgerIngress | { refusal: LedgerRefusalCode; reason: string } {
 	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
 	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };
-	return null;
+	return seat.ingress;
 }
 
 /**
@@ -141,9 +141,9 @@ export function proposeFromSeat(
 	flow: FlowRestrictionSet | undefined,
 	projectCwd: string,
 ): LedgerProposalAnswer {
-	const refused = seatProposalGuard(seat);
-	if (refused !== null) return refused;
-	const admitted = seat.ledger.propose(seat.ingress as LedgerIngress, proposal, flow);
+	const ingress = seatIngress(seat);
+	if ("refusal" in ingress) return ingress;
+	const admitted = seat.ledger.propose(ingress, proposal, flow);
 	if (!admitted.ok) return { refusal: admitted.code, reason: admitted.reason };
 	if (admitted.entry.body.kind === "review" && !admitted.entry.body.passed)
 		recordDispute(seat, admitted.entry, projectCwd);
@@ -196,9 +196,9 @@ export async function submitFromSeat(
 	flow: FlowRestrictionSet | undefined,
 	context: SubmitFromSeatContext,
 ): Promise<LedgerProposalAnswer> {
-	const refused = seatProposalGuard(seat);
-	if (refused !== null) return refused;
-	const precheck = seat.ledger.validateProposal(seat.ingress as LedgerIngress, proposal);
+	const ingress = seatIngress(seat);
+	if ("refusal" in ingress) return ingress;
+	const precheck = seat.ledger.validateProposal(ingress, proposal);
 	if (precheck !== null) return { refusal: precheck.code, reason: precheck.reason };
 	const worktree = context.taskWorktree;
 	if (worktree === undefined || !existsSync(worktree.path)) {
