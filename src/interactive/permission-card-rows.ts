@@ -68,13 +68,6 @@ function cachedDispatchPlan(
 	return { plan, scope };
 }
 
-/** A target row whose next row is out of view, marked so it cannot be read as the end of the command. */
-export function markContinued(row: string, width: number): string {
-	return visibleWidth(row) + 1 + visibleWidth(GLYPH.ellipsis) <= width
-		? `${row} ${GLYPH.ellipsis}`
-		: truncateToWidth(row, width, GLYPH.ellipsis, false);
-}
-
 /** The sealed plan text as rows, each field line wrapped on its own. */
 export function planTextRows(text: string, width: number): string[] {
 	return text.split(/\r?\n/u).flatMap((value) => {
@@ -293,6 +286,13 @@ export function islandParts(
 			: "";
 	const facts: Fact[] = [];
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
+	else if (view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
+		facts.push({
+			label: "mutation",
+			value:
+				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
+		});
+	}
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (plan !== null) {
@@ -391,13 +391,6 @@ export function islandBackRows(
 	});
 	if (presentation.reversibility === "limited" || presentation.reversibility === "unknown") {
 		facts.push({ label: "undo", value: reversibilityWords(presentation.reversibility) });
-	}
-	if (view.mutation === undefined && view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
-		facts.push({
-			label: "mutation",
-			value:
-				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
-		});
 	}
 	if (view.origin.kind === "worker") {
 		facts.push({ label: "asked by", value: `worker ${view.origin.agentId} (run ${view.origin.runId})` });
