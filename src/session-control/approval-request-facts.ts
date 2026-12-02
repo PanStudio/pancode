@@ -167,6 +167,10 @@ const APPROVAL_TASK_MAX_CHARS = 240;
 
 const APPROVAL_TASK_VIA_MAX_CHARS = 80;
 
+function redactApprovalText(text: string): string {
+	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
+}
+
 function clipTask(text: string): string {
 	const chars = Array.from(text);
 	return chars.length > APPROVAL_TASK_MAX_CHARS
@@ -220,7 +224,7 @@ function approvalTaskFact(
 	if (text === null) return undefined;
 	// Scrubbed as the call's title is, and ahead of the clip, which could otherwise cut a token into a piece no pattern
 	// recognizes: the operator's words often carry the very credential the call uses (M-53).
-	const bounded = clipTask(redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text))));
+	const bounded = clipTask(redactApprovalText(text));
 	if (bounded.trim().length === 0) return undefined;
 	const own =
 		turnId === undefined
@@ -270,7 +274,7 @@ export function approvalRequestTask(
 		if (text.trim().length > 0) return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
 	}
 	if (meta.operatorTask !== undefined) {
-		const text = clipTask(redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(meta.operatorTask))));
+		const text = clipTask(redactApprovalText(meta.operatorTask));
 		if (text.trim().length > 0) return { text };
 	}
 	return operatorTask?.(meta.turnId);
@@ -303,10 +307,7 @@ export function mainApprovalRequestView(
 		...(escapeProcessNote !== null ? [escapeProcessNote] : []),
 	];
 	const statedReason = asksToLeaveSandbox(decision) ? unsandboxedReason(call.args) : null;
-	const escapeReason =
-		statedReason === null
-			? ""
-			: redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(statedReason))).trim();
+	const escapeReason = statedReason === null ? "" : redactApprovalText(statedReason).trim();
 	return {
 		requestId: meta?.requestId ?? "permission-pending",
 		tool: call.tool,
