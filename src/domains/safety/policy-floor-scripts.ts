@@ -94,7 +94,6 @@ const YOLO_HELD_RULE_IDS: ReadonlySet<string> = new Set([
 	"skill-authority",
 	"dev-root-owned",
 	"nested-shell-depth",
-	"opaque-git-alias",
 ]);
 
 /** True for a block or settings confirmation the true-yolo evaluation keeps (#407). */
