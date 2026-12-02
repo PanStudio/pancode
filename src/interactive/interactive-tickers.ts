@@ -57,12 +57,6 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 
 	let taskRowShown = false;
 
-	/**
-	 * The board's summary is a dock row above the composer (fleet-dock.ts), never
-	 * an overlay, because a top-right island painted over transcript words. This
-	 * reports whether that row needs a repaint: while it shows, or the frame it
-	 * stops showing.
-	 */
 	const renderTaskIsland = (): boolean => {
 		wakeContextIslandTicker();
 		const rows = deps.dispatchBoardStore.activeRows().filter((row) => !isHelperRun(row));

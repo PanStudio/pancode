@@ -1,24 +1,26 @@
 An unattended PanCode run with JSON output
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == answer
 
 ~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
 exit 0
 ~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
-The test check reports 6 passing tests and 1 failure. The failing test is “absolute zero”: `kelvinToCelsius(0)` throws `RangeError`.
+Done: 6 of 7 tests pass; 1 fails.
+
+The failing test is "absolute zero: 0 K = -273.15°C = -459.67°F" (calibration.test.mjs:19). It throws `RangeError: Kelvin temperature 0 is below absolute zero` from `kelvinToCelsius` at temperature.mjs:22. The test expects 0 K to convert, so the guard at that line appears to reject the boundary value. I have not read temperature.mjs, so that cause is unconfirmed. I made no changes.
 ~/projects/calibration-lab $
 
 == run-end
 
   "tools": {
-    "calls": 3,
+    "calls": 2,
     "refused": 0,
     "writes": 0
   },
   "safety": {
     "decisions": {
-      "allowed": 3,
+      "allowed": 2,
       "blocked": 0,
       "guardBlocked": 0,
       "permissionRequested": 0
@@ -35,9 +37,9 @@ The test check reports 6 passing tests and 1 failure. The failing test is “abs
     "undelivered": []
   },
   "timings": {
-    "sessionReadyMs": 938,
-    "firstRequestMs": 2212,
-    "firstTokenMs": 5320
+    "sessionReadyMs": 724,
+    "firstRequestMs": 1811,
+    "firstTokenMs": 5176
   }
 }
 ~/projects/calibration-lab $

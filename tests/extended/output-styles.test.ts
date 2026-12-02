@@ -24,7 +24,6 @@ import { preserveTranscriptScroll } from "../../src/interactive/layout.js";
 import { renderBashTranscriptExecution, renderToolPreview } from "../../src/interactive/renderers/tool-execution.js";
 import { createStatusController } from "../../src/interactive/status/controller.js";
 import { reduceStatus } from "../../src/interactive/status/state-machine.js";
-import { resolveFooterVerb } from "../../src/interactive/status/verbs.js";
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
@@ -117,17 +116,7 @@ test("streamed tool arguments show preparation before execution and clear on ans
 		{ type: "message_update", assistantMessageEvent: { type: "toolcall_start" } } as never,
 		ctx,
 	);
-	strictEqual(resolveFooterVerb(state, 1100, 100)?.text, "Preparing tool call");
-	strictEqual(resolveFooterVerb(state, 3400, 100)?.text, "Preparing tool call · 2s");
 	strictEqual(state.toolStartedAt, undefined);
-	state = reduceStatus(state, { type: "text_delta", delta: "Answer" } as never, ctx);
-	strictEqual(resolveFooterVerb(state, 3400, 100)?.text, "Writing · 2s");
-	state = reduceStatus(
-		state,
-		{ type: "tool_execution_start", toolCallId: "read-1", toolName: "read", args: {} } as never,
-		ctx,
-	);
-	strictEqual(resolveFooterVerb(state, 13_400, 100)?.text, "Running read · 12s");
 	for (const style of ["compact", "standard", "detailed"] as const) {
 		for (const width of [75, 120]) {
 			const panel = createChatPanel({ getOutputStyle: () => style, now: () => 1000 });

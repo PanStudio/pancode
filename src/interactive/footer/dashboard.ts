@@ -136,8 +136,7 @@ export interface FooterDashboardDeps {
 	contextProgress?: Component;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
-	/** True while a permission approval card is open, including idle slash dispatches like `/council`. */
-	isApprovalOpen?: () => boolean;
+	isApprovalDocked?: () => boolean;
 	dismissKeyLabel?: string;
 	now?: () => number;
 	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
@@ -160,6 +159,7 @@ export interface FooterDashboardRenderState {
 	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
+	approvalDocked?: boolean;
 	keyHintFacts?: KeyHintFacts;
 	background?: ReadonlyArray<BackgroundCall>;
 	welcomeVisible?: boolean;
@@ -199,8 +199,6 @@ export interface FooterDashboardRenderState {
 	fleetBandVisible?: boolean;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	fleetBoardOpen?: boolean;
-	/** True while a permission approval card is open on screen. */
-	approvalOpen?: boolean;
 	/** Optional whisper cue for idle Row 2 right slot. */
 	whisper?: string | null;
 	/** Optional one-time contextual moment for Row 2 (takes precedence over whisper cue). */
@@ -268,7 +266,6 @@ class FooterView extends Text {
 	private composedTierRev = -1;
 	private composedWelcome = false;
 	private composedFleetBoard = false;
-	private composedApproval = false;
 	private composedDeckRev = -1;
 	private composedTimeBucket = "";
 	private composedExtKey = "";
@@ -280,7 +277,6 @@ class FooterView extends Text {
 		private readonly getFactsRev: () => number = () => 0,
 		private readonly getWelcome: () => boolean = () => false,
 		private readonly getFleetBoard: () => boolean = () => false,
-		private readonly getApproval: () => boolean = () => false,
 		private readonly getDeckRev: () => number = () => 0,
 		private readonly getTimeBucket: () => string = () => "0",
 		private readonly getExtKey: (width: number) => string = () => "",
@@ -300,7 +296,6 @@ class FooterView extends Text {
 		this.composedTierRev = tierRevision();
 		this.composedWelcome = this.getWelcome();
 		this.composedFleetBoard = this.getFleetBoard();
-		this.composedApproval = this.getApproval();
 		this.composedDeckRev = this.getDeckRev();
 		this.composedTimeBucket = this.getTimeBucket();
 		this.composedExtKey = this.getExtKey(width);
@@ -322,7 +317,6 @@ class FooterView extends Text {
 			this.composedTierRev !== tierRevision() ||
 			this.getWelcome() !== this.composedWelcome ||
 			this.getFleetBoard() !== this.composedFleetBoard ||
-			this.getApproval() !== this.composedApproval ||
 			this.getDeckRev() !== this.composedDeckRev ||
 			this.getTimeBucket() !== this.composedTimeBucket ||
 			this.getExtKey(width) !== this.composedExtKey
@@ -345,7 +339,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
 	const welcomeOpen = () => deps.getWelcomeVisible?.() === true;
 	const fleetBoardOpenProbe = () => deps.isFleetBoardOpen?.() === true;
-	const approvalOpenProbe = () => deps.isApprovalOpen?.() === true;
 	let deckOverrideRev = 0;
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
 	// background call, or expiring notice) so idle keystrokes return `"0"` in O(1) without reading `Date.now()`.
@@ -369,7 +362,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		() => facts.currentRevision,
 		welcomeOpen,
 		fleetBoardOpenProbe,
-		approvalOpenProbe,
 		() => deckOverrideRev,
 		timeBucket,
 		extKey,
@@ -432,7 +424,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const profile = peekHarnessProfile().profile;
 		const rows = terminalRows();
 		const fleetBoardOpen = deps.isFleetBoardOpen?.() === true;
-		const approvalOpen = deps.isApprovalOpen?.() === true;
 		const deckOpen = desiredDeckOpen(snapshot.tier, welcomeVisible) && !isDeckAutoHidden(width, rows, keyContext);
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";
 		if (snapshot.activity.lastTurn !== null && snapshot.activity.lastTurn !== seenLastTurn) {
@@ -461,7 +452,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const fleetBandVisible = deps.fleetBand?.isVisible() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
-		const baseState = projectFooterRenderState(snapshot, {
+		const projected = projectFooterRenderState(snapshot, {
 			width,
 			now,
 			welcomeVisible,
@@ -473,12 +464,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			compactKeysDoor,
 			fleetBandVisible,
 			fleetBoardOpen,
-			approvalOpen,
 			...(extensionFacts.length > 0 ? { extensionFacts } : {}),
 			...(workspace ? { workspaceLine: workspace } : {}),
 			...(keyContext ? { keyContext } : {}),
 			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts() } : {}),
 		});
+		const baseState = deps.isApprovalDocked?.() === true ? { ...projected, approvalDocked: true } : projected;
 		const moment = !deckOpen ? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null) : null;
 		if (moment !== null && !recordedMoments.has(moment.id)) {
 			recordedMoments.add(moment.id);

@@ -1,22 +1,20 @@
 PanCode doctor on a fresh install
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.6. Each section is the terminal screen at that moment.
 
 == repaired
 
-~ $ pancode doctor --fix
-WARN chat                   cannot run yet: no model target is configured; run `pancode configure` to choose one
-OK   PanCode version        0.9.1
-WARN external tool herdr    pane host 0.9.5 is not installed; run `pancode panes install`
+WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
+WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
+doctor --fix repaired 5 items; 4 remaining rows need operator action; run the command named on each row
 chat is not set up: run `pancode configure`
-2 rows need attention, 44 checks passed, 13 notes; `pancode doctor --verbose` prints every row
+4 rows need attention, 42 checks passed, 10 notes; `pancode doctor --verbose` prints every row
 ~ $
 
 == healthy
 
-~ $ pancode doctor
-WARN chat                   cannot run yet: no model target is configured; run `pancode configure` to choose one
-OK   PanCode version        0.9.1
 WARN external tool herdr    pane host 0.9.5 is not installed; run `pancode panes install`
+WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
+WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
 chat is not set up: run `pancode configure`
-2 rows need attention, 42 checks passed, 13 notes; `pancode doctor --verbose` prints every row
+4 rows need attention, 40 checks passed, 10 notes; `pancode doctor --verbose` prints every row
 ~ $

@@ -550,7 +550,7 @@ export function sublineParts(
 				? stoppingGlyph(meta)
 				: status === "running" && row.spec.class === "interaction"
 					? // The person owns this wait: a ticking `● 5.7s` read as PanCode still working on it (HS11).
-						` ${theme.fg("attentionRail", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
+						` ${theme.fg("attention", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
 					: // A failed batch keeps its elapsed at every tier too, then ends on its state.
 						statusGlyph(status, status === "error" && tallied ? { ...meta, policy: undefined } : meta);
 	const reason = refusalReason(status, meta);

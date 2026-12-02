@@ -211,6 +211,18 @@ if (manifest.files.length !== catalog.length)
 // documentation commit is not published yet; the manifest keeps the real pin.
 const ref = (product.linkRef ?? source.ref).split("/").map(encodeURIComponent).join("/");
 const repository = product.repository.replace(/\/$/, "");
+// The badge's release-notes link: the CHANGELOG section of this version, by GitHub's heading anchor. A changelog
+// without that section leaves the badge without the link.
+const releaseHeading = (await readFile(join(root, "..", "CHANGELOG.md"), "utf8"))
+	.split("\n")
+	.find((line) => line.startsWith(`## ${product.version} `))
+	?.slice(3);
+const releaseNotes =
+	releaseHeading &&
+	`${repository}/blob/${ref}/CHANGELOG.md#${releaseHeading
+		.toLowerCase()
+		.replace(/[^\w\- ]/g, "")
+		.replaceAll(" ", "-")}`;
 const sourceMap = new Map([
 	...index.map((item) => [item.source, docUrl(item.path)]),
 	...articles.map((item) => [`site/${item.folder}/${item.source}`, item.url]),
@@ -539,6 +551,9 @@ function shell(html, path, title, description, type, options) {
 		.replaceAll("<!-- version -->", escapeHtml(product.version))
 		.replaceAll("<!-- published-version -->", escapeHtml(product.publishedVersion))
 		.replace("<!-- version-source -->", `${repository}/tree/${ref}`)
+		.replace(/ ?<a class="release" href="<!-- release-notes -->">[\s\S]*?<\/a>/, (link) =>
+			releaseNotes ? link.replace("<!-- release-notes -->", releaseNotes) : "",
+		)
 		.replaceAll("<!-- source-blob -->", `${repository}/blob/${ref}`)
 		// Open and close together: a transcript <pre> carries a class and must not gain a stray </div>.
 		.replace(
