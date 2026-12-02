@@ -26,7 +26,7 @@ import { selectProjectPreload } from "../context/index.js";
 import { renderProjectContextFragment } from "../context/pancode-md.js";
 import type { SisterRepositoryRules } from "../context/sister-repository.js";
 import { WORKER_CONTEXT_PREAMBLE } from "../context/worker/select.js";
-import { workerPermitLine, workerSafetyOneLiner } from "../prompts/compiler.js";
+import { renderWorkerReadOnlySection, workerPermitLine, workerSafetyOneLiner } from "../prompts/compiler.js";
 import type { RuntimeDescriptor } from "../providers/index.js";
 import type { WorkerPermit, workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import { type LedgerAssignment, renderPeerBoard } from "./agent-ledger.js";
@@ -708,17 +708,8 @@ export function buildDynamicPromptMessages(
 		messages.push({ id: "dispatch-safety-posture", body, contentHash: sha256Hex(body) });
 	}
 	if (dynamicContext.readOnly === true) {
-		const extraRoots = req.extraReadRoots ?? [];
-		const body = [
-			"# Read-only run",
-			"This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace. Do not write files or read outside the workspace. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
-			...(extraRoots.length > 0
-				? [
-						`Operator-approved external read-only root(s) for this run (inspection permitted in addition to the workspace; never write to them):\n${extraRoots.map((root) => `- ${root}`).join("\n")}`,
-					]
-				: []),
-		].join("\n\n");
-		messages.push({ id: "dispatch-read-only", body, contentHash: sha256Hex(body) });
+		const body = renderWorkerReadOnlySection(req.extraReadRoots);
+		if (body.length > 0) messages.push({ id: "dispatch-read-only", body, contentHash: sha256Hex(body) });
 	}
 	// The scope rides in a task message, as the session's does in its reminder,
 	// so the compiled worker prompt does not vary with it (#422).
