@@ -39,6 +39,7 @@ import { animationStep, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
+import { renderDecisionHistory } from "./decision-history.js";
 import { renderDeckDrawer } from "./deck-drawer.js";
 import { type ExtensionFact, extensionFactsKey } from "./extension-facts.js";
 import type { FleetBand } from "./fleet-band.js";
@@ -111,6 +112,7 @@ export interface FooterDashboardDeps {
 	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
+	getHistorySessionId?: () => string | null;
 	getLastTurnSummary?: () => TurnSummary | null;
 	getExtensionStats?: () => { active: number; installed: number };
 	getContextState?: () => ContextState;
@@ -210,6 +212,7 @@ export interface FooterDashboardPanel extends FooterPanel {
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
 	toggleExpanded(): FooterDashboardMode;
+	decisionHistory?: { available(): boolean; pinned(): boolean; toggle(): void };
 	dispose(): void;
 }
 
@@ -339,6 +342,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
 	const welcomeOpen = () => deps.getWelcomeVisible?.() === true;
 	const fleetBoardOpenProbe = () => deps.isFleetBoardOpen?.() === true;
+	let pinnedHistorySession: string | null = null;
+	const historySession = (): string | null => {
+		if (pinnedHistorySession !== null && pinnedHistorySession !== deps.getHistorySessionId?.())
+			pinnedHistorySession = null;
+		return pinnedHistorySession;
+	};
 	let deckOverrideRev = 0;
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
 	// background call, or expiring notice) so idle keystrokes return `"0"` in O(1) without reading `Date.now()`.
@@ -352,8 +361,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const extKey = (width: number): string => {
 		const extFacts = deps.getExtensionFacts?.();
 		const ws = deps.getWorkspaceLine?.(width);
-		if ((!extFacts || extFacts.length === 0) && !ws) return "";
-		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}`;
+		const history = historySession() !== null && deps.isApprovalDocked?.() !== true;
+		if ((!extFacts || extFacts.length === 0) && !ws && !history) return "";
+		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}`;
 	};
 	const view = new FooterView(
 		(width, refreshFacts) => composeFooter(width, refreshFacts),
@@ -503,7 +513,20 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 					capabilityMapKey: capabilityMap.key,
 				})
 			: [];
-		const lines = [...alertRows, ...fleetRows, ...contextProgressRows, ...panel, ...bodyRows, ...lifecycleLine];
+		const historyId = historySession();
+		const history =
+			historyId !== null && rows >= 20 && width >= 40 && baseState.approvalDocked !== true
+				? renderDecisionHistory(historyId, width)
+				: [];
+		const lines = [
+			...alertRows,
+			...fleetRows,
+			...contextProgressRows,
+			...panel,
+			...history,
+			...bodyRows,
+			...lifecycleLine,
+		];
 		// Report combined footer stack height (alert + fleet band + deck + status line) so docks above size accurately.
 		deps.onHeightChange?.(Math.max(1, lines.length));
 		return lines;
@@ -545,6 +568,14 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			const next = !desiredDeckOpen(tier, welcomeOpen());
 			setExpanded(next);
 			return isExpanded() ? "open" : "closed";
+		},
+		decisionHistory: {
+			available: () => (deps.getHistorySessionId?.() ?? null) !== null,
+			pinned: () => historySession() !== null,
+			toggle() {
+				pinnedHistorySession = historySession() === null ? (deps.getHistorySessionId?.() ?? null) : null;
+				refresh();
+			},
 		},
 		dispose() {
 			disposed = true;

@@ -41,12 +41,18 @@ function workerConsequenceLines(value: unknown): string[] {
 	return lines;
 }
 
-function workerEscalationEntry(payload: PermissionRequestedPayload, autonomy: string): WorkerEscalationEntry | null {
+function workerEscalationEntry(
+	payload: PermissionRequestedPayload,
+	autonomy: string,
+	foreign: boolean,
+): WorkerEscalationEntry | null {
 	const runId = liveWorkerEscalationRunId(payload);
 	if (runId === null || typeof payload.requestId !== "string") return null;
 	const consequence = workerConsequenceLines(payload.consequence);
 	return {
 		runId,
+		...(payload.sessionId === undefined ? {} : { sessionId: payload.sessionId }),
+		...(foreign ? { foreign: true } : {}),
 		requestId: payload.requestId,
 		agentId: typeof payload.agentId === "string" ? payload.agentId : "worker",
 		tool: typeof payload.tool === "string" ? payload.tool : "unknown",
@@ -327,8 +333,8 @@ export function createWorkerEscalations(
 		deps.requestRender();
 	};
 
-	const onWorkerRequested = (payload: PermissionRequestedPayload): void => {
-		const entry = workerEscalationEntry(payload, deps.getAutonomy());
+	const onWorkerRequested = (payload: PermissionRequestedPayload, foreign = false): void => {
+		const entry = workerEscalationEntry(payload, deps.getAutonomy(), foreign);
 		if (!entry) return;
 		if (!markPermissionRequestSurfaced(announcedWorkerRequestIds, entry.requestId)) return;
 		armWorkerCountdown(entry);
@@ -341,7 +347,7 @@ export function createWorkerEscalations(
 		workerQueue.push(entry);
 		maybeOpen();
 	};
-	const unsubscribeWorker = deps.bus.subscribe("approval.requested", onWorkerRequested);
+	const unsubscribeWorker = deps.bus.subscribe("approval.requested", (payload) => onWorkerRequested(payload));
 	// An ask another PanCode process holds on this state directory (cross-process fleet state): the same card, and when
 	// it settles there, whoever answered, it leaves this one.
 	const unsubscribeForeignWorker = deps.bus.subscribe("approval.foreign_changed", (change) => {
@@ -351,7 +357,7 @@ export function createWorkerEscalations(
 				announcedWorkerRequestIds.delete(change.request.requestId);
 				expiredWorkerRequestIds.delete(change.request.requestId);
 			}
-			onWorkerRequested(change.request);
+			onWorkerRequested(change.request, true);
 			return;
 		}
 		const { requestId, status, decidedBy } = change.resolved;

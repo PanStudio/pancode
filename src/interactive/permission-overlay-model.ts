@@ -9,15 +9,14 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	workerAuthorityWords,
 } from "../core/views/approval-words.js";
-import { credentialedCallKind } from "../domains/safety/call-consequence.js";
 import {
 	classifyDecisionPresentation,
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
-import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
 import type { IslandRisk } from "./decision-island.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
@@ -52,17 +51,7 @@ export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWin
 
 /** Three-step risk scale: error (escape/destructive/outward/credentials), info (read/sandboxed/previewable workspace write), warning otherwise. */
 export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
-	const destructive = !["read", "write", "execute", "dispatch"].includes(view.actionClass);
-	const escapes =
-		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
-	if (escapes || destructive || view.exposure === "outward" || credentialedCallKind(view.consequence) !== null) {
-		return "error";
-	}
-	const contained =
-		view.actionClass === "read" ||
-		(view.actionClass === "execute" && view.sandboxed === true) ||
-		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
-	return contained ? "info" : "warning";
+	return approvalRisk(approvalRiskInputs(view));
 }
 
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
