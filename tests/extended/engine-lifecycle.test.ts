@@ -218,7 +218,7 @@ function buildRun(
 	});
 	fixture.agent = handle.agent;
 	// Mirrors src/session-control/turn-runtime.ts: the continuation guard installs as
-	// `prepareNextTurn` and inspects the agent-state tail exactly as
+	// `prepareNextTurnWithContext` and inspects the agent-state tail exactly as
 	// postToolContinuationGuard does.
 	handle.agent.prepareNextTurnWithContext = async () => {
 		const messages = handle.agent.state.messages;
