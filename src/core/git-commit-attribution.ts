@@ -42,7 +42,7 @@ const AUTHOR_MANAGED_ENV = "PANCODE_GIT_AUTHOR_MANAGED";
 /** Present iff this environment carries PanCode's command-scope core.hooksPath pair; holds the count below it. */
 const CONFIG_BASE_COUNT_ENV = "PANCODE_GIT_CONFIG_BASE_COUNT";
 const DEFAULT_HOOKS_EQUIVALENT_ENV = "PANCODE_GIT_DEFAULT_HOOKS_EQUIVALENT";
-const MANAGED_HOOK_VERSION = 12;
+const MANAGED_HOOK_VERSION = 13;
 const DIAGNOSTIC_MAX_CHARS = 300;
 const COUNT = /^(?:0|[1-9][0-9]*)$/u;
 const reportedDiagnostics = new Set<string>();
@@ -314,10 +314,7 @@ hook_name=$(basename "$0")
 
 base_count=$${CONFIG_BASE_COUNT_ENV}
 case "$base_count" in
-  '' | *[!0-9]*)
-    printf '%s\\n' '[pancode:attribution] invalid managed hook environment' >&2
-    exit 0
-    ;;
+  '' | *[!0-9]*) exit 0 ;;
   0) unset GIT_CONFIG_COUNT ;;
   *)
     GIT_CONFIG_COUNT=$base_count
