@@ -51,7 +51,7 @@ import {
 } from "../repetition-detector.js";
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
 import type { CallTelemetry } from "./calls.js";
-import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
+import { type AgentBuildScope, type SettledToolOutcome, settleTerminalToolTurn } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
 import type { StallWatchdog } from "./watchdog.js";
 
@@ -67,6 +67,43 @@ function isCollectedBatchResult(toolName: string, result: unknown): boolean {
 		details.complete === true &&
 		details.collected === true
 	);
+}
+
+function enrichToolExecutionEnd(
+	event: Extract<AgentEvent, { type: "tool_execution_end" }>,
+	durationMs: number | undefined,
+	notRun: boolean,
+	protocolRetry: boolean,
+	admission: SettledToolOutcome | undefined,
+): Extract<AgentEvent, { type: "tool_execution_end" }> {
+	return {
+		...event,
+		...(durationMs !== undefined ? { durationMs } : {}),
+		resultSummary: toolResultSummary(event.result),
+		...(notRun ? { notRun: "output_limit" } : {}),
+		...(protocolRetry ? { protocolRetry: true } : {}),
+		...(admission === undefined
+			? {}
+			: {
+					outcome: admission.outcome,
+					// The registry's per-call classification and admission
+					// decision. Headless receipts count safety decisions and
+					// tell a successful write from any other success with
+					// these, the same facts a worker's receipt is built from.
+					...(admission.actionClass === undefined ? {} : { actionClass: admission.actionClass }),
+					...(admission.decision === undefined ? {} : { decision: admission.decision }),
+					...(admission.deniedPark === true ? { deniedPark: true } : {}),
+					...(admission.redundantRepeat === true ? { redundantRepeat: true } : {}),
+					...(admission.ruleId === undefined ? {} : { ruleId: admission.ruleId }),
+					...(admission.reasonCode === undefined ? {} : { reasonCode: admission.reasonCode }),
+					...(admission.policySource === undefined ? {} : { policySource: admission.policySource }),
+					...(admission.autoApproved === undefined ? {} : { autoApproved: admission.autoApproved }),
+					...(admission.reason === undefined ? {} : { blockReason: admission.reason }),
+					...(admission.denial === undefined ? {} : { denial: admission.denial }),
+					// A verify call naming a check that does not exist ran nothing; a headless receipt must not seal it as a failed check.
+					...(admission.unresolved === true ? { unresolved: true } : {}),
+				}),
+	} as Extract<AgentEvent, { type: "tool_execution_end" }>;
 }
 
 export function createAgentEventHandler(
@@ -85,7 +122,10 @@ export function createAgentEventHandler(
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
-			scope.runTurnId = state.activeUserTurnId;
+			scope.runTurnId =
+				state.activeUserTurnId === null
+					? null
+					: (scope.rt.steeredTurns.get(state.activeUserTurnId) ?? state.activeUserTurnId);
 			// The last run's request says nothing about this one until this one is sent.
 			state.modelRequest = null;
 		}
@@ -163,34 +203,7 @@ export function createAgentEventHandler(
 			// seconds of reading rendered it as a 31-second command.
 			const engineSpan = startedAt === undefined ? undefined : Math.round(Math.max(0, eventClock - startedAt));
 			const durationMs = admission?.durationMs ?? engineSpan;
-			enrichedEvent = {
-				...event,
-				...(durationMs !== undefined ? { durationMs } : {}),
-				resultSummary: toolResultSummary(event.result),
-				...(notRun ? { notRun: "output_limit" } : {}),
-				...(protocolRetry ? { protocolRetry: true } : {}),
-				...(admission === undefined
-					? {}
-					: {
-							outcome: admission.outcome,
-							// The registry's per-call classification and admission
-							// decision. Headless receipts count safety decisions and
-							// tell a successful write from any other success with
-							// these, the same facts a worker's receipt is built from.
-							...(admission.actionClass === undefined ? {} : { actionClass: admission.actionClass }),
-							...(admission.decision === undefined ? {} : { decision: admission.decision }),
-							...(admission.deniedPark === true ? { deniedPark: true } : {}),
-							...(admission.redundantRepeat === true ? { redundantRepeat: true } : {}),
-							...(admission.ruleId === undefined ? {} : { ruleId: admission.ruleId }),
-							...(admission.reasonCode === undefined ? {} : { reasonCode: admission.reasonCode }),
-							...(admission.policySource === undefined ? {} : { policySource: admission.policySource }),
-							...(admission.autoApproved === undefined ? {} : { autoApproved: admission.autoApproved }),
-							...(admission.reason === undefined ? {} : { blockReason: admission.reason }),
-							...(admission.denial === undefined ? {} : { denial: admission.denial }),
-							// A verify call naming a check that does not exist ran nothing; a headless receipt must not seal it as a failed check.
-							...(admission.unresolved === true ? { unresolved: true } : {}),
-						}),
-			} as typeof event;
+			enrichedEvent = enrichToolExecutionEnd(event, durationMs, notRun, protocolRetry, admission);
 		} else if (event.type === "agent_end") {
 			// The engine's failure path (an abort or a thrown provider error)
 			// replaces the run's message window with one synthetic zero-usage
@@ -232,10 +245,11 @@ export function createAgentEventHandler(
 				enrichedEvent.type === "agent_end" && state.activeInterruptReason !== null
 					? state.activeInterruptAbortReason
 					: null;
-			if (state.activeUserTurnId || abortReason !== null)
+			const turnId = scope.runTurnId ?? state.activeUserTurnId;
+			if (turnId || abortReason !== null)
 				enrichedEvent = {
 					...enrichedEvent,
-					...(state.activeUserTurnId ? { turnId: state.activeUserTurnId } : {}),
+					...(turnId ? { turnId } : {}),
 					...(abortReason !== null ? { pancodeAbortReason: abortReason } : {}),
 				} as unknown as typeof enrichedEvent;
 		}
@@ -470,6 +484,9 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "message_end") {
 			persistence.appendQueuedUserTurn(enrichedEvent.message);
+			// A drained steer just moved the active turn; a later run of this turn starts under the turn this one did.
+			if (scope.runTurnId !== null && state.activeUserTurnId !== null && state.activeUserTurnId !== scope.runTurnId)
+				scope.rt.steeredTurns.set(state.activeUserTurnId, scope.runTurnId);
 			const isAssistant = enrichedEvent.message?.role === "assistant";
 			if (isAssistant) scope.pendingTerminalToolResult = null;
 			const timing: AssistantCallTiming | null =

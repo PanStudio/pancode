@@ -176,7 +176,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		if (!facts || !deps.telemetry || owner?.sessionId !== deps.sessionOrigin?.()?.id) return;
 		// A call belongs to the turn its lease was taken for, never to whichever turn is active when it settles,
 		// including a stream that settles after its run ended (#434).
-		const turnId = owner?.turnId && (scope.rt.steeredTurns.get(owner.turnId) ?? owner.turnId);
+		const turnId = owner?.turnId;
 		if (turnId) scope.rt.turnCalls.set(turnId, [...(scope.rt.turnCalls.get(turnId) ?? []), facts]);
 		if (!scope.currentRun()) return;
 	};
@@ -272,13 +272,11 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 	const openModelCall = async (): Promise<void> => {
 		const origin = deps.sessionOrigin?.();
 		if (!origin || !deps.telemetry?.acquireTelemetrySession) return;
-		const leaseTurnId = state.activeUserTurnId;
-		if (scope.runTurnId !== null && leaseTurnId !== null && leaseTurnId !== scope.runTurnId)
-			scope.rt.steeredTurns.set(leaseTurnId, scope.rt.steeredTurns.get(scope.runTurnId) ?? scope.runTurnId);
+		// A steer moves the active turn to its own entry; the run's calls stay under the turn it started under (bt-26 N2h).
 		scope.journalLease = await deps.telemetry.acquireTelemetrySession(
 			origin,
 			mainAgent(origin.id),
-			leaseTurnId ?? undefined,
+			scope.runTurnId ?? state.activeUserTurnId ?? undefined,
 		);
 		const compiled = context.compiledSessionPrompt?.();
 		const compile = context.promptCompileRecord?.();
