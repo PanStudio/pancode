@@ -28,11 +28,12 @@ import {
  * made {@link SCOUT_NUDGE_READ_THRESHOLD} succeeded read-class calls inside the
  * workspace that between them touch {@link SCOUT_NUDGE_AREA_THRESHOLD} or more
  * distinct top-level directories, and no dispatch call ran this turn, one
- * host-framed note on the read that crossed the line suggests one parallel
- * scout dispatch with one task per area. A turn that already changed the
- * workspace (a typed edit, write or patch, or a dispatch that mutated it) is
- * implementing, not surveying, and is never nudged; dot directories such as
- * `.pancode/` are not areas (C-21).
+ * host-framed note at that tool batch's boundary suggests one parallel scout
+ * dispatch with one task per area. Riding the read's own result, behind the
+ * file it returned, the note drew a dispatch once in 25 firings. A turn that
+ * already changed the workspace (a typed edit, write or patch, or a dispatch
+ * that mutated it) is implementing, not surveying, and is never nudged; dot
+ * directories such as `.pancode/` are not areas (C-21).
  *
  * Typed signals only: the tool's read class and its path arguments. Bash is
  * never counted, because its scope lives in command text (#431). The turn must
@@ -156,7 +157,9 @@ export function createScoutNudgeRegistration(deps: { workspaceRoot?: () => strin
 			if (area !== null) turn.areas.add(area);
 			if (turn.reads < SCOUT_NUDGE_READ_THRESHOLD || turn.areas.size < SCOUT_NUDGE_AREA_THRESHOLD) return NONE;
 			turn.advised = true;
-			return [{ kind: "annotate_tool_result", message: buildScoutNudgeMessage([...turn.areas]), severity: "info" }];
+			return [
+				{ kind: "inject_reminder", message: buildScoutNudgeMessage([...turn.areas]), severity: "info", audience: "model" },
+			];
 		},
 	};
 }

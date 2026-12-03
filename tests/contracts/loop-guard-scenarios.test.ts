@@ -75,6 +75,13 @@ const poll = (result: GuardResult): GuardCall => ({
 	result,
 });
 const stateful = (output: string): GuardCall => ({ tool: "extension_wtfp__next_step", args: {}, result: { output } });
+/** An unchanged peer board or run status, read `waitMs` after the previous read. */
+const shared = (tool: "ledger" | "monitor" | "bash", waitMs: number): GuardCall => ({
+	tool,
+	args: tool === "ledger" ? { action: "read" } : tool === "monitor" ? { run_id: "run-1" } : { command: "ls .board" },
+	waitMs,
+	result: { output: "board as of sequence 4 (open; delivered snapshot)" },
+});
 const pollGuard = { turnBlockBudget: 2, turnSynthesisLockout: true };
 
 test("loop guard repeat credit: a slow or changing repeat runs on, a fast identical one blocks (#445, F-C13)", () => {
@@ -156,6 +163,28 @@ test("loop guard repeat credit: a slow or changing repeat runs on, a fast identi
 				[0, /the same bash command returned byte-identical output 2 times in a row\. Change the command or stop/u],
 				[0, /limit|offset|size argument/u, false],
 			],
+		},
+		...(["ledger", "monitor"] as const).map((tool) => ({
+			name: `lets ${tool} poll shared state that stays unchanged while 5 s or more pass between reads (307)`,
+			guard: pollGuard,
+			calls: times(6, (index) => shared(tool, index === 0 ? 0 : 22_000 + index * 2_000)),
+			admitted: each(6, true),
+		})),
+		{
+			name: "still blocks a fast third read of an unchanged board and never claims the next read returns the same text",
+			guard: pollGuard,
+			calls: [0, 4_999, 4_999].map((waitMs) => shared("ledger", waitMs)),
+			admitted: [true, true, false],
+			reasons: [
+				[0, /loop detected: ledger was called 3 times/u],
+				[0, /returns the same text/u, false],
+			],
+		},
+		{
+			name: "gives a fast bash read no credit for the wall time between calls",
+			guard: pollGuard,
+			calls: [0, 25_000, 25_000].map((waitMs) => shared("bash", waitMs)),
+			admitted: [true, true, false],
 		},
 		{
 			name: "blocks once a changing tool settles on one result",
@@ -861,6 +890,7 @@ test("read-streak decision gate: an unattended streak past every note refuses re
 	const first = gated("g1");
 	strictEqual(first[0]?.kind, "block_tool");
 	ok(first[0]?.kind === "block_tool" && first[0].reason.startsWith("[PanCode] 80 read-only calls in a row"));
+	ok(first[0]?.kind === "block_tool" && !first[0].reason.includes("dispatch"));
 	// A sibling in the same round is the same refused round; a check is no reset and keeps the gate armed.
 	strictEqual(gated("g1")[0]?.kind, "block_tool");
 	hook("after_tool", ToolNames.Bash, { command: "pnpm test" }, "c1");
@@ -870,12 +900,13 @@ test("read-streak decision gate: an unattended streak past every note refuses re
 	strictEqual(gated("g3")[0]?.kind, "block_tool");
 	strictEqual(stalls.length, 1);
 	ok(stalls[0]?.startsWith("80 read-only calls in a row"));
-	// A turn admitted past the halt starts a fresh streak, even as a continuation.
-	start("continuation");
+	// A turn admitted past the halt starts a fresh streak, even as a continuation; one that can dispatch is offered a scout.
+	start("continuation", { activeCapabilityNames: `${writer},${ToolNames.Dispatch}` });
 	deepStrictEqual(gated("fresh"), []);
 	// A recorded plan disarms the gate until a new streak spends its notes again.
 	reads(80, 100);
-	strictEqual(gated("g4")[0]?.kind, "block_tool");
+	const scout = gated("g4")[0];
+	ok(scout?.kind === "block_tool" && scout.reason.includes("dispatch a scout for what is still unknown"));
 	hook("after_tool", ToolNames.Tasks, { action: "plan" }, "p1");
 	deepStrictEqual(gated("g5"), []);
 	// A turn that cannot write is gated with its answer wording once its one note is spent.

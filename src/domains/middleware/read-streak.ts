@@ -131,6 +131,8 @@ interface TurnSurface {
 	canWrite: boolean;
 	canPlan: boolean;
 	canAsk: boolean;
+	/** The notes offer a scout; a started dispatch is progress and resets the streak. */
+	canDispatch?: boolean;
 }
 
 interface StreakState {
@@ -173,6 +175,7 @@ function firstNote(count: number, surface: TurnSurface): string {
 		"make the edit",
 		...(surface.canPlan ? ["record the plan with tasks"] : []),
 		...(surface.canAsk ? ["ask the one question that blocks you"] : []),
+		...(surface.canDispatch ? ["dispatch a scout for what is still unknown"] : []),
 	];
 	return (
 		`[PanCode] ${count} read-only calls in a row with no ${progressNouns(surface)}. ` +
@@ -186,6 +189,7 @@ function secondNote(count: number, surface: TurnSurface, folded: boolean): strin
 	const actions = [
 		"Make the smallest edit you can defend now",
 		...(surface.canPlan ? ["record the plan with tasks"] : []),
+		...(surface.canDispatch ? ["dispatch a scout for what is still unknown"] : []),
 		"state plainly what blocks you and stop",
 	];
 	return (
@@ -212,6 +216,7 @@ function turnSurface(input: MiddlewareHookInput): TurnSurface {
 		canWrite: !scopedAway && (turnCanCallTool(input, ToolNames.Edit) || turnCanCallTool(input, ToolNames.Write)),
 		canPlan: turnCanCallTool(input, ToolNames.Tasks),
 		canAsk: turnCanCallTool(input, ToolNames.AskUser),
+		canDispatch: turnCanCallTool(input, ToolNames.Dispatch),
 	};
 }
 

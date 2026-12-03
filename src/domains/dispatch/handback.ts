@@ -8,7 +8,7 @@
  *
  * Answer: the parent's view of a run's answer is fixed at dispatch. A batch shares ANSWER_BUDGET_BYTES equally with an
  * ANSWER_BUDGET_FLOOR_BYTES floor; a lone run gets all of it. The worker is told the number, and the sync result,
- * collect and the run record all show that same number of bytes.
+ * collect and the run record all show its answer whole up to ANSWER_SHOWN_OVER_TOLD times that number.
  */
 
 import type { RunRole } from "./obligation.js";
@@ -89,6 +89,21 @@ export function answerBudgetForBatch(runs: number): number {
 export function sealedAnswerBudgetBytes(sealed: number | undefined | null): number {
 	return typeof sealed === "number" && Number.isInteger(sealed) && sealed > 0 ? sealed : ANSWER_BUDGET_BYTES;
 }
+
+/**
+ * How far past the budget it was told a run's answer is still shown whole. A worker aims at its number and lands past
+ * it: of 29 answers cut in one night the median was 1.2 times its budget and nine in ten were within 1.5, and each cut
+ * cost the parent a monitor(mode="answer") round that read the whole answer again.
+ */
+const ANSWER_SHOWN_OVER_TOLD = 1.5;
+
+/** The bytes of a run's answer its parent is shown: its sealed budget, or a lone run's when none was sealed, with the allowance. */
+export function shownAnswerBytes(sealed: number | undefined | null): number {
+	return Math.floor(sealedAnswerBudgetBytes(sealed) * ANSWER_SHOWN_OVER_TOLD);
+}
+
+/** A batch result's own cap: six runs shown to their allowance, each with its heading, labels and pointers. */
+export const BATCH_RESULT_BYTES = 24_000;
 
 /** The line that tells the worker how much of its answer the dispatching agent sees. */
 export function answerBudgetMessage(bytes: number): string {

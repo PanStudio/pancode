@@ -16,7 +16,7 @@ import { classifyAgentTask } from "../domains/dispatch/agent-candidates.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/execution-role.js";
 import { COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
-import { answerBudgetForBatch } from "../domains/dispatch/handback.js";
+import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import {
 	classifyDispatchIntentCompatibility,
@@ -102,7 +102,6 @@ function jobBaselineAgentId(task: string, args: Record<string, unknown>, hasAgen
 	if (hasAgent(JOB_BASELINE_FALLBACK_AGENT_ID)) return JOB_BASELINE_FALLBACK_AGENT_ID;
 	return mapped;
 }
-const DEFAULT_MAX_OUTPUT_BYTES = 20_000;
 const PERSONA_MAX_CHARS = 8_000;
 const VALID_THINKING = new Set<ThinkingLevel>(THINKING_LEVELS);
 
@@ -169,7 +168,7 @@ export function stringArg(args: Record<string, unknown>, ...names: string[]): st
 
 export function maxOutputBytesArg(args: Record<string, unknown>): number {
 	const value = args.max_output_bytes;
-	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_MAX_OUTPUT_BYTES;
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : BATCH_RESULT_BYTES;
 }
 
 /**

@@ -16,7 +16,7 @@ import { resultContractAuthorship } from "../domains/agents/result-contract-buil
 import { reviewFindings } from "../domains/agents/result-contract-gate.js";
 import type { StructuredHelperResult } from "../domains/agents/result-contract-types.js";
 import type { AgentTrait } from "../domains/agents/spec.js";
-import { sealedAnswerBudgetBytes } from "../domains/dispatch/handback.js";
+import { shownAnswerBytes } from "../domains/dispatch/handback.js";
 import { hostCheckBaseNote, hostCheckNotRunNote } from "../domains/dispatch/host-verification-note.js";
 import { landCardClause } from "../domains/dispatch/merge-gate.js";
 import { settleFinishedRun } from "../domains/dispatch/run-settlement.js";
@@ -135,12 +135,9 @@ function taskWorktreeLines(run: FinishedRun): string[] {
 	];
 }
 
-/**
- * The bytes of a run's answer its parent sees in a compact dispatch result, a collect and the run record: the number
- * sealed at dispatch and told to the worker (M3), or a lone run's budget for a run sealed before it was.
- */
+/** The bytes of a run's answer its parent sees in a compact dispatch result and a collect (M3). */
 export function runAnswerBudgetBytes(run: FinishedRun): number {
-	return sealedAnswerBudgetBytes(run.facts.answerBudgetBytes);
+	return shownAnswerBytes(run.facts.answerBudgetBytes);
 }
 
 /** Where the rest of a cut answer is read. */

@@ -15,7 +15,6 @@ import {
 } from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
-	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
 	runOnBoard,
@@ -64,7 +63,7 @@ export class PipelineHaltError extends Error {
 	}
 }
 
-function ledgerProjectionFor(deps: DispatchToolDeps, board: LedgerBoardRef) {
+function answeredOnBoard(deps: DispatchToolDeps, board: LedgerBoardRef) {
 	const runs = deps.dispatch.listRuns().filter((run) => runOnBoard(run, board));
 	const settled = new Map<string, SettledRunRecord | null>();
 	// S8: a run whose seal does not verify cannot appear as findings on the board.
@@ -72,11 +71,8 @@ function ledgerProjectionFor(deps: DispatchToolDeps, board: LedgerBoardRef) {
 		if (!settled.has(run.id)) settled.set(run.id, readVerifiedRun(pancodeStateDir(), run.id));
 		return settled.get(run.id) ?? null;
 	};
-	return {
-		assignments: projectLedgerAssignments(runs, readRun),
-		// Each run's answer is printed above the board, so its findings are not repeated there.
-		answered: projectReceiptFindings(runs, readRun),
-	};
+	// Each run's answer is printed above the board, so its findings are not repeated there.
+	return projectReceiptFindings(runs, readRun);
 }
 
 /**
@@ -639,7 +635,7 @@ export async function runBatch(
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
 			runs,
-			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
+			board: renderAgentLedgerSection(board, answeredOnBoard(deps, board)),
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
@@ -706,7 +702,7 @@ export async function runWriterLimitedBatch(
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,
-			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
+			board: renderAgentLedgerSection(board, answeredOnBoard(deps, board)),
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
