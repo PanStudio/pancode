@@ -31,6 +31,7 @@ import { createDispatchAdmissionController } from "../../src/tools/dispatch-admi
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-dispatch-preservation-"));
@@ -576,6 +577,7 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 				"steps:",
 				"  - {kind: code, id: build, command: build, scope: worktree, dependencies: []}",
 				"  - {kind: code, id: check, command: check, scope: readonly, dependencies: [build]}",
+				"  - {kind: agent, id: author, agent: coder, scope: worktree, dependencies: [check]}",
 				"maxWorkers: 1",
 				"onFailure: stop",
 				"---",
@@ -604,24 +606,42 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 			playbook,
 			commands,
 			task: "build it",
-			resolveAgent: () => {
-				throw new Error("no agent steps");
-			},
+			resolveAgent: () => ({
+				requestedAuthority: "workspace-edit",
+				approvedAuthority: "workspace-edit",
+				expectedResultContract: "mutation-report",
+				executionRole: "builder",
+			}),
 		});
 		strictEqual(plan.isolation, "worktree");
 		const notices: string[] = [];
+		const authored = {
+			...fixtureReceiptDraft(fixtureEnvelope("author-run")),
+			digest: "0".repeat(64),
+			output: { state: "final", text: JSON.stringify({ commitMessage: "feat(wt): build it" }) },
+		};
 		const outcome = await executeFleetRun({
 			plan,
 			playbookName: "wt",
 			commands,
 			workspaceRoot: root,
 			fleetRootId: "fleet-worktree-contract",
-			dispatch: {} as Parameters<typeof executeFleetRun>[0]["dispatch"],
-			agents: {} as Parameters<typeof executeFleetRun>[0]["agents"],
+			dispatch: {
+				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				reservations: { prepare: () => ({ ownerId: "reservation" }), release: () => null },
+				dispatch: async () => ({
+					runId: authored.runId,
+					events: (async function* () {})(),
+					finalPromise: Promise.resolve(authored),
+				}),
+			} as unknown as Parameters<typeof executeFleetRun>[0]["dispatch"],
+			agents: { getSpec: () => ({ resultContract: { kind: "mutation-report" } }) } as unknown as Parameters<
+				typeof executeFleetRun
+			>[0]["agents"],
 			attributionEnabled: false,
 			onNotice: (text) => notices.push(text),
 		});
-		strictEqual(outcome.cleanRun, true);
+		strictEqual(outcome.cleanRun, true, notices.join("\n"));
 		// The operator checkout is untouched; the work waits on the run's task branch.
 		strictEqual(readFileSync(join(root, "base.txt"), "utf8"), "base");
 		strictEqual(git(root, "status", "--porcelain"), "");
@@ -632,6 +652,8 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 		// The branch holds the run's work as a commit, so removing the worktree by hand loses nothing.
 		strictEqual(git(root, "rev-list", "--count", "HEAD..pancode/task/fleet-worktree-contract"), "1");
 		strictEqual(git(root, "show", "pancode/task/fleet-worktree-contract:base.txt"), "built");
+		// The commit is titled in its builder's words, not by the playbook's name (322).
+		strictEqual(git(root, "log", "-1", "--format=%s", "pancode/task/fleet-worktree-contract"), "feat(wt): build it");
 		const landing = planTaskLand({ root, ref: "fleet-worktree-contract", mode: "merge" });
 		strictEqual(landing.refusal, null);
 		deepStrictEqual([landing.commits.length, landing.uncommitted], [1, 0]);

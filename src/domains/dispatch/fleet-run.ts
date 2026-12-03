@@ -53,6 +53,7 @@ import type {
 } from "./fleet-run-types.js";
 import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
+import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { type FleetRunRecord, writeFleetRun, writeFleetRunSync } from "./state.js";
@@ -89,6 +90,22 @@ function preflightAgentStep(
 }
 
 /**
+ * The message of the commit that keeps a worktree playbook's work, titled as a dispatched builder's commit is: its own
+ * commitMessage, else its summary, else its task. The first builder to author one is read, because the commit holds
+ * the whole change and a repair's message names only its fix. Null when no builder ran (322).
+ */
+function keptWorkCommitMessage(receipts: ReadonlyArray<RunResult>, agents: ExecuteFleetRunInput["agents"]) {
+	const builders = receipts.flatMap((receipt) => {
+		const contract = agents.getSpec(receipt.agentId)?.resultContract;
+		return contract?.kind === "mutation-report"
+			? [{ task: receipt.task, ...resultContractAuthorship(contract, receipt.output?.text ?? null) }]
+			: [];
+	});
+	const builder = builders.find((entry) => entry.commitMessage !== null) ?? builders[0];
+	return builder === undefined ? null : taskWorktreeCommitMessage({ ...builder, partial: false });
+}
+
+/**
  * Run a compiled fleet plan to completion.
  *
  * The caller has already compiled the plan, resolved every agent, and passed
@@ -113,16 +130,15 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
 	let recordWritten = false;
-	let completedClean = false;
+	let outcome: FleetRunOutcome | undefined;
 	try {
-		const outcome = await executeFleetRunIn(input, {
+		outcome = await executeFleetRunIn(input, {
 			root: worktree.path,
 			taskWorktree: worktree.runId,
 			onRecordWritten: () => {
 				recordWritten = true;
 			},
 		});
-		completedClean = outcome.cleanRun;
 		return outcome;
 	} finally {
 		// Only a run with a durable ledger record is resumable; a resumed run that ended before writing its own record
@@ -130,12 +146,16 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		const resumeRootId =
 			!recordWritten && input.resume !== undefined
 				? input.resume.record.id
-				: recordWritten && !completedClean && input.stopped?.() === true
+				: recordWritten && outcome?.cleanRun !== true && input.stopped?.() === true
 					? input.fleetRootId
 					: null;
 		const kept = keepFleetTaskWorktree(
 			worktree,
-			{ fleetRootId: input.fleetRootId, playbookName: input.playbookName, resumeRootId },
+			{
+				fleetRootId: input.fleetRootId,
+				commitMessage: keptWorkCommitMessage(outcome?.receipts ?? [], input.agents) ?? `fleet ${input.playbookName}`,
+				resumeRootId,
+			},
 			(text, kind) => input.onNotice?.(text, kind),
 		);
 		if (kept !== null) input.onWorktreeKept?.(kept);
