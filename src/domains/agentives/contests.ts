@@ -394,17 +394,14 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 	const teamCollectives = new Map<number, PeerCollective>();
 	if (teamSize > 1) {
 		const writes = options.writes !== undefined ? [...options.writes] : undefined;
+		const candidateCount = Math.max(1, options.candidateCount);
 		const teamLimits =
 			options.limits === undefined
 				? undefined
 				: {
 						...(options.limits.deadlineAt !== undefined ? { deadlineAt: options.limits.deadlineAt } : {}),
-						...(options.limits.tokens !== undefined
-							? { tokens: Math.max(1, Math.floor(options.limits.tokens / Math.max(1, options.candidateCount))) }
-							: {}),
-						...(options.limits.runs !== undefined
-							? { runs: Math.max(teamSize, Math.floor(options.limits.runs / Math.max(1, options.candidateCount))) }
-							: {}),
+						...(options.limits.tokens !== undefined ? { tokens: Math.floor(options.limits.tokens / candidateCount) } : {}),
+						...(options.limits.runs !== undefined ? { runs: Math.floor(options.limits.runs / candidateCount) } : {}),
 					};
 		for (let slot = 1; slot <= options.candidateCount; slot += 1) {
 			const peer = await openPeerCollective({
