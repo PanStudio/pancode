@@ -74,6 +74,7 @@ import {
 } from "../../src/engine/copilot/session-fs.js";
 import { disposeCopilotConversations } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
+import { MUTATION_HOLD_MESSAGE } from "../../src/engine/mutation-hold.js";
 import { getEngineOAuthProvider } from "../../src/engine/oauth.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createSideRequestAdmission } from "../../src/entry/side-request-admission.js";
@@ -410,6 +411,30 @@ class FakeSession {
 			this.usage({ model: "fake-model", apiCallId: "finish-2", inputTokens: 60, outputTokens: 8, cacheReadTokens: 40, cacheWriteTokens: 0, initiator: "agent", cost: 1 });
 			this.emit("assistant.message_delta", { messageId: "f2", deltaContent: "Retried after " + result.textResultForLlm });
 			this.emit("assistant.message", { messageId: "f2", apiCallId: "finish-2", content: "Retried after " + result.textResultForLlm });
+			this.emit("session.idle", {});
+			return;
+		}
+		if (prompt.includes("op:two-writes")) {
+			const calls = [
+				{ toolCallId: "call_w1", name: "write", arguments: { path: "a.txt", content: "first" } },
+				{ toolCallId: "call_w2", name: "write", arguments: { path: "b.txt", content: "second" } },
+			];
+			this.usage({ model: "fake-model", apiCallId: "two-1", inputTokens: 40, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 1 });
+			this.emit("assistant.message", { messageId: "tw1", apiCallId: "two-1", content: "", toolRequests: calls });
+			const results = await Promise.all(
+				calls.map((call) =>
+					this.tools.get(call.name).handler(call.arguments, {
+						toolCallId: call.toolCallId,
+						sessionId: this.sessionId,
+						toolName: call.name,
+						arguments: call.arguments,
+						signal: new AbortController().signal,
+					}),
+				),
+			);
+			for (const result of results) state.toolResults.push({ ...result, injectedBefore: [] });
+			this.usage({ model: "fake-model", apiCallId: "two-2", inputTokens: 60, outputTokens: 8, cacheReadTokens: 40, cacheWriteTokens: 0, initiator: "agent", cost: 1 });
+			this.emit("assistant.message", { messageId: "tw2", apiCallId: "two-2", content: "after " + results.map((r) => r.textResultForLlm).join(" | ") });
 			this.emit("session.idle", {});
 			return;
 		}
@@ -1432,6 +1457,83 @@ test("PanCode's loop runs the tool; Copilot continues the same session and repor
 		source: "provider",
 	});
 	strictEqual(firstSettled.pricing.usd.kind, "unknown", "a seat call never renders a dollar price");
+});
+
+test("PanCode's loop holds a sibling mutating Copilot tool call after a failure, but not after a structured refusal (items 249, 342)", async () => {
+	const runTwoWrites = async (
+		sessionKey: string,
+		firstBehavior: "fail" | "refusal",
+	): Promise<{
+		executed: string[];
+		sent: Array<{ textResultForLlm: string; resultType: string }>;
+	}> => {
+		disposeCopilotConversations(sessionKey);
+		const resultsBefore = fake().toolResults.length;
+		const executed: string[] = [];
+		const writeTool = {
+			name: "write",
+			label: "write",
+			description: "Write a file",
+			parameters: {
+				type: "object",
+				properties: { path: { type: "string" }, content: { type: "string" } },
+				required: ["path", "content"],
+			},
+			async execute(_toolCallId: string, args: { path: string; content: string }) {
+				executed.push(args.path);
+				if (args.path === "a.txt") {
+					if (firstBehavior === "fail") throw new Error("disk full");
+					return {
+						content: [{ type: "text" as const, text: "refused without change" }],
+						details: { refusal: { kind: "already_exists" } },
+						isError: true,
+					};
+				}
+				return {
+					content: [{ type: "text" as const, text: `wrote ${args.path}` }],
+					details: {},
+				};
+			},
+		};
+		const { agent } = createEngineAgent({
+			sessionId: sessionKey,
+			initialState: {
+				systemPrompt: "You are PanCode.",
+				model,
+				thinkingLevel: "off",
+				tools: [writeTool as never],
+				messages: [],
+			},
+		});
+		try {
+			await agent.prompt("op:two-writes");
+		} finally {
+			disposeCopilotConversations(sessionKey);
+		}
+		return {
+			executed,
+			sent: fake()
+				.toolResults.slice(resultsBefore)
+				.map(({ textResultForLlm, resultType }) => ({ textResultForLlm, resultType })),
+		};
+	};
+
+	const held = await runTwoWrites("mutation-hold-fail-session", "fail");
+	deepStrictEqual(held.executed, ["a.txt"], "held sibling write must never execute");
+	strictEqual(held.sent.length, 2);
+	strictEqual(held.sent[0]?.resultType, "failure");
+	match(held.sent[0]?.textResultForLlm ?? "", /disk full/);
+	deepStrictEqual(held.sent[1], {
+		textResultForLlm: MUTATION_HOLD_MESSAGE,
+		resultType: "failure",
+	});
+
+	const refused = await runTwoWrites("mutation-hold-refusal-session", "refusal");
+	deepStrictEqual(refused.executed, ["a.txt", "b.txt"], "structured refusal must allow sibling mutation to execute");
+	deepStrictEqual(refused.sent, [
+		{ textResultForLlm: "refused without change", resultType: "failure" },
+		{ textResultForLlm: "wrote b.txt", resultType: "success" },
+	]);
 });
 
 test("a result over the runtime's spill size reaches the model as PanCode's own offload, readable at its path (bt-38)", async () => {

@@ -154,6 +154,7 @@ const CLAUDE_TOOL_TO_PANCODE: Readonly<Record<string, string>> = {
 	NotebookRead: ToolNames.Read,
 	Edit: ToolNames.Edit,
 	MultiEdit: ToolNames.Edit,
+	NotebookEdit: ToolNames.Edit,
 	Write: ToolNames.Write,
 	Grep: ToolNames.Grep,
 	Glob: ToolNames.Find,
@@ -221,6 +222,7 @@ export function mapClaudeToolCall(toolName: string, input: Record<string, unknow
 			return { claudeToolName: toolName, pancodeToolName: ToolNames.Read, args: pathArgs(input), known: true };
 		case "Edit":
 		case "MultiEdit":
+		case "NotebookEdit":
 			return { claudeToolName: toolName, pancodeToolName: ToolNames.Edit, args: pathArgs(input), known: true };
 		case "Write":
 			return { claudeToolName: toolName, pancodeToolName: ToolNames.Write, args: pathArgs(input), known: true };

@@ -29,15 +29,8 @@ import {
 	toToolDeclaration,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
-import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../core/tool-names.js";
-import { effectiveToolCall } from "../core/tool-surface.js";
-import { isRecord } from "../core/type-guards.js";
-import { classify, STEER_CANCEL_REASON } from "../domains/safety/action-classifier.js";
-import { isPureCheckCommand } from "../domains/safety/check-command-shape.js";
-import { shellCommandVerdict } from "../domains/safety/shell-command-verdict.js";
-import { checkGitFields, isGitInspectOp } from "../tools/git-inspect.js";
 import { pancodeClientIdentity } from "./client-identity.js";
-import { shellCommandOnlyReads } from "./loop-guard-repeat.js";
+import { isMutatingToolCall, MutationHoldTracker } from "./mutation-hold.js";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -670,44 +663,6 @@ async function failTruncatedToolCalls(
 	return { messages, terminate: false };
 }
 
-function bashCommandMutates(command: unknown): boolean {
-	if (typeof command !== "string" || command.trim().length === 0 || shellCommandOnlyReads(command)) return false;
-	const verdict = shellCommandVerdict(command, false);
-	return verdict !== "inspection" && (verdict !== "check" || !isPureCheckCommand(command));
-}
-
-/**
- * Whether one tool call may change state (write, edit, mutating bash/git/panes, dispatch-class except steer cancel,
- * unclassified MCP tools, or a gateway chain with a mutating step). Reads, pure checks, ledger/tasks/finish, and steer
- * cancel return false so they still run after an earlier failed change in the same response.
- */
-function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
-	const { toolName: name, args } = effectiveToolCall(toolName, rawArgs);
-	if (name === ToolNames.Gateway) {
-		return (
-			args?.op === "chain" &&
-			Array.isArray(args.steps) &&
-			args.steps.some(
-				(step) => isRecord(step) && typeof step.capability === "string" && isMutatingToolCall(step.capability, step.args),
-			)
-		);
-	}
-	if (name === ToolNames.Bash) return bashCommandMutates(args?.command);
-	if (name === ToolNames.Git) {
-		const fields = checkGitFields(args ?? {});
-		return fields.ok && !isGitInspectOp(fields.op);
-	}
-	if (name === ToolNames.Verify) return false;
-	if (name === ToolNames.Panes && args?.action === "open") return bashCommandMutates(args.command);
-	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
-	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
-	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
-	if (classified.actionClass === "unknown") {
-		return isMcpToolName(name) && !isMcpResourceCapability(name.slice(name.lastIndexOf("__") + 2));
-	}
-	return classified.actionClass !== "read";
-}
-
 async function executeToolCalls(
 	context: AgentContext,
 	message: AssistantMessage,
@@ -737,7 +692,7 @@ async function executeSequentially(
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
 	const finalized: FinalizedToolCall[] = [];
 	const messages: ToolResultMessage[] = [];
-	let priorMutationFailed = false;
+	const hold = new MutationHoldTracker();
 	for (const [index, toolCall] of toolCalls.entries()) {
 		await emit({
 			type: "tool_execution_start",
@@ -747,20 +702,20 @@ async function executeSequentially(
 		});
 		const mutating = mutatingFlags[index] === true;
 		let done: FinalizedToolCall;
-		if (priorMutationFailed && mutating && !signal.aborted) {
-			done = { toolCall, result: errorResult("held: an earlier change in this response failed"), isError: true };
+		if (hold.shouldHold(mutating) && !signal.aborted) {
+			done = { toolCall, result: hold.heldResult(), isError: true };
 		} else {
 			const preparation = await prepareToolCall(context, message, toolCall, config, signal);
 			done =
 				preparation.kind === "immediate"
 					? { toolCall, result: preparation.result, isError: preparation.isError }
 					: await executePrepared(preparation, signal, toolUpdates(toolCall, emit));
-			// A structured refusal (`details.refusal.kind`) changed nothing, so it holds nothing (item 342).
-			const details = done.result.details;
-			const refused = isRecord(details) && isRecord(details.refusal) && typeof details.refusal.kind === "string";
-			if (done.isError && mutating && !refused && !(preparation.kind === "immediate" && preparation.blockedByHook)) {
-				priorMutationFailed = true;
-			}
+			hold.recordOutcome({
+				mutating,
+				isError: done.isError,
+				details: done.result.details,
+				blockedByHook: preparation.kind === "immediate" && preparation.blockedByHook === true,
+			});
 		}
 		await emitToolEnd(done, emit);
 		messages.push(await emitToolResult(done, emit));

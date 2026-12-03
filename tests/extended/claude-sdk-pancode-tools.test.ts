@@ -21,6 +21,7 @@ import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
 import claudeSdkRuntime from "../../src/domains/providers/runtimes/claude/claude-sdk.js";
 import { createPancodeToolBridge } from "../../src/engine/claude/pancode-tool-bridge.js";
 import { emitClaudeToolPermissionDecision, mapClaudeToolCall } from "../../src/engine/claude/tool-safety.js";
+import { isMutatingToolCall, MUTATION_HOLD_MESSAGE, MutationHoldTracker } from "../../src/engine/mutation-hold.js";
 import { attestedToolNames, attestedToolSignature, createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { WorkerControlFrame } from "../../src/lib/worker-wire/protocol.js";
 import { toolSignatureOf } from "../../src/lib/worker-wire/protocol.js";
@@ -611,5 +612,162 @@ describe("claude-sdk: the pancode tool bridge", () => {
 		} finally {
 			await releaseHostLedger(hostOnly.ledger);
 		}
+	});
+
+	function createBridgedHoldHarness(mutationHold = new MutationHoldTracker()) {
+		const events: Array<Record<string, unknown>> = [];
+		const server = createPancodeToolBridge(createSdkMcpServer, {
+			allowedTools: new Set([ToolNames.Artifact, ToolNames.Verify]),
+			safety: createWorkerSafety(),
+			emit: (event) => {
+				events.push(event as Record<string, unknown>);
+			},
+			mutationHold,
+		});
+		ok(server);
+		const handlers = (
+			server.instance as unknown as {
+				server: { _requestHandlers: Map<string, (request: unknown, extra: unknown) => Promise<unknown>> };
+			}
+		).server._requestHandlers;
+		const call = async (name: string, args: Record<string, unknown>, toolUseId: string) =>
+			(await handlers.get("tools/call")?.(
+				{ method: "tools/call", params: { name, arguments: args, _meta: { "claudecode/toolUseId": toolUseId } } },
+				{
+					signal: new AbortController().signal,
+					requestId: 1,
+					sendNotification: async () => {},
+					_meta: { "claudecode/toolUseId": toolUseId },
+				},
+			)) as { content: Array<{ type: string; text?: string }>; isError?: boolean };
+		const forCall = (id: string) =>
+			events.filter(
+				(event) => event.toolCallId === id || (event.payload as { toolCallId?: string } | undefined)?.toolCallId === id,
+			);
+		return { call, events, forCall, mutationHold };
+	}
+
+	it("serializes concurrent mutating bridged calls and holds siblings after a failed mutation (item 249)", async () => {
+		const { call, events, forCall, mutationHold } = createBridgedHoldHarness();
+
+		const firstPromise = call(ToolNames.Artifact, { kind: "report", content: "" }, "toolu_art_1");
+		const secondPromise = call(ToolNames.Artifact, { kind: "plan", content: "" }, "toolu_art_2");
+		const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+
+		strictEqual(firstResult.isError, true);
+		match(firstResult.content[0]?.text ?? "", /requires non-empty content/);
+		strictEqual(secondResult.isError, true);
+		strictEqual(secondResult.content[0]?.text, MUTATION_HOLD_MESSAGE);
+
+		const firstEndIndex = events.findIndex(
+			(event) => event.type === "tool_execution_end" && event.toolCallId === "toolu_art_1",
+		);
+		const secondStartIndex = events.findIndex(
+			(event) => event.type === "tool_execution_start" && event.toolCallId === "toolu_art_2",
+		);
+		ok(
+			firstEndIndex >= 0 && firstEndIndex < secondStartIndex,
+			"concurrent sibling mutation must serialize behind the first mutation",
+		);
+		deepStrictEqual(
+			forCall("toolu_art_2").map((event) => event.type),
+			["tool_execution_start", "tool_execution_end"],
+			"held sibling must never invoke the underlying tool",
+		);
+
+		// Non-mutating bridged calls still run while the hold is armed.
+		const verifyResult = await call(ToolNames.Verify, { check: "q11-no-such-check" }, "toolu_verify_held");
+		strictEqual(verifyResult.isError, true);
+		ok(verifyResult.content[0]?.text !== MUTATION_HOLD_MESSAGE, "verify must not be held after a mutating failure");
+
+		mutationHold.reset();
+		const nextTurnResult = await call(ToolNames.Artifact, { kind: "plan", content: "" }, "toolu_art_3");
+		strictEqual(nextTurnResult.isError, true);
+		match(nextTurnResult.content[0]?.text ?? "", /kind=plan requires non-empty content/);
+		ok(
+			forCall("toolu_art_3").some((event) => event.type === "pancode_tool_start"),
+			"reset() must let later mutating bridged calls execute again",
+		);
+
+		// Also prove an in-flight serialized mutation blocks a concurrent bridged mutation until it settles.
+		mutationHold.reset();
+		let releaseInFlight!: () => void;
+		const inFlight = new Promise<void>((resolve) => {
+			releaseInFlight = resolve;
+		});
+		const gatePromise = mutationHold.serialize(async () => {
+			await inFlight;
+			mutationHold.recordOutcome({ mutating: true, isError: true });
+		});
+		const queuedPromise = call(ToolNames.Artifact, { kind: "review", content: "" }, "toolu_art_queued");
+		await new Promise((resolve) => setImmediate(resolve));
+		strictEqual(
+			forCall("toolu_art_queued").length,
+			0,
+			"concurrent bridged mutation must wait for an in-flight mutation before starting",
+		);
+		releaseInFlight();
+		await gatePromise;
+		const queuedResult = await queuedPromise;
+		strictEqual(queuedResult.isError, true);
+		strictEqual(queuedResult.content[0]?.text, MUTATION_HOLD_MESSAGE);
+		deepStrictEqual(
+			forCall("toolu_art_queued").map((event) => event.type),
+			["tool_execution_start", "tool_execution_end"],
+		);
+	});
+
+	it("does not arm the bridged mutation hold on a structured refusal with details.refusal.kind (items 249, 342)", async () => {
+		const { call, forCall, mutationHold } = createBridgedHoldHarness();
+
+		mutationHold.recordOutcome({ mutating: true, isError: true, details: { refusal: { kind: "already_exists" } } });
+		strictEqual(mutationHold.shouldHold(true), false, "structured refusal must not arm the mutation hold");
+
+		mutationHold.recordOutcome({ mutating: true, isError: true, blockedByHook: true });
+		strictEqual(mutationHold.shouldHold(true), false, "hook block must not arm the mutation hold");
+
+		const result = await call(ToolNames.Artifact, { kind: "plan", content: "" }, "toolu_refuse_after");
+		strictEqual(result.isError, true);
+		match(result.content[0]?.text ?? "", /kind=plan requires non-empty content/);
+		ok(
+			forCall("toolu_refuse_after").some((event) => event.type === "pancode_tool_start"),
+			"bridged artifact call must still execute after a structured refusal or hook block",
+		);
+	});
+
+	it("treats pure check Bash calls as non-mutating and arms/resets the hold on mutating Bash failures (items 249, 303)", () => {
+		const pureCheck = mapClaudeToolCall("Bash", { command: "pnpm run typecheck" }, process.cwd());
+		strictEqual(pureCheck.pancodeToolName, ToolNames.Bash);
+		const pureCheckMutating = isMutatingToolCall(pureCheck.pancodeToolName, pureCheck.args);
+		strictEqual(pureCheckMutating, false, "pure check command must not classify as mutating");
+
+		const mutatingCall = mapClaudeToolCall("Bash", { command: "touch generated.txt" }, process.cwd());
+		strictEqual(mutatingCall.pancodeToolName, ToolNames.Bash);
+		const mutatingBash = isMutatingToolCall(mutatingCall.pancodeToolName, mutatingCall.args);
+		strictEqual(mutatingBash, true, "file-writing bash command must classify as mutating");
+
+		const notebookEdit = mapClaudeToolCall("NotebookEdit", { notebook_path: "analysis.ipynb" }, process.cwd());
+		strictEqual(notebookEdit.pancodeToolName, ToolNames.Edit);
+		strictEqual(isMutatingToolCall(notebookEdit.pancodeToolName, notebookEdit.args), true);
+
+		const externalMcp = mapClaudeToolCall("mcp__github__create_issue", { title: "bug" }, process.cwd());
+		strictEqual(externalMcp.known, false);
+		strictEqual(isMutatingToolCall(externalMcp.claudeToolName, externalMcp.args), true);
+
+		const hold = new MutationHoldTracker();
+		hold.recordOutcome({ mutating: pureCheckMutating, isError: true });
+		strictEqual(hold.shouldHold(true), false, "failed pure check must not arm the mutation hold");
+
+		hold.recordOutcome({ mutating: mutatingBash, isError: true });
+		strictEqual(hold.shouldHold(true), true, "failed mutating bash call must arm the hold");
+		strictEqual(hold.shouldHold(false), false, "reads and pure checks must still run while held");
+		const held = hold.heldResult();
+		strictEqual(held.isError, true);
+		const firstBlock = held.content[0];
+		strictEqual(firstBlock?.type, "text");
+		strictEqual(firstBlock?.type === "text" ? firstBlock.text : undefined, MUTATION_HOLD_MESSAGE);
+
+		hold.reset();
+		strictEqual(hold.shouldHold(true), false, "reset() must clear the hold for the next response");
 	});
 });

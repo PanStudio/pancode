@@ -21,6 +21,7 @@ import type { SafetyContract } from "../../domains/safety/contract.js";
 import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { resolveAgentTools } from "../../tools/agent-tools.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../tools/registry/contract.js";
+import { isMutatingToolCall, MutationHoldTracker } from "../mutation-hold.js";
 import type { AgentToolResult } from "../types.js";
 import type { WorkerEventEmit } from "../worker-run-types.js";
 import { createWorkerToolRegistry } from "../worker-tools.js";
@@ -95,6 +96,8 @@ interface PancodeToolBridgeInput {
 	agentLedger?: AgentLedgerPort;
 	/** The run's own economics view for context(scope=budget), as a native worker gets it (S16). */
 	budgetEconomics?: BudgetEconomicsPort;
+	/** Per-response mutation hold shared with the SDK runtime across built-in and bridged calls (item 249). */
+	mutationHold?: MutationHoldTracker;
 }
 
 const TOOL_USE_ID_META = "claudecode/toolUseId";
@@ -118,6 +121,7 @@ function pancodeBridgeToolDefinitions(input: PancodeToolBridgeInput): BridgedToo
 	const tools = claudeSdkBridgedTools(input.allowedTools);
 	if (tools.length === 0) return [];
 	const registry = createBridgeRegistry(input);
+	const mutationHold = input.mutationHold ?? new MutationHoldTracker();
 	// A Claude SDK worker answers no ask: the permission gate has already
 	// refused every call that would ask, so a park here is refused as well.
 	registry.onPermissionRequired((_call, _decision, meta) => {
@@ -150,26 +154,43 @@ function pancodeBridgeToolDefinitions(input: PancodeToolBridgeInput): BridgedToo
 			const extraSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
 			const signals = [input.signal, extraSignal].filter((s): s is AbortSignal => s !== undefined);
 			const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
-			input.emit({ type: "tool_execution_start", toolCallId, toolName: tool.name, args });
-			let result: AgentToolResult<unknown>;
-			try {
-				result = await tool.execute(toolCallId, args, signal);
-			} catch (error) {
-				// A thrown tool error reaches the model as a failed result, as in the native agent loop.
-				result = {
-					content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
-					details: { kind: "error" },
-					isError: true,
-				};
-			}
-			input.emit({
-				type: "tool_execution_end",
-				toolCallId,
-				toolName: tool.name,
-				result,
-				isError: result.isError === true,
-			});
-			return toCallToolResult(result);
+			const mutating = isMutatingToolCall(tool.name, args);
+			const run = async (): Promise<CallToolResult> => {
+				input.emit({ type: "tool_execution_start", toolCallId, toolName: tool.name, args });
+				if (mutationHold.shouldHold(mutating) && !signal?.aborted) {
+					const result = mutationHold.heldResult();
+					input.emit({
+						type: "tool_execution_end",
+						toolCallId,
+						toolName: tool.name,
+						result,
+						isError: true,
+					});
+					return toCallToolResult(result);
+				}
+				let result: AgentToolResult<unknown>;
+				try {
+					result = await tool.execute(toolCallId, args, signal);
+				} catch (error) {
+					// A thrown tool error reaches the model as a failed result, as in the native agent loop.
+					result = {
+						content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+						details: { kind: "error" },
+						isError: true,
+					};
+				}
+				// Inspect details.refusal.kind BEFORE toCallToolResult strips result.details (item 342).
+				mutationHold.recordOutcome({ mutating, isError: result.isError === true, details: result.details });
+				input.emit({
+					type: "tool_execution_end",
+					toolCallId,
+					toolName: tool.name,
+					result,
+					isError: result.isError === true,
+				});
+				return toCallToolResult(result);
+			};
+			return mutating ? mutationHold.serialize(run) : run();
 		},
 	}));
 }
