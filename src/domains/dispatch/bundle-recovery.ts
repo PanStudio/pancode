@@ -11,7 +11,7 @@ import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
-import { killRemoteWorkerGroup } from "./transport.js";
+import { reapRemoteOrphan } from "./transport.js";
 
 export interface StartupRecoveryDeps {
 	readonly options: DispatchBundleOptions | undefined;
@@ -66,7 +66,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					const node = configuredNodes.find((entry) => entry.id === orphan.nodeId);
 					if (!node) continue;
 					void trackDurableWrite(
-						killRemoteWorkerGroup(node, orphan.pid, orphan.processGroupId, "ssh", true).then((err) => {
+						reapRemoteOrphan(node, orphan).then((err) => {
 							if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${orphan.runId}`, new Error(err));
 						}),
 					);

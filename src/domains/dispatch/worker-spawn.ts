@@ -67,6 +67,7 @@ import {
 	parseBulkFrame,
 	parseWorkerHookRequest,
 	WORKER_BULK_FRAME_MAX_BYTES,
+	WORKER_DETACH_EXITED_MARKER,
 	WORKER_HOOK_REQUEST_EVENT,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
@@ -286,12 +287,8 @@ export interface WorkerProcessOptions {
 	 * adopts `attestation` as already admitted, and bounds the wait for the first frame/heartbeat by `announceDeadlineMs`.
 	 */
 	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
-	/** Invoked on each parsed bulk NDJSON line (before hook interception) so SSH reattach tracks exact spool seq. */
-	onBulkLine?: () => void;
-	/** Invoked on each non-heartbeat control frame so SSH reattach avoids replaying already-delivered control frames. */
-	onControlLine?: () => void;
-	/** Invoked when any bulk or control frame arrives on an attached channel. */
-	onActivity?: () => void;
+	/** Invoked on each parsed bulk, control, heartbeat or detach-exited frame for SSH reattach bookkeeping. */
+	onFrame?: (kind: "bulk" | "control" | "heartbeat" | "exited") => void;
 }
 
 /**
@@ -389,22 +386,15 @@ function attachWorkerChannel(
 	const heartbeatWallAnchor = now();
 	const heartbeatMonotonicAnchor = monotonicNow();
 	const attach = opts?.attachHandshake;
-	let attachConnectTimer: ReturnType<typeof setTimeout> | null = null;
-	const clearAttachConnectTimer = (): void => {
-		if (attachConnectTimer === null) return;
-		clearTimeout(attachConnectTimer);
-		attachConnectTimer = null;
-	};
 	const heartbeatAt: HeartbeatStamp = {
 		current: heartbeatWallAnchor,
 		monotonic: heartbeatMonotonicAnchor,
 	};
 	const stampHeartbeat = (): void => {
-		clearAttachConnectTimer();
+		if (attach !== undefined) clearAnnounceDeadline();
 		const stamp = monotonicNow();
 		heartbeatAt.monotonic = stamp;
 		heartbeatAt.current = heartbeatWallAnchor + (stamp - heartbeatMonotonicAnchor);
-		opts?.onActivity?.();
 	};
 
 	const scope: WorkerChannelScope = {
@@ -440,7 +430,14 @@ function attachWorkerChannel(
 	const { send, failChannel, reportStdoutFailure } = stdinLane;
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
 	const gate = createAttestationGate(scope, push);
-	const { preAnnounce, clearTimers, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
+	const {
+		preAnnounce,
+		clearAnnounceDeadline,
+		clearTimers,
+		startAnnounceDeadline,
+		failAttestation,
+		startAttestationGrace,
+	} = gate;
 	const ledgerPager = spec.ledger === undefined ? null : createLedgerPager(scope, stdinLane, spec.ledger.view);
 	if (ledgerPager !== null) stdinLane.onIdle(ledgerPager.pump);
 	const { handleControlLine } = createControlLane(scope, gate, send, ledgerPager);
@@ -503,13 +500,10 @@ function attachWorkerChannel(
 		if (attach === undefined) {
 			startAnnounceDeadline();
 		} else {
-			const connectMs = opts?.announceDeadlineMs ?? 15_000;
-			attachConnectTimer = setTimeout(() => {
-				attachConnectTimer = null;
-				appendStderr(`[worker] reattach attempt timed out waiting for worker response (${connectMs} ms)\n`);
-				forceOwnedKill();
-			}, connectMs);
-			attachConnectTimer.unref?.();
+			startAnnounceDeadline(
+				true,
+				`reattach attempt timed out waiting for worker response (${opts?.announceDeadlineMs ?? 15_000} ms)`,
+			);
 		}
 	}
 
@@ -524,8 +518,8 @@ function attachWorkerChannel(
 			return;
 		}
 		if (scope.announceFailed) return;
-		opts?.onBulkLine?.();
 		if (attach !== undefined) stampHeartbeat();
+		opts?.onFrame?.("bulk");
 		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
 		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
 			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
@@ -577,8 +571,12 @@ function attachWorkerChannel(
 			WORKER_BULK_FRAME_MAX_BYTES,
 			(line) => {
 				if (isControlLine(line)) {
-					if (attach !== undefined && !line.includes('"kind":"heartbeat"')) opts?.onControlLine?.();
 					handleControlLine(line);
+					return;
+				}
+				if (attach !== undefined && line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
+					stampHeartbeat();
+					opts?.onFrame?.("exited");
 					return;
 				}
 				if (line.startsWith(WORKER_STDOUT_FAILURE_MARKER)) {
@@ -665,7 +663,6 @@ function attachWorkerChannel(
 		if (drainTimer !== null) clearTimeout(drainTimer);
 		drainTimer = null;
 		clearTimers();
-		clearAttachConnectTimer();
 		try {
 			child.stdin?.end();
 		} catch {

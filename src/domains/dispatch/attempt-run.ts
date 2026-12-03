@@ -341,7 +341,8 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		task: req.task,
 		budget: lifecycle.budgetEnvelope,
 		cwd: lifecycle.cwd,
-		node: attempt.node,
+		// Preserve null when no fleet node was placed so no-fleet retries never record fromNode:"local".
+		node: placement?.node !== undefined ? attempt.node : null,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,

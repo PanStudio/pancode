@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * File-backed spool and reattach runner for detached SSH workers (item 219b).
+ * File-backed spool, reattach runner, and verified orphan reaper for detached SSH workers (item 219b).
  *
- * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700, regular files
- * only: `bulk.ndjson`, `stderr.log`, `inbox.ndjson`, `meta.json`). While
- * attached, the worker mirrors every bulk NDJSON line to `bulk.ndjson`. After
- * a post-admit SSH drop, the worker routes stdout and stderr/control frames to
- * the spool, tails `inbox.ndjson` for reattached stdin frames, touches
- * `meta.json` mtime on each heartbeat tick, and watches `inbox.ndjson` mtime
- * (bumped by `--attach`) so reattached runs never hit the orphan cap. The
- * orchestrator removes the spool after settling.
+ * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700, regular files only: `bulk.ndjson`,
+ * `stderr.log`, `inbox.ndjson`, `meta.json`). Every path derives from the remote node's own
+ * `pancodeStateDir()`, so spool cleanup works under `PANCODE_STATE_DIR`, `PANCODE_HOME`, and macOS.
  */
 
+import { execFileSync } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import {
 	chmodSync,
@@ -30,6 +26,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,9 +34,13 @@ import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { flushStdout } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { isControlLine } from "../lib/worker-wire/protocol.js";
+import { isControlLine, WORKER_DETACH_EXITED_MARKER } from "../lib/worker-wire/protocol.js";
 import { DETACH_RUN_ID_RE, DETACH_TOKEN_RE } from "../lib/worker-wire/spec-contract.js";
 import { emitControlFrame } from "./control-lane.js";
+
+export const ATTACH_EXIT_STALE = 75;
+export const ATTACH_EXIT_SPOOL_GONE = 76;
+export const ATTACH_EXIT_UNEXPECTED = 77;
 
 const TAIL_POLL_MS = 50;
 const ATTACH_HEARTBEAT_MS = 1_000;
@@ -48,6 +49,8 @@ const WORKER_HEARTBEAT_FRESH_MS = 5_000;
 const WORKER_HEARTBEAT_DEAD_MS = 15_000;
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const APPEND_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW;
+const TRUNC_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | O_NOFOLLOW;
+const PANCODE_WORKER_ARGS = /\bpancode[- ]worker\b/u;
 
 interface SpoolMeta {
 	runId: string;
@@ -82,9 +85,8 @@ function spoolPaths(runId: string, stateDir: string = pancodeStateDir()) {
 function assertOwnedSpoolDir(dir: string): void {
 	const stat = lstatSync(dir);
 	if (!stat.isDirectory()) throw new Error("detach spool path is not a directory");
-	if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+	if (typeof process.getuid === "function" && stat.uid !== process.getuid())
 		throw new Error("detach spool directory is owned by another user");
-	}
 	if ((stat.mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
@@ -99,24 +101,19 @@ function withFd<T>(path: string, flags: number, fn: (fd: number) => T): T {
 
 function writeAll(fd: number, text: string): void {
 	const buf = Buffer.from(text, "utf8");
-	let written = 0;
-	while (written < buf.length) written += writeSync(fd, buf, written, buf.length - written);
+	for (let off = 0; off < buf.length; ) off += writeSync(fd, buf, off, buf.length - off);
 }
 
 function touchMtime(path: string, at: Date | number = new Date()): void {
 	try {
 		utimesSync(path, at, at);
-	} catch {
-		// Best-effort mtime stamp.
-	}
+	} catch {}
 }
 
 function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
 	const tmp = `${metaPath}.${process.pid}.tmp`;
 	try {
-		withFd(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC, (fd) =>
-			writeAll(fd, `${JSON.stringify(meta)}\n`),
-		);
+		withFd(tmp, TRUNC_FLAGS, (fd) => writeAll(fd, `${JSON.stringify(meta)}\n`));
 		renameSync(tmp, metaPath);
 	} catch {
 		rmSync(tmp, { force: true });
@@ -171,14 +168,18 @@ function createLineTail(path: string, onLine: (line: string) => void): (flushEnd
 	};
 }
 
-function pidAlive(pid: number): boolean {
-	if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+function targetAlive(target: number): boolean {
+	if (!Number.isSafeInteger(target) || target === 0 || target === -1) return false;
 	try {
-		process.kill(pid, 0);
+		process.kill(target, 0);
 		return true;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
+}
+
+function validWorkerId(value: unknown): number | null {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
 function tokensMatch(token: string, expectedSha256: string): boolean {
@@ -193,15 +194,14 @@ export function openWorkerDetachSpool(opts: {
 	token: string;
 	pid: number;
 	stateDir?: string;
-	onSpoolError?: (error: unknown) => void;
+	onSpoolError?: (error: unknown, spoolDir: string) => void;
 }): WorkerDetachSpool {
 	const paths = spoolPaths(opts.runId, opts.stateDir);
 	makeDirectorySync(paths.dir, 0o700);
 	assertOwnedSpoolDir(paths.dir);
 	let bulkFd: number | null = openSync(paths.bulk, APPEND_FLAGS, 0o600);
 	let stderrFd: number | null = openSync(paths.stderr, APPEND_FLAGS, 0o600);
-	withFd(paths.inbox, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC, () => undefined);
-	// Epoch 0 mtime distinguishes "never attached" from an active `--attach` heartbeat.
+	withFd(paths.inbox, TRUNC_FLAGS, () => undefined);
 	touchMtime(paths.inbox, 0);
 
 	const meta: SpoolMeta = {
@@ -214,15 +214,15 @@ export function openWorkerDetachSpool(opts: {
 	writeMetaAtomic(paths.meta, meta);
 
 	let broken = false;
+	let lastInboxMtimeMs = 0;
+	let lastAttachLiveAt = Number.NEGATIVE_INFINITY;
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
 	const closeFds = (): void => {
 		for (const fd of [bulkFd, stderrFd]) {
 			if (fd !== null) {
 				try {
 					closeSync(fd);
-				} catch {
-					// Ignore close errors during teardown.
-				}
+				} catch {}
 			}
 		}
 		bulkFd = null;
@@ -236,19 +236,24 @@ export function openWorkerDetachSpool(opts: {
 			try {
 				writeAll(bulkFd, line);
 			} catch (error) {
-				// Never swallow bulk spool write failures: line counts would drift from stdout on replay.
 				broken = true;
+				if (stderrFd !== null) {
+					try {
+						writeAll(
+							stderrFd,
+							`[worker] detach spool bulk write failed: ${error instanceof Error ? error.message : String(error)}\n`,
+						);
+					} catch {}
+				}
 				closeFds();
-				opts.onSpoolError?.(error);
+				opts.onSpoolError?.(error, paths.dir);
 			}
 		},
 		appendStderr(text: string): void {
 			if (broken || stderrFd === null || text.length === 0) return;
 			try {
 				writeAll(stderrFd, text);
-			} catch {
-				// Best-effort diagnostic/control spool write.
-			}
+			} catch {}
 		},
 		touchHeartbeat(): void {
 			if (!broken) touchMtime(paths.meta);
@@ -256,7 +261,11 @@ export function openWorkerDetachSpool(opts: {
 		isAttachLive(): boolean {
 			try {
 				const mtime = statSync(paths.inbox).mtimeMs;
-				return mtime > 0 && Date.now() - mtime <= ATTACH_LIVE_MS;
+				if (mtime > 0 && mtime !== lastInboxMtimeMs) {
+					lastInboxMtimeMs = mtime;
+					lastAttachLiveAt = performance.now();
+				}
+				return performance.now() - lastAttachLiveAt <= ATTACH_LIVE_MS;
 			} catch {
 				return false;
 			}
@@ -284,33 +293,40 @@ export function openWorkerDetachSpool(opts: {
 	};
 }
 
-function parseAttachRequest(line: string) {
+function parseJsonObject(line: string): Record<string, unknown> | null {
 	try {
-		const p = JSON.parse(line) as Record<string, unknown>;
-		const fromSeq = typeof p.fromSeq === "number" ? p.fromSeq : 0;
-		const fromControlSeq = typeof p.fromControlSeq === "number" ? p.fromControlSeq : 0;
-		if (
-			p.type !== "attach" ||
-			typeof p.runId !== "string" ||
-			!DETACH_RUN_ID_RE.test(p.runId) ||
-			typeof p.token !== "string" ||
-			!DETACH_TOKEN_RE.test(p.token) ||
-			!Number.isSafeInteger(fromSeq) ||
-			fromSeq < 0 ||
-			!Number.isSafeInteger(fromControlSeq) ||
-			fromControlSeq < 0
-		) {
-			return null;
-		}
-		return { runId: p.runId, token: p.token, fromSeq, fromControlSeq };
+		const parsed = JSON.parse(line);
+		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
 	} catch {
 		return null;
 	}
 }
 
+function parseAttachRequest(line: string) {
+	const p = parseJsonObject(line);
+	if (p === null) return null;
+	const fromSeq = typeof p.fromSeq === "number" ? p.fromSeq : 0;
+	const fromControlSeq = typeof p.fromControlSeq === "number" ? p.fromControlSeq : 0;
+	if (
+		p.type !== "attach" ||
+		typeof p.runId !== "string" ||
+		!DETACH_RUN_ID_RE.test(p.runId) ||
+		typeof p.token !== "string" ||
+		!DETACH_TOKEN_RE.test(p.token) ||
+		!Number.isSafeInteger(fromSeq) ||
+		fromSeq < 0 ||
+		!Number.isSafeInteger(fromControlSeq) ||
+		fromControlSeq < 0
+	) {
+		return null;
+	}
+	return { runId: p.runId, token: p.token, fromSeq, fromControlSeq, removeOnly: p.removeOnly === true };
+}
+
 /**
  * Reattach to a detached worker spool (`pancode worker --attach`).
  * Reads `{type:"attach", runId, token, fromSeq, fromControlSeq}` on stdin so the token never appears in argv/ps.
+ * Removes the spool only on explicit `attach_ack` (or `removeOnly: true` after verified kill).
  */
 export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Promise<number> {
 	const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
@@ -333,19 +349,30 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	const meta = readMeta(paths.meta);
 	if (meta === null) return refuse(`no spool found for run '${req.runId}'`);
 	if (!tokensMatch(req.token, meta.tokenSha256)) return refuse("invalid token");
+	if (req.removeOnly) {
+		rmSync(paths.dir, { recursive: true, force: true });
+		rl.close();
+		return 0;
+	}
 
 	const inboxFd = openSync(paths.inbox, APPEND_FLAGS, 0o600);
 	touchMtime(paths.inbox);
 	let stdinClosed = false;
+	let acked = false;
+	const ackGate: { resolve: (() => void) | null } = { resolve: null };
 	void (async () => {
 		for await (const line of lines) {
+			if (parseJsonObject(line)?.type === "attach_ack") {
+				acked = true;
+				ackGate.resolve?.();
+				continue;
+			}
 			try {
 				writeAll(inboxFd, `${line}\n`);
-			} catch {
-				// Worker spool gone or read-only.
-			}
+			} catch {}
 		}
 		stdinClosed = true;
+		ackGate.resolve?.();
 	})();
 
 	let seenSeq = 0;
@@ -364,7 +391,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			if (seenControlSeq > req.fromControlSeq) process.stderr.write(`${line}\n`);
 			return;
 		}
-		process.stderr.write(`${line}\n`);
+		process.stderr.write(`${line.startsWith(WORKER_DETACH_EXITED_MARKER) ? ` ${line}` : line}\n`);
 	});
 	const metaAgeMs = (): number | null => {
 		try {
@@ -398,12 +425,23 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			drainBulk();
 			drainStderr();
 			const latest = readMeta(paths.meta);
-			if (latest === null) return finish(1, `detached worker spool for run '${req.runId}' disappeared`);
-			if (latest.state === "exited") return finish(latest.exitCode ?? 1);
-			if (!pidAlive(latest.pid)) return finish(1, `detached worker pid ${latest.pid} exited unexpectedly`);
+			if (latest === null)
+				return finish(ATTACH_EXIT_SPOOL_GONE, `detached worker spool for run '${req.runId}' disappeared`);
+			if (latest.state === "exited") {
+				const exitCode = latest.exitCode ?? 1;
+				await finish(exitCode);
+				process.stderr.write(`${WORKER_DETACH_EXITED_MARKER}${exitCode}\n`);
+				if (!acked && !stdinClosed) {
+					await Promise.race([new Promise<void>((r) => (ackGate.resolve = r)), sleep(2_000)]);
+				}
+				if (acked) rmSync(paths.dir, { recursive: true, force: true });
+				return exitCode;
+			}
+			if (!targetAlive(latest.pid))
+				return finish(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
 			const age = metaAgeMs();
 			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
-				return finish(1, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
+				return finish(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
 			}
 			if (stdinClosed) return 255;
 			await sleep(TAIL_POLL_MS);
@@ -414,8 +452,77 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		rl.close();
 		try {
 			closeSync(inboxFd);
-		} catch {
-			// Ignore close errors during teardown.
-		}
+		} catch {}
 	}
+}
+
+function defaultReadProcessArgs(pid: number): string | null {
+	if (process.platform === "linux") {
+		try {
+			const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0+/gu, " ").trim();
+			if (cmdline.length > 0) return cmdline;
+		} catch {}
+	}
+	try {
+		const out = execFileSync("ps", ["-o", "args=", "-p", String(pid)], {
+			encoding: "utf8",
+			timeout: 2_000,
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+		return out.length > 0 ? out : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Startup orphan reaper (`pancode worker --reap`).
+ * Verifies `pid`/`pgid > 1`, matches `meta.json` in `pancodeStateDir()` and `pancode worker`/`pancode-worker`
+ * in process args, signals the process group if live, and removes the spool on verified exit.
+ */
+export async function runWorkerReap(
+	stateDir: string = pancodeStateDir(),
+	readArgs: (pid: number) => string | null = defaultReadProcessArgs,
+): Promise<number> {
+	const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+	const first = await rl[Symbol.asyncIterator]().next();
+	rl.close();
+	const parsed = first.done ? null : parseJsonObject(first.value);
+	const runId = parsed && typeof parsed.runId === "string" && DETACH_RUN_ID_RE.test(parsed.runId) ? parsed.runId : null;
+	const pid = validWorkerId(parsed?.pid);
+	const pgid = parsed?.processGroupId == null ? null : validWorkerId(parsed.processGroupId);
+	if (parsed?.type !== "reap" || runId === null || pid === null || (parsed.processGroupId != null && pgid === null)) {
+		process.stderr.write("[worker] reap refused: invalid runId, pid or processGroupId\n");
+		return 1;
+	}
+	const paths = spoolPaths(runId, stateDir);
+	const meta = readMeta(paths.meta);
+	if (meta === null || meta.runId !== runId || meta.pid !== pid) return targetAlive(pid) ? 1 : 0;
+	const target = pgid !== null ? -pgid : pid;
+	if (meta.state === "exited" || (!targetAlive(pid) && !targetAlive(target))) {
+		rmSync(paths.dir, { recursive: true, force: true });
+		return 0;
+	}
+	const args = readArgs(pid);
+	if (args === null) {
+		process.stderr.write(`[worker] reap incomplete: unable to verify command line for pid ${pid}\n`);
+		return 1;
+	}
+	if (!PANCODE_WORKER_ARGS.test(args)) {
+		rmSync(paths.dir, { recursive: true, force: true });
+		return 0;
+	}
+	try {
+		process.kill(target, "SIGTERM");
+	} catch {}
+	for (let i = 0; i < 60 && (targetAlive(target) || targetAlive(pid)); i += 1) await sleep(50);
+	if (targetAlive(target) || targetAlive(pid)) {
+		try {
+			process.kill(target, "SIGKILL");
+		} catch {}
+		await sleep(200);
+	}
+	if (targetAlive(target) || targetAlive(pid)) return 1;
+	rmSync(paths.dir, { recursive: true, force: true });
+	return 0;
 }

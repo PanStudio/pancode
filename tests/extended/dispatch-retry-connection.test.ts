@@ -572,4 +572,64 @@ describe("context overflow retry", () => {
 		throws(() => preview(exhaustedReq), /no eligible fleet node remains/u);
 		throws(() => resolve(exhaustedReq), /no eligible fleet node remains/u);
 	});
+
+	it("does not exclude local on retry when no fleet nodes are configured (no-fleet node-channel regression)", async () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		settings.fleet.nodes = [];
+		settings.fleet.retry.maxRetries = 1;
+		settings.connections = [{ id: "primary", runtime: "litellm", url: "http://127.0.0.1:1", defaultModel: "primary" }];
+		settings.fleet.default.connection = "primary";
+		settings.fleet.default.model = "primary";
+
+		let attempts = 0;
+		const deps = {
+			getSettings: () => settings,
+			fleet: { get: () => undefined } as never,
+			preflightVerdict: () => ({ ok: true, reason: null }),
+			nodeSandbox: () => ({ available: false, backend: null, reason: "no bwrap", network: null }),
+		};
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			previewNode: createFleetPlacementPreviewResolver(deps),
+			resolveNode: createFleetPlacementResolver(deps),
+			spawnWorker: () => {
+				attempts += 1;
+				if (attempts === 1) {
+					return {
+						pid: 1001,
+						heartbeatAt: { current: Date.now(), monotonic: 0 },
+						promise: Promise.resolve({ exitCode: 1, signal: null, channelFailure: "steer" as const }),
+						abort: () => {},
+						events: (async function* () {})(),
+					};
+				}
+				return {
+					pid: 1002,
+					heartbeatAt: { current: Date.now(), monotonic: 0 },
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					abort: () => {},
+					events: (async function* () {
+						yield { type: "pancode_tool_finish", payload: { tool: "read", outcome: "ok" } };
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content: JSON.stringify({ confirmedFacts: ["ok"], missingEvidence: [], nextInspections: [] }),
+							},
+						};
+					})(),
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const run = await bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir, connection: "primary" });
+			const receipt = await run.finalPromise;
+			strictEqual(attempts, 2, "no-fleet retry must spawn attempt 2 instead of excluding local");
+			strictEqual(receipt.outcome, "succeeded");
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
 });
