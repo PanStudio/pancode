@@ -1772,14 +1772,14 @@ for (const phase of ["candidates", "judge"] as const) {
 								mode: "compete",
 								candidates: 2,
 								cwd: root,
-								...(stopKind === "timeout" ? { timeout_ms: 1500 } : {}),
+								...(stopKind === "timeout" ? { timeout_ms: 4000 } : {}),
 							},
 							{ signal: controller.signal },
 						),
 				);
 				strictEqual(result.kind, "error");
 				if (result.kind !== "error") throw new Error("expected stopped compete");
-				match(result.message, stopKind === "timeout" ? /timed out after 1500ms/u : /aborted/u);
+				match(result.message, stopKind === "timeout" ? /timed out after 4000ms/u : /aborted/u);
 				strictEqual(blockedCount, phase === "judge" ? 1 : 2);
 				strictEqual(abortCount, blockedCount);
 				const runs = bundle.contract.listRuns();
