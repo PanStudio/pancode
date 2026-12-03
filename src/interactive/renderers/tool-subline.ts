@@ -292,7 +292,7 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 		context,
 	);
 	if (refusedGateway && row.spec.class === "external" && row.externalLabel === null) {
-		return { ...row, spec: { ...row.spec, verbs: ["calling", "refused"] }, viaGateway: true };
+		return { ...row, spec: { ...row.spec, verbs: ["refused", "refused"] }, viaGateway: true };
 	}
 	return call.viaGateway === true ? { ...row, viaGateway: true } : row;
 }
@@ -482,9 +482,15 @@ export function sublineParts(
 		status === "no_checks" ||
 		status === "error";
 	const notRun = didNotRun(finished);
-	// A change the tool refused or failed to apply never landed, so the row
-	// must not read "edited" beside its error glyph.
-	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
+	// A tally of runs states their outcomes itself, worst first, so it carries no `✓` beside a `1 failed` either,
+	// and it ran its workers even when one failed, so it keeps its past-tense verb like execute commands.
+	const tallied =
+		row.spec.class === "delegate" && finished !== null && numberField(detailsOf(finished.result), "runCount") !== null;
+	// A call that errored without running an execution or worker batch never achieved its settled outcome, so
+	// the row must not read "edited" or "completed" beside its error glyph.
+	const failedCall = !notRun && status === "error";
+	const failedChange = failedCall && row.spec.class === "mutate";
+	const failedUnfinished = failedCall && row.spec.class !== "execute" && !tallied;
 	const verb =
 		status === "forming" || status === "ready"
 			? sanitizeCallTargetText(row.toolName)
@@ -494,11 +500,13 @@ export function sublineParts(
 					: "not run"
 				: failedChange
 					? "edit failed"
-					: settled
-						? row.spec.verbs[1]
-						: stoppingCall(call)
-							? "stopping"
-							: row.spec.verbs[0];
+					: failedUnfinished
+						? row.spec.verbs[0]
+						: settled
+							? row.spec.verbs[1]
+							: stoppingCall(call)
+								? "stopping"
+								: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
 	// A call cut off before its arguments named a target still says which tool it was.
 	const object =
@@ -536,10 +544,7 @@ export function sublineParts(
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
 	// A check here would state the call beside a card whose run may read `!` or `✗`, so the card alone states the outcome.
-	// A tally of runs states their outcomes itself, worst first, so it carries no `✓` beside a `1 failed` either.
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
-	const tallied =
-		row.spec.class === "delegate" && finished !== null && numberField(detailsOf(finished.result), "runCount") !== null;
 	const cardDuration = optionalCompactMs(meta.durationMs);
 	const tail =
 		status === "ok" && (row.context.cardAttached === true || tallied)

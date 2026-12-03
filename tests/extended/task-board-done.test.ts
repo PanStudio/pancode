@@ -58,7 +58,7 @@ describe("task board done", () => {
 			board.snapshot()?.tasks.map((task) => task.title),
 			["a", "b", "c", "d"],
 		);
-		const done = await run({ action: "done", ids: ["t1", 2], note: "observed both" });
+		const done = await run({ action: "complete", ids: ["t1", 2], note: "observed both" });
 		ok(done.kind === "ok", JSON.stringify(done));
 		deepStrictEqual(statuses(), ["completed", "completed", "pending", "pending"]);
 		// A failure stops the sequence and names what already applied.
@@ -102,6 +102,11 @@ describe("task board done", () => {
 			await errorOf({ action: "done", id: "t1", evidence: "fixed" }),
 			'tasks: unknown key "evidence"; use note',
 		);
+		strictEqual(
+			await errorOf({ action: "done", id: "t1", verification: "tests pass" }),
+			'tasks: unknown key "verification"; use note',
+		);
+		strictEqual(await errorOf({ action: "done", id: "t1", summary: "done" }), 'tasks: unknown key "summary"; use note');
 		strictEqual(await errorOf({ action: "start", task_id: "t1" }), 'tasks: unknown key "task_id"; use id');
 		match(await errorOf({ action: "done", id: "t1", note: "  " }), /^tasks: done requires note="<what was done/);
 		strictEqual(board.snapshot()?.tasks[0]?.status, "pending");

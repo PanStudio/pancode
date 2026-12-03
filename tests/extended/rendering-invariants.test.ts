@@ -4106,6 +4106,12 @@ describe("tool classes", () => {
 			"  │ newText › NEW",
 			"  │ edit: oldText not found in src/a.ts.",
 		]);
+		const failedTask = rows(
+			settled("tasks", { action: "done", id: "t1", summary: "x" }, text('tasks: unknown key "summary"; use note'), {
+				isError: true,
+			}),
+		);
+		match(failedTask[0] ?? "", /completing task t1 ✗ failed$/u);
 	});
 
 	it("names a web row's host and path tail, never the whole URL, and states its format once", () => {
@@ -4563,7 +4569,7 @@ describe("tool classes", () => {
 			new RegExp(`${GLYPH.classMutate} edited a\\.ts · \\+1 -1 ✓.*\\n${GLYPH.classMutate} wrote b\\.ts · \\+1 -0 ✓`, "u"),
 		);
 		strictEqual(plain.match(new RegExp(`^\\${GLYPH.classExecute} Panos ran`, "gmu"))?.length, 2, plain);
-		match(plain, new RegExp(`${GLYPH.toolHeader} read gone\\.ts ✗`, "u"));
+		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts ✗`, "u"));
 		match(plain, new RegExp(`${GLYPH.toolHeader} explored 1 file ✓\\n  │ c\\.ts`, "u"));
 	});
 });
