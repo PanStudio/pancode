@@ -44,7 +44,7 @@ const COMMAND_STATUS_LINE =
 	/^(?:bash: command failed \(exit (?<exit>[^)]+)\)(?:: (?<message>.+))?|Command exited with code (?<code>[0-9?]+)|bash: command (?<timeout>timed out) after \d+ms|bash: this command ran past its own .+ (?<newTimeout>timeout) and was stopped\..*|bash: this command printed nothing and used no CPU for .+ and was stopped as (?<idle>idle) \(.*|bash: command (?<aborted>aborted)(?: after \d+s of its \S+ time limit\. The host ended the run(?:: (?<cause>.+)| and recorded no cause\.))?)$/u;
 
 const VERIFY_TIMEOUT_LINE =
-	/^verify: (?:run \d+\/\d+: )?timed out after (?:(?<seconds>\d+(?:\.\d+)?) s|(?<ms>\d+)ms)$/u;
+	/^verify: (?:run \d+(?:\/| of )\d+: )?timed out after (?:(?<seconds>\d+(?:\.\d+)?) s|(?<ms>\d+)ms)(?: \(.*\))?$/u;
 
 interface CommandStatus {
 	/** Index of the status line in the result text's lines. */

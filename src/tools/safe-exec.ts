@@ -74,6 +74,13 @@ function formatTimeoutSeconds(timeoutMs: number): string {
 	return `${Number((timeoutMs / 1000).toFixed(3))} s`;
 }
 
+function verifyTimeoutStatus(timeoutMs: number, mode?: "default" | "explicit" | "declared"): string {
+	const base = `verify: timed out after ${formatTimeoutSeconds(timeoutMs)}`;
+	if (mode === "declared") return `${base} (declared timeout_ms=${timeoutMs})`;
+	const limit = mode === "explicit" ? `timeout_ms=${timeoutMs}` : `default timeout_ms=${timeoutMs}`;
+	return `${base} (${limit}; pass a larger timeout_ms to allow more time)`;
+}
+
 export function maxOutputArg(args: Record<string, unknown>): number {
 	return typeof args.max_output_bytes === "number" && args.max_output_bytes > 0
 		? Math.floor(args.max_output_bytes)
@@ -122,6 +129,8 @@ export async function runVectorTool(
 		 * safe-exec output cap so a small cap never kills the check.
 		 */
 		truncateOutputOnly?: boolean;
+		/** How `verify` describes its timeout limit when a command times out. */
+		verifyTimeoutMode?: "default" | "explicit" | "declared";
 	},
 ): Promise<ToolResult> {
 	const timeoutMs = timeoutArg(args);
@@ -153,7 +162,7 @@ export async function runVectorTool(
 		if (result.timedOut) {
 			const status =
 				action === "verify"
-					? `${action}: timed out after ${formatTimeoutSeconds(timeoutMs)}`
+					? verifyTimeoutStatus(timeoutMs, options?.verifyTimeoutMode)
 					: `${action}: timed out after ${timeoutMs}ms`;
 			return {
 				kind: "error",

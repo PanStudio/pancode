@@ -260,12 +260,18 @@ export async function runToolchainCheck(
 		return { kind: "error", message: `verify: ${refused}`, details: { check: check.id, unresolved: true } };
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, process.cwd());
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
+	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
-		{ ...args, cwd, timeout_ms: typeof args.timeout_ms === "number" ? args.timeout_ms : check.timeoutMs },
-		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+		{ ...args, cwd, timeout_ms: explicitTimeout ? args.timeout_ms : check.timeoutMs },
+		{
+			...options,
+			env: verifyCheckEnv(),
+			truncateOutputOnly: true,
+			verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
+		},
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, argv, cwd, options), {
 		...check,
@@ -285,13 +291,19 @@ export async function runTaskGateCheck(
 ): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
+	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
 	const bounds = taskGateBounds(args, check.timeoutMs);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
 		{ cwd: process.cwd(), ...bounds },
-		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+		{
+			...options,
+			env: verifyCheckEnv(),
+			truncateOutputOnly: true,
+			verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
+		},
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, process.cwd(), options), {
 		...check,
@@ -854,7 +866,7 @@ async function runJudgedCheck(
 			const seconds = Number((check.timeoutMs / 1000).toFixed(3));
 			return {
 				kind: "error",
-				message: `verify: ${runLabel}timed out after ${seconds} s`,
+				message: `verify: ${runLabel}timed out after ${seconds} s (declared timeout_ms=${check.timeoutMs})`,
 				details: { ...facts, timeoutMs: check.timeoutMs },
 			};
 		}
@@ -996,7 +1008,7 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 		file,
 		vector,
 		{ cwd, timeout_ms: check.timeoutMs },
-		{ ...options, env: verifyCheckEnv() },
+		{ ...options, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, options), check);
 }
@@ -1066,7 +1078,7 @@ async function runProofCheck(
 			file,
 			vector,
 			{ cwd, timeout_ms: check.timeoutMs },
-			{ ...options, env: verifyCheckEnv(), shellSandbox: { ...sandbox, network: false } },
+			{ ...options, env: verifyCheckEnv(), shellSandbox: { ...sandbox, network: false }, verifyTimeoutMode: "declared" },
 		);
 		if (result.kind === "error") return result;
 		if (
@@ -1195,8 +1207,8 @@ export async function runScriptCheck(
 		: [];
 	const vector = ["run", check];
 	if (extraArgs.length > 0) vector.push("--", ...extraArgs);
-	const timeoutMs =
-		typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : defaultVerifyTimeoutMs(check);
+	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
+	const timeoutMs = explicitTimeout ? (args.timeout_ms as number) : defaultVerifyTimeoutMs(check);
 	return withCommandJudgement(
 		classifyUnavailable(
 			await runVectorTool(
@@ -1204,7 +1216,12 @@ export async function runScriptCheck(
 				"npm",
 				vector,
 				{ ...args, cwd, timeout_ms: timeoutMs },
-				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+				{
+					...options,
+					env: verifyCheckEnv(),
+					truncateOutputOnly: true,
+					verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
+				},
 			),
 			check,
 			["npm", ...vector],
