@@ -19,6 +19,8 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 export interface ExtensionContentDigestOptions {
 	/** Root-relative regular files whose exact hashed bytes should be returned. */
 	capture?: ReadonlyArray<string>;
+	/** Reject absolute symlink targets (required before `cpSync(..., { verbatimSymlinks: true })`, item 228). */
+	portableLinks?: boolean;
 }
 
 export interface ExtensionContentDigestResult {
@@ -65,18 +67,99 @@ function readStableRegularFile(filePath: string, inspected: Stats): Buffer {
 	}
 }
 
-function readStableContainedLink(linkPath: string, inspected: Stats, canonicalRoot: string): Buffer {
-	const canonicalTarget = realpathSync(linkPath);
-	if (!isSameOrDescendant(canonicalTarget, canonicalRoot)) {
+const MAX_LINK_HOPS = 40;
+
+/**
+ * Walk a symlink step by step from `linkPath`, checking every intermediate directory and symlink hop against
+ * `canonicalRoot` (item 228). Rejects any step that leaves `canonicalRoot` (including `d/../../<pkg>/f` through
+ * `d -> .`), any symlink loop (>40 hops), and any absolute link target when `portableLinks` is true.
+ */
+function walkContainedLink(linkPath: string, target: string, canonicalRoot: string, portableLinks: boolean): void {
+	const stack = target.split(/[\\/]/u).reverse();
+	let current = realpathSync(path.dirname(linkPath));
+	if (!isSameOrDescendant(current, canonicalRoot)) {
 		throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
 	}
+	let hops = 0;
+	while (stack.length > 0) {
+		const segment = stack.pop();
+		if (segment === undefined || segment === "" || segment === ".") continue;
+		if (segment === "..") {
+			current = path.dirname(current);
+			if (!isSameOrDescendant(current, canonicalRoot)) {
+				throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+			}
+			continue;
+		}
+		const next = path.join(current, segment);
+		if (!isSameOrDescendant(next, canonicalRoot)) {
+			throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+		}
+		let info: Stats;
+		try {
+			info = lstatSync(next);
+		} catch {
+			throw new Error(`symbolic link is dangling or escapes the extension root: ${linkPath}`);
+		}
+		if (info.isSymbolicLink()) {
+			hops += 1;
+			if (hops > MAX_LINK_HOPS) {
+				throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+			}
+			const hopTarget = readlinkSync(next);
+			if (path.isAbsolute(hopTarget)) {
+				if (portableLinks) {
+					throw new Error(`symbolic link uses an absolute target and escapes the extension root: ${linkPath}`);
+				}
+				const canonicalHop = resolveContainedLinkTarget(next, canonicalRoot);
+				current = canonicalHop;
+				continue;
+			}
+			const hopParts = hopTarget.split(/[\\/]/u);
+			for (let i = hopParts.length - 1; i >= 0; i -= 1) {
+				stack.push(hopParts[i] as string);
+			}
+			continue;
+		}
+		current = next;
+	}
+}
+
+function resolveContainedLinkTarget(linkPath: string, canonicalRoot: string): string {
+	let canonicalTarget: string;
+	try {
+		// Use OS realpath so intermediate symlinks before `..` resolve the same way the kernel resolves them (item 228).
+		canonicalTarget = realpathSync.native(linkPath);
+	} catch {
+		throw new Error(`symbolic link is dangling or escapes the extension root: ${linkPath}`);
+	}
+	if (canonicalTarget === canonicalRoot || !isSameOrDescendant(canonicalTarget, canonicalRoot)) {
+		throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+	}
+	return canonicalTarget;
+}
+
+function readStableContainedLink(
+	linkPath: string,
+	inspected: Stats,
+	canonicalRoot: string,
+	portableLinks = false,
+): Buffer {
+	const canonicalTarget = resolveContainedLinkTarget(linkPath, canonicalRoot);
 	const target = readlinkSync(linkPath);
+	if (path.isAbsolute(target)) {
+		if (portableLinks) {
+			throw new Error(`symbolic link uses an absolute target and escapes the extension root: ${linkPath}`);
+		}
+	} else {
+		walkContainedLink(linkPath, target, canonicalRoot, portableLinks);
+	}
 	const after = lstatSync(linkPath);
 	if (!after.isSymbolicLink() || !sameFileState(inspected, after)) {
 		throw new Error(`symbolic link changed while being hashed: ${linkPath}`);
 	}
-	const canonicalAfter = realpathSync(linkPath);
-	if (canonicalAfter !== canonicalTarget || !isSameOrDescendant(canonicalAfter, canonicalRoot)) {
+	const canonicalAfter = resolveContainedLinkTarget(linkPath, canonicalRoot);
+	if (canonicalAfter !== canonicalTarget) {
 		throw new Error(`symbolic link changed or escapes the extension root: ${linkPath}`);
 	}
 	return Buffer.from(target, "utf8");
@@ -167,7 +250,12 @@ export function extensionContentDigestWithCapture(
 			if (relativePath === "") {
 				throw new Error(`extension root changed to a symbolic link while being hashed: ${absolutePath}`);
 			}
-			digestFrame(hash, "link", relativePath, readStableContainedLink(absolutePath, stat, canonicalRoot));
+			digestFrame(
+				hash,
+				"link",
+				relativePath,
+				readStableContainedLink(absolutePath, stat, canonicalRoot, options.portableLinks === true),
+			);
 			return;
 		}
 		if (stat.isDirectory()) {
@@ -195,6 +283,6 @@ export function extensionContentDigestWithCapture(
 	return { digest: hash.digest("hex"), captured };
 }
 
-export function extensionContentDigest(root: string): string {
-	return extensionContentDigestWithCapture(root).digest;
+export function extensionContentDigest(root: string, options?: ExtensionContentDigestOptions): string {
+	return extensionContentDigestWithCapture(root, options).digest;
 }

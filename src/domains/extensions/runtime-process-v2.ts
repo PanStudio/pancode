@@ -376,9 +376,16 @@ export class ExtensionRuntimeProcessV2 {
 					}
 				}
 			}
+			if (
+				extensionContentDigestWithCapture(extension.provenance.canonicalRoot, { portableLinks: true }).digest !==
+				extension.provenance.contentDigest
+			)
+				throw new Error(
+					`installed copy of ${extension.id} at ${extension.provenance.canonicalRoot} no longer matches its recorded package digest`,
+				);
 			cpSync(extension.provenance.canonicalRoot, copy, { recursive: true, dereference: false, verbatimSymlinks: true });
 			const manifestName = path.basename(extension.manifestPath);
-			const verified = extensionContentDigestWithCapture(copy, { capture: [manifestName] });
+			const verified = extensionContentDigestWithCapture(copy, { capture: [manifestName], portableLinks: true });
 			if (verified.digest !== extension.provenance.contentDigest)
 				throw new Error(
 					`runtime copy of ${extension.id} does not match the package digest recorded for ${extension.provenance.canonicalRoot} ` +

@@ -625,6 +625,19 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 	if (!candidate.valid || !candidate.manifest || !candidate.contentDigest) return { diagnostics: candidate.diagnostics };
 	const manifest = candidate.manifest;
 	const digest = candidate.contentDigest;
+	try {
+		if (pluginContentDigest(source, { portableLinks: true }) !== digest)
+			return { diagnostics: [{ type: "error", message: "plugin source changed while verifying symlinks" }] };
+	} catch (error) {
+		return {
+			diagnostics: [
+				{
+					type: "error",
+					message: `plugin source cannot be verified: ${error instanceof Error ? error.message : String(error)}`,
+				},
+			],
+		};
+	}
 	const range = manifest.pancode.compatibility?.pancode;
 	if (range && !evaluatePancodeCompatibility(range).satisfied)
 		return { diagnostics: [{ type: "error", message: `plugin requires PanCode ${range}` }] };
@@ -674,7 +687,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		if (collision) throw new Error(collision);
 		if (existsSync(target) && previouslyInstalled && !options.force)
 			throw new Error(`plugin ${manifest.name} is already installed; use --force to replace it`);
-		if (existsSync(target) && lstatSync(target).isSymbolicLink())
+		if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
 			throw new Error("installed plugin root must not be a symbolic link");
 		const staging = uniqueSibling(target, "install");
 		const backup = uniqueSibling(target, "backup");
@@ -692,9 +705,14 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		try {
 			cpSync(source, staging, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 			const staged = readPluginManifest(staging);
-			if (!staged.valid || staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
+			if (!staged.valid) {
+				const reasons = staged.diagnostics.map((diagnostic) => diagnostic.message).join("; ");
+				throw new Error(`staged plugin is invalid${reasons ? `: ${reasons}` : ""}`);
+			}
+			if (staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
 				throw new Error("staged plugin differs from the verified source tree");
-			if (pluginContentDigest(source) !== digest) throw new Error("plugin source changed while staging");
+			if (pluginContentDigest(source, { portableLinks: true }) !== digest)
+				throw new Error("plugin source changed while staging");
 			assertUnchangedInstallState(PLUGIN_STATE, scope, cwd, bytes);
 			if (existsSync(target)) {
 				renameSync(target, backup);
@@ -702,7 +720,8 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 			renameSync(staging, target);
 			published = true;
-			if (pluginContentDigest(target) !== digest) throw new Error("plugin changed during publication");
+			if (pluginContentDigest(target, { portableLinks: true }) !== digest)
+				throw new Error("plugin changed during publication");
 			const origin = requestedOrigin;
 			// An import is always foreign. Interop adoption decides per source: the operator's own home installs
 			// trusted on their reviewed approval, a project directory stays foreign (interop adoptedPackageTrust).

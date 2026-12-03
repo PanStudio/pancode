@@ -214,7 +214,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			const before = this.copies.get(source);
 			let sourceDigest: string;
 			try {
-				sourceDigest = extensionContentDigestWithCapture(source).digest;
+				sourceDigest = extensionContentDigestWithCapture(source, { portableLinks: true }).digest;
 			} catch (error) {
 				const problem = `dev folder could not be read: ${message(error)}`;
 				if (before?.record.entry.valid) {
@@ -300,13 +300,24 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 		} catch (error) {
 			return failed(`dev folder could not be copied: ${message(error)}`);
 		}
+		// Verify portable symlink containment and digest on the copied tree BEFORE reading its manifest (item 228).
+		let preDigest: string;
+		try {
+			preDigest = extensionContentDigestWithCapture(root, { portableLinks: true }).digest;
+		} catch (error) {
+			return failed(`dev copy could not be verified: ${message(error)}`);
+		}
+		if (preDigest !== sourceDigest) return failed("dev folder changed while it was copied; save again");
 		const candidate = loadManifestFromRoot(root);
 		const manifest = candidate.manifest;
 		const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
 		let digest: string;
 		let manifestBytes: Buffer | undefined;
 		try {
-			const read = extensionContentDigestWithCapture(root, { capture: manifestName ? [manifestName] : [] });
+			const read = extensionContentDigestWithCapture(root, {
+				capture: manifestName ? [manifestName] : [],
+				portableLinks: true,
+			});
 			digest = read.digest;
 			manifestBytes = manifestName ? read.captured.get(manifestName) : undefined;
 		} catch (error) {
