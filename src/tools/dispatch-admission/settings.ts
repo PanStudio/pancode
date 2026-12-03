@@ -20,7 +20,8 @@ export const REVIEW_SINGLE_TASK_MESSAGE =
 	"dispatch: review supports exactly one task; run the fan-out without review, then dispatch one integration task with review to gate the combined result";
 export const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly one task";
 export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
-export const COMPETE_SELECT_ONLY_MESSAGE = "dispatch: select is supported only for compete dispatch";
+export const COMPETE_SELECT_ONLY_MESSAGE =
+	"dispatch: select is supported only for compete or parallel worktree dispatch";
 const COMPETE_MIN_CANDIDATES = 2;
 export const COMPETE_MAX_CANDIDATES = 4;
 const COMPETE_MIN_TEAM = 1;

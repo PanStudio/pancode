@@ -798,8 +798,11 @@ async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<v
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
 		const parsed = parseCompeteBranch(branch);
-		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+		if (parsed === null) continue;
+		const ref = workspaceCheckpointRef(
+			"compete",
+			`${ownership.group}:${competeCandidateTag(parsed.index, parsed.member)}`,
+		);
 		try {
 			git(ownership.root, ["rev-parse", "--verify", ref]);
 		} catch {

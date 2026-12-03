@@ -9,7 +9,6 @@
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
-import type { RunGateSubjectScore } from "../dispatch/types.js";
 import type { CollectiveView } from "./fold.js";
 import { closeCollective, openPeerCollective, type PeerCollective } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
@@ -212,7 +211,14 @@ interface ContestBoardOptions {
 	plan?: string | undefined;
 }
 
-type ContestVerdictScore = RunGateSubjectScore & { slot: number; member?: number };
+interface ContestVerdictScore {
+	check: string;
+	metric: string;
+	value: number;
+	receipt: string;
+	slot: number;
+	member?: number;
+}
 
 export interface ContestBoard {
 	readonly ledger: AgentLedger;

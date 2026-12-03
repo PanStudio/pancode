@@ -18,7 +18,7 @@ import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sa
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
-import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
+import { git, gitAsync, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import {
@@ -131,14 +131,14 @@ function remapCheckCommand(
 	return changed ? remapped : undefined;
 }
 
-function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void {
+async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): Promise<void> {
 	try {
-		git(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
+		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 	} catch {
 		// Fall back to direct removal and prune when git worktree remove fails after an aborted or partial checkout.
 		rmSync(checkoutPath, { recursive: true, force: true });
 		try {
-			git(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "prune"]);
 		} catch {
 			// Best-effort cleanup; preserve the caller's measurement outcome.
 		}
@@ -148,7 +148,7 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
 
 /** Remove stale `measure-*` scratch checkouts left behind by dead processes on this host. */
-function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
+async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
 	let entries: string[];
 	try {
 		entries = readdirSync(parent);
@@ -163,12 +163,12 @@ function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void
 		if (ownerPid === process.pid || processAlive(ownerPid)) continue;
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
-		removeCleanCheckout(canonicalRoot, target);
+		await removeCleanCheckout(canonicalRoot, target);
 		swept = true;
 	}
 	if (swept) {
 		try {
-			git(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "prune"]);
 		} catch {
 			// Best-effort prune after sweeping crashed checkouts.
 		}
@@ -201,7 +201,7 @@ export async function withCleanCommitCheckout<T>(
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
 	makeDirectorySync(parent, 0o700);
-	sweepStaleMeasureCheckouts(canonicalRoot, parent);
+	await sweepStaleMeasureCheckouts(canonicalRoot, parent);
 	const checkoutPath = join(
 		parent,
 		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
@@ -211,15 +211,22 @@ export async function withCleanCommitCheckout<T>(
 	}
 	const filterDisable = disabledFilterConfigArgs(canonicalRoot);
 	try {
-		git(canonicalRoot, [...filterDisable, "worktree", "add", "--detach", checkoutPath, options.commit]);
+		await gitAsync(canonicalRoot, [...filterDisable, "worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
 			const toRestore = [...new Set([...(options.restorePaths ?? []), ...(options.restoreDirs ?? [])])];
 			if (toRestore.length > 0) {
-				git(checkoutPath, [...filterDisable, "--literal-pathspecs", "checkout", options.baseline, "--", ...toRestore]);
+				await gitAsync(checkoutPath, [
+					...filterDisable,
+					"--literal-pathspecs",
+					"checkout",
+					options.baseline,
+					"--",
+					...toRestore,
+				]);
 			}
 			const dirs = options.restoreDirs ?? [];
 			if (dirs.length > 0) {
-				const added = git(canonicalRoot, [
+				const added = await gitAsync(canonicalRoot, [
 					"--literal-pathspecs",
 					"diff",
 					"--no-renames",
@@ -260,7 +267,7 @@ export async function withCleanCommitCheckout<T>(
 			...(env !== undefined ? { env } : {}),
 		});
 	} finally {
-		removeCleanCheckout(canonicalRoot, checkoutPath);
+		await removeCleanCheckout(canonicalRoot, checkoutPath);
 	}
 }
 
