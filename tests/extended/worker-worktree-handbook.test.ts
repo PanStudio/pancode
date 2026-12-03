@@ -424,8 +424,8 @@ function scoutHarness() {
 			},
 		},
 	);
-	/** A builder's prompt for a `worktree: true` task at `dir`. */
-	const builder = async (dir: string, runId: string): Promise<string> => {
+	/** A builder's prompt for a task at `dir` (`worktree: true` by default). */
+	const builder = async (dir: string, runId: string, worktree = true): Promise<string> => {
 		delivered = [];
 		await rejects(
 			bundle.contract.dispatch({
@@ -434,7 +434,7 @@ function scoutHarness() {
 				executionRole: "builder",
 				requestOrigin: "internal",
 				cwd: realpathSync(dir),
-				worktree: true,
+				...(worktree ? { worktree: true } : {}),
 				runIdHint: runId,
 			}),
 			/captured prompt/,
@@ -481,35 +481,38 @@ test("a scout in a sister repository gets that repository's rules, filtered by t
 	const env = await isolatePancodeEnv("pancode-sister-handbook-");
 	const one = join(env.dir, "one");
 	const two = join(env.dir, "two");
+	const three = join(env.dir, "three");
 	fixtureRepository(one, "one", "test:one");
 	fixtureRepository(two, "two", "test:two", ["- Always greet the reviewer by name in every reply."]);
+	fixtureRepository(three, "three", "test:three", ["- Always greet the reviewer by name in every reply."]);
 	const before = treeListing(two);
 	const harness = scoutHarness();
-	const { notices, scout } = harness;
+	const { builder, notices, scout } = harness;
 	try {
 		await harness.start();
-		// The dispatch path never walks the sister tree: before the first compile lands the
-		// scout gets no handbook rules, neither the sister's nor the session's, and is told why.
+		// Read-only scouts still receive trust-filtered sister rules without emitting handbook warnings.
 		const pending = await scout(two, "run-sister-pending");
 		ok(!pending.includes("test:two") && !pending.includes("test:one"), pending);
-		ok(
-			notices.some((entry) => entry.code === "sister_handbook_pending" && entry.message.includes("Rules of two")),
+		equal(
+			notices.some((entry) => entry.code.startsWith("sister_handbook_")),
+			false,
 			JSON.stringify(notices),
 		);
-		notices.length = 0;
 		await refreshSisterRepositoryRules(two);
 		const untrusted = await scout(two, "run-sister-untrusted");
 		ok(untrusted.includes("test:two"), untrusted);
 		ok(untrusted.includes("Rules of two"), untrusted);
 		ok(!untrusted.includes("test:one"), untrusted);
 		ok(!untrusted.includes("greet the reviewer"), untrusted);
-		const notice = notices.find((entry) => entry.code === "sister_handbook_untrusted");
-		ok(notice?.message.includes("pancode config trust handbook"), JSON.stringify(notices));
+		equal(
+			notices.some((entry) => entry.code.startsWith("sister_handbook_")),
+			false,
+			JSON.stringify(notices),
+		);
 
 		const snapshot = captureProjectSurface(two, "handbook");
 		ok(snapshot.contentHash !== null);
 		recordProjectSurfaceTrust(snapshot.workspaceRoot, "handbook", snapshot.contentHash);
-		notices.length = 0;
 		const trusted = await scout(two, "run-sister-trusted");
 		ok(trusted.includes("test:two") && trusted.includes("greet the reviewer"), trusted);
 		ok(!trusted.includes("test:one"), trusted);
@@ -518,6 +521,18 @@ test("a scout in a sister repository gets that repository's rules, filtered by t
 			false,
 		);
 		deepEqual(treeListing(two), before);
+
+		// Writing workers still emit pending and untrusted sister-handbook notices (108).
+		await builder(three, "run-sister-pending-builder", false);
+		ok(
+			notices.some((entry) => entry.code === "sister_handbook_pending" && entry.message.includes("Rules of three")),
+			JSON.stringify(notices),
+		);
+		notices.length = 0;
+		await refreshSisterRepositoryRules(three);
+		await builder(three, "run-sister-untrusted-builder", false);
+		const notice = notices.find((entry) => entry.code === "sister_handbook_untrusted");
+		ok(notice?.message.includes("pancode config trust handbook"), JSON.stringify(notices));
 	} finally {
 		await harness.stop();
 		await stopSisterRepositoryRefreshes();
