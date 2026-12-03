@@ -17,8 +17,6 @@
  */
 
 import type { PanePeerId } from "../../core/pane-peers.js";
-import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
-import type { ResourceLimits } from "../../core/sandbox/types.js";
 import type { DockSlot } from "./dock-controller.js";
 import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
@@ -427,8 +425,6 @@ export interface PanesOperations {
 		view?: PanesViewId;
 		argv?: ReadonlyArray<string>;
 		command?: string;
-		shellSandbox?: MainSandboxPolicy;
-		resourceLimits?: ResourceLimits;
 		once?: boolean;
 		name?: string;
 		where?: MuxPanePlacement;

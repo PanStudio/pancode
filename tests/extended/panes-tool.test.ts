@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -11,24 +12,37 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { setImmediate as nextTick } from "node:timers/promises";
+import { runPanesCommand } from "../../src/cli/panes.js";
 import { runPaneCommandRunner } from "../../src/cli/panes-run.js";
+import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { MainSandboxPolicy } from "../../src/core/sandbox/main-session.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import {
+	deserializeMainSandboxPolicy,
+	type MainSandboxPolicy,
+	mainSandboxPolicy,
+	serializeMainSandboxPolicy,
+} from "../../src/core/sandbox/main-session.js";
+import type { SandboxAvailability } from "../../src/core/sandbox/types.js";
+import { telemetryHub } from "../../src/core/telemetry/hub.js";
+import { setToolEnvAutonomy, setToolEnvBoardFacts } from "../../src/core/tool-env-controls.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import type { DispatchSnapshot } from "../../src/domains/dispatch/contract.js";
 import type { MuxContract } from "../../src/domains/panes/contract.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN, parsePeerPromptRequest } from "../../src/domains/panes/peer-inbox.js";
 import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
 import {
-	deserializePaneSandboxPolicy,
 	paneCommandRunnerArgv,
-	serializePaneSandboxPolicy,
+	paneRunSpecsDir,
+	sweepStalePaneRunSpecs,
 } from "../../src/domains/panes/viewer-command.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
@@ -46,6 +60,7 @@ import type { ToolResult } from "../../src/tools/tool-spec.js";
 interface RecordedOpenRequest {
 	argv: ReadonlyArray<string>;
 	cwd: string;
+	env?: Record<string, string>;
 	label: string;
 	name?: string;
 	kind?: "view" | "command" | "peer" | "utility";
@@ -63,6 +78,7 @@ function fakeMux(
 	const calls: string[] = [];
 	const openRequests: RecordedOpenRequest[] = [];
 	const records: MuxPaneRecord[] = [];
+	const goneHandlers: Array<(record: MuxPaneRecord) => void> = [];
 	let next = 0;
 	const mux = {
 		available: () => available,
@@ -119,8 +135,24 @@ function fakeMux(
 		},
 		docks: () => [],
 		dockVisibility: () => "closed",
+		onPaneGone(handler: (record: MuxPaneRecord) => void) {
+			goneHandlers.push(handler);
+			return () => {
+				const idx = goneHandlers.indexOf(handler);
+				if (idx >= 0) goneHandlers.splice(idx, 1);
+			};
+		},
 	};
-	return { mux: mux as unknown as MuxContract, calls, openRequests };
+	return {
+		mux: mux as unknown as MuxContract,
+		calls,
+		openRequests,
+		emitPaneGone(paneId: string) {
+			const record = records.find((entry) => entry.ref.paneId === paneId);
+			if (!record) return;
+			for (const handler of [...goneHandlers]) handler(record);
+		},
+	};
 }
 
 function snapshot(running: Array<{ runId: string; agentId: string }> = []): DispatchSnapshot {
@@ -138,23 +170,31 @@ function fixture(
 		bash?: string | null;
 		running?: Array<{ runId: string; agentId: string }>;
 		stateDir?: () => string;
+		cwd?: string;
+		settings?: PancodeSettings;
+		sessionEgressOrigins?: ReadonlyArray<string>;
+		sandboxAvailability?: () => SandboxAvailability;
 		refuseReason?: string;
 		refuseNull?: boolean;
 		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
 	} = {},
 ) {
-	const { mux, calls, openRequests } = fakeMux(options.available ?? true, {
+	const { mux, calls, openRequests, emitPaneGone } = fakeMux(options.available ?? true, {
 		...(options.refuseReason !== undefined ? { refuseReason: options.refuseReason } : {}),
 		...(options.refuseNull !== undefined ? { refuseNull: options.refuseNull } : {}),
 		...(options.placement !== undefined ? { placement: options.placement } : {}),
 	});
 	const panes = createPanesRuntime({
 		mux,
-		getSettings: () => DEFAULT_SETTINGS,
+		getSettings: () => options.settings ?? DEFAULT_SETTINGS,
 		getDispatchSnapshot: () => snapshot(options.running),
-		getCwd: () => "/workspace",
+		getCwd: () => options.cwd ?? "/workspace",
 		resolveBinaryPath: () => (options.bash === undefined ? "/bin/bash" : options.bash),
 		...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+		...(options.sessionEgressOrigins !== undefined
+			? { getSessionEgressOrigins: () => options.sessionEgressOrigins ?? [] }
+			: {}),
+		...(options.sandboxAvailability !== undefined ? { sandboxAvailability: options.sandboxAvailability } : {}),
 		newestFeedRunId: () => null,
 	});
 	const registry = createRegistry({ safety: createWorkerSafety() });
@@ -163,6 +203,7 @@ function fixture(
 		panes,
 		calls,
 		openRequests,
+		emitPaneGone,
 		async call(args: Record<string, unknown>): Promise<ToolResult> {
 			const verdict = await registry.invoke({ tool: ToolNames.Panes, args });
 			if (verdict.kind !== "ok") throw new Error(`panes was not admitted: ${JSON.stringify(verdict)}`);
@@ -539,6 +580,14 @@ describe("peer prompt sender id", () => {
 });
 
 describe("command pane runner (S4.1)", () => {
+	const bwrapAvailable: SandboxAvailability = {
+		available: true,
+		backend: "bwrap",
+		executable: "/usr/bin/bwrap",
+		reason: null,
+	};
+	const noSandbox: SandboxAvailability = { available: false, backend: null, executable: null, reason: "unavailable" };
+
 	const samplePolicy = (): MainSandboxPolicy => ({
 		writableRoots: ["/workspace"],
 		readOnlyPaths: ["/workspace/.pancode"],
@@ -560,18 +609,42 @@ describe("command pane runner (S4.1)", () => {
 		unixSockets: "block",
 	});
 
-	it("writes a 0o600 spec with serialized sandbox policy, opens kind=command, and returns openedPlacement", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-"));
+	it("derives sandbox policy, session egress, control env, and pinned dirs from runtime deps and emits launch record on pane gone", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-"));
+		const stateDir = join(root, "state");
+		const workDir = join(root, "work");
+		const factsDir = join(root, "facts");
+		mkdirSync(workDir, { recursive: true });
+		mkdirSync(factsDir, { recursive: true });
+		setToolEnvAutonomy(
+			() => "default",
+			() => true,
+		);
+		setToolEnvBoardFacts(() => factsDir);
+		const events: Array<Record<string, unknown>> = [];
+		const unsub = telemetryHub().subscribe("sandbox.launched", (payload) => {
+			events.push(payload as unknown as Record<string, unknown>);
+		});
 		try {
+			const settings: PancodeSettings = {
+				...DEFAULT_SETTINGS,
+				safety: {
+					...DEFAULT_SETTINGS.safety,
+					egress: {
+						...DEFAULT_SETTINGS.safety.egress,
+						main: { mode: "proxied", presets: ["npm"], allow: [] },
+					},
+				},
+			};
 			const f = fixture({
 				stateDir: () => stateDir,
+				cwd: workDir,
+				settings,
+				sessionEgressOrigins: ["api.example.com:443"],
+				sandboxAvailability: () => bwrapAvailable,
 				placement: { share: 0.4, shareCapped: true, stacked: false },
 			});
-			const result = await f.panes.open({
-				command: "echo hello",
-				name: "server",
-				shellSandbox: samplePolicy(),
-			});
+			const result = await f.panes.open({ command: "echo hello", name: "server" });
 			strictEqual(result.status, "opened");
 			if (result.status !== "opened") return;
 			strictEqual(result.label, "server");
@@ -585,80 +658,239 @@ describe("command pane runner (S4.1)", () => {
 			const openReq = f.openRequests[0];
 			ok(openReq !== undefined);
 			strictEqual(openReq.kind, "command");
-			const runsDir = join(stateDir, "mux", "runs");
+			const runsDir = paneRunSpecsDir(stateDir);
 			const files = readdirSync(runsDir);
 			strictEqual(files.length, 1);
 			const specPath = join(runsDir, files[0] as string);
-			deepStrictEqual(openReq.argv, paneCommandRunnerArgv(specPath));
-			if (process.platform !== "win32") {
-				strictEqual(statSync(specPath).mode & 0o777, 0o600);
-			}
+			const dirs = { ...resolvePancodeDirs(), state: stateDir };
+			deepStrictEqual(openReq.argv, paneCommandRunnerArgv(specPath, { dirs }));
+			strictEqual(openReq.env?.PANCODE_STATE_DIR, stateDir);
+			strictEqual(openReq.env?.PANCODE_AUTONOMY_CEILING, "default");
+			strictEqual(openReq.env?.PANCODE_YOLO_CONFINEMENT, "contained");
+			strictEqual(openReq.env?.PANCODE_BOARD_FACTS, factsDir);
+			if (process.platform !== "win32") strictEqual(statSync(specPath).mode & 0o777, 0o600);
+
 			const parsed = JSON.parse(readFileSync(specPath, "utf8")) as {
 				command: string;
 				cwd: string;
+				recordPath: string;
+				controlEnv: Record<string, string>;
 				shellSandbox: { egress: { grants: { origins: string[]; session?: string[] }; ask?: unknown } };
 			};
 			strictEqual(parsed.command, "echo hello");
-			strictEqual(parsed.cwd, "/workspace");
+			strictEqual(parsed.cwd, workDir);
+			strictEqual(parsed.controlEnv.PANCODE_AUTONOMY_CEILING, "default");
+			strictEqual(parsed.controlEnv.PANCODE_YOLO_CONFINEMENT, "contained");
+			strictEqual(parsed.controlEnv.PANCODE_BOARD_FACTS, factsDir);
 			strictEqual("ask" in parsed.shellSandbox.egress, false);
-			deepStrictEqual(parsed.shellSandbox.egress.grants.origins, ["registry.npmjs.org:443", "api.example.com:443"]);
+			ok(parsed.shellSandbox.egress.grants.origins.includes("registry.npmjs.org:443"));
+			ok(parsed.shellSandbox.egress.grants.origins.includes("api.example.com:443"));
 			deepStrictEqual(parsed.shellSandbox.egress.grants.session, ["api.example.com:443"]);
+
+			// Simulate runner persisting its companion launch record and exiting.
+			writeFileSync(
+				parsed.recordPath,
+				JSON.stringify({
+					caller: "main",
+					launcher: "shell",
+					confinement: "sandboxed",
+					why: "main-policy",
+					backend: "bwrap",
+					outcome: "ran",
+					exitCode: 0,
+					network: { mode: "proxied", observed: true },
+				}),
+				{ mode: 0o600 },
+			);
+			f.emitPaneGone("p1");
+			strictEqual(existsSync(parsed.recordPath), false);
+			strictEqual(events.length, 1);
+			strictEqual(events[0]?.confinement, "sandboxed");
+			strictEqual(events[0]?.exitCode, 0);
 		} finally {
-			rmSync(stateDir, { recursive: true, force: true });
+			unsub();
+			setToolEnvAutonomy(null, null);
+			setToolEnvBoardFacts(null);
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("refuses empty command, missing name, command+view together, and cleans up the spec on host refusal", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-refuse-"));
+	it("fails closed when sandbox is unavailable, refuses once/empty/unnamed/both, and sweeps stale specs", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-refuse-"));
+		const stateDir = join(root, "state");
+		const workDir = join(root, "work");
+		mkdirSync(workDir, { recursive: true });
 		try {
-			const f = fixture({ stateDir: () => stateDir });
-			const empty = await f.panes.open({ command: "   ", name: "runner" });
-			strictEqual(empty.status, "refused");
-			const unnamed = await f.panes.open({ command: "echo hi" });
-			strictEqual(unnamed.status, "refused");
+			const f = fixture({
+				stateDir: () => stateDir,
+				cwd: workDir,
+				sandboxAvailability: () => bwrapAvailable,
+			});
+			strictEqual((await f.panes.open({ command: "   ", name: "runner" })).status, "refused");
+			strictEqual((await f.panes.open({ command: "echo hi" })).status, "refused");
+			const onceRefused = await f.panes.open({ command: "echo hi", name: "runner", once: true });
+			strictEqual(onceRefused.status, "refused");
+			if (onceRefused.status === "refused") match(onceRefused.reason, /once/);
 			const both = await f.panes.open({ command: "echo hi", view: "shell", name: "runner" });
 			strictEqual(both.status, "refused");
 			if (both.status === "refused") match(both.reason, /specify either command or view, not both/);
 			strictEqual(f.openRequests.length, 0);
 
-			const refused = fixture({ stateDir: () => stateDir, refuseReason: "no room for another pane" });
-			const res = await refused.panes.open({ command: "echo hi", name: "runner" });
-			strictEqual(res.status, "refused");
-			const runsDir = join(stateDir, "mux", "runs");
+			// Fail closed when sandbox backend is unavailable and safety.sandbox !== "off".
+			const noBackend = fixture({
+				stateDir: () => stateDir,
+				cwd: workDir,
+				sandboxAvailability: () => noSandbox,
+			});
+			const blocked = await noBackend.panes.open({ command: "echo hi", name: "runner" });
+			strictEqual(blocked.status, "refused");
+			if (blocked.status === "refused") match(blocked.reason, /OS sandbox/);
+			strictEqual(noBackend.openRequests.length, 0);
+
+			// Clean up spec on host refusal.
+			const refused = fixture({
+				stateDir: () => stateDir,
+				cwd: workDir,
+				sandboxAvailability: () => bwrapAvailable,
+				refuseReason: "no room for another pane",
+			});
+			strictEqual((await refused.panes.open({ command: "echo hi", name: "runner" })).status, "refused");
+			const runsDir = paneRunSpecsDir(stateDir);
 			deepStrictEqual(existsSync(runsDir) ? readdirSync(runsDir) : [], []);
+
+			// Sweep stale specs by age while leaving unrelated files untouched.
+			mkdirSync(runsDir, { recursive: true });
+			const staleSpec = join(runsDir, `${randomUUID()}.json`);
+			const staleRecord = join(runsDir, `${randomUUID()}.record.json`);
+			const freshSpec = join(runsDir, `${randomUUID()}.json`);
+			const unrelated = join(runsDir, "keep.txt");
+			for (const file of [staleSpec, staleRecord, freshSpec, unrelated]) writeFileSync(file, "{}");
+			const past = new Date(Date.now() - 120_000);
+			utimesSync(staleSpec, past, past);
+			utimesSync(staleRecord, past, past);
+			const removed = sweepStalePaneRunSpecs({ stateDir, maxAgeMs: 60_000 });
+			strictEqual(removed, 2);
+			strictEqual(existsSync(staleSpec), false);
+			strictEqual(existsSync(staleRecord), false);
+			strictEqual(existsSync(freshSpec), true);
+			strictEqual(existsSync(unrelated), true);
 		} finally {
-			rmSync(stateDir, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("round-trips serialized sandbox policy Sets with ask stripped and runs one-shot specs deleting them immediately", async () => {
-		const serialized = serializePaneSandboxPolicy(samplePolicy());
-		const restored = deserializePaneSandboxPolicy(JSON.parse(JSON.stringify(serialized)));
-		ok(restored !== null);
-		ok(restored.egress !== undefined);
-		strictEqual("ask" in restored.egress, false);
-		ok(restored.egress.grants.origins instanceof Set);
-		ok(restored.egress.grants.session instanceof Set);
-		deepStrictEqual([...restored.egress.grants.origins], ["registry.npmjs.org:443", "api.example.com:443"]);
-		deepStrictEqual([...restored.egress.grants.session], ["api.example.com:443"]);
-		strictEqual(restored.egress.upstreamProxy, "http://proxy.local:8080");
-		strictEqual(deserializePaneSandboxPolicy({ network: "nope" }), null);
-
-		const dir = mkdtempSync(join(tmpdir(), "pancode-cmd-runner-"));
+	it("validates spec path, mode, and symlink before reading or deleting, and handles --help before _run", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-guard-"));
+		const stateDir = join(root, "state");
+		const runsDir = paneRunSpecsDir(stateDir);
+		mkdirSync(runsDir, { recursive: true });
 		try {
-			const specPath = join(dir, "spec.json");
-			writeFileSync(specPath, JSON.stringify({ command: "exit 7", cwd: dir }));
-			const code = await runPaneCommandRunner([specPath]);
+			const serialized = serializeMainSandboxPolicy(samplePolicy());
+			const restored = deserializeMainSandboxPolicy(JSON.parse(JSON.stringify(serialized)));
+			ok(restored !== null);
+			ok(restored.egress !== undefined);
+			strictEqual("ask" in restored.egress, false);
+			ok(restored.egress.grants.origins instanceof Set);
+			ok(restored.egress.grants.session instanceof Set);
+			deepStrictEqual([...restored.egress.grants.origins], ["registry.npmjs.org:443", "api.example.com:443"]);
+			deepStrictEqual([...restored.egress.grants.session], ["api.example.com:443"]);
+			strictEqual(restored.egress.upstreamProxy, "http://proxy.local:8080");
+			strictEqual(deserializeMainSandboxPolicy({ network: "nope" }), null);
+
+			// 1. Non-UUID file outside runs dir is never deleted.
+			const outside = join(root, "package.json");
+			writeFileSync(outside, '{"name":"keep"}', { mode: 0o600 });
+			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, outside]), 1);
+			strictEqual(existsSync(outside), true);
+
+			// 2. UUID file outside runs dir is never deleted.
+			const outsideUuid = join(root, `${randomUUID()}.json`);
+			writeFileSync(outsideUuid, '{"command":"echo hi","cwd":"/"}', { mode: 0o600 });
+			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, outsideUuid]), 1);
+			strictEqual(existsSync(outsideUuid), true);
+
+			// 3. Symlink inside runs dir is refused without deleting target or link.
+			const linkPath = join(runsDir, `${randomUUID()}.json`);
+			symlinkSync(outsideUuid, linkPath);
+			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, linkPath]), 1);
+			strictEqual(existsSync(outsideUuid), true);
+
+			// 4. Non-0600 file inside runs dir is refused without deleting it (POSIX).
+			if (process.platform !== "win32") {
+				const loose = join(runsDir, `${randomUUID()}.json`);
+				writeFileSync(loose, JSON.stringify({ command: "exit 0", cwd: root }), { mode: 0o644 });
+				chmodSync(loose, 0o644);
+				strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, loose]), 1);
+				strictEqual(existsSync(loose), true);
+			}
+
+			// 5. `pancode panes _run --help` prints help and exits 0 without touching files.
+			strictEqual(await runPanesCommand(["_run", "--help"]), 0);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("runs a real sandboxed spec through runPaneCommandRunner, propagating controlEnv, confining writes, and recording sandbox.launched", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-sandbox-run-"));
+		const stateDir = join(root, "state");
+		const workDir = join(root, "work");
+		const outsideDir = join(root, "outside");
+		const factsDir = join(root, "facts");
+		const runsDir = paneRunSpecsDir(stateDir);
+		mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+		mkdirSync(workDir, { recursive: true });
+		mkdirSync(outsideDir, { recursive: true });
+		mkdirSync(factsDir, { recursive: true });
+		try {
+			const avail = sandboxAvailability();
+			const id = randomUUID();
+			const specPath = join(runsDir, `${id}.json`);
+			const recordPath = join(runsDir, `${id}.record.json`);
+			const outFile = join(workDir, "probe.txt");
+			const escapedFile = join(outsideDir, "escaped.txt");
+			const policy = avail.available ? mainSandboxPolicy({ workspace: workDir, scratchRoots: [] }) : undefined;
+			const cmd = [
+				`printf '%s|%s|%s|%s|%s\\n' "$PANCODE_AUTONOMY_CEILING" "$PANCODE_YOLO_CONFINEMENT" "$PANCODE_EXTENSION_RUN_DEPTH" "$PANCODE_BOARD_FACTS" "$PANCODE_STATE_DIR" > "${outFile}"`,
+				`touch "${escapedFile}" 2>/dev/null || true`,
+				"exit 7",
+			].join("; ");
+			writeFileSync(
+				specPath,
+				JSON.stringify({
+					command: cmd,
+					cwd: workDir,
+					recordPath,
+					controlEnv: {
+						PANCODE_AUTONOMY_CEILING: "default",
+						PANCODE_YOLO_CONFINEMENT: "contained",
+						PANCODE_EXTENSION_RUN_DEPTH: "1",
+						PANCODE_BOARD_FACTS: factsDir,
+					},
+					...(policy !== undefined ? { shellSandbox: serializeMainSandboxPolicy(policy) } : {}),
+				}),
+				{ mode: 0o600 },
+			);
+			if (process.platform !== "win32") chmodSync(specPath, 0o600);
+
+			const code = await runPaneCommandRunner(["--state-dir", stateDir, specPath]);
 			strictEqual(code, 7);
 			strictEqual(existsSync(specPath), false);
-
-			const badSpecPath = join(dir, "bad.json");
-			writeFileSync(badSpecPath, JSON.stringify({ command: "exit 0", cwd: dir, shellSandbox: { broken: true } }));
-			const badCode = await runPaneCommandRunner([badSpecPath]);
-			strictEqual(badCode, 1);
-			strictEqual(existsSync(badSpecPath), false);
+			strictEqual(readFileSync(outFile, "utf8").trim(), `default|contained|1|${factsDir}|${stateDir}`);
+			if (avail.available) {
+				strictEqual(existsSync(escapedFile), false);
+				strictEqual(existsSync(recordPath), true);
+				const rec = JSON.parse(readFileSync(recordPath, "utf8")) as {
+					confinement: string;
+					outcome: string;
+					exitCode: number;
+				};
+				strictEqual(rec.confinement, "sandboxed");
+				strictEqual(rec.outcome, "ran");
+				strictEqual(rec.exitCode, 7);
+			}
 		} finally {
-			rmSync(dir, { recursive: true, force: true });
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

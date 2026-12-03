@@ -18,12 +18,8 @@
  * `pane-policy.ts`. There is no per-run pane inventory to search any more.
  */
 
-import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import type { PancodeSettings } from "../core/config.js";
-import { makeDirectorySync } from "../core/make-directory.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
+import type { SandboxAvailability } from "../core/sandbox/types.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
@@ -32,7 +28,6 @@ import {
 	type MuxContract,
 	type MuxOpenedPaneRef,
 	type MuxOpenUtilityPaneRequest,
-	type MuxPanePlacement,
 	type MuxPaneRecord,
 	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
@@ -54,13 +49,10 @@ import {
 	type PanesYaziStatus,
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
-import {
-	logsViewerCommand,
-	paneCommandRunnerArgv,
-	serializePaneSandboxPolicy,
-} from "../domains/panes/viewer-command.js";
+import { logsViewerCommand } from "../domains/panes/viewer-command.js";
 import { resolveBinary } from "../tools/executables.js";
 import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
+import { createCommandPaneOp } from "./panes-runtime/command-pane.js";
 import {
 	checkOpenNames,
 	createPanesLayoutOperations,
@@ -85,6 +77,10 @@ export interface PanesRuntimeDeps {
 	stateDir?: () => string;
 	/** Newest run whose display feed exists, for the `logs` preset. */
 	newestFeedRunId?: () => string | null;
+	/** Session-approved shell egress origins inherited by sandboxed command panes. */
+	getSessionEgressOrigins?: () => ReadonlyArray<string>;
+	/** Sandbox backend probe override for tests. */
+	sandboxAvailability?: () => SandboxAvailability;
 }
 
 /** Why there is no pane layer, in the operator's terms. */
@@ -201,85 +197,6 @@ async function openSingletonDockView(
 
 /** Strip mux-internal tab/workspace ids so an opened pane ref spreads straight into `PanesOpenResult`. */
 const openedPlacement = ({ tabId: _tabId, workspaceId: _workspaceId, ...opened }: MuxOpenedPaneRef) => opened;
-
-/** Open a sandboxed command pane through PanCode's internal `_run` runner and one-shot 0600 spec file. */
-async function openCommandPane(
-	request: Parameters<PanesOperations["open"]>[0] & { command: string },
-	resolved: {
-		cwd: string;
-		name?: string;
-		where?: MuxPanePlacement;
-		tab?: string;
-		share?: number;
-	},
-	deps: {
-		mux: MuxContract;
-		stateDir: () => string;
-		beginPendingOpen: (label: string) => string;
-		endPendingOpen: (id: string) => void;
-		openUtility: (
-			request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
-		) => Promise<MuxOpenedPaneRef | { refused: string } | null>;
-	},
-): Promise<PanesOpenResult> {
-	if (request.command.trim().length === 0) {
-		return { status: "refused", reason: "command cannot be empty" };
-	}
-	if (resolved.name === undefined) {
-		return { status: "refused", reason: "command panes require name" };
-	}
-	if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-	const collision = await checkOpenNames(deps.mux, resolved.name, resolved.tab);
-	if (collision !== null) return { status: "refused", reason: collision };
-	const runsDir = join(deps.stateDir(), "mux", "runs");
-	makeDirectorySync(runsDir, 0o700);
-	const specPath = join(runsDir, `${randomUUID()}.json`);
-	safeResourceWrite(
-		specPath,
-		`${JSON.stringify({
-			command: request.command,
-			cwd: resolved.cwd,
-			...(request.shellSandbox !== undefined ? { shellSandbox: serializePaneSandboxPolicy(request.shellSandbox) } : {}),
-			...(request.resourceLimits !== undefined ? { resourceLimits: request.resourceLimits } : {}),
-		})}\n`,
-		{ mode: 0o600 },
-	);
-	const pendingId = deps.beginPendingOpen(resolved.name);
-	let opened = false;
-	try {
-		const ref = await deps.openUtility({
-			argv: paneCommandRunnerArgv(specPath),
-			cwd: resolved.cwd,
-			label: resolved.name,
-			name: resolved.name,
-			title: resolved.name,
-			kind: "command",
-			...(resolved.where !== undefined ? { where: resolved.where } : {}),
-			...(resolved.tab !== undefined ? { tab: resolved.tab } : {}),
-			...(resolved.share !== undefined ? { share: resolved.share } : {}),
-		});
-		if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${resolved.name}` };
-		if ("refused" in ref) return { status: "refused", reason: ref.refused };
-		opened = true;
-		return {
-			status: "opened",
-			label: resolved.name,
-			name: resolved.name,
-			...(resolved.tab !== undefined ? { tab: resolved.tab } : {}),
-			...(resolved.where !== undefined ? { where: resolved.where } : {}),
-			...openedPlacement(ref),
-		};
-	} finally {
-		deps.endPendingOpen(pendingId);
-		if (!opened) {
-			try {
-				rmSync(specPath, { force: true });
-			} catch {
-				// Best-effort cleanup of the unused spec file.
-			}
-		}
-	}
-}
 
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const probe = deps.resolveBinaryPath ?? resolveBinary;
@@ -497,6 +414,20 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		return reports;
 	};
 
+	const openCommandPane = createCommandPaneOp({
+		mux: deps.mux,
+		getSettings: deps.getSettings,
+		...(deps.getSessionEgressOrigins ? { getSessionEgressOrigins: deps.getSessionEgressOrigins } : {}),
+		...(deps.sandboxAvailability ? { sandboxAvailability: deps.sandboxAvailability } : {}),
+		stateDir,
+		unavailableReason: () => unavailableReason(deps.mux),
+		beginPendingOpen,
+		endPendingOpen: (id) => {
+			pendingOpens.delete(id);
+		},
+		openUtility,
+	});
+
 	const layoutOps = createPanesLayoutOperations({
 		mux: deps.mux,
 		unavailableReason: () => unavailableReason(deps.mux),
@@ -612,15 +543,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(request.where !== undefined ? { where: request.where } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(appliedShare !== undefined ? { share: appliedShare } : {}),
-						},
-						{
-							mux: deps.mux,
-							stateDir,
-							beginPendingOpen,
-							endPendingOpen: (id) => {
-								pendingOpens.delete(id);
-							},
-							openUtility,
 						},
 					);
 				}

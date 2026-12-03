@@ -277,3 +277,21 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
 	return env;
 }
+
+const CAPTURED_TOOL_CONTROL_ENV_KEYS = [
+	AUTONOMY_CEILING_ENV,
+	YOLO_CONFINEMENT_PIN_ENV,
+	EXTENSION_RUN_DEPTH_ENV,
+	"PANCODE_BOARD_FACTS",
+] as const;
+
+/** Capture the session's live tool-control environment variables for detached runners such as command panes. */
+export function captureToolControlEnv(): Record<string, string> {
+	const applied = applyToolEnvControls({});
+	const captured: Record<string, string> = {};
+	for (const key of CAPTURED_TOOL_CONTROL_ENV_KEYS) {
+		const value = applied[key];
+		if (typeof value === "string" && value.length > 0) captured[key] = value;
+	}
+	return captured;
+}

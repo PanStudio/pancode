@@ -329,6 +329,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		forgetRefusals() {
 			deniedCalls.clear();
 		},
+		sessionEgressOrigins: () => shellEgress.grantedOrigins(),
 		cancelParkedCall(requestId, reason, cancelOptions) {
 			return cancelParkedCallById(requestId, reason, cancelOptions);
 		},

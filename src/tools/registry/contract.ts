@@ -761,6 +761,8 @@ export interface ToolRegistry {
 	 * settings reloaded: what decided them may have changed.
 	 */
 	forgetRefusals(): void;
+	/** Origins the operator approved for this session's sandboxed shell commands. */
+	sessionEgressOrigins(): ReadonlyArray<string>;
 	/**
 	 * Resolve one parked call with a `blocked` verdict carrying `reason`.
 	 * Returns true when the request was found. `denied` marks an answer that

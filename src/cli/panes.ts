@@ -31,13 +31,13 @@ function usageFailure(path: ReadonlyArray<string>, slug: ErrorSlug, message: str
  */
 export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise<number> {
 	const [subcommand, ...rest] = argv;
-	if (subcommand === "_run") {
-		const { runPaneCommandRunner } = await import("./panes-run.js");
-		return await runPaneCommandRunner(rest);
-	}
 	if (argv.includes("--help") || argv.includes("-h")) {
 		process.stdout.write(HELP);
 		return 0;
+	}
+	if (subcommand === "_run") {
+		const { runPaneCommandRunner } = await import("./panes-run.js");
+		return await runPaneCommandRunner(rest);
 	}
 	const json = argv.includes("--json");
 	if (subcommand === undefined) {

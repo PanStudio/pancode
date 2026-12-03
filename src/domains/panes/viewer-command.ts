@@ -15,13 +15,11 @@
  * self-invocation (`fleet view <runId> --follow --pane`) on every platform.
  */
 
+import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
-import type { EgressBridgePlan } from "../../core/sandbox/egress/bridge.js";
-import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
-import { UNIX_SOCKET_MODES } from "../../core/sandbox/types.js";
 import type { ColorDepth } from "../../core/terminal-preferences.js";
-import type { PancodeDirs } from "../../core/xdg.js";
+import { type PancodeDirs, pancodeStatePath } from "../../core/xdg.js";
 
 /** Built CLI entry point, matching the `bin` field in `package.json`. */
 function pancodeCliEntryPath(): string {
@@ -58,30 +56,22 @@ export function logsViewerCommand(runId: string, options: ViewerCommandOptions =
 	return viewerCommand("fleet", [runId, "--follow", "--pane"], options);
 }
 
+function layoutArgs(dirs: Readonly<PancodeDirs> | undefined): ReadonlyArray<string> {
+	if (dirs === undefined) return [];
+	return ["--config-dir", dirs.config, "--data-dir", dirs.data, "--state-dir", dirs.state, "--cache-dir", dirs.cache];
+}
+
 function viewerCommand(
 	command: "fleet" | "extensions" | "board",
 	target: ReadonlyArray<string>,
 	options: ViewerCommandOptions,
 ): ReadonlyArray<string> {
-	const layout =
-		options.dirs === undefined
-			? []
-			: [
-					"--config-dir",
-					options.dirs.config,
-					"--data-dir",
-					options.dirs.data,
-					"--state-dir",
-					options.dirs.state,
-					"--cache-dir",
-					options.dirs.cache,
-				];
 	return [
 		options.execPath ?? process.execPath,
 		options.entryPath ?? pancodeCliEntryPath(),
 		command,
 		"view",
-		...layout,
+		...layoutArgs(options.dirs),
 		...target,
 		...(options.tapPath === undefined ? [] : ["--dock-taps", options.tapPath]),
 	];
@@ -110,78 +100,82 @@ export function boardViewerCommand(
 /** The argv a command pane executes: this install's own CLI running one-shot spec file `specPath`. */
 export function paneCommandRunnerArgv(
 	specPath: string,
-	options: Pick<ViewerCommandOptions, "entryPath" | "execPath"> = {},
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath" | "dirs"> = {},
 ): ReadonlyArray<string> {
-	return [options.execPath ?? process.execPath, options.entryPath ?? pancodeCliEntryPath(), "panes", "_run", specPath];
+	return [
+		options.execPath ?? process.execPath,
+		options.entryPath ?? pancodeCliEntryPath(),
+		"panes",
+		"_run",
+		...layoutArgs(options.dirs),
+		specPath,
+	];
 }
 
-interface SerializedPaneEgressPlan extends Omit<EgressBridgePlan, "ask" | "grants"> {
-	grants: { origins: ReadonlyArray<string>; session?: ReadonlyArray<string> };
+export const PANE_RUN_SPEC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/iu;
+export const PANE_RUN_RECORD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.record\.json$/iu;
+
+const DEFAULT_STALE_SPEC_MAX_AGE_MS = 60_000;
+const ownedPaneRunSpecs = new Set<string>();
+
+/** Directory holding one-shot command-pane spec files and their companion launch records. */
+export function paneRunSpecsDir(stateDir?: string): string {
+	return join(stateDir ?? pancodeStatePath(), "mux", "runs");
 }
 
-/** JSON-safe representation of {@link MainSandboxPolicy} for one-shot pane runner specs. */
-export type SerializedPaneSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
-	egress?: SerializedPaneEgressPlan;
-};
-
-/** Strip non-serializable `egress.ask` callbacks and convert `egress.grants` Sets to arrays. */
-export function serializePaneSandboxPolicy(policy: MainSandboxPolicy): SerializedPaneSandboxPolicy {
-	const { egress, ...rest } = policy;
-	if (egress === undefined) return { ...rest };
-	const { ask: _ask, grants, ...egressRest } = egress;
-	return {
-		...rest,
-		egress: {
-			...egressRest,
-			grants: {
-				origins: [...grants.origins],
-				...(grants.session !== undefined ? { session: [...grants.session] } : {}),
-			},
-		},
-	};
+/** Track a spec or record path written by this process so shutdown sweep can remove any leftover file. */
+export function registerOwnedPaneRunSpec(specPath: string): void {
+	ownedPaneRunSpecs.add(specPath);
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+/** Stop tracking a spec or record path once it has been consumed or cleaned up. */
+export function unregisterOwnedPaneRunSpec(specPath: string): void {
+	ownedPaneRunSpecs.delete(specPath);
+}
 
-const isStringArray = (value: unknown): value is string[] =>
-	Array.isArray(value) && value.every((entry) => typeof entry === "string");
-
-/** Restore a serialized {@link MainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
-export function deserializePaneSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
-	if (
-		!isRecord(raw) ||
-		!isStringArray(raw.writableRoots) ||
-		!isStringArray(raw.readOnlyPaths) ||
-		!isStringArray(raw.absentGitHooks) ||
-		!isStringArray(raw.absentGitFiles) ||
-		!isStringArray(raw.pancodeDirs) ||
-		typeof raw.network !== "boolean" ||
-		typeof raw.unixSockets !== "string" ||
-		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
-		!isRecord(raw.secretRoots) ||
-		typeof raw.secretRoots.workspace !== "string" ||
-		!isStringArray(raw.secretRoots.scratchRoots) ||
-		!isRecord(raw.env) ||
-		!isStringArray(raw.env.passEnv) ||
-		!isStringArray(raw.env.secretNames)
-	) {
-		return null;
+/**
+ * Remove stale UUID spec/record files from `<state>/mux/runs`, plus any paths owned by this process
+ * when `includeOwned` is true. Returns the number of files deleted.
+ */
+export function sweepStalePaneRunSpecs(
+	options: { stateDir?: string; maxAgeMs?: number; includeOwned?: boolean } = {},
+): number {
+	let removed = 0;
+	if (options.includeOwned === true) {
+		for (const filePath of [...ownedPaneRunSpecs]) {
+			ownedPaneRunSpecs.delete(filePath);
+			try {
+				const st = lstatSync(filePath);
+				if (st.isSymbolicLink() || !st.isFile()) continue;
+				rmSync(filePath, { force: true });
+				removed += 1;
+			} catch {
+				// Already consumed or inaccessible.
+			}
+		}
 	}
-	const { egress: rawEgress, ...rest } = raw;
-	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
-	if (!isRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isRecord(rawEgress.grants)) return null;
-	const { origins, session } = rawEgress.grants;
-	if (!isStringArray(origins) || (session !== undefined && !isStringArray(session))) return null;
-	const { ask: _ask, grants: _grants, ...egressRest } = rawEgress;
-	return {
-		...(rest as unknown as Omit<MainSandboxPolicy, "egress">),
-		egress: {
-			...(egressRest as Omit<EgressBridgePlan, "ask" | "grants">),
-			grants: {
-				origins: new Set(origins),
-				...(session !== undefined ? { session: new Set(session) } : {}),
-			},
-		},
-	};
+	const dir = paneRunSpecsDir(options.stateDir);
+	const maxAgeMs = options.maxAgeMs ?? DEFAULT_STALE_SPEC_MAX_AGE_MS;
+	const cutoff = Date.now() - maxAgeMs;
+	let entries: ReadonlyArray<string>;
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return removed;
+	}
+	for (const name of entries) {
+		if (!PANE_RUN_SPEC_UUID_RE.test(name) && !PANE_RUN_RECORD_UUID_RE.test(name)) continue;
+		const fullPath = join(dir, name);
+		try {
+			const st = lstatSync(fullPath);
+			if (st.isSymbolicLink() || !st.isFile()) continue;
+			if (st.mtimeMs > cutoff) continue;
+			rmSync(fullPath, { force: true });
+			ownedPaneRunSpecs.delete(fullPath);
+			removed += 1;
+		} catch {
+			// Skip vanished or unreadable entries.
+		}
+	}
+	return removed;
 }

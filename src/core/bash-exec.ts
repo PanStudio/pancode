@@ -448,6 +448,15 @@ async function bashSpawnPlan(): Promise<BashSpawnPlan> {
 	// the capture still flow through; the PanCode control keys are re-stripped
 	// last so they never reach the child from either source.
 	const merged = { ...process.env, ...captured };
+	for (const key of [
+		"PANCODE_HOME",
+		"PANCODE_CONFIG_DIR",
+		"PANCODE_DATA_DIR",
+		"PANCODE_STATE_DIR",
+		"PANCODE_CACHE_DIR",
+	] as const) {
+		if (process.env[key] !== undefined) merged[key] = process.env[key];
+	}
 	return { mode: "-c", env: buildToolEnv(merged), source: baseToolEnv(merged) };
 }
 
@@ -747,10 +756,17 @@ export interface RunPaneBashCommandOptions {
 	cwd: string;
 	shellSandbox?: MainSandboxPolicy;
 	resourceLimits?: ResourceLimits;
-	launchLabel?: SandboxLaunchLabel;
 }
 
-async function planBashLaunch(command: string, options: Omit<RunPaneBashCommandOptions, "cwd"> & { cwd?: string }) {
+export interface PaneBashCommandResult {
+	exitCode: number;
+	sandbox?: SandboxLaunchRecord;
+}
+
+async function planBashLaunch(
+	command: string,
+	options: Pick<RunBashCommandOptions, "cwd" | "shellSandbox" | "resourceLimits" | "launchLabel">,
+) {
 	const shell = bashShellPath();
 	if (shell === null) {
 		return {
@@ -793,15 +809,21 @@ async function planBashLaunch(command: string, options: Omit<RunPaneBashCommandO
 /**
  * Run a bash command directly attached to inherited stdio inside a terminal pane,
  * reusing the same sandbox, egress bridge, resource scope, and env-scrubbing plan
- * as {@link runBashCommand}. Returns the process exit code.
+ * as {@link runBashCommand}. Returns the process exit code and any sandbox launch record.
  */
-export async function runPaneBashCommand(command: string, options: RunPaneBashCommandOptions): Promise<number> {
+export async function runPaneBashCommand(
+	command: string,
+	options: RunPaneBashCommandOptions,
+): Promise<PaneBashCommandResult> {
 	const contained = await planBashLaunch(command, options);
 	if (contained.kind === "refused") {
 		process.stderr.write(`${contained.message}\n`);
-		return 1;
+		return {
+			exitCode: 1,
+			...("sandbox" in contained && contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
+		};
 	}
-	return new Promise<number>((resolve) => {
+	return new Promise<PaneBashCommandResult>((resolve) => {
 		let settled = false;
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			cwd: options.cwd,
@@ -845,7 +867,10 @@ export async function runPaneBashCommand(command: string, options: RunPaneBashCo
 			const scopedFailure = contained.scopedSpawnError(error.message, failureResult);
 			if (scopedFailure !== null) {
 				process.stderr.write(`${scopedFailure.stderr}\n`);
-				resolve(1);
+				resolve({
+					exitCode: 1,
+					...(scopedFailure.sandbox !== undefined ? { sandbox: scopedFailure.sandbox } : {}),
+				});
 				return;
 			}
 			process.stderr.write(`${error.message}\n`);
@@ -854,7 +879,10 @@ export async function runPaneBashCommand(command: string, options: RunPaneBashCo
 				{ outcome: "launch-failed", exitCode: null },
 				failureResult,
 				(final) => {
-					resolve(final.exitCode);
+					resolve({
+						exitCode: final.exitCode,
+						...(final.sandbox !== undefined ? { sandbox: final.sandbox } : {}),
+					});
 				},
 			);
 		});
@@ -871,7 +899,10 @@ export async function runPaneBashCommand(command: string, options: RunPaneBashCo
 				(final) => {
 					if (final.stderr !== "") process.stderr.write(`${final.stderr}\n`);
 					else if (final.resourceNote !== undefined) process.stderr.write(`${final.resourceNote}\n`);
-					resolve(final.exitCode);
+					resolve({
+						exitCode: final.exitCode,
+						...(final.sandbox !== undefined ? { sandbox: final.sandbox } : {}),
+					});
 				},
 			);
 		});

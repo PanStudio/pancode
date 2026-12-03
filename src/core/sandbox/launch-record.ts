@@ -8,7 +8,14 @@ import type { SandboxDestinationSchema, SandboxLaunchedSchema } from "../telemet
 import type { EgressReport } from "./egress/bridge.js";
 import type { EgressReceipt } from "./egress/proxy.js";
 import {
+	EGRESS_MODES,
 	type EgressMode,
+	SANDBOX_BACKENDS,
+	SANDBOX_CALLERS,
+	SANDBOX_CONFINEMENTS,
+	SANDBOX_LAUNCH_OUTCOMES,
+	SANDBOX_LAUNCH_WHYS,
+	SANDBOX_LAUNCHERS,
 	SANDBOX_RECORD_MAX_DESTINATIONS,
 	SANDBOX_RECORD_MAX_LISTENING_PORTS,
 	type SandboxBackend,
@@ -193,6 +200,37 @@ export function sandboxLaunchRecord(facts: SandboxLaunchFacts, settled: SandboxL
  */
 function recordSandboxLaunch(record: SandboxLaunchRecord, ctx: TelemetryContext | undefined): void {
 	telemetryHub().emit("sandbox.launched", record, ctx);
+}
+
+/** Emit a previously settled {@link SandboxLaunchRecord} (e.g. reported by a detached pane runner) into telemetry. */
+export function emitSandboxLaunchRecord(record: SandboxLaunchRecord, ctx?: TelemetryContext): void {
+	recordSandboxLaunch(record, ctx);
+}
+
+const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
+	typeof value === "string" && (list as readonly string[]).includes(value);
+
+/** Validate an unknown JSON value against {@link SandboxLaunchRecord}'s required shape without pulling TypeBox at runtime. */
+export function parseSandboxLaunchRecord(raw: unknown): SandboxLaunchRecord | null {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+	const rec = raw as Record<string, unknown>;
+	const net = rec.network;
+	if (
+		!oneOf(SANDBOX_CALLERS, rec.caller) ||
+		!oneOf(SANDBOX_LAUNCHERS, rec.launcher) ||
+		!oneOf(SANDBOX_CONFINEMENTS, rec.confinement) ||
+		!oneOf(SANDBOX_LAUNCH_WHYS, rec.why) ||
+		!(rec.backend === null || oneOf(SANDBOX_BACKENDS, rec.backend)) ||
+		!oneOf(SANDBOX_LAUNCH_OUTCOMES, rec.outcome) ||
+		typeof net !== "object" ||
+		net === null ||
+		Array.isArray(net) ||
+		!oneOf(EGRESS_MODES, (net as Record<string, unknown>).mode) ||
+		typeof (net as Record<string, unknown>).observed !== "boolean"
+	) {
+		return null;
+	}
+	return raw as SandboxLaunchRecord;
 }
 
 /**
