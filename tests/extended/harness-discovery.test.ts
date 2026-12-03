@@ -109,7 +109,22 @@ describe("coordinator discovery and dependency composition", () => {
 			const tools = resolveAgentTools({ registry });
 			deepStrictEqual(
 				tools.map((tool) => tool.name),
-				["bash", "code_nav", "context", "dispatch", "edit", "finish", "gateway", "grep", "read", "verify", "write"],
+				[
+					"bash",
+					"code_nav",
+					"context",
+					"dispatch",
+					"edit",
+					"finish",
+					"gateway",
+					"grep",
+					"monitor",
+					"read",
+					"steer",
+					"tasks",
+					"verify",
+					"write",
+				],
 			);
 			const wireDispatch = tools.find((tool) => tool.name === "dispatch");
 			ok(wireDispatch);
@@ -172,7 +187,7 @@ describe("coordinator discovery and dependency composition", () => {
 			for (const input of observed) {
 				strictEqual(
 					input.metadata?.activeToolNames,
-					"bash,code_nav,context,dispatch,edit,finish,gateway,grep,read,verify,write",
+					"bash,code_nav,context,dispatch,edit,finish,gateway,grep,monitor,read,steer,tasks,verify,write",
 				);
 				for (const name of ["tasks", "monitor", "grep"]) {
 					ok(String(input.metadata?.activeCapabilityNames).split(",").includes(name));

@@ -50,6 +50,7 @@ function limitedChatLoop(sessionToolLimits: SessionToolLimits) {
 	let turns = 0;
 	const session = {
 		current: () => current,
+		pendingCreate: () => null,
 		create: (input?: { cwd?: string }) => {
 			current = {
 				id: "session-tool-limits",
