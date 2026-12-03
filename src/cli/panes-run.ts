@@ -19,7 +19,7 @@ import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { maskCommandOutput, maskOutputWindow } from "../lib/output-mask/output-mask.js";
-import { utf8Suffix } from "../tools/truncate-utf8.js";
+import { byteLength, utf8Suffix } from "../tools/truncate-utf8.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
@@ -35,11 +35,11 @@ interface BoundedExitTail {
 
 function boundExitTail(text: string, truncated: boolean): BoundedExitTail | undefined {
 	const lines = text.replaceAll("\r", "").split("\n");
-	while (lines.length > 0 && (lines.at(-1)?.trim().length ?? 0) === 0) lines.pop();
+	while (lines.at(-1)?.trim() === "") lines.pop();
 	if (lines.length === 0) return undefined;
 	const trimmed = lines.join("\n");
 	const tail = utf8Suffix(trimmed, MAX_EXIT_TAIL_BYTES);
-	const omittedBytes = Buffer.byteLength(trimmed, "utf8") - Buffer.byteLength(tail, "utf8");
+	const omittedBytes = tail === trimmed ? 0 : byteLength(trimmed) - byteLength(tail);
 	return { text: tail, truncated: truncated || omittedBytes > 0, omittedBytes };
 }
 

@@ -29,24 +29,29 @@ const decoder = new TextDecoder();
 const localeCompare = new Intl.Collator().compare;
 const FETCHED_LANGS = new Set<string>(FETCHED_GRAMMARS.map((g) => g.lang));
 
-function encodeStrings(values: readonly string[]): { offsets: Uint32Array; utf8: Uint8Array } {
+function encodeStrings(values: readonly string[]): [offsets: Uint32Array, utf8: Uint8Array] {
 	const offsets = new Uint32Array(values.length + 1);
-	for (let i = 0; i < values.length; i += 1) {
-		offsets[i + 1] = (offsets[i] as number) + Buffer.byteLength(values[i] as string);
-	}
-	const utf8 = Buffer.allocUnsafe(offsets[values.length] as number);
+	// Allocation sizes must not wrap at the wire format's 32-bit offsets.
+	let total = 0;
+	values.forEach((value, i) => {
+		total += Buffer.byteLength(value);
+		offsets[i + 1] = total;
+	});
+	const utf8 = Buffer.allocUnsafe(total);
 	for (let i = 0; i < values.length; i += 1) utf8.write(values[i] as string, offsets[i] as number, "utf8");
-	return { offsets, utf8 };
+	return [offsets, utf8];
 }
 
-function packCsr(lists: readonly (readonly number[])[]): { ptr: Uint32Array; idx: Uint32Array } {
+function packCsr(lists: readonly (readonly number[])[]): [ptr: Uint32Array, idx: Uint32Array] {
 	const ptr = new Uint32Array(lists.length + 1);
-	for (let i = 0; i < lists.length; i += 1) {
-		ptr[i + 1] = (ptr[i] as number) + (lists[i] as readonly number[]).length;
-	}
-	const idx = new Uint32Array(ptr[lists.length] as number);
-	for (let i = 0; i < lists.length; i += 1) idx.set(lists[i] as readonly number[], ptr[i]);
-	return { ptr, idx };
+	const idx = new Uint32Array(lists.reduce((n, list) => n + list.length, 0));
+	let pos = 0;
+	lists.forEach((list, i) => {
+		idx.set(list, pos);
+		pos += list.length;
+		ptr[i + 1] = pos;
+	});
+	return [ptr, idx];
 }
 
 /** Build and pack a compact NavIndex buffer off the main thread. */
@@ -56,7 +61,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 	const idToIdx = new Map<string, number>();
 	for (let i = 0; i < fileCount; i += 1) idToIdx.set((files[i] as CodewikiFile).id, i);
 	const localeRank = new Uint32Array(fileCount);
-	Array.from({ length: fileCount }, (_, i) => i)
+	[...files.keys()]
 		.sort((a, b) => localeCompare((files[a] as CodewikiFile).path, (files[b] as CodewikiFile).path))
 		.forEach((idx, rank) => {
 			localeRank[idx] = rank;
@@ -70,7 +75,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		if (idx === undefined) continue;
 		(symbolsByIdx[idx] as CodewikiSymbol[]).push(symbol);
 		const set = symbolToIdxSets.get(symbol.name);
-		if (set === undefined) symbolToIdxSets.set(symbol.name, new Set([idx]));
+		if (set === undefined) symbolToIdxSets.set(symbol.name, new Set<number>().add(idx));
 		else set.add(idx);
 	}
 	for (const list of symbolsByIdx) {
@@ -94,7 +99,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		}
 	}
 
-	const idOrder = Array.from({ length: fileCount }, (_, i) => i).sort((a, b) =>
+	const idOrder = [...files.keys()].sort((a, b) =>
 		compareCodepoints((files[a] as CodewikiFile).id, (files[b] as CodewikiFile).id),
 	);
 	const pathsTable = encodeStrings(files.map((f) => f.path));
@@ -145,26 +150,17 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 	}
 	const missingGrammarUtf8 = Buffer.from(JSON.stringify(missingGrammarFiles));
 
-	const sections: Array<Uint32Array | Uint8Array> = [
-		pathsTable.offsets,
-		pathsTable.utf8,
+	const sections = [
+		...pathsTable,
 		Uint32Array.from(idOrder),
-		idsTable.offsets,
-		idsTable.utf8,
-		fileJsonTable.offsets,
-		fileJsonTable.utf8,
-		symNamesTable.offsets,
-		symNamesTable.utf8,
-		symFilesCsr.ptr,
-		symFilesCsr.idx,
-		fileSymsTable.offsets,
-		fileSymsTable.utf8,
-		intDepsCsr.ptr,
-		intDepsCsr.idx,
-		extDepsTable.offsets,
-		extDepsTable.utf8,
-		dependentsCsr.ptr,
-		dependentsCsr.idx,
+		...idsTable,
+		...fileJsonTable,
+		...symNamesTable,
+		...symFilesCsr,
+		...fileSymsTable,
+		...intDepsCsr,
+		...extDepsTable,
+		...dependentsCsr,
 		missingGrammarUtf8,
 	];
 	let totalBytes = HEADER_BYTES;
@@ -177,13 +173,12 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 	const header = new Uint32Array(buffer, 0, HEADER_WORDS);
 	header[0] = fileCount;
 	header[1] = symNames.length;
-	for (let i = 0; i < offsets.length; i += 1) header[2 + i] = offsets[i] as number;
+	header.set(offsets, 2);
 	header[2 + offsets.length] = missingGrammarUtf8.byteLength;
 	const out = new Uint8Array(buffer);
-	for (let i = 0; i < sections.length; i += 1) {
-		const sec = sections[i] as Uint32Array | Uint8Array;
-		out.set(new Uint8Array(sec.buffer, sec.byteOffset, sec.byteLength), offsets[i] as number);
-	}
+	sections.forEach((sec, i) => {
+		out.set(new Uint8Array(sec.buffer, sec.byteOffset, sec.byteLength), offsets[i]);
+	});
 	return out;
 }
 
