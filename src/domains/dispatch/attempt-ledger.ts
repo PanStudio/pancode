@@ -229,6 +229,8 @@ export async function submitFromSeat(
 		return { refusal: "invalid", reason: "mid-run submit requires a member running in its own worktree" };
 	}
 	const runId = seat.run ?? seat.attempt;
+	// Capture exposure cursor before snapshotting/measuring so entries posted during measurement cannot count as exposed.
+	const seen = seat.confirmedCursor?.();
 	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
 	const snapshot = captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
 	const facts = submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
@@ -280,7 +282,6 @@ export async function submitFromSeat(
 	const admitted = proposeFromSeat(seat, proposal, flow, context.projectCwd);
 	if ("refusal" in admitted) return admitted;
 	const builtOn = proposal.body.kind === "submit" ? proposal.body.builtOn : undefined;
-	const seen = seat.confirmedCursor?.();
 	const submissionId = recordSubmission(
 		{ ledger: seat.ledger, collective: seat.ref.collective, member: seat.member },
 		{

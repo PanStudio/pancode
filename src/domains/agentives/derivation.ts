@@ -165,18 +165,39 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 	return { total: items.length, discoveries, items, ...(best === undefined ? {} : { best }) };
 }
 
+const DIFF_META_PREFIXES = [
+	"rename from ",
+	"rename to ",
+	"copy from ",
+	"copy to ",
+	"old mode ",
+	"new mode ",
+	"new file mode ",
+	"deleted file mode ",
+	"Binary files ",
+	"GIT binary patch",
+];
+
 /**
- * Extract bounded, position-independent hunk digests from a unified diff (`git diff -U0`).
- * Each digest covers the target file path and the added/removed lines of one hunk (ignoring line numbers), truncated
- * to 32 hex chars (128 bits) and capped at `SUBMISSION_MAX_HUNKS`.
+ * Compute a whitespace-preserving patch id (sha256 over file paths, rename/mode/binary headers, and verbatim `+/-`
+ * lines in order, ignoring `@@` line numbers) and bounded position-independent hunk digests from a `git diff -U0`.
  */
-export function extractPatchHunks(diffText: string, maxHunks = SUBMISSION_MAX_HUNKS): string[] {
+export function digestSubmissionDiff(
+	diffText: string,
+	maxHunks = SUBMISSION_MAX_HUNKS,
+): { patch: string; hunks: string[] } {
 	const digests: string[] = [];
 	const seen = new Set<string>();
+	const patchParts: string[] = [];
 	let currentFile = "";
+	let sectionIndex = "";
+	let sectionMeta: string[] = [];
+	let sectionBinary = false;
+	let sectionBody: string[] = [];
 	let hunkLines: string[] = [];
+	let inHunk = false;
 
-	const flush = (): void => {
+	const flushHunk = (): void => {
 		if (hunkLines.length === 0 || digests.length >= maxHunks) {
 			hunkLines = [];
 			return;
@@ -188,17 +209,48 @@ export function extractPatchHunks(diffText: string, maxHunks = SUBMISSION_MAX_HU
 		digests.push(digest);
 	};
 
+	const flushSection = (): void => {
+		flushHunk();
+		if (currentFile.length === 0) return;
+		if (sectionMeta.length === 0 && sectionBody.length === 0) return;
+		patchParts.push(
+			[
+				`file\0${currentFile}`,
+				...(sectionBinary && sectionIndex.length > 0 ? [sectionIndex] : []),
+				...sectionMeta,
+				...sectionBody,
+			].join("\n"),
+		);
+		sectionIndex = "";
+		sectionMeta = [];
+		sectionBinary = false;
+		sectionBody = [];
+	};
+
 	for (const line of diffText.split(/\r?\n/u)) {
 		if (line.startsWith("diff --git ")) {
-			flush();
+			flushSection();
+			inHunk = false;
 			const match = /^diff --git a\/(.+?) b\/(.+)$/u.exec(line);
 			currentFile = match?.[2] ?? line;
 		} else if (line.startsWith("@@ ")) {
-			flush();
-		} else if ((line.startsWith("+") && !line.startsWith("+++ ")) || (line.startsWith("-") && !line.startsWith("--- "))) {
+			flushHunk();
+			inHunk = true;
+		} else if (!inHunk) {
+			if (line.startsWith("index ")) {
+				sectionIndex = line;
+			} else if (DIFF_META_PREFIXES.some((prefix) => line.startsWith(prefix))) {
+				if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) sectionBinary = true;
+				sectionMeta.push(line);
+			}
+		} else if (line.startsWith("+") || line.startsWith("-")) {
 			hunkLines.push(line);
+			sectionBody.push(line);
 		}
 	}
-	flush();
-	return digests;
+	flushSection();
+	return {
+		patch: patchParts.length === 0 ? "" : sha256Hex(patchParts.join("\0")),
+		hunks: digests,
+	};
 }

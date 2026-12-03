@@ -745,4 +745,124 @@ describe("ledger tool", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
+
+	it("mid-run submit captures seen cursor before measurement so concurrent teammate submissions are not counted as exposed", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-s3b-seen-capture-"));
+		const repo = join(root, "repo");
+		const ledgerRoot = join(root, "ledger");
+		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		const ledger = await AgentLedger.open({ ledger: "s3b-seen-capture", root: ledgerRoot, owned: () => true });
+		try {
+			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+			git(["config", "user.name", "Test"]);
+			git(["config", "user.email", "test@example.com"]);
+			mkdirSync(join(repo, ".pancode"), { recursive: true });
+			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+			writeFileSync(
+				join(repo, "score.js"),
+				"setTimeout(() => { process.stdout.write(JSON.stringify({ score: Number(require('node:fs').readFileSync('score.txt', 'utf8').trim()) })); }, 60);\n",
+				"utf8",
+			);
+			writeFileSync(
+				join(repo, ".pancode", "verifiers.yaml"),
+				JSON.stringify({
+					version: 2,
+					checks: [
+						{
+							id: "bench",
+							description: "bench",
+							kind: "command",
+							command: [process.execPath, "score.js"],
+							cwd: ".",
+							timeoutMs: 10_000,
+							tags: [],
+						},
+					],
+				}),
+				"utf8",
+			);
+			git(["add", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
+			git(["commit", "-q", "-m", "base"]);
+			const base = git(["rev-parse", "HEAD"]);
+			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
+			strictEqual(resolvedBench.kind, "catalog");
+			writeFileSync(join(repo, "score.txt"), "15\n", "utf8");
+
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "collective.open",
+					form: "peers",
+					audience: "all",
+					carry: "none",
+					failure: "continue",
+					isolation: "unenforced",
+					limits: { workers: 2, writers: 2 },
+					origin: "s3b seen capture test",
+					settle: { kind: "all" },
+				},
+			});
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "graph.revise",
+					add: [
+						{ task: "t1", def: { title: "m1", dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) } },
+						{ task: "t2", def: { title: "m2", dependsOn: [], writes: ["score.txt"], brief: "b".repeat(64) } },
+					],
+					revise: [],
+					rewire: [],
+					cancel: [],
+				},
+			});
+			ledger.record({ collective: "c1", task: "t1", body: { kind: "task.assign", member: "m1", attempt: "a1" } });
+			ledger.record({ collective: "c1", task: "t2", body: { kind: "task.assign", member: "m2", attempt: "a2" } });
+
+			let cursor = 5;
+			const m1Seat: AttemptLedgerSeat = {
+				ledger,
+				ref: { id: "s3b-seen-capture", collective: "c1", task: "t1" },
+				member: "m1",
+				attempt: "a1",
+				board: true,
+				ingress: null,
+				run: null,
+				joinedAt: 0,
+				confirmedCursor: () => cursor,
+			};
+			ok(
+				joinAttemptSeat(m1Seat, {
+					agent: "coder",
+					role: "builder",
+					run: "run-m1",
+					node: "local",
+					route: { connection: "copilot", model: "claude-haiku-5.5" },
+					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
+					worktree: true,
+				}),
+			);
+			const submitPromise = submitFromSeat(m1Seat, { collective: "c1", task: "t1", body: { kind: "submit" } }, undefined, {
+				projectCwd: repo,
+				taskWorktree: {
+					root: repo,
+					runId: "run-m1",
+					path: repo,
+					branch: "main",
+					base,
+					ownerToken: "tok",
+				},
+				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
+			});
+			// Teammate posts and worker cursor advances while measurement is in flight.
+			cursor = 99;
+			const answer = await submitPromise;
+			ok("id" in answer, JSON.stringify(answer));
+			const submissions = ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(submissions.length, 1);
+			strictEqual(submissions[0]?.seen, 5);
+		} finally {
+			await ledger.close();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 });
