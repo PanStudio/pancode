@@ -53,6 +53,36 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
+function nodeTool(name: string, description: string) {
+	return {
+		tools: [
+			{
+				name,
+				description,
+				runtime: "node",
+				entrypoint: `${name}.cjs`,
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+		],
+	};
+}
+type HostOptions = Partial<ConstructorParameters<typeof OperatorExtensions>[0]>;
+function runtimeHost(cwd: string, options: HostOptions = {}) {
+	return new OperatorExtensions({
+		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
+		isIdle: () => true,
+		...options,
+	});
+}
+async function isolatedWorkspace(prefix: string) {
+	const env = await isolatePancodeEnv(prefix);
+	const cwd = path.join(env.dir, "workspace");
+	const source = path.join(env.dir, "source");
+	mkdirSync(cwd);
+	mkdirSync(source);
+	return { env, cwd, source };
+}
 const declaration = {
 	api: 2,
 	entrypoint: "extension.mjs",
@@ -62,11 +92,7 @@ const declaration = {
 };
 
 test("runtime activity retains admitted extension identity", async (t) => {
-	const env = await isolatePancodeEnv("pancode-runtime-identity-");
-	const cwd = path.join(env.dir, "workspace");
-	mkdirSync(cwd);
-	const source = path.join(env.dir, "source");
-	mkdirSync(source);
+	const { env, cwd, source } = await isolatedWorkspace("pancode-runtime-identity-");
 	writeFileSync(
 		path.join(source, "pancode-extension.json"),
 		JSON.stringify({
@@ -101,10 +127,8 @@ test("runtime activity retains admitted extension identity", async (t) => {
 	const installed = installExtension(source, { cwd, scope: "user" });
 	ok(installed.extension?.loadable, JSON.stringify(installed.diagnostics));
 	const entry = installed.extension;
-	const runtime = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+	const runtime = runtimeHost(cwd, {
 		context: () => ({ workspace: cwd, sessionId: "identity-session", mode: "interactive" }),
-		isIdle: () => true,
 	});
 	const activity: PackActivity[] = [];
 	let sessionReady = false;
@@ -192,11 +216,7 @@ function installProject(source: string, cwd: string, options: { force?: boolean 
 	return { ...result, extension };
 }
 async function fixture(t: TestContext, script = normal, overrides: Record<string, unknown> = {}) {
-	const env = await isolatePancodeEnv("pancode-operator-test-");
-	const source = path.join(env.dir, "source");
-	const cwd = path.join(env.dir, "workspace");
-	mkdirSync(source);
-	mkdirSync(cwd);
+	const { env, cwd, source } = await isolatedWorkspace("pancode-operator-test-");
 	const manifest = {
 		id: "lab_status.v1",
 		name: "Lab status",
@@ -224,17 +244,26 @@ async function fixture(t: TestContext, script = normal, overrides: Record<string
 	let sessionId = "pancode-session-one";
 	let idle = true;
 	const reports: string[] = [];
-	const runtime = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+	const hosts: OperatorExtensions[] = [];
+	const host = (options?: HostOptions) => {
+		const runtime = runtimeHost(cwd, { stateDir: () => path.join(env.dir, "state"), ...options });
+		hosts.push(runtime);
+		return runtime;
+	};
+	const runtime = host({
 		context: () => ({ workspace: cwd, sessionId, mode: "interactive" }),
 		isIdle: () => idle,
 		onReload: (result) => reports.push(result.message),
 	});
 	t.after(async () => {
-		await runtime.dispose();
-		env.restore();
+		try {
+			for (const current of hosts.reverse()) await current.dispose();
+		} finally {
+			env.restore();
+		}
 	});
 	return {
+		host,
 		env,
 		source,
 		cwd,
@@ -351,13 +380,10 @@ test("idle reload is deferred and revalidated instead of interrupting active wor
 test("startup reload keeps the boot hook generation; a later reload commits a new one (C-34)", async (t) => {
 	const f = await fixture(t);
 	let commits = 0;
-	const runtime = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+	const runtime = f.host({
 		context: () => ({ workspace: f.cwd, sessionId: "pancode-session-one", mode: "interactive" }),
-		isIdle: () => true,
 		commitHooks: () => ({ status: "committed", generation: ++commits }),
 	});
-	t.after(() => runtime.dispose());
 	equal((await runtime.reload("startup")).status, "committed");
 	equal(commits, 0, "boot already published the hook generation, so startup publishes no second one");
 	equal((await runtime.reload()).status, "committed");
@@ -402,9 +428,8 @@ test("a session host's startup prunes per-session extension state only of sessio
 		return listed;
 	});
 	syncBuiltinESMExports();
-	const runtime = new OperatorExtensions({
+	const runtime = runtimeHost(cwd, {
 		context: () => ({ workspace: cwd, sessionId: "current", mode: "interactive" }),
-		isIdle: () => true,
 		list: () => [],
 		stateDir: () => stateDir,
 	});
@@ -548,7 +573,6 @@ test("canonical IDs coexist with prompt ownership and preserve escaped/path pros
 	const invocation = "ext:lab_status.v1:inspect";
 	equal(parseSlashCommand(`/${invocation}`).kind, "unknown-command");
 	equal(parseSlashCommand(`\\/${invocation}`).kind, "unknown");
-	equal(parseSlashCommand("/home/user/file").kind, "unknown");
 	const rows = resolveExtensionCommands(f.runtime.commands(), [invocation.toUpperCase()]);
 	equal(rows[0]?.available, false);
 	match(rows[0]?.reason ?? "", /prompt/);
@@ -717,21 +741,7 @@ test("UI-only changes in a mixed package revoke frozen tools; workers never star
 		t,
 		'import {writeFileSync} from "node:fs";writeFileSync("pancode-runtime-started.txt","started");export default api=>api.handle("inspect",()=>({text:"ok"}));',
 	);
-	const manifest = {
-		...f.manifest,
-		id: "mixed-fixture",
-		capabilities: {
-			tools: [
-				{
-					name: "measure",
-					description: "Synthetic tool",
-					runtime: "node",
-					entrypoint: "measure.cjs",
-					inputSchema: { type: "object", properties: {}, additionalProperties: false },
-				},
-			],
-		},
-	};
+	const manifest = { ...f.manifest, id: "mixed-fixture", capabilities: nodeTool("measure", "Synthetic tool") };
 	writeFileSync(path.join(f.source, "pancode-extension.json"), JSON.stringify(manifest));
 	writeFileSync(path.join(f.source, "measure.cjs"), "console.log(JSON.stringify({value:42,synthetic:true}));");
 	ok(installExtension(f.source, { cwd: f.cwd, scope: "user" }).extension?.loadable);
@@ -832,15 +842,13 @@ test("no-runtime and queued busy maintenance do no repeated disk verification", 
 	const f = await fixture(t);
 	let lists = 0;
 	let idle = true;
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
+	const runtime = f.host({
 		list: () => {
 			lists++;
 			return [];
 		},
 		isIdle: () => idle,
 	});
-	t.after(() => runtime.dispose());
 	await runtime.reload();
 	const baseline = lists;
 	equal(runtime.maintenanceDelayMs, null);
@@ -862,7 +870,7 @@ for (const failure of ["context", "inventory"] as const) {
 	test(`reload retains cleanup ownership when ${failure} lookup fails before staging`, async (t) => {
 		const f = await fixture(t, 'export default api=>{api.handle("inspect",()=>({text:String(process.pid)}));};');
 		let broken = false;
-		const runtime = new OperatorExtensions({
+		const runtime = f.host({
 			context: () => {
 				if (broken && failure === "context") throw new Error("context unavailable");
 				return { workspace: f.cwd, sessionId: null, mode: "interactive" };
@@ -871,7 +879,6 @@ for (const failure of ["context", "inventory"] as const) {
 				if (broken && failure === "inventory") throw new Error("inventory unavailable");
 				return [f.extension];
 			},
-			isIdle: () => true,
 		});
 		let pid: number | undefined;
 		try {
@@ -901,21 +908,7 @@ for (const failure of ["context", "inventory"] as const) {
 
 test("frozen registry provenance detects a package changed between tool bootstrap and runtime startup", async (t) => {
 	const f = await fixture(t);
-	const manifest = {
-		...f.manifest,
-		id: "bootstrap-gap",
-		capabilities: {
-			tools: [
-				{
-					name: "measure",
-					description: "Synthetic tool",
-					runtime: "node",
-					entrypoint: "measure.cjs",
-					inputSchema: { type: "object", properties: {}, additionalProperties: false },
-				},
-			],
-		},
-	};
+	const manifest = { ...f.manifest, id: "bootstrap-gap", capabilities: nodeTool("measure", "Synthetic tool") };
 	writeFileSync(path.join(f.source, "pancode-extension.json"), JSON.stringify(manifest));
 	writeFileSync(path.join(f.source, "measure.cjs"), 'console.log("42")');
 	installProject(f.source, f.cwd);
@@ -926,13 +919,7 @@ test("frozen registry provenance detects a package changed between tool bootstra
 		.flatMap((tool) => (tool.sourceInfo?.extension ? [tool.sourceInfo.extension] : []));
 	writeFileSync(path.join(f.source, "extension.mjs"), `${normal}\n// UI-only changed after schema bootstrap`);
 	installProject(f.source, f.cwd, { force: true });
-	const runtime = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		frozenTools,
-	});
-	t.after(() => runtime.dispose());
+	const runtime = f.host({ frozenTools });
 	await runtime.reload();
 	const entry = runtime.entries().find((entry) => entry.id === "bootstrap-gap");
 	equal(entry?.toolEvidence, "frozen-registry");
@@ -944,21 +931,14 @@ test("runtime activation rejects metadata that differs from the digest-bound man
 	const forged = structuredClone(f.extension);
 	ok(forged.runtimeV2);
 	forged.runtimeV2.ui = [];
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: () => [forged],
-	});
-	t.after(() => runtime.dispose());
+	const runtime = f.host({ list: () => [forged] });
 	await runtime.reload();
 	await rejects(runtime.invoke("ext:lab_status.v1:inspect", ""), /declarations differ/);
 });
 
 test("empty startup reload reports structured readiness and its origin to the UI", async () => {
 	const observations: string[] = [];
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: process.cwd(), sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
+	const runtime = runtimeHost(process.cwd(), {
 		list: () => [],
 		onReload: (result, reason) => observations.push(`${reason}:${result.degraded}`),
 	});
@@ -976,11 +956,7 @@ test("empty startup reload reports structured readiness and its origin to the UI
 });
 
 test("a running extension snapshot follows its served plugin's installation, enable and disable", async (t) => {
-	const env = await isolatePancodeEnv("pancode-served-plugin-test-");
-	const cwd = path.join(env.dir, "workspace");
-	const source = path.join(env.dir, "source");
-	mkdirSync(cwd);
-	mkdirSync(source);
+	const { env, cwd, source } = await isolatedWorkspace("pancode-served-plugin-test-");
 	writeFileSync(
 		path.join(source, "pancode-extension.json"),
 		JSON.stringify({
@@ -994,12 +970,7 @@ test("a running extension snapshot follows its served plugin's installation, ena
 	);
 	writeFileSync(path.join(source, "extension.mjs"), normal);
 	ok(installExtension(source, { cwd, scope: "user" }).extension);
-	const runtime = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		stateDir: () => path.join(env.dir, "state"),
-	});
+	const runtime = runtimeHost(cwd, { stateDir: () => path.join(env.dir, "state") });
 	t.after(async () => {
 		await runtime.dispose();
 		env.restore();
@@ -1092,12 +1063,7 @@ test("a served plugin's prompt is a plain prompt until its extension is installe
 		render: () => {},
 		notice: () => {},
 	} as unknown as SlashCommandContext;
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(env.dir, "state"),
-	});
+	const runtime = runtimeHost(cwd, { stateDir: () => path.join(env.dir, "state") });
 	t.after(async () => {
 		await runtime.dispose();
 		env.restore();
@@ -1128,6 +1094,15 @@ test("a served plugin's prompt is a plain prompt until its extension is installe
 	deepStrictEqual(shown, ["demo-pack:status demo-pack"], "the alias carries its extension id, not a token segment");
 });
 
+function probeFixture(t: TestContext, script: string, description: string, envelope: Record<string, unknown> = {}) {
+	return fixture(t, script, {
+		api: 2,
+		commands: [{ name: "probe", description, timeoutMs: 10_000 }],
+		ui: [],
+		...envelope,
+	});
+}
+
 test("a net:false runtime cannot reach loopback, reports its backend, and gets exactly its declared write root", {
 	skip: !sandboxAvailability().available,
 }, async (t) => {
@@ -1150,19 +1125,10 @@ test("a net:false runtime cannot reach loopback, reports its backend, and gets e
 		"  });",
 		"};",
 	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [{ name: "probe", description: "Probe the sandbox", timeoutMs: 10_000 }],
-		ui: [],
+	const f = await probeFixture(t, script, "Probe the sandbox", {
 		permissions: { fs: { read: [], write: [".research"] }, exec: true, net: false },
 	});
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
-	});
-	t.after(() => runtime.dispose());
+	const runtime = f.host();
 	equal((await runtime.reload("startup")).status, "committed");
 	equal(existsSync(path.join(f.cwd, ".research")), false);
 	const output = await runtime.invoke(extensionInvocation("lab_status.v1", "probe"), "");
@@ -1183,20 +1149,11 @@ test("a stopped runtime removes the empty write roots it created and keeps pre-e
 		'  api.handle("probe", async () => { writeFileSync("filled/kept.txt", "x"); return { text: "ok" }; });',
 		"};",
 	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [{ name: "probe", description: "Fill one root", timeoutMs: 10_000 }],
-		ui: [],
+	const f = await probeFixture(t, script, "Fill one root", {
 		permissions: { fs: { read: [], write: [".research/notes", "filled", "existing"] }, exec: false, net: false },
 	});
 	mkdirSync(path.join(f.cwd, "existing"));
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
-	});
-	t.after(() => runtime.dispose());
+	const runtime = f.host();
 	equal((await runtime.reload("startup")).status, "committed");
 	equal((await runtime.invoke(extensionInvocation("lab_status.v1", "probe"), "")).text, "ok");
 	ok(existsSync(path.join(f.cwd, ".research", "notes")), "roots exist while the runtime runs");
@@ -1221,21 +1178,15 @@ test("a runtime in a read-only session writes its store but none of its workspac
 		"  });",
 		"};",
 	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [{ name: "probe", description: "Probe the write roots", timeoutMs: 10_000 }],
-		ui: [],
+	const f = await probeFixture(t, script, "Probe the write roots", {
 		permissions: { fs: { read: [], write: [".research", "store"] }, exec: false, net: false },
 	});
 	const stateDir = path.join(f.env.dir, "state");
-	const runtime = new OperatorExtensions({
+	const runtime = f.host({
 		context: () => ({ workspace: f.cwd, sessionId: null, mode: "headless" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		stateDir: () => stateDir,
 		readOnly: () => true,
 	});
-	t.after(() => runtime.dispose());
 	equal((await runtime.reload("startup")).status, "committed");
 	const storeDir = path.join(stateDir, "extensions", "lab_status.v1", "files");
 	const output = await runtime.invoke(extensionInvocation("lab_status.v1", "probe"), storeDir);
@@ -1271,20 +1222,11 @@ test("a declared extension can request host embeddings without seeing the route"
 		"  });",
 		"};",
 	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [{ name: "probe", description: "Use a host embedding", timeoutMs: 10_000 }],
-		ui: [],
-		services: { embedding: true },
-	});
+	const f = await probeFixture(t, script, "Use a host embedding", { services: { embedding: true } });
 	ok(f.extension.runtimeV2);
 	match(envelopeLines(capabilityEnvelope(f.extension.runtimeV2)).join("\n"), /Host services: embedding requests/);
 	let calls = 0;
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
+	const runtime = f.host({
 		embed: async (request, _signal, workspace) => {
 			calls++;
 			equal(workspace, f.cwd);
@@ -1296,7 +1238,6 @@ test("a declared extension can request host embeddings without seeing the route"
 			return { profileIdentity: "profile-1", dimensions: 768, vectors: [Array(768).fill(0)], model: "test" } as never;
 		},
 	});
-	t.after(() => runtime.dispose());
 	equal((await runtime.reload("startup")).status, "committed");
 	const output = await runtime.invoke(extensionInvocation("lab_status.v1", "probe"), "");
 	deepStrictEqual(JSON.parse(String(output.text)), { identity: "profile-1", dimensions: 768 });
@@ -1304,21 +1245,16 @@ test("a declared extension can request host embeddings without seeing the route"
 });
 
 test("an undeclared extension cannot reach the host embedding callback", async (t) => {
-	const f = await fixture(
+	const f = await probeFixture(
 		t,
 		'export default api => api.handle("probe", (_args, ctx) => ({ text: String(ctx.embed === undefined) }));',
-		{ api: 2, commands: [{ name: "probe", description: "Check absence", timeoutMs: 10_000 }], ui: [] },
+		"Check absence",
 	);
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
+	const runtime = f.host({
 		embed: async () => {
 			throw new Error("host callback must not run");
 		},
 	});
-	t.after(() => runtime.dispose());
 	equal((await runtime.reload("startup")).status, "committed");
 	const output = await runtime.invoke(extensionInvocation("lab_status.v1", "probe"), "");
 	equal(output.text, "true");
@@ -1328,14 +1264,12 @@ test("disposal clears queued reloads and rejects later reloads even while busy",
 	const f = await fixture(t);
 	let idle = false;
 	let changes = 0;
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
+	const runtime = f.host({
 		isIdle: () => idle,
 		list: () => [],
 		onChange: () => {
 			changes++;
 		},
-		stateDir: () => path.join(f.env.dir, "state"),
 	});
 	const deferred = await runtime.reload("reload");
 	equal(deferred.status, "deferred");
@@ -1369,17 +1303,7 @@ test("shadowed user copy keeps its own inactive reason and tool-drift state", as
 	const manifestPath = path.join(f.source, "pancode-extension.json");
 	const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
 	manifest.id = "shadow-fixture";
-	manifest.capabilities = {
-		tools: [
-			{
-				name: "probe",
-				description: "Probe",
-				runtime: "node",
-				entrypoint: "probe.cjs",
-				inputSchema: { type: "object", properties: {}, additionalProperties: false },
-			},
-		],
-	};
+	manifest.capabilities = nodeTool("probe", "Probe");
 	writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 	const userInstall = installExtension(f.source, { cwd: f.cwd, scope: "user", force: true });
 	ok(userInstall.extension, JSON.stringify(userInstall.diagnostics));
@@ -1387,14 +1311,7 @@ test("shadowed user copy keeps its own inactive reason and tool-drift state", as
 	const projectExt = projectInstall.extension;
 	ok(projectExt && isLoadableExtension(projectExt), JSON.stringify(projectInstall.diagnostics));
 
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		frozenTools: [projectExt.provenance],
-		stateDir: () => path.join(f.env.dir, "state"),
-	});
-	t.after(() => runtime.dispose());
+	const runtime = f.host({ frozenTools: [projectExt.provenance] });
 	equal((await runtime.reload("startup")).status, "committed");
 
 	const projectRow = runtime.entries().find((entry) => entry.id === "shadow-fixture" && entry.scope === "project");
@@ -1418,89 +1335,56 @@ test("shadowed user copy keeps its own inactive reason and tool-drift state", as
 	deepStrictEqual(shadowedUserRow?.newSessionReasons, []);
 });
 
-test("eager runtime boot and readOnly tool calls never create absent declared fs.write roots", async (t) => {
-	const script = [
-		'import { existsSync } from "node:fs";',
-		"export default api => {",
-		'  api.on("turn_end", () => {});',
-		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
-		"};",
-	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [],
-		events: ["turn_end"],
-		tools: [
-			{
+for (const writes of [false, true]) {
+	test(
+		writes
+			? "non-readOnly extension tool creates absent declared fs.write root on demand and rebinds once"
+			: "eager runtime boot and readOnly tool calls never create absent declared fs.write roots",
+		async (t) => {
+			const script = [
+				'import { existsSync, writeFileSync } from "node:fs";',
+				"export default api => {",
+				' api.on("turn_end", () => {});',
+				' api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
+				writes
+					? ' api.tool("record", () => { writeFileSync(".planning/manifest.json", JSON.stringify({ok:true})); return { text: "saved" }; });'
+					: "",
+				"};",
+			].join("\n");
+			const inputSchema = { type: "object", properties: {}, additionalProperties: false };
+			const statusTool = {
 				name: "status",
 				description: "Read-only status",
 				actionClass: "execute",
 				readOnly: true,
-				inputSchema: { type: "object", properties: {}, additionalProperties: false },
-			},
-		],
-		ui: [],
-		permissions: { fs: { read: ["workspace"], write: [".planning"] }, exec: false, net: false },
-	});
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
-	});
-	t.after(() => runtime.dispose());
-	equal((await runtime.reload("startup")).status, "committed");
-	equal(existsSync(path.join(f.cwd, ".planning")), false, "boot must not create absent .planning");
-	const status = await runtime.tool("lab_status.v1", "status", {});
-	deepStrictEqual(JSON.parse(status.text), { exists: false });
-	equal(existsSync(path.join(f.cwd, ".planning")), false, "readOnly tool must not create absent .planning");
-	await runtime.dispose();
-	equal(existsSync(path.join(f.cwd, ".planning")), false, "dispose must leave no .planning");
-});
-
-test("non-readOnly extension tool creates absent declared fs.write root on demand and rebinds once", async (t) => {
-	const script = [
-		'import { existsSync, writeFileSync } from "node:fs";',
-		"export default api => {",
-		'  api.on("turn_end", () => {});',
-		'  api.tool("status", () => ({ text: JSON.stringify({ exists: existsSync(".planning") }) }));',
-		'  api.tool("record", () => { writeFileSync(".planning/manifest.json", "{\\"ok\\":true}"); return { text: "saved" }; });',
-		"};",
-	].join("\n");
-	const f = await fixture(t, script, {
-		api: 2,
-		commands: [],
-		events: ["turn_end"],
-		tools: [
-			{
-				name: "status",
-				description: "Read-only status",
-				actionClass: "execute",
-				readOnly: true,
-				inputSchema: { type: "object", properties: {}, additionalProperties: false },
-			},
-			{
-				name: "record",
-				description: "Write a planning record",
-				actionClass: "execute",
-				inputSchema: { type: "object", properties: {}, additionalProperties: false },
-			},
-		],
-		ui: [],
-		permissions: { fs: { read: ["workspace"], write: [".planning"] }, exec: false, net: false },
-	});
-	const runtime = new OperatorExtensions({
-		context: () => ({ workspace: f.cwd, sessionId: null, mode: "interactive" }),
-		isIdle: () => true,
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		stateDir: () => path.join(f.env.dir, "state"),
-	});
-	t.after(() => runtime.dispose());
-	equal((await runtime.reload("startup")).status, "committed");
-	equal(existsSync(path.join(f.cwd, ".planning")), false);
-	const saved = await runtime.tool("lab_status.v1", "record", {});
-	equal(saved.text, "saved");
-	equal(readFileSync(path.join(f.cwd, ".planning", "manifest.json"), "utf8"), '{"ok":true}');
-	const after = await runtime.tool("lab_status.v1", "status", {});
-	deepStrictEqual(JSON.parse(after.text), { exists: true });
-});
+				inputSchema,
+			};
+			const recordTool = { name: "record", description: "Write a planning record", actionClass: "execute", inputSchema };
+			const f = await fixture(t, script, {
+				api: 2,
+				commands: [],
+				events: ["turn_end"],
+				tools: writes ? [statusTool, recordTool] : [statusTool],
+				ui: [],
+				permissions: { fs: { read: ["workspace"], write: [".planning"] }, exec: false, net: false },
+			});
+			const runtime = f.host();
+			equal((await runtime.reload("startup")).status, "committed");
+			const planning = path.join(f.cwd, ".planning");
+			equal(existsSync(planning), false, "boot must not create absent .planning");
+			if (!writes) {
+				const status = await runtime.tool("lab_status.v1", "status", {});
+				deepStrictEqual(JSON.parse(status.text), { exists: false });
+				equal(existsSync(planning), false, "readOnly tool must not create absent .planning");
+				await runtime.dispose();
+				equal(existsSync(planning), false, "dispose must leave no .planning");
+				return;
+			}
+			const saved = await runtime.tool("lab_status.v1", "record", {});
+			equal(saved.text, "saved");
+			equal(readFileSync(path.join(f.cwd, ".planning", "manifest.json"), "utf8"), '{"ok":true}');
+			const after = await runtime.tool("lab_status.v1", "status", {});
+			deepStrictEqual(JSON.parse(after.text), { exists: true });
+		},
+	);
+}

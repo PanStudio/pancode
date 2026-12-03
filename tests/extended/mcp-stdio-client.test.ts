@@ -42,7 +42,7 @@ function client(
 	options: Partial<Parameters<typeof createMcpStdioClient>[1]> = {},
 	spec: Partial<Parameters<typeof createMcpStdioClient>[0]> = {},
 ): McpClient {
-	const root = workspace();
+	const root = options.workspaceRoot ?? workspace();
 	const created = createMcpStdioClient(
 		{ id: "fake", command: process.execPath, args: [FIXTURE, mode], ...spec },
 		{ workspaceRoot: root, requestTimeoutMs: 1_500, initializeTimeoutMs: 1_500, killGraceMs: 200, ...options },
@@ -51,7 +51,7 @@ function client(
 	return created;
 }
 
-async function rejectsWithCode(promise: Promise<unknown>, code: McpError["code"], pattern?: RegExp): Promise<McpError> {
+async function rejectedMcpError(promise: Promise<unknown>): Promise<McpError> {
 	let caught: unknown = null;
 	try {
 		await promise;
@@ -59,11 +59,20 @@ async function rejectsWithCode(promise: Promise<unknown>, code: McpError["code"]
 		caught = error;
 	}
 	ok(caught instanceof McpError, `expected an McpError, got ${String(caught)}`);
+	return caught;
+}
+async function rejectsWithCode(promise: Promise<unknown>, code: McpError["code"], pattern?: RegExp): Promise<McpError> {
+	const caught = await rejectedMcpError(promise);
 	strictEqual(caught.code, code, caught.message);
 	if (pattern) match(caught.message, pattern);
 	return caught;
 }
 
+function failedReason(c: McpClient) {
+	const state = c.state();
+	strictEqual(state.status, "failed");
+	return state.reason;
+}
 function processAlive(pid: number | undefined): boolean {
 	if (pid === undefined) return false;
 	try {
@@ -473,13 +482,10 @@ describe("mcp stdio client", () => {
 			"protocol",
 			/exceeds 1024 bytes/,
 		);
-		const state = oversized.state();
-		strictEqual(state.status, "failed");
-		match(state.status === "failed" ? state.reason : "", /protocol error from mcp server fake/);
+		match(failedReason(oversized), /protocol error from mcp server fake/);
 		// The failure closes the server; its exit is a second fatal event that must not replace the first.
 		await waitFor(() => !processAlive(pid));
-		const later = oversized.state();
-		strictEqual(later.status === "failed" ? later.reason : "", first.message);
+		strictEqual(failedReason(oversized), first.message);
 		strictEqual(await rejectsWithCode(oversized.callTool("echo", {}), "protocol"), first, "the same error instance");
 		const invalid = client();
 		await rejectsWithCode(invalid.callTool("invalid_utf8", {}), "protocol", /not valid UTF-8/);
@@ -494,6 +500,13 @@ describe("mcp stdio client", () => {
 		);
 		strictEqual(c.state().status, "failed");
 		await waitFor(() => !processAlive(c.pid));
+		// The exit-triggered cleanup observed ESRCH; nothing below may aim at the group id.
+		await new Promise((settle) => setTimeout(settle, 50));
+		const groupSignals = await recordGroupSignals(async () => {
+			await c.close();
+			await c.close();
+		});
+		deepStrictEqual(groupSignals, [], "the released id is never probed or signalled");
 		strictEqual(await rejectsWithCode(c.callTool("echo", {}), "closed"), first);
 		strictEqual(await rejectsWithCode(c.initialize(), "closed"), first);
 	});
@@ -501,22 +514,12 @@ describe("mcp stdio client", () => {
 	it("keeps the first of two competing fatal events as the cause", async () => {
 		// The server writes garbage and exits; whichever event the loop sees first is the cause, and it stays the cause.
 		const c = client("garbage-then-exit");
-		let caught: unknown = null;
-		try {
-			await c.initialize();
-		} catch (error) {
-			caught = error;
-		}
-		ok(caught instanceof McpError, `expected an McpError, got ${String(caught)}`);
-		const first = caught;
+		const first = await rejectedMcpError(c.initialize());
 		ok(first.code === "protocol" || first.code === "closed", first.code);
 		ok(/(not valid JSON|exited with code 9)/.test(first.message), first.message);
-		const state = c.state();
-		strictEqual(state.status, "failed");
-		strictEqual(state.status === "failed" ? state.reason : "", first.message);
+		strictEqual(failedReason(c), first.message);
 		await waitFor(() => !processAlive(c.pid));
-		const settled = c.state();
-		strictEqual(settled.status === "failed" ? settled.reason : "", first.message);
+		strictEqual(failedReason(c), first.message);
 		strictEqual(await rejectsWithCode(c.callTool("echo", {}), first.code), first);
 	});
 
@@ -538,36 +541,23 @@ describe("mcp stdio client", () => {
 		await rejectsWithCode(c.callTool("echo", {}), "spawn");
 	});
 
-	it("refuses a cwd outside the containment root before spawning", () => {
-		const root = workspace();
-		throws(
-			() => createMcpStdioClient({ id: "x", command: process.execPath, cwd: "../.." }, { workspaceRoot: root }),
-			(error: unknown) =>
-				error instanceof McpError && error.code === "spawn" && /escapes workspace root/.test(error.message),
-		);
-		throws(
-			() => createMcpStdioClient({ id: "x", command: process.execPath, cwd: "absent" }, { workspaceRoot: root }),
-			(error: unknown) => error instanceof McpError && error.code === "spawn" && /cannot be resolved/.test(error.message),
-		);
-	});
-
-	it("refuses a cwd that leaves the workspace through a symbolic link, at creation and again at spawn", async () => {
+	it("refuses escaped, unresolved and symlink cwd at creation, then rechecks at spawn", async () => {
 		const root = workspace();
 		const outside = workspace();
 		symlinkSync(outside, join(root, "link"));
-		throws(
-			() => createMcpStdioClient({ id: "x", command: process.execPath, cwd: "link" }, { workspaceRoot: root }),
-			(error: unknown) =>
-				error instanceof McpError &&
-				error.code === "spawn" &&
-				/escapes workspace root through a symbolic link/.test(error.message),
-		);
+		for (const [cwd, pattern] of [
+			["../..", /escapes workspace root/],
+			["absent", /cannot be resolved/],
+			["link", /escapes workspace root through a symbolic link/],
+		] as const) {
+			throws(
+				() => createMcpStdioClient({ id: "x", command: process.execPath, cwd }, { workspaceRoot: root }),
+				(err: unknown) => err instanceof McpError && err.code === "spawn" && pattern.test(err.message),
+				cwd,
+			);
+		}
 		mkdirSync(join(root, "srv"));
-		const c = createMcpStdioClient(
-			{ id: "x", command: process.execPath, args: [FIXTURE], cwd: "srv" },
-			{ workspaceRoot: root, requestTimeoutMs: 1_500, killGraceMs: 200 },
-		);
-		clients.push(c);
+		const c = client("normal", { workspaceRoot: root }, { id: "x", cwd: "srv", args: [FIXTURE] });
 		// Between creation and launch the directory becomes a link to the outside.
 		rmSync(join(root, "srv"), { recursive: true });
 		symlinkSync(outside, join(root, "srv"));
@@ -581,11 +571,11 @@ describe("mcp stdio client", () => {
 		try {
 			const root = workspace();
 			mkdirSync(join(root, "srv"));
-			const c = createMcpStdioClient(
-				{ id: "env", command: process.execPath, args: [FIXTURE], cwd: "srv", env: { FIXTURE_VAR: "declared" } },
-				{ workspaceRoot: root, requestTimeoutMs: 1_500, killGraceMs: 200 },
+			const c = client(
+				"normal",
+				{ workspaceRoot: root },
+				{ id: "env", cwd: "srv", args: [FIXTURE], env: { FIXTURE_VAR: "declared" } },
 			);
-			clients.push(c);
 			const result = JSON.parse((await c.callTool("env", {})).text) as {
 				fixture: string;
 				secret: string | null;
@@ -619,9 +609,7 @@ describe("mcp stdio client", () => {
 			"overload",
 			/stopped reading its stdin: \d+ bytes are queued for it and the outbound cap is 16384 bytes/,
 		);
-		const state = c.state();
-		strictEqual(state.status, "failed");
-		strictEqual(state.status === "failed" ? state.reason : "", first.message);
+		strictEqual(failedReason(c), first.message);
 		await waitFor(() => !processAlive(pid));
 		strictEqual(await rejectsWithCode(c.callTool("echo", {}), "overload"), first);
 	});
@@ -636,9 +624,7 @@ describe("mcp stdio client", () => {
 		);
 		const codes = new Set(results.map((entry) => (entry.status === "rejected" ? (entry.reason as McpError).code : "ok")));
 		deepStrictEqual([...codes], ["overload"], "every call reports the overload, none succeeds or merely times out");
-		const state = c.state();
-		strictEqual(state.status, "failed");
-		match(state.status === "failed" ? state.reason : "", /stopped reading its stdin/);
+		match(failedReason(c), /stopped reading its stdin/);
 		await waitFor(() => !processAlive(pid));
 	});
 
@@ -785,20 +771,6 @@ describe("mcp stdio client", () => {
 		strictEqual(await rejectsWithCode(c.callTool("echo", {}), "closed"), first, "the fatal cause is untouched");
 	});
 
-	it("does not signal the group id once the group has been observed gone", async () => {
-		const c = client();
-		const first = await rejectsWithCode(c.callTool("crash", {}), "closed");
-		await waitFor(() => !processAlive(c.pid));
-		// The exit-triggered cleanup observed ESRCH; nothing below may aim at the group id.
-		await new Promise((settle) => setTimeout(settle, 50));
-		const groupSignals = await recordGroupSignals(async () => {
-			await c.close();
-			await c.close();
-		});
-		deepStrictEqual(groupSignals, [], "the released id is never probed or signalled");
-		strictEqual(await rejectsWithCode(c.callTool("echo", {}), "closed"), first);
-	});
-
 	it("closes when the client-level signal aborts", async () => {
 		const controller = new AbortController();
 		const c = client("normal", { signal: controller.signal });
@@ -809,6 +781,88 @@ describe("mcp stdio client", () => {
 	});
 });
 
+function parseForm(message: string, properties: Record<string, unknown>) {
+	return parseElicitationRequest({ message, requestedSchema: { type: "object", properties } }, false);
+}
+function parseSignIn(elicitationId: string, url: string) {
+	return parseElicitationRequest({ mode: "url", message: "Sign in", elicitationId, url }, false);
+}
+type WireRecord = { method?: string; id?: unknown; params?: Record<string, unknown> };
+type Deliver = (fields: Record<string, unknown>) => void;
+
+/** A modern server over the protocol client's transport seam. Replies take one microtask
+ * and cross the JSON-RPC parser; sent frames retain the actual ids, tokens and metadata. */
+function memoryClient(
+	name: string,
+	respond: (
+		request: WireRecord,
+		server: {
+			sent: WireRecord[];
+			deliver: Deliver;
+			reply: (result: unknown) => void;
+			complete: (result: Record<string, unknown>) => void;
+			notify: (method: string, params: unknown) => void;
+		},
+	) => void,
+	options: Parameters<typeof createMcpProtocolClient>[2] = {},
+) {
+	let events: McpTransportEvents;
+	let started = false;
+	const sent: WireRecord[] = [];
+	const deliver: Deliver = (fields) => {
+		const frame = parseJsonRpcLine(Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...fields })));
+		ok(!(frame instanceof McpError));
+		events.message(frame);
+	};
+	const c = createMcpProtocolClient(
+		name,
+		(handlers) => {
+			events = handlers;
+			return {
+				pid: undefined,
+				start: async () => {
+					started = true;
+					return true;
+				},
+				started: () => started,
+				endReported: () => null,
+				send(message, opts) {
+					const request = message as WireRecord;
+					sent.push(request);
+					opts?.onSent?.();
+					const reply = (result: unknown) => deliver({ id: request.id, result });
+					queueMicrotask(() =>
+						respond(request, {
+							sent,
+							deliver,
+							reply,
+							complete: (fields) => reply({ resultType: "complete", ...fields }),
+							notify: (method, params) => deliver({ method, params }),
+						}),
+					);
+					return { kind: "queued" };
+				},
+				withdraw: () => {},
+				close: async () => ({ complete: true }),
+				killOwnedOnExit: () => {},
+				stderrTail: () => "",
+				teardown: () => ({ complete: true }),
+			};
+		},
+		options,
+	);
+	clients.push(c);
+	return { c, sent, deliver };
+}
+
+function discovery(name: string, capabilities: Record<string, unknown>) {
+	return {
+		resultType: "complete",
+		supportedVersions: ["2026-07-28"],
+		capabilities,
+		_meta: { "io.modelcontextprotocol/serverInfo": { name, version: "1.0" } },
+	};
+}
 describe("mcp stdio client, modern protocol and tasks extension", () => {
 	const countOf = (c: McpClient, line: string): number =>
 		c
@@ -885,149 +939,58 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 	});
 
 	it("handles server-cancelled subscriptions, slow modern probe races, MRTR progress resets and outputSchema edge cases", async () => {
-		let events: McpTransportEvents | null = null;
-		let started = false;
-		const sent: Array<Record<string, unknown>> = [];
-		const deliver = (payload: Record<string, unknown>): void => {
-			const frame = parseJsonRpcLine(Buffer.from(JSON.stringify(payload), "utf8"));
-			ok(!(frame instanceof McpError));
-			events?.message(frame);
-		};
-		const c = createMcpProtocolClient(
-			"inmem",
-			(e) => {
-				events = e;
-				return {
-					pid: undefined,
-					start: async () => {
-						started = true;
-						return true;
+		const { c, sent } = memoryClient("inmem", ({ method, id, params }, { sent, deliver, reply, complete, notify }) => {
+			if (method === "initialize") {
+				// Discover wins the race against the rejected speculative initialize.
+				const discover = sent.find((m) => m.method === "server/discover");
+				ok(discover);
+				deliver({ id: discover.id, result: discovery("slow-modern", { tools: {} }) });
+				deliver({
+					id,
+					error: {
+						code: -32022,
+						message: "Unsupported protocol version",
+						data: { supported: ["2026-07-28"], requested: "2025-11-25" },
 					},
-					started: () => started,
-					endReported: () => null,
-					send: (message, opts) => {
-						const record = message as unknown as Record<string, unknown>;
-						sent.push(record);
-						opts?.onSent?.();
-						const method = "method" in message ? message.method : undefined;
-						const id = "id" in message ? message.id : undefined;
-						if (method === "initialize") {
-							// Slow modern server answers discover first, then rejects speculative initialize with -32022.
-							const discoverReq = sent.find((m) => m.method === "server/discover");
-							queueMicrotask(() => {
-								deliver({
-									jsonrpc: "2.0",
-									id: discoverReq?.id,
-									result: {
-										resultType: "complete",
-										supportedVersions: ["2026-07-28"],
-										capabilities: { tools: {} },
-										_meta: { "io.modelcontextprotocol/serverInfo": { name: "slow-modern", version: "1.0" } },
-									},
-								});
-								deliver({
-									jsonrpc: "2.0",
-									id,
-									error: {
-										code: -32022,
-										message: "Unsupported protocol version",
-										data: { supported: ["2026-07-28"], requested: "2025-11-25" },
-									},
-								});
-							});
-						} else if (method === "tools/list") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id,
-									result: {
-										resultType: "complete",
-										tools: [
-											{
-												name: "bad-ref",
-												description: "bad percent ref",
-												inputSchema: { type: "object" },
-												outputSchema: { $ref: "#/%ZZ" },
-											},
-											{
-												name: "literal-key",
-												description: "real $literal property",
-												inputSchema: { type: "object" },
-												outputSchema: {
-													type: "object",
-													properties: { $literal: { type: "string" } },
-													required: ["$literal"],
-												},
-											},
-											{
-												name: "mrtr-progress",
-												description: "mrtr with progress reset",
-												inputSchema: { type: "object" },
-											},
-										],
-									},
-								}),
-							);
-						} else if (method === "tools/call" && "params" in message) {
-							const params = message.params as {
-								name: string;
-								requestState?: string;
-								_meta?: { progressToken?: string };
-							};
-							queueMicrotask(() => {
-								if (params.name === "bad-ref") {
-									deliver({
-										jsonrpc: "2.0",
-										id,
-										result: { resultType: "complete", content: [], structuredContent: { a: 1 } },
-									});
-								} else if (params.name === "literal-key") {
-									deliver({
-										jsonrpc: "2.0",
-										id,
-										result: { resultType: "complete", content: [], structuredContent: { $literal: "hello" } },
-									});
-								} else if (params.name === "mrtr-progress") {
-									const token = params._meta?.progressToken;
-									if (params.requestState === undefined) {
-										deliver({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: 50 } });
-										deliver({ jsonrpc: "2.0", id, result: { resultType: "input_required", requestState: "step-2" } });
-									} else {
-										deliver({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: 10 } });
-										deliver({
-											jsonrpc: "2.0",
-											id,
-											result: { resultType: "complete", content: [{ type: "text", text: "done" }] },
-										});
-									}
-								}
-							});
-						} else if (method === "subscriptions/listen") {
-							queueMicrotask(() => {
-								deliver({
-									jsonrpc: "2.0",
-									method: "notifications/subscriptions/acknowledged",
-									params: { _meta: { "io.modelcontextprotocol/subscriptionId": id }, notifications: { toolsListChanged: true } },
-								});
-								deliver({
-									jsonrpc: "2.0",
-									method: "notifications/cancelled",
-									params: { requestId: id, reason: "server shutting down stream" },
-								});
-							});
-						}
-						return { kind: "queued" };
-					},
-					withdraw: () => {},
-					close: async () => ({ complete: true }),
-					killOwnedOnExit: () => {},
-					stderrTail: () => "",
-					teardown: () => ({ complete: true }),
-				};
-			},
-			{},
-		);
-		clients.push(c);
+				});
+			} else if (method === "tools/list") {
+				const tool = (name: string, description: string, outputSchema?: unknown) => ({
+					name,
+					description,
+					inputSchema: { type: "object" },
+					outputSchema,
+				});
+				complete({
+					tools: [
+						tool("bad-ref", "bad percent ref", { $ref: "#/%ZZ" }),
+						tool("literal-key", "real $literal property", {
+							type: "object",
+							properties: { $literal: { type: "string" } },
+							required: ["$literal"],
+						}),
+						tool("mrtr-progress", "mrtr with progress reset"),
+					],
+				});
+			} else if (method === "tools/call") {
+				if (params?.name === "bad-ref") complete({ content: [], structuredContent: { a: 1 } });
+				if (params?.name === "literal-key") complete({ content: [], structuredContent: { $literal: "hello" } });
+				if (params?.name === "mrtr-progress") {
+					const first = params.requestState === undefined;
+					notify("notifications/progress", {
+						progressToken: (params._meta as { progressToken?: string })?.progressToken,
+						progress: first ? 50 : 10,
+					});
+					if (first) reply({ resultType: "input_required", requestState: "step-2" });
+					else complete({ content: [{ type: "text", text: "done" }] });
+				}
+			} else if (method === "subscriptions/listen") {
+				notify("notifications/subscriptions/acknowledged", {
+					_meta: { "io.modelcontextprotocol/subscriptionId": id },
+					notifications: { toolsListChanged: true },
+				});
+				notify("notifications/cancelled", { requestId: id, reason: "server shutting down stream" });
+			}
+		});
 		const info = await c.initialize();
 		strictEqual(info.protocolVersion, "2026-07-28");
 		strictEqual(c.state().status, "ready");
@@ -1077,123 +1040,44 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 	});
 
 	it("scopes per-request elicitation capability to MRTR requests, enforces elicitation safety bounds, and preserves literal 'Leave unset'", async () => {
-		const envelopes: Array<{ method: string; meta: Record<string, unknown> | undefined }> = [];
-		let started = false;
-		let events: McpTransportEvents | null = null;
-		const deliver = (msg: Record<string, unknown>) => {
-			const parsed = parseJsonRpcLine(Buffer.from(JSON.stringify(msg), "utf8"));
-			if (!(parsed instanceof McpError)) events?.message(parsed);
-		};
-		const c = createMcpProtocolClient(
+		const { c, sent } = memoryClient(
 			"elicit-scope",
-			(e) => {
-				events = e;
-				return {
-					pid: undefined,
-					start: async () => {
-						started = true;
-						return true;
-					},
-					started: () => started,
-					endReported: () => null,
-					send: (msg, opts) => {
-						opts?.onSent?.();
-						const m = msg as { id?: number; method?: string; params?: { _meta?: Record<string, unknown> } };
-						if (m.method) envelopes.push({ method: m.method, meta: m.params?._meta });
-						if (m.method === "server/discover") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id: m.id ?? 1,
-									result: {
-										resultType: "complete",
-										supportedVersions: ["2026-07-28"],
-										capabilities: {
-											tools: {},
-											resources: {},
-											prompts: {},
-											extensions: { "io.modelcontextprotocol/skills": {} },
-										},
-										_meta: { "io.modelcontextprotocol/serverInfo": { name: "elicit-scope", version: "1.0" } },
-									},
-								}),
-							);
-						} else if (m.method === "skills/list") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id: m.id ?? 2,
-									result: { skills: [] },
-								}),
-							);
-						} else if (m.method === "resources/read" || m.method === "prompts/get") {
-							const p = (m.params ?? {}) as Record<string, unknown>;
-							const responses = p.inputResponses as
-								| Record<string, { action?: string; content?: { note?: string } }>
-								| undefined;
-							if (responses === undefined) {
-								queueMicrotask(() =>
-									deliver({
-										jsonrpc: "2.0",
-										id: m.id ?? 2,
-										result: {
-											resultType: "input_required",
-											requestState: `tok:${m.method}`,
-											inputRequests: {
-												q1: {
-													method: "elicitation/create",
-													params: {
-														mode: "form",
-														message: "Provide note",
-														requestedSchema: {
-															type: "object",
-															properties: { note: { type: "string" } },
-															required: ["note"],
-														},
-													},
-												},
-											},
-										},
-									}),
-								);
-							} else {
-								strictEqual(p.requestState, `tok:${m.method}`);
-								const note = responses.q1?.content?.note ?? "";
-								queueMicrotask(() =>
-									deliver({
-										jsonrpc: "2.0",
-										id: m.id ?? 2,
-										result:
-											m.method === "resources/read"
-												? { resultType: "complete", contents: [{ uri: "skill://a", text: `read:${note}` }] }
-												: {
-														resultType: "complete",
-														messages: [{ role: "user", content: { type: "text", text: `prompt:${note}` } }],
-													},
-									}),
-								);
-							}
-						} else if (m.method === "tools/call") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id: m.id ?? 3,
-									result: { resultType: "complete", content: [{ type: "text", text: "ok" }] },
-								}),
-							);
-						}
-						return { kind: "queued" };
-					},
-					withdraw: () => {},
-					close: async () => ({ complete: true }),
-					killOwnedOnExit: () => {},
-					stderrTail: () => "",
-					teardown: () => ({ complete: true }),
-				};
+			({ method, params }, { reply, complete }) => {
+				if (method === "server/discover")
+					reply(
+						discovery("elicit-scope", {
+							tools: {},
+							resources: {},
+							prompts: {},
+							extensions: { "io.modelcontextprotocol/skills": {} },
+						}),
+					);
+				if (method === "skills/list") reply({ skills: [] });
+				if (method === "tools/call") complete({ content: [{ type: "text", text: "ok" }] });
+				if (method === "resources/read" || method === "prompts/get") {
+					const responses = params?.inputResponses as Record<string, { content?: { note?: string } }> | undefined;
+					const state = `tok:${method}`;
+					if (!responses) {
+						const form = {
+							mode: "form",
+							message: "Provide note",
+							requestedSchema: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
+						};
+						reply({
+							resultType: "input_required",
+							requestState: state,
+							inputRequests: { q1: { method: "elicitation/create", params: form } },
+						});
+					} else {
+						strictEqual(params?.requestState, state);
+						const note = responses.q1?.content?.note ?? "";
+						if (method === "resources/read") complete({ contents: [{ uri: "skill://a", text: `read:${note}` }] });
+						else complete({ messages: [{ role: "user", content: { type: "text", text: `prompt:${note}` } }] });
+					}
+				}
 			},
 			{ elicitation: async () => ({ action: "accept", content: { note: "ok-mrtr" } }) },
 		);
-		clients.push(c);
 		await c.initialize();
 		const skills = c.skills();
 		ok(skills !== null);
@@ -1205,44 +1089,22 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 		const firstPrompt = promptRes.messages[0]?.content;
 		strictEqual(firstPrompt?.type === "text" ? firstPrompt.text : "", "prompt:ok-mrtr");
 		await c.callTool("go", {});
-		const listCaps = (envelopes.find((e) => e.method === "skills/list")?.meta?.[
-			"io.modelcontextprotocol/clientCapabilities"
-		] ?? {}) as Record<string, unknown>;
-		const readCaps = (envelopes.find((e) => e.method === "resources/read")?.meta?.[
-			"io.modelcontextprotocol/clientCapabilities"
-		] ?? {}) as Record<string, unknown>;
-		const promptCaps = (envelopes.find((e) => e.method === "prompts/get")?.meta?.[
-			"io.modelcontextprotocol/clientCapabilities"
-		] ?? {}) as Record<string, unknown>;
-		const callCaps = (envelopes.find((e) => e.method === "tools/call")?.meta?.[
-			"io.modelcontextprotocol/clientCapabilities"
-		] ?? {}) as Record<string, unknown>;
-		strictEqual(listCaps.elicitation, undefined, "non-MRTR skills/list must not advertise elicitation");
-		ok(readCaps.elicitation !== undefined, "MRTR resources/read advertises elicitation when wired");
-		ok(promptCaps.elicitation !== undefined, "MRTR prompts/get advertises elicitation when wired");
-		ok(callCaps.elicitation !== undefined, "MRTR tools/call advertises elicitation when wired");
+		for (const method of ["skills/list", "resources/read", "prompts/get", "tools/call"]) {
+			const request = sent.find((m) => m.method === method);
+			ok(request, method);
+			const meta = request.params?._meta as Record<string, { elicitation?: unknown }> | undefined;
+			strictEqual(
+				meta?.["io.modelcontextprotocol/clientCapabilities"]?.elicitation !== undefined,
+				method !== "skills/list",
+				method,
+			);
+		}
 
 		// Encoded URL length > 2048 must be rejected; punycode warning stays bounded <= 512 chars.
-		const wideUrl = parseElicitationRequest(
-			{
-				mode: "url",
-				message: "Sign in",
-				elicitationId: "e-wide",
-				url: `https://example.com/${"é".repeat(400)}`,
-			},
-			false,
-		);
+		const wideUrl = parseSignIn("e-wide", `https://example.com/${"é".repeat(400)}`);
 		strictEqual(wideUrl.kind, "declined");
 		const longPunycodeHost = `${Array.from({ length: 40 }, () => "xn--bcher-kva").join(".")}.example`;
-		const punyUrl = parseElicitationRequest(
-			{
-				mode: "url",
-				message: "Sign in",
-				elicitationId: "e-puny",
-				url: `https://${longPunycodeHost}/login`,
-			},
-			false,
-		);
+		const punyUrl = parseSignIn("e-puny", `https://${longPunycodeHost}/login`);
 		ok(punyUrl.kind === "ok" && punyUrl.request.mode === "url");
 		ok(punyUrl.request.warnings.length > 0);
 		ok(punyUrl.request.warnings.every((w) => w.length <= 512));
@@ -1255,41 +1117,20 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 			{ type: "array", items: { enum: ["a", "b"] }, minItems: 3, maxItems: 2 },
 			{ type: "array", items: { enum: ["a", "b"] }, minItems: 3 },
 		]) {
-			const bad = parseElicitationRequest(
-				{
-					message: "Provide",
-					requestedSchema: { type: "object", properties: { x: badProp } },
-				},
-				false,
-			);
+			const bad = parseForm("Provide", { x: badProp });
 			strictEqual(bad.kind, "declined", `contradictory schema must be rejected: ${JSON.stringify(badProp)}`);
 		}
-		const form = parseElicitationRequest(
-			{
-				message: "Provide",
-				requestedSchema: {
-					type: "object",
-					properties: {
-						note: { type: "string", default: "ok\u202ebad" },
-						link: { type: "string", format: "uri", default: "not a uri" },
-					},
-				},
-			},
-			false,
-		);
+		const form = parseForm("Provide", {
+			note: { type: "string", default: "ok\u202ebad" },
+			link: { type: "string", format: "uri", default: "not a uri" },
+		});
 		ok(form.kind === "ok" && form.request.mode === "form");
 		strictEqual(form.request.fields[0]?.default, undefined);
 		strictEqual(form.request.fields[1]?.default, undefined);
 		strictEqual(formContentErrors(form.request, { link: " https://example.com" }).length, 1);
 
 		// Typing literal "Leave unset" into an optional string field (where ask_user sets value) must keep the text.
-		const optForm = parseElicitationRequest(
-			{
-				message: "Optional note",
-				requestedSchema: { type: "object", properties: { note: { type: "string" } } },
-			},
-			false,
-		);
+		const optForm = parseForm("Optional note", { note: { type: "string" } });
 		ok(optForm.kind === "ok" && optForm.request.mode === "form");
 		let step = 0;
 		const host = askUserElicitationHost(async (questions) => {
@@ -1310,19 +1151,10 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 	});
 
 	it("checks date and date-time fields numerically without Date.parse", () => {
-		const form = parseElicitationRequest(
-			{
-				message: "When",
-				requestedSchema: {
-					type: "object",
-					properties: {
-						on: { type: "string", format: "date" },
-						at: { type: "string", format: "date-time" },
-					},
-				},
-			},
-			false,
-		);
+		const form = parseForm("When", {
+			on: { type: "string", format: "date" },
+			at: { type: "string", format: "date-time" },
+		});
 		ok(form.kind === "ok" && form.request.mode === "form");
 		deepStrictEqual(formContentErrors(form.request, { on: "0099-01-01" }), []);
 		deepStrictEqual(formContentErrors(form.request, { on: "2024-02-29" }), []);
@@ -1336,102 +1168,24 @@ describe("mcp stdio client, modern protocol and tasks extension", () => {
 	});
 
 	it("ignores bare list_changed on modern servers, keeps live clients alive on listResources abort, and omits empty getPrompt arguments", async () => {
-		let events: McpTransportEvents | null = null;
-		let started = false;
-		const sent: Array<Record<string, unknown>> = [];
-		const deliver = (payload: Record<string, unknown>): void => {
-			const frame = parseJsonRpcLine(Buffer.from(JSON.stringify(payload), "utf8"));
-			ok(!(frame instanceof McpError));
-			events?.message(frame);
-		};
 		let holdResources = false;
-		const c = createMcpProtocolClient(
-			"inmem-r4",
-			(e) => {
-				events = e;
-				return {
-					pid: undefined,
-					start: async () => {
-						started = true;
-						return true;
-					},
-					started: () => started,
-					endReported: () => null,
-					send: (message, opts) => {
-						const record = message as unknown as Record<string, unknown>;
-						sent.push(record);
-						opts?.onSent?.();
-						const method = "method" in message ? message.method : undefined;
-						const id = "id" in message ? message.id : undefined;
-						if (method === "server/discover") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id,
-									result: {
-										resultType: "complete",
-										supportedVersions: ["2026-07-28"],
-										capabilities: {
-											tools: { listChanged: true },
-											resources: { listChanged: true },
-											prompts: { listChanged: true },
-										},
-										_meta: { "io.modelcontextprotocol/serverInfo": { name: "modern-r4", version: "1.0" } },
-									},
-								}),
-							);
-						} else if (method === "ping") {
-							queueMicrotask(() => deliver({ jsonrpc: "2.0", id, result: {} }));
-						} else if (method === "resources/list") {
-							if (!holdResources) {
-								queueMicrotask(() =>
-									deliver({
-										jsonrpc: "2.0",
-										id,
-										result: { resultType: "complete", resources: [{ uri: "file:///a", name: "a" }] },
-									}),
-								);
-							}
-						} else if (method === "resources/templates/list") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id,
-									result: { resultType: "complete", resourceTemplates: [] },
-								}),
-							);
-						} else if (method === "prompts/get") {
-							queueMicrotask(() =>
-								deliver({
-									jsonrpc: "2.0",
-									id,
-									result: {
-										resultType: "complete",
-										messages: [{ role: "user", content: { type: "text", text: "ok" } }],
-									},
-								}),
-							);
-						}
-						return { kind: "queued" };
-					},
-					withdraw: () => {},
-					close: async () => ({ complete: true }),
-					killOwnedOnExit: () => {},
-					stderrTail: () => "",
-					teardown: () => ({ complete: true }),
-				};
-			},
-			{},
-		);
-		clients.push(c);
+		const { c, sent, deliver } = memoryClient("inmem-r4", ({ method }, { reply, complete }) => {
+			const changed = { listChanged: true };
+			if (method === "server/discover")
+				reply(discovery("modern-r4", { tools: changed, resources: changed, prompts: changed }));
+			if (method === "ping") reply({});
+			if (method === "resources/list" && !holdResources) complete({ resources: [{ uri: "file:///a", name: "a" }] });
+			if (method === "resources/templates/list") complete({ resourceTemplates: [] });
+			if (method === "prompts/get") complete({ messages: [{ role: "user", content: { type: "text", text: "ok" } }] });
+		});
 		await c.initialize();
 		const notified: string[] = [];
 		c.onListChanged((kind) => notified.push(kind));
 
 		// Bare (unsubscribed) list_changed notifications on a 2026-07-28 server must be ignored.
-		deliver({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
-		deliver({ jsonrpc: "2.0", method: "notifications/resources/list_changed" });
-		deliver({ jsonrpc: "2.0", method: "notifications/prompts/list_changed" });
+		deliver({ method: "notifications/tools/list_changed" });
+		deliver({ method: "notifications/resources/list_changed" });
+		deliver({ method: "notifications/prompts/list_changed" });
 		strictEqual(c.toolsChanged(), false);
 		strictEqual(c.listChanged("resources"), false);
 		strictEqual(c.listChanged("prompts"), false);
