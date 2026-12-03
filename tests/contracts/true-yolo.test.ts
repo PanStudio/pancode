@@ -314,8 +314,8 @@ test("the operator's scope reaches the net for the main principal at yolo and fo
 	});
 	strictEqual(inherited.kind, "allow", JSON.stringify(inherited));
 	deepStrictEqual(seen.slice(0, 4), [OPERATOR_YOLO, undefined, undefined, undefined]);
-	// A worker never takes the caller's scope; it inherits one with no scratch roots and no script sandbox, marked as a
-	// worker's so the net keeps protected startup paths blocked.
+	// A worker never takes the caller's scope; it inherits one with no scratch roots, marked as a worker's so the net
+	// keeps protected startup paths blocked.
 	deepStrictEqual(seen[4], { scratchRoots: [], worker: true });
 });
 
@@ -1674,6 +1674,34 @@ test("the registry strips a caller's operatorYolo and never sets it for a worker
 			[],
 		);
 	}
+});
+
+// #407 (292): the operator's yolo runs a script or a test runner unsandboxed whatever safety.sandbox says; a yolo with
+// no operator scope, a worker grant's or a job's, keeps the rails.
+test("unconfined yolo runs scripts and test runners unsandboxed, and a yolo with no operator scope keeps the rails", (t) => {
+	const cwd = workspace("pancode-yolo-unsandboxed-");
+	const savedCwd = process.cwd();
+	process.chdir(cwd);
+	t.after(() => process.chdir(savedCwd));
+	writeFileSync(join(cwd, "clean.sh"), "echo hi\n");
+	writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+	const engine = engineFor(cwd);
+	const bash = (args: Record<string, unknown>) => ({ tool: ToolNames.Bash, args });
+	for (const call of [
+		bash({ command: "bash clean.sh" }),
+		bash({ command: "bash clean.sh", unsandboxed: true }),
+		bash({ command: "npm test" }),
+		{ tool: ToolNames.RunScript, args: { script: "clean.sh" } },
+		{ tool: ToolNames.Verify, args: { check: "test" } },
+	]) {
+		const decision = engine.evaluate(call, "yolo", OPERATOR_YOLO);
+		deepStrictEqual(
+			{ kind: decision.kind, sandbox: decision.shellSandbox },
+			{ kind: "allow", sandbox: undefined },
+			JSON.stringify(call.args),
+		);
+	}
+	strictEqual(engine.evaluate(bash({ command: "bash clean.sh" }), "yolo").kind, "ask");
 });
 
 /** Wrappers the scanners read specially; the floor must still see a destructive command inside each. */

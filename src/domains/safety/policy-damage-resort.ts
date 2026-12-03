@@ -125,14 +125,6 @@ export function runsProjectCommand(call: ClassifierCall, verifyCommand: string |
 	return call.tool === ToolNames.Verify && verifyCommand !== null;
 }
 
-/** True when the call reaches outward (a push, a publish, a code host or cloud CLI, a network write). */
-function reachesOutward(call: ClassifierCall, classification: Classification, verifyCommand: string | null): boolean {
-	const command = call.tool === ToolNames.Verify ? verifyCommand : commandArg(call.args);
-	// The classifier's outward `git push` is read again here, where a line that rebinds `git` stays in (R2-safety-secrets-09).
-	if (classification.exposure === "outward" && command === null) return true;
-	return command !== null && outwardShellReason(command) !== null;
-}
-
 /**
  * True when the operator's default runs this call in the main-session sandbox
  * (Phase 2c): bash, run_script and a verify check that runs a command, unless
@@ -149,7 +141,11 @@ export function containedShellCall(
 	if (call.args?.unsandboxed === true) return false;
 	// An MCP tool runs on its server's own process, which no main-session sandbox holds.
 	if (call.projection === "mcp-server") return false;
-	return !reachesOutward(call, classification, verifyCommand);
+	// A call that reaches outward (a push, a publish, a code host or cloud CLI, a network write) stays out.
+	const command = call.tool === ToolNames.Verify ? verifyCommand : commandArg(call.args);
+	if (command === null) return classification.exposure !== "outward";
+	// The classifier's outward `git push` is read again here, where a line that rebinds `git` stays in (R2-safety-secrets-09).
+	return outwardShellReason(command) === null;
 }
 
 /** A hard rule blocks; an `ask: true` rule asks. The same test matchSourcedRule ranks by. */

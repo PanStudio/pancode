@@ -230,10 +230,7 @@ the default autonomy level the safety judge decides first and asks you when it
 has no verdict, contained yolo runs one only when your own message names it,
 and unconfined yolo runs it. Whether a recognized literal line leaves the OS
 sandbox is then decided by
-[`containment.ts`](../../src/domains/safety/containment.ts); under
-`safety.sandbox: required`, only the narrow listed literal forms leave, and
-clients outside that list remain inside without the daemon credentials they
-need. A script
+[`containment.ts`](../../src/domains/safety/containment.ts). A script
 that calls `sbatch` itself stays inside the sandbox and fails there, so submit
 from the command line the agent runs rather than from a wrapper script. A
 workspace script named like a client (`./sbatch`, `bin/ssh`) is not one and
