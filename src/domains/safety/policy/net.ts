@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { createPathWalkMemo } from "../../../core/path-canonical.js";
+import { createPathWalkMemo, type PathWalkMemo } from "../../../core/path-canonical.js";
 import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -117,9 +117,11 @@ export function createEngineNet(deps: EngineNetDeps) {
 		posture: string | undefined,
 		resort?: DefaultResort,
 		homes: SettingsHomeScope | null = resort === undefined ? null : settingsHomes(resort.scratchRoots),
+		sharedWalkMemo?: PathWalkMemo,
 	): SafetyPolicyDecision => {
+		const walkMemo = sharedWalkMemo ?? createPathWalkMemo();
 		const call = normalizeCallPaths(rawCall);
-		const rawClassification = scratchRootWrite(classify(call), call, resort?.scratchRoots);
+		const rawClassification = scratchRootWrite(classify(call, walkMemo), call, resort?.scratchRoots);
 		const command = commandArg(call.args);
 		// Resolve verify exactly as the tool does: the check id alone is not the
 		// command when the model also supplied argv. Scan and admit that full argv.
@@ -222,7 +224,8 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// cleanup, and taught the model that dropping `-f` got around a block.
 		// The operator's default places deletes inside the scratch roots like
 		// ones inside the workspace, and asks for any other instead of refusing.
-		const deleteReasons = command === null ? [] : bashDeleteReasons(command, bashCwdArg(call.args), resort?.scratchRoots);
+		const deleteReasons =
+			command === null ? [] : bashDeleteReasons(command, bashCwdArg(call.args), resort?.scratchRoots, walkMemo);
 		if (deleteReasons.length > 0) {
 			const match: DamageControlMatch = {
 				ruleId: DELETE_TARGET_RULE_ID,
@@ -308,7 +311,6 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// shell cwd changes and aliases that a literal path-policy lookup misses.
 		// Every authority check judges the same targets, so they share one
 		// resolution and one walk memo, both dropped when this call is decided.
-		const walkMemo = createPathWalkMemo();
 		const targets = pathPolicyTargets(
 			verifyCommand === null ? call : { tool: ToolNames.Bash, args: { command: verifyCommand } },
 			callCwd,

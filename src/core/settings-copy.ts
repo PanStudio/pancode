@@ -544,7 +544,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"safety.sandbox": [
 		"Command sandbox",
-		"Run shell commands in an OS sandbox. At autonomy default your session's commands may write the workspace, scratch roots and package caches, with network through PanCode's egress proxy and credentials hidden, and run without asking; dispatched workers' commands write only the run's writable roots and a private /tmp. auto uses it when available, required refuses worker commands without it, off never sandboxes. Under required, scripts the yolo session runs are sandboxed too, or refused without a backend.",
+		"Run shell commands in an OS sandbox. At autonomy default and contained YOLO your session's commands may write the workspace, scratch roots and package caches, with network through PanCode's egress proxy and credentials hidden, and run without asking; dispatched workers' commands write only the run's writable roots and a private /tmp. auto uses it when available, required refuses worker commands without it, off never sandboxes. Unconfined YOLO runs unsandboxed whatever this says.",
 	],
 	"safety.egress.main.mode": [
 		"Session shell network",
@@ -588,7 +588,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"safety.yoloConfinement": [
 		"YOLO confinement",
-		"contained keeps default's sandbox, snapshots and safety judge, and refuses back to the agent what would wait for you, so nothing stops. unconfined is the skip-permissions YOLO: no sandbox unless safety.sandbox is required, only the YOLO floor and your approved safety.yaml rules block, and it has its own one-time card. User settings only.",
+		"contained keeps default's sandbox, snapshots and safety judge, and refuses back to the agent what would wait for you, so nothing stops. unconfined is the skip-permissions YOLO: no sandbox, whatever safety.sandbox says, only the YOLO floor and your approved safety.yaml rules block, and it has its own one-time card. User settings only.",
 	],
 	"safety.yoloUnconfinedAccepted": [
 		"Unconfined YOLO accepted",

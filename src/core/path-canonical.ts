@@ -60,6 +60,15 @@ export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWa
 	// Memo keys are always resolved absolute paths (no `.` or `..` segments), so a string hit is exact.
 	const hit = memo?.realpath.get(joined);
 	if (typeof hit === "string") return hit;
+	if (
+		process.platform !== "win32" &&
+		joined.startsWith("/") &&
+		!joined.includes("//") &&
+		!joined.includes("/.") &&
+		!joined.endsWith("/")
+	) {
+		return walkFrom(joined, [], memo);
+	}
 	const { root } = path.parse(joined);
 	const parts = joined
 		.slice(root.length)
@@ -105,6 +114,28 @@ function readlinkOf(target: string, memo: PathWalkMemo | undefined): { target: s
 
 /** Resolve prefix, which holds no `..`, then walk the rest one component at a time. */
 function walkFrom(prefix: string, rest: ReadonlyArray<string>, memo: PathWalkMemo | undefined): string | null {
+	// Fast path on POSIX when the parent directory is already canonical in `memo` and there are no trailing `..`
+	// segments: one `readlink` proves plain file/dir (`EINVAL`) or missing entry (`ENOENT`) without a redundant
+	// `realpath` syscall. Any symlink falls through to the full walk below.
+	if (process.platform !== "win32" && memo !== undefined && rest.length === 0) {
+		const slash = prefix.lastIndexOf("/");
+		if (slash > 0) {
+			const parentReal = memo.realpath.get(prefix.slice(0, slash));
+			if (typeof parentReal === "string") {
+				const base = prefix.slice(slash + 1);
+				const next = parentReal === "/" ? `/${base}` : `${parentReal}/${base}`;
+				const link = readlinkOf(next, memo);
+				if ("code" in link) {
+					if (link.code === "EINVAL") {
+						memo.realpath.set(prefix, next);
+						return next;
+					}
+					if (link.code === "ENOENT" || link.code === "ENOTDIR") return next;
+					return null;
+				}
+			}
+		}
+	}
 	const pending = [...rest];
 	let cursor = prefix;
 	let current = realpathOf(cursor, memo);

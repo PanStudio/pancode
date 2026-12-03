@@ -173,7 +173,7 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 					maxOutputBytes: tool.maxOutputBytes ?? 600000,
 					...(options?.signal ? { signal: options.signal } : {}),
 					// Admission credits the bash projection with the main-session sandbox at
-					// default (and under yolo with `safety.sandbox: required`), so the vector
+					// default and contained yolo, so the vector
 					// must run inside it; otherwise an admitted call escapes containment.
 					...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 				});

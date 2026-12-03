@@ -4,7 +4,13 @@ import { globSync, lstatSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
-import { canonicalizeExistingPath, canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
+import {
+	canonicalizeExistingPath,
+	canonicalizePath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	type PathWalkMemo,
+} from "../../core/path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant } from "../../core/path-containment.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import {
@@ -292,8 +298,8 @@ function matchFirst(
  * lexically (resolveSafeCwd) and the kernel follows links on chdir, so this
  * reads it the same way.
  */
-function candidateBase(baseCwd?: string): string {
-	return canonicalizeExistingPath(path.resolve(baseCwd ?? process.cwd()));
+function candidateBase(baseCwd?: string, memo?: PathWalkMemo): string {
+	return canonicalizeExistingPath(path.resolve(baseCwd ?? process.cwd()), memo);
 }
 
 /**
@@ -391,11 +397,16 @@ function mergeBases(left: ShellBases, right: ShellBases): ShellBases {
  * repeat or redirect, leaves the base unknown, and a relative write after it
  * cannot be placed.
  */
-function bashPathReasons(command: string, argCwd: string | undefined, scratchRoots?: ReadonlyArray<string>): string[] {
+function bashPathReasons(
+	command: string,
+	argCwd: string | undefined,
+	scratchRoots?: ReadonlyArray<string>,
+	memo: PathWalkMemo = createPathWalkMemo(),
+): string[] {
 	const reasons = new Set<string>();
 	const scratch = resolveScratchDeleteOperands(command);
 	for (const walk of extractCommandPathWalks(scratch.command)) {
-		for (const reason of walkPathReasons(walk, argCwd, scratchRoots, scratch.leadingCd)) reasons.add(reason);
+		for (const reason of walkPathReasons(walk, argCwd, scratchRoots, scratch.leadingCd, memo)) reasons.add(reason);
 	}
 	return [...reasons];
 }
@@ -413,13 +424,16 @@ export function bashDeleteReasons(
 	command: string,
 	argCwd: string | undefined,
 	scratchRoots?: ReadonlyArray<string>,
+	memo?: PathWalkMemo,
 ): string[] {
-	return bashPathReasons(command, argCwd, scratchRoots).filter((reason) => reason.startsWith(DELETE_PATH_REASON_PREFIX));
+	return bashPathReasons(command, argCwd, scratchRoots, memo).filter((reason) =>
+		reason.startsWith(DELETE_PATH_REASON_PREFIX),
+	);
 }
 
 /** Scratch roots a delete may clean without leaving the workspace rules. */
-function tmpDeleteRoots(): string[] {
-	const roots = [tmpdir(), "/tmp", ...SYSTEM_WRITE_EXEMPT_PREFIXES].map((root) => canonicalizePath(root));
+function tmpDeleteRoots(memo?: PathWalkMemo): string[] {
+	const roots = [tmpdir(), "/tmp", ...SYSTEM_WRITE_EXEMPT_PREFIXES].map((root) => canonicalizePath(root, memo));
 	return [...new Set(roots.filter((root): root is string => root !== null))];
 }
 
@@ -438,9 +452,12 @@ function deleteTargetReason(
 	pattern: string | null,
 	scratchRoots: ReadonlyArray<string>,
 	throughLink: (abs: string, follows?: boolean) => boolean = () => false,
+	memo?: PathWalkMemo,
+	resolvedWorkspace?: string | null,
 ): string | null {
-	const abs = canonicalizeRawPath(target, candidateBase(base));
-	const workspace = canonicalizePath(path.resolve(process.cwd()));
+	const abs = canonicalizeRawPath(target, candidateBase(base, memo), memo);
+	const workspace =
+		resolvedWorkspace === undefined ? canonicalizePath(path.resolve(process.cwd()), memo) : resolvedWorkspace;
 	if (abs === null || workspace === null) return `${DELETE_PATH_REASON_PREFIX}unresolved: ${target}`;
 	// The workspace's own root and history outrank the scratch exemption, so a
 	// checkout that lives under /tmp keeps them.
@@ -451,7 +468,7 @@ function deleteTargetReason(
 	if (scope === "children" ? isUnderPrefix(abs, workspace) : isStrictDescendant(abs, workspace)) return null;
 	if (abs === workspace) return `${DELETE_PATH_REASON_PREFIX}workspace-root: ${abs}`;
 	if (isUnderPrefix(workspace, abs)) return `${DELETE_PATH_REASON_PREFIX}outside-workspace: ${abs}`;
-	const inScratch = [...tmpDeleteRoots(), ...scratchRoots].some((root) =>
+	const inScratch = [...tmpDeleteRoots(memo), ...scratchRoots].some((root) =>
 		scope === "children" ? isUnderPrefix(abs, root) : isStrictDescendant(abs, root),
 	);
 	// A link the command plants first is followed by the delete, and nothing here can see where it points (row 261).
@@ -892,6 +909,8 @@ function deleteEventReasons(
 	bases: ShellBases,
 	scratchRoots: ReadonlyArray<string> | undefined,
 	throughLink?: (abs: string, follows: boolean) => boolean,
+	memo?: PathWalkMemo,
+	resolvedWorkspace?: string | null,
 ): string[] {
 	if (event.scope === "input") return [`${DELETE_PATH_REASON_PREFIX}unresolved: operands from input`];
 	if (event.scope === "remote") return [`${DELETE_PATH_REASON_PREFIX}remote: ${event.target}`];
@@ -924,7 +943,7 @@ function deleteEventReasons(
 	const from = path.isAbsolute(target) ? [undefined] : (bases ?? []);
 	const reasons = new Set<string>();
 	for (const base of from) {
-		const reason = deleteTargetReason(target, scope, base, pattern, scratchRoots ?? [], through);
+		const reason = deleteTargetReason(target, scope, base, pattern, scratchRoots ?? [], through, memo, resolvedWorkspace);
 		if (reason !== null) reasons.add(reason);
 	}
 	return [...reasons];
@@ -942,10 +961,12 @@ function walkPathReasons(
 	argCwd: string | null | undefined,
 	scratchRoots?: ReadonlyArray<string>,
 	leadingScratchCd?: string | null,
+	memo: PathWalkMemo = createPathWalkMemo(),
 ): string[] {
+	const resolvedWorkspace = canonicalizePath(path.resolve(process.cwd()), memo);
 	const writeReasons = new Set<string>();
 	const cdReasons = new Set<string>();
-	let bases: ShellBases = argCwd === null ? null : [candidateBase(argCwd)];
+	let bases: ShellBases = argCwd === null ? null : [candidateBase(argCwd, memo)];
 	const subshells: ShellBases[] = [];
 	// An outside cd is reported but never becomes a base, so a relative delete
 	// after it would otherwise resolve from the workspace it already left.
@@ -975,7 +996,9 @@ function walkPathReasons(
 				.map((root) => path.join(root, ".git"));
 			const expandedWrite = expandShellHome(target);
 			if (expandedWrite !== null && !isDynamicShellPath(expandedWrite)) {
-				const from = path.isAbsolute(expandedWrite) ? ["/"] : (bases ?? [process.cwd()]).map(candidateBase);
+				const from = path.isAbsolute(expandedWrite)
+					? ["/"]
+					: (bases ?? [process.cwd()]).map((base) => candidateBase(base, memo));
 				for (const base of from) {
 					const abs = path.resolve(base, expandedWrite);
 					if (gitDirs.some((git) => isUnderPrefix(abs, git))) writeReasons.add(`bash-write-target: git-metadata: ${abs}`);
@@ -1018,7 +1041,8 @@ function walkPathReasons(
 				!event.target.startsWith("~")
 			)
 				writeReasons.add(`${DELETE_PATH_REASON_PREFIX}outside-workspace: ${event.target} after a cd out of the workspace`);
-			for (const reason of deleteEventReasons(event, bases, scratchRoots, throughLink)) writeReasons.add(reason);
+			for (const reason of deleteEventReasons(event, bases, scratchRoots, throughLink, memo, resolvedWorkspace))
+				writeReasons.add(reason);
 			continue;
 		}
 		const target = event.target;
@@ -1306,7 +1330,7 @@ function classifyStore(args: Record<string, unknown> | undefined): Classificatio
 	return { actionClass: "write", reasons: reasonTarget === null ? [] : [`store-write: ${reasonTarget}`] };
 }
 
-export function classify(rawCall: ClassifierCall): Classification {
+export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classification {
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	// Cancelling a run stops a worker and changes no file, so the read-only gate
@@ -1365,7 +1389,7 @@ export function classify(rawCall: ClassifierCall): Classification {
 		const command = typeof call.args?.command === "string" ? call.args.command : null;
 		const argCwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : undefined;
 		if (command !== null) {
-			const targetReasons = bashPathReasons(command, argCwd);
+			const targetReasons = bashPathReasons(command, argCwd, undefined, memo);
 			if (targetReasons.length > 0) {
 				return { actionClass: "system_modify", reasons: targetReasons };
 			}

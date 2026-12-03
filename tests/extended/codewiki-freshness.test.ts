@@ -217,6 +217,20 @@ describe("codewiki global freshness", () => {
 		strictEqual(readFileSync(join(cwd, ".pancode", "state.json"), "utf8"), stateBefore);
 	});
 
+	it("retargets an unchanged .js import when its TypeScript fallback or exact file appears", async () => {
+		const cwd = isolated.dir;
+		writeFileSync(join(cwd, "client.ts"), 'import "./target.js";\n');
+		const build = () => buildCodewiki({ cwd, language: "typescript" });
+		let index = await build();
+		for (const path of ["target.ts", "target.js"]) {
+			writeFileSync(join(cwd, path), "export const value = 1;\n");
+			index = await updateCodewikiPaths(cwd, index, [path]);
+			deepStrictEqual(index, await build());
+			const target = index.files.find((file) => file.path === path);
+			ok(target && index.edges.some((edge) => "toFileId" in edge && edge.toFileId === target.id));
+		}
+	});
+
 	it("keeps unchanged symbols when reconciling notified and external changes", async () => {
 		const cwd = isolated.dir;
 		for (const name of ["a", "b", "c"]) writeFileSync(join(cwd, `${name}.ts`), `export const ${name} = true;\n`);
