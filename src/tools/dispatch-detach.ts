@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { appendUnrunPackageChecksNote } from "../core/host-verification.js";
 import { heldLedger, pendingGraphProposals } from "../domains/agentives/index.js";
 import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchContract, DispatchRequest, WorkerGrantView } from "../domains/dispatch/contract.js";
@@ -261,7 +262,7 @@ async function runDetachedCollective(
 					assignmentId: handle.runId,
 					terminalRunId: receipt.runId,
 					runDigest: receipt.digest,
-					output: receipt.output?.state === "final" ? receipt.output.text : "",
+					output: appendUnrunPackageChecksNote(receipt),
 					succeeded: receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded"),
 					integrityValid: true,
 				})),

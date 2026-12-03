@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
@@ -271,10 +272,13 @@ function claimsHostRerunnableChecks(receipt: RunResult, readOnly: boolean): bool
 
 /** Name the next host step from sealed facts when a worker claimed checks it never ran. */
 export function nextHostValidationAction(receipt: RunResult, readOnly = false): string | null {
-	// A host check that collected no test judged nothing, so it does not stand in for the follow-up (CLI-P51).
+	// A host check that collected no test judged nothing, and an ad-hoc refused package check does not stand in for
+	// declared host validation when the worker claimed checks it never ran (CLI-P51, 79).
 	if (
 		receipt.hostVerification?.status === "verified" ||
-		receipt.hostVerification?.checks.some((check) => check.notRun !== "no-tests")
+		receipt.hostVerification?.checks.some(
+			(check) => check.notRun !== "no-tests" && !check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
+		)
 	)
 		return null;
 	const grounding = receipt.validationGrounding;

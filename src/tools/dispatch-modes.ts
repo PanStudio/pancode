@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { appendUnrunPackageChecksNote } from "../core/host-verification.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -319,7 +320,7 @@ export async function runPipeline(
 				) {
 					advanceChainedBase(receipt);
 					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
-					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
+					const rawText = appendUnrunPackageChecksNote(receipt);
 					previous = {
 						runId: receipt.runId,
 						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
@@ -344,7 +345,7 @@ export async function runPipeline(
 			advanceChainedBase(receipt);
 			previous = {
 				runId: receipt.runId,
-				text: receipt.output?.state === "final" ? receipt.output.text : "",
+				text: appendUnrunPackageChecksNote(receipt),
 			};
 		}
 		// Writing stages default to preserve so intermediate commits never land mid-pipeline;

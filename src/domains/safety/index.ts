@@ -36,6 +36,7 @@ export {
 	type PathPolicyKind,
 	type PathPolicyOperation,
 } from "./path-policy.js";
+export { resolveVerifyJudgment } from "./policy/decisions.js";
 export {
 	parseRigorOverride,
 	type Rigor,
@@ -53,7 +54,9 @@ export {
 	roleRemedy,
 	toolActionClass,
 } from "./role-class.js";
+export { HUB_CONFIRM_RULE_ID } from "./routing-settings.js";
 export { callChangesTree, sessionChangesTree } from "./run-effects.js";
+export { parseStandaloneExtensionCheckArgv } from "./skill-mutation-commands.js";
 export {
 	describeValidationContract,
 	loadValidationContract,

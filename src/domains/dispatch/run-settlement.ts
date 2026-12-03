@@ -560,6 +560,9 @@ export function settleFinishedRun(
 						})),
 					}
 				: null,
+			...(receipt.refusedPackageChecks !== undefined && receipt.refusedPackageChecks.length > 0
+				? { refusedPackageChecks: receipt.refusedPackageChecks.map((entry) => ({ ...entry })) }
+				: {}),
 		},
 	});
 }
