@@ -318,7 +318,7 @@ function matchesUnplacedCredentialToken(
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 ): boolean {
-	if (token.length > MAX_GLOB_PATTERN_LENGTH) return true;
+	if (token.length > MAX_GLOB_PATTERN_LENGTH && /[*?[{]/u.test(token)) return true;
 	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {

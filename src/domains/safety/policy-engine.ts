@@ -371,47 +371,57 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		evaluateOperatorDefault,
 	});
 
+	const loggedEvaluationErrors = new Set<string>();
+	const evaluateUnguarded: SafetyPolicyEngine["evaluate"] = (rawCall, posture, scope) => {
+		if (!WRITE_ROOT_TOOLS.has(rawCall.tool)) paths.refreshConfigSecrets();
+		const oversized = oversizedPathToken(rawCall.args);
+		if (oversized !== null) {
+			return gateDecision("block", baseDecision(rawCall, classify(rawCall), cwd, posture, commandArg(rawCall.args)), {
+				ruleId: OVERSIZED_PATH_RULE_ID,
+				reasonCode: OVERSIZED_PATH_RULE_ID,
+				reasons: [
+					`an argument holds a path of more than ${MAX_PATH_SEGMENTS} segments, longer than any path the system can open; it is refused unexamined`,
+				],
+				policySource: "builtin-classifier",
+			});
+		}
+		const gate = rawCall.tool === ToolNames.Verify ? taskGateUnderJudgment(rawCall) : null;
+		const decision =
+			gate === null ? evaluateScoped(rawCall, posture, scope) : evaluateTaskGate(rawCall, gate, posture, scope);
+		// A judge's allow runs the asked call without a second admission, so an
+		// ask counts as well as an allow; the refresh waits for the next typed write.
+		if (decision.kind !== "block" && mayRewriteGitConfig(rawCall, decision, cwd)) gitControls.markStale();
+		if (
+			secretRead &&
+			decision.kind === "allow" &&
+			isOutboundWebTool(rawCall.tool) &&
+			fetchCouldCarryLocalData(rawCall.args)
+		) {
+			return gateDecision("ask", decision, {
+				ruleId: SECRET_READ_THEN_FETCH_RULE_ID,
+				reasonCode: SECRET_READ_THEN_FETCH_RULE_ID,
+				reasons: [
+					`a secret-bearing file (${secretRead}) was read earlier in this session, and this fetch has headers, a body, a query, fragment, userinfo, or an opaque path segment or host label that could carry its contents outward`,
+				],
+				policySource: "builtin-classifier",
+			});
+		}
+		// An ask counts: a judge's allow runs the read without a second admission.
+		if (decision.kind !== "block" && secretRead === null) secretRead = secretBearingReadOf(rawCall);
+		return decision;
+	};
+
 	const engine: SafetyPolicyEngine = {
 		evaluate(rawCall, posture, scope) {
 			try {
-				if (!WRITE_ROOT_TOOLS.has(rawCall.tool)) paths.refreshConfigSecrets();
-				const oversized = oversizedPathToken(rawCall.args);
-				if (oversized !== null) {
-					return gateDecision("block", baseDecision(rawCall, classify(rawCall), cwd, posture, commandArg(rawCall.args)), {
-						ruleId: OVERSIZED_PATH_RULE_ID,
-						reasonCode: OVERSIZED_PATH_RULE_ID,
-						reasons: [
-							`an argument holds a path of more than ${MAX_PATH_SEGMENTS} segments, longer than any path the system can open; it is refused unexamined`,
-						],
-						policySource: "builtin-classifier",
-					});
-				}
-				const gate = rawCall.tool === ToolNames.Verify ? taskGateUnderJudgment(rawCall) : null;
-				const decision =
-					gate === null ? evaluateScoped(rawCall, posture, scope) : evaluateTaskGate(rawCall, gate, posture, scope);
-				// A judge's allow runs the asked call without a second admission, so an
-				// ask counts as well as an allow; the refresh waits for the next typed write.
-				if (decision.kind !== "block" && mayRewriteGitConfig(rawCall, decision, cwd)) gitControls.markStale();
-				if (
-					secretRead &&
-					decision.kind === "allow" &&
-					isOutboundWebTool(rawCall.tool) &&
-					fetchCouldCarryLocalData(rawCall.args)
-				) {
-					return gateDecision("ask", decision, {
-						ruleId: SECRET_READ_THEN_FETCH_RULE_ID,
-						reasonCode: SECRET_READ_THEN_FETCH_RULE_ID,
-						reasons: [
-							`a secret-bearing file (${secretRead}) was read earlier in this session, and this fetch has headers, a body, a query, fragment, userinfo, or an opaque path segment or host label that could carry its contents outward`,
-						],
-						policySource: "builtin-classifier",
-					});
-				}
-				// An ask counts: a judge's allow runs the read without a second admission.
-				if (decision.kind !== "block" && secretRead === null) secretRead = secretBearingReadOf(rawCall);
-				return decision;
+				return evaluateUnguarded(rawCall, posture, scope);
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : String(error);
+				const key = `${rawCall.tool}:${detail}`;
+				if (!loggedEvaluationErrors.has(key)) {
+					loggedEvaluationErrors.add(key);
+					process.stderr.write(`[pancode:safety] policy evaluation failed closed (${rawCall.tool}): ${detail}\n`);
+				}
 				return gateDecision(
 					"block",
 					baseDecision(

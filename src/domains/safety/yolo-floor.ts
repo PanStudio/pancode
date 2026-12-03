@@ -252,8 +252,10 @@ function expandTrustSteps(
 			if (seen.has(text)) continue;
 			seen.add(text);
 			const parsed = shellCommandSteps(text);
-			roundSteps.push(...parsed);
-			steps.push(...parsed);
+			for (const step of parsed) {
+				roundSteps.push(step);
+				steps.push(step);
+			}
 		}
 		if (round === maxDepth) break;
 		const next: string[] = [];

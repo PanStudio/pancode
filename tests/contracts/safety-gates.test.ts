@@ -2334,7 +2334,8 @@ describe("safety gate boundary", () => {
 				failed.reasons.join("; "),
 			);
 
-			// 2. 1 MB brace word fails closed in compileSafeGlob instead of throwing minimatch TypeError: pattern is too long.
+			// 2. 1 MB brace word fails closed in compileSafeGlob instead of throwing minimatch TypeError: pattern is too long,
+			// while a plain >64 KiB word under an unplaced cd is not falsely flagged as a credential glob.
 			const megaBrace = `cat ${"a".repeat(1_000_000)}{b,c}`;
 			const braceDefault = engine.evaluate({ tool: ToolNames.Bash, args: { command: megaBrace } }, "default");
 			strictEqual(braceDefault.kind, "block");
@@ -2342,6 +2343,12 @@ describe("safety gate boundary", () => {
 			const braceYolo = engine.evaluate({ tool: ToolNames.Bash, args: { command: megaBrace } }, "yolo", opYolo);
 			strictEqual(braceYolo.kind, "block");
 			strictEqual(braceYolo.ruleId, "yolo-floor-pancode-credentials");
+			const plainLongWord = `cd "$X" && echo ${"a".repeat(100_000)}`;
+			strictEqual(engine.evaluate({ tool: ToolNames.Bash, args: { command: plainLongWord } }, "default").kind, "ask");
+			strictEqual(
+				engine.evaluate({ tool: ToolNames.Bash, args: { command: plainLongWord } }, "yolo", opYolo).kind,
+				"allow",
+			);
 
 			// 3. 150k-stage pipeline inside $(...) and 150k-arg rm do not throw RangeError: Maximum call stack size exceeded.
 			const hugePipeline = `echo $(true${" | true".repeat(150_000)})`;
