@@ -31,6 +31,7 @@ import { createDispatchAdmissionController } from "../../src/tools/dispatch-admi
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-dispatch-preservation-"));
@@ -561,7 +562,21 @@ test("a two-cycle fleet loop persists independently recoverable states before re
 		rmSync(root, { recursive: true, force: true });
 	}
 });
-test("a worktree-scoped fleet runs every step in one kept task worktree that fleet land lands", async () => {
+for (const [source, report, subject] of [
+	[
+		"message",
+		{ commitMessage: "\r\nfeat(wt): build it\r\n\r\nBuilder body.", summary: "Different summary" },
+		"feat(wt): build it",
+	],
+	["summary", { commitMessage: " \r\n ", summary: "\nBuilt the thing. More detail.\nAnother line." }, "Built the thing"],
+	["task", { summary: " \n" }, "build it"],
+	["no builder", null, "fleet wt"],
+] as const) {
+	test(`a fleet lands the shared worktree under its first builder's words (${source})`, () =>
+		checkKeptCommit(report, subject));
+}
+
+async function checkKeptCommit(report: { commitMessage?: string; summary?: string } | null, subject: string) {
 	const { parsePlaybook } = await import("../../src/domains/agents/playbook.js");
 	const { compileFleetExecutionPlan } = await import("../../src/domains/dispatch/fleet-plan.js");
 	const { executeFleetRun } = await import("../../src/domains/dispatch/fleet-run.js");
@@ -576,6 +591,12 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 				"steps:",
 				"  - {kind: code, id: build, command: build, scope: worktree, dependencies: []}",
 				"  - {kind: code, id: check, command: check, scope: readonly, dependencies: [build]}",
+				...(report === null
+					? []
+					: [
+							"  - {kind: agent, id: author, agent: coder, scope: worktree, dependencies: [check]}",
+							"  - {kind: agent, id: repair, agent: coder, scope: worktree, dependencies: [author]}",
+						]),
 				"maxWorkers: 1",
 				"onFailure: stop",
 				"---",
@@ -604,9 +625,12 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 			playbook,
 			commands,
 			task: "build it",
-			resolveAgent: () => {
-				throw new Error("no agent steps");
-			},
+			resolveAgent: () => ({
+				requestedAuthority: "workspace-edit",
+				approvedAuthority: "workspace-edit",
+				expectedResultContract: "mutation-report",
+				executionRole: "builder",
+			}),
 		});
 		strictEqual(plan.isolation, "worktree");
 		const notices: string[] = [];
@@ -616,12 +640,32 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 			commands,
 			workspaceRoot: root,
 			fleetRootId: "fleet-worktree-contract",
-			dispatch: {} as Parameters<typeof executeFleetRun>[0]["dispatch"],
-			agents: {} as Parameters<typeof executeFleetRun>[0]["agents"],
+			dispatch: {
+				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				reservations: { prepare: () => ({ ownerId: "reservation" }), release: () => null },
+				dispatch: async ({ reservation, task }: import("../../src/domains/dispatch/contract.js").DispatchRequest) => {
+					const runId = `${reservation?.memberId}-run`;
+					const text = JSON.stringify(
+						reservation?.memberId === "author" ? report : { commitMessage: "Fix the repair only" },
+					);
+					return {
+						runId,
+						events: (async function* () {})(),
+						finalPromise: Promise.resolve({
+							...fixtureReceiptDraft({ ...fixtureEnvelope(runId), task }),
+							digest: "0".repeat(64),
+							output: { state: "final", text, bytes: Buffer.byteLength(text), truncated: false },
+						}),
+					};
+				},
+			} as unknown as Parameters<typeof executeFleetRun>[0]["dispatch"],
+			agents: { getSpec: () => ({ resultContract: { kind: "mutation-report" } }) } as unknown as Parameters<
+				typeof executeFleetRun
+			>[0]["agents"],
 			attributionEnabled: false,
 			onNotice: (text) => notices.push(text),
 		});
-		strictEqual(outcome.cleanRun, true);
+		strictEqual(outcome.cleanRun, true, notices.join("\n"));
 		// The operator checkout is untouched; the work waits on the run's task branch.
 		strictEqual(readFileSync(join(root, "base.txt"), "utf8"), "base");
 		strictEqual(git(root, "status", "--porcelain"), "");
@@ -632,6 +676,9 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 		// The branch holds the run's work as a commit, so removing the worktree by hand loses nothing.
 		strictEqual(git(root, "rev-list", "--count", "HEAD..pancode/task/fleet-worktree-contract"), "1");
 		strictEqual(git(root, "show", "pancode/task/fleet-worktree-contract:base.txt"), "built");
+		strictEqual(git(root, "log", "-1", "--format=%s", "pancode/task/fleet-worktree-contract"), subject);
+		if (report?.commitMessage?.trim())
+			match(git(root, "log", "-1", "--format=%b", "pancode/task/fleet-worktree-contract"), /Builder body\./u);
 		const landing = planTaskLand({ root, ref: "fleet-worktree-contract", mode: "merge" });
 		strictEqual(landing.refusal, null);
 		deepStrictEqual([landing.commits.length, landing.uncommitted], [1, 0]);
@@ -641,7 +688,7 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
-});
+}
 test("a fleet loop check runs in the sandbox host verification uses, with the workspace's secret files hidden", async (t) => {
 	const { sandboxAvailability } = await import("../../src/core/sandbox/availability.js");
 	const availability = sandboxAvailability();

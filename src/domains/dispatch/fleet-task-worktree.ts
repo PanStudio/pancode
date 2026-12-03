@@ -89,7 +89,7 @@ export interface FleetKeptWorktree {
  */
 export function keepFleetTaskWorktree(
 	worktree: TaskWorktree,
-	run: { fleetRootId: string; playbookName: string; resumeRootId: string | null },
+	run: { fleetRootId: string; commitMessage: string; resumeRootId: string | null },
 	onNotice?: (text: string, kind?: "progress") => void,
 ): FleetKeptWorktree | null {
 	const { fleetRootId } = run;
@@ -118,7 +118,7 @@ export function keepFleetTaskWorktree(
 			const receipt = applyTaskWorktree({
 				worktree,
 				apply: "preserve",
-				commitMessage: `fleet ${run.playbookName}`,
+				commitMessage: run.commitMessage,
 				authoredPaths: null,
 				onAccounted: (value) => {
 					accounted = value;
