@@ -420,4 +420,28 @@ describe("contracts/acp pushes live readouts and judge admission to a client tha
 		});
 		await agent.stop();
 	});
+
+	it("resets live rate, retry state, and session cache on session/close so a new session starts clean (259)", async () => {
+		const agent = harness({ optIn: true });
+		await agent.initialize();
+		const first = await agent.open();
+		// Stream deltas without emitting agent_end, leaving live/flowing/timing active when the session closes.
+		await agent.prompt(first, (turn) => {
+			turn.at(0);
+			turn.emit(AGENT_START);
+			turn.emit(MESSAGE_START);
+			turn.emit(delta("x".repeat(40)));
+			turn.at(600);
+			turn.emit(delta("x".repeat(400)));
+		});
+		await agent.call("session/close", { sessionId: first });
+		const beforeSecond = agent.frames().length;
+		const second = await agent.open();
+		const secondFrames = agent.frames().slice(beforeSecond);
+		strictEqual(secondFrames.length, 1);
+		strictEqual(secondFrames[0]?.sessionId, second);
+		strictEqual(secondFrames[0]?.readouts.throughput, null, "stale throughput must not leak into new session");
+		strictEqual(secondFrames[0]?.readouts.retry, null, "stale retry must not leak into new session");
+		await agent.stop();
+	});
 });

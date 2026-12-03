@@ -60,6 +60,16 @@ export async function checkpointBeforeClose(
 	});
 }
 
+/** Clear per-session server state when a hosted session closes or is replaced by a fork or handoff. */
+export function resetBoundSessionState(scope: AcpServerScope): void {
+	scope.pendingHandoff = null;
+	scope.contextActivity = null;
+	scope.startupHintsSessionId = null;
+	scope.events.resetForSession();
+	scope.telemetry.reset();
+	scope.readoutFeed.readouts.reset();
+}
+
 export function registerAcpServerCatalog(scope: AcpServerScope): void {
 	const { options } = scope;
 	options.transport.onRequest(ACP_SESSION_LIST_METHOD, (params): AcpSessionList => {
@@ -267,6 +277,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			scope.closedSessionIds.add(session.id);
 			// A reopened fork parent closes as itself, so a later request is no longer told a fork replaced it.
 			scope.replacedSessions.delete(session.id);
+			resetBoundSessionState(scope);
 			return {};
 		})();
 		scope.closingSessions.set(id, close);
