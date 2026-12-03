@@ -173,6 +173,16 @@ export interface AgentBuildScope {
 	readonly localRuntime: AgentRuntime;
 }
 
+/**
+ * The root user turn id for the current run: once the run starts under a user turn, mid-run steers rotate
+ * `state.activeUserTurnId` to their own ledger entry, while telemetry calls and the run's receipt stay keyed to the
+ * root turn so pre- and post-steer spend stay together.
+ */
+export function rootRunTurnId(scope: Pick<AgentBuildScope, "rt" | "runTurnId">): string | null {
+	const candidate = scope.runTurnId ?? scope.rt.state.activeUserTurnId;
+	return candidate === null ? null : (scope.rt.steeredTurns.get(candidate) ?? candidate);
+}
+
 /** Consume any pending terminal-tool result, record its synthetic assistant turn, and acknowledge an active delivery. */
 export async function settleTerminalToolTurn(
 	scope: Pick<AgentBuildScope, "rt" | "pendingTerminalToolResult">,

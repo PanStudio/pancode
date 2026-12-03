@@ -776,9 +776,12 @@ function replayEntries(
 	for (const entry of filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId)) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
-			const at = Date.parse(entry.timestamp);
-			userStartedAt = Number.isFinite(at) ? at : undefined;
-			userTurnId = entry.turnId;
+			const queued = payloadObject(entry.payload)?.queued;
+			if (userTurnId === undefined || (queued !== "steer" && queued !== "follow-up")) {
+				const at = Date.parse(entry.timestamp);
+				userStartedAt = Number.isFinite(at) ? at : undefined;
+				userTurnId = entry.turnId;
+			}
 		} else if (entry.role === "assistant") {
 			if (userStartedAt !== undefined) runStarts.set(entry.turnId, userStartedAt);
 			if (userTurnId !== undefined) runTurns.set(entry.turnId, userTurnId);
@@ -857,15 +860,33 @@ function replayEntries(
 		switch (entry.kind) {
 			case "message": {
 				if (entry.role === "user") {
-					settleReplayedRun();
-					runAssistantMessages = [];
-					runColdReasons = [];
-					runTurnId = entry.turnId;
-					const startedAt = Date.parse(entry.timestamp);
-					runStartedAtMs = Number.isFinite(startedAt) ? startedAt : undefined;
+					const payload = payloadObject(entry.payload);
+					const queued = payload?.queued;
+					const inRunQueued = runTurnId !== undefined && (queued === "steer" || queued === "follow-up");
+					if (!inRunQueued) {
+						settleReplayedRun();
+						runAssistantMessages = [];
+						runColdReasons = [];
+						runTurnId = entry.turnId;
+						const startedAt = Date.parse(entry.timestamp);
+						runStartedAtMs = Number.isFinite(startedAt) ? startedAt : undefined;
+					} else {
+						pendingSettle = null;
+					}
 					const text = replayedUserText(entry);
-					const origin = payloadObject(entry.payload)?.origin;
-					if (text.length > 0) chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
+					const origin = payload?.origin;
+					if (text.length > 0) {
+						if (inRunQueued) {
+							chatPanel.applyEvent({
+								type: "queued_user_turn",
+								kind: queued,
+								text,
+								...(typeof origin === "string" ? { origin } : {}),
+							});
+						} else {
+							chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
+						}
+					}
 					break;
 				}
 				if (entry.role === "assistant") {

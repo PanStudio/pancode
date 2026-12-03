@@ -412,7 +412,7 @@ export type ReplayBlockRenderer = (
  * live, the ledger entry's on replay. `/view` states each one's age from it.
  */
 export type TranscriptEntry =
-	| { role: "user"; text: string; at: number; status?: () => UserTurnStatus; origin?: string }
+	| { role: "user"; text: string; at: number; status?: () => UserTurnStatus; origin?: string; queued?: true }
 	| { role: "retryStatus"; status: RetryStatusPayload; at: number }
 	| {
 			role: "assistant";
@@ -749,7 +749,8 @@ export const workerGroupKey = (state: WorkerEntryState): string | undefined =>
 export const runStartFallback = (transcript: TranscriptEntry[], target: number | null): number => {
 	if (target === null) return 0;
 	for (let index = target - 1; index >= 0; index -= 1) {
-		if (transcript[index]?.role === "user") return index + 1;
+		const entry = transcript[index];
+		if (entry?.role === "user" && entry.queued !== true) return index + 1;
 	}
 	return 0;
 };

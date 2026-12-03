@@ -9,13 +9,18 @@ import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { rememberMessageCalls } from "../../src/core/message-accounting.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
-import type { SessionContract } from "../../src/domains/session/contract.js";
+import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
-import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
+import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
+import type { TelemetryContract, TelemetryView } from "../../src/domains/telemetry/contract.js";
+import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
+import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../../src/interactive/chat-renderer.js";
 import { appendOperatorCommand, TURN_TIMING_ENTRY } from "../../src/interactive/command-output.js";
@@ -1711,4 +1716,189 @@ test("rolled-over turn receipt renders Rolled over at turn budget live and on re
 	]);
 	assert.match(replayed, /Rolled over at turn budget/u);
 	assert.doesNotMatch(replayed, /✓ Done/u);
+});
+
+test("steered turn receipt keeps root run turnId across pre- and post-steer calls live and on replay (304)", async () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.chat.prewarm = false;
+	const context = dispatchStubContext({ settings });
+	const connection = settings.connections[0];
+	assert.ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
+	const entries: SessionEntry[] = [];
+	let leaf: string | null = null;
+	let clock = Date.parse("2026-09-17T23:42:00.000Z");
+	const session = {
+		current: () => ({ id: "steered-receipt-session", cwd: process.cwd(), cwdHash: "steered-receipt-repo" }),
+		pendingCreate: () => null,
+		tree: () => ({ leafId: leaf }),
+		leafId: () => leaf,
+		append(turn: TurnInput) {
+			const id = turn.id ?? `turn-${entries.length + 1}`;
+			leaf = id;
+			entries.push({
+				kind: "message",
+				turnId: id,
+				parentTurnId: turn.parentId,
+				timestamp: new Date(clock).toISOString(),
+				role: turn.kind,
+				payload: turn.payload,
+			} as SessionEntry);
+			return { id };
+		},
+		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
+			const row = {
+				...entry,
+				turnId: `entry-${entries.length + 1}`,
+				timestamp: new Date(clock).toISOString(),
+			} as SessionEntry;
+			entries.push(row);
+			return row;
+		},
+	} as unknown as SessionContract;
+	const journals = createSessionJournals(pancodeStateDir(), () => {
+		throw new Error("fixture journal unavailable");
+	});
+	let view: TelemetryView | null = null;
+	const live = createChatPanel({
+		now: () => clock,
+		getOutputStyle: () => "detailed",
+		getTelemetry: () => view,
+	});
+	const agentEndTurnIds: Array<string | undefined> = [];
+	const loop = createChatLoop({
+		getSettings: () => settings,
+		providers: context.getContract("providers") as ProvidersContract,
+		knownConnections: () => new Set([connection.id]),
+		session,
+		readSessionEntries: () => entries,
+		telemetry: {
+			acquireTelemetrySession: journals.acquire,
+		} as unknown as TelemetryContract,
+		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
+			Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" });
+			let listener: (event: AgentEvent) => unknown = () => {};
+			const agentState = { ...options?.initialState, messages: [] as AgentMessage[] };
+			return {
+				requestCorrelationId: () => undefined,
+				agent: {
+					state: agentState,
+					subscribe: (next: typeof listener) => {
+						listener = next;
+						return () => {};
+					},
+					abort() {},
+					steer() {},
+					async prompt() {
+						await listener({ type: "agent_start" });
+						await listener({ type: "turn_start" });
+						const first = {
+							role: "assistant",
+							content: [
+								{ type: "text", text: "Checking first." },
+								{ type: "toolCall", id: "tc-1", name: "read", arguments: { path: "a.ts" } },
+							],
+							stopReason: "toolUse",
+							timestamp: clock,
+							usage: {
+								input: 100,
+								output: 20,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 120,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+						} as unknown as AgentMessage;
+						agentState.messages.push(first);
+						await listener({ type: "message_start", message: first });
+						await listener({ type: "message_end", message: first });
+						clock += 2_000;
+						// Operator steers mid-run; engine drains the steer message and rotates activeUserTurnId.
+						loop.steer("also check b");
+						const steerMsg = {
+							role: "user",
+							content: [{ type: "text", text: "also check b" }],
+							timestamp: clock,
+						} as unknown as AgentMessage;
+						agentState.messages.push(steerMsg);
+						await listener({ type: "message_start", message: steerMsg });
+						await listener({ type: "message_end", message: steerMsg });
+						await listener({ type: "turn_start" });
+						clock += 3_000;
+						const second = {
+							role: "assistant",
+							content: [{ type: "text", text: "Checked both." }],
+							stopReason: "stop",
+							timestamp: clock,
+							usage: {
+								input: 200,
+								output: 30,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 230,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+						} as unknown as AgentMessage;
+						agentState.messages.push(second);
+						await listener({ type: "message_start", message: second });
+						await listener({ type: "message_end", message: second });
+						await listener({ type: "agent_end", messages: [first, steerMsg, second] });
+					},
+				},
+			};
+		}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
+	});
+	loop.onEvent((event) => {
+		if (event.type === "agent_end") agentEndTurnIds.push((event as { turnId?: string }).turnId);
+		live.applyEvent(event);
+	});
+	try {
+		live.appendUser("check a");
+		await loop.submit("check a");
+		const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), "steered-receipt-session"));
+		const settled = journal.records.filter(({ record }) => record.k === "call.settled");
+		assert.equal(settled.length, 2, JSON.stringify(settled));
+		const rootTurnId = entries.find((entry) => entry.kind === "message" && entry.role === "user")?.turnId;
+		assert.ok(rootTurnId, "root user turn must be recorded");
+		assert.deepEqual(
+			settled.map(({ record }) => record.ctx.turnId),
+			[rootTurnId, rootTurnId],
+			"both pre-steer and post-steer calls must journal under the root run turn id",
+		);
+		assert.deepEqual(agentEndTurnIds, [rootTurnId], "agent_end must stamp the root run turn id");
+
+		view = telemetryViewOf(
+			"steered-receipt-session",
+			journal.records.map(({ record }) => record),
+		);
+		const liveReceipt = live
+			.render(160)
+			.map(stripTerminalSequences)
+			.find((line) => line.startsWith("✓ Done"));
+		assert.ok(liveReceipt, live.render(160).map(stripTerminalSequences).join("\n"));
+		assert.match(liveReceipt, /5\.0s/u, liveReceipt);
+		assert.match(liveReceipt, /2 calls/u, liveReceipt);
+		assert.match(liveReceipt, /in 300/u, liveReceipt);
+		assert.match(liveReceipt, /out 50/u, liveReceipt);
+
+		const replayed = createChatPanel({
+			now: () => clock,
+			getOutputStyle: () => "detailed",
+			getTelemetry: () => view,
+		});
+		rehydrateChatPanelFromTurns(replayed, entries);
+		const replayReceipts = replayed
+			.render(160)
+			.map(stripTerminalSequences)
+			.filter((line) => line.startsWith("✓ Done"));
+		assert.equal(replayReceipts.length, 1, replayed.render(160).map(stripTerminalSequences).join("\n"));
+		assert.match(replayReceipts[0] ?? "", /5\.0s/u, replayReceipts[0]);
+		assert.match(replayReceipts[0] ?? "", /2 calls/u, replayReceipts[0]);
+		assert.match(replayReceipts[0] ?? "", /in 300/u, replayReceipts[0]);
+		assert.match(replayReceipts[0] ?? "", /out 50/u, replayReceipts[0]);
+	} finally {
+		await journals.closeAll();
+		loop.dispose();
+	}
 });

@@ -33,7 +33,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
 import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
-import type { AgentBuildScope } from "./scope.js";
+import { type AgentBuildScope, rootRunTurnId } from "./scope.js";
 
 /** The reason a reply cut off by shutdown carries in place of the transport's abort text (bt-26). */
 const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut down before it finished.";
@@ -272,13 +272,14 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 	const openModelCall = async (): Promise<void> => {
 		const origin = deps.sessionOrigin?.();
 		if (!origin || !deps.telemetry?.acquireTelemetrySession) return;
-		const leaseTurnId = state.activeUserTurnId;
-		if (scope.runTurnId !== null && leaseTurnId !== null && leaseTurnId !== scope.runTurnId)
-			scope.rt.steeredTurns.set(leaseTurnId, scope.rt.steeredTurns.get(scope.runTurnId) ?? scope.runTurnId);
+		const activeTurnId = state.activeUserTurnId;
+		const rootTurnId = rootRunTurnId(scope);
+		if (rootTurnId !== null && activeTurnId !== null && activeTurnId !== rootTurnId)
+			scope.rt.steeredTurns.set(activeTurnId, rootTurnId);
 		scope.journalLease = await deps.telemetry.acquireTelemetrySession(
 			origin,
 			mainAgent(origin.id),
-			leaseTurnId ?? undefined,
+			rootTurnId ?? undefined,
 		);
 		const compiled = context.compiledSessionPrompt?.();
 		const compile = context.promptCompileRecord?.();
