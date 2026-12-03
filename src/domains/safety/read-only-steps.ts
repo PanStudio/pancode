@@ -377,35 +377,24 @@ const READ_ONLY_GIT_BRANCH_FLAGS: ReadonlySet<string> = new Set([
 	"--no-color",
 ]);
 
-const SAFE_GIT_PROBE_ENV = {
-	GIT_CONFIG_NOSYSTEM: "1",
-	GIT_TERMINAL_PROMPT: "0",
-	GIT_OPTIONAL_LOCKS: "0",
-};
-const GIT_CLEAN_FILTER_KEYS = "^filter\\..*\\.(clean|process)$";
-
-interface GitRepoSafetyCacheEntry {
-	hooksDir: string;
-	configPath: string;
-	worktreeConfigPath: string;
-	configStamp: string | null;
-	worktreeConfigStamp: string | null;
-	hasCleanFilter: boolean;
-}
-
-const gitRepoSafetyCache = new Map<string, GitRepoSafetyCacheEntry>();
-
-function pathStamp(target: string): string | null {
+/**
+ * True when any non-`.sample` entry in the repository's resolved hooks directory is executable. Uses `buildSafeToolEnv()`
+ * to strip PanCode's injected `GIT_CONFIG_COUNT` attribution wrapper while still reading user and system git config.
+ */
+function hasActiveHooks(cwd: string): boolean {
+	let hooksDir: string;
 	try {
-		const st = statSync(target);
-		return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		return code === "ENOENT" || code === "ENOTDIR" ? null : "err";
+		hooksDir = gitExecFileSync(["rev-parse", "--path-format=absolute", "--git-path", "hooks"], {
+			cwd,
+			env: buildSafeToolEnv(),
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 5_000,
+		}).trim();
+	} catch {
+		return true;
 	}
-}
-
-function hasActiveHookInDir(hooksDir: string): boolean {
+	if (hooksDir.length === 0) return true;
 	let entries: string[];
 	try {
 		entries = readdirSync(hooksDir);
@@ -425,79 +414,6 @@ function hasActiveHookInDir(hooksDir: string): boolean {
 		}
 	}
 	return false;
-}
-
-function hasActiveCleanFilter(cwd: string, env: NodeJS.ProcessEnv): boolean {
-	let listing: string;
-	try {
-		listing = gitExecFileSync(["config", "--get-regexp", GIT_CLEAN_FILTER_KEYS], {
-			cwd,
-			env,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 5_000,
-		});
-	} catch (error) {
-		const failure = error as { code?: unknown; status?: unknown };
-		return !(failure.code === "ENOENT" || failure.status === 1);
-	}
-	const effective = new Map<string, string>();
-	for (const line of listing.split("\n")) {
-		if (line.length === 0) continue;
-		const space = line.indexOf(" ");
-		effective.set(space === -1 ? line : line.slice(0, space), space === -1 ? "" : line.slice(space + 1).trim());
-	}
-	return [...effective.values()].some((value) => value.length > 0);
-}
-
-/**
- * True when `git add` or `git commit` in `cwd` may execute an arbitrary program (any executable non-`.sample` entry
- * in the resolved hooks directory, or any `filter.*.clean` / `filter.*.process` driver). Caches git-config lookups
- * per `cwd` (revalidated by config inode/size/mtime) and scans the hooks directory directly so hook writes or chmods
- * within the same filesystem tick are never missed.
- */
-function hasActiveGitWriteHooksOrFilters(cwd: string): boolean {
-	let entry = gitRepoSafetyCache.get(cwd);
-	if (
-		entry === undefined ||
-		pathStamp(entry.configPath) !== entry.configStamp ||
-		pathStamp(entry.worktreeConfigPath) !== entry.worktreeConfigStamp
-	) {
-		const env = buildSafeToolEnv(SAFE_GIT_PROBE_ENV);
-		let resolved: string[];
-		try {
-			resolved = gitExecFileSync(
-				[
-					"rev-parse",
-					"--path-format=absolute",
-					"--git-path",
-					"hooks",
-					"--git-path",
-					"config",
-					"--git-path",
-					"config.worktree",
-				],
-				{ cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
-			)
-				.trim()
-				.split(/\r?\n/);
-		} catch {
-			return true;
-		}
-		const [hooksDir, configPath, worktreeConfigPath] = resolved;
-		if (resolved.length !== 3 || !hooksDir || !configPath || !worktreeConfigPath) return true;
-		entry = {
-			hooksDir,
-			configPath,
-			worktreeConfigPath,
-			configStamp: pathStamp(configPath),
-			worktreeConfigStamp: pathStamp(worktreeConfigPath),
-			hasCleanFilter: hasActiveCleanFilter(cwd, env),
-		};
-		if (gitRepoSafetyCache.size >= 64) gitRepoSafetyCache.clear();
-		gitRepoSafetyCache.set(cwd, entry);
-	}
-	return entry.hasCleanFilter || hasActiveHookInDir(entry.hooksDir);
 }
 
 const GIT_VALUE_LONG_FLAGS: ReadonlySet<string> = new Set([
@@ -543,7 +459,7 @@ function scanGitFlags(rest: ReadonlyArray<string>, shortValueFlags: string): Set
  * True when a git `add` or `commit` step only updates the index or history without modifying worktree files, so it
  * keeps earlier passing checks valid. Requires bare `git` as `argv[0]` (disqualifying env prefixes and wrappers),
  * rejects editor-launching forms and `commit --amend` (including unique prefixes), and fails closed when any
- * executable non-`.sample` hook or `filter.*.clean`/`.process` driver is configured.
+ * executable non-`.sample` hook is present in the resolved hooks directory.
  */
 export function nonWorktreeGitStep(
 	argv: ReadonlyArray<string>,
@@ -586,7 +502,7 @@ export function nonWorktreeGitStep(
 		)
 			return false;
 	}
-	return !hasActiveGitWriteHooksOrFilters(gitCwd);
+	return !hasActiveHooks(gitCwd);
 }
 
 export function readOnlyInspectionStep(

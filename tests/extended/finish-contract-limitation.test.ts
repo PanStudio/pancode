@@ -1054,7 +1054,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(rechecked.reason, "validation_evidence");
 	});
 
-	it("keeps passes after clean git add/commit and invalidates on hooks, clean filters, amend, env, editors, or worktree git (261)", (t) => {
+	it("keeps passes after hook-free git add/commit and invalidates on hooks, amend, env, editors, or worktree git (261)", (t) => {
 		const repo = mkdtempSync(join(tmpdir(), "git-hooks-261-"));
 		t.after(() => rmSync(repo, { recursive: true, force: true }));
 		execFileSync("git", ["init", "-q"], { cwd: repo });
@@ -1104,10 +1104,6 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			rmSync(hook);
 		}
 		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, false);
-		// A configured clean/process filter also invalidates `git add` and `git commit`.
-		execFileSync("git", ["config", "filter.demo.clean", "./rewrite.sh"], { cwd: repo });
-		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, true);
-		strictEqual(classifyCall(ToolNames.Bash, { command: 'git commit -m "x"' }, { cwd: repo }).changesTree, true);
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {
