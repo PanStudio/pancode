@@ -239,8 +239,7 @@ const CALL_ACTION_OBJECT_FIELDS = ["path", "file_path", "command", "pattern", "q
  * the tool's list is described only by type and size.
  */
 const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
-	// `paths` is the one card a dispatch's outside read roots share; a model's own multi-path read parks per path.
-	read: ["path", "paths", "offset", "limit", "tail"],
+	read: ["path", "offset", "limit", "tail"],
 	// The operator approves the continuation the restarted session will receive, so the card shows it.
 	restart_session: ["continuation", "reason"],
 	grep: ["pattern", "path", "mode", "glob", "ignore_case", "literal", "context", "limit", "include_ignored"],
@@ -390,6 +389,11 @@ export function describeCallAction(
 	const verb = known?.verb ?? "calling";
 	if (bounded === null) return { verb };
 	return { verb, object: bounded.object, ...(bounded.truncated ? { truncated: true } : {}) };
+}
+
+/** A dispatch approval names the entire grant, not the four-item preview used for ordinary list arguments. */
+export function describeReadRoots(roots: ReadonlyArray<string>): string {
+	return `outside read ${roots.length === 1 ? "root" : "roots"} ${roots.map((root) => sanitizeCallTargetText(JSON.stringify(redactSecretString(root)))).join(", ")}`;
 }
 
 const TARGET_LIST_ITEMS_SHOWN = 4;

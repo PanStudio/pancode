@@ -147,6 +147,7 @@ const WORKER_HOOK_DRIFT_FACE_TEXT = "git hooks changed; only you decide this cal
 
 /** The island face: who asks for what at what risk, the exact call, the agent's reason, and the answer buttons. */
 export interface IslandParts {
+	callRows: string[];
 	verdict: string[];
 	/** The call and the facts that change per call, in reading order: the window when the island is short. */
 	body: string[];
@@ -283,7 +284,7 @@ export function islandParts(
 	const presentation = permissionDecisionPresentation(view);
 	const policy = tierPolicy();
 	const { plan, scope } = cachedDispatchPlan(view, process.cwd());
-	const body = islandCallRows(theme, view, inner, invocation);
+	const callRows = islandCallRows(theme, view, inner, invocation);
 	// The agent's own account quoted directly in its voice; PanCode's net reason when the agent gave none.
 	const hasEscapeReason = view.escapeReason !== undefined && view.escapeReason.length > 0;
 	const focusInVerdict =
@@ -360,8 +361,7 @@ export function islandParts(
 			? [sectionRule(theme, inner, ARTIFACT_TITLES[view.artifact.kind]), ...planTextRows(view.artifact.text, inner)]
 			: []),
 	];
-	if (body.length > 0 && details.length > 0) body.push("");
-	body.push(...details);
+	const body = [...callRows, ...(callRows.length && details.length ? [""] : []), ...details];
 	// Enter does nothing for a moment after the island opens.
 	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
 		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
@@ -383,6 +383,7 @@ export function islandParts(
 		inner,
 	);
 	return {
+		callRows,
 		verdict: verdictRows(theme, view, inner),
 		body,
 		buttons: buttons.rows,

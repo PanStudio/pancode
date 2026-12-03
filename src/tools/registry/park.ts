@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { isMcpToolName, type ToolName, ToolNames } from "../../core/tool-names.js";
+import { DISPATCH_READ_ROOTS_RULE_ID } from "../../core/views/approval-words.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
 import type { OpenDecisionKind } from "../../domains/safety/autonomy-window.js";
@@ -11,7 +12,9 @@ import { GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID } from "../../domains/sa
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { SafetyJudgeOutcome } from "../../domains/safety/safety-judge.js";
 import { asksToLeaveSandbox } from "../../domains/safety/sandbox-escape.js";
+import { UNATTENDED_ALLOWED_BY } from "../../domains/safety/unattended.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
+import { describeReadRoots } from "../../lib/call-target/call-target.js";
 import { disposeAdmissionArgs, outboundFilesOf } from "./call-prep.js";
 import type {
 	AdmissionReviewEvent,
@@ -253,24 +256,13 @@ export function createRegistryPark(reg: RegistryScope) {
 			const readRoots = roots.map(
 				(root): ClassifierCall => Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ path: root }) }),
 			);
-			const [one, ...more] = readRoots;
-			const call =
-				more.length === 0 && one ? one : Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ paths: roots }) });
-			const named = roots.map((root) => JSON.stringify(root)).join(", ");
-			const what =
-				more.length === 0
-					? `one read-only Scout run to inspect external root ${named}`
-					: `this dispatch's read-only runs to inspect ${roots.length} external roots: ${named}`;
+			const call = Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ paths: Object.freeze([...roots]) }) });
 			const admission = evaluateAdmission({
 				principal: "main",
 				effects: readRoots,
 				safety: deps.safety,
 				autonomy: "default",
-				confirmationRuleId: "dispatch-external-read",
-				confirmationText: {
-					detail: `Allow ${what}? This grants no writes, commands, or access to other external roots.`,
-					hints: ["This approval expires with the runs it names."],
-				},
+				confirmationRuleId: DISPATCH_READ_ROOTS_RULE_ID,
 			});
 			if (admission.kind !== "ask") {
 				if (admission.kind === "deny") reg.recordRegistryDisposition(call, admission.decision, "blocked");
@@ -279,16 +271,16 @@ export function createRegistryPark(reg: RegistryScope) {
 			const decision: SafetyDecision = {
 				...admission.decision,
 				kind: "ask",
-				confirmationRuleId: "dispatch-external-read",
+				confirmationRuleId: DISPATCH_READ_ROOTS_RULE_ID,
 				rejection: {
-					short: `Scout external read root needs approval: ${roots.join(", ")}`,
-					detail: `Allow ${what}? No writes or commands are granted.`,
+					short: describeReadRoots(call.args.paths),
+					detail: "Each run may read only the outside roots it requested. No writes or commands are granted.",
 					hints: ["One approval covers only the runs and roots it names."],
 				},
 			};
 			const meta: PermissionRequiredMeta = {
 				requestId: nextApprovalRequestId(),
-				axis: "net:dispatch-external-read",
+				axis: `net:${DISPATCH_READ_ROOTS_RULE_ID}`,
 				approvalAuthority: "operator",
 				...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
 				...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
@@ -314,14 +306,20 @@ export function createRegistryPark(reg: RegistryScope) {
 					resolve(verdict) {
 						closePark();
 						const details = verdict.kind === "ok" ? verdict.result.details : undefined;
-						resolve(
-							details && typeof details.requestId === "string" && typeof details.requestedBy === "string"
-								? { requestId: details.requestId, requestedBy: details.requestedBy }
-								: { refused: verdict.kind === "blocked" ? (verdict.denial?.allowedBy ?? verdict.reason) : "no approval" },
-						);
+						if (details && typeof details.requestId === "string" && typeof details.requestedBy === "string") {
+							resolve({ requestId: details.requestId, requestedBy: details.requestedBy });
+							return;
+						}
+						if (verdict.kind !== "blocked") return resolve({ refused: "no approval" });
+						const reason = verdict.denial?.allowedBy === UNATTENDED_ALLOWED_BY ? "nobody answered in time" : verdict.reason;
+						resolve({
+							refused: verdict.deniedPark
+								? `${reason.replace(/[.\s]+$/u, "")}. In an attended session, dispatching the rejected tasks again raises a new approval card when the operator is ready.`
+								: reason,
+						});
 					},
 				};
-				enqueueOperatorAsk(askQueue, entry, "confirmation:dispatch-external-read");
+				enqueueOperatorAsk(askQueue, entry, `confirmation:${DISPATCH_READ_ROOTS_RULE_ID}`);
 			});
 		});
 	};

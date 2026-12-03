@@ -20,7 +20,7 @@ import type { DispatchPlanView, ResolvedDispatchPlanArtifact } from "./dispatch-
 import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch-playbook.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
-import type { DispatchReadRootTask, ReadRootApproval, ToolInvokeOptions } from "./registry/contract.js";
+import type { ToolRegistry } from "./registry/contract.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
@@ -185,12 +185,7 @@ export interface DispatchToolDeps {
 	/** Active session workspace for external Scout admission (#433). */
 	getWorkspaceRoot?: () => string | undefined;
 	/** One approval for every outside read root of a dispatch call (`ToolRegistry.requestReadRootApproval`). */
-	approveExternalRead?: (
-		roots: ReadonlyArray<string>,
-		options?: ToolInvokeOptions,
-		/** The dispatched tasks the approval serves, for the card; the dispatch tool supplies it. */
-		task?: DispatchReadRootTask,
-	) => Promise<ReadRootApproval> | undefined;
+	approveExternalRead?: NonNullable<ToolRegistry["requestReadRootApproval"]>;
 	/** Synchronous read of the active model-visible history, before admission can park. */
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch: DispatchContract;

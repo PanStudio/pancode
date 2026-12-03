@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { ToolName } from "../../core/tool-names.js";
-import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { DISPATCH_READ_ROOTS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
 import { withApprovalNote } from "../approval-note.js";
 import { disposeAdmissionArgs } from "./call-prep.js";
@@ -39,7 +39,7 @@ export function createRegistryResume(reg: RegistryScope) {
 		}
 		for (const { entry, reparkIndex } of pending) {
 			await withRegistryScope(entry.options, async () => {
-				if (entry.readRoots !== undefined || entry.approve !== undefined) {
+				if (entry.approve !== undefined || entry.readRoots !== undefined) {
 					if (grant === undefined || grant.actionClass !== "read" || (grant.issuer ?? "operator") !== "operator") {
 						reg.reparkEntry(entry, reparkIndex);
 						return;
@@ -48,7 +48,7 @@ export function createRegistryResume(reg: RegistryScope) {
 					if (entry.approve !== undefined) return entry.approve(grant.requestedBy);
 					const disposition = evaluateAdmission({
 						principal: "main",
-						effects: entry.readRoots ?? [entry.call],
+						effects: entry.readRoots ?? [],
 						safety: deps.safety,
 						autonomy: "default",
 						authorization: { actionClass: "read", issuer: "operator" },
@@ -60,14 +60,14 @@ export function createRegistryResume(reg: RegistryScope) {
 						});
 						entry.resolve({
 							kind: "blocked",
-							reason: "External read root no longer passes safety admission",
+							reason: disposition.reason,
 							decision: disposition.decision,
 						});
 						return;
 					}
 					reg.recordRegistryDisposition(entry.call, disposition.decision, "allowed", {
 						requestId: entry.meta.requestId,
-						reasonCode: "confirmation:dispatch-external-read",
+						reasonCode: `confirmation:${DISPATCH_READ_ROOTS_RULE_ID}`,
 					});
 					entry.resolve({
 						kind: "ok",

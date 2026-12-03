@@ -146,39 +146,6 @@ function admissionFailureResult(message: string) {
 	};
 }
 
-/**
- * Hands the call's outside read-root approval the dispatched tasks that read outside, so the card shows them
- * instead of the operator's last message (CLI-P35).
- */
-function withReadRootTasks(deps: DispatchToolDeps, snapshot: DispatchExecutionSnapshot | undefined): DispatchToolDeps {
-	const approve = deps.approveExternalRead;
-	if (approve === undefined || snapshot?.kind !== "dispatch") return deps;
-	const count = snapshot.requests.length + (snapshot.rejectedTasks?.length ?? 0);
-	const readers = snapshot.requests.flatMap((request, index) =>
-		request.externalReadRoot !== undefined || (request.extraReadRoots?.length ?? 0) > 0
-			? [{ text: request.task, position: snapshot.positions?.[index] ?? index + 1 }]
-			: [],
-	);
-	const [first] = readers;
-	if (first === undefined) return deps;
-	return {
-		...deps,
-		approveExternalRead: (roots, options, task) =>
-			approve(
-				roots,
-				options,
-				task ?? {
-					text:
-						readers.length === 1
-							? first.text
-							: `(${readers.length} tasks read ${roots.length === 1 ? "this root" : "these roots"}) ${readers.map((item) => `#${item.position}: ${item.text}`).join(" | ")}`,
-					position: first.position,
-					count,
-				},
-			),
-	};
-}
-
 export function createDispatchTool(inputDeps: DispatchToolDeps): ToolSpec {
 	const deps: DispatchToolDeps = {
 		...inputDeps,
@@ -231,7 +198,7 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): ToolSpec {
 				};
 			}
 			const snapshot = admission.state.trustedExecutionSnapshots.get(args);
-			const result = await runner.runDispatchTool(withReadRootTasks(deps, snapshot), admission.state, args, options);
+			const result = await runner.runDispatchTool(deps, admission.state, args, options);
 			const notices = snapshot?.kind === "dispatch" ? (snapshot.notices ?? []) : [];
 			const noted: ToolResult =
 				notices.length === 0
