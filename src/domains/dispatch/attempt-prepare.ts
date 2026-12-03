@@ -180,7 +180,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(attempt.preparation?.signal === undefined ? {} : { signal: attempt.preparation.signal }),
 				});
 			}
-			return proposeFromSeat(seat, proposal, carried ?? undefined, lifecycle.cwd);
+			return proposeFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, lifecycle.cwd);
 		} catch (error) {
 			reportDispatchDiagnostic(`admit agent ledger proposal for ${seat.run ?? seat.attempt}`, error);
 			return { refusal: "unavailable", reason: "the proposal could not be recorded" };
