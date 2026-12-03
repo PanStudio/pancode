@@ -10,7 +10,7 @@ import {
 	type CheckoutRootLookup,
 	cleanupAccountedTaskWorktree,
 	createAsyncCheckoutRootLookup,
-	createTaskWorktreeAsync,
+	createTaskWorktree,
 } from "../../tools/task-worktree.js";
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
 import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRootAsync } from "../../tools/worktree-root.js";
@@ -288,7 +288,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
-				taskWorktree = await createTaskWorktreeAsync(
+				taskWorktree = await createTaskWorktree(
 					root,
 					runId,
 					req.taskWorktreeBase,

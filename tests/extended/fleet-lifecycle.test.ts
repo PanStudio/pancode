@@ -535,7 +535,7 @@ describe("fleet lifecycle boundary", () => {
 		const root = join(scratch, "repository");
 		initGitRepository(root);
 
-		const task = createTaskWorktree(root, "naming-task");
+		const task = await createTaskWorktree(root, "naming-task");
 		strictEqual(task.branch, "pancode/task/naming-task");
 		const taskMarkerPath = `${task.path}.task-owner.json`;
 		const taskMarker = JSON.parse(readFileSync(taskMarkerPath, "utf8")) as Record<string, unknown>;

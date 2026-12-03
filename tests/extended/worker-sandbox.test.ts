@@ -473,8 +473,8 @@ test("workerSandboxForAsync shares task worktree dependencies only when the plac
 	);
 	mkdirSync(join(root, "node_modules", "dep"), { recursive: true });
 	writeFileSync(join(root, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
-	const unsandboxedWorktree = createTaskWorktree(root, "unsandboxed", undefined, "merge", externalParent);
-	const sandboxedWorktree = createTaskWorktree(root, "sandboxed", undefined, "merge", externalParent);
+	const unsandboxedWorktree = await createTaskWorktree(root, "unsandboxed", undefined, "merge", externalParent);
+	const sandboxedWorktree = await createTaskWorktree(root, "sandboxed", undefined, "merge", externalParent);
 	const baseEnvelope = (backend: "none" | "bwrap", unconfined?: true) =>
 		resolveWorkerEnvelope({
 			role: "builder",
@@ -684,7 +684,7 @@ test("listed home reads refuse a plan that would show a hidden tree or run outsi
 	assert.ok(seatbelt.args.some((arg) => arg.endsWith(`=${join(home, "nested")}`)));
 });
 
-test("safety.homeReads validates its roots, keeps roots user-only and lets a project only hide more", (t) => {
+test("safety.homeReads validates its roots, keeps roots user-only and lets a project only hide more", async (t) => {
 	const workspace = mkdtempSync(join(pancodeHome.dir, "workspace-"));
 	mkdirSync(join(workspace, ".pancode"), { recursive: true });
 	mkdirSync(join(pancodeHome.dir, "config"), { recursive: true });
@@ -1652,7 +1652,7 @@ test("adoptProbedSandboxBackend only accepts this host's trusted bwrap and confi
 	}
 });
 
-test("isolated task or compete worktree stays writable under narrow writeBoundaries while inner .git/.pancode and operator checkout stay read-only", () => {
+test("isolated task or compete worktree stays writable under narrow writeBoundaries while inner .git/.pancode and operator checkout stay read-only", async () => {
 	const repo = "/tmp/repo-item150";
 	const wt = join(repo, ".pancode", "worktrees", "run-150");
 	const spec = resolveWorkerSandboxSpec({

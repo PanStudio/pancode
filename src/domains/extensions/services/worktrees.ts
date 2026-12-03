@@ -355,7 +355,7 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 			const keep = options.keep === true;
 			await pruneOrphans();
 			makeDirectorySync(parent);
-			excludeProjectWorktreesFromStatus(root);
+			await excludeProjectWorktreesFromStatus(root);
 			const id = `${keep ? "k" : "t"}-${randomBytes(8).toString("hex")}`;
 			const path = join(parent, id);
 			if (!keep) {

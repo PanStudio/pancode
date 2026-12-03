@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -180,11 +180,11 @@ describe("task worktree root", () => {
 		);
 	});
 
-	it("creates, applies, and cleans a worktree off the project root while the claim stays in the project", () => {
+	it("creates, applies, and cleans a worktree off the project root while the claim stays in the project", async () => {
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		strictEqual(prepareWorktreeParent(resolved), null);
 		strictEqual(statSync(join(shm, "pancode-test")).mode & 0o777, 0o700);
-		const task = createTaskWorktree(root, "run-tmpfs", undefined, "merge", resolved.parent);
+		const task = await createTaskWorktree(root, "run-tmpfs", undefined, "merge", resolved.parent);
 		strictEqual(task.path, join(resolved.parent, "run-tmpfs"));
 		ok(existsSync(join(task.path, "a.txt")));
 		const claim = join(root, ".pancode", "worktrees", "run-tmpfs.task-owner.json");
@@ -205,7 +205,7 @@ describe("task worktree root", () => {
 		strictEqual(git(root, "branch", "--list", "pancode/task/*"), "");
 	});
 
-	it("shares each workspace package's ignored node_modules, not only the root's", () => {
+	it("shares each workspace package's ignored node_modules, not only the root's", async () => {
 		writeFileSync(join(root, ".gitignore"), ".pancode/\nnode_modules/\n");
 		writeFileSync(join(root, "package.json"), '{"name":"ws"}\n');
 		writeFileSync(join(root, "pnpm-workspace.yaml"), 'packages:\n  - "."\n  - "apps/*"\n');
@@ -220,8 +220,8 @@ describe("task worktree root", () => {
 		mkdirSync(join(root, "apps", "two", "node_modules", "two-dep"), { recursive: true });
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		strictEqual(prepareWorktreeParent(resolved), null);
-		const task = createTaskWorktree(root, "run-ws", undefined, "merge", resolved.parent);
-		const roots = shareWorktreeDependencies(task).readOnlyRoots;
+		const task = await createTaskWorktree(root, "run-ws", undefined, "merge", resolved.parent);
+		const roots = (await shareWorktreeDependencies(task)).readOnlyRoots;
 		ok(existsSync(join(task.path, "node_modules", "root-dep")));
 		ok(existsSync(join(task.path, "apps", "one", "node_modules", "playwright-core")));
 		ok(existsSync(join(task.path, "apps", "two", "node_modules", "two-dep")));
@@ -231,7 +231,7 @@ describe("task worktree root", () => {
 		cleanupTaskWorktree(task, true);
 	});
 
-	it("shares ignored node_modules and .venv into an in-repo .pancode/worktrees/<id> worktree while skipping .tmp", () => {
+	it("shares ignored node_modules and .venv into an in-repo .pancode/worktrees/<id> worktree while skipping .tmp", async () => {
 		writeFileSync(join(root, ".gitignore"), "node_modules/\n.venv/\n");
 		writeFileSync(join(root, "package.json"), '{"name":"in-repo"}\n');
 		writeFileSync(join(root, "pyproject.toml"), '[project]\nname = "in-repo"\n');
@@ -242,8 +242,8 @@ describe("task worktree root", () => {
 		writeFileSync(join(root, "node_modules", ".tmp", "old.tsbuildinfo"), "old");
 		mkdirSync(join(root, ".venv", "bin"), { recursive: true });
 		writeFileSync(join(root, ".venv", "bin", "pytest"), "#!/bin/sh\n");
-		const task = createTaskWorktree(root, "run-in-repo", undefined, "merge");
-		const shared = shareWorktreeDependencies(task);
+		const task = await createTaskWorktree(root, "run-in-repo", undefined, "merge");
+		const shared = await shareWorktreeDependencies(task);
 		ok(existsSync(join(task.path, "node_modules", "dep-a")));
 		ok(!existsSync(join(task.path, "node_modules", ".tmp")));
 		ok(existsSync(join(task.path, ".venv", "bin", "pytest")));
@@ -255,10 +255,10 @@ describe("task worktree root", () => {
 		cleanupTaskWorktree(task, true);
 	});
 
-	it("refuses ownership of a path outside the parent it was created under", () => {
+	it("refuses ownership of a path outside the parent it was created under", async () => {
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		prepareWorktreeParent(resolved);
-		const task = createTaskWorktree(root, "run-owned", undefined, "merge", resolved.parent);
+		const task = await createTaskWorktree(root, "run-owned", undefined, "merge", resolved.parent);
 		const outside = join(scratch, "victim");
 		mkdirSync(outside);
 		throws(() => cleanupTaskWorktree({ ...task, path: outside }, true), /invalid ownership path/u);
@@ -291,18 +291,18 @@ describe("task worktree root", () => {
 		);
 	}
 
-	it("recovers a worktree under the configured root, and one whose tmpfs was lost at reboot", () => {
+	it("recovers a worktree under the configured root, and one whose tmpfs was lost at reboot", async () => {
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		prepareWorktreeParent(resolved);
 		const allowed = allowedWorktreeParents("tmpfs", root, facts());
 		const claimOf = (runId: string) => join(root, ".pancode", "worktrees", `${runId}.task-owner.json`);
 
-		const clean = createTaskWorktree(root, "run-clean", undefined, "merge", resolved.parent);
+		const clean = await createTaskWorktree(root, "run-clean", undefined, "merge", resolved.parent);
 		crash(claimOf("run-clean"));
-		const lost = createTaskWorktree(root, "run-lost", undefined, "merge", resolved.parent);
+		const lost = await createTaskWorktree(root, "run-lost", undefined, "merge", resolved.parent);
 		writeFileSync(join(lost.path, "uncommitted.txt"), "gone with the mount\n");
 		crash(claimOf("run-lost"));
-		const kept = createTaskWorktree(root, "run-kept", undefined, "merge", resolved.parent);
+		const kept = await createTaskWorktree(root, "run-kept", undefined, "merge", resolved.parent);
 		writeFileSync(join(kept.path, "a.txt"), "committed\n");
 		git(kept.path, "-c", "user.name=w", "-c", "user.email=w@local", "commit", "-qam", "work");
 		crash(claimOf("run-kept"));
@@ -322,19 +322,19 @@ describe("task worktree root", () => {
 		strictEqual(git(root, "worktree", "list", "--porcelain").includes("run-lost"), false, "stale git metadata is pruned");
 	});
 
-	it("refuses a task worktree in a repository with no commits and baselines it on the empty tree (D4)", () => {
+	it("refuses a task worktree in a repository with no commits and baselines it on the empty tree (D4)", async () => {
 		const unborn = join(scratch, "unborn");
 		mkdirSync(unborn);
 		git(unborn, "init", "-q", "-b", "main");
-		throws(() => createTaskWorktree(unborn, "run-unborn"), /^Error: worktree_unborn_head/u);
+		await rejects(() => createTaskWorktree(unborn, "run-unborn"), /^Error: worktree_unborn_head/u);
 		strictEqual(captureWorkspaceSnapshot(unborn).head, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
 	});
 
-	it("never believes a claim that points outside the allowed parents", () => {
+	it("never believes a claim that points outside the allowed parents", async () => {
 		const victim = join(scratch, "victim");
 		git(root, "worktree", "add", "-q", "-b", "pancode/task/run-forged", victim);
 		mkdirSync(join(root, ".pancode", "worktrees"), { recursive: true });
-		const honest = createTaskWorktree(root, "run-honest");
+		const honest = await createTaskWorktree(root, "run-honest");
 		const claimPath = join(root, ".pancode", "worktrees", "run-forged.task-owner.json");
 		const marker = JSON.parse(readFileSync(join(root, ".pancode", "worktrees", "run-honest.task-owner.json"), "utf8"));
 		writeFileSync(
@@ -372,8 +372,8 @@ describe("task worktree root", () => {
 		match(short?.detail ?? "", /\.pancode\/worktrees \(ext4, .*\); .* using the project root$/u);
 	});
 
-	it("never lands a file PanCode overlaid in a worktree, even when the run dies before putting it back", () => {
-		const crashed = createTaskWorktree(root, "run-overlay-crash", undefined, "merge");
+	it("never lands a file PanCode overlaid in a worktree, even when the run dies before putting it back", async () => {
+		const crashed = await createTaskWorktree(root, "run-overlay-crash", undefined, "merge");
 		overlayTaskWorktree(crashed, [{ file: "a.txt", content: "compiled rules\n" }]);
 		strictEqual(readFileSync(join(crashed.path, "a.txt"), "utf8"), "compiled rules\n");
 		strictEqual(git(crashed.path, "status", "--porcelain"), "");
@@ -390,7 +390,7 @@ describe("task worktree root", () => {
 		strictEqual(readFileSync(join(root, "b.txt"), "utf8"), "b\n");
 		cleanupTaskWorktree(crashed, true);
 
-		const run = createTaskWorktree(root, "run-overlay", undefined, "merge");
+		const run = await createTaskWorktree(root, "run-overlay", undefined, "merge");
 		const overlay = overlayTaskWorktree(run, [{ file: "a.txt", content: "compiled rules\n" }]);
 		writeFileSync(join(run.path, "a.txt"), "the worker edited the overlay\n");
 		restoreTaskWorktreeOverlay(overlay);

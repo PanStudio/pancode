@@ -86,13 +86,13 @@ function session(root: string, scratch: string, autonomy: "default" | "yolo" = "
 	return { guard, records };
 }
 
-test("a post-checkout hook planted after the baseline does not run in PanCode's worktree add, and one in the baseline does not either", (t) => {
+test("a post-checkout hook planted after the baseline does not run in PanCode's worktree add, and one in the baseline does not either", async (t) => {
 	t.after(() => installInternalGitPolicy(null));
 	const planted = repository();
 	const late = join(planted.scratch, "late-hook-ran");
 	const drifted = session(planted.root, planted.scratch);
 	markerScript(join(planted.root, ".git", "hooks", "post-checkout"), late);
-	createTaskWorktree(planted.root, "run-drift");
+	await createTaskWorktree(planted.root, "run-drift");
 	strictEqual(existsSync(late), false, "the hook planted during the session did not run");
 	strictEqual(drifted.records.length, 1);
 	strictEqual(drifted.records[0]?.operation, "git worktree add");
@@ -103,7 +103,7 @@ test("a post-checkout hook planted after the baseline does not run in PanCode's 
 	const early = join(baseline.scratch, "baseline-hook-ran");
 	markerScript(join(baseline.root, ".git", "hooks", "post-checkout"), early);
 	const steady = session(baseline.root, baseline.scratch);
-	createTaskWorktree(baseline.root, "run-steady");
+	await createTaskWorktree(baseline.root, "run-steady");
 	strictEqual(existsSync(early), false, "the hook the session started with did not run");
 	deepStrictEqual(steady.records, []);
 
@@ -111,7 +111,7 @@ test("a post-checkout hook planted after the baseline does not run in PanCode's 
 	const yoloHook = join(yoloRepo.scratch, "yolo-hook-ran");
 	const yoloSession = session(yoloRepo.root, yoloRepo.scratch, "yolo");
 	markerScript(join(yoloRepo.root, ".git", "hooks", "post-checkout"), yoloHook);
-	createTaskWorktree(yoloRepo.root, "run-yolo");
+	await createTaskWorktree(yoloRepo.root, "run-yolo");
 	strictEqual(existsSync(yoloHook), false, "the hook did not run under yolo either");
 	strictEqual(yoloSession.records[0]?.outcome, "yolo");
 
@@ -120,7 +120,7 @@ test("a post-checkout hook planted after the baseline does not run in PanCode's 
 	rmSync(yoloRepo.scratch, { recursive: true, force: true });
 });
 
-test("PanCode's task worktree add, commit, merge and cleanup run no hook from core.hooksPath via includeIf, .git/hooks or GIT_CONFIG_COUNT", () => {
+test("PanCode's task worktree add, commit, merge and cleanup run no hook from core.hooksPath via includeIf, .git/hooks or GIT_CONFIG_COUNT", async () => {
 	const names = [
 		"post-checkout",
 		"pre-commit",
@@ -167,7 +167,7 @@ test("PanCode's task worktree add, commit, merge and cleanup run no hook from co
 		],
 	] as const) {
 		Object.assign(process.env, env);
-		const worktree = createTaskWorktree(fixture.root, "run-hooks");
+		const worktree = await createTaskWorktree(fixture.root, "run-hooks");
 		writeFileSync(join(worktree.path, "a.txt"), "two\n");
 		const receipt = applyTaskWorktree({ worktree, apply: "merge", authoredPaths: null });
 		strictEqual(receipt.applied, true, `${label}: the task merged`);
@@ -210,9 +210,9 @@ test("PanCode's config read sees the repository's own core.fsmonitor, and its st
 	rmSync(scratch, { recursive: true, force: true });
 });
 
-test("PanCode's receipt diff does not run a changed diff.external", () => {
+test("PanCode's receipt diff does not run a changed diff.external", async () => {
 	const { root, scratch } = repository();
-	const worktree = createTaskWorktree(root, "run-diff");
+	const worktree = await createTaskWorktree(root, "run-diff");
 	const marker = join(scratch, "external-diff-ran");
 	git(root, "config", "diff.external", markerScript(join(scratch, "external.sh"), marker));
 	writeFileSync(join(worktree.path, "a.txt"), "two\n");
@@ -400,7 +400,7 @@ test("a policy that throws on a read refuses PanCode's config-running read and h
 	);
 });
 
-test("a repository config git cannot list within its bounds refuses PanCode's read and runs its worktree add with hooks off", (t) => {
+test("a repository config git cannot list within its bounds refuses PanCode's read and runs its worktree add with hooks off", async (t) => {
 	t.after(() => installInternalGitPolicy(null));
 	const { root, scratch } = repository();
 	const filterRan = join(scratch, "oversized-filter-ran");
@@ -413,7 +413,7 @@ test("a repository config git cannot list within its bounds refuses PanCode's re
 	filtered(root, "big");
 	probeGit(root);
 	strictEqual(existsSync(filterRan), false, "the filter in the unlistable config did not run");
-	createTaskWorktree(root, "run-unlisted");
+	await createTaskWorktree(root, "run-unlisted");
 	strictEqual(existsSync(hookRan), false, "the hook did not run");
 	deepStrictEqual(
 		records.map(({ outcome, unneutralized }) => ({ outcome, unneutralized })),

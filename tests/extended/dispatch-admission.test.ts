@@ -63,7 +63,7 @@ import {
 	validateJobSpec,
 } from "../../src/domains/dispatch/validation.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
-import { writerSetConflict } from "../../src/domains/dispatch/writer-set.js";
+import { joinWriterSet, WriterSetBusyError, writerSetConflict } from "../../src/domains/dispatch/writer-set.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import { endpointCapacityFor } from "../../src/domains/providers/endpoint-capacity.js";
 import {
@@ -418,7 +418,7 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", () => {
+	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async () => {
 		const peer = { pid: 999_001, token: "peer-birth" };
 		let peerAlive = true;
 		const probe: LeaseOwnerProbe = {
@@ -435,8 +435,8 @@ describe("dispatch admission boundary", () => {
 		// Workers take lanes on their leases, and no capacity reader counts a main session's lane.
 		const peerLease = acquireCapacityLease({ assignmentId: "peer-worker", nodeId: "local", limits, ...asPeer });
 		const ownLease = acquireCapacityLease({ assignmentId: "own-worker", nodeId: "local", limits, probe });
-		strictEqual(claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
-		strictEqual(claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
+		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((lease) => lease.leaseId === ownLease.leaseId)?.cacheLane, {
 			key: "worker head",
 			lane: 1,
@@ -446,7 +446,7 @@ describe("dispatch admission boundary", () => {
 		peerAlive = false;
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
 		const later = acquireCapacityLease({ assignmentId: "later-worker", nodeId: "local", limits, probe });
-		strictEqual(claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
 		// A released conversation resumed in another process takes its old lane back while it is free.
 		releaseMainCacheLanes(undefined);
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
@@ -3090,6 +3090,37 @@ describe("dispatch admission boundary", () => {
 			fs.renameSync = realRename;
 			syncBuiltinESMExports();
 			await controller.stop();
+		}
+	});
+
+	it("serializes concurrent conflicting joinWriterSet calls on a cold checkout so only one joins and others time out busy (265d)", async () => {
+		const checkout = mkdtempSync(join(tmpdir(), "pancode-writer-set-race-"));
+		const rootFile = join(checkout, "a.ts");
+		try {
+			const deadlineAt = Date.now() + 120;
+			const settled = await Promise.allSettled(
+				["g1", "g2", "g3"].map((group) =>
+					joinWriterSet({
+						checkout,
+						member: { group, roots: [rootFile], isolated: false, agentId: "coder", runId: group },
+						deadlineAt,
+						pollMs: 15,
+					}),
+				),
+			);
+			const joined = settled.filter(
+				(entry): entry is PromiseFulfilledResult<Awaited<ReturnType<typeof joinWriterSet>>> => entry.status === "fulfilled",
+			);
+			const rejected = settled.filter((entry): entry is PromiseRejectedResult => entry.status === "rejected");
+			try {
+				strictEqual(joined.length, 1, "exactly one conflicting writer may join a cold checkout");
+				strictEqual(rejected.length, 2);
+				for (const failure of rejected) ok(failure.reason instanceof WriterSetBusyError, String(failure.reason));
+			} finally {
+				for (const entry of joined) entry.value.release();
+			}
+		} finally {
+			rmSync(checkout, { recursive: true, force: true });
 		}
 	});
 });

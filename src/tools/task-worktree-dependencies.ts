@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	symlinkSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstat, mkdir, readdir, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { TaskWorktree } from "./task-worktree.js";
 import { assertOwnership } from "./task-worktree-ownership.js";
-import { git, gitBytes } from "./worktree-git.js";
+import { gitAsync, gitBytes } from "./worktree-git.js";
 
 const MANIFEST_PATHSPECS = [
 	":(glob)**/package.json",
@@ -63,9 +55,9 @@ const DEPENDENCY_INPUTS = {
 	],
 };
 
-function dependencyInput(path: string): Buffer | null {
+async function dependencyInput(path: string): Promise<Buffer | null> {
 	try {
-		return readFileSync(path);
+		return await readFile(path);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
@@ -73,9 +65,12 @@ function dependencyInput(path: string): Buffer | null {
 }
 
 /** Workspace package directories (relative, never "."), from pnpm-workspace.yaml or package.json workspaces. */
-function workspacePackageDirs(root: string): string[] {
+async function workspacePackageDirs(root: string): Promise<string[]> {
 	const patterns: string[] = [];
-	const yaml = dependencyInput(join(root, "pnpm-workspace.yaml"));
+	const [yaml, manifest] = await Promise.all([
+		dependencyInput(join(root, "pnpm-workspace.yaml")),
+		dependencyInput(join(root, "package.json")),
+	]);
 	if (yaml !== null) {
 		let inPackages = false;
 		for (const line of yaml.toString("utf8").split(/\r?\n/)) {
@@ -89,7 +84,6 @@ function workspacePackageDirs(root: string): string[] {
 			else if (line.trim().length > 0 && !line.trimStart().startsWith("#")) inPackages = false;
 		}
 	}
-	const manifest = dependencyInput(join(root, "package.json"));
 	if (manifest !== null) {
 		try {
 			const parsed = JSON.parse(manifest.toString("utf8")) as { workspaces?: unknown };
@@ -111,7 +105,7 @@ function workspacePackageDirs(root: string): string[] {
 			const parent = pattern.slice(0, -2);
 			let entries: string[];
 			try {
-				entries = readdirSync(join(root, parent));
+				entries = await readdir(join(root, parent));
 			} catch {
 				continue;
 			}
@@ -138,13 +132,13 @@ export interface SharedWorktreeDependencies {
  * Creates real ignored directories in the worktree containing symlinks to the operator's entries minus
  * ephemeral build/cache dirs (`.tmp`, `.cache`, `.vite`), gated by lockfile equality and `git check-ignore`.
  */
-export function shareWorktreeDependencies(worktree: {
+export async function shareWorktreeDependencies(worktree: {
 	root: string;
 	path: string;
 	ownerToken?: string;
-}): SharedWorktreeDependencies {
+}): Promise<SharedWorktreeDependencies> {
 	if (worktree.ownerToken !== undefined) assertOwnership(worktree as TaskWorktree);
-	const canonicalPath = realpathSync(worktree.path);
+	const [canonicalPath, packageDirs] = await Promise.all([realpath(worktree.path), workspacePackageDirs(worktree.root)]);
 	const readOnlyRoots = new Set<string>();
 	let sharedVenv = false;
 	const targets: Array<{ name: string; inputs: string[] }> = Object.entries(DEPENDENCY_INPUTS).map(([name, inputs]) => ({
@@ -152,14 +146,14 @@ export function shareWorktreeDependencies(worktree: {
 		inputs,
 	}));
 	// A workspace package's node_modules resolves through the root install, so the root inputs gate it too.
-	for (const dir of workspacePackageDirs(worktree.root)) {
+	for (const dir of packageDirs) {
 		targets.push({ name: `${dir}/node_modules`, inputs: [...DEPENDENCY_INPUTS.node_modules, `${dir}/package.json`] });
 	}
 	for (const { name, inputs } of targets) {
 		let source: string;
 		try {
-			source = realpathSync(join(worktree.root, name));
-			if (!lstatSync(source).isDirectory()) continue;
+			source = await realpath(join(worktree.root, name));
+			if (!(await lstat(source)).isDirectory()) continue;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
 			throw error;
@@ -167,33 +161,35 @@ export function shareWorktreeDependencies(worktree: {
 		// An environment may link workspace packages beside it; protect that checkout too.
 		const sourceRoot = dirname(source);
 		if (sourceRoot === canonicalPath) continue;
-		if (
-			!inputs.every((inputName) => {
-				const parent = dependencyInput(join(worktree.root, inputName));
-				const task = dependencyInput(join(worktree.path, inputName));
+		const matched = await Promise.all(
+			inputs.map(async (inputName) => {
+				const [parent, task] = await Promise.all([
+					dependencyInput(join(worktree.root, inputName)),
+					dependencyInput(join(worktree.path, inputName)),
+				]);
 				return parent === null ? task === null : task !== null && parent.equals(task);
-			})
-		) {
-			continue;
-		}
+			}),
+		);
+		if (!matched.every(Boolean)) continue;
 		try {
-			git(worktree.path, ["check-ignore", "-q", "--", `${name}/`]);
+			await gitAsync(worktree.path, ["check-ignore", "-q", "--", `${name}/`]);
 		} catch (error) {
-			if ((error as { status?: number }).status === 1) continue;
+			const err = error as { status?: number; code?: unknown };
+			if (err.status === 1 || err.code === 1) continue;
 			throw error;
 		}
 		const destination = join(worktree.path, name);
 		if (!existsSync(destination)) {
 			if (!existsSync(dirname(destination))) continue;
 			// A real ignored directory keeps links out of commits even with a `node_modules/` rule.
-			mkdirSync(destination);
+			await mkdir(destination);
 			try {
-				for (const entry of readdirSync(source)) {
+				for (const entry of await readdir(source)) {
 					if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
-					symlinkSync(join(source, entry), join(destination, entry));
+					await symlink(join(source, entry), join(destination, entry));
 				}
 			} catch (error) {
-				rmSync(destination, { recursive: true, force: true });
+				await rm(destination, { recursive: true, force: true });
 				throw error;
 			}
 		}

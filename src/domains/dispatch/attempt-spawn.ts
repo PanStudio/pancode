@@ -177,7 +177,24 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		if (prefixClaim?.role === "leader") prefixLeader = prefixClaim.group;
 		if (remoteReturn) await prepareFleetChangeReturn(remoteReturn.node, remoteReturn.worktree);
 		preparation?.signal?.throwIfAborted();
-		const spawnNow = (): SpawnedWorker => {
+		// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this
+		// state dir sees it; the lane frees with the lease (FL-17, M-11).
+		// The head is the system prompt and tool surface alone: the prompt signature also covers each run's task.
+		const claimLane = (): Promise<{ lane: number; release: () => void } | null> =>
+			lifecycle.runtimeKind === "http" && lifecycle.systemPrompt.length > 0
+				? claimWorkerCacheLane(
+						launch.lease.leaseId,
+						sha256Hex(
+							JSON.stringify([
+								lifecycle.connection.connection.id,
+								lifecycle.connection.wireModelId,
+								lifecycle.toolSignature,
+								lifecycle.systemPrompt,
+							]),
+						),
+					)
+				: Promise.resolve(null);
+		const spawnNow = (lane: { lane: number; release: () => void } | null): SpawnedWorker => {
 			// Nothing waits between here and spawn: the worker launches at the dispatcher's level now.
 			if (narrowPermitToLiveLevel()) attempt.spec = buildSpec();
 			if (lifecycle.peerOverlay !== undefined && lifecycle.peerCoexist !== undefined && req.taskWorktree !== undefined) {
@@ -191,23 +208,6 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					reportDispatchDiagnostic(`write peer instructions in task worktree ${req.taskWorktree.runId}`, error);
 				}
 			}
-			// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this
-			// state dir sees it; the lane frees with the lease (FL-17, M-11).
-			// The head is the system prompt and tool surface alone: the prompt signature also covers each run's task.
-			const lane =
-				lifecycle.runtimeKind === "http" && lifecycle.systemPrompt.length > 0
-					? claimWorkerCacheLane(
-							launch.lease.leaseId,
-							sha256Hex(
-								JSON.stringify([
-									lifecycle.connection.connection.id,
-									lifecycle.connection.wireModelId,
-									lifecycle.toolSignature,
-									lifecycle.systemPrompt,
-								]),
-							),
-						)
-					: null;
 			if (lane === null) return (placement?.spawn ?? spawnWorker)(attempt.spec, spawnOptions);
 			try {
 				const started = (placement?.spawn ?? spawnWorker)({ ...attempt.spec, cacheLane: lane.lane }, spawnOptions);
@@ -222,22 +222,35 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			// The handle returns now; only the worker's start waits for the leader, so a slow leader holds no caller.
 			const group = prefixClaim.group;
 			heldFollower = true;
+			let followerLane: { lane: number; release: () => void } | null = null;
+			const canceledBeforeSpawn = (): boolean =>
+				rt.control.canceledControlRoots.has(rt.control.controlRootOf(req.runIdHint ?? "", launch.lease.assignmentId)) ||
+				preparation?.signal?.aborted === true;
 			worker = startAfterPrefixHold(
 				async (signal) => {
 					const hold = await waitForPrefixLeader(group, {
 						signal: preparation?.signal ? AbortSignal.any([signal, preparation.signal]) : signal,
 					});
-					if (hold?.role !== "follower") return;
-					timing.prefixHoldMs = hold.heldMs;
-					timing.prefixLeaderRunId = hold.leaderRunId;
+					if (hold?.role === "follower") {
+						timing.prefixHoldMs = hold.heldMs;
+						timing.prefixLeaderRunId = hold.leaderRunId;
+					}
+					if (signal.aborted || canceledBeforeSpawn()) return;
+					followerLane = await claimLane();
+					if (signal.aborted || canceledBeforeSpawn()) {
+						followerLane?.release();
+						followerLane = null;
+					}
 				},
 				() => {
-					if (
-						rt.control.canceledControlRoots.has(rt.control.controlRootOf(req.runIdHint ?? "", launch.lease.assignmentId)) ||
-						preparation?.signal?.aborted === true
-					)
+					if (canceledBeforeSpawn()) {
+						followerLane?.release();
+						followerLane = null;
 						return null;
-					const started = spawnNow();
+					}
+					const lane = followerLane;
+					followerLane = null;
+					const started = spawnNow(lane);
 					timing.workerSpawnedAt = new Date(now()).toISOString();
 					return started;
 				},
@@ -250,7 +263,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					attempt.onFollowerStarted?.(started);
 				},
 			);
-		} else worker = spawnNow();
+		} else {
+			const lane = await claimLane();
+			if (preparation?.signal?.aborted === true) {
+				lane?.release();
+				preparation.signal.throwIfAborted();
+			}
+			worker = spawnNow(lane);
+		}
 	} catch (error) {
 		attempt.modelRoute?.close();
 		restorePeerOverlay();

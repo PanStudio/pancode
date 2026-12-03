@@ -17,9 +17,9 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { sha256Hex } from "../../core/hash.js";
-import { gitVia } from "../../core/internal-git-run.js";
+import { withoutRepositoryEnv } from "../../core/internal-git.js";
+import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
-import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { enumerateWorkspaceFilesAsync } from "../../core/workspace-files.js";
 import { captureProjectSurface } from "../../core/workspace-trust.js";
@@ -137,20 +137,26 @@ function headStamp(root: string): string {
 	].join("|");
 }
 
-/** The commit at `root`, through safe-exec off the caller's thread, and asked again only after HEAD or its ref changes. */
+/** The commit at `root`, off the caller's thread without commit-attribution probes, asked again only after HEAD moves. */
 async function headCommit(root: string, signal: AbortSignal): Promise<string> {
 	const stamp = headStamp(root);
 	const known = heads.get(root);
 	if (known?.stamp === stamp) return known.head;
-	const result = await gitVia(runCommandVector, ["-C", root, "rev-parse", "HEAD"], {
-		cwd: root,
-		workspaceRoot: root,
-		timeoutMs: HEAD_TIMEOUT_MS,
-		maxOutputBytes: 4_096,
-		signal,
-	});
+	let head = "uncommitted";
+	try {
+		const { stdout } = await gitExecFileAsync(["-C", root, "rev-parse", "HEAD"], {
+			cwd: root,
+			encoding: "utf8",
+			timeout: HEAD_TIMEOUT_MS,
+			maxBuffer: 4_096,
+			env: withoutRepositoryEnv(),
+			signal,
+		});
+		head = stdout.trim() || "uncommitted";
+	} catch {
+		signal.throwIfAborted();
+	}
 	signal.throwIfAborted();
-	const head = result.exitCode === 0 ? result.stdout.trim() || "uncommitted" : "uncommitted";
 	heads.set(root, { stamp, head });
 	return head;
 }

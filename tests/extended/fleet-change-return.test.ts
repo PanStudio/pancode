@@ -78,7 +78,7 @@ process.exit(result.status??1);
 	afterEach(() => env.restore());
 
 	it("imports an allowed commit only into the task tree before guarded application and cleanup", async () => {
-		const worktree = createTaskWorktree(client, "allowed");
+		const worktree = await createTaskWorktree(client, "allowed");
 		const remote = await prepareFleetChangeReturn(node, worktree);
 		const remotePath = worktree.path.replace(client, server);
 		const content = "export const add = (a, b) => Number(a) + Number(b);\n";
@@ -131,7 +131,7 @@ process.exit(result.status??1);
 		git(client, "config", "committer.email", "ob@example.invalid");
 		setGitCommitAttributionEnabled(true);
 		const importOne = async (label: string) => {
-			const worktree = createTaskWorktree(client, label);
+			const worktree = await createTaskWorktree(client, label);
 			const remote = await prepareFleetChangeReturn(node, worktree);
 			writeFileSync(join(worktree.path.replace(client, server), `${label}.txt`), `${label}\n`);
 			const { commit } = await importFleetChanges(remote, null, [worktree.path], []);
@@ -163,7 +163,7 @@ process.exit(result.status??1);
 	});
 
 	it("refuses a changed node baseline before creating a remote branch", async () => {
-		const worktree = createTaskWorktree(client, "wrong-base");
+		const worktree = await createTaskWorktree(client, "wrong-base");
 		writeFileSync(join(server, "math.js"), "export const add = () => 0;\n");
 		git(server, "add", ".");
 		git(server, "-c", "user.name=Contract", "-c", "user.email=contract@example.invalid", "commit", "-qm", "changed base");
@@ -173,7 +173,7 @@ process.exit(result.status??1);
 	});
 
 	it("refuses a path outside the permit and preserves the remote branch and worktree", async () => {
-		const worktree = createTaskWorktree(client, "outside-permit");
+		const worktree = await createTaskWorktree(client, "outside-permit");
 		const remote = await prepareFleetChangeReturn(node, worktree);
 		const remotePath = worktree.path.replace(client, server);
 		writeFileSync(join(remotePath, "outside.txt"), "preserve this rejected change\n");

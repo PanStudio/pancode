@@ -244,7 +244,7 @@ export async function workerSandboxForAsync(input: {
 	const isolatedTarget = input.req.taskWorktree ?? competeWorktreeTarget;
 	const sharedDeps =
 		isolatedTarget !== undefined && mode !== "off" && input.envelope.sandbox.backend !== "none"
-			? shareWorktreeDependencies(isolatedTarget)
+			? await shareWorktreeDependencies(isolatedTarget)
 			: { readOnlyRoots: [], sharedVenv: false };
 	const homeReads = input.settings !== undefined ? homeReadList(input.settings.safety.homeReads, "workers") : undefined;
 	const egressSettings = input.settings?.safety.egress.workers;

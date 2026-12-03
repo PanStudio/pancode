@@ -700,7 +700,7 @@ describe("dispatch member controls", () => {
 		git("config", "user.name", "t");
 		git("add", ".");
 		git("commit", "-q", "-m", "init");
-		const worktree = createTaskWorktree(repo, "member-withheld");
+		const worktree = await createTaskWorktree(repo, "member-withheld");
 		const cardOpened = deferred<void>();
 		const cardAnswer = deferred<void>();
 		const f = await fixture(

@@ -346,7 +346,7 @@ export async function withCleanCommitCheckout<T>(
 				if (isCanonicalWorktreePathInside(checkoutPath, target)) await rm(target, { recursive: true, force: true });
 			}
 		}
-		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
+		const sharedDeps = await shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
 		const baseSandbox = hostVerificationSandbox(options.settings, { path: checkoutPath, root: canonicalRoot });
 		const shellSandbox: MainSandboxPolicy | undefined =
 			baseSandbox === undefined || sharedDeps.readOnlyRoots.length === 0

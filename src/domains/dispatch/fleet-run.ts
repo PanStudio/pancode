@@ -20,7 +20,7 @@ import { telemetryContext } from "../../core/telemetry/context.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../core/telemetry/paths.js";
 import { sumPricing, sumRunSpend, sumRunTokens } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { gitCheckoutRoot } from "../../tools/task-worktree.js";
+import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
 import { normalizeLedgerId } from "../agentives/index.js";
 import { activeDecisionRefs } from "../session/decision-board.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
@@ -101,7 +101,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 	if (refusal !== null) throw new Error(refusal);
 	if (input.plan.isolation !== "worktree") return executeFleetRunIn(input, { root: input.workspaceRoot });
 	// A `worktree` playbook runs every step in one task worktree and never writes the operator's checkout.
-	const worktree = openFleetTaskWorktree({
+	const worktree = await openFleetTaskWorktree({
 		workspaceRoot: input.workspaceRoot,
 		fleetRootId: input.fleetRootId,
 		...(input.resume !== undefined ? { resumeWorktree: input.resume.record.worktree ?? input.resume.record.id } : {}),
@@ -162,7 +162,7 @@ async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPla
 	// A fleet holds the checkout's writer set for its whole run; another fleet or another process's writer there queues
 	// it until the fleet run wall clock passes (DESIGN 4.5).
 	const lease = await joinWriterSet({
-		checkout: gitCheckoutRoot(place.root) ?? place.root,
+		checkout: (await gitCheckoutRootAsync(place.root)) ?? place.root,
 		member: {
 			group: input.fleetRootId,
 			roots: null,

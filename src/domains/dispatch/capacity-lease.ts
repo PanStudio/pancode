@@ -568,17 +568,18 @@ export function claimLeaseCacheLane(
 	leaseId: string,
 	key: string,
 	options: { nowMs?: number; probe?: LeaseOwnerProbe } = {},
-): number | null {
-	return withStateFileLockSync(capacityStateLockPath(), () => {
-		const file = readCapacityStateUnsafe();
+): Promise<number | null> {
+	return updateCapacityStateAsync((file) => {
+		const beforeLeases = file.leases.length;
+		const beforeLanes = file.cacheLanes?.length ?? 0;
 		reclaim(file, options.nowMs ?? Date.now(), options.probe ?? defaultProbe);
+		const reclaimed = file.leases.length !== beforeLeases || (file.cacheLanes?.length ?? 0) !== beforeLanes;
 		const lease = file.leases.find((entry) => entry.leaseId === leaseId);
-		if (lease === undefined) return null;
-		if (lease.cacheLane?.key === key) return lease.cacheLane.lane;
+		if (lease === undefined) return { result: null, changed: reclaimed };
+		if (lease.cacheLane?.key === key) return { result: lease.cacheLane.lane, changed: reclaimed };
 		delete lease.cacheLane;
 		lease.cacheLane = { key, lane: lowestFreeCacheLane(file, key) };
-		writeCapacityStateUnsafe(file);
-		return lease.cacheLane.lane;
+		return { result: lease.cacheLane.lane, changed: true };
 	});
 }
 

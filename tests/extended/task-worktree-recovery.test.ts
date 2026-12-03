@@ -78,8 +78,8 @@ describe("task worktree restart recovery", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("records the owner lease, the apply mode, and an active state on the claim", () => {
-		const task = createTaskWorktree(root, "run-claim", undefined, "preserve");
+	it("records the owner lease, the apply mode, and an active state on the claim", async () => {
+		const task = await createTaskWorktree(root, "run-claim", undefined, "preserve");
 		const marker = readMarker(task);
 		strictEqual(marker.version, 2);
 		strictEqual(marker.state, "active");
@@ -88,8 +88,8 @@ describe("task worktree restart recovery", () => {
 		ok(!Number.isNaN(Date.parse(marker.createdAt as string)));
 	});
 
-	it("removes a dead owner's worktree, branch, and claim when it holds no work", () => {
-		const task = createTaskWorktree(root, "run-clean");
+	it("removes a dead owner's worktree, branch, and claim when it holds no work", async () => {
+		const task = await createTaskWorktree(root, "run-clean");
 		crash(task);
 		const result = recoverTaskWorktrees(root);
 		deepStrictEqual(result, { removed: ["run-clean"], preserved: [], failed: [] });
@@ -99,8 +99,8 @@ describe("task worktree restart recovery", () => {
 		strictEqual(git(root, "worktree", "list", "--porcelain").includes("run-clean"), false);
 	});
 
-	it("preserves a dead owner's uncommitted files, names them once, and never merges", () => {
-		const task = createTaskWorktree(root, "run-dirty");
+	it("preserves a dead owner's uncommitted files, names them once, and never merges", async () => {
+		const task = await createTaskWorktree(root, "run-dirty");
 		writeFileSync(join(task.path, "new.txt"), "work\n");
 		crash(task);
 		const result = recoverTaskWorktrees(root);
@@ -116,8 +116,8 @@ describe("task worktree restart recovery", () => {
 		strictEqual(existsSync(task.path), true);
 	});
 
-	it("preserves a dead owner's commits", () => {
-		const task = createTaskWorktree(root, "run-committed");
+	it("preserves a dead owner's commits", async () => {
+		const task = await createTaskWorktree(root, "run-committed");
 		writeFileSync(join(task.path, "a.txt"), "changed\n");
 		git(task.path, "-c", "user.name=w", "-c", "user.email=w@local", "commit", "-qam", "work");
 		crash(task);
@@ -127,14 +127,14 @@ describe("task worktree restart recovery", () => {
 		deepStrictEqual(branches(), ["pancode/task/run-committed"]);
 	});
 
-	it("puts back a file PanCode overlaid when its run died before restoring it", () => {
-		const finished = createTaskWorktree(root, "run-overlay-done");
+	it("puts back a file PanCode overlaid when its run died before restoring it", async () => {
+		const finished = await createTaskWorktree(root, "run-overlay-done");
 		const overlay = overlayTaskWorktree(finished, [{ file: "a.txt", content: "compiled rules\n" }]);
 		deepStrictEqual(readMarker(finished).overlay, ["a.txt"]);
 		restoreTaskWorktreeOverlay(overlay);
 		strictEqual(readMarker(finished).overlay, undefined);
 
-		const task = createTaskWorktree(root, "run-overlay-died");
+		const task = await createTaskWorktree(root, "run-overlay-died");
 		overlayTaskWorktree(task, [{ file: "a.txt", content: "compiled rules\n" }]);
 		writeFileSync(join(task.path, "new.txt"), "work\n");
 		crash(task);
@@ -146,9 +146,9 @@ describe("task worktree restart recovery", () => {
 		strictEqual(readFileSync(join(task.path, "new.txt"), "utf8"), "work\n");
 	});
 
-	it("preserves a worktree whose HEAD left the task branch without committing onto the other branch (F5)", () => {
+	it("preserves a worktree whose HEAD left the task branch without committing onto the other branch (F5)", async () => {
 		for (const apply of ["preserve", "merge"] as const) {
-			const task = createTaskWorktree(root, `run-moved-${apply}`, undefined, apply);
+			const task = await createTaskWorktree(root, `run-moved-${apply}`, undefined, apply);
 			git(task.path, "switch", "-q", "-c", `other-${apply}`);
 			writeFileSync(join(task.path, "worker.txt"), "w\n");
 			const receipt = applyTaskWorktree({ worktree: task, apply, authoredPaths: [join(task.path, "worker.txt")] });
@@ -162,9 +162,9 @@ describe("task worktree restart recovery", () => {
 		}
 	});
 
-	it("merges only the previewed commit: a pinned merge refuses a branch that moved or a tree that changed", () => {
-		const prepare = (runId: string) => {
-			const task = createTaskWorktree(root, runId, undefined, "merge");
+	it("merges only the previewed commit: a pinned merge refuses a branch that moved or a tree that changed", async () => {
+		const prepare = async (runId: string) => {
+			const task = await createTaskWorktree(root, runId, undefined, "merge");
 			writeFileSync(join(task.path, `${runId}.txt`), "w\n");
 			const preview = applyTaskWorktree({
 				worktree: task,
@@ -175,7 +175,7 @@ describe("task worktree restart recovery", () => {
 			return { task, commit: preview.commit, preview: previewTaskWorktree(task, preview.commit) };
 		};
 
-		const clean = prepare("run-pinned-clean");
+		const clean = await prepare("run-pinned-clean");
 		const landed = applyTaskWorktree({
 			worktree: clean.task,
 			apply: "merge",
@@ -200,7 +200,7 @@ describe("task worktree restart recovery", () => {
 		strictEqual(readFileSync(join(vendor, "src", "worker.txt"), "utf8"), "after preview\n");
 		ok(existsSync(markerPath(clean.task)) && branches().includes(clean.task.branch));
 
-		const dirty = prepare("run-pinned-dirty");
+		const dirty = await prepare("run-pinned-dirty");
 		writeFileSync(join(dirty.task.path, "late.txt"), "late\n");
 		const dirtyRefusal = applyTaskWorktree({
 			worktree: dirty.task,
@@ -215,7 +215,7 @@ describe("task worktree restart recovery", () => {
 		strictEqual(git(root, "rev-parse", dirty.task.branch), dirty.commit, "the refusal commits nothing new");
 		ok(!existsSync(join(root, `${dirty.task.runId}.txt`)), "the previewed work was not merged either");
 
-		const moved = prepare("run-pinned-moved");
+		const moved = await prepare("run-pinned-moved");
 		writeFileSync(join(moved.task.path, "more.txt"), "more\n");
 		git(moved.task.path, "add", "-A");
 		git(moved.task.path, "-c", "user.name=w", "-c", "user.email=w@local", "commit", "-qm", "more");
@@ -231,8 +231,8 @@ describe("task worktree restart recovery", () => {
 		ok(!existsSync(join(root, `${moved.task.runId}.txt`)));
 	});
 
-	it("commits tracked edits, tool-authored and worker-staged new files, and reports byproducts including files created during commit", () => {
-		const task = createTaskWorktree(root, "run-authored", undefined, "merge");
+	it("commits tracked edits, tool-authored and worker-staged new files, and reports byproducts including files created during commit", async () => {
+		const task = await createTaskWorktree(root, "run-authored", undefined, "merge");
 		writeFileSync(join(task.path, "a.txt"), "fixed\n");
 		writeFileSync(join(task.path, "tool.txt"), "written by edit\n");
 		writeFileSync(join(task.path, "staged.txt"), "made by a shell, staged by the worker\n");
@@ -289,9 +289,9 @@ process.stdin.on('end', () => {
 		strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "fixed\n");
 	});
 
-	it("keeps a merged worktree holding a file created after the commit and names it, and removes one holding only what it reported", () => {
-		const merge = (runId: string) => {
-			const task = createTaskWorktree(root, runId, undefined, "merge");
+	it("keeps a merged worktree holding a file created after the commit and names it, and removes one holding only what it reported", async () => {
+		const merge = async (runId: string) => {
+			const task = await createTaskWorktree(root, runId, undefined, "merge");
 			writeFileSync(join(task.path, "byproduct.txt"), "reported\n");
 			let accounted: TaskWorktreePreview | undefined;
 			const receipt = applyTaskWorktree({
@@ -306,12 +306,12 @@ process.stdin.on('end', () => {
 			return { task, receipt, accounted };
 		};
 
-		const reported = merge("run-cleanup-reported");
+		const reported = await merge("run-cleanup-reported");
 		strictEqual(taskWorktreePreviewDrift(reported.task, reported.accounted), null);
 		strictEqual(cleanupAccountedTaskWorktree(reported.task, reported.accounted), null);
 		ok(!existsSync(reported.task.path) && !branches().includes(reported.task.branch));
 
-		const raced = merge("run-cleanup-raced");
+		const raced = await merge("run-cleanup-raced");
 		writeFileSync(join(raced.task.path, "late.txt"), "from a background process\n");
 		writeFileSync(join(raced.task.path, "byproduct.txt"), "changed after reporting\n");
 		const drift = cleanupAccountedTaskWorktree(raced.task, raced.accounted);
@@ -325,7 +325,7 @@ process.stdin.on('end', () => {
 		strictEqual((JSON.parse(readFileSync(markerPath(raced.task), "utf8")) as { state: string }).state, "settled");
 	});
 
-	it("withholds a merge when the checkout left its dispatch branch or no longer holds the task's base", () => {
+	it("withholds a merge when the checkout left its dispatch branch or no longer holds the task's base", async () => {
 		const commitOn = (cwd: string, file: string): void => {
 			writeFileSync(join(cwd, file), "w\n");
 			git(cwd, "add", "-A");
@@ -334,7 +334,7 @@ process.stdin.on('end', () => {
 		const mainTip = git(root, "rev-parse", "main");
 		git(root, "switch", "-q", "-c", "feature-a");
 		commitOn(root, "unfinished.txt");
-		const switched = createTaskWorktree(root, "run-dest-switched", undefined, "merge");
+		const switched = await createTaskWorktree(root, "run-dest-switched", undefined, "merge");
 		strictEqual(switched.sourceBranch, "feature-a");
 		writeFileSync(join(switched.path, "task.txt"), "t\n");
 		git(root, "switch", "-q", "main");
@@ -352,7 +352,7 @@ process.stdin.on('end', () => {
 
 		// Same branch name, but its history no longer holds the base the task was cut from.
 		git(root, "switch", "-q", "feature-a");
-		const rewound = createTaskWorktree(root, "run-dest-rewound", undefined, "merge");
+		const rewound = await createTaskWorktree(root, "run-dest-rewound", undefined, "merge");
 		writeFileSync(join(rewound.path, "task.txt"), "t\n");
 		git(root, "reset", "-q", "--hard", mainTip);
 		const lost = applyTaskWorktree({
@@ -369,14 +369,14 @@ process.stdin.on('end', () => {
 		ok(branches().includes(rewound.branch));
 	});
 
-	it("an operator discard whose branch deletion fails reports the branch kept and releases the claim", () => {
-		const done = createTaskWorktree(root, "run-discard-done", undefined, "merge");
+	it("an operator discard whose branch deletion fails reports the branch kept and releases the claim", async () => {
+		const done = await createTaskWorktree(root, "run-discard-done", undefined, "merge");
 		writeFileSync(join(done.path, "w.txt"), "w\n");
 		applyTaskWorktree({ worktree: done, apply: "preserve", authoredPaths: [join(done.path, "w.txt")] });
 		deepStrictEqual(discardTaskWorktree(done), { outcome: "discarded", claimReleased: true });
 		ok(!existsSync(done.path) && !existsSync(markerPath(done)) && !branches().includes(done.branch));
 
-		const partial = createTaskWorktree(root, "run-discard-partial", undefined, "merge");
+		const partial = await createTaskWorktree(root, "run-discard-partial", undefined, "merge");
 		writeFileSync(join(partial.path, "w.txt"), "w\n");
 		applyTaskWorktree({ worktree: partial, apply: "preserve", authoredPaths: [join(partial.path, "w.txt")] });
 		// A stale ref lock makes `git branch -D` fail after the worktree is gone.
@@ -389,7 +389,7 @@ process.stdin.on('end', () => {
 		ok(branches().includes(partial.branch), "the branch holding the work is preserved");
 
 		// A pinned discard removes nothing when work arrived after the preview.
-		const late = createTaskWorktree(root, "run-discard-late", undefined, "merge");
+		const late = await createTaskWorktree(root, "run-discard-late", undefined, "merge");
 		writeFileSync(join(late.path, "w.txt"), "w\n");
 		const lateCommit = applyTaskWorktree({
 			worktree: late,
@@ -409,37 +409,37 @@ process.stdin.on('end', () => {
 		deepStrictEqual(discardTaskWorktree(late, latePreview), { outcome: "discarded", claimReleased: true });
 
 		// A branch already gone needs no `git branch -D`: the outcome is what the steps did.
-		const gone = createTaskWorktree(root, "run-discard-gone", undefined, "merge");
+		const gone = await createTaskWorktree(root, "run-discard-gone", undefined, "merge");
 		git(gone.path, "checkout", "-q", "--detach");
 		git(root, "branch", "-D", gone.branch);
 		deepStrictEqual(discardTaskWorktree(gone), { outcome: "discarded", claimReleased: true });
 	});
 
-	it("never touches a live owner", () => {
-		const task = createTaskWorktree(root, "run-live");
+	it("never touches a live owner", async () => {
+		const task = await createTaskWorktree(root, "run-live");
 		deepStrictEqual(recoverTaskWorktrees(root), { removed: [], preserved: [], failed: [] });
 		strictEqual(existsSync(task.path), true);
 		strictEqual(readMarker(task).state, "active");
 		deepStrictEqual(listPreservedTaskWorktrees(root), []);
 	});
 
-	it("reads a live PID under another birth token as a reused PID, so the owner is gone", () => {
-		const task = createTaskWorktree(root, "run-reused");
+	it("reads a live PID under another birth token as a reused PID, so the owner is gone", async () => {
+		const task = await createTaskWorktree(root, "run-reused");
 		crash(task, { pid: process.pid, birthToken: "linux:1" });
 		deepStrictEqual(recoverTaskWorktrees(root).removed, ["run-reused"]);
 	});
 
-	it("fails closed: an owner on another host, a version 1 claim, and a foreign claim all stay", () => {
-		const remote = createTaskWorktree(root, "run-remote");
+	it("fails closed: an owner on another host, a version 1 claim, and a foreign claim all stay", async () => {
+		const remote = await createTaskWorktree(root, "run-remote");
 		const remoteMarker = readMarker(remote);
 		writeFileSync(
 			markerPath(remote),
 			JSON.stringify({ ...remoteMarker, owner: { host: "elsewhere.invalid", pid: exitedPid(), birthToken: "linux:1" } }),
 		);
-		const legacy = createTaskWorktree(root, "run-legacy");
+		const legacy = await createTaskWorktree(root, "run-legacy");
 		const { owner: _owner, state: _state, ...v1 } = readMarker(legacy);
 		writeFileSync(markerPath(legacy), JSON.stringify({ ...v1, version: 1 }));
-		const foreign = createTaskWorktree(root, "run-foreign");
+		const foreign = await createTaskWorktree(root, "run-foreign");
 		crash(foreign);
 		writeFileSync(markerPath(foreign), JSON.stringify({ ...readMarker(foreign), root: "/somewhere/else" }));
 
@@ -449,8 +449,8 @@ process.stdin.on('end', () => {
 		deepStrictEqual(listPreservedTaskWorktrees(root), []);
 	});
 
-	it("leaves a settled worktree alone after its owner exits, and doctor lists it with the commands to drop it", () => {
-		const task = createTaskWorktree(root, "run-settled", undefined, "preserve");
+	it("leaves a settled worktree alone after its owner exits, and doctor lists it with the commands to drop it", async () => {
+		const task = await createTaskWorktree(root, "run-settled", undefined, "preserve");
 		writeFileSync(join(task.path, "kept.txt"), "kept\n");
 		strictEqual(
 			applyTaskWorktree({ worktree: task, apply: "preserve", authoredPaths: [join(task.path, "kept.txt")] }).applied,
@@ -461,7 +461,7 @@ process.stdin.on('end', () => {
 		strictEqual(readMarker(task).state, "settled");
 		deepStrictEqual(recoverTaskWorktrees(root), { removed: [], preserved: [], failed: [] });
 
-		const abandoned = createTaskWorktree(root, "run-abandoned");
+		const abandoned = await createTaskWorktree(root, "run-abandoned");
 		writeFileSync(join(abandoned.path, "x.txt"), "x\n");
 		crash(abandoned);
 		recoverTaskWorktrees(root);
@@ -487,8 +487,8 @@ process.stdin.on('end', () => {
 		);
 	});
 
-	it("discards an idle canceled worktree with its branch and claim, and keeps one that holds any work", () => {
-		const idle = createTaskWorktree(root, "run-idle");
+	it("discards an idle canceled worktree with its branch and claim, and keeps one that holds any work", async () => {
+		const idle = await createTaskWorktree(root, "run-idle");
 		strictEqual(discardIdleTaskWorktree(idle), true);
 		strictEqual(existsSync(idle.path), false);
 		strictEqual(existsSync(markerPath(idle)), false);
@@ -511,7 +511,7 @@ process.stdin.on('end', () => {
 			},
 		};
 		for (const [runId, work] of Object.entries(held)) {
-			const task = createTaskWorktree(root, runId);
+			const task = await createTaskWorktree(root, runId);
 			work(task);
 			strictEqual(discardIdleTaskWorktree(task), false, runId);
 			ok(existsSync(task.path), runId);
