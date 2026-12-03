@@ -464,4 +464,78 @@ describe("failed mutating tool call holds later mutations in the same response (
 			deepStrictEqual(results.get(id), { text: "held: an earlier change in this response failed", isError: true });
 		}
 	});
+
+	it("does not hold or serialize pure check batches with scratch redirects and read-only substitutions (item 303)", async () => {
+		const ran: string[] = [];
+		let active = 0;
+		let maxActive = 0;
+		const makeTool = (name: string, failIds: ReadonlySet<string> = new Set()): AgentTool<typeof anyArgs> => ({
+			name,
+			label: name,
+			description: name,
+			parameters: anyArgs,
+			async execute(id) {
+				ran.push(id);
+				active += 1;
+				if (active > maxActive) maxActive = active;
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				active -= 1;
+				return failIds.has(id)
+					? { content: [{ type: "text", text: `failed:${id}` }], details: {}, isError: true }
+					: { content: [{ type: "text", text: `ok:${id}` }], details: {} };
+			},
+		});
+		const run = fixture(
+			[
+				assistant(
+					[
+						call("t1", "bash", { command: "pnpm run test:file $(cat f1) > $TMPDIR/t1.log 2>&1; grep FAIL $TMPDIR/t1.log" }),
+						call("t2", "bash", { command: "pnpm run test:file $(cat f2) > $TMPDIR/t2.log 2>&1; grep FAIL $TMPDIR/t2.log" }),
+						call("t3", "bash", { command: "pnpm run test:file a.test.ts 2>&1 | tee $TMPDIR/t3.log | grep FAIL" }),
+					],
+					"toolUse",
+				),
+				assistant(
+					[
+						call("e1", "edit", { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] }),
+						call("c-ok", "bash", { command: "pnpm run test:file $(cat f) > $TMPDIR/t.log 2>&1; grep FAIL $TMPDIR/t.log" }),
+						call("b-sub-mut", "bash", { command: "pnpm run test:file $(rm src/a.ts) > $TMPDIR/t.log 2>&1" }),
+						call("b-ws-redir", "bash", { command: "pnpm run test:file a.test.ts > src/out.ts 2>&1" }),
+						call("b-esc-redir", "bash", { command: "pnpm run test:file a.test.ts > $TMPDIR/../src/out.ts 2>&1" }),
+						call("b-sub-redir", "bash", { command: "pnpm run test:file a.test.ts > $(echo /tmp/t.log) 2>&1" }),
+						call("b-snap", "bash", { command: "pnpm test -u > $TMPDIR/t.log 2>&1" }),
+					],
+					"toolUse",
+				),
+				done(),
+			],
+			{
+				initialState: {
+					model: MODEL,
+					thinkingLevel: "off",
+					systemPrompt: "test",
+					tools: [makeTool("bash", new Set(["t1"])), makeTool("edit", new Set(["e1"]))],
+				},
+			},
+		);
+
+		await run.agent.prompt("run test batches");
+		strictEqual(maxActive, 3);
+		deepStrictEqual(ran, ["t1", "t2", "t3", "e1", "c-ok"]);
+		const results = new Map(
+			run.agent.state.messages
+				.filter((m) => m.role === "toolResult")
+				.map((m) => [
+					m.toolCallId,
+					{ text: m.content.map((b) => (b.type === "text" ? b.text : "")).join(""), isError: m.isError },
+				]),
+		);
+		deepStrictEqual(results.get("t1"), { text: "failed:t1", isError: true });
+		deepStrictEqual(results.get("t2"), { text: "ok:t2", isError: false });
+		deepStrictEqual(results.get("t3"), { text: "ok:t3", isError: false });
+		deepStrictEqual(results.get("c-ok"), { text: "ok:c-ok", isError: false });
+		for (const id of ["b-sub-mut", "b-ws-redir", "b-esc-redir", "b-sub-redir", "b-snap"]) {
+			deepStrictEqual(results.get(id), { text: "held: an earlier change in this response failed", isError: true }, id);
+		}
+	});
 });

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
@@ -11,7 +12,7 @@ import {
 	PRIVILEGE_VALUE_OPTIONS,
 } from "./command-token.js";
 import { collectRedirectTargets, isInterestingWriteTarget } from "./command-write-targets.js";
-import { readOnlyInspectionStep } from "./read-only-steps.js";
+import { READ_ONLY_INSPECTION_REFUSALS, readOnlyInspectionStep } from "./read-only-steps.js";
 import type { CheckCommandShape } from "./shell-command-verdict.js";
 import {
 	COMPOUND_COMMAND_WORDS,
@@ -19,11 +20,12 @@ import {
 	isCheckStep,
 	LIST_BENDING_BUILTINS,
 	SHELL_STATE_BUILTINS,
+	shellCommandVerdict,
 	shellGitCwd,
 	stepGitCwd,
 	stepVerdict,
 } from "./shell-command-verdict.js";
-import { scanShellLike, shellCommandArguments } from "./shell-scan.js";
+import { scanShellLike, shellCommandArguments, shellCommandWords } from "./shell-scan.js";
 import type { ShellStep } from "./shell-segments.js";
 import {
 	expandedShellSegments,
@@ -33,6 +35,61 @@ import {
 	shellSteps,
 } from "./shell-segments.js";
 import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-match.js";
+
+function stepHasOpaqueSubstitution(step: ShellStep, check: boolean, gitHelpersConfigured: boolean): boolean {
+	if (!step.tokens.some((token) => (token.substitutions?.length ?? 0) > 0)) return false;
+	const words = shellCommandWords(step.tokens);
+	const wordSet = new Set(words);
+	if (
+		step.tokens.some(
+			(token) =>
+				(token.substitutions?.length ?? 0) > 0 &&
+				(!wordSet.has(token) ||
+					(token.substitutions ?? []).some(
+						(script) => shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
+					)),
+		)
+	)
+		return true;
+	if (step.index === null) return false;
+	if ((words[step.index]?.substitutions?.length ?? 0) > 0) return true;
+	if (step.check !== null && (words[step.check]?.substitutions?.length ?? 0) > 0) return true;
+	if (check) return false;
+	const executable = step.argv[step.index] ?? "";
+	return executable !== "export" && READ_ONLY_INSPECTION_REFUSALS.get(executable)?.length !== 0;
+}
+
+function isScratchCheckTarget(target: string): boolean {
+	const tmpVar = /^\$(?:TMPDIR|\{TMPDIR\})\/(.+)$/u.exec(target);
+	if (tmpVar !== null) {
+		const rest = tmpVar[1] ?? "";
+		if (/[$`]/u.test(rest)) return false;
+		const normalized = path.posix.normalize(rest);
+		return normalized !== ".." && !normalized.startsWith("../") && !normalized.startsWith("/");
+	}
+	if (/[$`~]/u.test(target)) return false;
+	if (target.startsWith("/tmp/")) {
+		const normalized = path.posix.normalize(target);
+		return normalized.startsWith("/tmp/") && normalized.length > "/tmp/".length;
+	}
+	if (path.isAbsolute(target)) {
+		const tmp = path.resolve(tmpdir());
+		return isSameOrDescendant(path.resolve(target), tmp) && !isSameOrDescendant(process.cwd(), tmp);
+	}
+	return false;
+}
+
+/**
+ * Whether a recognized check command only runs read-only checks, inspections, read-only substitutions, and scratch
+ * or `.log` check outputs, so the engine's mutation hold neither serializes parallel check batches nor holds sibling
+ * checks after a non-zero exit such as `grep` exit 1 (item 303).
+ */
+export function isPureCheckCommand(command: string): boolean {
+	const logs = checkLogTargets(command);
+	const isOutput = (target: string) =>
+		isScratchCheckTarget(target) || (logs.has(target) && /\.log$/u.test(target) && !/[$`]/u.test(target));
+	return checkCommandShape(command, false, isOutput, undefined, undefined, "", undefined, true) === "pure";
+}
 
 /**
  * `isOutput` says a redirect or `tee` target is a log the check's output lands in, not part of the tree (x4-2), so
@@ -50,6 +107,7 @@ export function checkCommandShape(
 	/** The directory the check runs in ({@link checkLogTargets}). */
 	directory = "",
 	recorderCwd?: string,
+	allowReadOnlySubstitutions = false,
 ): CheckCommandShape | null {
 	const tokens = scanShellLike(command, true);
 	const parsed = shellSteps(tokens);
@@ -87,7 +145,10 @@ export function checkCommandShape(
 			hasUnparsedShellScript(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0)),
 	);
 	const opaque =
-		tokens.some((token) => token.substitutions !== undefined || token.hiddenContent === true || token.unterminated) ||
+		tokens.some((token) => token.hiddenContent === true || token.unterminated) ||
+		(allowReadOnlySubstitutions
+			? parsed.some((step, index) => stepHasOpaqueSubstitution(step, isCheck(step, index), gitHelpersConfigured))
+			: tokens.some((token) => token.substitutions !== undefined)) ||
 		hasUnparsedStep;
 	if (opaque) return "mixed";
 	let lastChange = steps.length - 1;
