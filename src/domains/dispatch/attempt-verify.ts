@@ -49,6 +49,7 @@ import {
 import { receiptAssurance } from "./run-settlement.js";
 import { snapshotToolStats } from "./tool-stats.js";
 import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
+import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
@@ -334,8 +335,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	);
 	const assurance = receiptAssurance({
 		quality: assuranceQuality,
-		validationGrounding:
-			validationGrounding === null ? null : { ...validationGrounding, ungrounded: [...validationGrounding.ungrounded] },
+		validationGrounding: validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),
 		...(hostVerification !== undefined ? { hostVerification } : {}),
 		verification:
 			hostVerification === undefined

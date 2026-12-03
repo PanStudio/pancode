@@ -149,23 +149,34 @@ export function createAppPanes(scope: ApplicationScope) {
 	});
 	// A turn whose main agent ran a tool that can change files reruns the board's shown view at turn end.
 	let turnMayHaveWritten = false;
-	const stopBoardTurnWatch = boardDock
-		? [
-				deps.bus.subscribe("tool.settled", (payload, context) => {
-					if (context?.agent.role === "main" && payload.outcome === "ok" && toolMayChangeFiles(payload.tool))
-						turnMayHaveWritten = true;
-				}),
-				deps.bus.subscribe("turn.settled", (_payload, context) => {
-					if (context?.agent.role !== "main" || !turnMayHaveWritten) return;
+	const stopBoardTurnWatch: Array<() => void> = [];
+	if (boardDock) {
+		stopBoardTurnWatch.push(
+			deps.bus.subscribe("tool.settled", (payload, context) => {
+				if (context?.agent.role === "main" && payload.outcome === "ok" && toolMayChangeFiles(payload.tool))
+					turnMayHaveWritten = true;
+			}),
+			deps.bus.subscribe("turn.settled", (_payload, context) => {
+				if (context?.agent.role !== "main" || !turnMayHaveWritten) return;
+				turnMayHaveWritten = false;
+				boardDock.turnChangedFiles();
+			}),
+			// The core views read what the board-facts pass stored, which lands after turn.settled.
+			deps.bus.subscribe("board.facts_stored", () => boardDock.factsStored()),
+		);
+	}
+	if (boardDock || watchPane) {
+		// A new or resumed session owns its own board documents and workers selection; both docks follow it.
+		for (const channel of ["session.started", "session.reattached", "session.parked"] as const) {
+			stopBoardTurnWatch.push(
+				deps.bus.subscribe(channel, () => {
 					turnMayHaveWritten = false;
-					boardDock.turnChangedFiles();
+					boardDock?.reloadViews();
+					watchPane?.refreshPresentation?.();
 				}),
-				// The core views read what the board-facts pass stored, which lands after turn.settled.
-				deps.bus.subscribe("board.facts_stored", () => boardDock.factsStored()),
-				// A new or resumed session keeps its own documents; the pane follows it.
-				deps.bus.subscribe("session.started", () => boardDock.reloadViews()),
-			]
-		: [];
+			);
+		}
+	}
 	// The workers key. With a pane host it drives the workers dock the way the
 	// files key drives its own, and Alt+W or q pressed inside the
 	// dashboard arrive through its tap file. Without one it opens the Fleet Runs

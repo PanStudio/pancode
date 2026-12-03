@@ -113,7 +113,7 @@ export interface AutoCompactPass {
 	preSummaryStageActed: boolean;
 	evictionSkipNotice: string | null;
 	rememberEmptyAutomaticAttempt: () => void;
-	operationCwd: string;
+	ownershipChanged: () => boolean;
 	skipUnpaidNoChangeRecord: () => void;
 }
 
@@ -185,7 +185,6 @@ export function createTurnContextAutoCompact(
 		);
 		const settings = deps.getSettings();
 		const cfg = settings.context.compaction;
-		const autoEnabled = cfg?.auto !== false;
 		const routeKey = JSON.stringify([
 			agentRuntime.connectionId,
 			agentRuntime.runtimeId,
@@ -203,7 +202,6 @@ export function createTurnContextAutoCompact(
 		const economic = route.economic;
 		const compactionThreshold = economic.threshold;
 		const compactionWindow = economic.triggerWindow;
-		const workingSetTarget = settings.context.workingSet.target * economic.fractionScale;
 		const rearmBand = (summaryChars: number): number =>
 			Math.max(0.08 * compactionWindow, 2 * Math.ceil(summaryChars / 4));
 		const trigger: CompactionTrigger = triggerOverride ?? (force ? "force" : "auto");
@@ -243,7 +241,7 @@ export function createTurnContextAutoCompact(
 		});
 		const stageRoute = {
 			compactionWindow,
-			workingSetTarget,
+			workingSetTarget: settings.context.workingSet.target * economic.fractionScale,
 			shouldCompact: route.shouldCompact,
 			triggerFraction: route.triggerFraction,
 		};
@@ -277,7 +275,7 @@ export function createTurnContextAutoCompact(
 			if (!stage.committed) compaction.supersededAttemptKey = key;
 			return settle();
 		};
-		if (!force && !autoEnabled) return supersededOnly(null);
+		if (!force && cfg?.auto === false) return supersededOnly(null);
 		if (originSession !== undefined && shared.summaryRearmSeededFor !== originSession) {
 			shared.summaryRearmSeededFor = originSession;
 			const checkpoint = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
@@ -411,6 +409,10 @@ export function createTurnContextAutoCompact(
 		const skipUnpaidNoChangeRecord = (): void => {
 			if (!preSummaryStageActed && compaction.compactionFacts.length === 0) recordOutcome = false;
 		};
+		const ownershipChanged = (): boolean =>
+			originSession !== deps.session?.current()?.id ||
+			originNavigation !== shared.navigationEpoch ||
+			operationCwd !== process.cwd();
 		compaction.compactionOperation = createContextOperation(
 			{
 				kind: "compaction",
@@ -420,12 +422,7 @@ export function createTurnContextAutoCompact(
 				reason: trigger === "auto" ? "automatic threshold" : trigger === "overflow" ? "request overflow" : "manual request",
 			},
 			(event) => {
-				if (
-					originSession !== deps.session?.current()?.id ||
-					originNavigation !== shared.navigationEpoch ||
-					operationCwd !== process.cwd()
-				)
-					return;
+				if (ownershipChanged()) return;
 				deps.bus?.emit("context.activity_changed", event);
 				if (recordOutcome && event.operation?.outcome && originSession && deps.session)
 					deps.session.appendEntry({
@@ -443,31 +440,21 @@ export function createTurnContextAutoCompact(
 		// Give the host a render opportunity before route discovery or the reducer awaits.
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		signal?.throwIfAborted();
-		if (
-			originSession !== deps.session?.current()?.id ||
-			originNavigation !== shared.navigationEpoch ||
-			operationCwd !== process.cwd()
-		)
-			throw new Error("Context ownership changed before compaction.");
+		if (ownershipChanged()) throw new Error("Context ownership changed before compaction.");
 
-		if (pressureEstimate) {
-			const estimate = pressureEstimate;
-			const session = deps.session;
-
-			if (session?.current()) {
-				if (workingSetHeld) decision.stage({ stage: "working_set", outcome: "held", reason: "rearm_band" });
-				const stage = contextFold.runEvictionStage({
-					...foldInput(session, estimate),
-					...stageRoute,
-					requiredFit,
-					structural: !workingSetHeld,
-					superseded: supersededApplies,
-				});
-				if (stage.acted) preSummaryStageActed = true;
-				else if (stage.committed) compaction.compactionConclusion = "superseded tool results evicted";
-				if (stage.fit) return true;
-				evictionSkipNotice = stage.skipNotice;
-			}
+		if (pressureEstimate && deps.session?.current()) {
+			if (workingSetHeld) decision.stage({ stage: "working_set", outcome: "held", reason: "rearm_band" });
+			const stage = contextFold.runEvictionStage({
+				...foldInput(deps.session, pressureEstimate),
+				...stageRoute,
+				requiredFit,
+				structural: !workingSetHeld,
+				superseded: supersededApplies,
+			});
+			if (stage.acted) preSummaryStageActed = true;
+			else if (stage.committed) compaction.compactionConclusion = "superseded tool results evicted";
+			if (stage.fit) return true;
+			evictionSkipNotice = stage.skipNotice;
 		}
 
 		// One batch larger than all the room the window leaves: on every known window, a summary of the history before it
@@ -495,14 +482,14 @@ export function createTurnContextAutoCompact(
 			decision.stage({ stage: "llm_summary", outcome: "held", reason: hold });
 			if (!preSummaryStageActed) {
 				compaction.compactionConclusion =
-					shared.autoCompactFailures >= AUTO_COMPACT_FAILURE_LIMIT
+					hold === "paused"
 						? shared.autoCompactWindowPaused
 							? "automatic summaries paused: compaction model context window is too small"
 							: "automatic summaries paused after repeated failures"
 						: "summary held until context grows past the last summary";
 				// A held checkpoint that freed nothing settles the rail but writes no session entry;
 				// otherwise every checkpoint while paused or inside the band appends an "unchanged" record.
-				if (compaction.compactionFacts.length === 0) recordOutcome = false;
+				skipUnpaidNoChangeRecord();
 			}
 			return preSummaryStageActed;
 		}
@@ -541,7 +528,7 @@ export function createTurnContextAutoCompact(
 			preSummaryStageActed,
 			evictionSkipNotice,
 			rememberEmptyAutomaticAttempt,
-			operationCwd,
+			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		});
 	};
@@ -597,7 +584,7 @@ export function createAutoCompactSummary(
 			decision,
 			preSummaryStageActed,
 			rememberEmptyAutomaticAttempt,
-			operationCwd,
+			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		} = pass;
 		let { evictionSkipNotice } = pass;
@@ -639,29 +626,20 @@ export function createAutoCompactSummary(
 		// so the transcript row and the footer name one number (p6/U1: the
 		// snapshot said 5590 beside a footer that read 28.6K).
 		const footerTokensBefore = liveContextEstimate(agentRuntime, pendingUserText).tokens;
-		let budget:
-			| Pick<
-					CompactInput,
-					| "providerCompaction"
-					| "livePrefix"
-					| "providerFallbackReason"
-					| "keepRecentTokens"
-					| "summaryOutputCap"
-					| "retainedTargetTokens"
-					| "requireFit"
-					| "preserveUserTurnId"
-					| "pendingOperatorTurn"
-					| "skillContextState"
-					| "signal"
-					| "beforeSummaryCall"
-					| "onSummaryOutput"
-					| "checkpointForSummary"
-					| "checkpointTokenFigures"
-					| "chargeTurnId"
-			  >
-			| undefined = skillContextState !== undefined ? { skillContextState } : undefined;
+		const budget: Pick<
+			CompactInput,
+			| "skillContextState"
+			| "pendingOperatorTurn"
+			| "chargeTurnId"
+			| "summaryOutputCap"
+			| "keepRecentTokens"
+			| "retainedTargetTokens"
+			| "requireFit"
+			| "preserveUserTurnId"
+		> = {};
+		if (skillContextState !== undefined) budget.skillContextState = skillContextState;
 		if (pendingUserText !== undefined && state.activeUserTurnId === null && pendingUserIsOperator)
-			budget = { ...budget, pendingOperatorTurn: true };
+			budget.pendingOperatorTurn = true;
 		// The calls are charged to the turn they serve: the pending prompt's, the open one, or, for a /compact between
 		// turns, the latest. Ledger order alone charged that last case to the next turn, and a discarded run by time.
 		const chargeTurnId =
@@ -670,12 +648,12 @@ export function createAutoCompactSummary(
 			(pendingUserText === undefined
 				? findLastEntry(activeEntries(), (entry) => entry.kind === "message" && entry.role === "user")?.turnId
 				: undefined);
-		if (chargeTurnId !== undefined) budget = { ...budget, chargeTurnId };
+		if (chargeTurnId !== undefined) budget.chargeTurnId = chargeTurnId;
 		// A summary written on this route shares its small window with the history it reads (bt-18).
 		const summaryCap = summaryOnChatRoute(agentRuntime, settings.context.compaction.model)
 			? resolveSummaryOutputCap(agentRuntime)
 			: undefined;
-		if (summaryCap !== undefined) budget = { ...budget, summaryOutputCap: summaryCap };
+		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
 			const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
@@ -702,13 +680,10 @@ export function createAutoCompactSummary(
 			const checkpoint = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
 			const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
 			const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
-			budget = {
-				...budget,
-				keepRecentTokens: Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare))),
-				retainedTargetTokens: Math.floor(historyBudget * 0.6),
-				...(requiredFit ? { requireFit: true } : {}),
-				...(activeAutoTurnId ? { preserveUserTurnId: activeAutoTurnId } : {}),
-			};
+			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
+			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
+			if (requiredFit) budget.requireFit = true;
+			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}
 		let summarySignal = shared.compactionController?.signal;
 		const automaticSummary = trigger === "auto" && !force;
@@ -830,12 +805,12 @@ export function createAutoCompactSummary(
 								fitReserveTokens: resolveFitOutputReserve(agentRuntime, tokensAfter),
 							};
 						},
-						beforeSummaryCall: async (hold, signal) => {
+						beforeSummaryCall: async () => {
 							// An entry that overlaps another keeps that one's progress line and pacing.
 							const overlapping = summaryEntriesOpen > 0;
 							summaryEntriesOpen += 1;
 							try {
-								await (handoff?.beforeSummaryCall ?? budget?.beforeSummaryCall)?.(hold, signal);
+								await handoff?.beforeSummaryCall?.();
 							} finally {
 								summaryEntriesOpen -= 1;
 							}
@@ -886,19 +861,18 @@ export function createAutoCompactSummary(
 			}
 			if (!summaryLifecycleStarted) startSummaryLifecycle();
 			emitCompactionActivity("failed", compactionFailureMessage(error));
-			if (!windowFailure) {
-				summarySignal?.throwIfAborted();
-				countAutomaticFailure();
-				if (requiredFit && tryEvictionFallback()) {
-					const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
-					deps.emitNotice(
-						`[PanCode] overflow summary failed (${reason}); the request was fitted by evicting older observations instead, without a summary.`,
-						"info",
-						CONTEXT_STATUS_NOTICE_KEY,
-					);
-					settleWithoutSummary("summary failed; request fitted by eviction only");
-					return true;
-				}
+			if (windowFailure) throw error;
+			summarySignal?.throwIfAborted();
+			countAutomaticFailure();
+			if (requiredFit && tryEvictionFallback()) {
+				const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
+				deps.emitNotice(
+					`[PanCode] overflow summary failed (${reason}); the request was fitted by evicting older observations instead, without a summary.`,
+					"info",
+					CONTEXT_STATUS_NOTICE_KEY,
+				);
+				settleWithoutSummary("summary failed; request fitted by eviction only");
+				return true;
 			}
 			throw error;
 		}
@@ -918,12 +892,7 @@ export function createAutoCompactSummary(
 				...(recordId !== undefined ? { recordId } : {}),
 			});
 		}
-		if (
-			originSession !== deps.session?.current()?.id ||
-			originNavigation !== shared.navigationEpoch ||
-			operationCwd !== process.cwd()
-		)
-			throw new Error("Context ownership changed during compaction.");
+		if (ownershipChanged()) throw new Error("Context ownership changed during compaction.");
 		// The summarizer checks the signal before it saves, so a summary in hand is already on disk. A stop arriving now
 		// would report `cancelled` over a changed context and leave the runtime replaying the old history (J2-F04).
 		if (result === null || result.summary.length === 0) summarySignal?.throwIfAborted();

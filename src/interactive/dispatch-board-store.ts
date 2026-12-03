@@ -266,7 +266,7 @@ export function createDispatchBoardStore(
 	unsubscribe(): void;
 } {
 	let current = projection.snapshot();
-	const plans = createFleetPlanRuns(Date.now, readDurablePlans);
+	const plans = createFleetPlanRuns(Date.now, readDurablePlans, currentSessionId);
 	const unsubscribe = projection.subscribe((snapshot) => {
 		current = snapshot;
 	});
@@ -349,6 +349,12 @@ export function createDispatchBoardStore(
 			})
 			.filter((row) => !activeOnly || !isTerminalStatus(row.status));
 	};
+	const orderedBySession = (rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] => {
+		const active: DispatchBoardRow[] = [];
+		const earlier: DispatchBoardRow[] = [];
+		for (const row of rows) (row.earlier === true ? earlier : active).push(row);
+		return earlier.length === 0 ? boardOrder(active) : [...boardOrder(active), ...boardOrder(earlier)];
+	};
 	const emptyRows: ReadonlyArray<DispatchBoardRow> = [];
 	return {
 		plans,
@@ -356,22 +362,8 @@ export function createDispatchBoardStore(
 			const workers = projectRows(false);
 			const byRun = new Map(workers.map((row) => [row.runId, row]));
 			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now()));
-			const history = historyRows();
-			if (planRows.length === 0 && history.length === 0 && !workers.some((row) => row.earlier === true))
-				return boardOrder(workers);
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
-			return [
-				...boardOrder([
-					...workers.filter((row) => row.earlier !== true),
-					...history.filter((row) => row.earlier !== true),
-					...planRows.filter((row) => row.earlier !== true),
-				]),
-				...boardOrder([
-					...workers.filter((row) => row.earlier === true),
-					...planRows.filter((row) => row.earlier === true),
-					...history.filter((row) => row.earlier === true),
-				]),
-			];
+			return orderedBySession([...workers, ...planRows, ...historyRows()]);
 		},
 		activeRows: () => (current.runs.length === 0 ? emptyRows : projectRows(true)),
 		liveRows: () => {
@@ -388,14 +380,7 @@ export function createDispatchBoardStore(
 			const byRun = new Map(all.map((row) => [row.runId, row]));
 			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
 		},
-		workerRows: () => {
-			const workers = projectRows(false);
-			const history = historyRows();
-			return [
-				...boardOrder([...workers.filter((row) => row.earlier !== true), ...history.filter((row) => row.earlier !== true)]),
-				...boardOrder([...workers.filter((row) => row.earlier === true), ...history.filter((row) => row.earlier === true)]),
-			];
-		},
+		workerRows: () => orderedBySession([...projectRows(false), ...historyRows()]),
 		sessionWorkerRows: () => boardOrder(projectRows(false).filter((row) => row.earlier !== true)),
 		reconcile() {
 			projection.reconcileRuns();

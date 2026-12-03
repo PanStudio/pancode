@@ -10,16 +10,10 @@ import { editableCollective, liveEditApproval } from "../domains/dispatch/live-c
 import { newRunId } from "../domains/dispatch/state.js";
 import type { RunPlanProvenance } from "../domains/dispatch/types.js";
 import { activeDecisionRefs } from "../domains/session/decision-board.js";
+import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
-import {
-	COMPETE_NO_REVIEW_MESSAGE,
-	COMPETE_SINGLE_TASK_MESSAGE,
-	competeErrorMessage,
-	competeResult,
-	runApplyWinner,
-	runCompete,
-} from "./dispatch-compete.js";
+import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
 import { councilResult, runCouncil } from "./dispatch-council.js";
 import {
 	backgroundedDispatchResult,

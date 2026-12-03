@@ -58,16 +58,19 @@ export function normalizeLedgerId(raw: string): string {
 	return prefixed.slice(0, 128) || "g-default";
 }
 
+const DIRECT_LEDGER_OUTCOMES: ReadonlySet<string> = new Set([
+	"succeeded",
+	"timed_out",
+	"denied_by_policy",
+	"spawn_failed",
+	"stalled",
+	"abandoned",
+]);
+
 /** Map a dispatch run outcome string to an agent ledger `attempt.end` outcome. */
 export function ledgerOutcomeOf(status: string): AttemptOutcome {
-	if (status === "succeeded") return "succeeded";
-	if (status === "timed_out") return "timed_out";
 	if (status === "aborted" || status === "cancelled" || status === "canceled") return "canceled";
-	if (status === "denied_by_policy") return "denied_by_policy";
-	if (status === "spawn_failed") return "spawn_failed";
-	if (status === "stalled") return "stalled";
-	if (status === "abandoned") return "abandoned";
-	return "failed";
+	return DIRECT_LEDGER_OUTCOMES.has(status) ? (status as AttemptOutcome) : "failed";
 }
 
 /**
@@ -77,16 +80,18 @@ export function ledgerOutcomeOf(status: string): AttemptOutcome {
 export function contestIsolationOf(
 	receipts: ReadonlyArray<{ readonly sandbox?: SandboxIsolationReceipt | undefined }>,
 ): ContestIsolation {
-	if (receipts.length === 0) return "unenforced";
-	for (const item of receipts) {
-		const sb = item.sandbox;
-		if (sb === undefined) return "unenforced";
-		if (sb.mode === "off") return "unenforced";
-		if (sb.backend === null || sb.backend === "") return "unenforced";
-		if (sb.available !== true) return "unenforced";
-		if (sb.unconfined === true) return "unenforced";
-	}
-	return "enforced";
+	return receipts.length > 0 &&
+		receipts.every(
+			({ sandbox: sb }) =>
+				sb !== undefined &&
+				sb.mode !== "off" &&
+				sb.backend !== null &&
+				sb.backend !== "" &&
+				sb.available === true &&
+				sb.unconfined !== true,
+		)
+		? "enforced"
+		: "unenforced";
 }
 
 /** Shared `winner=...` token for contest boards and `fleet view`. */
@@ -151,14 +156,6 @@ function renderCollectiveBoard(
 		lines.push(`  closed: ${view.close.outcome}`);
 	}
 	return lines.join("\n");
-}
-
-function safeRecord(ledger: AgentLedger, draft: Parameters<AgentLedger["record"]>[0]): string | null {
-	try {
-		return ledger.record(draft).id;
-	} catch {
-		return null;
-	}
 }
 
 function defaultMemberCapabilities(peerData: boolean): BodyOf<"member.join">["capabilities"] {
@@ -314,8 +311,13 @@ async function openBoard(
 	}
 	const collective = ledger.nextCollectiveId();
 	const tasks = ledger.nextTaskIds(taskCount);
-	const record = (draft: Omit<HostEntryDraft, "collective">): string | null =>
-		safeRecord(ledger, { collective, ...draft });
+	const record = (draft: Omit<HostEntryDraft, "collective">): string | null => {
+		try {
+			return ledger.record({ collective, ...draft }).id;
+		} catch {
+			return null;
+		}
+	};
 	if (record({ body: open }) === null) {
 		await releaseHostLedger(ledgerId, root).catch(() => {});
 		return null;
@@ -394,17 +396,14 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 	const teamCollectives = new Map<number, PeerCollective>();
 	if (teamSize > 1) {
 		const writes = options.writes !== undefined ? [...options.writes] : undefined;
+		const candidateCount = Math.max(1, options.candidateCount);
 		const teamLimits =
 			options.limits === undefined
 				? undefined
 				: {
 						...(options.limits.deadlineAt !== undefined ? { deadlineAt: options.limits.deadlineAt } : {}),
-						...(options.limits.tokens !== undefined
-							? { tokens: Math.max(1, Math.floor(options.limits.tokens / Math.max(1, options.candidateCount))) }
-							: {}),
-						...(options.limits.runs !== undefined
-							? { runs: Math.max(teamSize, Math.floor(options.limits.runs / Math.max(1, options.candidateCount))) }
-							: {}),
+						...(options.limits.tokens !== undefined ? { tokens: Math.floor(options.limits.tokens / candidateCount) } : {}),
+						...(options.limits.runs !== undefined ? { runs: Math.floor(options.limits.runs / candidateCount) } : {}),
 					};
 		for (let slot = 1; slot <= options.candidateCount; slot += 1) {
 			const peer = await openPeerCollective({
@@ -413,7 +412,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 				...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
 				...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
 				isolation: options.isolation,
-				...(teamLimits !== undefined ? { limits: teamLimits } : {}),
+				...(teamLimits !== undefined ? { envelope: teamLimits } : {}),
 				tasks: Array.from({ length: teamSize }, (_, memberIndex) => ({
 					title: `${options.title} (slot ${slot} member ${memberIndex + 1})`,
 					brief: options.brief,

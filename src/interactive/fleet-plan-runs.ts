@@ -54,6 +54,8 @@ export interface FleetPlanRunView {
 	costText: string | null;
 	/** Why the run ended without its steps settling, such as a refused workspace lock. */
 	failure?: string;
+	/** Session that started this plan in this process, so /new and /resume move settled plans to earlier sessions. */
+	sessionId?: string | null;
 	/** Read from its durable root because an earlier PanCode process ran it. */
 	earlier?: true;
 	/** The main agent asked for the run and the operator approved it. */
@@ -96,6 +98,7 @@ function settledDetail(outcome: FleetRunStepOutcome): string | undefined {
 export function createFleetPlanRuns(
 	now: () => number = Date.now,
 	readDurable: () => ReadonlyArray<FleetPlanRunView> = () => [],
+	currentSessionId?: () => string | null,
 ): FleetPlanRuns {
 	const plans = new Map<string, FleetPlanRunView>();
 	const stops = new Map<string, () => void>();
@@ -131,6 +134,7 @@ export function createFleetPlanRuns(
 					}),
 				),
 			);
+			const sessionId = currentSessionId?.() ?? null;
 			plans.set(rootId, {
 				rootId,
 				name: preview.name,
@@ -141,6 +145,7 @@ export function createFleetPlanRuns(
 				requiredStepCount: steps.length,
 				succeededStepCount: 0,
 				costText: null,
+				...(sessionId !== null ? { sessionId } : {}),
 				...(origin !== undefined ? { origin } : {}),
 			});
 		},
@@ -188,7 +193,17 @@ export function createFleetPlanRuns(
 				hydrated = true;
 				for (const plan of readDurable()) if (!plans.has(plan.rootId)) plans.set(plan.rootId, plan);
 			}
-			return [...plans.values()];
+			const activeSession = currentSessionId?.() ?? null;
+			return [...plans.values()].map((plan) =>
+				activeSession !== null &&
+				plan.earlier !== true &&
+				plan.state !== "running" &&
+				plan.state !== "cancelling" &&
+				typeof plan.sessionId === "string" &&
+				plan.sessionId !== activeSession
+					? { ...plan, earlier: true as const }
+					: plan,
+			);
 		},
 		live() {
 			return [...plans.values()].filter((plan) => plan.state === "running" || plan.state === "cancelling");

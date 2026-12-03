@@ -98,9 +98,7 @@ export async function openCollective(input: OpenCollectiveInput): Promise<PeerCo
 			limits: {
 				workers,
 				writers: Math.min(workers, Math.max(0, input.writers ?? workers)),
-				...(input.envelope?.deadlineAt !== undefined ? { deadlineAt: input.envelope.deadlineAt } : {}),
-				...(input.envelope?.tokens !== undefined ? { tokens: input.envelope.tokens } : {}),
-				...(input.envelope?.runs !== undefined ? { runs: input.envelope.runs } : {}),
+				...(input.envelope ?? {}),
 			},
 			origin: oneLine(input.origin, 200),
 			...(input.plan === undefined ? {} : { plan: input.plan }),

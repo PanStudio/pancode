@@ -121,7 +121,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	});
 	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = scope.overlayLifecycle;
 
-	const dispatchSteering = createDispatchSteering({
+	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
 		getSelectedRow: () => dispatchBoard.selectedRow(),
 		notify,
 		abortDispatch: (runId) => deps.dispatch.abort(runId),
@@ -130,7 +130,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		closeOverlay,
 		requestRender: () => tui.requestRender(),
 	});
-	const { cancelSelectedDispatch, steerSelectedDispatch } = dispatchSteering;
 
 	const cancelActiveRun = (): void => {
 		operatorExtensions?.cancel();
@@ -143,31 +142,59 @@ export function createAppOverlays(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 
+	let newSessionInFlight: Promise<boolean> | null = null;
 	const startNewSession = async (): Promise<void> => {
-		if (!deps.onNewSession) {
+		const session = deps.session;
+		if (!session) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
 			return;
 		}
-		// A busy /new cancels the run first. Say so, and give back any message typed
-		// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-		const wasBusy = deps.chat.isStreaming();
-		if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
-		const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
-		const settlement = settleChatBeforeSessionSwitch(deps.chat);
-		if (settlement) await settlement;
-		unsent.push(...deps.chat.clearQueuedFollowUps());
-		deps.onNewSession();
-		presentation.resetForNewSession();
-		exitSummary.sessionChanged();
-		resetTranscript();
-		deps.chat.resetForSession(null);
-		if (unsent.length > 0) {
-			const current = editor.getExpandedText();
-			editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
-			notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+		if (newSessionInFlight !== null) {
+			await newSessionInFlight;
+			return;
 		}
-		footer.refresh();
-		tui.requestRender();
+		const run = (async (): Promise<boolean> => {
+			const unsent: string[] = [];
+			const restoreUnsent = (announce: boolean): void => {
+				if (unsent.length === 0) return;
+				const current = editor.getExpandedText();
+				editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
+				if (announce) notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+			};
+			const resetSessionUi = (): void => {
+				presentation.resetForNewSession();
+				exitSummary.sessionChanged();
+				resetTranscript();
+				deps.chat.resetForSession(null);
+			};
+			try {
+				// A busy /new cancels the run first. Say so, and give back any message typed
+				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
+				if (deps.chat.isStreaming()) {
+					notify("info", "/new: canceling the active run before starting a new session", "session:new");
+					unsent.push(...deps.chat.clearQueuedFollowUps());
+				}
+				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				if (settlement) await settlement;
+				unsent.push(...deps.chat.clearQueuedFollowUps());
+				await session.createAsync(deps.routedSessionInput?.());
+				resetSessionUi();
+				restoreUnsent(true);
+				return true;
+			} catch (error) {
+				if (session.current() === null) resetSessionUi();
+				restoreUnsent(false);
+				notify("error", `/new failed: ${error instanceof Error ? error.message : String(error)}`, "session:new");
+				return false;
+			} finally {
+				footer.refresh();
+				tui.requestRender();
+			}
+		})().finally(() => {
+			if (newSessionInFlight === run) newSessionInFlight = null;
+		});
+		newSessionInFlight = run;
+		await run;
 	};
 	/**
 	 * Explicit model-cycle bindings with nothing to step to. The help center documents both
@@ -201,6 +228,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		cancelActiveRun,
 		startNewSession,
+		pendingNewSession: () => newSessionInFlight,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	};

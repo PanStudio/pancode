@@ -60,13 +60,27 @@ export async function checkpointBeforeClose(
 	});
 }
 
+/** Clear per-session server state when a hosted session closes or is replaced by a fork or handoff. */
+export function resetBoundSessionState(scope: AcpServerScope): void {
+	scope.pendingHandoff = null;
+	scope.contextActivity = null;
+	scope.startupHintsSessionId = null;
+	scope.events.resetForSession();
+	scope.telemetry.reset();
+	scope.readoutFeed.readouts.reset();
+}
+
 export function registerAcpServerCatalog(scope: AcpServerScope): void {
 	const { options } = scope;
+	const requireSession = () => {
+		if (options.session === undefined)
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		return options.session;
+	};
 	options.transport.onRequest(ACP_SESSION_LIST_METHOD, (params): AcpSessionList => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["cwd", "cursor"]));
-		if (options.session === undefined)
-			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		requireSession();
 		if (request.cwd !== undefined && request.cwd !== null) {
 			if (typeof request.cwd !== "string" || !isAbsolute(request.cwd))
 				throw new AcpRequestError(-32602, "cwd must be an absolute path", { code: "invalid_params" });
@@ -169,11 +183,9 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		if (entry === null) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
 		if (entry.kind === "unreadable") throw unreadableLoadFailure(entry.session);
 		const label = requireBoundedClientString(request.label, "label", ACP_MAX_LABEL_BYTES, { allowEmpty: true });
-		if (options.session === undefined) {
-			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-		}
+		const session = requireSession();
 		try {
-			options.session.setName(label, id);
+			session.setName(label, id);
 		} catch {
 			throw new AcpRequestError(-32603, "session label could not be saved", { code: "internal_error" });
 		}
@@ -219,11 +231,9 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 				});
 			}
 		}
-		if (options.session === undefined) {
-			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-		}
+		const session = requireSession();
 		try {
-			options.session.deleteSession(id);
+			session.deleteSession(id);
 		} catch (error) {
 			// The delete re-checks under the claim lock; a resume that won the race reopened it.
 			if (error instanceof Error && error.message.includes("may still be open")) {
@@ -248,9 +258,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			aside?.abort.abort();
 			// The prompt writer must settle before the durable session is closed.
 			scope.control.cancelSession(session, "session closed");
-			if (session.activePrompt) {
-				if (scope.promptSettled) await scope.promptSettled;
-			}
+			if (session.activePrompt && scope.promptSettled) await scope.promptSettled;
 			if (scope.contextCommandInFlight !== null && session.id === scope.boundSessionId)
 				await scope.contextCommandInFlight.catch(() => undefined);
 			// The aborted line still appends its entry; the ledger must outlive that write.
@@ -267,6 +275,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			scope.closedSessionIds.add(session.id);
 			// A reopened fork parent closes as itself, so a later request is no longer told a fork replaced it.
 			scope.replacedSessions.delete(session.id);
+			resetBoundSessionState(scope);
 			return {};
 		})();
 		scope.closingSessions.set(id, close);

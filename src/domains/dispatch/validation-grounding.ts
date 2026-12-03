@@ -75,6 +75,8 @@ export interface ValidationGrounding {
 	 * `grounded` means every claim matched an executed command.
 	 */
 	basis: ValidationGroundingBasis;
+	/** Paths edited after a matching check passed when `basis === "stale-after-edit"` (264). */
+	staleEditedPaths?: ReadonlyArray<string>;
 }
 
 export interface ValidationGroundingInput {
@@ -93,6 +95,10 @@ export interface ValidationGroundingInput {
 	taskGates?: ReadonlyArray<{ id: string; text: string }>;
 	/** Passing `verify` runs on the run's final tree (`CheckFreshness.verifyRuns`): check id and resolved command. */
 	verifyRuns?: ReadonlyArray<{ check: string; command: string }>;
+	/** Passing `verify` runs invalidated by a later edit, with the paths edited after them (264). */
+	staleVerifyRuns?: ReadonlyArray<{ check: string; command: string; editedAfter: ReadonlyArray<string> }>;
+	/** Attributable verification commands invalidated by a later edit, with the paths edited after them (264b). */
+	staleCommands?: ReadonlyArray<{ command: string; editedAfter: ReadonlyArray<string> }>;
 	/** True when the run was asked to change nothing; its verifier report's inspection prose then reports reads. */
 	readOnly?: boolean;
 }
@@ -319,30 +325,62 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 	);
 	if (claims.length === 0) return null;
 	const ungrounded: string[] = [];
+	const staleEdited: string[] = [];
 	let grounded = 0;
+	let allStale = true;
 	let unattributable = false;
 	for (const claim of claims) {
 		if (matched(claim)) grounded += 1;
 		else {
 			if (!ungrounded.includes(claim.name)) ungrounded.push(claim.name);
+			let claimStale = false;
+			const recordEdited = (paths: ReadonlyArray<string>): void => {
+				for (const editedPath of paths) {
+					if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
+				}
+			};
+			if (input.staleVerifyRuns !== undefined) {
+				for (const run of input.staleVerifyRuns) {
+					if (!groundedByVerifyRun(claim, [run])) continue;
+					claimStale = true;
+					recordEdited(run.editedAfter);
+				}
+			}
+			if (input.staleCommands !== undefined) {
+				for (const entry of input.staleCommands) {
+					const names = input.taskGates?.length
+						? withTypedCheckNames(new Set([entry.command]), input.taskGates)
+						: new Set([entry.command]);
+					if (!isExecuted(claim.name, names)) continue;
+					claimStale = true;
+					recordEdited(entry.editedAfter);
+				}
+			}
+			if (!claimStale) allStale = false;
 			if (input.unattributableCommands !== undefined && isExecuted(claim.name, input.unattributableCommands))
 				unattributable = true;
 		}
 	}
+	const basis: ValidationGroundingBasis =
+		ungrounded.length === 0
+			? "grounded"
+			: input.toolLaneObserved === false
+				? "unobserved-lane"
+				: input.executedCheckingCalls === 0
+					? "no-command-executed"
+					: allStale
+						? "stale-after-edit"
+						: unattributable
+							? "unattributable-status"
+							: "unmatched-command";
 	return {
 		claimed: claims.length,
 		grounded,
 		ungrounded: ungrounded.slice(0, UNGROUNDED_NAME_LIMIT),
-		basis:
-			ungrounded.length === 0
-				? "grounded"
-				: input.toolLaneObserved === false
-					? "unobserved-lane"
-					: input.executedCheckingCalls === 0
-						? "no-command-executed"
-						: unattributable
-							? "unattributable-status"
-							: "unmatched-command",
+		basis,
+		...(basis === "stale-after-edit" && staleEdited.length > 0
+			? { staleEditedPaths: staleEdited.slice(0, UNGROUNDED_NAME_LIMIT) }
+			: {}),
 	};
 }
 
@@ -379,6 +417,22 @@ export function readOnlyObservationNote(
 		: `no command ran: a read-only check reports what it read (${observed} ${observed === 1 ? "observation" : "observations"})`;
 }
 
+export function cloneValidationGrounding(grounding: ValidationGrounding): {
+	claimed: number;
+	grounded: number;
+	ungrounded: string[];
+	basis: ValidationGroundingBasis;
+	staleEditedPaths?: string[];
+} {
+	return {
+		claimed: grounding.claimed,
+		grounded: grounding.grounded,
+		ungrounded: [...grounding.ungrounded],
+		basis: grounding.basis,
+		...(grounding.staleEditedPaths !== undefined ? { staleEditedPaths: [...grounding.staleEditedPaths] } : {}),
+	};
+}
+
 /** True when the sealed quality label may not rest on these claims. */
 export function invalidatesQuality(grounding: ValidationGrounding): boolean {
 	return grounding.ungrounded.length > 0 && grounding.basis === "no-command-executed";
@@ -389,6 +443,10 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 	const named = grounding.ungrounded.map((name) => JSON.stringify(name)).join(", ");
 	if (grounding.basis === "unobserved-lane")
 		return `unobserved validation: this run claimed ${named} passed in a tool lane PanCode does not observe, so no execution backs or refutes it (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+	if (grounding.basis === "stale-after-edit") {
+		const edited = grounding.staleEditedPaths?.length ? ` to ${grounding.staleEditedPaths.join(", ")}` : "";
+		return `stale validation: this run claimed ${named} passed, but it passed before an edit${edited}; rerun it (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+	}
 	if (grounding.basis === "unattributable-status")
 		return `unattributable validation: this run claimed ${named} passed; it ran the check, but the command's exit status was not the check's (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 	return grounding.basis === "no-command-executed"

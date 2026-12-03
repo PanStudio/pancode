@@ -96,7 +96,7 @@ export interface TelemetryRunSummary {
 	runRecordId?: string;
 	retry?: { attempt: number; dueAtMs: number; reason: string };
 	steerAcknowledgement?: { receivedAtMs: number; chars: number };
-	writeRecordDowngrade?: { reason: "opaque_tool_succeeded"; tool: string; toolCallId: string };
+	writeRecordDowngrade?: { reason: "opaque_tool_ran"; tool: string; toolCallId: string };
 	phase?: { wave: number; stepId: string };
 	startedAtMs: number;
 	finishedAtMs: number | null;

@@ -20,6 +20,7 @@ import type { CallStarted } from "../../src/core/telemetry/schemas.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, openPeerCollective, readCollective } from "../../src/domains/agentives/index.js";
 import { createAdmissionQueue } from "../../src/domains/dispatch/admission-queue.js";
+import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { resolveRunWall, runWallCapMs, wallClockMessage } from "../../src/domains/dispatch/run-limits.js";
 import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
@@ -479,6 +480,11 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 		mkdirSync(join(cwd, "src"), { recursive: true });
 		writeFileSync(join(cwd, "src", "partial.ts"), "export const ported = 1;\n");
 	};
+	const writeEvents = (toolCallId: string, path: string) => [
+		{ type: "tool_execution_start", toolCallId, toolName: "write", args: { path } },
+		{ type: "tool_execution_end", toolCallId, toolName: "write", isError: false },
+		{ type: "pancode_tool_finish", payload: { tool: "write", toolCallId, outcome: "ok", durationMs: 1 } },
+	];
 
 	it("the wall clock only lowers, and a spec without agreeing sealed limits is refused", async () => {
 		// The cap is the operator's; a recipe or an earlier deadline lowers it, nothing raises it.
@@ -543,6 +549,7 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
 					promise: Promise.resolve({ exitCode: 0, signal: null }),
 					events: (async function* () {
+						yield* writeEvents("w", "src/partial.ts");
 						yield {
 							type: "pancode_run_outcome",
 							payload: {
@@ -564,6 +571,116 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 			deepStrictEqual(receipt.checkoutChanges?.changedPaths, ["src/partial.ts"]);
 			ok(JSON.stringify(receipt).includes("11 modules remain"), "the receipt keeps the handback report");
 			match(receipt.outcomeDetail ?? "", /wall clock/u);
+		} finally {
+			await bundle.extension.stop?.();
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	it("scopes shared-checkout changedPaths to the run's own writes or write_roots instead of crediting parallel peer edits (263)", {
+		timeout: 20_000,
+	}, async () => {
+		const repo = checkout();
+		let mode: "own-write" | "scout-peer" | "bash-fail" = "own-write";
+		const bundle = makeDispatchBundle(dispatchStubContext(), {
+			spawnWorker: () => {
+				const runMode = mode;
+				if (runMode === "own-write") {
+					mkdirSync(join(repo, "src"), { recursive: true });
+					mkdirSync(join(repo, "tests"), { recursive: true });
+					writeFileSync(join(repo, "src/own.ts"), "export const own = 1;\n");
+					// Concurrent sibling edit outside this run's writes and write_roots.
+					writeFileSync(join(repo, "tests/peer.test.ts"), "export const peer = 1;\n");
+				} else if (runMode === "scout-peer") {
+					mkdirSync(join(repo, "tests"), { recursive: true });
+					writeFileSync(join(repo, "tests/peer-ro.test.ts"), "export const ro = 1;\n");
+				}
+				return {
+					pid: null,
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					events: (async function* () {
+						if (runMode === "own-write") {
+							yield* writeEvents("w1", "src/own.ts");
+						} else if (runMode === "scout-peer") {
+							yield { type: "tool_execution_start", toolCallId: "r1", toolName: "read", args: { path: "src/own.ts" } };
+							yield {
+								type: "pancode_tool_finish",
+								payload: { tool: "read", toolCallId: "r1", outcome: "ok", durationMs: 1 },
+							};
+							yield { type: "tool_execution_end", toolCallId: "r1", toolName: "read", isError: false };
+						} else if (runMode === "bash-fail") {
+							yield {
+								type: "tool_execution_start",
+								toolCallId: "b1",
+								toolName: "bash",
+								args: { command: "echo partial > src/bash-fail.ts && false" },
+							};
+							mkdirSync(join(repo, "src"), { recursive: true });
+							writeFileSync(join(repo, "src/bash-fail.ts"), "export const partial = 1;\n");
+							yield {
+								type: "pancode_tool_finish",
+								payload: { tool: "bash", toolCallId: "b1", outcome: "error", durationMs: 1 },
+							};
+							yield { type: "tool_execution_end", toolCallId: "b1", toolName: "bash", isError: true };
+						}
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content:
+									runMode === "scout-peer"
+										? JSON.stringify({
+												findings: [{ claim: "inspected", path: "src/own.ts", line: 1 }],
+												needsSplit: false,
+												proposedSubtasks: [],
+											})
+										: JSON.stringify({
+												mutatedPaths: runMode === "own-write" ? ["src/own.ts"] : ["src/bash-fail.ts"],
+												validations: [],
+												summary: "done",
+												completion: { state: "done", limitations: [], unverified: [] },
+											}),
+							},
+						};
+					})(),
+					abort() {},
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const coderIntent = normalizeDispatchIntent(
+				{ version: 2, read_roots: ["src/own.ts"], write_roots: ["src/own.ts"], expected_outputs: ["src/own.ts"] },
+				new Map(),
+			);
+			const coderRun = await bundle.contract.dispatch({
+				...coder(repo),
+				...(coderIntent.ok ? { intent: coderIntent.intent } : {}),
+			});
+			const coderReceipt = await coderRun.finalPromise;
+			deepStrictEqual(coderReceipt.checkoutChanges?.changedPaths, ["src/own.ts"]);
+
+			// Read-only worker with no declared intent.writeRoots and zero own writes returns [] despite peer edit (263f).
+			mode = "scout-peer";
+			const scoutRun = await bundle.contract.dispatch({
+				agentId: "scout",
+				executionRole: "explorer",
+				task: "Inspect src/own.ts",
+				cwd: repo,
+				readOnly: true,
+			});
+			const scoutReceipt = await scoutRun.finalPromise;
+			equal(scoutReceipt.outcome, "succeeded");
+			deepStrictEqual(scoutReceipt.checkoutChanges?.changedPaths, []);
+
+			// Failed opaque bash call that wrote on disk before exiting non-zero downgrades the write record and keeps the delta (263f).
+			mode = "bash-fail";
+			const bashFailRun = await bundle.contract.dispatch(coder(repo));
+			const bashFailReceipt = await bashFailRun.finalPromise;
+			equal(bashFailReceipt.outcome, "succeeded");
+			deepStrictEqual(bashFailReceipt.checkoutChanges?.changedPaths, ["src/bash-fail.ts"]);
 		} finally {
 			await bundle.extension.stop?.();
 			rmSync(repo, { recursive: true, force: true });
@@ -735,7 +852,9 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					promise: new Promise((resolve) => {
 						finish = resolve;
 					}),
-					events: (async function* () {})(),
+					events: (async function* () {
+						yield* writeEvents("w", "src/partial.ts");
+					})(),
 					abort() {
 						aborts++;
 						finish({ exitCode: 1, signal: null });

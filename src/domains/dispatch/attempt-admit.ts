@@ -247,31 +247,34 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 
 	const seat = attempt.ledgerSeat;
 	const collectiveView = seat?.ledger.collective(seat.ref.collective);
-	const collectiveLimits = collectiveView?.policy.limits;
-	if (seat !== null && collectiveLimits !== undefined) {
+	if (seat !== null && collectiveView !== undefined) {
+		const collectiveLimits = collectiveView.policy.limits;
+		const denyEnvelope = (limit: "deadline" | "tokens" | "runs", reason: string): never => {
+			recordEnvelopeStop(seat, limit, reason);
+			throw new Error(reason);
+		};
 		if (collectiveLimits.runs !== undefined) {
-			const used = collectiveRunsUsed(collectiveView?.attempts ?? [], seat.attempt);
-			if (used >= collectiveLimits.runs) {
-				const reason = `dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`;
-				recordEnvelopeStop(seat, "runs", reason);
-				throw new Error(reason);
-			}
+			const used = collectiveRunsUsed(collectiveView.attempts, seat.attempt);
+			if (used >= collectiveLimits.runs)
+				denyEnvelope(
+					"runs",
+					`dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`,
+				);
 		}
 		const tokenBudget = collectiveMemberTokenBudget(rt, collectiveView, seat.member);
-		if (tokenBudget !== null && tokenBudget.priorSpent >= tokenBudget.tokenShare) {
-			const reason = `dispatch: admission denied: collective envelope token share already exhausted (${tokenBudget.priorSpent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`;
-			recordEnvelopeStop(seat, "tokens", reason);
-			throw new Error(reason);
-		}
+		if (tokenBudget !== null && tokenBudget.priorSpent >= tokenBudget.tokenShare)
+			denyEnvelope(
+				"tokens",
+				`dispatch: admission denied: collective envelope token share already exhausted (${tokenBudget.priorSpent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`,
+			);
 		if (collectiveLimits.deadlineAt !== undefined) {
-			if (collectiveLimits.deadlineAt <= now()) {
-				const reason = "dispatch: admission denied: collective envelope deadline already reached";
-				recordEnvelopeStop(seat, "deadline", reason);
-				throw new Error(reason);
-			}
-			const startedAt = Date.parse(requestedAt);
+			if (collectiveLimits.deadlineAt <= now())
+				denyEnvelope("deadline", "dispatch: admission denied: collective envelope deadline already reached");
 			const clampedDeadline = Math.min(req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY, collectiveLimits.deadlineAt);
-			const clampedWallMs = Math.max(1, Math.min(req.runWallMs ?? Number.POSITIVE_INFINITY, clampedDeadline - startedAt));
+			const clampedWallMs = Math.max(
+				1,
+				Math.min(req.runWallMs ?? Number.POSITIVE_INFINITY, clampedDeadline - Date.parse(requestedAt)),
+			);
 			req = { ...req, assignmentDeadlineAt: clampedDeadline, runWallMs: clampedWallMs };
 		}
 	}

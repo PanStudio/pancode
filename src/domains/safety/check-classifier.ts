@@ -155,7 +155,7 @@ function observedCheckIdentity(command: string, base: string, cwd: string): stri
 }
 
 /**
- * Action classes whose successful calls write only paths their own arguments
+ * Action classes whose calls write only paths their own arguments
  * name. `read` covers the observe, retrieve, interact, and orchestrate-bookkeeping
  * tools, none of which touch a source-workspace file: `git` is a closed
  * status/diff/log surface, and `tasks`, `ledger`, and `context` write PanCode's own
@@ -166,7 +166,7 @@ function observedCheckIdentity(command: string, base: string, cwd: string): stri
 const ENUMERABLE_ACTION_CLASSES: ReadonlySet<string> = new Set(["read", "write"]);
 
 /**
- * Whether a successful call to this tool can mutate a path its own recorded
+ * Whether an allowed call to this tool (even one that failed) can mutate a path its own recorded
  * arguments do not name.
  *
  * Asked of the classifier rather than of a hand-written list, because
@@ -341,10 +341,11 @@ function toolVerdict(toolName: string, args: Record<string, unknown> | undefined
 
 /**
  * Whether a mutation changes the workspace tree (x7-1). One whose every write is a target it names, all landing outside
- * the workspace (out of `cwd`, never a git-ignored path or a scratch root inside it), leaves the
- * tree as it was, as the finish contract's in-workspace filter already reads it. An opaque writer (git, an interpreter,
- * an install, a tool that writes paths its arguments do not name) stays a change. After a `cd` in `whole`, the full
- * command a step of a check's call comes from (x8-5), only an absolute target is placed.
+ * the workspace (out of `cwd`, never a git-ignored path or a scratch root inside it), or a hook-free non-interactive
+ * `git add` / non-amend `git commit`, leaves the tree as it was, as the finish contract's in-workspace filter already
+ * reads it. An opaque writer (worktree-changing git, an interpreter, an install, a tool that writes paths its arguments
+ * do not name) stays a change. After a `cd` in `whole`, the full command a step of a check's call comes from (x8-5),
+ * only an absolute target is placed.
  */
 function writesTree(
 	toolName: string,
@@ -416,6 +417,7 @@ export function classifyCall(
 								gitHelpers,
 								outputTarget,
 								command,
+								gitCwd,
 							),
 						base,
 						gitCwd,
