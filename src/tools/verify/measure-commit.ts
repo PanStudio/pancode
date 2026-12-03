@@ -250,6 +250,7 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 	} catch {
 		return;
 	}
+	let swept = false;
 	for (const name of entries) {
 		const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
 		if (match === null || match[1] !== HOST_TAG) continue;
@@ -258,6 +259,14 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
 		await removeCleanCheckout(canonicalRoot, target);
+		swept = true;
+	}
+	if (swept) {
+		try {
+			await gitAsync(canonicalRoot, ["worktree", "prune"]);
+		} catch {
+			// Best-effort prune after sweeping crashed checkouts.
+		}
 	}
 }
 
