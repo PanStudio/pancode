@@ -2,11 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeSync, openSync, readSync } from "node:fs";
 import path from "node:path";
+import { canonicalizePath } from "../../core/path-canonical.js";
+import { ToolNames } from "../../core/tool-names.js";
+import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { commandHasPart, parseShellScript, staticCommandName, staticWordValue } from "./shell-syntax.js";
+import { COMMAND_SEPARATORS, SHELL_WRITE_REDIRECTIONS, scanShellLike } from "./shell-scan.js";
+import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -176,86 +180,219 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	return false;
 }
 
-/** Prose extensions whose quoted heredoc copies carry documentation, not executable code (item 52). */
-const PROSE_HEREDOC_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+/** Prose extensions exempt from trust-authority content scanning outside `.pancode`/hooks (decision 52, item 223). */
+const PROSE_TRUST_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+
+/** Executable basenames (case-insensitive) whose written content is scanned for trust mutations (item 223). */
+const EXECUTABLE_TRUST_NAMES: ReadonlySet<string> = new Set([
+	"makefile",
+	"gnumakefile",
+	"justfile",
+	"rakefile",
+	"package.json",
+	".envrc",
+	".bashrc",
+	".bash_profile",
+	".zshrc",
+	".profile",
+]);
+
+/** Prose extensionless basenames that are never executable scripts. */
+const PROSE_EXTENSIONLESS_NAMES: ReadonlySet<string> = new Set([
+	"readme",
+	"license",
+	"licence",
+	"changelog",
+	"notice",
+	"authors",
+	"contributing",
+	"copying",
+]);
+
+/** Script extensions whose written content can execute (case-insensitive, item 223). */
+const EXECUTABLE_TRUST_EXT = /\.(?:sh|bash|zsh|ksh|dash|fish|mk|ps1|bat|cmd|command|py|rb|pl)$/iu;
 
 /**
- * Strip quoted heredoc bodies copied by an unpiped `cat`/`tee` whose every write target is a static prose file
- * (`.md`, `.txt`, `.rst`, `.adoc`), keeping Makefiles, scripts, `.envrc`, hooks and `.pancode/**` blocked (item 52).
+ * Whether a file target can execute (scripts, Makefile, hooks, package.json, `.envrc`, `.pancode/**`, shebang, or
+ * extensionless non-prose file; case-insensitive). Prose files (`.md`, `.txt`, `.rst`, `.adoc`) outside `.pancode`/hooks
+ * stay free (decision 52, item 223).
  */
-function withoutProseHeredocBodies(command: string): string {
-	const script = parseShellScript(command);
-	if (script === null || script.heredocs.length === 0) return command;
-	const spans: Array<{ start: number; end: number }> = [];
-	for (const item of script.items) {
-		if (item.background) return command;
-		for (const pipeline of item.andOr.pipelines) {
-			if (pipeline.commands.length !== 1) return command;
-			const step = pipeline.commands[0];
-			if (step === undefined || step.assignments.length > 0 || commandHasPart(step, ["command", "opaque"])) return command;
-			const cmd = staticCommandName(step);
-			const heredocs = step.redirects.filter((r) => r.heredoc !== undefined);
-			if (heredocs.length === 0 || (cmd !== "cat" && cmd !== "tee")) return command;
-			const targets: string[] = [];
-			for (const r of step.redirects) {
-				if (r.heredoc !== undefined) continue;
-				if (r.op !== ">" && r.op !== ">>" && r.op !== ">|") return command;
-				const target = staticWordValue(r.target);
-				if (target === null) return command;
-				if (target === "/dev/null" && (r.fd === 2 || (cmd === "tee" && (r.fd === null || r.fd === 1)))) continue;
-				if (r.fd !== null && r.fd !== 1) return command;
-				targets.push(target);
-			}
-			if (cmd === "tee") {
-				for (const word of step.words.slice(1)) {
-					const val = staticWordValue(word);
-					if (val === null) return command;
-					if (val.startsWith("-")) {
-						if (val !== "-a" && val !== "--append") return command;
-						continue;
-					}
-					targets.push(val);
+function isExecutableTrustTarget(filePath: string, content?: string): boolean {
+	const parts = filePath.split(/[\\/]/u).filter((part) => part.length > 0);
+	const lowerParts = parts.map((part) => part.toLowerCase());
+	if (
+		lowerParts.includes(".pancode") ||
+		lowerParts.includes(".husky") ||
+		lowerParts.some((part, index) => part === ".git" && lowerParts[index + 1] === "hooks")
+	) {
+		return true;
+	}
+	const base = (parts.at(-1) ?? "").toLowerCase();
+	if (base.length === 0) return false;
+	if (PROSE_TRUST_EXT.test(base)) return false;
+	if (EXECUTABLE_TRUST_NAMES.has(base) || EXECUTABLE_TRUST_EXT.test(base)) return true;
+	if (content?.trimStart().startsWith("#!")) return true;
+	if (!base.slice(1).includes(".") && !PROSE_EXTENSIONLESS_NAMES.has(base)) return true;
+	return false;
+}
+
+/** True when an existing file on disk begins with `#!`. */
+function existingFileHasShebang(filePath: string): boolean {
+	try {
+		const fd = openSync(filePath, "r");
+		try {
+			const buf = Buffer.alloc(2);
+			return readSync(fd, buf, 0, 2, 0) === 2 && buf[0] === 0x23 && buf[1] === 0x21;
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return false;
+	}
+}
+
+/** Check whether written text (script lines, Makefile recipes, package.json scripts) invokes a trust grant. */
+function textGrantsTrust(text: string): boolean {
+	const joined = text.replace(/\\\r?\n/gu, " ");
+	for (const line of joined.split(/\r?\n/u)) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
+		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
+			const inner = (match[1] ?? match[2] ?? "").replace(/\\"/gu, '"');
+			if (shellCommandSteps(inner).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * True when a `write` or `edit` call writes a trust-grant command into an executable target (scripts, Makefile, hooks,
+ * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). Prose files stay
+ * free (decision 52, item 223).
+ */
+export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boolean {
+	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
+	const filePath = typeof call.args?.path === "string" ? call.args.path : null;
+	if (filePath === null) return false;
+	const snippets: string[] = [];
+	if (call.tool === ToolNames.Write && typeof call.args?.content === "string") {
+		snippets.push(call.args.content);
+	} else if (call.tool === ToolNames.Edit) {
+		if (typeof call.args?.newText === "string") snippets.push(call.args.newText);
+		if (Array.isArray(call.args?.edits)) {
+			for (const entry of call.args.edits) {
+				if (entry !== null && typeof entry === "object" && typeof (entry as { newText?: unknown }).newText === "string") {
+					snippets.push((entry as { newText: string }).newText);
 				}
-			}
-			if (
-				targets.length === 0 ||
-				!targets.every(
-					(t) => PROSE_HEREDOC_EXT.test(t) && !t.split("/").some((p) => p === ".pancode" || p.startsWith(".git")),
-				)
-			) {
-				return command;
-			}
-			for (const r of heredocs) {
-				if (r.heredoc?.quoted !== true) return command;
-				spans.push({ start: r.heredoc.bodyStart, end: r.heredoc.bodyEnd });
 			}
 		}
 	}
-	if (spans.length !== script.heredocs.length) return command;
-	let text = command;
-	for (const span of spans.sort((left, right) => right.start - left.start)) {
-		text = `${text.slice(0, span.start)}${text.slice(span.end)}`;
+	if (snippets.length === 0) return false;
+	const resolved = callCwd !== undefined ? path.resolve(callCwd, filePath) : path.resolve(filePath);
+	const canonical = canonicalizePath(resolved);
+	const executable =
+		isExecutableTrustTarget(filePath, snippets[0]) ||
+		(canonical !== null && isExecutableTrustTarget(canonical, snippets[0])) ||
+		(call.tool === ToolNames.Edit && existingFileHasShebang(canonical ?? resolved));
+	if (!executable) return false;
+	return snippets.some(textGrantsTrust);
+}
+
+/** Check `echo`/`printf` pipelines redirecting or piping (`| tee`) into an executable target for trust content (item 223). */
+function redirectedPrintGrantsTrust(command: string): boolean {
+	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
+	const tokens = scanShellLike(command);
+	const pipelines: Array<typeof tokens> = [];
+	let current: typeof tokens = [];
+	for (const token of tokens) {
+		if (token.operator && token.value !== "|" && token.value !== "|&" && COMMAND_SEPARATORS.has(token.value)) {
+			if (current.length > 0) pipelines.push(current);
+			current = [];
+		} else {
+			current.push(token);
+		}
 	}
-	return text;
+	if (current.length > 0) pipelines.push(current);
+	for (const pipeline of pipelines) {
+		const stages: Array<typeof tokens> = [];
+		let stage: typeof tokens = [];
+		for (const token of pipeline) {
+			if (token.operator && (token.value === "|" || token.value === "|&")) {
+				if (stage.length > 0) stages.push(stage);
+				stage = [];
+			} else {
+				stage.push(token);
+			}
+		}
+		if (stage.length > 0) stages.push(stage);
+		const writeTargets: string[] = [];
+		const printedParts: string[] = [];
+		for (const s of stages) {
+			const words: string[] = [];
+			for (let i = 0; i < s.length; i += 1) {
+				const token = s[i];
+				if (token === undefined) continue;
+				if (token.operator && SHELL_WRITE_REDIRECTIONS.has(token.value)) {
+					const target = s[i + 1];
+					if (target !== undefined && !target.operator) {
+						const isDup = token.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value);
+						if (!isDup && target.value !== "/dev/null") writeTargets.push(target.value);
+						i += 1;
+					}
+					continue;
+				}
+				if (!token.operator) words.push(token.value);
+			}
+			let at = 0;
+			while (
+				at < words.length &&
+				(/^[A-Za-z_]\w*\+?=/u.test(words[at] ?? "") || words[at] === "command" || words[at] === "builtin")
+			) {
+				at += 1;
+			}
+			const head = path.posix.basename(words[at] ?? "");
+			const args = words.slice(at + 1);
+			if (head === "tee") {
+				for (const arg of args) {
+					if (!arg.startsWith("-") && arg !== "/dev/null") writeTargets.push(arg);
+				}
+			} else if (PRINTING_BUILTINS.has(head)) {
+				printedParts.push(
+					args
+						.join(" ")
+						.replace(/\\[nt]/gu, (esc) => (esc === "\\n" ? "\n" : " "))
+						.replace(/\\x([0-9a-fA-F]{2})/gu, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+				);
+			}
+		}
+		if (printedParts.length === 0 || !writeTargets.some((target) => isExecutableTrustTarget(target))) continue;
+		for (const printed of printedParts) {
+			if (textGrantsTrust(printed) || textGrantsTrust(printed.replace(/\r?\n/gu, " "))) return true;
+		}
+	}
+	return false;
 }
 
 /**
  * True when a command runs PanCode's `config trust` (CLI-P31): a parsed step of any program whose arguments hold
  * `config` with the verb `trust`, not a help request. Words in a `for` list, a `case` pattern, an `echo` or `printf`
- * and a quoted argument are data and never match. Steps follow `sh -c` scripts and substitutions; a here-document
- * that is not data copied to a file is read line by line, since a shell may run it. `rawText` marks a reading with
- * its quotes dropped, where only `config` as the program's verb counts.
+ * and a quoted argument are data and never match, except when redirected/piped into an executable target (item 223).
+ * Steps follow `sh -c` scripts and substitutions; a here-document whose output is not strictly prose is read line by line.
  */
 export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
-	const stripped = hasHeredoc ? withoutProseHeredocBodies(command) : command;
-	const texts = [stripped];
-	if (hasHeredoc && stripped === command) {
-		texts.push(...withoutDataHeredocBodies(command, "all", "rails").split(/\r?\n/u));
+	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "all", "trust") : command;
+	const texts = [command];
+	if (hasHeredoc) texts.push(...stripped.split(/\r?\n/u));
+	if (
+		texts.some((text) => shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)))
+	) {
+		return true;
 	}
-	return texts.some((text) =>
-		shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)),
-	);
+	if (hasHeredoc && stripped === command && textGrantsTrust(command)) return true;
+	return !rawText && redirectedPrintGrantsTrust(command);
 }
 
 /** A script a command runs without naming a shell: a program run by path, or a file `source` or `.` reads. */

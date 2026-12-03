@@ -59,6 +59,7 @@ import { mutationCandidates, skillMutationReason } from "../skill-authority.js";
 import type { YoloFloorHit } from "../yolo-floor.js";
 import {
 	MAX_RAW_TEXT_BYTES,
+	writeEditTrustGrant,
 	YOLO_FLOOR_AUTHORITY_REMEDY,
 	YOLO_FLOOR_AUTHORITY_RULE_IDS,
 	YOLO_FLOOR_PACK_RULE_IDS,
@@ -563,13 +564,32 @@ export function createEngineFloor(
 				homes,
 			);
 			if (hit !== null) return held(hit);
-		} else if (!gitOnly && pancodeOwnedMutation(call, callCwd, null, trees)) {
-			return held(
-				floorMatch({
-					ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
-					reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into PanCode's own config, data, state or trust records, which only the operator changes`,
-				}),
-			);
+			// Trust-authority enforces prose-only heredoc stripping, so recheck originalCommand when yoloFloorCommandText stripped a non-prose heredoc (item 223).
+			if (!gitOnly && originalCommand !== null && originalCommand !== command && invokesTrustMutation(originalCommand)) {
+				return held(
+					floorMatch({
+						ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
+						reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
+					}),
+				);
+			}
+		} else if (!gitOnly) {
+			if (writeEditTrustGrant(call, callCwd)) {
+				return held(
+					floorMatch({
+						ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
+						reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
+					}),
+				);
+			}
+			if (pancodeOwnedMutation(call, callCwd, null, trees)) {
+				return held(
+					floorMatch({
+						ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
+						reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into PanCode's own config, data, state or trust records, which only the operator changes`,
+					}),
+				);
+			}
 		}
 		const floorCall = command === originalCommand ? call : { ...call, args: { ...call.args, command } };
 		const credentials = credentialReadHit(floorCall, callCwd, command);

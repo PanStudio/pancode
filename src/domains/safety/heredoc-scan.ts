@@ -187,9 +187,19 @@ const HEREDOC_SETTERS: ReadonlySet<string> = new Set(["export", "declare", "type
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
  * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
  */
-export function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boolean {
-	if (outputs.some((output) => output.split("/").some((part) => part.startsWith(".git") || part === ".husky")))
+/** Prose extensions whose heredoc copies stay exempt from trust-authority body scanning (item 223). */
+const PROSE_DATA_OUTPUT_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+
+export function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>, proseOnly = false): boolean {
+	if (
+		outputs.some((output) =>
+			output
+				.split(/[\\/]/u)
+				.some((part) => /^(?:\.git|\.husky)/iu.test(part) || (proseOnly && /^\.pancode$/iu.test(part))),
+		)
+	)
 		return false;
+	if (proseOnly && outputs.length > 0 && !outputs.every((output) => PROSE_DATA_OUTPUT_EXT.test(output))) return false;
 	const written = new Set(outputs);
 	const names = new Set(outputs.map((output) => basenameToken(output)));
 	const tokens = scanShellLike(text);
@@ -274,7 +284,8 @@ export function withoutDataHeredocBodies(
 		(dataOutputs === null || scanShellLike(text).some((token) => token.operator && token.value === "<<"))
 	)
 		return command;
-	return mayRedefineHeredocCopier(text) || (reader === "rails" && !heredocDataTrusted(text, dataOutputs ?? []))
+	return mayRedefineHeredocCopier(text) ||
+		((reader === "rails" || reader === "trust") && !heredocDataTrusted(text, dataOutputs ?? [], reader === "trust"))
 		? command
 		: text;
 }

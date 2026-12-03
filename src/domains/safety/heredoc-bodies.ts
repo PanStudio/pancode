@@ -21,8 +21,8 @@ const HEREDOC_NON_READERS: ReadonlySet<string> = new Set([":", "true", "false", 
 
 export type HeredocDataMode = "all" | "stdin-only";
 
-/** Who reads a here-document: the safety rails, or a reader that keeps b1c4855bf's reading (row 261). */
-export type HeredocReader = "rails" | "base";
+/** Who reads a here-document: the safety rails, trust-authority (prose-only copies), or base readers (row 261, item 223). */
+export type HeredocReader = "rails" | "trust" | "base";
 
 /** XR-43: only direct commands with known stdin semantics can make a body inert without copying it. */
 function isHeredocStdinData(head: ReadonlyArray<ShellToken>): boolean {
@@ -59,10 +59,12 @@ export function heredocDataOutputs(
 	)
 		return [];
 	if (dataMode === "stdin-only") return null;
+	if (tokens[end]?.value === "|") return null;
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null || !HEREDOC_DATA_CONSUMERS.has(basenameToken(argv[commandIndex]))) return null;
 	let stdout: string | null = null;
+	const otherWrites: string[] = [];
 	for (let index = 0; index < segment.length - 1; index += 1) {
 		const operator = segment[index];
 		const target = segment[index + 1];
@@ -81,13 +83,21 @@ export function heredocDataOutputs(
 			continue;
 		}
 		if (!SHELL_WRITE_REDIRECTIONS.has(operator.value)) continue;
+		const isDup = operator.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value);
 		const both = operator.value === "&>" || operator.value === "&>>";
-		if (!both && (fd ?? (operator.value === "<>" ? "0" : "1")) !== "1") continue;
-		stdout = operator.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value) ? null : target.value;
+		if (!both && (fd ?? (operator.value === "<>" ? "0" : "1")) !== "1") {
+			if (!isDup && target.value !== "/dev/null") otherWrites.push(target.value);
+			continue;
+		}
+		stdout = isDup ? null : target.value;
 	}
-	if (stdout === null || (stdout.startsWith("/dev/") && stdout !== "/dev/null")) return null;
-	const outputs = basenameToken(argv[commandIndex]) === "tee" ? pathArgs(argv, commandIndex) : [];
-	return [stdout, ...outputs].filter((output) => output !== "/dev/null");
+	const isTee = basenameToken(argv[commandIndex]) === "tee";
+	const teeOutputs = isTee ? pathArgs(argv, commandIndex) : [];
+	if (stdout?.startsWith("/dev/") && stdout !== "/dev/null") return null;
+	if (stdout === null && teeOutputs.length === 0) return null;
+	const allOutputs = [...(stdout === null ? [] : [stdout]), ...teeOutputs, ...otherWrites];
+	if (allOutputs.some((output) => output.startsWith("/dev/") && output !== "/dev/null")) return null;
+	return allOutputs.filter((output) => output !== "/dev/null");
 }
 
 /**
