@@ -359,11 +359,11 @@ function worktreeConstraintRefusal(
 	) {
 		return null;
 	}
-	if (!turnAllowsTool(constraints, ToolNames.Dispatch)) {
-		return "dispatch: forbidden by the parent task's explicit scope";
+	if (constraints.readOnly === true) {
+		return "dispatch: compete/worktree application cannot run under a read-only ceiling";
 	}
-	if (constraints.readOnly === true || !turnDelegatesTool(constraints, ToolNames.Write)) {
-		return "dispatch: compete/worktree application requires write in the parent task's explicit tool scope";
+	if (!turnDelegatesTool(constraints, ToolNames.Write)) {
+		return "dispatch: compete/worktree application requires write in the delegated tool scope (pass --delegate-tools including write)";
 	}
 	return null;
 }

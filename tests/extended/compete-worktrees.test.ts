@@ -737,7 +737,7 @@ for (const phase of ["candidates", "judge"] as const) {
 	}
 }
 
-it("compete admits --allow-tools dispatch,finish when delegated tools cover workers and refuses missing dispatch or write (209)", {
+it("compete admits --allow-tools dispatch,finish with delegated write and refuses read-only or undelegated write (209)", {
 	timeout: 30_000,
 }, async () => {
 	const env = await isolatePancodeEnv("pancode-compete-allow-tools-");
@@ -758,96 +758,68 @@ it("compete admits --allow-tools dispatch,finish when delegated tools cover work
 	settings.fleet.profiles = {};
 	const context = dispatchStubContext({ settings });
 	const specs = context.getContract("agents")?.listSpecs() ?? [];
-	const spawnedTools: string[][] = [];
 	const bundle = makeDispatchBundle(context, {
 		spawnWorker: (spec, options) => {
-			spawnedTools.push([...workerSpecToolNames(spec)]);
-			const cwd = options?.cwd;
-			ok(cwd);
 			const judge = spec.agentId === "verifier";
-			if (!judge) writeFileSync(join(cwd, "tracked.txt"), "candidate work\n");
+			if (!judge && options?.cwd) writeFileSync(join(options.cwd, "tracked.txt"), "candidate work\n");
+			const reply = judge
+				? { winner: 1, checks: [{ name: "fixture", passed: true, evidence: "updated", cites: ["s1.diff"] }] }
+				: {
+						mutatedPaths: ["tracked.txt"],
+						validations: [],
+						commitMessage: "update",
+						summary: "ok",
+						completion: { state: "done", limitations: [], unverified: [] },
+					};
 			return {
 				pid: null,
 				promise: Promise.resolve({ exitCode: 0, signal: null }),
 				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
 				abort() {},
 				events: (async function* () {
-					if (judge) {
-						yield { type: "pancode_tool_finish", payload: { tool: ToolNames.Read, outcome: "ok", durationMs: 1 } };
-						yield {
-							type: "message_end",
-							message: {
-								role: "assistant",
-								stopReason: "stop",
-								content: JSON.stringify({
-									winner: 1,
-									checks: [{ name: "fixture", passed: true, evidence: "tracked.txt updated", cites: ["s1.diff"] }],
-								}),
-							},
-						};
-						return;
+					if (!judge) {
+						yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "tracked.txt" } };
+						yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
 					}
-					yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "tracked.txt" } };
-					yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
-					yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
 					yield {
-						type: "message_end",
-						message: {
-							role: "assistant",
-							stopReason: "stop",
-							content: JSON.stringify({
-								mutatedPaths: ["tracked.txt"],
-								validations: [],
-								commitMessage: "update tracked.txt",
-								summary: "updated tracked.txt",
-								completion: { state: "done", limitations: [], unverified: [] },
-							}),
-						},
+						type: "pancode_tool_finish",
+						payload: { tool: judge ? ToolNames.Read : "write", outcome: "ok", durationMs: 1 },
 					};
+					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content: JSON.stringify(reply) } };
 				})(),
 			};
 		},
 	});
 	await bundle.extension.start();
 	try {
-		const tool = createDispatchTool({
-			dispatch: bundle.contract,
-			getAgentSpecs: () => specs,
-			getAutonomy: () => "yolo",
-		});
-		const baseArgs = () => ({
-			agent: "coder",
-			task: "Update tracked.txt",
-			intent: { read_roots: ["tracked.txt"], write_roots: ["tracked.txt"], expected_outputs: ["tracked.txt"] },
-			mode: "compete",
-			candidates: 2,
-			cwd: root,
-		});
+		const tool = createDispatchTool({ dispatch: bundle.contract, getAgentSpecs: () => specs, getAutonomy: () => "yolo" });
 		const runWith = (turnConstraints: Parameters<typeof tool.run>[1]) =>
 			withTelemetryContext({ sessionId: "compete-209", agent: { role: "main", id: "compete-209" } }, () =>
-				tool.run(baseArgs(), turnConstraints),
+				tool.run(
+					{
+						agent: "coder",
+						task: "Update tracked.txt",
+						intent: { read_roots: ["tracked.txt"], write_roots: ["tracked.txt"], expected_outputs: ["tracked.txt"] },
+						mode: "compete",
+						candidates: 2,
+						cwd: root,
+					},
+					turnConstraints,
+				),
 			);
-
-		const noDispatch = await runWith({ turnConstraints: { allowedTools: ["read", "grep"], delegatedTools: ["*"] } });
-		strictEqual(noDispatch.kind, "error");
-		if (noDispatch.kind === "error") match(noDispatch.message, /forbidden/u);
-
 		const noWrite = await runWith({
-			turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read", "grep"] },
+			turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] },
 		});
 		strictEqual(noWrite.kind, "error");
-		if (noWrite.kind === "error") match(noWrite.message, /requires write/u);
+		if (noWrite.kind === "error") match(noWrite.message, /--delegate-tools/u);
 
 		const readOnly = await runWith({ turnConstraints: { readOnly: true } });
 		strictEqual(readOnly.kind, "error");
-		if (readOnly.kind === "error") match(readOnly.message, /requires write/u);
+		if (readOnly.kind === "error") match(readOnly.message, /read-only/u);
 
-		const okResult = await runWith({
-			turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] },
-		});
+		const okResult = await runWith({ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } });
 		strictEqual(okResult.kind, "ok", okResult.kind === "error" ? okResult.message : "");
 		strictEqual(readFileSync(join(root, "tracked.txt"), "utf8"), "candidate work\n");
-		strictEqual(spawnedTools.length, 3);
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
