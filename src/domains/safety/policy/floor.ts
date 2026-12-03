@@ -137,71 +137,62 @@ function floorMatch(hit: YoloFloorHit, actionClass = "system_modify") {
 }
 
 /**
- * Reads of PanCode's own credential store are floor at both autonomy levels:
- * no task needs PanCode's provider tokens. Typed
- * reads of the store or its lock, and a shell word naming either one or the
- * config directory that holds them, are refused; a typed listing or search
- * of that directory already drops the store from its results.
+ * Walk up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in `files` or
+ * `dirs`, following symlinked subdirectories while tracking the deepest remaining depth per directory (item 222).
+ * Exhausting the entry cap fails open so large extension trees (e.g. bundled node_modules) never block harmless reads.
  */
-/**
- * Walk up to `maxDepth` levels under `roots`, invoking `onHit` when an entry resolves to `files` or `dirs`,
- * following symlinked subdirectories while tracking the deepest remaining depth visited per directory (item 222).
- * When `symlinksOnly` is true, only symlink entries trigger `onHit` (never regular `credentials.yaml` itself).
- * When `failClosedOnCap` is true (globs/dirs under PanCode's config dir), hitting the entry budget fails closed.
- */
-function scanCredentialLinks(
+function findCredentialLinkNames(
 	roots: Iterable<string>,
 	files: ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 	memo: ReturnType<typeof createPathWalkMemo>,
 	maxDepth: number,
-	onHit: (name: string) => boolean,
-	options?: { symlinksOnly?: boolean; failClosedOnCap?: boolean },
-): boolean {
-	const symlinksOnly = options?.symlinksOnly === true;
-	const failClosedOnCap = options?.failClosedOnCap === true;
+): string[] {
+	const names: string[] = [];
 	const budget = { remaining: 4096 };
 	const visitedDepth = new Map<string, number>();
-	const visit = (dirPath: string, depth: number): boolean => {
+	const visit = (dirPath: string, depth: number): void => {
 		const canonicalDir = canonicalizePath(dirPath, memo) ?? path.resolve(dirPath);
 		const prev = visitedDepth.get(canonicalDir);
-		if (prev !== undefined && prev >= depth) return false;
+		if (prev !== undefined && prev >= depth) return;
 		visitedDepth.set(canonicalDir, depth);
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(dirPath, { withFileTypes: true });
 		} catch {
-			return false;
+			return;
 		}
 		for (const entry of entries) {
-			if (budget.remaining <= 0) return failClosedOnCap;
+			if (budget.remaining <= 0) return;
 			budget.remaining -= 1;
 			const full = path.join(dirPath, entry.name);
 			if (entry.isSymbolicLink()) {
 				const real = canonicalizePath(full, memo);
-				if (real !== null) {
-					if ((files.has(real) || dirs.has(real)) && onHit(entry.name)) return true;
-					if (depth > 0) {
-						try {
-							if (statSync(real).isDirectory() && visit(real, depth - 1)) return true;
-						} catch {
-							// Dangling symlink; cannot be traversed.
-						}
+				if (real === null) continue;
+				if (files.has(real) || dirs.has(real)) {
+					names.push(entry.name);
+				} else if (depth > 0) {
+					try {
+						if (statSync(real).isDirectory()) visit(real, depth - 1);
+					} catch {
+						// Dangling symlink; cannot be traversed.
 					}
 				}
-			} else if (entry.isDirectory()) {
-				if (!symlinksOnly && (dirs.has(full) || files.has(full)) && onHit(entry.name)) return true;
-				if (depth > 0 && visit(full, depth - 1)) return true;
-			} else if (!symlinksOnly && files.has(full) && onHit(entry.name)) {
-				return true;
+			} else if (depth > 0 && entry.isDirectory()) {
+				visit(full, depth - 1);
 			}
 		}
-		return false;
 	};
-	for (const root of roots) {
-		if (visit(root, maxDepth)) return true;
-	}
-	return false;
+	for (const root of roots) visit(root, maxDepth);
+	return names;
+}
+
+/** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or whole command (unanchored). */
+function expandConfigDirVar(text: string, configDir: string, anchored: boolean): string {
+	const pattern = anchored
+		? /^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u
+		: /\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu;
+	return text.replace(pattern, configDir);
 }
 
 /** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
@@ -281,6 +272,13 @@ function unsafeStepInsideConfigDir(command: string, steps: ReturnType<typeof she
 	return false;
 }
 
+/**
+ * Reads of PanCode's own credential store are floor at both autonomy levels:
+ * no task needs PanCode's provider tokens. Typed
+ * reads of the store or its lock, and a shell word naming either one or the
+ * config directory that holds them, are refused; a typed listing or search
+ * of that directory already drops the store from its results.
+ */
 function credentialReadHit(call: ClassifierCall, callCwd: string, command: string | null): YoloFloorHit | null {
 	const stores = pancodeCredentialStorePaths();
 	if (stores.length === 0) return null;
@@ -302,10 +300,13 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		let target = raw
-			.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
-			.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base)
-			.replace(/^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u, primaryConfigDir);
+		let target = expandConfigDirVar(
+			raw
+				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
+				.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
+			primaryConfigDir,
+			true,
+		);
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(raw) &&
@@ -332,15 +333,12 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			const scanRoot = real ?? lexical;
 			const inConfig = underConfigDir(scanRoot);
 			if (hasGlob) {
-				return scanCredentialLinks([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0, () => true, {
-					symlinksOnly: !inConfig,
-					failClosedOnCap: inConfig,
-				});
+				return findCredentialLinkNames([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0).length > 0;
 			}
 			if (inConfig) {
 				try {
 					if (statSync(scanRoot).isDirectory()) {
-						return scanCredentialLinks([scanRoot], files, dirs, memo, 8, () => true, { failClosedOnCap: true });
+						return findCredentialLinkNames([scanRoot], files, dirs, memo, 8).length > 0;
 					}
 				} catch {
 					// Missing or unreadable path cannot be traversed.
@@ -358,9 +356,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const listsOnly =
 		!/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every((step) => NAME_LISTERS.has(step.executable));
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
-	const expandedCommand = /\s/u.test(primaryConfigDir)
-		? command
-		: command.replace(/\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu, primaryConfigDir);
+	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : expandConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);
 	if (
 		bases !== null &&
@@ -377,21 +373,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
 		}
 	}
-	const unplacedLinkNames = new Set<string>();
-	if (bases === null && !listsOnly) {
-		scanCredentialLinks(
-			dirs,
-			files,
-			dirs,
-			memo,
-			8,
-			(name) => {
-				unplacedLinkNames.add(name);
-				return false;
-			},
-			{ symlinksOnly: true },
-		);
-	}
+	const unplacedLinkNames =
+		bases === null && !listsOnly ? new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8)) : new Set<string>();
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {

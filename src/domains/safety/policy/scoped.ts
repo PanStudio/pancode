@@ -203,15 +203,17 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 	};
 
 	/**
-	 * The workspace `.git` floor rule (row 261) holds at every level, so a call judged without the operator's scope (a
-	 * worker, a grant, a bare evaluation) meets it too; a call that already blocks keeps its own reason.
+	 * The workspace `.git` (row 261) and credential-store (items 222, 224) floor rules hold at every level, so a shell
+	 * call judged without the operator's scope (a worker, a grant, a bare evaluation) meets them too; a call that
+	 * already blocks keeps its own reason.
 	 */
-	const unscopedWorkspaceGit = (
+	const unscopedFloor = (
 		rawCall: ClassifierCall,
 		normal: SafetyPolicyDecision,
 		posture: string | undefined,
 	): SafetyPolicyDecision => {
-		if (normal.kind === "block") return normal;
+		if (normal.kind === "block" || (rawCall.tool !== ToolNames.Bash && rawCall.tool !== ToolNames.RunScript))
+			return normal;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
 		// The scoped floor's own reading, narrowed to the `.git` and credential-store rules that hold at every posture.
@@ -314,7 +316,7 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
 		const decision =
 			scope === undefined
-				? unscopedWorkspaceGit(rawCall, evaluateCall(rawCall, posture), posture)
+				? unscopedFloor(rawCall, evaluateCall(rawCall, posture), posture)
 				: evaluateTrueYolo(rawCall, posture, scope);
 		// A command the operator's yolo admitted under `safety.sandbox: required`
 		// runs in the main-session sandbox, whatever stage allowed it (#419, #407).

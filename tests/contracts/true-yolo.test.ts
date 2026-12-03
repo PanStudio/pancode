@@ -3000,4 +3000,21 @@ test("credential floor resolves tokens against cd landings while allowing extens
 			cmd,
 		);
 	}
+	// Large extension (>4096 files, e.g. bundled node_modules) fails open on the symlink-scan cap and keeps reads allowed (222).
+	const bigMod = join(cfg, "extensions", "big", "node_modules");
+	mkdirSync(bigMod, { recursive: true });
+	writeFileSync(join(cfg, "extensions", "big", "pancode-extension.yaml"), "version: 2.0.0\n");
+	for (let i = 0; i < 4200; i += 1) writeFileSync(join(bigMod, `f${i}.js`), "");
+	for (const cmd of [
+		`cat ${join(cfg, "extensions", "*", "pancode-extension.yaml")}`,
+		`cd ${join(cfg, "extensions", "big")} && cat pancode-extension.yaml`,
+		`grep -r version ${join(cfg, "extensions", "big")}`,
+	]) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `large extension: ${cmd}`);
+		notStrictEqual(
+			engine.evaluate(bashCall(cmd), undefined).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`large extension default: ${cmd}`,
+		);
+	}
 });
