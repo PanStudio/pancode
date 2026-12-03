@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
+import { parseCompletionDeclaration } from "../core/completion.js";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
 import {
 	formatUnrunPackageCheckEntry,
@@ -578,6 +579,33 @@ export function checksAreReviewJudgments(readOnly: boolean, resultContractSource
 }
 
 /**
+ * The next step after a builder failed with its changes kept in the checkout. The host reruns no attempt that changed
+ * files, so the step is the parent's, and with no line naming it the parent finished each such run by hand: six of
+ * fourteen coder runs in one night, none dispatched again. What remains is the worker's own list when its report
+ * carries one, because the answer excerpt above can end before it.
+ */
+function keptChangeContinuation(run: FinishedRun, answerText: string): string | null {
+	const code = run.facts.outcomeCode;
+	if (code !== "worker_partial_work" && code !== "assurance_compromised") return null;
+	const changed = run.delivered?.checkoutChanges?.changedPaths.length ?? 0;
+	if (changed === 0 || run.delivered?.worktree) return null;
+	let remaining: string[] = [];
+	try {
+		const declared = parseCompletionDeclaration((JSON.parse(answerText) as { completion?: unknown }).completion);
+		if (declared.ok) remaining = declared.completion.remaining ?? [];
+	} catch {
+		// A report that is not JSON declares nothing; the line then points at the report itself.
+	}
+	const rest =
+		code === "assurance_compromised"
+			? "the failing check to fix"
+			: remaining.length > 0
+				? `what remains: ${truncateUtf8(remaining.join("; "), 600, "…")}`
+				: "what its report says remains";
+	return `next step: its ${changed} changed ${changed === 1 ? "path is" : "paths are"} kept in the checkout, and the host reruns no run that changed files. Continue it with one more dispatch: a fresh ${run.facts.agentId} given the original assignment, those paths as already edited, and ${rest}. Finish it yourself only when what is left is a check or an edit of a call or two.`;
+}
+
+/**
  * Deterministic framing for text that must not be consumed as results. Every
  * trigger reads settled run facts or machine-written guard diagnostics,
  * never the worker's claims.
@@ -603,6 +631,8 @@ export function workerTextNonEvidenceNotices(
 			"non-evidence: this run did not succeed; treat the text above as an unsubstantiated report, not results.",
 		);
 	}
+	const continuation = keptChangeContinuation(run, answerText);
+	if (continuation !== null) notices.push(continuation);
 	if (facts.toolActivity !== null && facts.toolActivity.succeeded === 0) {
 		notices.push("non-evidence: no tool call succeeded in this run; the text above was written without observed work.");
 	} else if (facts.toolActivity?.mutatingSucceeded === false && isMutationClassRun(run, status)) {

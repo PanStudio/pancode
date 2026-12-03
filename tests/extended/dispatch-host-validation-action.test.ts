@@ -173,6 +173,49 @@ describe("dispatch host validation action", () => {
 		match(output, /validations=claimed:1 grounded:0/);
 	});
 
+	it("names the continuation dispatch for a builder that failed with its changes kept in the checkout", () => {
+		const partial = (outcomeCode: "worker_partial_work" | "assurance_compromised", changedPaths: string[]) => {
+			const envelope = {
+				...fixtureEnvelope("run-partial"),
+				status: "failed" as const,
+				outcome: "failed" as const,
+				outcomeCode,
+				exitCode: 1,
+			};
+			const text = JSON.stringify({
+				mutatedPaths: changedPaths,
+				completion: {
+					state: "partly_done",
+					limitations: [{ what: "tests not updated", why: "out_of_budget" }],
+					unverified: [],
+					remaining: ["Update tests/a.test.ts", "Run typecheck"],
+				},
+			});
+			const receipt = finishRunResult(
+				{
+					...fixtureReceiptDraft(envelope),
+					outcome: "failed",
+					outcomeCode,
+					exitCode: 1,
+					output: { state: "final", text, bytes: Buffer.byteLength(text), truncated: false },
+					...(changedPaths.length > 0
+						? { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" as const } }
+						: {}),
+				},
+				envelope,
+				{ terminal: { terminalReason: "completed" }, processExitCode: 1, frameType: null, usage: undefined },
+			).result;
+			const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
+			return formatDispatchOutput("parallel", [{ receipt, summary }], 16_384);
+		};
+		match(
+			partial("worker_partial_work", ["src/a.ts", "src/b.ts"]),
+			/next step: its 2 changed paths are kept in the checkout.*Continue it with one more dispatch: a fresh coder given the original assignment, those paths as already edited, and what remains: Update tests\/a\.test\.ts; Run typecheck\./u,
+		);
+		match(partial("assurance_compromised", ["src/a.ts"]), /its 1 changed path is kept.*and the failing check to fix\./u);
+		doesNotMatch(partial("worker_partial_work", []), /next step:/u);
+	});
+
 	it("names the declared verifier id instead of guessing a shell command", () => {
 		const run = ungroundedRun("test");
 		match(nextHostValidationAction(run.receipt) ?? "", /run verify\(check="test"\) in the host workspace/);
