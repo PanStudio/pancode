@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Measure a committed tree in a clean, detached, sandboxed worktree with the check's own files held to the baseline
- * commit. Shared by compete score selection, batch settlement select, and mid-run submit so measurements never read
- * the operator's live checkout, uncommitted worktree byproducts, or a candidate-rewritten scoring script.
+ * Measure a committed tree in a clean, detached, sandboxed worktree with the check's own files and baseline tooling
+ * held to the baseline commit (item 227, "Score on base tooling"). Shared by compete score selection, batch
+ * settlement select, and mid-run submit so measurements never read the operator's live checkout, uncommitted worktree
+ * byproducts, or candidate-modified test/config tooling.
+ *
+ * Honest limits:
+ * - A root helper or a stdlib-shadowing module (e.g. a root `json.py` under `python -m`) cannot be told apart from
+ *   solution code by a path predicate; compete's `write_roots` rule-out (`dispatch-compete.ts:706-711`) is the real
+ *   guard whenever write roots are declared.
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -16,18 +23,13 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { isTestFilePath } from "../../core/test-paths.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, gitAsync, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
-import {
-	type MeasureDeclaredCheckOutcome,
-	measureDeclaredCheck,
-	type RestoredScorerClosureSummary,
-	validateMeasureMetric,
-} from "./measure.js";
-import { resolveScorerClosure } from "./scorer-closure.js";
+import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 
 interface MeasureCommitOptions {
 	root: string;
@@ -39,8 +41,77 @@ interface MeasureCommitOptions {
 	signal?: AbortSignal;
 }
 
+const SCORER_TOOLING_DIRS = new Set([
+	"test",
+	"tests",
+	"__tests__",
+	"spec",
+	"specs",
+	"fixtures",
+	"testdata",
+	"__fixtures__",
+	"__mocks__",
+]);
+
+/** Non-dotfile tooling/config filenames restored from baseline (all dotfiles are matched by leading `.`). */
+const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
+	/^[^/]+\.config\.[^/]+$/u,
+	/^package\.json$/u,
+	/^tsconfig(?:\.[^/]+)?\.json$/u,
+	/^biome\.jsonc?$/u,
+	/^mocha\.opts$/u,
+	/^pytest\.(?:ini|toml)$/u,
+	/^conftest\.py$/u,
+	/^setup\.cfg$/u,
+	/^tox\.ini$/u,
+	/^pyproject\.toml$/u,
+	/^Makefile$/u,
+];
+
 function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
+}
+
+/** True when `rel` is test code, inside a test/fixture directory, a dotfile, or a standard build/test config. */
+function isScorerToolingPath(rel: string): boolean {
+	if (isTestFilePath(rel)) return true;
+	const segments = rel.split("/");
+	const base = posix.basename(rel);
+	if (base.startsWith(".")) return true;
+	if (segments.slice(0, -1).some((seg) => SCORER_TOOLING_DIRS.has(seg.toLowerCase()))) return true;
+	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
+}
+
+async function toolingOverlayForCommit(
+	canonicalRoot: string,
+	baseline: string,
+	commit: string,
+): Promise<{ ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string }> {
+	try {
+		const out = await gitAsync(canonicalRoot, [
+			"--literal-pathspecs",
+			"diff",
+			"--name-status",
+			"--no-renames",
+			"-z",
+			baseline,
+			commit,
+		]);
+		const restorePaths: string[] = [];
+		const removeFiles: string[] = [];
+		const tokens = out.split("\0");
+		for (let i = 0; i + 1 < tokens.length; i += 2) {
+			const status = tokens[i] ?? "";
+			const rel = tokens[i + 1] ?? "";
+			if (status.length === 0 || rel.length === 0 || !isScorerToolingPath(rel)) continue;
+			if (status === "A") removeFiles.push(rel);
+			else restorePaths.push(rel);
+		}
+		return { ok: true, restorePaths, removeFiles };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, reason: `could not inspect candidate diff: ${detail}` };
+	}
 }
 
 function pathsPresentInCommit(
@@ -68,39 +139,25 @@ function resolveCheckOwnPaths(
 	check: DeclaredCheck,
 	baseline: string,
 	commit: string,
-): { ok: true; allAbsPaths: string[]; baselinePaths: string[]; relCwd: string } | { ok: false; reason: string } {
+): { ok: true; allAbsPaths: string[]; baselinePaths: string[] } | { ok: false; reason: string } {
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
 	const relCwd = toPosix(relative(canonicalRoot, execCwd));
-	const normalizedCwd = relCwd === "." ? "" : relCwd;
 	const candidates = pathsNamedByCheck(check, canonicalRoot);
-	const cwdCheck = normalizedCwd.length > 0 && !relativePathEscapes(normalizedCwd) ? [normalizedCwd] : [];
+	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
 	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
 	if (!inBaseline.ok) return inBaseline;
 	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
 	if (!inCommit.ok) return inCommit;
-	if (cwdCheck.length > 0 && !inCommit.paths.has(normalizedCwd)) {
-		return { ok: false, reason: `check cwd '${normalizedCwd}' does not exist in commit` };
+	if (cwdCheck.length > 0 && !inCommit.paths.has(relCwd)) {
+		return { ok: false, reason: `check cwd '${relCwd}' does not exist in commit` };
 	}
 	const present = candidates.filter((rel) => inBaseline.paths.has(rel) || inCommit.paths.has(rel));
 	return {
 		ok: true,
 		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
 		baselinePaths: present.filter((rel) => inBaseline.paths.has(rel)),
-		relCwd: normalizedCwd,
 	};
-}
-
-/** Disable repository-configured git filter drivers so candidate .gitattributes cannot run filters during checkout. */
-function disabledFilterConfigArgs(canonicalRoot: string): string[] {
-	const out = git(canonicalRoot, ["config", "--null", "--name-only", "--list"]);
-	const args: string[] = [];
-	for (const key of out.split("\0")) {
-		if (/^filter\..*\.(?:smudge|clean|process|required)$/u.test(key)) {
-			args.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
-		}
-	}
-	return args;
 }
 
 /** Remap absolute repository paths in `command` into `checkoutPath`, leaving installed dependency dirs intact. */
@@ -136,7 +193,7 @@ async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string):
 		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 	} catch {
 		// Fall back to direct removal and prune when git worktree remove fails after an aborted or partial checkout.
-		rmSync(checkoutPath, { recursive: true, force: true });
+		await rm(checkoutPath, { recursive: true, force: true });
 		try {
 			await gitAsync(canonicalRoot, ["worktree", "prune"]);
 		} catch {
@@ -183,8 +240,9 @@ interface CleanCommitCheckout {
 }
 
 /**
- * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, share project dependencies,
- * build `hostVerificationSandbox(settings, ...)`, run `fn`, and always remove the checkout afterward.
+ * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, restore baseline tooling paths
+ * (and strip candidate-added tooling files), share project dependencies, build `hostVerificationSandbox(settings, ...)`,
+ * run `fn`, and always remove the checkout afterward.
  */
 export async function withCleanCommitCheckout<T>(
 	options: {
@@ -193,7 +251,6 @@ export async function withCleanCommitCheckout<T>(
 		settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
 		baseline?: string;
 		restorePaths?: ReadonlyArray<string>;
-		restoreDirs?: ReadonlyArray<string>;
 		removeFiles?: ReadonlyArray<string>;
 	},
 	fn: (checkout: CleanCommitCheckout) => Promise<T>,
@@ -209,44 +266,16 @@ export async function withCleanCommitCheckout<T>(
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
-	const filterDisable = disabledFilterConfigArgs(canonicalRoot);
 	try {
-		await gitAsync(canonicalRoot, [...filterDisable, "worktree", "add", "--detach", checkoutPath, options.commit]);
+		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
-			const toRestore = [...new Set([...(options.restorePaths ?? []), ...(options.restoreDirs ?? [])])];
+			const toRestore = [...new Set(options.restorePaths ?? [])];
 			if (toRestore.length > 0) {
-				await gitAsync(checkoutPath, [
-					...filterDisable,
-					"--literal-pathspecs",
-					"checkout",
-					options.baseline,
-					"--",
-					...toRestore,
-				]);
-			}
-			const dirs = options.restoreDirs ?? [];
-			if (dirs.length > 0) {
-				const added = await gitAsync(canonicalRoot, [
-					"--literal-pathspecs",
-					"diff",
-					"--no-renames",
-					"--name-only",
-					"-z",
-					"--diff-filter=A",
-					options.baseline,
-					options.commit,
-					"--",
-					...dirs,
-				]);
-				for (const rel of added.split("\0")) {
-					if (rel.length === 0) continue;
-					const target = join(checkoutPath, rel);
-					if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
-				}
+				await gitAsync(checkoutPath, ["--literal-pathspecs", "checkout", options.baseline, "--", ...toRestore]);
 			}
 			for (const rel of options.removeFiles ?? []) {
 				const target = join(checkoutPath, rel);
-				if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
+				if (isCanonicalWorktreePathInside(checkoutPath, target)) await rm(target, { recursive: true, force: true });
 			}
 		}
 		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
@@ -273,8 +302,8 @@ export async function withCleanCommitCheckout<T>(
 
 /**
  * Measure `commit` in a clean, detached scratch checkout under `hostVerificationSandbox(settings, ...)`,
- * ruling out any commit whose diff from `baseline` modifies the check's own files and restoring those files
- * from `baseline` in the scratch checkout before running the check.
+ * ruling out any commit whose diff from `baseline` modifies the check's own named files and restoring any
+ * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones).
  */
 export async function measureCommitInCleanCheckout(
 	options: MeasureCommitOptions,
@@ -291,56 +320,45 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
-	const closureResult = resolveScorerClosure({
-		root: canonicalRoot,
-		baseline,
-		commit,
-		check,
-		ownBaselinePaths: ownPaths.baselinePaths,
-		relCwd: ownPaths.relCwd,
-	});
-	if (!closureResult.ok) return { ok: false, ran: false, reason: closureResult.reason };
-	const closure = closureResult.closure;
-	const restoreFiles = [...new Set([...ownPaths.baselinePaths, ...closure.files])].sort();
-	const allRestored = [
-		...new Set([...restoreFiles, ...closure.dirs.map((d) => `${d}/`), ...closure.removeFiles]),
-	].sort();
-	const restoredClosure: RestoredScorerClosureSummary | undefined =
-		allRestored.length > 0 || closure.truncated
-			? {
-					count: allRestored.length,
-					sample: allRestored.slice(0, 5),
-					...(closure.truncated ? { truncated: true as const } : {}),
-				}
-			: undefined;
+	const overlay = await toolingOverlayForCommit(canonicalRoot, baseline, commit);
+	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
+	const restorePaths = [...new Set([...ownPaths.baselinePaths, ...overlay.restorePaths])];
+	let measureOutcome: MeasureDeclaredCheckOutcome | undefined;
+	let measureError: unknown;
+	let hasMeasureError = false;
 	try {
-		const outcome = await withCleanCommitCheckout(
+		await withCleanCommitCheckout(
 			{
 				root: canonicalRoot,
 				commit,
 				settings,
 				baseline,
-				restorePaths: restoreFiles,
-				restoreDirs: closure.dirs,
-				removeFiles: closure.removeFiles,
+				restorePaths,
+				removeFiles: overlay.removeFiles,
 			},
 			async (checkout) => {
-				const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
-				return await measureDeclaredCheck({
-					cwd: checkout.path,
-					check,
-					...(execCommand !== undefined ? { execCommand } : {}),
-					metric,
-					commit,
-					...(signal !== undefined ? { signal } : {}),
-					...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
-					...(checkout.env !== undefined ? { env: checkout.env } : {}),
-				});
+				try {
+					const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
+					measureOutcome = await measureDeclaredCheck({
+						cwd: checkout.path,
+						check,
+						...(execCommand !== undefined ? { execCommand } : {}),
+						metric,
+						commit,
+						...(signal !== undefined ? { signal } : {}),
+						...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+						...(checkout.env !== undefined ? { env: checkout.env } : {}),
+					});
+				} catch (error) {
+					hasMeasureError = true;
+					measureError = error;
+				}
 			},
 		);
-		return outcome.ran && restoredClosure !== undefined ? { ...outcome, restoredClosure } : outcome;
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		return { ok: false, ran: false, reason: `clean checkout setup failed: ${detail}` };
 	}
+	if (hasMeasureError) throw measureError;
+	return measureOutcome as MeasureDeclaredCheckOutcome;
 }
