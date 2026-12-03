@@ -575,6 +575,7 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		latestPromptCompile: null,
 		emptyAutoCompactContextKey: null,
 		autoCompactFailures: 0,
+		autoCompactWindowPaused: false,
 		summaryRouteMemo: null,
 		summaryRearm: null,
 		summaryRearmSeededFor: null,
