@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import type {
 	ExtensionCheck,
 	ExtensionCheckResolution,
@@ -25,6 +25,7 @@ import {
 	type DeclaredCheck,
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
+	pathsNamedByCheck,
 } from "../../../tools/verify/catalog.js";
 import { measureDeclaredCheck } from "../../../tools/verify/measure.js";
 import { resolveVerifyCall, sweepRunNames } from "../../../tools/verify/resolve.js";
@@ -86,31 +87,6 @@ export interface ExtensionVerifyService {
 const TEXT_TAIL_CHARS = 64 * 1024;
 /** A derived check through `verifiers dry-run`: its own timeout plus the CLI's start. */
 const DRY_RUN_TIMEOUT_MS = 30 * 60 * 1000;
-
-/**
- * Paths a declared check names, relative to the project: each argv entry (from the check's cwd, and as written), the
- * reference and baseline files, and a reproduce check's pinned inputs. A sweep run's directory is on the argv.
- */
-function pathsNamedByCheck(check: DeclaredCheck): string[] {
-	const base = check.cwd === "." ? "" : check.cwd;
-	const named = new Set<string>();
-	const add = (path: string): void => {
-		const normalized = posix.normalize(path);
-		if (normalized === "." || normalized.startsWith("../") || normalized === ".." || posix.isAbsolute(normalized)) return;
-		named.add(normalized);
-	};
-	for (const arg of check.command) {
-		if (arg.length === 0 || arg.startsWith("-") || arg.includes("\0")) continue;
-		add(posix.join(base, arg));
-		add(arg);
-	}
-	if (check.numeric?.reference !== undefined) add(check.numeric.reference);
-	for (const input of check.numeric?.inputs ?? []) add(input);
-	if (check.perf?.baseline !== undefined) add(check.perf.baseline);
-	for (const pin of check.reproduce?.inputs ?? []) add(pin.path);
-	if (check.reproduce?.compare.mode === "reference") add(check.reproduce.compare.reference);
-	return [...named].sort();
-}
 
 /** One `worktrees.copy` call must carry every input. */
 const CHECK_INPUT_MAX_FILES = MAX_COPY_FILES;

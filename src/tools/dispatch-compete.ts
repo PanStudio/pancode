@@ -863,7 +863,7 @@ export async function runCompete(
 			for (let index = 1; index <= compete.candidates; index += 1) {
 				for (const member of members) {
 					throwIfStopped();
-					worktrees.push(await createCandidate(ownership, index, "HEAD", member));
+					worktrees.push(await createCandidate(ownership, index, baseline, member));
 				}
 			}
 

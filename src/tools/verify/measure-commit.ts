@@ -17,7 +17,7 @@ import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
-import { type DeclaredCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
+import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck } from "./measure.js";
 
 export interface MeasureCommitOptions {
@@ -44,8 +44,8 @@ function existsInCommit(root: string, ref: string, relPosix: string): boolean {
 }
 
 /**
- * Every repository path named in `check.command` and its non-root `check.cwd` that exists in either `baseline` or
- * `commit`. `baselinePaths` is the subset present in `baseline` for clean-checkout restoration.
+ * Every repository path named by `check` (argv entries, numeric reference/inputs, perf baseline, reproduce pins,
+ * browser steps, plus a non-root `check.cwd`) that exists in either `baseline` or `commit`.
  */
 function resolveCheckOwnPaths(
 	canonicalRoot: string,
@@ -55,34 +55,16 @@ function resolveCheckOwnPaths(
 ): { ok: true; allAbsPaths: string[]; baselinePaths: string[] } | { ok: false; reason: string } {
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
-	const relPaths = new Set<string>();
 	const relCwd = toPosix(relative(canonicalRoot, execCwd));
-	if (
-		relCwd.length > 0 &&
-		relCwd !== "." &&
-		!relativePathEscapes(relCwd) &&
-		(existsInCommit(canonicalRoot, baseline, relCwd) || existsInCommit(canonicalRoot, commit, relCwd))
-	) {
-		relPaths.add(relCwd);
-	}
-	for (const arg of check.command) {
-		const eq = arg.indexOf("=");
-		const tokens = eq >= 0 ? [arg, arg.slice(eq + 1)] : [arg];
-		for (const token of tokens) {
-			if (token.length === 0 || /[\0\r\n]/u.test(token)) continue;
-			const abs = isAbsolute(token) ? resolve(token) : resolve(execCwd, token);
-			const rel = toPosix(relative(canonicalRoot, abs));
-			if (rel.length === 0 || rel === "." || relativePathEscapes(rel)) continue;
-			if (existsInCommit(canonicalRoot, baseline, rel) || existsInCommit(canonicalRoot, commit, rel)) {
-				relPaths.add(rel);
-			}
-		}
-	}
-	const sorted = [...relPaths].sort();
+	const candidates = new Set(pathsNamedByCheck(check, canonicalRoot));
+	if (relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd)) candidates.add(relCwd);
+	const present = [...candidates]
+		.filter((rel) => existsInCommit(canonicalRoot, baseline, rel) || existsInCommit(canonicalRoot, commit, rel))
+		.sort();
 	return {
 		ok: true,
-		allAbsPaths: sorted.map((rel) => resolve(canonicalRoot, rel)),
-		baselinePaths: sorted.filter((rel) => existsInCommit(canonicalRoot, baseline, rel)),
+		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
+		baselinePaths: present.filter((rel) => existsInCommit(canonicalRoot, baseline, rel)),
 	};
 }
 
@@ -170,20 +152,17 @@ export async function measureCommitInCleanCheckout(
 		if (ownPaths.baselinePaths.length > 0) {
 			git(checkoutPath, ["checkout", baseline, "--", ...ownPaths.baselinePaths]);
 		}
+		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
 		const baseSandbox = hostVerificationSandbox(settings, { path: checkoutPath, root: canonicalRoot });
-		let effectiveSandbox: MainSandboxPolicy | undefined = baseSandbox;
-		let env: Record<string, string> | undefined;
-		if (baseSandbox !== undefined) {
-			const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
-			if (sharedDeps.readOnlyRoots.length > 0) {
-				effectiveSandbox = {
-					...baseSandbox,
-					readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
-					extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
-				};
-			}
-			if (sharedDeps.sharedVenv) env = sharedVenvEnv();
-		}
+		const effectiveSandbox: MainSandboxPolicy | undefined =
+			baseSandbox === undefined || sharedDeps.readOnlyRoots.length === 0
+				? baseSandbox
+				: {
+						...baseSandbox,
+						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
+						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
+					};
+		const env = sharedDeps.sharedVenv ? sharedVenvEnv() : undefined;
 		const execCommand = remapCheckCommand(canonicalRoot, checkoutPath, check.command);
 		return await measureDeclaredCheck({
 			cwd: checkoutPath,
