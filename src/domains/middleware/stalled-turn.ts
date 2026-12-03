@@ -140,11 +140,14 @@ const OPERATOR_WAIT_LEAD_PATTERN = /\b(?:await(?:ing)?|pending|waiting\s+(?:for|
 // clamp.py" describes a hypothetical; neither promises an action now.
 const NEGATED_OR_HYPOTHETICAL_CLAUSE_PATTERN = /^\s*(?:not|never|would|could|might|may)\b/i;
 const LET_ME_KNOW_PATTERN = /\blet me know\b/i;
-// "I'll wait for your go-ahead before I touch src/cli/index.ts" names a path
-// and promises nothing now. A clause that opens by deferring is a wait
-// statement whatever it goes on to name, so it is read before any verb or
-// path inside it can count as an announcement.
-const DEFERRAL_LEAD_PATTERN = /^\s*(?:just\s+|simply\s+|now\s+)?(?:wait|hold\s+off|hold|stand\s+by|pause|defer)\b/i;
+// "I'll wait for your go-ahead before I touch src/cli/index.ts" and "I'll fold
+// the test cuts into the next slice and stand by" promise nothing now. Any
+// deferral at the start of or inside the clause disqualifies it before any verb
+// or path can count as an announcement.
+const DEFERRAL_LEAD_PATTERN = /^\s*(?:just\s+|simply\s+|now\s+)?(?:wait|hold|pause)\b/i;
+const DEFERRAL_CLAUSE_PATTERN =
+	/\b(?:stand(?:ing)?\s+by|hold(?:ing)?\s+off|defer(?:ring)?|later|(?:next|later|following|future)\s+(?:slice|commit|round|turn|pass|pr|batch|wave|cycle|session)|(?:and|then)\s+(?:wait|pause)|after\b[^.!?;]*\b(?:lands?|merges?|finishes?|completes?|settles?|ships?|passes?|returns?|arrives?))\b/i;
+const NAMED_PATH_GLOBAL_PATTERN = new RegExp(NAMED_PATH_PATTERN.source, "giu");
 const COMPLETION_PATTERN =
 	/^\s*(?:all\s+done|done|complete|completed|all\s+set)\b|^\s*(?:here(?:'s| is)\s+)?(?:a\s+)?summary\b|^\s*summary\s*:?$/i;
 
@@ -237,9 +240,9 @@ function announcesConcreteAction(sentence: string): boolean {
 			return false;
 		}
 		const clause = sentence.slice(intent.index + intent[0].length);
-		if (DEFERRAL_LEAD_PATTERN.test(clause)) return false;
+		if (DEFERRAL_LEAD_PATTERN.test(clause) || DEFERRAL_CLAUSE_PATTERN.test(clause)) return false;
 		if (NEGATED_OR_HYPOTHETICAL_CLAUSE_PATTERN.test(clause)) return false;
-		if (hasActionWithObject(clause)) return true;
+		if (hasActionWithObject(clause, true)) return true;
 		// A path or command is evidence of an immediate action only when the
 		// announcement itself is unconditional; "once package.json is updated"
 		// names a file but promises nothing now.
@@ -256,9 +259,28 @@ function namesToolTarget(clause: string): boolean {
 	return NAMED_PATH_PATTERN.test(clause) || NAMED_COMMAND_PATTERN.test(clause);
 }
 
-function hasActionWithObject(clause: string): boolean {
-	for (const action of clause.matchAll(CONCRETE_ACTION_PATTERN)) {
-		const remainder = clause.slice((action.index ?? 0) + action[0].length).trimStart();
+function stripFileNames(text: string): string {
+	// Keep the leading separator and a neutral noun so a verb targeting a path ("read src/cli/index.ts")
+	// still sees an object while tokens inside filenames ("close.test.ts") never match action verbs.
+	return text.replace(NAMED_PATH_GLOBAL_PATTERN, (match) => {
+		const lead = /^[\s`"'([]/u.exec(match)?.[0] ?? "";
+		return `${lead}file`;
+	});
+}
+
+function hasActionWithObject(clause: string, nearIntent = false): boolean {
+	const scrubbed = stripFileNames(clause);
+	for (const action of scrubbed.matchAll(CONCRETE_ACTION_PATTERN)) {
+		const index = action.index ?? 0;
+		const before = index > 0 ? scrubbed[index - 1] : "";
+		const after = scrubbed[index + action[0].length] ?? "";
+		if (before === "." || before === "/" || after === "." || after === "/") continue;
+		if (nearIntent) {
+			const prefix = scrubbed.slice(0, index).trim();
+			if (/[,;:()—–]/.test(prefix)) continue;
+			if (prefix.length > 0 && prefix.split(/\s+/).length > 2) continue;
+		}
+		const remainder = scrubbed.slice(index + action[0].length).trimStart();
 		const withoutConnector = remainder.replace(ACTION_OBJECT_CONNECTOR_PATTERN, "");
 		const object = withoutConnector.replace(ACTION_OBJECT_DETERMINER_PATTERN, "");
 		if (ACTION_OBJECT_PATTERN.test(object)) return true;

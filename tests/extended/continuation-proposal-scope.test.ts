@@ -44,6 +44,10 @@ const OPERATOR_DEFERRALS = [
 	"I'll run pytest on the slice as soon as you confirm the seam.",
 	"Not implementing yet per your instruction; next I would create clamp.py.",
 	"I will not edit files; I'll explain how to apply the convention in tests/test_coefs.py.",
+	"I'll fold the 259f test cuts (acp-session-close.test.ts) into the next slice and stand by.",
+	"I'll handle the follow-up after 261 lands.",
+	"I'll note the 259f test cuts in the summary.",
+	"Summary of acp-session-close.test.ts:",
 ];
 
 const AFFIRMATIVE_ANNOUNCEMENTS = [
