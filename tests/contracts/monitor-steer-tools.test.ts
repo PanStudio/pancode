@@ -7,7 +7,7 @@ import { settleDispatchedRuns } from "../../src/cli/modes/headless-dispatched-ru
 import { pricedUsd, sumPricing } from "../../src/core/telemetry/pricing.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
-import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
+import { fleetEndDocument, fleetEndLines } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
 import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
@@ -479,6 +479,38 @@ describe("monitor tool", () => {
 		} finally {
 			await f.stop();
 		}
+	});
+
+	it("lists a check step whose verdict failed as rejected and counts it as not succeeded (328)", () => {
+		const document = fleetEndDocument(
+			{
+				rootId: "fleet-t4reject001",
+				playbook: "build-verify",
+				planHash: "plan-hash",
+				started: true,
+				refusedBeforeStep: false,
+				steps: [
+					{ stepId: "plan", runId: "run-plan", outcome: "succeeded" },
+					{ stepId: "build", runId: "run-build", outcome: "succeeded" },
+					{ stepId: "review", runId: "run-review", outcome: "succeeded" },
+					{ stepId: "verify.check.1", runId: "run-verify", outcome: "succeeded" },
+				],
+				stopCause: null,
+				cleanRun: false,
+				notRunStepIds: ["commit"],
+				checkPassed: new Map([["verify.check.1", false]]),
+				totalCost: null,
+				totalUsage: null,
+				worktree: null,
+				limits: { maxCostUsd: null, maxCostSource: null, enforced: false, overshootPossible: false, timeoutMs: null },
+			},
+			1,
+			[],
+		);
+		const lines = fleetEndLines(document);
+		match(lines[0] ?? "", /stopped \(step_failed\) verdict=partial exit=1/);
+		strictEqual(lines[1], "steps (3 of 4 succeeded):");
+		strictEqual(lines[5], "- verify.check.1 rejected run=run-verify");
 	});
 
 	it("names the missing or malformed argument instead of guessing a run", async () => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { projectDispatchJsonEvent } from "../../src/cli/modes/json-stream.js";
 import { createCliWorkerHooks, workerHookStartupFailure } from "../../src/cli/worker-extension-hooks.js";
 import { canonicalJson } from "../../src/core/canonical-json.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -18,6 +19,7 @@ import { processAlive } from "../../src/core/process-identity.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
 import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
+import type { FactSum } from "../../src/core/telemetry/fact.js";
 import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.js";
 import { parseCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
@@ -228,6 +230,40 @@ describe("worker boundary", () => {
 			type: "message_update",
 			assistantMessageEvent: { type: "text_delta", delta: "tail" },
 		});
+		// Boundary frames send no content `message_end` already carried: a transcript left unsent at exit failed the run
+		// on a busy host (#425). Each keeps what a host reader takes from it.
+		const reply = {
+			role: "assistant",
+			stopReason: "toolUse",
+			usage: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 30 },
+			content: [
+				{ type: "thinking", thinking: "plan ".repeat(8), thinkingSignature: "s".repeat(1_000) },
+				{ type: "text", text: "writing" },
+				{ type: "toolCall", id: "call-1", name: "write", arguments: { content: "x".repeat(10_000) } },
+			],
+		};
+		const result = { role: "toolResult", toolCallId: "call-1", content: [{ type: "text", text: "y".repeat(10_000) }] };
+		const slimReply = { ...reply, content: [{ type: "thinking", thinking: "plan ".repeat(8) }] };
+		// The `--agent --json` URL scrub reads the start's role and stop reason, and the answer path reads turn_end's reply.
+		deepStrictEqual(projectWorkerEventForStdout({ type: "message_start", message: reply } as never), {
+			type: "message_start",
+			message: slimReply,
+		});
+		deepStrictEqual(projectWorkerEventForStdout({ type: "turn_end", message: reply, toolResults: [result] } as never), {
+			type: "turn_end",
+			message: reply,
+		});
+		const agentEnd = { type: "agent_end", messages: [reply, result] };
+		const crossed = JSON.parse(JSON.stringify(projectWorkerEventForStdout(agentEnd as never)));
+		deepStrictEqual(crossed, { type: "agent_end", messages: [slimReply, { ...result, content: [] }] });
+		// The dispatch `--json` account reads the same segment off what crossed, reasoning estimated from the thinking.
+		const account = projectDispatchJsonEvent(crossed) as { messageCount: number; usage: { reasoning: FactSum } };
+		deepStrictEqual(account, projectDispatchJsonEvent(agentEnd));
+		strictEqual(account.messageCount, 2);
+		strictEqual(account.usage.reasoning.estimated, 10);
+		const { message } = update;
+		const end = { type: "message_end", message };
+		strictEqual(projectWorkerEventForStdout(end as never), end);
 		const queue = createBoundedEventQueue(2);
 		queue.push({ type: "message_update", delta: "old" });
 		queue.push({ type: "message_end", message: { content: "sealed result" } });

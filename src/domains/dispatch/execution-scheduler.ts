@@ -239,6 +239,8 @@ export interface ExecutionPlanResult {
 	/** Nodes a resolved loop made unnecessary; declared, never run, not failures. */
 	unneeded: ReadonlyArray<string>;
 	loops: ReadonlyArray<ExecutionLoopOutcome>;
+	/** Each loop check's verdict: a check that ran cleanly can still reject the change. */
+	checkPassed: ReadonlyMap<string, boolean>;
 	/** Verifications re-run because a later workspace step invalidated their green. */
 	revalidated: ReadonlyArray<string>;
 	needsDecision: ReadonlyArray<string>;
@@ -1055,6 +1057,7 @@ export async function executePlan(
 			skipped: [...skipped],
 			unneeded: [...unneeded],
 			loops: loopOutcomes(run),
+			checkPassed: run.checkPassed,
 			revalidated: [...revalidated],
 			needsDecision: [...needsDecision],
 			writeBoundaries: [...writeBoundaries],

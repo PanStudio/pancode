@@ -78,7 +78,7 @@ const runOwner = (runId: string) => `run:${runId}`;
 /** A view and whether its session references a run, without building the run's DTO or reading its scope. */
 type LocalView = TelemetryView & { references(runId: string): boolean };
 type VerifiedRun = { source: JournalSource; telemetry: RunTelemetryV1 };
-/** An open run's DTO as built from `source` and the scope files `scope` fingerprints; only its clock moves meanwhile. */
+/** An unverified run's DTO as built from `source` and the scope files `scope` fingerprints; only its clock moves meanwhile. */
 type OpenRun = { source: JournalSource; scope: ScopeShape | null; telemetry: RunTelemetryV1 };
 /**
  * What a run DTO reads from its scope files, without holding the journal bytes: the seal files byte for byte, and each
@@ -159,12 +159,15 @@ export function telemetryView(
 			const shape = scopeShape(files);
 			if (quiet && sameScope(quiet.scope, shape)) return runTelemetryAt(runId, run, quiet.telemetry);
 			const telemetry = runTelemetry(runId, run, {}, files);
-			if (telemetry.seal?.status === "verified") verifiedRuns.set(runId, { source: run, telemetry });
-			else verifiedRuns.delete(runId);
-			const tip = run.records.at(-1)?.k;
-			if (telemetry.settled === null && tip !== "run.sealed" && tip !== "share.sealed")
+			// A settled run is held like an open one until its seal verifies. Left out, every frame reread its scope from
+			// disk and refolded it, and runs settling together stalled the host that still had to seal them (#425).
+			if (telemetry.seal?.status === "verified") {
+				verifiedRuns.set(runId, { source: run, telemetry });
+				openRuns.delete(runId);
+			} else {
+				verifiedRuns.delete(runId);
 				openRuns.set(runId, { source: run, scope: shape, telemetry });
-			else openRuns.delete(runId);
+			}
 			return telemetry;
 		},
 		runEnqueued: (runId) => runEnqueued(source, runId),

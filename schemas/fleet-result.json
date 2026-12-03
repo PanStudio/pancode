@@ -111,7 +111,7 @@
 			"properties": {
 				"stepId": { "type": "string" },
 				"runId": { "type": ["string", "null"] },
-				"outcome": { "enum": ["succeeded", "failed", "replayed"] }
+				"outcome": { "enum": ["succeeded", "failed", "rejected", "replayed"] }
 			}
 		}
 	}
