@@ -4,7 +4,7 @@
 import { FILE_WRITER_COMMANDS } from "../../lib/validation-wrappers/validation-wrappers.js";
 import { pastIdentityPrefix } from "./check-prefix.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
-import { basenameToken } from "./command-token.js";
+import { basenameToken, isEnvAssignment } from "./command-token.js";
 import {
 	nonWorktreeGitStep,
 	READ_ONLY_FILTERS,
@@ -305,13 +305,24 @@ export function inlinePythonVerdict(command: string, step: ShellStep): CommandVe
 /** Writers whose every write is a target {@link extractCommandWriteTargets} or {@link extractCommandDeleteTargets} names. */
 const NAMED_TARGET_WRITERS: ReadonlySet<string> = new Set(["tee", "mkdir", "touch", "rm", "cp"]);
 
+/** A literal inspection, not the command behind a wrapper or the apparent argv before shell expansion (302). */
+function readOnlySubstitution(script: string): boolean {
+	if (/[^\w \t./:%+=,@-]/u.test(script)) return false;
+	const [name = "", ...args] = script.trim().split(/[ \t]+/u);
+	if (name === "date") return args.every((arg) => arg === "-u" || arg === "--utc" || arg.startsWith("+"));
+	if (name === "git")
+		return (
+			args[0] === "rev-parse" &&
+			args
+				.slice(1)
+				.every((arg) => !arg.startsWith("-") || arg === "--short" || arg === "--verify" || arg === "--abbrev-ref")
+		);
+	return READ_ONLY_INSPECTION_REFUSALS.get(name)?.length === 0 && args.every((arg) => !arg.startsWith("-"));
+}
+
 /**
- * Whether a command writes only the targets the write and delete extractors name (x7-1): every step only reads, is
- * a bare redirect, is a non-worktree git step (index/history only), or is a writer whose targets those extractors
- * list in full. A here-document body is data unless a shell or interpreter reads it, a substitution is allowed only
- * when its script is read-only inspection inside an argument or assignment of an unconditionally read-only step
- * (never a redirect target, executable word, writer operand, or flag-gated reader), and worktree-changing git or an
- * inline script stays unenumerable.
+ * Whether every write is a target the write and delete extractors name (x7-1). A substitution can supply data
+ * for a printed message or a scalar assignment, but cannot select a command, option or destination.
  */
 export function shellWritesOnlyNamedTargets(
 	command: string,
@@ -321,28 +332,33 @@ export function shellWritesOnlyNamedTargets(
 	const steps = shellSteps(scanShellLike(command, true));
 	if (steps.length === 0) return false;
 	const gitCwd = shellGitCwd(steps, recorderCwd);
-	return steps.every((step) => {
+	return steps.every((step, index) => {
 		if (step.tokens.some((token) => token.hiddenContent || token.unterminated)) return false;
 		if (segmentShellScript(step.argv) !== null) return false;
 		const argv = step.index === null ? [] : step.argv.slice(step.index);
-		if (step.tokens.some((token) => (token.substitutions?.length ?? 0) > 0)) {
-			const words = shellCommandWords(step.tokens);
-			const wordSet = new Set(words);
+		if (step.tokens.some((token) => token.substitutions)) {
+			// Earlier shell setup could change what an inner command name runs.
+			if (index !== 0) return false;
+			const capture = step.tokens[0];
 			if (
-				step.tokens.some(
-					(token) =>
-						(token.substitutions?.length ?? 0) > 0 &&
-						(!wordSet.has(token) ||
-							(token.substitutions ?? []).some(
-								(script) => shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
-							)),
-				)
-			)
-				return false;
-			if (step.index === null) return true;
-			if ((words[step.index]?.substitutions?.length ?? 0) > 0) return false;
-			const executable = argv[0] ?? "";
-			return executable === "export" || READ_ONLY_INSPECTION_REFUSALS.get(executable)?.length === 0;
+				step.tokens.length === 1 &&
+				capture?.substitutions &&
+				isEnvAssignment(command.slice(capture.start, capture.end))
+			) {
+				// A captured value can only feed echo; neither a later program nor a destination may depend on it.
+				return (
+					steps.length === 2 &&
+					steps[1]?.argv[0] === "echo" &&
+					capture.substitutions.every(readOnlySubstitution) &&
+					extractCommandWriteTargets(command).every((target) => /^\/[\w./-]+$/u.test(target))
+				);
+			}
+			const [name, format] = step.argv;
+			if (name !== "echo" && !(name === "printf" && /^%s(?:\\n)?$/u.test(format ?? ""))) return false;
+			const operands = new Set(shellCommandWords(step.tokens).slice(name === "echo" ? 1 : 2));
+			return step.tokens.every(
+				(token) => !token.substitutions || (operands.has(token) && token.substitutions.every(readOnlySubstitution)),
+			);
 		}
 		if (argv.length === 0 || NAMED_TARGET_WRITERS.has(basenameToken(argv[0]))) return true;
 		const stepCwd = stepGitCwd(step, gitCwd);

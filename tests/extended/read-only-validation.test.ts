@@ -1004,6 +1004,7 @@ it("a check sharing its bash call with a change judges the final tree only when 
 		"cat > $TMPDIR/c.sh <<'EOF'\npytest\nEOF",
 		'echo "$(date -u +%H:%M) fixq READY-MERGE $(git rev-parse --short HEAD) 302" >> /tmp/devlog.txt',
 		'printf "%s\\n" "$(date -u +%H:%M)" | tee -a /tmp/devlog.txt',
+		'echo "$(pwd): $(cat VERSION)" >> /tmp/devlog.txt',
 		'TS=$(date -u +%H:%M); echo "$TS done" >> /tmp/devlog.txt',
 	])
 		deepStrictEqual(seal("npm test", scratch), green, scratch);
@@ -1014,6 +1015,14 @@ it("a check sharing its bash call with a change judges the final tree only when 
 		'echo "$(date -u +%H:%M)" >> notes.txt',
 		'echo "$(rm src/a.ts)" >> /tmp/devlog.txt',
 		'echo "$(node script.js)" >> /tmp/devlog.txt',
+		'echo "$(sh -c pwd)" >> /tmp/devlog.txt',
+		'echo "$(git rev-parse --help)" >> /tmp/devlog.txt',
+		'echo "$(date $options)" >> /tmp/devlog.txt',
+		'echo "$(date > /tmp/stamp)" >> /tmp/devlog.txt',
+		'env -S "$(echo pwd)" >> /tmp/devlog.txt',
+		'echo "$(pwd) $(npm test)" >> /tmp/devlog.txt',
+		'export PATH=tools; echo "$(date)" >> /tmp/devlog.txt',
+		'TMPDIR=$(pwd); echo stamp >> "$TMPDIR/devlog.txt"',
 		"echo hi >> /tmp/$(date +%F).txt",
 		"rm /tmp/x -$(echo f src/a.ts)",
 		"find . $(echo -delete) > /tmp/log.txt",
