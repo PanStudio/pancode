@@ -836,9 +836,7 @@ export function readOnlyInspectionRule(
 	// hides the real path, so a word carrying one is never recognized.
 	if (hasUnquotedExpansion(source.slice(commandWord.start, commandWord.end))) return null;
 	const args: string[] = [];
-	const verifiedGlobRanges: Array<readonly [number, number]> = [];
-	const isVerifiedGlob = (index: number): boolean =>
-		verifiedGlobRanges.some(([start, end]) => index >= start && index < end);
+	const verifiedGlobs = new Set<number>();
 	for (const word of argWords) {
 		// A printed `$?` is an integer; see maskPrintedExitStatus.
 		const raw = PRINT_ONLY_COMMANDS.has(command)
@@ -866,9 +864,10 @@ export function readOnlyInspectionRule(
 		// Prove containment before that classification, including names after `--`.
 		if (matches.some((match) => !operandStaysInWorkspace(match, cwd, workspaceRoot, readScope)))
 			return refuse(`\`${raw}\` matches a path outside the workspace`);
-		const start = args.length;
-		args.push(...matches);
-		verifiedGlobRanges.push([start, args.length]);
+		for (const match of matches) {
+			verifiedGlobs.add(args.length);
+			args.push(match);
+		}
 	}
 	if (command === "rg" && rgConfigRefusal() !== null) return null;
 	if (command === "date" && !dateOperandsOnlyFormat(args)) return null;
@@ -885,7 +884,7 @@ export function readOnlyInspectionRule(
 			}
 			if (
 				arg.startsWith("-") ||
-				(!isVerifiedGlob(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
+				(!verifiedGlobs.has(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
 				spacedPathOperand(arg)
 			)
 				return null;
@@ -905,7 +904,7 @@ export function readOnlyInspectionRule(
 			continue;
 		}
 		if (
-			(!isVerifiedGlob(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
+			(!verifiedGlobs.has(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
 			spacedPathOperand(arg)
 		)
 			return null;

@@ -13,6 +13,12 @@ export interface MemoryRestorationInput {
 	/** Already admitted current state. Only nonblank text suppresses historical status; it is never recopied. */
 	readonly currentState: { readonly kind: "handoff" | "summary"; readonly text: string } | null;
 	readonly maxTokens: number;
+	/**
+	 * Most recent workspace-changing tool step in this session, with each tracked procedural failure entry's latest
+	 * observed step. Failure entries at or before `lastWorkspaceChangeStep` are omitted from restoration (276).
+	 */
+	readonly lastWorkspaceChangeStep?: number;
+	readonly proceduralFailureSteps?: ReadonlyMap<string, number>;
 }
 
 export interface MemoryRestorationRender {
@@ -36,10 +42,21 @@ const PREFIX = "Memory: remembered execution context (unverified; current instru
  */
 export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRestorationRender {
 	const hasCurrentState = input.currentState !== null && input.currentState.text.trim().length > 0;
+	const cutoff =
+		typeof input.lastWorkspaceChangeStep === "number" && input.lastWorkspaceChangeStep > 0
+			? input.lastWorkspaceChangeStep
+			: 0;
+	const isStaleFailure = (entry: Readonly<TaskMemoryEntry>): boolean => {
+		if (cutoff <= 0) return false;
+		const step = input.proceduralFailureSteps?.get(entry.id);
+		return step !== undefined && step <= cutoff;
+	};
+	const activeProcedural = input.bank.procedural.filter((entry) => !isStaleFailure(entry));
+	const skippedProcedural = input.bank.procedural.filter(isStaleFailure);
 	const source = [
 		...(!hasCurrentState && input.bank.status !== null ? [input.bank.status] : []),
 		...input.bank.knowledge,
-		...input.bank.procedural,
+		...activeProcedural,
 	].sort((a, b) => {
 		const status = Number(b.kind === "status") - Number(a.kind === "status");
 		return status || b.lastTouchedAt.localeCompare(a.lastTouchedAt) || a.id.localeCompare(b.id);
@@ -55,7 +72,10 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 	}
 	const lines: string[] = [];
 	const cited: string[] = [];
-	const omitted = hasCurrentState && input.bank.status !== null ? [input.bank.status.id] : [];
+	const omitted = [
+		...(hasCurrentState && input.bank.status !== null ? [input.bank.status.id] : []),
+		...skippedProcedural.map((entry) => entry.id),
+	];
 	const represented = hasCurrentState ? normalize(input.currentState?.text ?? "") : "";
 	const validBudget = Number.isFinite(input.maxTokens) && input.maxTokens > 0;
 	for (const [content, group] of groups) {

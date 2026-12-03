@@ -40,7 +40,7 @@ test("an observed same-operation success closes an episode and two fresh errors 
 		const historical = bank.snapshot().procedural[0];
 		ok(historical);
 		deepStrictEqual(receipt("ok"), []);
-		deepStrictEqual(bank.snapshot().procedural, [historical], "success must preserve procedure history");
+		deepStrictEqual(bank.snapshot().procedural, [], "success retires the resolved procedural entry");
 		deepStrictEqual(receipt("error"), [], "old trajectory errors cannot count into the fresh episode");
 		deepStrictEqual(memory.evaluate({ hook: "turn_end", sessionId: "A" }), []);
 		strictEqual(
@@ -49,15 +49,11 @@ test("an observed same-operation success closes an episode and two fresh errors 
 			"new two-error episode may warn without a new turn_start",
 		);
 		const entries = bank.snapshot().procedural;
-		strictEqual(entries.length, 2);
-		const fresh = entries.find((entry) => entry.id !== historical.id);
+		strictEqual(entries.length, 1);
+		const fresh = entries[0];
 		ok(fresh);
 		match(fresh.content, /failed 2 times; first observed at step 4/);
 		notStrictEqual(fresh.id, historical.id);
-		deepStrictEqual(
-			entries.find((entry) => entry.id === historical.id),
-			historical,
-		);
 	} finally {
 		memory.dispose();
 	}
@@ -175,10 +171,14 @@ test("canonical argument ordering retains the existing operation identity", () =
 				metadata: { resultKind, errorMessage: "fixture error" },
 			});
 		observe({ command: "pnpm test", cwd: "/fixture" }, "error");
+		const firstId = bank.snapshot().procedural[0]?.id;
+		ok(firstId);
 		observe({ cwd: "/fixture", command: "pnpm test" }, "ok");
+		deepStrictEqual(bank.snapshot().procedural, []);
 		deepStrictEqual(observe({ command: "pnpm test", cwd: "/fixture" }, "error"), []);
 		strictEqual(observe({ cwd: "/fixture", command: "pnpm test" }, "error")[0]?.kind, "annotate_tool_result");
-		strictEqual(bank.snapshot().procedural.length, 2);
+		strictEqual(bank.snapshot().procedural.length, 1);
+		notStrictEqual(bank.snapshot().procedural[0]?.id, firstId);
 	} finally {
 		memory.dispose();
 	}
@@ -213,10 +213,64 @@ test("registry-produced error/ok receipts close and reopen the actual same read 
 		const repeated = await invoke();
 		ok(repeated.kind === "error");
 		ok(repeated.message.includes("[middleware:warn] Memory:"));
-		strictEqual(bank.snapshot().procedural.length, 2);
-		ok(bank.snapshot().procedural.some((entry) => entry.id === oldId));
+		strictEqual(bank.snapshot().procedural.length, 1);
+		notStrictEqual(bank.snapshot().procedural[0]?.id, oldId);
 	} finally {
 		memory.dispose();
 		scratch.restore();
+	}
+});
+
+test("post-compaction restoration omits procedural failures retired by success or predating a workspace change while keeping fresh ones (276)", () => {
+	const { bank, memory, receipt } = fixture();
+	try {
+		const scope = { sessionId: "A", branchAnchorTurnId: "root" };
+		memory.bindCommitScope(scope);
+		const note = bank.saveProcedural("Keep TMPDIR isolated when running tests.");
+		// 1. Exact-fingerprint success retires the procedural entry from the bank.
+		receipt("error", "pnpm lint");
+		receipt("error", "pnpm test");
+		receipt("ok", "pnpm lint");
+		memory.notifyContextCommitted({ ...scope, kind: "summary", commitId: "c1", outcome: "summarized" });
+		const offer1 = memory.prepareRestoration(null, 2000);
+		ok(offer1);
+		strictEqual(offer1.message.includes("pnpm lint"), false, "resolved failure must not be re-injected");
+		match(offer1.message, /pnpm test/, "still-unresolved failure stays restored");
+		ok(offer1.citedEntryIds.includes(note.id), "non-failure procedural guidance stays restored");
+		ok(memory.acknowledgeRestoration(offer1));
+
+		// 2. A failed edit retried with corrected oldText has a different fingerprint, so the workspace change
+		//    (successful write) must still suppress the pre-change failed edit from restoration while keeping
+		//    failures observed after the edit and non-failure procedural entries.
+		memory.evaluate({
+			hook: "after_tool",
+			sessionId: "A",
+			toolName: "edit",
+			toolCallId: "e-bad",
+			toolArgs: { path: "src/a.ts", edits: [{ oldText: "stale", newText: "new" }] },
+			metadata: { resultKind: "error", actionClass: "write", errorMessage: "Could not find the exact text" },
+		});
+		const failedEditId = bank.snapshot().procedural.find((entry) => entry.content.includes("Could not find"))?.id;
+		ok(failedEditId);
+		memory.evaluate({
+			hook: "after_tool",
+			sessionId: "A",
+			toolName: "edit",
+			toolCallId: "e-ok",
+			toolArgs: { path: "src/a.ts", edits: [{ oldText: "actual", newText: "new" }] },
+			metadata: { resultKind: "ok", actionClass: "write" },
+		});
+		receipt("error", "pnpm typecheck");
+		memory.notifyContextCommitted({ ...scope, kind: "summary", commitId: "c2", outcome: "summarized" });
+		const offer2 = memory.prepareRestoration(null, 2000);
+		ok(offer2);
+		strictEqual(offer2.message.includes("Could not find"), false, "pre-change failed edit must be omitted");
+		strictEqual(offer2.message.includes("pnpm test"), false, "pre-change failed bash must be omitted");
+		ok(offer2.omittedEntryIds.includes(failedEditId));
+		match(offer2.message, /pnpm typecheck/, "post-change failure stays restored");
+		ok(offer2.citedEntryIds.includes(note.id), "non-failure procedural guidance survives workspace changes");
+		ok(memory.acknowledgeRestoration(offer2));
+	} finally {
+		memory.dispose();
 	}
 });

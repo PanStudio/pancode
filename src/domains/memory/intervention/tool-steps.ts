@@ -119,8 +119,12 @@ export function createInterventionToolSteps(scope: InterventionScope) {
 		}
 		if (input.metadata?.resultKind === "ok") {
 			// Only an explicit receipt for this exact operation closes its failure
-			// episode. Keep the bank entry and trajectory as history; this does not
-			// verify the surrounding task or reinterpret tool exit classifications.
+			// episode and retires its procedural bank entry so post-compaction
+			// restoration does not re-inject a resolved failure (276). Trajectory
+			// keeps history; this does not verify the surrounding task or
+			// reinterpret tool exit classifications.
+			const resolved = scope.failures.get(step.operationFingerprint);
+			if (resolved !== undefined) scope.deps.bank.deleteEntry(resolved.entryId);
 			scope.failures.delete(step.operationFingerprint);
 			scope.annotatedThisTurn.delete(step.operationFingerprint);
 			if (scope.lastInjectedOperationFingerprint === step.operationFingerprint)

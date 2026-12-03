@@ -74,6 +74,7 @@ export interface FailedAttempt {
 	entryId: string;
 	attempts: number;
 	firstStep: number;
+	lastStep: number;
 	callDescription: string;
 	errorDigest: string;
 }
