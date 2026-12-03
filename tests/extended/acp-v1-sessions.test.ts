@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type RequestListener, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { acpUsageSums } from "../../src/acp/adapter.js";
 import { commandResultLines } from "../../src/acp/command-result.js";
-import type { AcpCommandControl } from "../../src/acp/commands.js";
+import type { AcpCommandControl, AcpCommandDescriptor } from "../../src/acp/commands.js";
 import { AcpRequestError } from "../../src/acp/errors.js";
 import { compactUsage, createAcpLiveTelemetry } from "../../src/acp/live-telemetry.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
@@ -70,19 +70,48 @@ afterEach(() => {
 	isolated = undefined;
 });
 
+interface UpdateFrame extends Record<string, unknown> {
+	update: Record<string, unknown>;
+	_meta?: Record<string, unknown>;
+}
+
+function directTransport(notify: AcpJsonRpcPeerTransport["notify"]) {
+	const requests = new Map<string, (params: unknown) => unknown>();
+	let close: () => void = () => {};
+	const transport: AcpJsonRpcPeerTransport = {
+		closed: false,
+		request: async () => ({}) as never,
+		notify,
+		onRequest: (method, handler) => {
+			requests.set(method, handler);
+			return () => requests.delete(method);
+		},
+		onNotification: () => () => {},
+		onClose: (handler) => {
+			close = handler;
+			return () => {};
+		},
+		close: () => close(),
+	};
+	return { transport, requests };
+}
+
+interface PeerServices {
+	commands?: AcpCommandControl;
+	saveSettings?: boolean;
+	settlement?: { wait: () => Promise<void>; cancel?: () => void };
+	bus?: TelemetryHub;
+	// A journal folded by the session read model for the negotiated usage block (#434 §11.3).
+	telemetry?: () => readonly TelemetryRecord[];
+	startupHints?: () => ReadonlyArray<StartupHint>;
+}
+
 function fixture(
 	entries: ReadonlyArray<SessionEntry> = [],
 	onSubmit?: (emit: (event: unknown) => void) => void,
-	commands?: AcpCommandControl,
-	saveSettings = false,
-	settlement?: { wait: () => Promise<void>; cancel?: () => void },
-	bus?: TelemetryHub,
-	/** The session's journal as the read model folds it, for a test that reads the usage block (#434 §11.3). */
-	telemetry?: () => readonly TelemetryRecord[],
-	startupHints?: () => ReadonlyArray<StartupHint>,
+	{ commands, saveSettings, settlement, bus, telemetry, startupHints }: PeerServices = {},
 ) {
-	const requests = new Map<string, (params: unknown) => unknown>();
-	const updates: Array<Record<string, unknown>> = [];
+	const updates: UpdateFrame[] = [];
 	const events: Array<Record<string, unknown>> = [];
 	const cwd = process.cwd();
 	const timestamp = "2026-09-25T12:00:00.000Z";
@@ -102,7 +131,6 @@ function fixture(
 		name: `Session ${index}`,
 	}));
 	let current: SessionMeta | null = null;
-	let close: () => void = () => {};
 	let cancelled = false;
 	let settlePrompt: () => void = () => {};
 	let promptPending = false;
@@ -115,24 +143,10 @@ function fixture(
 		autonomy: "default" as const,
 	};
 	let eventHandler: (event: unknown) => void = () => {};
-	const transport: AcpJsonRpcPeerTransport = {
-		closed: false,
-		request: async () => ({}) as never,
-		notify: (method, params) => {
-			if (method === "session/update") updates.push(params as Record<string, unknown>);
-			else if (method === "_pancode/event") events.push(params as Record<string, unknown>);
-		},
-		onRequest: (method, handler) => {
-			requests.set(method, handler);
-			return () => requests.delete(method);
-		},
-		onNotification: () => () => {},
-		onClose: (handler) => {
-			close = handler;
-			return () => {};
-		},
-		close: () => close(),
-	};
+	const { requests, transport } = directTransport((method, params) => {
+		if (method === "session/update") updates.push(params as UpdateFrame);
+		else if (method === "_pancode/event") events.push(params as Record<string, unknown>);
+	});
 	const session = {
 		current: () => current,
 		history: () => history,
@@ -230,7 +244,17 @@ function fixture(
 			},
 		},
 	});
+	const frames = (kind: string) => updates.filter(({ update }) => update.sessionUpdate === kind);
 	return {
+		frames,
+		replyText: () =>
+			frames("agent_message_chunk")
+				.map(({ update }) => (update.content as { text: string }).text)
+				.join(""),
+		announcedCommands: () =>
+			(frames("available_commands_update")[0]?.update.availableCommands as Array<{ name: string }>).map(
+				({ name }) => name,
+			),
 		cwd,
 		requests,
 		emit: (event: unknown) => eventHandler(event),
@@ -251,14 +275,14 @@ function fixture(
 			return await handler(params);
 		},
 		stop: async () => {
-			close();
+			transport.close();
 			await done;
 		},
 	};
 }
 
 test("ACP saved routing updates the bound session config before a conversation choice", async () => {
-	const peer = fixture([], undefined, undefined, true);
+	const peer = fixture([], undefined, { saveSettings: true });
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] });
@@ -283,7 +307,7 @@ test("ACP saved routing updates the bound session config before a conversation c
 });
 
 test("ACP session/new carries the models block under _meta and _pancode/session/set_model selects through the model option", async () => {
-	const peer = fixture([], undefined, undefined, true);
+	const peer = fixture([], undefined, { saveSettings: true });
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		const opened = (await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] })) as {
@@ -312,8 +336,76 @@ test("ACP session/new carries the models block under _meta and _pancode/session/
 	}
 });
 
+function sendJson(res: ServerResponse, body: unknown) {
+	return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+}
+
+async function probeServer(handler: RequestListener) {
+	const server = createServer(handler);
+	await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+	return {
+		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+		async close(force = false) {
+			if (force) server.closeAllConnections();
+			await new Promise<void>((closed) => server.close(() => closed()));
+		},
+	};
+}
+
+function probeClient(
+	providers: ReturnType<typeof createProvidersBundle>,
+	id: string,
+	route: { connection: string; model: string; thinkingLevel: "low" | "off" },
+) {
+	const peer = stdioPeer();
+	const cwd = process.cwd();
+	const done = servePancodeAcpAgent({
+		transport: peer.transport,
+		session: {
+			current: () => null,
+			create: () => ({ id, cwd, cwdHash: "hash", createdAt: "2026-10-16T00:00:00.000Z", endedAt: null }),
+			tree: () => ({ leafId: null }),
+			leafId: () => null,
+		} as unknown as SessionContract,
+		cwd,
+		autonomy: () => "default",
+		providers: providers.contract,
+		settings: {
+			read: () => ({ ...route, autonomy: "default" }),
+			commit: () => {
+				throw new Error("unused");
+			},
+		},
+		routing: () => ({ connection: route.connection, model: route.model }),
+		setSessionRouting: () => {},
+		chat: {
+			submit: async () => {},
+			cancel: () => {},
+			onEvent: () => () => {},
+			isStreaming: () => false,
+			getSessionId: () => id,
+		},
+		readSessionEntries: () => [],
+		buildReplayMessages: () => [],
+	});
+	return {
+		call: peer.call,
+		configUpdates: () => peer.updates().filter((frame) => frame.update.sessionUpdate === "config_option_update"),
+		async open() {
+			await peer.call("initialize", { protocolVersion: 1 });
+			return (await peer.call("session/new", { cwd, mcpServers: [] })) as {
+				configOptions: Array<Record<string, unknown>>;
+			};
+		},
+		async stop() {
+			peer.close();
+			await done;
+		},
+	};
+}
+
 test("ACP re-sends the thinking option once the live probe finds the reasoning a cold cache lacked", async () => {
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const path = (req.url ?? "").split("?")[0] ?? "";
 		const body = path.endsWith("/model/info")
 			? {
@@ -328,11 +420,10 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 			: path.endsWith("/models")
 				? { data: [{ id: "fake/m", object: "model" }] }
 				: { status: "ok" };
-		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+		sendJson(res, body);
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	// A second target on the same endpoint keeps its own cold cache until something probes it.
 	settings.connections = [
 		{ id: "litellm", runtime: "litellm", url, defaultModel: "fake/m" },
@@ -341,37 +432,7 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 	settings.chat = { ...settings.chat, connection: "litellm", model: "fake/m", thinkingLevel: "low" };
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
-	const peer = stdioPeer();
-	const cwd = process.cwd();
-	const done = servePancodeAcpAgent({
-		transport: peer.transport,
-		session: {
-			current: () => null,
-			create: () => ({ id: "acp-probe", cwd, cwdHash: "hash", createdAt: "2026-10-16T00:00:00.000Z", endedAt: null }),
-			tree: () => ({ leafId: null }),
-			leafId: () => null,
-		} as unknown as SessionContract,
-		cwd,
-		autonomy: () => "default",
-		providers: providers.contract,
-		settings: {
-			read: () => ({ connection: "litellm", model: "fake/m", thinkingLevel: "low", autonomy: "default" }),
-			commit: () => {
-				throw new Error("unused");
-			},
-		},
-		routing: () => ({ connection: "litellm", model: "fake/m" }),
-		setSessionRouting: () => {},
-		chat: {
-			submit: async () => {},
-			cancel: () => {},
-			onEvent: () => () => {},
-			isStreaming: () => false,
-			getSessionId: () => "acp-probe",
-		},
-		readSessionEntries: () => [],
-		buildReplayMessages: () => [],
-	});
+	const peer = probeClient(providers, "acp-probe", { connection: "litellm", model: "fake/m", thinkingLevel: "low" });
 	const thinkingOption = (rows: unknown) =>
 		(rows as Array<Record<string, unknown>> | undefined)?.find((row) => row.id === "thinkingLevel") as
 			| { currentValue: string; notice?: string; _meta?: { "pancode/notice"?: { level: string; text: string } } }
@@ -382,7 +443,7 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		strictEqual(option?.notice, undefined);
 		return option?._meta?.["pancode/notice"]?.text;
 	};
-	const configUpdates = () => peer.updates().filter((frame) => frame.update.sessionUpdate === "config_option_update");
+	const { configUpdates } = peer;
 	const nextConfigUpdate = async (seen: number) => {
 		const deadline = performance.now() + 5_000;
 		while (configUpdates().length <= seen && performance.now() < deadline)
@@ -390,10 +451,7 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		return configUpdates()[seen];
 	};
 	try {
-		await peer.call("initialize", { protocolVersion: 1 });
-		const opened = (await peer.call("session/new", { cwd, mcpServers: [] })) as {
-			configOptions: Array<Record<string, unknown>>;
-		};
+		const opened = await peer.open();
 		strictEqual(noticeText(opened.configOptions), "low was ignored because thinking is unsupported");
 		const refreshed = thinkingOption((await nextConfigUpdate(0))?.update.configOptions);
 		strictEqual(refreshed?.currentValue, "low");
@@ -411,15 +469,14 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		strictEqual(thinkingOption(probed?.update.configOptions)?.currentValue, "low");
 		strictEqual(noticeText(probed?.update.configOptions), undefined);
 	} finally {
-		peer.close();
-		await done;
+		await peer.stop();
 		await providers.extension.stop?.();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close();
 	}
 });
 
 test("ACP re-sends the config options once when a listing landing after session/new adds model choices", async () => {
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const path = (req.url ?? "").split("?")[0] ?? "";
 		const body = path.endsWith("/models")
 			? {
@@ -429,58 +486,24 @@ test("ACP re-sends the config options once when a listing landing after session/
 					],
 				}
 			: { status: "ok" };
-		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+		sendJson(res, body);
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}/v1`;
+	const url = `${stub.url}/v1`;
 	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "model-a" }];
 	settings.chat = { ...settings.chat, connection: "compat", model: "model-a", thinkingLevel: "off" };
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
-	const peer = stdioPeer();
-	const cwd = process.cwd();
-	const done = servePancodeAcpAgent({
-		transport: peer.transport,
-		session: {
-			current: () => null,
-			create: () => ({ id: "acp-list", cwd, cwdHash: "hash", createdAt: "2026-10-16T00:00:00.000Z", endedAt: null }),
-			tree: () => ({ leafId: null }),
-			leafId: () => null,
-		} as unknown as SessionContract,
-		cwd,
-		autonomy: () => "default",
-		providers: providers.contract,
-		settings: {
-			read: () => ({ connection: "compat", model: "model-a", thinkingLevel: "off", autonomy: "default" }),
-			commit: () => {
-				throw new Error("unused");
-			},
-		},
-		routing: () => ({ connection: "compat", model: "model-a" }),
-		setSessionRouting: () => {},
-		chat: {
-			submit: async () => {},
-			cancel: () => {},
-			onEvent: () => () => {},
-			isStreaming: () => false,
-			getSessionId: () => "acp-list",
-		},
-		readSessionEntries: () => [],
-		buildReplayMessages: () => [],
-	});
+	const peer = probeClient(providers, "acp-list", { connection: "compat", model: "model-a", thinkingLevel: "off" });
 	const modelChoices = (rows: unknown) =>
 		(
 			(rows as Array<Record<string, unknown>> | undefined)?.find((row) => row.id === "model") as
 				| { options: Array<{ value: string }> }
 				| undefined
 		)?.options.map((option) => option.value);
-	const configUpdates = () => peer.updates().filter((frame) => frame.update.sessionUpdate === "config_option_update");
+	const { configUpdates } = peer;
 	try {
-		await peer.call("initialize", { protocolVersion: 1 });
-		const opened = (await peer.call("session/new", { cwd, mcpServers: [] })) as {
-			configOptions: Array<Record<string, unknown>>;
-		};
+		const opened = await peer.open();
 		// The cold cache declares the configured model only; the listing has not landed.
 		deepStrictEqual(modelChoices(opened.configOptions), ["model-a"]);
 		const deadline = performance.now() + 5_000;
@@ -491,22 +514,20 @@ test("ACP re-sends the config options once when a listing landing after session/
 		strictEqual(configUpdates().length, 1);
 		await peer.call("session/set_config_option", { sessionId: "acp-list", configId: "model", value: "model-b" });
 	} finally {
-		peer.close();
-		await done;
+		await peer.stop();
 		await providers.extension.stop?.();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close();
 	}
 });
 
 test("concurrent probes of one target share the request in flight; a signal-bearing probe keeps its own", async () => {
 	const paths: string[] = [];
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		paths.push((req.url ?? "").split("?")[0] ?? "");
-		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fake/m" }] }));
+		sendJson(res, { data: [{ id: "fake/m" }] });
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	settings.connections = [{ id: "litellm", runtime: "litellm", url, defaultModel: "fake/m" }];
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
@@ -531,7 +552,7 @@ test("concurrent probes of one target share the request in flight; a signal-bear
 		deepStrictEqual(paths.splice(0), oneProbe);
 	} finally {
 		await providers.extension.stop?.();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close();
 	}
 });
 
@@ -541,17 +562,15 @@ test("a probe after the credential changes does not join one in flight under the
 		release = resolve;
 	});
 	const bearers: string[] = [];
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const key = (req.headers.authorization ?? "").replace(/^Bearer /, "");
 		bearers.push(key);
-		const answer = () =>
-			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: `${key}/m` }] }));
+		const answer = () => sendJson(res, { data: [{ id: `${key}/m` }] });
 		if (key === "key1") void held.then(answer);
 		else answer();
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	const connection = {
 		id: "litellm",
 		runtime: "litellm",
@@ -576,7 +595,7 @@ test("a probe after the credential changes does not join one in flight under the
 	} finally {
 		release();
 		await providers.extension.stop?.();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close();
 	}
 });
 
@@ -589,13 +608,10 @@ test("active reasoning qualification and passive probes stay distinct when setti
 	const heldPassiveReleases: Array<() => void> = [];
 	const reasoningModels: string[] = [];
 	let passiveModelHits = 0;
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const path = (req.url ?? "").split("?")[0] ?? "";
 		if (path === "/v1/models") {
-			const reply = () =>
-				res
-					.writeHead(200, { "content-type": "application/json" })
-					.end(JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }] }));
+			const reply = () => sendJson(res, { data: [{ id: "model-a" }, { id: "model-b" }] });
 			if (holdPassiveModels) {
 				passiveModelHits++;
 				void new Promise<void>((resolve) => heldPassiveReleases.push(resolve)).then(reply);
@@ -605,14 +621,12 @@ test("active reasoning qualification and passive probes stay distinct when setti
 			return;
 		}
 		if (path === "/api/v0/models") {
-			res.writeHead(200, { "content-type": "application/json" }).end(
-				JSON.stringify({
-					data: [
-						{ id: "model-a", state: "loaded", loaded_context_length: 8192, max_context_length: 8192 },
-						{ id: "model-b", state: "loaded", loaded_context_length: 16384, max_context_length: 16384 },
-					],
-				}),
-			);
+			sendJson(res, {
+				data: [
+					{ id: "model-a", state: "loaded", loaded_context_length: 8192, max_context_length: 8192 },
+					{ id: "model-b", state: "loaded", loaded_context_length: 16384, max_context_length: 16384 },
+				],
+			});
 			return;
 		}
 		if (path === "/v1/chat/completions") {
@@ -625,11 +639,9 @@ test("active reasoning qualification and passive probes stay distinct when setti
 				const model = parsed.model ?? "";
 				reasoningModels.push(model);
 				const answer = () =>
-					res.writeHead(200, { "content-type": "application/json" }).end(
-						JSON.stringify({
-							choices: [{ message: { role: "assistant", reasoning_content: "step", content: "4" } }],
-						}),
-					);
+					sendJson(res, {
+						choices: [{ message: { role: "assistant", reasoning_content: "step", content: "4" } }],
+					});
 				if (model === "model-a") void heldReasoningA.then(answer);
 				else answer();
 			});
@@ -637,9 +649,8 @@ test("active reasoning qualification and passive probes stay distinct when setti
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "model-a" }];
 	settings.chat = { ...settings.chat, connection: "compat", model: "model-a" };
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
@@ -685,8 +696,7 @@ test("active reasoning qualification and passive probes stay distinct when setti
 		releaseReasoningA();
 		for (const release of heldPassiveReleases.splice(0)) release();
 		await providers.extension.stop?.();
-		stub.closeAllConnections();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close(true);
 	}
 });
 
@@ -734,17 +744,15 @@ test("probeJoinKey hashes the full tuple without retaining raw secrets and auth 
 		releaseFirst = resolve;
 	});
 	const seenApiKeys: string[] = [];
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const header = String(req.headers["x-api-key"] ?? "");
 		seenApiKeys.push(header);
-		const answer = () =>
-			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: `${header}/m` }] }));
+		const answer = () => sendJson(res, { data: [{ id: `${header}/m` }] });
 		if (header === "hdr-1") void heldFirst.then(answer);
 		else answer();
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	settings.connections = [
 		{ id: "compat", runtime: "openai-compat", url, defaultModel: "hdr-1/m", auth: { headers: { "X-Api-Key": "hdr-1" } } },
 	];
@@ -768,8 +776,7 @@ test("probeJoinKey hashes the full tuple without retaining raw secrets and auth 
 	} finally {
 		releaseFirst();
 		await providers.extension.stop?.();
-		stub.closeAllConnections();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close(true);
 	}
 });
 
@@ -783,12 +790,11 @@ test("a passive probe does not join an earlier in-flight probe after an interven
 		releaseP2 = resolve;
 	});
 	let modelsHit = 0;
-	const stub = createServer((req, res) => {
+	const stub = await probeServer((req, res) => {
 		const path = (req.url ?? "").split("?")[0] ?? "";
 		if (path === "/v1/models") {
 			const hit = ++modelsHit;
-			const answer = () =>
-				res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "m1" }] }));
+			const answer = () => sendJson(res, { data: [{ id: "m1" }] });
 			if (hit === 1) void heldP1.then(answer);
 			else if (hit === 3) void heldP2.then(answer);
 			else answer();
@@ -835,9 +841,8 @@ test("a passive probe does not join an earlier in-flight probe after an interven
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const url = stub.url;
 	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "m1" }];
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
@@ -865,8 +870,7 @@ test("a passive probe does not join an earlier in-flight probe after an interven
 		releaseP1();
 		releaseP2();
 		await providers.extension.stop?.();
-		stub.closeAllConnections();
-		await new Promise((resolve) => stub.close(resolve));
+		await stub.close(true);
 	}
 });
 
@@ -883,10 +887,7 @@ test("ACP stable session list pages SessionInfo and filters cwd", async () => {
 			"list",
 			"resume",
 		]);
-		const first = (await peer.call("session/list", { cwd: peer.cwd })) as {
-			sessions: Array<Record<string, unknown>>;
-			nextCursor?: string;
-		};
+		const first = (await peer.call("session/list", { cwd: peer.cwd })) as AcpSessionList;
 		strictEqual(first.sessions.length, 50);
 		deepStrictEqual(first.sessions[0], {
 			sessionId: "session-0",
@@ -903,10 +904,7 @@ test("ACP stable session list pages SessionInfo and filters cwd", async () => {
 			},
 		});
 		strictEqual(typeof first.nextCursor, "string");
-		const second = (await peer.call("session/list", { cursor: first.nextCursor })) as {
-			sessions: Array<Record<string, unknown>>;
-			nextCursor?: string;
-		};
+		const second = (await peer.call("session/list", { cursor: first.nextCursor })) as AcpSessionList;
 		strictEqual(second.sessions.length, 5);
 		strictEqual(second.nextCursor, undefined);
 		deepStrictEqual(await peer.call("session/list", { cwd: "/different-workspace" }), { sessions: [] });
@@ -1063,10 +1061,7 @@ test("ACP reports a turn the loop guard stopped as max_turn_requests, not cancel
 			});
 			emit({ type: "agent_end", turnId: "turn-1", messages: [] });
 		},
-		undefined,
-		false,
-		undefined,
-		bus,
+		{ bus },
 	);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
@@ -1116,10 +1111,7 @@ for (const [second, streamed] of [
 			await peer.call("initialize", { protocolVersion: 1 });
 			const opened = (await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] })) as { sessionId: string };
 			await peer.call("session/prompt", { sessionId: opened.sessionId, prompt: [{ type: "text", text: "status?" }] });
-			const text = peer.updates
-				.filter((params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "agent_message_chunk")
-				.map((params) => (params.update as { content: { text: string } }).content.text)
-				.join("");
+			const text = peer.replyText();
 			strictEqual(text, `${first}\n\n${second.join("\n\n")}`);
 		} finally {
 			await peer.stop();
@@ -1128,32 +1120,28 @@ for (const [second, streamed] of [
 }
 
 test("ACP replay parts one message's text blocks on a blank line, as the live stream does (bt-acp-tail)", async () => {
-	const timestamp = "2026-09-25T12:00:00.000Z";
-	const peer = fixture([
-		{ kind: "message", role: "user", turnId: "u1", parentTurnId: null, timestamp, payload: "status?" },
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "a1",
-			parentTurnId: "u1",
-			timestamp,
-			payload: {
-				content: [
-					{ type: "text", text: "Plan:" },
-					{ type: "text", text: "" },
-					{ type: "text", text: "Done." },
-				],
-				stopReason: "stop",
-			},
-		},
-	]);
+	const peer = fixture(
+		transcript(
+			["user", "u1", null, "status?"],
+			[
+				"assistant",
+				"a1",
+				"u1",
+				{
+					content: [
+						{ type: "text", text: "Plan:" },
+						{ type: "text", text: "" },
+						{ type: "text", text: "Done." },
+					],
+					stopReason: "stop",
+				},
+			],
+		),
+	);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
-		const text = peer.updates
-			.filter((params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "agent_message_chunk")
-			.map((params) => (params.update as { content: { text: string } }).content.text)
-			.join("");
+		const text = peer.replyText();
 		strictEqual(text, "Plan:\n\nDone.");
 	} finally {
 		await peer.stop();
@@ -1161,26 +1149,17 @@ test("ACP replay parts one message's text blocks on a blank line, as the live st
 });
 
 test("ACP resume and load of the session the process already hosts serve it, and refuse a reopen under an active prompt", async () => {
-	const timestamp = "2026-09-25T12:00:00.000Z";
-	const peer = fixture([
-		{ kind: "message", role: "user", turnId: "u1", parentTurnId: null, timestamp, payload: "status?" },
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "a1",
-			parentTurnId: "u1",
-			timestamp,
-			payload: { content: [{ type: "text", text: "All green." }], stopReason: "stop" },
-		},
-	]);
+	const peer = fixture(
+		transcript(
+			["user", "u1", null, "status?"],
+			["assistant", "a1", "u1", { content: [{ type: "text", text: "All green." }], stopReason: "stop" }],
+		),
+	);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		const reopen = { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] };
 		await peer.call("session/resume", reopen);
-		const replayed = () =>
-			peer.updates.filter(
-				(params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "agent_message_chunk",
-			).length;
+		const replayed = () => peer.frames("agent_message_chunk").length;
 		// A second resume of the hosted session answers its state, with no replay and no chat reset.
 		const resumed = (await peer.call("session/resume", reopen)) as { modes: { currentModeId: string } };
 		strictEqual(resumed.modes.currentModeId, "default");
@@ -1318,30 +1297,11 @@ test("ACP replay keeps URL credentials out of terminal tool and shell content (#
 	const secret = "cloned https://user:hunter2@host/x; BASE_TOKENS=100";
 	const redacted = "cloned https://user:[redacted]@host/x; BASE_TOKENS=100";
 	const peer = fixture([
-		{
-			kind: "message",
-			role: "user",
-			turnId: "user",
-			parentTurnId: null,
-			timestamp: "2026-09-25T12:00:00.000Z",
-			payload: { text: "clone it" },
-		},
-		{
-			kind: "message",
-			role: "tool_call",
-			turnId: "call",
-			parentTurnId: "user",
-			timestamp: "2026-09-25T12:00:01.000Z",
-			payload: { name: "bash", toolCallId: "bash-1", args: { command: `git clone ${secret}` } },
-		},
-		{
-			kind: "message",
-			role: "tool_result",
-			turnId: "result",
-			parentTurnId: "call",
-			timestamp: "2026-09-25T12:00:02.000Z",
-			payload: { toolCallId: "bash-1", toolName: "bash", result: secret, isError: false },
-		},
+		...transcript(
+			["user", "user", null, { text: "clone it" }],
+			["tool_call", "call", "user", { name: "bash", toolCallId: "bash-1", args: { command: `git clone ${secret}` } }, 1],
+			["tool_result", "result", "call", { toolCallId: "bash-1", toolName: "bash", result: secret, isError: false }, 2],
+		),
 		{
 			kind: "bashExecution",
 			turnId: "shell",
@@ -1375,38 +1335,24 @@ test("ACP replay keeps URL credentials out of terminal tool and shell content (#
 
 test("ACP replay marks a persisted request without a terminal outcome as an error", async () => {
 	const peer = fixture([
-		{
-			kind: "message",
-			role: "user",
-			turnId: "interrupted-user",
-			parentTurnId: null,
-			timestamp: "2026-09-25T12:00:00.000Z",
-			payload: "The process died while answering this request",
-		},
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "interrupted-assistant",
-			parentTurnId: "interrupted-user",
-			timestamp: "2026-09-25T12:00:01.000Z",
-			payload: { stopReason: "toolUse", content: [] },
-		},
-		{
-			kind: "message",
-			role: "tool_call",
-			turnId: "interrupted-call",
-			parentTurnId: "interrupted-assistant",
-			timestamp: "2026-09-25T12:00:01.000Z",
-			payload: { name: "read", toolCallId: "read-1", args: { path: "notes.txt" } },
-		},
-		{
-			kind: "message",
-			role: "tool_result",
-			turnId: "interrupted-result",
-			parentTurnId: "interrupted-call",
-			timestamp: "2026-09-25T12:00:02.000Z",
-			payload: { toolCallId: "read-1", toolName: "read", result: "notes", isError: false },
-		},
+		...transcript(
+			["user", "interrupted-user", null, "The process died while answering this request"],
+			["assistant", "interrupted-assistant", "interrupted-user", { stopReason: "toolUse", content: [] }, 1],
+			[
+				"tool_call",
+				"interrupted-call",
+				"interrupted-assistant",
+				{ name: "read", toolCallId: "read-1", args: { path: "notes.txt" } },
+				1,
+			],
+			[
+				"tool_result",
+				"interrupted-result",
+				"interrupted-call",
+				{ toolCallId: "read-1", toolName: "read", result: "notes", isError: false },
+				2,
+			],
+		),
 		{
 			kind: "bashExecution",
 			turnId: "later-shell",
@@ -1418,22 +1364,10 @@ test("ACP replay marks a persisted request without a terminal outcome as an erro
 			cancelled: false,
 			truncated: false,
 		},
-		{
-			kind: "message",
-			role: "user",
-			turnId: "later-user",
-			parentTurnId: "later-shell",
-			timestamp: "2026-09-25T12:00:04.000Z",
-			payload: "Asked later",
-		},
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "later-assistant",
-			parentTurnId: "later-user",
-			timestamp: "2026-09-25T12:00:05.000Z",
-			payload: { stopReason: "stop", content: [{ type: "text", text: "Done" }] },
-		},
+		...transcript(
+			["user", "later-user", "later-shell", "Asked later", 4],
+			["assistant", "later-assistant", "later-user", { stopReason: "stop", content: [{ type: "text", text: "Done" }] }, 5],
+		),
 	]);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
@@ -1468,37 +1402,44 @@ test("ACP replay marks a persisted request without a terminal outcome as an erro
 	}
 });
 
-test("ACP replay settles a call the output limit cut off as not run, not failed (ACP-1)", async () => {
-	const entry = (
-		role: "user" | "assistant" | "tool_call" | "tool_result",
-		turnId: string,
-		parentTurnId: string | null,
-		payload: unknown,
-	) => ({
-		kind: "message" as const,
+type LedgerRow = [
+	role: "user" | "assistant" | "tool_call" | "tool_result",
+	id: string,
+	parent: string | null,
+	payload: unknown,
+	secondsAfterNoon?: number,
+];
+function transcript(...rows: LedgerRow[]): SessionEntry[] {
+	return rows.map(([role, turnId, parentTurnId, payload, second = 0]) => ({
+		kind: "message",
 		role,
 		turnId,
 		parentTurnId,
-		timestamp: "2026-09-25T12:00:00.000Z",
 		payload,
-	});
+		timestamp: `2026-09-25T12:00:${String(second).padStart(2, "0")}.000Z`,
+	}));
+}
+
+test("ACP replay settles a call the output limit cut off as not run, not failed (ACP-1)", async () => {
 	const cutCall = { type: "toolCall", id: "write-1", name: "write", arguments: { path: "a.txt" } };
-	const peer = fixture([
-		entry("user", "u", null, "write it"),
-		entry("assistant", "a1", "u", { stopReason: "toolUse", content: [] }),
-		entry("tool_call", "c1", "a1", { name: "read", toolCallId: "read-1", args: { path: "b.txt" } }),
-		entry("tool_result", "r1", "c1", { toolCallId: "read-1", toolName: "read", result: "ENOENT", isError: true }),
-		entry("assistant", "a2", "r1", { stopReason: "length", content: [cutCall] }),
-		entry("tool_call", "c2", "a2", { name: "write", toolCallId: "write-1", args: { path: "a.txt" } }),
-		entry("tool_result", "r2", "c2", { toolCallId: "write-1", toolName: "write", result: "not executed", isError: true }),
-	]);
+	const peer = fixture(
+		transcript(
+			["user", "u", null, "write it"],
+			["assistant", "a1", "u", { stopReason: "toolUse", content: [] }],
+			["tool_call", "c1", "a1", { name: "read", toolCallId: "read-1", args: { path: "b.txt" } }],
+			["tool_result", "r1", "c1", { toolCallId: "read-1", toolName: "read", result: "ENOENT", isError: true }],
+			["assistant", "a2", "r1", { stopReason: "length", content: [cutCall] }],
+			["tool_call", "c2", "a2", { name: "write", toolCallId: "write-1", args: { path: "a.txt" } }],
+			["tool_result", "r2", "c2", { toolCallId: "write-1", toolName: "write", result: "not executed", isError: true }],
+		),
+	);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
 		deepStrictEqual(
-			peer.updates
-				.map((params) => params.update as Record<string, unknown>)
-				.filter((update) => update.sessionUpdate === "tool_call_update")
+			peer
+				.frames("tool_call_update")
+				.map(({ update }) => update)
 				.map((update) => [update.status, (update.rawOutput as Record<string, unknown>).notRun]),
 			[
 				["failed", undefined],
@@ -1510,58 +1451,75 @@ test("ACP replay settles a call the output limit cut off as not run, not failed 
 	}
 });
 
-test("ACP replay keeps a crashed middleware continuation from reading as Done", async () => {
-	const turn = (role: "user" | "assistant", turnId: string, parentTurnId: string | null, payload: unknown) => ({
-		kind: "message" as const,
-		role,
-		turnId,
-		parentTurnId,
-		timestamp: "2026-09-25T12:00:00.000Z",
-		payload,
-	});
-	const request = turn("user", "ask", null, "Finish the work");
-	const answer = turn("assistant", "answer", "ask", {
-		stopReason: "stop",
-		content: [{ type: "text", text: "Done so far" }],
-	});
-	const nudge = turn("user", "nudge", "answer", { synthetic: true, role: "user", content: [] });
-	const crashed = fixture([request, answer, nudge]);
-	const canceled = fixture([
-		request,
-		answer,
-		nudge,
-		{
-			kind: "custom" as const,
-			customType: "turnOutcome",
-			turnId: "outcome",
-			parentTurnId: "nudge",
-			timestamp: "2026-09-25T12:00:01.000Z",
-			display: false,
-			data: { version: 1, turnId: "nudge", stopReason: "stop", operator: { canceled: true } },
-		},
-	]);
-	try {
-		for (const [peer, stopReason, finishedAt] of [
-			[crashed, "error", "2026-09-25T12:00:00.000Z"],
-			[canceled, "cancelled", "2026-09-25T12:00:01.000Z"],
-		] as const) {
+const continuationStart = "2026-09-25T12:00:00.000Z";
+const nextSecond = "2026-09-25T12:00:01.000Z";
+const nudge: SessionEntry = {
+	kind: "message",
+	role: "user",
+	turnId: "nudge",
+	parentTurnId: "answer",
+	timestamp: continuationStart,
+	payload: { synthetic: true, role: "user", content: [] },
+};
+const canceledNudge: SessionEntry = {
+	kind: "custom",
+	customType: "turnOutcome",
+	turnId: "outcome",
+	parentTurnId: "nudge",
+	timestamp: nextSecond,
+	display: false,
+	data: { version: 1, turnId: "nudge", stopReason: "stop", operator: { canceled: true } },
+};
+const inRun: SessionEntry = {
+	kind: "custom",
+	customType: IN_RUN_CONTINUATION_ENTRY,
+	turnId: "reopened",
+	parentTurnId: "answer",
+	timestamp: "2026-09-25T12:00:02.000Z",
+	display: false,
+	data: { version: 1 },
+};
+for (const [label, answerAt, continuation, stopReason, finishedAt] of [
+	["crashed middleware nudge", continuationStart, [nudge], "error", continuationStart],
+	["canceled middleware nudge", continuationStart, [nudge, canceledNudge], "cancelled", nextSecond],
+	["crashed in-run continuation", nextSecond, [inRun], "error", "2026-09-25T12:00:02.000Z"],
+] as const) {
+	test(`ACP replay reports ${label} rather than Done`, async () => {
+		const peer = fixture([
+			{
+				kind: "message",
+				role: "user",
+				turnId: "ask",
+				parentTurnId: null,
+				timestamp: continuationStart,
+				payload: "Finish the work",
+			},
+			{
+				kind: "message",
+				role: "assistant",
+				turnId: "answer",
+				parentTurnId: "ask",
+				timestamp: answerAt,
+				payload: { stopReason: "stop", content: [{ type: "text", text: "Done so far" }] },
+			},
+			...continuation,
+		]);
+		try {
 			await peer.call("initialize", { protocolVersion: 1 });
 			await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
 			strictEqual(peer.updates.length, 2);
-			for (const update of peer.updates) {
+			for (const update of peer.updates)
 				deepStrictEqual((update._meta as Record<string, unknown>)["pancode/replay"], {
 					turn: 1,
 					stopReason,
-					startedAt: "2026-09-25T12:00:00.000Z",
+					startedAt: continuationStart,
 					finishedAt,
 				});
-			}
+		} finally {
+			await peer.stop();
 		}
-	} finally {
-		await crashed.stop();
-		await canceled.stop();
-	}
-});
+	});
+}
 
 test("ACP load reopens a crashed session and refuses one whose owner is alive", async () => {
 	const peer = fixture();
@@ -1615,63 +1573,9 @@ test("ACP resume refuses a session another process claims between its check and 
 	}
 });
 
-test("ACP replay keeps a crash after an in-run continuation from reading as Done", async () => {
-	const peer = fixture([
-		{
-			kind: "message" as const,
-			role: "user" as const,
-			turnId: "ask",
-			parentTurnId: null,
-			timestamp: "2026-09-25T12:00:00.000Z",
-			payload: "Finish the work",
-		},
-		{
-			kind: "message" as const,
-			role: "assistant" as const,
-			turnId: "answer",
-			parentTurnId: "ask",
-			timestamp: "2026-09-25T12:00:01.000Z",
-			payload: { stopReason: "stop", content: [{ type: "text", text: "Done so far" }] },
-		},
-		{
-			kind: "custom" as const,
-			customType: IN_RUN_CONTINUATION_ENTRY,
-			turnId: "reopened",
-			parentTurnId: "answer",
-			timestamp: "2026-09-25T12:00:02.000Z",
-			display: false,
-			data: { version: 1 },
-		},
-	]);
-	try {
-		await peer.call("initialize", { protocolVersion: 1 });
-		await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
-		strictEqual(peer.updates.length, 2);
-		for (const update of peer.updates) {
-			deepStrictEqual((update._meta as Record<string, unknown>)["pancode/replay"], {
-				turn: 1,
-				stopReason: "error",
-				startedAt: "2026-09-25T12:00:00.000Z",
-				finishedAt: "2026-09-25T12:00:02.000Z",
-			});
-		}
-	} finally {
-		await peer.stop();
-	}
-});
-
 test("ACP load streams history beyond the former four MiB byte limit", async () => {
 	const largeText = "x".repeat(5 * 1024 * 1024);
-	const peer = fixture([
-		{
-			kind: "message",
-			role: "user",
-			turnId: "large-user",
-			parentTurnId: null,
-			timestamp: "2026-09-25T12:00:00.000Z",
-			payload: largeText,
-		},
-	]);
+	const peer = fixture(transcript(["user", "large-user", null, largeText]));
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
@@ -1683,7 +1587,7 @@ test("ACP load streams history beyond the former four MiB byte limit", async () 
 	}
 });
 
-test("ACP prompt usage writes the pricing facts that the delegation adapter reads", async () => {
+function pricedPeer() {
 	// The turn's one call, priced from the catalog, as the read model folds it.
 	const records = telemetryCall("acp", {
 		turnId: "turn-1",
@@ -1705,12 +1609,13 @@ test("ACP prompt usage writes the pricing facts that the delegation adapter read
 			});
 			emit({ type: "agent_end", turnId: "turn-1", messages: [] });
 		},
-		undefined,
-		false,
-		undefined,
-		undefined,
-		() => records,
+		{ telemetry: () => records },
 	);
+	return { peer, records };
+}
+
+test("ACP prompt usage writes the pricing facts that the delegation adapter reads", async () => {
+	const { peer } = pricedPeer();
 	try {
 		await peer.call("initialize", {
 			protocolVersion: 1,
@@ -1732,32 +1637,7 @@ test("ACP prompt usage writes the pricing facts that the delegation adapter read
 });
 
 test("ACP prompt usage is each quantity's display unless the client asks for the full form (F23)", async () => {
-	const records = telemetryCall("acp", {
-		turnId: "turn-1",
-		usage: { input: 3, output: 2 },
-		usd: 0.01,
-		pricedBy: "catalog",
-	});
-	const peer = fixture(
-		[],
-		(emit) => {
-			emit({ type: "agent_start", turnId: "turn-1" });
-			emit({
-				type: "message_end",
-				message: {
-					role: "assistant",
-					content: [{ type: "text", text: "done" }],
-					usage: { input: 3, output: 2, cost: { total: 0.01 }, pricedBy: "catalog" },
-				},
-			});
-			emit({ type: "agent_end", turnId: "turn-1", messages: [] });
-		},
-		undefined,
-		false,
-		undefined,
-		undefined,
-		() => records,
-	);
+	const { peer, records } = pricedPeer();
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		const opened = (await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] })) as { sessionId: string };
@@ -1831,9 +1711,12 @@ test("a reloaded session replays a finished run's token facts as the live frame 
 				pricing: { usd: measured(0), pricedBy: "none" },
 			},
 		);
-	await settle("replay-partial", "succeeded", 3);
-	await settle("replay-failed", "failed", 2);
-	await settle("replay-legacy", "succeeded", null);
+	const runs = [
+		["replay-partial", "succeeded", 3, "run.completed"],
+		["replay-failed", "failed", 2, "run.failed"],
+		["replay-legacy", "succeeded", null, "run.completed"],
+	] as const;
+	for (const [id, outcome, calls] of runs) await settle(id, outcome, calls);
 	const worker = (runId: string, index: number): SessionEntry =>
 		({
 			kind: "workerRun",
@@ -1848,9 +1731,7 @@ test("a reloaded session replays a finished run's token facts as the live frame 
 		}) as SessionEntry;
 	const loaded = fixture([
 		{ kind: "message", role: "user", turnId: "ask", parentTurnId: null, timestamp, payload: "Ship it" },
-		worker("replay-partial", 1),
-		worker("replay-failed", 2),
-		worker("replay-legacy", 3),
+		...runs.map(([id], index) => worker(id, index + 1)),
 	]);
 	try {
 		await loaded.call("initialize", {
@@ -1865,29 +1746,13 @@ test("a reloaded session replays a finished run's token facts as the live frame 
 				const { runId, totalTokens, apiCalls, tokenDisplay } = event.payload as Record<string, unknown>;
 				return { kind: event.kind, runId, totalTokens, apiCalls, tokenDisplay };
 			}),
-			[
-				{
-					kind: "run.completed",
-					runId: "replay-partial",
-					totalTokens: measured(1_200),
-					apiCalls: { kind: "measured", value: 3, source: "local-count" },
-					tokenDisplay: "1,200",
-				},
-				{
-					kind: "run.failed",
-					runId: "replay-failed",
-					totalTokens: measured(1_200),
-					apiCalls: { kind: "measured", value: 2, source: "local-count" },
-					tokenDisplay: "1,200",
-				},
-				{
-					kind: "run.completed",
-					runId: "replay-legacy",
-					totalTokens: measured(1_200),
-					apiCalls: null,
-					tokenDisplay: "1,200",
-				},
-			],
+			runs.map(([runId, , calls, kind]) => ({
+				kind,
+				runId,
+				totalTokens: measured(1_200),
+				tokenDisplay: "1,200",
+				apiCalls: calls === null ? null : { kind: "measured", value: calls, source: "local-count" },
+			})),
 		);
 	} finally {
 		await loaded.stop();
@@ -1895,27 +1760,16 @@ test("a reloaded session replays a finished run's token facts as the live frame 
 });
 
 test("ACP startup notices cross once per session: a load of a prompted session in a new process sends none", async () => {
-	const timestamp = "2026-09-25T12:00:00.000Z";
 	const hints = () => [{ level: "info" as const, text: "No PANCODE.md detected." }];
-	const notices = (updates: ReadonlyArray<Record<string, unknown>>) =>
-		updates.filter((frame) => {
-			const update = frame.update as Record<string, unknown>;
+	const notices = (updates: readonly UpdateFrame[]) =>
+		updates.filter(({ update }) => {
 			return (
 				update.sessionUpdate === "session_info_update" &&
 				(update._meta as Record<string, unknown> | undefined)?.["pancode/notice"] !== undefined
 			);
 		}).length;
-	const prompted = fixture(
-		[{ kind: "message", role: "user", turnId: "ask", parentTurnId: null, timestamp, payload: "one" }],
-		() => {},
-		undefined,
-		false,
-		undefined,
-		undefined,
-		undefined,
-		hints,
-	);
-	const unprompted = fixture([], () => {}, undefined, false, undefined, undefined, undefined, hints);
+	const prompted = fixture(transcript(["user", "ask", null, "one"]), () => {}, { startupHints: hints });
+	const unprompted = fixture([], () => {}, { startupHints: hints });
 	try {
 		for (const [peer, method, sessionId] of [
 			[prompted, "session/load", "session-1"],
@@ -1981,8 +1835,8 @@ test("ACP reports each tool call's engine span and the target and model that ser
 		})) as { _meta: Record<string, Record<string, unknown>> };
 		strictEqual(result._meta["pancode/turn"]?.model, "model-b");
 		strictEqual(result._meta["pancode/turn"]?.connection, "target-b");
-		const timing = peer.updates
-			.filter((params) => (params.update as Record<string, unknown>).sessionUpdate === "tool_call_update")
+		const timing = peer
+			.frames("tool_call_update")
 			.map((params) => (params._meta as Record<string, unknown> | undefined)?.["pancode/toolTiming"]);
 		deepStrictEqual(timing, [{ durationMs: 1234 }, undefined]);
 	} finally {
@@ -2044,9 +1898,7 @@ test("ACP replay carries each turn's recorded model and route and each call's re
 			],
 		);
 		const terminal = peer.updates.find(
-			(params) =>
-				(params.update as Record<string, unknown>).sessionUpdate === "tool_call_update" &&
-				(params.update as Record<string, unknown>).status === "completed",
+			(params) => params.update.sessionUpdate === "tool_call_update" && params.update.status === "completed",
 		);
 		deepStrictEqual((terminal?._meta as Record<string, unknown>)["pancode/toolTiming"], { durationMs: 42 });
 	} finally {
@@ -2055,31 +1907,19 @@ test("ACP replay carries each turn's recorded model and route and each call's re
 });
 
 test("ACP replay carries each turn's recorded usage on its last frame, as its prompt response did (gui-verify 6)", async () => {
-	const message = (role: "user" | "assistant", turnId: string, parentTurnId: string | null, payload: unknown) => ({
-		kind: "message" as const,
-		role,
-		turnId,
-		parentTurnId,
-		timestamp: "2026-09-25T12:00:00.000Z",
-		payload,
-	});
 	const records = [
 		...telemetryCall("first", { turnId: "ask-1", usage: { input: 30, output: 4 } }),
 		...telemetryCall("second", { turnId: "ask-2", usage: { input: 50, output: 7 } }),
 	];
 	const peer = fixture(
-		[
-			message("user", "ask-1", null, "First"),
-			message("assistant", "answer-1", "ask-1", { stopReason: "stop", content: [{ type: "text", text: "One" }] }),
-			message("user", "ask-2", "answer-1", "Second"),
-			message("assistant", "answer-2", "ask-2", { stopReason: "stop", content: [{ type: "text", text: "Two" }] }),
-		],
+		transcript(
+			["user", "ask-1", null, "First"],
+			["assistant", "answer-1", "ask-1", { stopReason: "stop", content: [{ type: "text", text: "One" }] }],
+			["user", "ask-2", "answer-1", "Second"],
+			["assistant", "answer-2", "ask-2", { stopReason: "stop", content: [{ type: "text", text: "Two" }] }],
+		),
 		undefined,
-		undefined,
-		false,
-		undefined,
-		undefined,
-		() => records,
+		{ telemetry: () => records },
 	);
 	try {
 		await peer.call("initialize", {
@@ -2112,25 +1952,12 @@ test("ACP replay carries each turn's recorded usage on its last frame, as its pr
 
 test("ACP replay presents a gateway call under the live title, kind and locations (M-10)", async () => {
 	const args = { op: "call", capability: "ls", args: { path: "ws" } };
-	const message = (
-		role: "user" | "tool_call" | "tool_result",
-		turnId: string,
-		parentTurnId: string | null,
-		payload: unknown,
-	) => ({
-		kind: "message" as const,
-		role,
-		turnId,
-		parentTurnId,
-		timestamp: "2026-09-25T12:00:00.000Z",
-		payload,
-	});
 	const peer = fixture(
-		[
-			message("user", "ask", null, "List"),
-			message("tool_call", "call", "ask", { name: "gateway", toolCallId: "gw-1", args }),
-			message("tool_result", "result", "call", { toolCallId: "gw-1", toolName: "gateway", result: "a", isError: false }),
-		],
+		transcript(
+			["user", "ask", null, "List"],
+			["tool_call", "call", "ask", { name: "gateway", toolCallId: "gw-1", args }],
+			["tool_result", "result", "call", { toolCallId: "gw-1", toolName: "gateway", result: "a", isError: false }],
+		),
 		(emit) => {
 			emit({ type: "tool_execution_start", toolCallId: "gw-1", toolName: "gateway", args });
 			emit({ type: "tool_execution_end", toolCallId: "gw-1", toolName: "gateway", result: "a", isError: false });
@@ -2156,46 +1983,54 @@ test("ACP replay presents a gateway call under the live title, kind and location
 	}
 });
 
+const doctor: AcpCommandDescriptor = {
+	name: "doctor",
+	summary: "Inspect PanCode",
+	usage: "/doctor",
+	group: "help",
+	args: {},
+};
+const skill: AcpCommandDescriptor = {
+	name: "skill",
+	summary: "Use a skill",
+	usage: "/skill <name>",
+	group: "Session",
+	args: {},
+	injectsUserTurn: true,
+};
+function commandControl(
+	commands: AcpCommandDescriptor[],
+	invoke: AcpCommandControl["invoke"],
+	injectsUserTurn = false,
+): AcpCommandControl {
+	return { catalog: () => ({ version: 1, commands }), invoke, injectsUserTurn: () => injectsUserTurn, capability: {} };
+}
+
 test("ACP advertises only slash commands executable from a prompt", async () => {
 	let submitted = false;
-	const commands: AcpCommandControl = {
-		catalog: () => ({
-			version: 1,
-			commands: [
-				{ name: "doctor", summary: "Inspect PanCode", usage: "/doctor", group: "help", args: {} },
-				{ name: "share", summary: "Share a note", usage: "/share <text>", group: "help", args: {}, injectsUserTurn: true },
-			],
-		}),
-		invoke: () => ({ level: "info", lines: ["Doctor ready"] }),
-		injectsUserTurn: () => false,
-		capability: {},
+	const share: AcpCommandDescriptor = {
+		name: "share",
+		summary: "Share a note",
+		usage: "/share <text>",
+		group: "help",
+		args: {},
+		injectsUserTurn: true,
 	};
+	const commands = commandControl([doctor, share], () => ({ level: "info", lines: ["Doctor ready"] }));
 	const peer = fixture(
 		[],
 		() => {
 			submitted = true;
 		},
-		commands,
+		{ commands },
 	);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		const opened = (await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] })) as { sessionId: string };
-		const announced = peer.updates.find(
-			(params) => (params.update as Record<string, unknown>).sessionUpdate === "available_commands_update",
-		);
-		deepStrictEqual(
-			(announced?.update as { availableCommands: Array<{ name: string }> }).availableCommands.map((entry) => entry.name),
-			["doctor"],
-		);
+		deepStrictEqual(peer.announcedCommands(), ["doctor"]);
 		await peer.call("session/prompt", { sessionId: opened.sessionId, prompt: [{ type: "text", text: "/doctor" }] });
 		strictEqual(submitted, false);
-		strictEqual(
-			(
-				peer.updates.find((params) => (params.update as Record<string, unknown>).sessionUpdate === "agent_message_chunk")
-					?.update as { content: { text: string } }
-			).content.text,
-			"Doctor ready",
-		);
+		strictEqual((peer.frames("agent_message_chunk")[0]?.update.content as { text: string }).text, "Doctor ready");
 	} finally {
 		await peer.stop();
 	}
@@ -2208,23 +2043,14 @@ test("a slash command's failure line crosses a prompt once, as reply text, not a
 		"[/context compact] failed; context unchanged at 9.6k tokens. The summary call failed: Connection error.: bad port. /context compact tries again; /model picks another route to summarize on.";
 	const detail = `provider said: ${"upstream refused the request; ".repeat(60).trimEnd()}`;
 	let emit: (event: unknown) => void = () => {};
-	const commands: AcpCommandControl = {
-		catalog: () => ({
-			version: 1,
-			commands: [{ name: "context", summary: "Context", usage: "/context compact", group: "help", args: {} }],
-		}),
-		invoke: () => {
-			// The host hears the chat loop's notice and answers with it, as the orchestrator's runCompact does.
-			emit({ type: "notice", surface: "transcript", level: "error", text: `${failure}\n${detail}` });
-			return {
-				level: "error",
-				lines: [...commandResultLines(`${failure}\n${detail}`), "Run /doctor if it keeps failing."],
-			};
-		},
-		injectsUserTurn: () => false,
-		capability: {},
-	};
-	const peer = fixture([], undefined, commands);
+	const context = { name: "context", summary: "Context", usage: "/context compact", group: "help", args: {} };
+	const commands = commandControl([context], () => {
+		// The host hears the chat loop's notice and answers with it, as the orchestrator's runCompact does.
+		const notice = `${failure}\n${detail}`;
+		emit({ type: "notice", surface: "transcript", level: "error", text: notice });
+		return { level: "error", lines: [...commandResultLines(notice), "Run /doctor if it keeps failing."] };
+	});
+	const peer = fixture([], undefined, { commands });
 	emit = peer.emit;
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
@@ -2233,10 +2059,7 @@ test("a slash command's failure line crosses a prompt once, as reply text, not a
 			sessionId: opened.sessionId,
 			prompt: [{ type: "text", text: "/context compact" }],
 		});
-		const reply = peer.updates
-			.filter((params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "agent_message_chunk")
-			.map((params) => (params.update as { content: { text: string } }).content.text)
-			.join("");
+		const reply = peer.replyText();
 		strictEqual(reply.split(failure).length - 1, 1, reply);
 		ok(Buffer.byteLength(detail) > 1024);
 		strictEqual(reply.split(detail).length - 1, 1, reply);
@@ -2249,18 +2072,10 @@ test("a slash command's failure line crosses a prompt once, as reply text, not a
 });
 
 test("ACP slash command input errors keep the invalid-params code", async () => {
-	const commands: AcpCommandControl = {
-		catalog: () => ({
-			version: 1,
-			commands: [{ name: "doctor", summary: "Inspect PanCode", usage: "/doctor", group: "help", args: {} }],
-		}),
-		invoke: () => {
-			throw new AcpRequestError(-32602, "invalid command arguments", { code: "invalid_params" });
-		},
-		injectsUserTurn: () => false,
-		capability: {},
-	};
-	const peer = fixture([], undefined, commands);
+	const commands = commandControl([doctor], () => {
+		throw new AcpRequestError(-32602, "invalid command arguments", { code: "invalid_params" });
+	});
+	const peer = fixture([], undefined, { commands });
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		const opened = (await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] })) as { sessionId: string };
@@ -2283,40 +2098,19 @@ test("an injected command stays inside its ACP prompt until settlement, includin
 		const started = new Promise<void>((resolve) => {
 			began = resolve;
 		});
-		const commands: AcpCommandControl = {
-			catalog: () => ({
-				version: 1,
-				commands: [
-					{
-						name: "skill",
-						summary: "Use a skill",
-						usage: "/skill <name>",
-						group: "Session",
-						args: {},
-						injectsUserTurn: true,
-					},
-				],
-			}),
-			invoke: () => {
+		const commands = commandControl(
+			[skill],
+			() => {
 				began();
 				return { level: "info", lines: ["Skill started"] };
 			},
-			injectsUserTurn: () => true,
-			capability: {},
-		};
-		const peer = fixture([], () => {}, commands, false, { wait: () => done, cancel: finish });
+			true,
+		);
+		const peer = fixture([], () => {}, { commands, settlement: { wait: () => done, cancel: finish } });
 		try {
 			await peer.call("initialize", { protocolVersion: 1 });
 			await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] });
-			const announcement = peer.updates.find(
-				(params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "available_commands_update",
-			);
-			strictEqual(
-				(announcement?.update as { availableCommands: Array<{ name: string }> }).availableCommands.some(
-					(command) => command.name === "skill",
-				),
-				true,
-			);
+			ok(peer.announcedCommands().includes("skill"));
 			let answered = false;
 			const prompt = peer
 				.call("session/prompt", { sessionId: "created", prompt: [{ type: "text", text: "/skill survey" }] })
@@ -2343,10 +2137,7 @@ test("an injected command stays inside its ACP prompt until settlement, includin
 				),
 				true,
 			);
-			const response = peer.updates
-				.filter((params) => (params.update as { sessionUpdate?: string }).sessionUpdate === "agent_message_chunk")
-				.map((params) => (params.update as { content: { text: string } }).content.text)
-				.join("");
+			const response = peer.replyText();
 			strictEqual(response.includes("Visible skill response\n\nSkill started"), true);
 		} finally {
 			finish();
@@ -2356,25 +2147,8 @@ test("an injected command stays inside its ACP prompt until settlement, includin
 });
 
 test("a refused injecting command does not produce a successful ACP turn", async () => {
-	const commands: AcpCommandControl = {
-		catalog: () => ({
-			version: 1,
-			commands: [
-				{
-					name: "skill",
-					summary: "Use a skill",
-					usage: "/skill <name>",
-					group: "Session",
-					args: {},
-					injectsUserTurn: true,
-				},
-			],
-		}),
-		invoke: () => ({ level: "error", lines: ["No such skill"] }),
-		injectsUserTurn: () => true,
-		capability: {},
-	};
-	const peer = fixture([], () => {}, commands, false, { wait: async () => {} });
+	const commands = commandControl([skill], () => ({ level: "error", lines: ["No such skill"] }), true);
+	const peer = fixture([], () => {}, { commands, settlement: { wait: async () => {} } });
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
 		await peer.call("session/new", { cwd: peer.cwd, mcpServers: [] });
@@ -2440,29 +2214,13 @@ test("ACP session listing hides empty failed turns before pagination", async () 
 });
 
 test("ACP session/new carries the workspace view and an edit that dirties the tree re-sends it", async () => {
-	const requests = new Map<string, (params: unknown) => unknown>();
 	const updates: Array<Record<string, unknown>> = [];
-	let close: () => void = () => {};
 	let onEvent: (event: unknown) => void = () => {};
 	let dirty = false;
 	let probes = 0;
-	const transport: AcpJsonRpcPeerTransport = {
-		closed: false,
-		request: async () => ({}) as never,
-		notify: (method, params) => {
-			if (method === "session/update") updates.push((params as { update: Record<string, unknown> }).update);
-		},
-		onRequest: (method, handler) => {
-			requests.set(method, handler);
-			return () => requests.delete(method);
-		},
-		onNotification: () => () => {},
-		onClose: (handler) => {
-			close = handler;
-			return () => {};
-		},
-		close: () => close(),
-	};
+	const { requests, transport } = directTransport((method, params) => {
+		if (method === "session/update") updates.push((params as { update: Record<string, unknown> }).update);
+	});
 	const settle = (id: string, toolName: string) => {
 		onEvent({ type: "tool_execution_start", toolCallId: id, toolName, args: { path: "README.md" } });
 		onEvent({ type: "tool_execution_end", toolCallId: id, toolName, result: "ok", isError: false });
@@ -2524,7 +2282,7 @@ test("ACP session/new carries the workspace view and an edit that dirties the tr
 	}>;
 	strictEqual(infos.length, 1);
 	strictEqual(infos[0]?._meta["pancode/workspace"]?.dirty, true);
-	close();
+	transport.close();
 	await served;
 });
 
@@ -2535,7 +2293,7 @@ test("ACP carries a session cost ceiling stop as a notice chunk with its figures
 	// Live: the alert the admission wait raises inside a prompt crosses as that prompt's chunk,
 	// with the TUI's exact notice text and the raise a client can apply.
 	const bus = createTelemetryHub();
-	const live = fixture([], undefined, undefined, false, undefined, bus);
+	const live = fixture([], undefined, { bus });
 	const alert = { level: "at" as const, currentUsd: 5.0008, ceilingUsd: 5, contextTokens: 12345.4 };
 	try {
 		const init = (await live.call("initialize", { protocolVersion: 1 })) as {
@@ -2694,10 +2452,7 @@ test("ACP session/list reports unreadable sessions under _meta, load/label refus
 	};
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
-		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as {
-			sessions: Array<{ sessionId: string }>;
-			_meta?: Record<string, Array<{ sessionId: string; path: string; reason: string; updatedAt: string }>>;
-		};
+		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as AcpSessionList;
 		strictEqual(resetScans(), 1, "session/list scans the workspace listing once");
 		ok(Value.Check(AcpSessionList, listed), "session/list matches AcpSessionList schema");
 		strictEqual(
@@ -2789,10 +2544,7 @@ test("ACP session/list and session/load classify a format-7 session missing panc
 		listSessionListing(peer.cwd);
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
-		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as {
-			sessions: Array<{ sessionId: string }>;
-			_meta?: Record<string, Array<{ sessionId: string; path: string; reason: string; updatedAt: string }>>;
-		};
+		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as AcpSessionList;
 		ok(Value.Check(AcpSessionList, listed));
 		strictEqual(
 			listed.sessions.some((row) => row.sessionId === id),

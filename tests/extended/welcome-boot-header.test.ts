@@ -71,9 +71,13 @@ function health(status: string, lastError: string | null = null, latencyMs: numb
 	return { status, lastCheckAt: status === "unknown" ? null : "2026-09-10T00:00:00.000Z", lastError, latencyMs };
 }
 
+function target(id: string, defaultModel: string | null, runtime = "lmstudio") {
+	return { id, defaultModel, runtime, wireModels: [] };
+}
+
 function status(over: Record<string, unknown> = {}): unknown {
 	return {
-		connection: { id: "dynamo", defaultModel: "qwen3.8-27b", runtime: "lmstudio", wireModels: [] },
+		connection: target("dynamo", "qwen3.8-27b"),
 		runtime: { id: "lmstudio" },
 		available: true,
 		reason: "configured",
@@ -117,7 +121,7 @@ interface BannerOptions {
 	projectConfig?: string;
 }
 
-function banner(options: BannerOptions = {}) {
+function banner(options: BannerOptions = {}, overrides: Partial<WelcomeDashboardDeps> = {}) {
 	const deps: WelcomeDashboardDeps = {
 		getProjectPreload: () => options.preload ?? null,
 		providers: { list: () => (options.statuses ?? [status()]) as never },
@@ -145,7 +149,7 @@ function banner(options: BannerOptions = {}) {
 		...(options.onFactsRefreshed ? { onFactsRefreshed: options.onFactsRefreshed } : {}),
 		...(options.projectConfig ? { getProjectConfigReminder: () => options.projectConfig ?? null } : {}),
 	};
-	return createWelcomeDashboard(deps);
+	return createWelcomeDashboard({ ...deps, ...overrides });
 }
 
 /** Render twice: the first lands the scheduled context read, the second is a steady frame. */
@@ -180,45 +184,19 @@ test("the session header shows brand identity without duplicating the route or l
 	ok(!lines.join("\n").includes("healthy"), "the session header does not claim readiness");
 });
 
-test("a failing route names the repair surface and states the fault on the health row", () => {
-	const lines = rows(
-		banner({
-			statuses: [
-				status({ available: false, reason: "connection refused", health: health("down", "ECONNREFUSED 127.0.0.1:1234") }),
-			],
-		}),
-		80,
-	);
-	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
-	ok(
-		lines.some((line) => /health {2,}✗ unavailable · ECONNREFUSED/u.test(line)),
-		lines.join("\n"),
-	);
-});
-
-test("the route repair action fits at 60 columns", () => {
-	const lines = rows(
-		banner({
-			statuses: [status({ available: false, reason: "refused", health: health("down", "ECONNREFUSED 127.0.0.1:1234") })],
-		}),
-		60,
-	);
-	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
-});
-
-test("at 32 columns the route fault remains visible and nothing overflows", () => {
-	const lines = rows(
-		banner({
-			statuses: [status({ available: false, reason: "refused", health: health("down", "ECONNREFUSED 127.0.0.1:1234") })],
-		}),
-		32,
-	);
-	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
-	ok(
-		lines.every((line) => visibleWidth(line) <= 32),
-		lines.join("\n"),
-	);
-});
+for (const [width, reason] of [
+	[80, "connection refused"],
+	[60, "refused"],
+	[32, "refused"],
+] as const) {
+	test(`route repair action and fault fit at ${width} columns`, () => {
+		const down = status({ available: false, reason, health: health("down", "ECONNREFUSED 127.0.0.1:1234") });
+		const lines = rows(banner({ statuses: [down] }), width);
+		match(actionLine(lines), /\/config repairs the route/u);
+		if (width === 80) match(lines.join("\n"), /health {2,}✗ unavailable · ECONNREFUSED/u);
+		for (const line of lines) ok(visibleWidth(line) <= width, line);
+	});
+}
 
 test("a configured but unprobed target is neither ready nor unavailable", () => {
 	const component = banner({ statuses: [status({ health: health("unknown") })] });
@@ -230,33 +208,55 @@ test("a configured but unprobed target is neither ready nor unavailable", () => 
 	ok(/▐∀▌ PanCode \d/u.test(rows(component, 120)[0] ?? ""));
 });
 
-test("a target with no model and no default is unset, not ready", () => {
-	const lines = rows(
-		banner({
-			statuses: [status({ connection: { id: "dynamo", defaultModel: null, runtime: "lmstudio", wireModels: [] } })],
-			model: undefined,
-		}),
-		80,
-	);
-	ok(actionLine(lines).includes("/config connects a model"), actionLine(lines));
-	ok(!lines.join("\n").includes("✓"), "a route with no model must not read as ready");
-});
+function guidance(
+	name: string,
+	options: BannerOptions,
+	expected: string,
+	exclude: { action?: string; screen?: string[] } = {},
+) {
+	test(name, () => {
+		const lines = rows(banner(options), 80);
+		const action = actionLine(lines);
+		ok(action.includes(expected), action);
+		if (exclude.action) ok(!action.includes(exclude.action), action);
+		for (const text of exclude.screen ?? [])
+			ok(!lines.join("\n").includes(text), `unexpected ${text}: ${lines.join("\n")}`);
+	});
+}
 
-test("no target and no model names the route, not the context", () => {
-	const lines = rows(banner({ statuses: [], connection: undefined, model: undefined, pancodeMd: "none" }), 80);
-	ok(actionLine(lines).includes("/config connects a model"), actionLine(lines));
-	ok(!actionLine(lines).includes("/context init"), "route faults outrank context guidance");
+guidance(
+	"target without a configured or default model is not ready",
+	{ statuses: [status({ connection: target("dynamo", null) })], model: undefined },
+	"/config connects a model",
+	{ screen: ["✓"] },
+);
+guidance(
+	"missing route outranks missing context",
+	{ statuses: [], connection: undefined, model: undefined, pancodeMd: "none" },
+	"/config connects a model",
+	{ action: "/context init" },
+);
+guidance(
+	"unknown target directs the operator to settings",
+	{ statuses: [status({ connection: target("other", "m") })] },
+	"/config repairs the route",
+);
+guidance(
+	"malformed PANCODE.md offers read-only repair",
+	{ pancodeMd: "malformed" },
+	"PANCODE.md needs repair · /context",
+	{ screen: ["/context init", "/context refresh"] },
+);
+guidance("missing context is optional guidance", { pancodeMd: "none" }, "not indexed yet · /context init", {
+	action: "‖",
 });
-
-test("a target id absent from the list directs the operator to route settings", () => {
-	const lines = rows(
-		banner({
-			statuses: [status({ connection: { id: "other", defaultModel: "m", runtime: "lmstudio", wireModels: [] } })],
-		}),
-		80,
-	);
-	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
-});
+guidance("stale context offers refresh", { pancodeMd: "stale" }, "out of date · /context refresh");
+guidance(
+	"down route outranks missing context",
+	{ pancodeMd: "none", statuses: [status({ available: false, reason: "down", health: health("down", "boom") })] },
+	"/config repairs the route",
+	{ action: "/context init" },
+);
 
 test("project configuration that is not applied leads as a blocker and stays on the session header", () => {
 	const reminder = "Project configuration not active · /trust";
@@ -270,42 +270,11 @@ test("project configuration that is not applied leads as a blocker and stays on 
 	ok(narrow.includes(reminder) && !narrow.includes("PanCode"), narrow);
 });
 
-test("a malformed PANCODE.md points at the read-only view, never at a regenerating command", () => {
-	const lines = rows(banner({ pancodeMd: "malformed" }), 80);
-	ok(actionLine(lines).includes("PANCODE.md needs repair · /context"), actionLine(lines));
-	const all = lines.join("\n");
-	ok(!all.includes("/context init"), "init would overwrite the file the operator must repair");
-	ok(!all.includes("/context refresh"), "refresh regenerates; it is not a repair for malformed content");
-});
-
-test("missing project context is optional guidance, not a blocker", () => {
-	const lines = rows(banner({ pancodeMd: "none" }), 80);
-	ok(actionLine(lines).includes("not indexed yet · /context init"), actionLine(lines));
-	ok(!actionLine(lines).includes("‖"), actionLine(lines));
-});
-
-test("stale project context offers refresh", () => {
-	const lines = rows(banner({ pancodeMd: "stale" }), 80);
-	ok(actionLine(lines).includes("out of date · /context refresh"), actionLine(lines));
-});
-
 test("the welcome action never advertises a submit binding", () => {
 	const actions = ["Enter", "Ctrl+S", null].map((submitKey) => actionLine(rows(banner({ submitKey }), 80)));
 	strictEqual(new Set(actions).size, 1);
 	ok(rows(banner({ submitKey: null }), 80).some((line) => line.startsWith(`▐∀▌ PanCode ${readPancodeVersion()}`)));
 	ok(!actions[0]?.includes("to send"), actions[0]);
-});
-
-test("route faults outrank project-context guidance", () => {
-	const lines = rows(
-		banner({
-			pancodeMd: "none",
-			statuses: [status({ available: false, reason: "down", health: health("down", "boom") })],
-		}),
-		80,
-	);
-	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
-	ok(!actionLine(lines).includes("/context init"), actionLine(lines));
 });
 
 // ---------------------------------------------------------------------------
@@ -369,6 +338,21 @@ test("escape sequences in untrusted target and project preload are neutralized t
 // Geometry
 // ---------------------------------------------------------------------------
 
+function namedWorkspace(
+	connection: string,
+	model: string,
+	runtime: string,
+	cwd: string,
+	branch: string,
+): BannerOptions {
+	return {
+		connection,
+		model,
+		statuses: [status({ connection: target(connection, model, runtime) })],
+		workspace: workspace({ cwd, branch }),
+	};
+}
+
 const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 	["ready", {}],
 	["unprobed", { statuses: [status({ health: health("unknown") })] }],
@@ -381,59 +365,32 @@ const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 	["non-git", { workspace: workspace({ isGit: false, branch: null, dirty: null }) }],
 	[
 		"long-unicode",
-		{
-			statuses: [
-				status({
-					connection: {
-						id: "hpc-gateway-北京-cluster",
-						defaultModel: "deepseek-ai/DeepSeek-Coder-V2.5-Instruct-0724-fp8-长上下文",
-						runtime: "openai-completions",
-						wireModels: [],
-					},
-				}),
-			],
-			connection: "hpc-gateway-北京-cluster",
-			model: "deepseek-ai/DeepSeek-Coder-V2.5-Instruct-0724-fp8-长上下文",
-			workspace: workspace({
-				cwd: "/tmp/研究/実験-データ/very-long-project-directory-name-for-overflow",
-				branch: "feature/scientific-workflow-integration-with-a-very-long-branch-name",
-			}),
-		},
+		namedWorkspace(
+			"hpc-gateway-北京-cluster",
+			"deepseek-ai/DeepSeek-Coder-V2.5-Instruct-0724-fp8-长上下文",
+			"openai-completions",
+			"/tmp/研究/実験-データ/very-long-project-directory-name-for-overflow",
+			"feature/scientific-workflow-integration-with-a-very-long-branch-name",
+		),
 	],
 	[
 		"emoji-combining",
-		{
-			statuses: [
-				status({ connection: { id: "lab-🧪", defaultModel: "modél-👩‍🔬-v2", runtime: "lmstudio", wireModels: [] } }),
-			],
-			connection: "lab-🧪",
-			model: "modél-👩‍🔬-v2",
-			workspace: workspace({ cwd: "/tmp/projécts/🧬-genome-🔬-pipeline", branch: "main-🚀" }),
-		},
+		namedWorkspace("lab-🧪", "modél-👩‍🔬-v2", "lmstudio", "/tmp/projécts/🧬-genome-🔬-pipeline", "main-🚀"),
 	],
 ];
 
-test("the launchpad keeps a bounded footprint and the session header one row", () => {
-	for (const [label, options] of GEOMETRY_CASES) {
-		for (const width of WIDTHS) {
-			const launchpad = banner(options);
-			const height = rows(launchpad, width).length;
-			ok(height >= 3 && height <= 25, `${label}@${width} launchpad rows: ${height}`);
-			const session = banner(options);
-			session.collapseToSessionHeader();
-			strictEqual(rows(session, width).length, 1, `${label}@${width} session rows`);
-		}
-	}
-});
-
-test("no rendered line ever exceeds its width", () => {
+test("the launchpad and session header fit their row and column budgets", () => {
 	for (const [label, options] of GEOMETRY_CASES) {
 		for (const width of WIDTHS) {
 			for (const mode of ["launchpad", "session"] as const) {
 				const component = banner(options);
 				if (mode === "session") component.collapseToSessionHeader();
 				component.render(width);
-				for (const line of component.render(width)) {
+				const frame = component.render(width);
+				const where = `${label}/${mode}@${width}`;
+				if (mode === "session") strictEqual(frame.length, 1, where);
+				else ok(frame.length >= 3 && frame.length <= 25, `${where}: ${frame.length} rows`);
+				for (const line of frame) {
 					const measured = visibleWidth(line);
 					ok(measured <= width, `${label}/${mode}@${width}: line measured ${measured} columns`);
 				}
@@ -480,32 +437,43 @@ test("the session header leaves workspace and route facts to the footer", () => 
 // The off-render project-context read
 // ---------------------------------------------------------------------------
 
+function deferredBanner(options: BannerOptions = {}) {
+	const queued: Array<() => void> = [];
+	let frames = 0;
+	const component = banner({
+		...options,
+		onFactsRefreshed: () => {
+			frames++;
+		},
+		scheduleRefresh: (run) => queued.push(run),
+	});
+	return {
+		component,
+		queued,
+		frames: () => frames,
+		flush: () => {
+			for (const run of queued.splice(0)) run();
+		},
+	};
+}
+
 test("render never calls the context reader on its own call stack", () => {
 	const reads = { value: 0 };
-	const deferred: Array<() => void> = [];
-	const component = banner({ countContextReads: reads, scheduleRefresh: (run) => deferred.push(run) });
+	const { component, queued, flush } = deferredBanner({ countContextReads: reads });
 	const first = component.render(80).map(stripTerminalSequences);
 	strictEqual(reads.value, 0, "the reader ran inside render");
 	ok(actionLine(first).includes("checking"), actionLine(first));
-	ok(deferred.length === 1, "a refresh should be scheduled exactly once");
-	for (const run of deferred.splice(0)) run();
+	ok(queued.length === 1, "a refresh should be scheduled exactly once");
+	flush();
 	strictEqual(reads.value, 1);
 });
 
 test("a scheduled refresh asks for a frame when it lands", () => {
-	let frames = 0;
-	const deferred: Array<() => void> = [];
-	const component = banner({
-		pancodeMd: "none",
-		onFactsRefreshed: () => {
-			frames += 1;
-		},
-		scheduleRefresh: (run) => deferred.push(run),
-	});
+	const { component, frames, flush } = deferredBanner({ pancodeMd: "none" });
 	component.render(80);
-	strictEqual(frames, 0);
-	for (const run of deferred.splice(0)) run();
-	strictEqual(frames, 1);
+	strictEqual(frames(), 0);
+	flush();
+	strictEqual(frames(), 1);
 	ok(actionLine(component.render(80).map(stripTerminalSequences)).includes("not indexed yet · /context init"));
 });
 
@@ -519,18 +487,17 @@ test("a reader that throws never becomes ok or none", () => {
 test("a failure never renews the trust window, and a stale value stops being asserted", () => {
 	let clock = 1_000;
 	let fail = false;
-	const component = createWelcomeDashboard({
-		providers: { list: () => [status()] as never },
-		getSettings: () => ({ chat: { connection: "dynamo", model: "qwen3.8-27b", thinkingLevel: "off" } }) as never,
-		getWorkspaceSnapshot: () => workspace() as never,
-		getContextState: () => {
-			if (fail) throw new Error("read failed");
-			return { pancodeMd: "none", memoryCount: 0 } as never;
+	const component = banner(
+		{},
+		{
+			getSettings: () => ({ chat: { connection: "dynamo", model: "qwen3.8-27b", thinkingLevel: "off" } }) as never,
+			getContextState: () => {
+				if (fail) throw new Error("read failed");
+				return { pancodeMd: "none", memoryCount: 0 } as never;
+			},
+			now: () => clock,
 		},
-		getSubmitKeyLabel: () => "Enter",
-		scheduleRefresh: (run) => run(),
-		now: () => clock,
-	});
+	);
 	const action = (): string => {
 		component.render(80);
 		return actionLine(component.render(80).map(stripTerminalSequences));
@@ -557,17 +524,17 @@ test("a failure never renews the trust window, and a stale value stops being ass
 test("a reading is never served for a different directory", () => {
 	let cwd = "/tmp/work/first";
 	const seen: string[] = [];
-	const component = createWelcomeDashboard({
-		providers: { list: () => [status()] as never },
-		getSettings: () => ({ chat: { connection: "dynamo", model: "qwen3.8-27b", thinkingLevel: "off" } }) as never,
-		getWorkspaceSnapshot: () => workspace({ cwd }) as never,
-		getContextState: (requested) => {
-			seen.push(requested);
-			return { pancodeMd: requested.endsWith("first") ? "none" : "ok", memoryCount: 0 } as never;
+	const component = banner(
+		{},
+		{
+			getSettings: () => ({ chat: { connection: "dynamo", model: "qwen3.8-27b", thinkingLevel: "off" } }) as never,
+			getWorkspaceSnapshot: () => workspace({ cwd }) as never,
+			getContextState: (requested) => {
+				seen.push(requested);
+				return { pancodeMd: requested.endsWith("first") ? "none" : "ok", memoryCount: 0 } as never;
+			},
 		},
-		getSubmitKeyLabel: () => "Enter",
-		scheduleRefresh: (run) => run(),
-	});
+	);
 	component.render(80);
 	ok(actionLine(component.render(80).map(stripTerminalSequences)).includes("not indexed yet · /context init"));
 	cwd = "/tmp/work/second";
@@ -591,19 +558,12 @@ test("the collapsed header spends nothing on facts it does not show", () => {
 });
 
 test("dispose stops a pending refresh from touching a torn-down presentation", () => {
-	let frames = 0;
-	const deferred: Array<() => void> = [];
-	const component = banner({
-		onFactsRefreshed: () => {
-			frames += 1;
-		},
-		scheduleRefresh: (run) => deferred.push(run),
-	});
+	const { component, frames, flush, queued } = deferredBanner();
 	component.render(80);
-	strictEqual(deferred.length, 1);
+	strictEqual(queued.length, 1);
 	component.dispose();
-	for (const run of deferred.splice(0)) run();
-	strictEqual(frames, 0, "a refresh after dispose asked for a frame");
+	flush();
+	strictEqual(frames(), 0, "a refresh after dispose asked for a frame");
 });
 
 test("mode transitions are idempotent", () => {
@@ -627,9 +587,13 @@ function noop(): void {}
  */
 function presentation(
 	over: Partial<InteractivePresentationDeps> = {},
-	realEditor = false,
-	realFooter = false,
-	rendererFactory?: NonNullable<InteractivePresentationDeps["factories"]>["createChatRenderer"],
+	{
+		realChrome = false,
+		rendererFactory,
+	}: {
+		realChrome?: boolean;
+		rendererFactory?: NonNullable<InteractivePresentationDeps["factories"]>["createChatRenderer"];
+	} = {},
 ) {
 	let rendered = 0;
 	const notices: string[] = [];
@@ -688,12 +652,12 @@ function presentation(
 			}),
 			buildFooter: (deps: Parameters<typeof buildFooterDashboard>[0]) => {
 				footerDeps = deps;
-				return realFooter
+				return realChrome
 					? buildFooterDashboard({ ...deps, resolveCurrentBranch: async () => null })
 					: { view, refresh: noop, dispose: noop, isExpanded: () => false };
 			},
 			createEditor: (_tui: unknown, chrome: EditorChrome) =>
-				realEditor
+				realChrome
 					? new PancodeEditor(new TuiMainScreen({ columns: 120, rows: 24, write: noop } as unknown as Terminal), chrome)
 					: { ...view, render: () => ["COMPOSER"], focused: false, setAutocompleteProvider: noop },
 			createAutocomplete: (options: SlashAutocompleteOptions) => {
@@ -724,11 +688,11 @@ test("demo and output-tier changes do not override the configured stream pacer",
 	let mode: (() => "off" | "auto" | "on") | undefined;
 	const { presentation: built } = presentation(
 		{ getSettings: () => settings, resolveStreamIngress: () => null },
-		false,
-		false,
-		(deps) => {
-			mode = deps.getSmoothStreamingMode;
-			return createCoalescingChatRenderer(deps);
+		{
+			rendererFactory: (deps) => {
+				mode = deps.getSmoothStreamingMode;
+				return createCoalescingChatRenderer(deps);
+			},
 		},
 	);
 	try {
@@ -864,8 +828,7 @@ test("a session reset restores the launchpad and clears tool telemetry, includin
 					return { unref: noop };
 				},
 			},
-			true,
-			true,
+			{ realChrome: true },
 		);
 		const frame = (width = 100): string[] => built.root.render(width).map(stripAnsi);
 		const loopRow = (width = 100): string => stripAnsi(loopSegment(built.harnessFacts.loops(), width, Date.now()) ?? "");
@@ -913,40 +876,28 @@ test("a session reset restores the launchpad and clears tool telemetry, includin
 			match(loopRow(), /paused/u);
 			emit({ ...job, state: "terminal", cancelRequested: true, active: occurrence, nextDueAt: null, starts: 1 });
 			match(loopRow(), /Loop cancel requested · 0\/3/u);
-			emit({
-				...job,
-				state: "terminal",
-				nextDueAt: null,
-				delivery: {
-					id: "delivery-1",
-					occurrenceId: "run-1",
-					kind: "main_turn",
-					state: "pending",
-					createdAt: wall,
-					startedAt: null,
-					endedAt: null,
-					reason: null,
-					evidence: null,
-				},
-			});
-			match(loopRow(), /analysis waiting/u);
-			emit({
-				...job,
-				state: "terminal",
-				nextDueAt: null,
-				delivery: {
-					id: "notice-1",
-					occurrenceId: "run-1",
-					kind: "notice",
-					state: "pending",
-					createdAt: wall,
-					startedAt: null,
-					endedAt: null,
-					reason: null,
-					evidence: null,
-				},
-			});
-			match(loopRow(), /notice waiting/u);
+			for (const [kind, id, expected] of [
+				["main_turn", "delivery-1", /analysis waiting/u],
+				["notice", "notice-1", /notice waiting/u],
+			] as const) {
+				emit({
+					...job,
+					state: "terminal",
+					nextDueAt: null,
+					delivery: {
+						id,
+						occurrenceId: "run-1",
+						kind,
+						state: "pending",
+						createdAt: wall,
+						startedAt: null,
+						endedAt: null,
+						reason: null,
+						evidence: null,
+					},
+				});
+				match(loopRow(), expected, kind);
+			}
 			emit({ ...job, state: "terminal", nextDueAt: null, starts: 3, settled: 3 });
 			strictEqual(loopRow(), "", "completed jobs leave the band immediately");
 			emit(job);
@@ -1024,56 +975,73 @@ test("disposing the presentation disposes the header", () => {
 	ok(headerRows(built).length > 1);
 });
 
+function modelChrome(width: number, connection: string, initialModel: string, disablePacing = false) {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const terminal = { columns: width };
+	const chat = { ...settings.chat, connection, model: initialModel, thinkingLevel: "low" as const };
+	const { presentation: built } = presentation(
+		{
+			terminal,
+			getSettings: () => ({
+				...settings,
+				chat: { ...chat },
+				interface: {
+					...settings.interface,
+					mode: "regular",
+					outputDetail: "standard",
+					...(disablePacing ? { smoothStreaming: "off" as const } : {}),
+				},
+			}),
+		},
+		{ realChrome: true },
+	);
+	built.banner.collapseToSessionHeader();
+	const footerRows = (columns: number) => {
+		terminal.columns = columns;
+		built.footer.refresh();
+		const lines = built.footer.view.render(columns);
+		for (const line of lines) ok(visibleWidth(line) <= columns, line);
+		return lines;
+	};
+	const checkPlacement = (suffix: string) => {
+		const composer = built.editor.render(width);
+		for (const line of composer) ok(visibleWidth(line) <= width, line);
+		strictEqual(
+			stripTerminalSequences(composer[0] ?? ""),
+			"━".repeat(width),
+			"composer rail stays free of model identity",
+		);
+		const status = stripTerminalSequences(footerRows(width)[0] ?? "").trim();
+		ok(status.startsWith("▐∀▌") && status.endsWith(suffix), status);
+		if (width >= 112) ok(status.includes(`${connection} · ${chat.model}`), status);
+		const header = headerRows(built, 120)[0] ?? "";
+		ok(/▐∀▌ PanCode \d/u.test(header) && !header.includes(chat.model), header);
+	};
+	return { built, chat, footerRows, checkPlacement };
+}
+
 for (const width of [40, 44, 60, 92, 120]) {
 	test(`production presentation keeps model identity on the status line and clean brand in session header at ${width} columns`, () => {
-		let model = "very-long-placement/qwopus3.8-27b-q6";
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		const terminal = { columns: width };
-		const { presentation: built } = presentation(
-			{
-				terminal,
-				getSettings: () => ({
-					...settings,
-					chat: { ...settings.chat, connection: "blade-gateway", model, thinkingLevel: "low" },
-					interface: { ...settings.interface, mode: "regular", outputDetail: "standard", smoothStreaming: "off" },
-				}),
-			},
-			true,
+		const { built, chat, footerRows, checkPlacement } = modelChrome(
+			width,
+			"blade-gateway",
+			"very-long-placement/qwopus3.8-27b-q6",
 			true,
 		);
-		const footerRows = (columns: number): readonly string[] => {
-			terminal.columns = columns;
-			built.footer.refresh();
-			const rows = built.footer.view.render(columns);
-			for (const row of rows) ok(visibleWidth(row) <= columns);
-			return rows;
-		};
 		try {
-			built.banner.collapseToSessionHeader();
 			const identities: string[] = [];
 			for (const placement of ["very-long-placement", "dynamo-long-placement"]) {
 				for (const family of ["qwopus3.8", "llamus3.8", "qwen3", "llama3"]) {
-					model = `${placement}/${family}-27b-q6`;
-					deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: model });
-					const composer = built.editor.render(width);
-					for (const row of composer) ok(visibleWidth(row) <= width);
-					const rail = stripTerminalSequences(composer[0] ?? "");
-					strictEqual(rail, "━".repeat(width), "composer rail stays free of model identity");
-					const footer = footerRows(width).map(stripTerminalSequences).join("\n");
-					// The status bar has 1-cell side padding, starts with ▐∀▌, and ends with the model id.
-					const status = (footer.split("\n")[0] ?? "").trim();
-					ok(status.startsWith("▐∀▌"), status);
-					ok(status.endsWith(`${family}-27b-q6`), status);
-					if (width >= 112) ok(status.includes(`blade-gateway · ${model}`), status);
-					const session = headerRows(built, 120)[0] ?? "";
-					ok(/▐∀▌ PanCode \d/u.test(session) && !session.includes(model), session);
+					chat.model = `${placement}/${family}-27b-q6`;
+					deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: chat.model });
+					checkPlacement(`${family}-27b-q6`);
 					identities.push(built.harnessFacts.modelIdentity().modelId ?? "");
 				}
 			}
 			strictEqual(new Set(identities).size, 8, "all families and placements stay distinct");
 			// The callback carries raw fields; visible identity surfaces sanitize them.
-			model = `very-long-placement/\x1b]0;FAKE_MODEL_NAME\x07qwopus3.8-27b-q6`;
-			deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: model });
+			chat.model = `very-long-placement/\x1b]0;FAKE_MODEL_NAME\x07qwopus3.8-27b-q6`;
+			deepStrictEqual(built.harnessFacts.modelIdentity(), { connectionId: "blade-gateway", modelId: chat.model });
 			const raw = `${built.editor.render(width).join("\n")}\n${footerRows(120).join("\n")}`;
 			ok(!raw.includes("FAKE_MODEL_NAME") && !raw.includes("\x1b]"), raw);
 			ok(stripTerminalSequences(raw).includes("very-long-placement/qwopus3.8-27b-q6"), raw);
@@ -1084,29 +1052,9 @@ for (const width of [40, 44, 60, 92, 120]) {
 }
 
 test("the composer rail and session header stay clean while the footer retains the wire id", () => {
-	const model = "dynamo/qwopus3.8-27b-flash@q4_k_m";
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	const { presentation: built } = presentation(
-		{
-			terminal: { columns: 60 },
-			getSettings: () => ({
-				...settings,
-				chat: { ...settings.chat, connection: "blade", model, thinkingLevel: "low" },
-				interface: { ...settings.interface, mode: "regular", outputDetail: "standard" },
-			}),
-		},
-		true,
-		true,
-	);
+	const { built, checkPlacement } = modelChrome(60, "blade", "dynamo/qwopus3.8-27b-flash@q4_k_m");
 	try {
-		built.banner.collapseToSessionHeader();
-		const rail = stripTerminalSequences(built.editor.render(60)[0] ?? "");
-		strictEqual(rail, "━".repeat(60));
-		built.footer.refresh();
-		const footer = built.footer.view.render(60).map(stripTerminalSequences).join("\n");
-		ok((footer.split("\n")[0] ?? "").trim().endsWith("q4_k_m"), footer);
-		const session = headerRows(built, 120)[0] ?? "";
-		ok(/▐∀▌ PanCode \d/u.test(session) && !session.includes(model), session);
+		checkPlacement("q4_k_m");
 	} finally {
 		built.dispose();
 	}
@@ -1188,6 +1136,27 @@ test("account usage hydrates cleanly without passing through control codes", () 
 	component.dispose();
 });
 
+function readyFacts(
+	cwd: string,
+	connectionLabel: string,
+	modelLabel: string,
+): Parameters<typeof buildWelcomeDashboardLines>[0] {
+	return {
+		cwd,
+		workspace: workspace({ cwd }) as never,
+		connectionLabel,
+		modelLabel,
+		route: "ready",
+		routeReason: null,
+		projectContext: "ok",
+		submitKeyLabel: null,
+		autonomy: "default",
+		connections: "",
+		fleet: "",
+		quota: null,
+	};
+}
+
 test("first boot stacks PAN over CODE beside the facts at every tier, with no separate emblem", () => {
 	for (const outputStyle of ["compact", "standard", "detailed"] as const) {
 		for (const width of [80, 100, 120]) {
@@ -1195,18 +1164,7 @@ test("first boot stacks PAN over CODE beside the facts at every tier, with no se
 				{
 					outputStyle,
 					firstBoot: true,
-					cwd: "/tmp/work/pancode",
-					workspace: workspace() as never,
-					connectionLabel: "dynamo",
-					modelLabel: "qwen3.8-27b",
-					route: "ready",
-					routeReason: null,
-					projectContext: "ok",
-					submitKeyLabel: null,
-					autonomy: "default",
-					connections: "",
-					fleet: "",
-					quota: null,
+					...readyFacts("/tmp/work/pancode", "dynamo", "qwen3.8-27b"),
 				},
 				"0.9.0",
 				width,
@@ -1252,18 +1210,7 @@ for (const width of [60, 80, 106, 160]) {
 	test(`development header retains version without duplicating route at ${width} columns`, (t) => {
 		const [line = ""] = buildWelcomeDashboardLines(
 			{
-				cwd: "/home/operator/projects/tinyjs",
-				workspace: workspace({ cwd: "/home/operator/projects/tinyjs" }) as never,
-				connectionLabel: "openai-codex",
-				modelLabel: "gpt-6-luna",
-				route: "ready",
-				routeReason: null,
-				projectContext: "ok",
-				submitKeyLabel: null,
-				autonomy: "default",
-				connections: "",
-				fleet: "",
-				quota: null,
+				...readyFacts("/home/operator/projects/tinyjs", "openai-codex", "gpt-6-luna"),
 			},
 			"0.6.0-dev (unreleased · 2ca8896)",
 			width,
