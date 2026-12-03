@@ -16,10 +16,9 @@ export type SubmissionRecord = Omit<BodyOf<"submission">, "kind"> & {
 	seq: number;
 };
 
-export type DerivationClass = "reuse" | "derived" | "independent reproduction" | "distinct";
-export type DerivationBasis = "claimed builtOn" | "measured shared hunk";
+type DerivationBasis = "claimed builtOn" | "measured shared hunk";
 
-export interface DerivationSource {
+interface DerivationSource {
 	id: string;
 	member: string;
 	seq: number;
@@ -35,7 +34,7 @@ export type ClassifiedSubmission =
 			source: DerivationSource & { basis: DerivationBasis };
 	  };
 
-export interface BestSubmission {
+interface BestSubmission {
 	id: string;
 	member: string;
 	check: string;
@@ -181,7 +180,7 @@ const DIFF_META_PREFIXES = [
 	"Binary files ",
 ];
 
-export interface SubmissionDiffDigester {
+interface SubmissionDiffDigester {
 	pushLine(line: string): void;
 	finish(): { patch: string; hunks: string[] };
 }

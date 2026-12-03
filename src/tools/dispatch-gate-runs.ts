@@ -156,14 +156,17 @@ function recoveredCorrelation(
 	return gateCorrelationOf(subject, decider);
 }
 
-function settlePendingCompeteResource(handle: PendingGateDecisionHandle, draft: GateDecisionDraft): void {
+async function settlePendingCompeteResource(
+	handle: PendingGateDecisionHandle,
+	draft: GateDecisionDraft,
+): Promise<void> {
 	if (
 		draft.topology !== "compete" ||
 		(draft.outcome !== "winner" && draft.outcome !== "no-winner" && draft.outcome !== "exhausted")
 	)
 		return;
 	const root = handle.record.resourceRoot ?? process.cwd();
-	settleRecoveredCompeteDecision(
+	await settleRecoveredCompeteDecision(
 		root,
 		draft.group,
 		draft.outcome === "winner" ? (draft.winner?.index ?? null) : null,
@@ -318,7 +321,7 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 	preflightPendingGateDecisionMaterialization(ready);
 	for (const handle of ready) {
 		if (handle.record.kind !== "decision") continue;
-		settlePendingCompeteResource(handle, handle.record.decision);
+		await settlePendingCompeteResource(handle, handle.record.decision);
 		await materializePendingGateDecision(handle);
 	}
 
@@ -347,7 +350,7 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 		) {
 			continue;
 		}
-		settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index, artifact.winner.member);
+		await settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index, artifact.winner.member);
 	}
 }
 

@@ -1466,4 +1466,41 @@ describe("S3a submission derivation classifier", () => {
 		assert.notEqual(bE9.patch, bE8.patch);
 		assert.notDeepEqual(bE9.hunks, bE8.hunks);
 	});
+
+	it("submissionGitFacts streams a multi-MB single-line diff linearly and matches digestSubmissionDiff", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "bundle.js"), "base\n", "utf8");
+		runGit(["add", "bundle.js"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+		writeFileSync(path.join(repo, "bundle.js"), `${"a".repeat(4 * 1024 * 1024)}\n`, "utf8");
+		runGit(["add", "bundle.js"]);
+		runGit(["commit", "-q", "-m", "long-line"]);
+		const commit = runGit(["rev-parse", "HEAD"]);
+		const streamed = await submissionGitFacts(repo, base, commit);
+		assert.ok(streamed !== null);
+		const bufferedDiff = gitExecFileSync(
+			[
+				"-C",
+				repo,
+				"diff",
+				"-U0",
+				"--full-index",
+				"--no-color",
+				"--no-ext-diff",
+				"--no-textconv",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
+				`${base}..${commit}`,
+			],
+			{ encoding: "latin1", maxBuffer: 16 * 1024 * 1024 },
+		);
+		const buffered = digestSubmissionDiff(bufferedDiff);
+		assert.equal(streamed.patch, buffered.patch);
+		assert.deepEqual(streamed.hunks, buffered.hunks);
+	});
 });

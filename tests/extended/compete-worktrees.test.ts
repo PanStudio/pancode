@@ -1499,7 +1499,7 @@ for (const trackedState of [false, true]) {
 			strictEqual(readFileSync(join(candidate.path, "tracked.txt"), "utf8"), "candidate work\n");
 			strictEqual(readFileSync(join(root, "tracked.txt"), "utf8"), "more caller work\n");
 		} finally {
-			cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+			await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
 			env.restore();
 		}
 	});

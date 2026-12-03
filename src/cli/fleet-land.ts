@@ -143,7 +143,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 	}
 }
 
-function discard(ref: string, confirmed: boolean, expected: string | undefined): number {
+async function discard(ref: string, confirmed: boolean, expected: string | undefined): Promise<number> {
 	try {
 		const root = process.cwd();
 		const compete = planCompeteGroupDiscard(root, ref);
@@ -157,7 +157,7 @@ function discard(ref: string, confirmed: boolean, expected: string | undefined):
 				process.stdout.write(`Discard it: pancode fleet land ${compete.group} --discard --yes\n`);
 				return 0;
 			}
-			const discarded = discardCompeteGroup(root, ref);
+			const discarded = await discardCompeteGroup(root, ref);
 			process.stdout.write(
 				`Discarded compete group ${discarded.group} (archived under ${refsText}); branch and worktree removed.\n`,
 			);

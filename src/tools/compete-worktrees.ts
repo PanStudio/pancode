@@ -702,12 +702,12 @@ function removeRegisteredWorktree(root: string, path: string): void {
 }
 
 /** Archive dirty work before removing the candidate. */
-function preserveCandidateWorktree(
+async function preserveCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	path: string,
 	index: number,
 	member?: number,
-): void {
+): Promise<void> {
 	if (
 		resolve(path) !== resolve(join(ownership.directory, candidateDirName(index, member))) ||
 		!isCanonicalPathInside(ownership.directory, path)
@@ -715,7 +715,7 @@ function preserveCandidateWorktree(
 		throw new Error("candidate checkpoint path is outside its proven group");
 	const tag = competeCandidateTag(index, member);
 	const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
-	if (existsSync(path)) captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${tag}`);
+	if (existsSync(path)) await captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${tag}`);
 	else {
 		const branch = competeBranch(ownership.group, index, member);
 		if (exactGroupBranches(ownership.root, ownership.group).includes(branch)) {
@@ -728,11 +728,11 @@ function preserveCandidateWorktree(
 	}
 }
 
-export function removeCandidateWorktree(
+export async function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
-): void {
+): Promise<void> {
 	assertOwnership(ownership);
 	const expectedPath = join(ownership.directory, candidateDirName(worktree.index, worktree.member));
 	const tag = competeCandidateTag(worktree.index, worktree.member);
@@ -743,7 +743,7 @@ export function removeCandidateWorktree(
 	) {
 		throw new Error(`candidate ${tag} does not belong to compete group ${ownership.group}`);
 	}
-	preserveCandidateWorktree(ownership, worktree.path, worktree.index, worktree.member);
+	await preserveCandidateWorktree(ownership, worktree.path, worktree.index, worktree.member);
 	removeRegisteredWorktree(ownership.root, worktree.path);
 	if (deleteBranch && exactGroupBranches(ownership.root, ownership.group).includes(worktree.branch)) {
 		git(ownership.root, ["branch", "-D", worktree.branch]);
@@ -774,7 +774,7 @@ export function mergeWinnerBranch(root: string, branch: string): ReturnType<type
  * The owner manifest is removed last so an interrupted cleanup remains
  * recoverable.
  */
-function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
+async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<void> {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalPathInside(ownership.directory, path)) continue;
@@ -782,7 +782,7 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 		const parsed = leaf.startsWith("candidate-")
 			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
 			: null;
-		if (parsed !== null) preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
+		if (parsed !== null) await preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
 		removeRegisteredWorktree(ownership.root, path);
 	}
 	git(ownership.root, ["worktree", "prune"]);
@@ -836,8 +836,8 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 	}
 }
 
-export function cleanupCompeteGroup(ownership: CompeteGroupOwnership): void {
-	cleanupWorktreeGroup(ownership);
+export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
+	await cleanupWorktreeGroup(ownership);
 }
 
 function parseCompeteGroupRef(ref: string): string | null {
@@ -943,10 +943,10 @@ export function pruneCompeteCheckpointRefs(root: string): string[] {
  * Archive a preserved compete group's winner under `refs/pancode/compete/<sha>` (using the same
  * checkpoint capture and pruning rule as losing candidates) and remove its branch(es) and worktree.
  */
-export function discardCompeteGroup(root: string, ref: string): CompeteDiscardPlan {
+export async function discardCompeteGroup(root: string, ref: string): Promise<CompeteDiscardPlan> {
 	const plan = planCompeteGroupDiscard(root, ref);
 	if (plan === null) throw new Error(`compete group not found: ${ref}`);
-	cleanupWorktreeGroup(plan.ownership);
+	await cleanupWorktreeGroup(plan.ownership);
 	return plan;
 }
 
@@ -956,16 +956,16 @@ export function discardCompeteGroup(root: string, ref: string): CompeteDiscardPl
  * operator rather than auto-merged: restart recovery restores evidence and a
  * safe decision point, but never invents authority for a Git mutation.
  */
-export function settleRecoveredCompeteDecision(
+export async function settleRecoveredCompeteDecision(
 	root: string,
 	group: string,
 	winnerIndex: number | null,
 	winnerMember?: number,
-): CompeteGroupOwnership | null {
+): Promise<CompeteGroupOwnership | null> {
 	let ownership = loadCompeteGroup(root, group);
 	if (ownership === null) return null;
 	if (ownership.state === "cleanup-ready") {
-		cleanupWorktreeGroup(ownership);
+		await cleanupWorktreeGroup(ownership);
 		return null;
 	}
 	if (ownership.state === "winner-preserved") {
@@ -985,7 +985,7 @@ export function settleRecoveredCompeteDecision(
 
 	if (winnerIndex === null) {
 		ownership = markCompeteGroupCleanupReady(ownership);
-		cleanupWorktreeGroup(ownership);
+		await cleanupWorktreeGroup(ownership);
 		return null;
 	}
 	const branches = exactGroupBranches(ownership.root, group);
@@ -1002,7 +1002,7 @@ export function settleRecoveredCompeteDecision(
 		const parsed = parseCompeteBranch(branch);
 		if (parsed === null) continue;
 		if (parsed.index === winnerIndex && parsed.member === winnerMember) continue;
-		removeCandidateWorktree(
+		await removeCandidateWorktree(
 			ownership,
 			{
 				index: parsed.index,
@@ -1108,7 +1108,7 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 			}
 		}
 		try {
-			cleanupWorktreeGroup(ownership);
+			await cleanupWorktreeGroup(ownership);
 			result.cleaned.push(entry.name);
 		} catch (err) {
 			result.failed.push({ group: entry.name, message: errorMessage(err) });

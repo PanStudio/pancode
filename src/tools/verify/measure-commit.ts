@@ -23,7 +23,7 @@ import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 
-export interface MeasureCommitOptions {
+interface MeasureCommitOptions {
 	root: string;
 	commit: string;
 	check: DeclaredCheck;
@@ -155,7 +155,7 @@ function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void
 	}
 }
 
-export interface CleanCommitCheckout {
+interface CleanCommitCheckout {
 	canonicalRoot: string;
 	path: string;
 	shellSandbox?: MainSandboxPolicy;
