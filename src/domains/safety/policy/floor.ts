@@ -354,18 +354,21 @@ export function createEngineFloor(
 				}),
 			);
 		}
-		if (!gitOnly) {
-			if (command === null) {
-				const credentials = credentialReadHit(call, callCwd, null);
-				if (credentials !== null) return held(floorMatch(credentials, "read"));
-			} else {
-				for (const reading of ownedReadings ?? [command]) {
-					const floorCall = reading === originalCommand ? call : { ...call, args: { ...call.args, command: reading } };
-					const credentials = credentialReadHit(floorCall, callCwd, reading);
-					if (credentials !== null) return held(floorMatch(credentials, "read"));
-				}
+		const credentialHitFor = (readings: ReadonlyArray<string>, baseCall: ClassifierCall): YoloFloorHit | null => {
+			for (const reading of readings) {
+				const floorCall =
+					reading === originalCommand ? baseCall : { ...baseCall, args: { ...baseCall.args, command: reading } };
+				const hit = credentialReadHit(floorCall, callCwd, reading);
+				if (hit !== null) return hit;
 			}
-		}
+			return null;
+		};
+		const credentials = gitOnly
+			? null
+			: command === null
+				? credentialReadHit(call, callCwd, null)
+				: credentialHitFor(ownedReadings ?? [command], call);
+		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {
 			return held(
@@ -379,11 +382,7 @@ export function createEngineFloor(
 		}
 		for (const candidate of raw?.candidates ?? []) {
 			const candidateReadings = pins?.apply(candidate) ?? [candidate];
-			let read: YoloFloorHit | null = null;
-			for (const reading of candidateReadings) {
-				read = credentialReadHit({ tool: ToolNames.Bash, args: { command: reading } }, callCwd, reading);
-				if (read !== null) break;
-			}
+			const read = credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
 			const hit =
 				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));

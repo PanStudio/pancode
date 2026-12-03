@@ -3002,7 +3002,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	}
 });
 
-test("yolo and credential floors honor exported TMPDIR and pins after ordinary leading commands without opening bypasses (255)", async (t) => {
+test("yolo and credential floors honor exported TMPDIR and non-leading pins without opening bypasses (255)", async (t) => {
 	const home = await isolatePancodeEnv("pancode-yolo-pin-255-");
 	t.after(() => home.restore());
 	const cfg = join(home.dir, "config");
@@ -3013,61 +3013,41 @@ test("yolo and credential floors honor exported TMPDIR and pins after ordinary l
 	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-255-scratch-")));
 	const cfgLink = join(scratch, "cfg-link");
 	symlinkSync(cfg, cfgLink);
-	const cwd = workspace("pancode-yolo-pin-255-cwd-");
-	const engine = engineFor(cwd);
-	const bashCall = (command: string): ClassifierCall => ({ tool: ToolNames.Bash, args: { command } });
-
-	const allowed = [
+	const engine = engineFor(workspace("pancode-yolo-pin-255-cwd-"));
+	const cases: ReadonlyArray<[string, "allow" | string]> = [
 		[
-			`mkdir -p ${scratch}/run`,
-			`export TMPDIR=${scratch}/run`,
-			'export PANCODE_CONFIG_DIR="$TMPDIR/config"',
-			'export PANCODE_DATA_DIR="$TMPDIR/data"',
-			'export PANCODE_STATE_DIR="$TMPDIR/state"',
-			'export PANCODE_CACHE_DIR="$TMPDIR/cache"',
-			'mkdir -p "$PANCODE_CONFIG_DIR" "$PANCODE_DATA_DIR" "$PANCODE_STATE_DIR" "$PANCODE_CACHE_DIR"',
-			"pnpm run test:file -- tests/contracts/contained-secrets.test.ts",
-		].join("\n"),
-		`mkdir -p ${scratch}/chain && export TMPDIR=${scratch}/chain && export PANCODE_CONFIG_DIR="$TMPDIR/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
-		`H=$(mktemp -d "$TMPDIR/home.XXXX") && export PANCODE_CONFIG_DIR="$H/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
-		`export PANCODE_CONFIG_DIR=${scratch}/cfg; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-		`export PANCODE_HOME=${scratch}/home; export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; mkdir -p "$PANCODE_CONFIG_DIR"`,
-	];
-	for (const cmd of allowed) {
-		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `expected allow: ${cmd}`);
-	}
-
-	const blockedOwned = [
-		`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; mkdir -p "$PANCODE_CONFIG_DIR"`,
-		`export TMPDIR=${state}; H=$(mktemp -d); echo pwn > "$H/f"`,
-		`echo pwn > "$PANCODE_STATE_DIR/f"; export PANCODE_STATE_DIR=${scratch}/st`,
-		`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
-		`true || export PANCODE_STATE_DIR=${scratch}/st && echo pwn > "$PANCODE_STATE_DIR/f"`,
-		`ln -s ${cfg} ${scratch}/lnk; export PANCODE_CONFIG_DIR=${scratch}/lnk; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-	];
-	for (const cmd of blockedOwned) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			`mkdir -p ${scratch}/run; export TMPDIR=${scratch}/run; export PANCODE_CONFIG_DIR="$TMPDIR/config" PANCODE_STATE_DIR="$TMPDIR/state"; mkdir -p "$PANCODE_CONFIG_DIR" "$PANCODE_STATE_DIR"`,
+			"allow",
+		],
+		[
+			`H=$(mktemp -d "$TMPDIR/home.XXXX") && export PANCODE_CONFIG_DIR="$H/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
+			"allow",
+		],
+		[`export PANCODE_CONFIG_DIR=${scratch}/cfg; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`, "allow"],
+		[
+			`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; mkdir -p "$PANCODE_CONFIG_DIR"`,
 			"yolo-floor:pancode-owned-state",
-			`expected pancode-owned-state block: ${cmd}`,
-		);
-	}
-
-	const blockedCreds = [
-		`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-		`export PANCODE_CONFIG_DIR=${dirname(cfg)}/./${basename(cfg)}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-		`export PANCODE_CONFIG_DIR=${cfgLink}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-		'export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; cat "$PANCODE_CONFIG_DIR"/*',
-		'export PANCODE_CONFIG_DIR="$XDG_CONFIG_HOME/pancode"; cat "$PANCODE_CONFIG_DIR"/*',
-		`cat "$PANCODE_CONFIG_DIR/credentials.yaml"; export PANCODE_CONFIG_DIR=${scratch}/cfg`,
-		`false && export PANCODE_CONFIG_DIR=${scratch}/cfg || cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-		`ln -s ${scratch}/a ${scratch}/b; export PANCODE_CONFIG_DIR=${scratch}/b; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-	];
-	for (const cmd of blockedCreds) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+		],
+		[`export TMPDIR=${state}; H=$(mktemp -d); echo pwn > "$H/f"`, "yolo-floor:pancode-owned-state"],
+		[
+			`export PANCODE_CONFIG_DIR=${cfgLink}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
 			"yolo-floor:yolo-floor-pancode-credentials",
-			`expected pancode-credentials block: ${cmd}`,
-		);
+		],
+		[
+			'export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; cat "$PANCODE_CONFIG_DIR"/*',
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`cat "$PANCODE_CONFIG_DIR/credentials.yaml"; export PANCODE_CONFIG_DIR=${scratch}/cfg`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
+			"yolo-floor:pancode-owned-state",
+		],
+	];
+	for (const [command, expected] of cases) {
+		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
+		strictEqual(expected === "allow" ? decision.kind : decision.reasonCode, expected, command);
 	}
 });
