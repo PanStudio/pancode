@@ -70,8 +70,8 @@ interface ResolvedMatch {
 	index: number;
 	matchLength: number;
 	newText: string;
-	occurrences: number;
-	matchLines?: readonly number[];
+	/** 1-based line of every occurrence; more than one refuses the edit. */
+	lines: readonly number[];
 }
 
 function linesAtIndexes(content: string, indexes: ReadonlyArray<number>): number[] {
@@ -199,13 +199,7 @@ function findExactMatch(content: string, oldText: string, newText: string): Reso
 	const indexes = findNonOverlappingOccurrences(content, oldText);
 	const first = indexes[0];
 	if (first === undefined) return null;
-	return {
-		index: first,
-		matchLength: oldText.length,
-		newText,
-		occurrences: indexes.length,
-		...(indexes.length > 1 ? { matchLines: linesAtIndexes(content, indexes) } : {}),
-	};
+	return { index: first, matchLength: oldText.length, newText, lines: linesAtIndexes(content, indexes) };
 }
 
 function spliceChangedLine(originalLine: string, oldLine: string, newLine: string): string {
@@ -303,8 +297,7 @@ function findFuzzyMatch(
 		index: originalMatch.index,
 		matchLength: originalMatch.matchLength,
 		newText: spliceFuzzyNewText(matchedOriginal, oldText, newText),
-		occurrences: indexes.length,
-		...(indexes.length > 1 ? { matchLines: linesAtIndexes(fuzzyContent, indexes) } : {}),
+		lines: linesAtIndexes(fuzzyContent, indexes),
 	};
 }
 
@@ -321,50 +314,34 @@ function findIndentationRelaxedMatch(
 	const contentLines = cache.contentLines;
 	cache.strippedContentLines ??= contentLines.map((line) => stripLeadingWhitespace(line.text));
 	const strippedLines = cache.strippedContentLines;
-	const matchIndexes: number[] = [];
-	let firstMatch: { index: number; matchLength: number; matchedIndent: string } | null = null;
-	const maxStart = contentLines.length - oldComparableLines.length;
-
-	for (let startLine = 0; startLine <= maxStart; startLine += 1) {
-		let matched = true;
-		for (let offset = 0; offset < oldComparableLines.length; offset += 1) {
-			if (strippedLines[startLine + offset] !== oldComparableLines[offset]) {
-				matched = false;
-				break;
-			}
-		}
-		if (!matched) continue;
-
-		const firstLine = contentLines[startLine];
-		const lastLine = contentLines[startLine + oldComparableLines.length - 1];
-		if (!firstLine || !lastLine) continue;
-		if (includeTrailingLineEnding && lastLine.terminatorEnd === lastLine.contentEnd) continue;
-		matchIndexes.push(firstLine.contentStart);
-		if (firstMatch === null) {
-			const matchEnd = includeTrailingLineEnding ? lastLine.terminatorEnd : lastLine.contentEnd;
-			firstMatch = {
-				index: firstLine.contentStart,
-				matchLength: matchEnd - firstLine.contentStart,
-				matchedIndent: leadingWhitespace(firstLine.text),
-			};
-		}
+	const lastOffset = oldComparableLines.length - 1;
+	const startLines: number[] = [];
+	for (let startLine = 0; startLine + lastOffset < contentLines.length; startLine += 1) {
+		if (!oldComparableLines.every((line, offset) => strippedLines[startLine + offset] === line)) continue;
+		const lastLine = contentLines[startLine + lastOffset];
+		// A match that must end with a line ending cannot end on the final, unterminated line.
+		if (!includeTrailingLineEnding || lastLine?.terminatorEnd !== lastLine?.contentEnd) startLines.push(startLine);
 	}
 
-	if (firstMatch === null) return null;
+	const start = startLines[0];
+	const firstLine = start === undefined ? undefined : contentLines[start];
+	const lastLine = start === undefined ? undefined : contentLines[start + lastOffset];
+	if (!firstLine || !lastLine) return null;
+	const matchEnd = includeTrailingLineEnding ? lastLine.terminatorEnd : lastLine.contentEnd;
 	const oldIndent = leadingWhitespace(oldLines[0] ?? "");
-	const adjustedNewText = newText
-		.split("\n")
-		.map((line) => {
-			if (line.trim().length === 0) return "";
-			return line.startsWith(oldIndent) ? `${firstMatch.matchedIndent}${line.slice(oldIndent.length)}` : line;
-		})
-		.join("\n");
+	const matchedIndent = leadingWhitespace(firstLine.text);
 	return {
-		index: firstMatch.index,
-		matchLength: firstMatch.matchLength,
-		newText: adjustedNewText,
-		occurrences: matchIndexes.length,
-		...(matchIndexes.length > 1 ? { matchLines: linesAtIndexes(content, matchIndexes) } : {}),
+		index: firstLine.contentStart,
+		matchLength: matchEnd - firstLine.contentStart,
+		newText: newText
+			.split("\n")
+			.map((line) => {
+				if (line.trim().length === 0) return "";
+				return line.startsWith(oldIndent) ? `${matchedIndent}${line.slice(oldIndent.length)}` : line;
+			})
+			.join("\n"),
+		// Every start is a line start, so its 1-based line is the start index plus one.
+		lines: startLines.map((line) => line + 1),
 	};
 }
 
@@ -457,15 +434,13 @@ export function applyEditsToNormalizedContent(
 					: `Could not find edits[${i}] in ${path}. The oldText must match exactly including all whitespace and newlines.${hint}`,
 			);
 		}
-		if (match.occurrences > 1) {
-			const lines = match.matchLines;
-			const atLines = lines?.length
-				? ` at lines ${lines.slice(0, MAX_DUPLICATE_LINES).join(", ")}${lines.length > MAX_DUPLICATE_LINES ? " and more" : ""}`
-				: "";
+		const { lines } = match;
+		if (lines.length > 1) {
+			const atLines = `${lines.slice(0, MAX_DUPLICATE_LINES).join(", ")}${lines.length > MAX_DUPLICATE_LINES ? " and more" : ""}`;
 			throw new Error(
 				normalizedEdits.length === 1
-					? `Found ${match.occurrences} occurrences of the text in ${path}${atLines}. The text must be unique. Please provide more context to make it unique.`
-					: `Found ${match.occurrences} occurrences of edits[${i}] in ${path}${atLines}. Each oldText must be unique. Please provide more context to make it unique.`,
+					? `Found ${lines.length} occurrences of the text in ${path} at lines ${atLines}. The text must be unique. Please provide more context to make it unique.`
+					: `Found ${lines.length} occurrences of edits[${i}] in ${path} at lines ${atLines}. Each oldText must be unique. Please provide more context to make it unique.`,
 			);
 		}
 		matchedEdits.push({
