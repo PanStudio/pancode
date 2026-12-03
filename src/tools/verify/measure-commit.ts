@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -43,8 +43,9 @@ import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 
+/** Matched against a lowercased segment; an `i` flag would add Unicode case folding (`ſ` matching `s`). */
 const SCORER_TOOLING_DIR_RE =
-	/^(?:tests?|__tests__|specs|fixtures|testdata|__fixtures__|__mocks__|__snapshots__|e2e|cypress)$/iu;
+	/^(?:tests?|__tests__|specs|fixtures|testdata|__fixtures__|__mocks__|__snapshots__|e2e|cypress)$/u;
 
 /** Non-dotfile tooling/config filenames restored from baseline (all dot-prefixed segments match separately). */
 const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
@@ -63,8 +64,8 @@ const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
 async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
 	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
-	if (segments.some((seg) => seg.startsWith("."))) return true;
-	const base = segments.at(-1) ?? "";
+	if (segments.some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..")) return true;
+	const base = posix.basename(rel);
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		const seg = (segments[i] ?? "").toLowerCase();
 		if (SCORER_TOOLING_DIR_RE.test(seg) || (seg === "rakelib" && base.endsWith(".rake"))) return true;
@@ -186,7 +187,7 @@ function remapCheckCommand(
 		if (isAbsolute(arg)) return move(arg);
 		const eq = arg.indexOf("=");
 		const value = eq >= 0 ? arg.slice(eq + 1) : "";
-		return eq >= 0 && isAbsolute(value) ? `${arg.slice(0, eq + 1)}${move(value)}` : arg;
+		return isAbsolute(value) ? `${arg.slice(0, eq + 1)}${move(value)}` : arg;
 	});
 	return changed ? remapped : undefined;
 }
@@ -205,19 +206,25 @@ const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
 const STALE_MEASURE_RE = new RegExp(`^measure-h${HOST_TAG}-p(\\d+)-`, "u");
 
 function isStaleMeasureName(name: string): boolean {
-	const ownerPid = Number.parseInt(STALE_MEASURE_RE.exec(name)?.[1] ?? "", 10);
-	return Number.isSafeInteger(ownerPid) && ownerPid !== process.pid && !processAlive(ownerPid);
+	const owner = STALE_MEASURE_RE.exec(name)?.[1];
+	if (owner === undefined) return false;
+	const ownerPid = Number.parseInt(owner, 10);
+	return ownerPid !== process.pid && !processAlive(ownerPid);
 }
 
 /** Remove stale `measure-*` scratch checkouts and prunable registrations left behind by dead processes on this host. */
 async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
+	let entries: string[];
 	try {
-		for (const name of readdirSync(parent)) {
-			if (!isStaleMeasureName(name)) continue;
-			const target = join(parent, name);
-			if (isCanonicalWorktreePathInside(parent, target)) await removeCleanCheckout(canonicalRoot, target);
-		}
-	} catch {}
+		entries = readdirSync(parent);
+	} catch {
+		return;
+	}
+	for (const name of entries) {
+		if (!isStaleMeasureName(name)) continue;
+		const target = join(parent, name);
+		if (isCanonicalWorktreePathInside(parent, target)) await removeCleanCheckout(canonicalRoot, target);
+	}
 	try {
 		const canonicalParent = realpathSync(parent);
 		const porcelain = await gitAsync(canonicalRoot, ["worktree", "list", "--porcelain"]);
@@ -261,6 +268,10 @@ export async function withCleanCommitCheckout<T>(
 		parent,
 		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
 	);
+	// Not yet created, so this compares realpath(parent) with the lexical path: a symlinked parent refuses here.
+	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
+		throw new Error("measurement checkout path escapes worktree root");
+	}
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
