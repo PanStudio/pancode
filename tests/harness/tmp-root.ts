@@ -91,6 +91,7 @@ for (const name of [
 for (const name of Object.keys(process.env)) {
 	if (name.startsWith("HERDR_")) delete process.env[name];
 }
+delete process.env.AI_AGENT;
 /** Names every root this harness makes, and the only names it will remove. */
 // Leave room for nested agent and browser Unix sockets under a long TMPDIR.
 const TEST_TMP_ROOT_PREFIX = "ct-";

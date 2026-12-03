@@ -12305,6 +12305,10 @@
 																									"const": "policy"
 																								}
 																							]
+																						},
+																						"select": {
+																							"type": "string",
+																							"const": "score"
 																						}
 																					},
 																					"additionalProperties": false
@@ -22621,6 +22625,10 @@
 																						"const": "policy"
 																					}
 																				]
+																			},
+																			"select": {
+																				"type": "string",
+																				"const": "score"
 																			}
 																		},
 																		"additionalProperties": false

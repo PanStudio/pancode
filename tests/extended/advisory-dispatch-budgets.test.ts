@@ -14,12 +14,17 @@ import {
 	workerBudgetFromEnvelope,
 } from "../../src/core/run-budget-envelope.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
+import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
+import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
+import type { CallStarted } from "../../src/core/telemetry/schemas.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { closeCollective, openPeerCollective, readCollective } from "../../src/domains/agentives/index.js";
 import { createAdmissionQueue } from "../../src/domains/dispatch/admission-queue.js";
 import { resolveRunWall, runWallCapMs, wallClockMessage } from "../../src/domains/dispatch/run-limits.js";
 import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
 import { openStoreBackend } from "../../src/domains/store/index.js";
+import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { createClaudeWorkerBudgetGate } from "../../src/engine/claude/sdk-runtime.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -749,6 +754,102 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 		} finally {
 			await bundle.extension.stop?.();
 			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	it("a collective deadline earlier than the run wall becomes each member's deadline, and a member past its token share is stopped", {
+		timeout: 20_000,
+	}, async () => {
+		const start = 1_700_000_000_000;
+		const collectiveDeadline = start + 5_000;
+		let sealedTime: { wallMs: number; deadlineAt: number } | undefined;
+		let aborted = false;
+		const collective = await openPeerCollective({
+			ledger: "envelope-wall-token-test",
+			origin: "dispatch parallel batch",
+			tasks: [
+				{ title: "scout", brief: "first" },
+				{ title: "scout", brief: "second" },
+			],
+			envelope: { deadlineAt: collectiveDeadline, tokens: 100 },
+		});
+		const bundle = makeDispatchBundle(dispatchStubContext(), {
+			now: () => start,
+			heartbeatIntervalMs: 3_600_000,
+			spawnWorker: (spec) => {
+				sealedTime = spec.limits.time;
+				let settle!: (value: { exitCode: number | null; signal: NodeJS.Signals | null }) => void;
+				const promise = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+					settle = resolve;
+				});
+				return {
+					pid: null,
+					heartbeatAt: { current: start, monotonic: performance.now() },
+					promise,
+					abort: () => {
+						aborted = true;
+						settle({ exitCode: null, signal: "SIGTERM" });
+					},
+					events: (async function* () {
+						const context = spec.telemetryContext;
+						ok(context);
+						const started: CallStarted = {
+							callId: newCallId(),
+							attemptId: newAttemptId(),
+							attempt: 0,
+							roundKind: "normal",
+							toolChoice: "auto",
+							connection: {
+								connectionId: "fixture",
+								runtimeId: "fixture",
+								api: "fixture",
+								requestedModel: "fixture",
+								reportedModel: { kind: "unknown", reason: "not-observed" },
+							},
+						};
+						const message = {
+							role: "assistant",
+							stopReason: "toolUse",
+							content: [],
+							usage: { input: 40, output: 20, totalTokens: 60 },
+						};
+						yield {
+							type: "pancode_telemetry",
+							record: {
+								...makeTelemetryRecord(
+									"call.settled",
+									{ ...started, stages: { settle: 1 }, ...callSettlementFromMessage(message, "none") },
+									{ ...context, callId: started.callId, attemptId: started.attemptId },
+									{ t: new Date(start).toISOString(), mono: 1 },
+								),
+								origin: { host: "local-worker", pid: 42, birthToken: "fixture", monoEpochWallMs: 0 },
+							},
+						};
+						await promise;
+					})(),
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const run = await bundle.contract.dispatch({
+				agentId: "scout",
+				executionRole: "explorer",
+				task: "Inspect the repository.",
+				requestOrigin: "internal",
+				ledger: { id: collective.ledger, collective: collective.collective, task: collective.tasks[0] as string },
+			});
+			const receipt = await run.finalPromise;
+			equal(sealedTime?.deadlineAt, collectiveDeadline);
+			equal(sealedTime?.wallMs, 5_000);
+			equal(aborted, true);
+			equal(receipt.outcome, "canceled");
+			match(receipt.outcomeDetail ?? "", /collective envelope token share exceeded \(60\/50/u);
+			const view = readCollective(collective.ledger, collective.collective);
+			ok(view?.stops.some((stop) => stop.limit === "tokens" && stop.target === "m1"));
+		} finally {
+			await closeCollective(collective.ledger, collective.collective);
+			await bundle.extension.stop?.();
 		}
 	});
 });

@@ -54,17 +54,18 @@ import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
 import { holdStartupMountPoints, startupPathProtection } from "./startup-paths.js";
-import type {
-	HomeReadList,
-	SandboxAvailability,
-	SandboxBackend,
-	SandboxCommand,
-	SandboxEnvPolicy,
-	SandboxInvocationSpec,
-	SandboxLauncher,
-	SandboxMaskedPath,
-	SandboxMode,
-	UnixSocketMode,
+import {
+	type HomeReadList,
+	type SandboxAvailability,
+	type SandboxBackend,
+	type SandboxCommand,
+	type SandboxEnvPolicy,
+	type SandboxInvocationSpec,
+	type SandboxLauncher,
+	type SandboxMaskedPath,
+	type SandboxMode,
+	UNIX_SOCKET_MODES,
+	type UnixSocketMode,
 } from "./types.js";
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
 import { protectedInside } from "./worker-policy.js";
@@ -285,6 +286,88 @@ export interface MainSandboxPolicy {
 	 * a private /tmp. Only bubblewrap runs it.
 	 */
 	readOnly?: true;
+}
+
+interface SerializedMainEgressPlan extends Omit<EgressBridgePlan, "ask" | "grants"> {
+	grants: { origins: ReadonlyArray<string>; session?: ReadonlyArray<string> };
+}
+
+/**
+ * JSON-safe representation of {@link MainSandboxPolicy} for detached command-pane runners.
+ *
+ * Detached runners have no interactive approval channel, so serialization strips `egress.ask` and freezes
+ * the session's already-granted origins at pane-open time. Any ungranted origin fails closed with `denyHint`
+ * rather than parking an interactive approval card.
+ */
+type SerializedMainSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
+	egress?: SerializedMainEgressPlan;
+};
+
+/**
+ * Serialize a {@link MainSandboxPolicy} for a detached runner: strips `egress.ask` and freezes `egress.grants`
+ * Sets into JSON arrays so ungranted origins fail closed with `denyHint` (no interactive approval card).
+ */
+export function serializeMainSandboxPolicy(policy: MainSandboxPolicy): SerializedMainSandboxPolicy {
+	const { egress, ...rest } = policy;
+	if (egress === undefined) return { ...rest };
+	const { ask: _ask, grants, ...egressRest } = egress;
+	return {
+		...rest,
+		egress: {
+			...egressRest,
+			grants: {
+				origins: [...grants.origins],
+				...(grants.session !== undefined ? { session: [...grants.session] } : {}),
+			},
+		},
+	};
+}
+
+const isPolicyRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isPolicyStringArray = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** Restore a {@link SerializedMainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
+export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
+	if (
+		!isPolicyRecord(raw) ||
+		!isPolicyStringArray(raw.writableRoots) ||
+		!isPolicyStringArray(raw.readOnlyPaths) ||
+		!isPolicyStringArray(raw.absentGitHooks) ||
+		!isPolicyStringArray(raw.absentGitFiles) ||
+		!isPolicyStringArray(raw.pancodeDirs) ||
+		typeof raw.network !== "boolean" ||
+		typeof raw.unixSockets !== "string" ||
+		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
+		!isPolicyRecord(raw.secretRoots) ||
+		typeof raw.secretRoots.workspace !== "string" ||
+		!isPolicyStringArray(raw.secretRoots.scratchRoots) ||
+		!isPolicyRecord(raw.env) ||
+		!isPolicyStringArray(raw.env.passEnv) ||
+		!isPolicyStringArray(raw.env.secretNames)
+	) {
+		return null;
+	}
+	const { egress: rawEgress, ...rest } = raw;
+	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
+	if (!isPolicyRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isPolicyRecord(rawEgress.grants)) {
+		return null;
+	}
+	const { origins, session } = rawEgress.grants;
+	if (!isPolicyStringArray(origins) || (session !== undefined && !isPolicyStringArray(session))) return null;
+	const { ask: _ask, grants: _grants, ...egressRest } = rawEgress;
+	return {
+		...(rest as unknown as Omit<MainSandboxPolicy, "egress">),
+		egress: {
+			...(egressRest as Omit<EgressBridgePlan, "ask" | "grants">),
+			grants: {
+				origins: new Set(origins),
+				...(session !== undefined ? { session: new Set(session) } : {}),
+			},
+		},
+	};
 }
 
 /**

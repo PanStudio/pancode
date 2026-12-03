@@ -21,7 +21,7 @@ import {
 	type MuxTabLayout,
 	type MuxWakePaneResult,
 } from "../types.js";
-import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs } from "./context.js";
+import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs, safeMuxFailureMessage } from "./context.js";
 
 const ARRANGE_STAGING_LABEL = "pancode arrange";
 const MAIN_SHARE = 0.55;
@@ -208,6 +208,14 @@ export interface MuxCloseTabResult {
 	keptForeign: boolean;
 }
 
+export type MuxPaneOutputWaitOutcome =
+	| { status: "matched"; matchedLine: string | null; text: string; truncated: boolean }
+	| { status: "timed-out" }
+	| { status: "cancelled" }
+	| { status: "gone" }
+	| { status: "invalid-pattern"; reason: string }
+	| { status: "failed"; reason: string };
+
 export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
@@ -225,6 +233,10 @@ export interface MuxTabLayoutOps {
 	liveSnapshot(): Promise<MuxSnapshot | null>;
 	exitedPanes(): ReadonlyArray<{ name: string; kind: MuxPaneKind; tabName: string }>;
 	forgetExited(name: string): boolean;
+	waitForPaneOutput(
+		paneId: string,
+		request: { match: string; regex?: boolean; lines?: number; timeoutMs: number; signal?: AbortSignal },
+	): Promise<MuxPaneOutputWaitOutcome>;
 }
 
 /** Tab ownership, live snapshot, resize, park/wake, rename and arrange operations for `createMuxRuntime`. */
@@ -442,6 +454,44 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		forgetExited(name: string): boolean {
 			return exitedPanes.delete(name.trim().toLowerCase());
+		},
+
+		async waitForPaneOutput(paneId, request): Promise<MuxPaneOutputWaitOutcome> {
+			if (!registry.owns(paneId)) return { status: "gone" };
+			return await attempt<MuxPaneOutputWaitOutcome>(
+				"waitForPaneOutput",
+				async (live) => {
+					try {
+						const waited = await live.paneWaitForOutput({
+							paneId,
+							match: request.match,
+							...(request.regex !== undefined ? { regex: request.regex } : {}),
+							...(request.lines !== undefined ? { lines: request.lines } : {}),
+							timeoutMs: request.timeoutMs,
+							...(request.signal !== undefined ? { signal: request.signal } : {}),
+						});
+						return {
+							status: "matched",
+							matchedLine: waited.matchedLine,
+							text: waited.read.text,
+							truncated: waited.read.truncated,
+						};
+					} catch (error) {
+						if (error instanceof MuxError) {
+							if (error.kind === "timeout" || error.wireCode === "timeout") return { status: "timed-out" };
+							if (error.kind === "aborted") return { status: "cancelled" };
+							if (error.kind === "not_found") return { status: "gone" };
+							if (error.wireCode === "invalid_regex") {
+								return { status: "invalid-pattern", reason: "invalid regular expression" };
+							}
+							if (error.kind === "transport") throw error;
+							return { status: "failed", reason: safeMuxFailureMessage(error) };
+						}
+						throw error;
+					}
+				},
+				{ status: "failed", reason: "the pane host is not reachable" },
+			);
 		},
 	};
 }

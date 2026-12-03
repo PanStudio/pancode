@@ -107,6 +107,17 @@ const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)----
 const PEM_END_RE = /-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----/u;
 const OMITTED_MARKER_RE = /\[\.\.\. (\d+) bytes omitted \.\.\.\]\n/u;
 
+function stripOrphanedPem(text: string): { lead: string; rest: string } {
+	const end = PEM_END_RE.exec(text);
+	if (end !== null) {
+		const begin = PEM_BEGIN_RE.exec(text);
+		if (begin === null || begin.index > end.index) {
+			return { lead: "[redacted:pem]", rest: text.slice(end.index + end[0].length) };
+		}
+	}
+	return { lead: "", rest: text };
+}
+
 /**
  * Text that lost its head: the cut token goes, with the token after it, which the cut piece may have named, and so does a
  * private key's body whose header was cut away. Returns the masked text and how many bytes the cut took.
@@ -116,17 +127,9 @@ function maskCutHead(
 	known: readonly string[],
 	ending: OutputEnding,
 ): { text: string; droppedBytes: number } {
-	let rest = dropShortCutHead(text, cutHeadGuard());
-	const droppedBytes = Buffer.byteLength(text.slice(0, text.length - rest.length), "utf8");
-	const end = PEM_END_RE.exec(rest);
-	let lead = "";
-	if (end !== null) {
-		const begin = PEM_BEGIN_RE.exec(rest);
-		if (begin === null || begin.index > end.index) {
-			lead = "[redacted:pem]";
-			rest = rest.slice(end.index + end[0].length);
-		}
-	}
+	const kept = dropShortCutHead(text, cutHeadGuard());
+	const droppedBytes = Buffer.byteLength(text.slice(0, text.length - kept.length), "utf8");
+	const { lead, rest } = stripOrphanedPem(kept);
 	return { text: lead + maskWhole(rest, known, ending), droppedBytes };
 }
 
@@ -141,6 +144,19 @@ export function maskCommandOutput(text: string, known: readonly string[], ending
 	const tail = maskCutHead(text.slice(omitted.index + omitted[0].length), known, ending);
 	const count = Number(omitted[1]) + tail.droppedBytes;
 	return `${maskWhole(head, known, "cut-off")}[... ${count} bytes omitted ...]\n${tail.text}`;
+}
+
+function maskTruncatedHead(text: string, known: readonly string[], extraOmittedBytes = 0): string {
+	const newline = text.indexOf("\n");
+	if (newline < 0) return `[... ${extraOmittedBytes + Buffer.byteLength(text, "utf8")} bytes omitted ...]`;
+	const dropped = Buffer.byteLength(text.slice(0, newline + 1), "utf8");
+	const { lead, rest } = stripOrphanedPem(text.slice(newline + 1));
+	return `[... ${extraOmittedBytes + dropped} bytes omitted ...]\n${lead}${maskWhole(rest, known, "complete")}`;
+}
+
+/** Mask one bounded output window, dropping line 0 outright when `truncated` so a cut head secret never leaks. */
+export function maskOutputWindow(text: string, known: readonly string[], truncated: boolean, omitted = 0): string {
+	return truncated ? maskTruncatedHead(text, known, omitted) : maskCommandOutput(text, known);
 }
 
 /**

@@ -14,7 +14,12 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import { playbookTaskRefusal } from "../domains/agents/playbook-task.js";
 import { type FleetRunCard, fleetRunCard, fleetRunCardText } from "../domains/dispatch/fleet-run-card.js";
-import type { FleetRunLauncher, FleetRunObserver, FleetRunSettlement } from "../domains/dispatch/fleet-run-launcher.js";
+import {
+	type FleetRunLauncher,
+	type FleetRunObserver,
+	type FleetRunSettlement,
+	fleetPlaybookCeilingRefusal,
+} from "../domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview, FleetRunPreviewResult } from "../domains/dispatch/fleet-run-preview.js";
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
@@ -146,35 +151,6 @@ function playbookDetachRefusal(preview: FleetRunPreview): string | null {
 	const writer = preview.plan.steps.find((step) => step.scope === "workspace");
 	if (writer === undefined) return null;
 	return `dispatch: playbook '${preview.name}' cannot detach: step '${writer.id}' writes this checkout while the turn goes on. Run it attached (omit detach), or give the playbook isolation: worktree`;
-}
-
-/**
- * Standing turn constraints a playbook cannot satisfy: a read-only ceiling refuses worktree isolation, host code
- * steps, workspace-writing steps, and dynamic plan steps (whose spliced steps can write); a capability allowlist
- * refuses worktree isolation and host code steps, which execute outside worker tool admission.
- */
-function playbookCeilingRefusal(preview: FleetRunPreview, turnConstraints: TurnConstraints | undefined): string | null {
-	if (turnConstraints?.readOnly === true) {
-		if (preview.plan.isolation === "worktree") {
-			return `dispatch: playbook '${preview.name}' uses worktree isolation and cannot run under a read-only ceiling. Nothing was dispatched`;
-		}
-		const disallowed = preview.plan.steps.find(
-			(step) => step.kind === "code" || step.scope !== "readonly" || step.plan !== undefined,
-		);
-		if (disallowed !== undefined) {
-			return `dispatch: playbook '${preview.name}' step '${disallowed.id}' cannot run under a read-only ceiling. Nothing was dispatched`;
-		}
-	}
-	if (turnConstraints?.allowedTools !== undefined) {
-		if (preview.plan.isolation === "worktree") {
-			return `dispatch: playbook '${preview.name}' uses worktree isolation and cannot run under a capability allowlist. Nothing was dispatched`;
-		}
-		const codeStep = preview.plan.steps.find((step) => step.kind === "code");
-		if (codeStep !== undefined) {
-			return `dispatch: playbook '${preview.name}' step '${codeStep.id}' runs a host command and cannot run under a capability allowlist. Nothing was dispatched`;
-		}
-	}
-	return null;
 }
 
 const CLI_START = (name: string) => `pancode fleet run ${name} "<task>"`;
@@ -387,7 +363,11 @@ export async function runPlaybookCall(input: {
 			details,
 		};
 	}
-	const ceilingRefusal = playbookCeilingRefusal(preview, input.turnConstraints);
+	const ceilingRefusal = fleetPlaybookCeilingRefusal(
+		preview,
+		input.turnConstraints,
+		`dispatch: playbook '${preview.name}'`,
+	);
 	if (ceilingRefusal !== null) return { kind: "error", message: ceilingRefusal, details };
 	// Re-compile against current playbook files, recipes, commands, routes and budget so drift between card and launch
 	// is refused rather than silently running a different plan or route.
