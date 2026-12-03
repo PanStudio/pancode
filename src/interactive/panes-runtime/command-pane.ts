@@ -31,7 +31,7 @@ import type {
 } from "../../domains/panes/index.js";
 import type { PanesCommandExitSummary, PanesOpenResult, PanesOperations } from "../../domains/panes/operations.js";
 import { paneCommandRunnerArgv, paneRunSpecsDir } from "../../domains/panes/viewer-command.js";
-import { checkOpenNames } from "./layout.js";
+import { checkOpenNames, paneDisplayName } from "./layout.js";
 
 interface CommandPaneOpContext {
 	mux: MuxContract;
@@ -129,7 +129,10 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				break;
 			}
 		}
-		if (!ctx.mux.exitedPanes().some((entry) => entry.kind === "command" && entry.name.toLowerCase() === key)) {
+		const stillTracked =
+			ctx.mux.exitedPanes().some((entry) => entry.kind === "command" && entry.name.toLowerCase() === key) ||
+			ctx.mux.list().some((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === key);
+		if (!stillTracked) {
 			exitedSummaries.delete(key);
 			return undefined;
 		}

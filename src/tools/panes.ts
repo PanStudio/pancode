@@ -13,7 +13,7 @@ import {
 	type PanesShareCapReason,
 } from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
-import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
+import { maskCommandOutput, maskTruncatedHead } from "../lib/output-mask/output-mask.js";
 import { consumeBoundKeyboardAdmission, createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
@@ -86,10 +86,7 @@ function formatExitStatus(exit: Pick<PanesCommandExitSummary, "outcome" | "exitC
 }
 
 function maskPaneOutput(text: string, truncated: boolean, secrets: ReadonlyArray<string>): string {
-	return maskCommandOutput(
-		truncated && !text.startsWith("[... ") ? `[... 0 bytes omitted ...]\n${text}` : text,
-		secrets,
-	);
+	return truncated ? maskTruncatedHead(text, secrets) : maskCommandOutput(text, secrets);
 }
 
 function formatExitedCommandOutput(
@@ -136,22 +133,11 @@ async function handleWaitCommandOutput(
 	if (waited.status === "matched") {
 		const secrets = await bashSecretValues();
 		const text = maskPaneOutput(waited.text, waited.truncated, secrets);
-		let matchedLine: string | null = null;
-		if (waited.matchedLine !== null) {
-			if (waited.truncated && waited.matchedLine === waited.text.split("\n", 1)[0]) {
-				const omitted = /^\[\.\.\. (\d+) bytes omitted \.\.\.\]\n/u.exec(text);
-				const dropped = omitted !== null ? Number(omitted[1]) : 0;
-				const masked = maskPaneOutput(waited.matchedLine, true, secrets);
-				matchedLine =
-					dropped === 0 ||
-					(!waited.text.startsWith("[... ") && dropped >= Buffer.byteLength(waited.matchedLine, "utf8")) ||
-					masked.startsWith("[... 0 bytes omitted ...]\n")
-						? null
-						: masked;
-			} else {
-				matchedLine = maskCommandOutput(waited.matchedLine, secrets);
-			}
-		}
+		const firstLine = waited.text.split("\n", 1)[0];
+		const matchedLine =
+			waited.matchedLine !== null && !(waited.truncated && waited.matchedLine === firstLine)
+				? maskCommandOutput(waited.matchedLine, secrets)
+				: null;
 		const output = `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`;
 		return {
 			kind: "ok",

@@ -144,6 +144,37 @@ export function maskCommandOutput(text: string, known: readonly string[], ending
 }
 
 /**
+ * Drop the entire first line of a head-truncated window (whose leading bytes may
+ * be the back half of a wrapped secret), strip any orphaned PEM body without its
+ * header, and mask the remainder while counting every omitted byte.
+ */
+export function maskTruncatedHead(
+	text: string,
+	known: readonly string[],
+	extraOmittedBytes = 0,
+	ending: OutputEnding = "complete",
+): string {
+	const newline = text.indexOf("\n");
+	if (newline < 0) {
+		const omitted = extraOmittedBytes + Buffer.byteLength(text, "utf8");
+		return `[... ${omitted} bytes omitted ...]`;
+	}
+	const dropped = Buffer.byteLength(text.slice(0, newline + 1), "utf8");
+	const rest = text.slice(newline + 1);
+	const end = PEM_END_RE.exec(rest);
+	let body = rest;
+	let lead = "";
+	if (end !== null) {
+		const begin = PEM_BEGIN_RE.exec(rest);
+		if (begin === null || begin.index > end.index) {
+			lead = "[redacted:pem]";
+			body = rest.slice(end.index + end[0].length);
+		}
+	}
+	return `[... ${extraOmittedBytes + dropped} bytes omitted ...]\n${lead}${maskWhole(body, known, ending)}`;
+}
+
+/**
  * Committed text is masked in blocks of at most this many characters. Where a block ends is decided from the block's own
  * text, never from where a piece of the stream happened to end: a quoted value's lead reads across a line break, and a
  * literal marker anywhere in a block changes how its quoted values are marked, so masking the same lines in different

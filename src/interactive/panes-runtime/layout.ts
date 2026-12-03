@@ -117,7 +117,7 @@ export function clampInt(value: number | undefined, fallback: number, min: numbe
 }
 
 /** Match an exited command pane strictly by exact name (case-insensitive). */
-export function findExitedCommandPane(
+function findExitedCommandPane(
 	mux: MuxContract,
 	target: string,
 ): { name: string; kind: MuxPaneKind; tabName: string } | undefined {
@@ -230,8 +230,17 @@ function paneRecordKind(record: MuxPaneRecord): MuxPaneKind {
 	return record.kind ?? (record.purpose === "utility" ? "utility" : "view");
 }
 
-/** Build a standardized `gone` result for an exited command pane, attaching its exit summary if recorded. */
-export function exitedCommandGone(
+/** Look up an exited command pane by name and return its standardized `gone` result, or undefined. */
+export function lookupExitedCommandGone(
+	mux: MuxContract,
+	target: string,
+	getSummary?: (name: string) => PanesCommandExitSummary | undefined,
+): { status: "gone"; target: string; exit?: PanesCommandExitSummary } | undefined {
+	const exited = findExitedCommandPane(mux, target);
+	return exited ? exitedCommandGone(exited.name, getSummary) : undefined;
+}
+
+function exitedCommandGone(
 	name: string,
 	getSummary?: (name: string) => PanesCommandExitSummary | undefined,
 ): { status: "gone"; target: string; exit?: PanesCommandExitSummary } {
@@ -240,7 +249,7 @@ export function exitedCommandGone(
 }
 
 type CommandPaneTargetResolution =
-	| { ok: true; pane: MuxPaneRecord; name: string }
+	| { status: "ready"; pane: MuxPaneRecord; name: string }
 	| { status: "unavailable" | "refused"; reason: string }
 	| { status: "not-found"; target: string }
 	| { status: "gone"; target: string; exit?: PanesCommandExitSummary };
@@ -248,43 +257,41 @@ type CommandPaneTargetResolution =
 function resolveCommandPaneTarget(
 	ctx: PanesLayoutOperationsContext,
 	target: string,
-	verb: "output wait" | "read",
-	skipPeers = false,
+	mode: "wait" | "read",
 ): CommandPaneTargetResolution {
 	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 	const trimmed = target.trim();
 	const pane = matchExactPane(ctx.mux.list(), target);
 	if (!pane) {
-		const exited = findExitedCommandPane(ctx.mux, trimmed);
-		return exited
-			? exitedCommandGone(exited.name, ctx.getExitedCommandSummary)
-			: { status: "not-found", target: trimmed };
+		return (
+			lookupExitedCommandGone(ctx.mux, trimmed, ctx.getExitedCommandSummary) ?? { status: "not-found", target: trimmed }
+		);
 	}
 	const kind = paneRecordKind(pane);
-	if (skipPeers && (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX))) {
+	if (mode === "read" && (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX))) {
 		return { status: "not-found", target: trimmed };
 	}
 	const name = paneDisplayName(pane);
 	if (kind !== "command") {
+		const verb = mode === "wait" ? "output wait" : "read";
 		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; ${verb} applies only to command panes` };
 	}
-	return { ok: true, pane, name };
+	return { status: "ready", pane, name };
 }
 
 async function waitPaneOutput(
 	ctx: PanesLayoutOperationsContext,
 	request: Parameters<PanesOperations["waitOutput"]>[0],
 ): Promise<PanesOutputWaitResult> {
+	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 	const hasMatch = request.match !== undefined;
 	const hasRegex = request.regex !== undefined;
 	const pattern = hasRegex ? request.regex : request.match;
 	if (hasMatch === hasRegex || typeof pattern !== "string" || pattern.length === 0) {
-		return ctx.mux.available()
-			? { status: "refused", reason: "provide exactly one of match or regex (non-empty)" }
-			: { status: "unavailable", reason: ctx.unavailableReason() };
+		return { status: "refused", reason: "provide exactly one of match or regex (non-empty)" };
 	}
-	const resolved = resolveCommandPaneTarget(ctx, request.target, "output wait");
-	if (!("ok" in resolved)) return resolved;
+	const resolved = resolveCommandPaneTarget(ctx, request.target, "wait");
+	if (resolved.status !== "ready") return resolved;
 	const { pane, name } = resolved;
 	const timeoutMs = clampInt(request.timeoutMs, DEFAULT_OUTPUT_WAIT_MS, MIN_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS);
 	const lines = clampInt(request.lines, DEFAULT_OUTPUT_WAIT_LINES, 1, MAX_OUTPUT_WAIT_LINES);
@@ -322,8 +329,8 @@ async function readCommandPane(
 	target: string,
 	lines?: number,
 ): Promise<PanesCommandReadResult> {
-	const resolved = resolveCommandPaneTarget(ctx, target, "read", true);
-	if (!("ok" in resolved)) return resolved;
+	const resolved = resolveCommandPaneTarget(ctx, target, "read");
+	if (resolved.status !== "ready") return resolved;
 	const clampedLines = clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES);
 	const read = await ctx.mux.readPane(resolved.pane.ref.paneId, clampedLines);
 	if (read === null) return { status: "unavailable", reason: `could not read pane '${resolved.name}'` };

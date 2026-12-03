@@ -17,7 +17,7 @@ import {
 import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
-import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
+import { maskCommandOutput, maskTruncatedHead } from "../lib/output-mask/output-mask.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
@@ -25,7 +25,13 @@ const MAX_EXIT_TAIL_BYTES = 4096;
 const EXIT_TAIL_LINES = 40;
 const EXIT_TAIL_READ_TIMEOUT_MS = 500;
 
-function boundExitTail(text: string, truncated: boolean): string | undefined {
+interface BoundedExitTail {
+	text: string;
+	truncated: boolean;
+	omittedBytes: number;
+}
+
+function boundExitTail(text: string, truncated: boolean): BoundedExitTail | undefined {
 	const lines = text.replaceAll("\r", "").split("\n");
 	while (lines.length > 0 && (lines.at(-1)?.trim().length ?? 0) === 0) lines.pop();
 	const trimmed = lines.join("\n");
@@ -35,14 +41,12 @@ function boundExitTail(text: string, truncated: boolean): string | undefined {
 		let start = buf.byteLength - MAX_EXIT_TAIL_BYTES;
 		while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) start += 1;
 		const kept = buf.subarray(start).toString("utf8");
-		const omitted = buf.byteLength - Buffer.byteLength(kept, "utf8");
-		return `[... ${omitted} bytes omitted ...]\n${kept}`;
+		return { text: kept, truncated: true, omittedBytes: buf.byteLength - Buffer.byteLength(kept, "utf8") };
 	}
-	if (truncated) return `[... 0 bytes omitted ...]\n${trimmed}`;
-	return trimmed;
+	return { text: trimmed, truncated, omittedBytes: 0 };
 }
 
-async function readOwnPaneTail(): Promise<string | undefined> {
+async function readOwnPaneTail(): Promise<BoundedExitTail | undefined> {
 	const socketPath = process.env.HERDR_SOCKET_PATH;
 	const paneId = process.env.HERDR_PANE_ID;
 	if (!socketPath || !paneId) return undefined;
@@ -238,7 +242,7 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 			result.sandbox?.confinement === "sandboxed" &&
 			exitCode !== 0 &&
 			rawTail !== undefined &&
-			sandboxWriteRefused(rawTail)
+			sandboxWriteRefused(rawTail.text)
 		) {
 			notes.push("sandbox blocked a write outside writable roots");
 		}
@@ -250,7 +254,12 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 		const secrets =
 			rawDetailText !== undefined || rawTail !== undefined ? await bashSecretValues(shellSandbox.env.secretNames) : [];
 		const detail = rawDetailText !== undefined ? maskCommandOutput(rawDetailText, secrets) : undefined;
-		const tail = rawTail !== undefined ? maskCommandOutput(rawTail, secrets) : undefined;
+		const tail =
+			rawTail !== undefined
+				? rawTail.truncated
+					? maskTruncatedHead(rawTail.text, secrets, rawTail.omittedBytes)
+					: maskCommandOutput(rawTail.text, secrets)
+				: undefined;
 		const exitRecord = {
 			outcome,
 			exitCode,

@@ -1341,53 +1341,69 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 		}
 	});
 
-	it("drops cut secret head on truncated command read, command wait (including line 0 matchedLine), and handoff peer read", async () => {
+	it("drops the entire first line on truncated read/wait (including lone cut piece + newline) and preserves fast-exit summary before pane.exited", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-trunc-secret-"));
 		const stateDir = join(root, "state");
 		const workDir = join(root, "work");
 		mkdirSync(workDir, { recursive: true });
 		const cutFragment = "CRET_9f8e7d6c5b4a39281706";
-		let waitCase: "single" | "multi" = "single";
+		const loneCut = "abcdefABCDEF1234";
+		let readText = `${cutFragment}\nend1`;
+		let waitOutcome: MuxPaneOutputWaitOutcome = {
+			status: "matched",
+			matchedLine: cutFragment,
+			text: `${cutFragment}\nend1`,
+			truncated: true,
+		};
 		try {
 			const f = fixture({
 				stateDir: () => stateDir,
 				cwd: workDir,
-				readPane: async () => ({ text: `${cutFragment}\nend1`, truncated: true }),
-				waitForPaneOutput: async () =>
-					waitCase === "single"
-						? { status: "matched", matchedLine: cutFragment, text: `${cutFragment}\nend1`, truncated: true }
-						: {
-								status: "matched",
-								matchedLine: `${cutFragment} tok2 ready`,
-								text: `${cutFragment} tok2 ready\nend1`,
-								truncated: true,
-							},
+				readPane: async () => ({ text: readText, truncated: true }),
+				waitForPaneOutput: async () => waitOutcome,
 			});
 			strictEqual((await f.call({ action: "open", command: "node server.js", name: "srv" })).kind, "ok");
 			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
 
-			// Command read drops cut secret fragment while preserving end1.
+			// Multi-line truncated output: first line dropped outright, trailing line preserved.
 			const cmdReadOut = output(await f.call({ action: "read", target: "srv" }));
-			strictEqual(cmdReadOut.includes(cutFragment), false, "command read must drop cut secret fragment");
-			ok(cmdReadOut.includes("end1"), "command read must preserve trailing line");
+			strictEqual(cmdReadOut.includes(cutFragment), false);
+			ok(cmdReadOut.includes("end1"));
 
-			// Command wait with line-0 single-token cut secret matchedLine drops fragment from both matchedLine and body.
-			waitCase = "single";
-			const waitSingleOut = output(await f.call({ action: "wait", target: "srv", match: "CRET" }));
-			strictEqual(waitSingleOut.includes(cutFragment), false, "command wait must drop cut secret fragment");
-			ok(waitSingleOut.includes("end1"), "command wait must preserve trailing line");
+			const waitOut = output(await f.call({ action: "wait", target: "srv", match: "CRET" }));
+			strictEqual(waitOut.includes(cutFragment), false);
+			ok(waitOut.includes("end1"));
 
-			// Command wait with line-0 multi-token matchedLine drops cut head and preserves surviving tokens + end1.
-			waitCase = "multi";
-			const waitMultiOut = output(await f.call({ action: "wait", target: "srv", match: "ready" }));
-			strictEqual(waitMultiOut.includes(cutFragment), false, "command wait line-0 matchedLine must drop cut secret");
-			ok(waitMultiOut.includes("ready"), "command wait must preserve safe token on matched line 0");
-			ok(waitMultiOut.includes("end1"), "command wait must preserve trailing line");
-
-			// Handoff peer read drops cut secret fragment while preserving end1.
 			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff" }));
-			strictEqual(peerReadOut.includes(cutFragment), false, "handoff peer read must drop cut secret fragment");
-			ok(peerReadOut.includes("end1"), "handoff peer read must preserve trailing line");
+			strictEqual(peerReadOut.includes(cutFragment), false);
+			ok(peerReadOut.includes("end1"));
+
+			// Lone cut secret followed only by "\n": zero characters survive across read, wait, and handoff peer read.
+			readText = `${loneCut}\n`;
+			waitOutcome = { status: "matched", matchedLine: loneCut, text: `${loneCut}\n`, truncated: true };
+			strictEqual(output(await f.call({ action: "read", target: "srv" })).includes(loneCut), false);
+			strictEqual(output(await f.call({ action: "wait", target: "srv", match: "1234" })).includes(loneCut), false);
+			strictEqual(output(await f.call({ action: "read", target: "codex handoff" })).includes(loneCut), false);
+
+			// Fast exit then immediate wait while pane is still in mux.list() and exitedPanes() is still empty.
+			const runsDir = paneRunSpecsDir(stateDir);
+			const specFile = readdirSync(runsDir).find((name) => name.endsWith(".json") && !name.endsWith(".record.json"));
+			ok(specFile !== undefined);
+			const recordPath = join(runsDir, `${specFile.slice(0, -".json".length)}.record.json`);
+			writeFileSync(recordPath, JSON.stringify({ outcome: "ran", exitCode: 2, tail: "fast crash detail" }), {
+				mode: 0o600,
+			});
+			waitOutcome = { status: "gone" };
+			const fastWaitMsg = errorMessage(await f.call({ action: "wait", target: "srv", match: "NEVER" }));
+			match(fastWaitMsg, /pane 'srv' exited \(code 2\)/);
+			ok(fastWaitMsg.includes("fast crash detail"));
+
+			// After pane.exited subsequently arrives, list and read still retain the summary.
+			f.emitPaneGone("p1", { exited: true });
+			match(output(await f.call({ action: "list" })), /- srv \(command, tab main, parked, exited \(code 2\)\)/);
+			const afterRead = output(await f.call({ action: "read", target: "srv" }));
+			match(afterRead, /pane 'srv' exited \(code 2\)/);
+			ok(afterRead.includes("fast crash detail"));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
