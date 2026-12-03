@@ -343,9 +343,16 @@ describe("gateway correction contracts", () => {
 				`expected nulled hint for ${expectedPath}, got: ${rejected.message}`,
 			);
 		}
-		// Non-null array args does not trigger a false nulled hint.
+		// Non-null array args and unrelated step-level errors (e.g. unknown key with nulled args fields) must not emit a false nulled hint.
 		const nonNullArray = await chain([{ id: "a", capability: "tasks", args: [1, 2] }]);
 		ok(nonNullArray.kind === "error" && !nonNullArray.message.includes("Nulled nested fields:"));
+		const unknownKeyWithNullArg = await chain([{ id: "a", capability: "tasks", args: { a: null }, note: "x" }]);
+		ok(
+			unknownKeyWithNullArg.kind === "error" &&
+				unknownKeyWithNullArg.message.includes('steps[0] has unknown key "note"') &&
+				!unknownKeyWithNullArg.message.includes("Nulled nested fields:"),
+			JSON.stringify(unknownKeyWithNullArg),
+		);
 		strictEqual(calls.length, 2);
 	});
 

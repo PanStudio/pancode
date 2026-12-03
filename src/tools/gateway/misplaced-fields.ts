@@ -123,7 +123,7 @@ function errorPathsFromMessage(message: string): Set<string> {
 function matchesErrorPath(key: string, errorPaths: ReadonlySet<string>): boolean {
 	if (errorPaths.has(key)) return true;
 	for (const path of errorPaths) {
-		if (key.startsWith(`${path}.`)) return true;
+		if (path.endsWith(".args") && key.startsWith(`${path}.`)) return true;
 	}
 	return false;
 }
