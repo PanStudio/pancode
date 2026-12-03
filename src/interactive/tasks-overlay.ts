@@ -14,6 +14,7 @@ import {
 	observedTaskChecks,
 	taskBoardCounts,
 	taskCompletionStanding,
+	taskRunsSummary,
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
 import type { UserTask } from "../domains/user-tasks/store.js";
@@ -108,6 +109,7 @@ function taskStateClause(task: TaskBoardTask): string {
 		standing === "unverified" ? "claimed done" : STATUS_PRESENTATION[task.status].label,
 		contradicted ? "check failed" : standing === null ? null : STANDING_WORDS[standing],
 		taskOriginLabel(task),
+		taskRunsSummary(task),
 	]
 		.filter((part): part is string => part !== null)
 		.join(` ${GLYPH.sep} `);
@@ -616,7 +618,7 @@ function boardRenderKey(board: TaskBoardSnapshot | null): string {
 							`${entry.id}:${entry.status}:${entry.description}:${entry.command ?? ""}:${entry.artifactPath ?? ""}:${entry.notes ?? ""}`,
 					)
 					.join(",");
-				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}`;
+				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}:${taskRunsSummary(task) ?? ""}`;
 			})
 			.join(";"),
 	].join("|");

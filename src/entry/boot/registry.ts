@@ -379,7 +379,7 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	// live until it finalizes either way. attach/detach are no-ops when no board
 	// is declared, so an ambient dispatch never forces a board into existence.
 	bus.subscribe("run.started", (payload) => {
-		if (typeof payload?.runId === "string") taskBoard.attachRun(payload.runId);
+		if (typeof payload?.runId === "string") taskBoard.attachRun(payload.runId, payload.agentId);
 	});
 	// The receipt's flow label is absorbed the moment a run settles (its landed record, then its live end), so any
 	// later injection of its output (a collect, a continuation, a resume) already finds the session ledger carrying it.
@@ -390,13 +390,13 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	bus.subscribe("run.settled", (data, ctx) => absorbDispatchFlow({ ...data, runId: ctx?.runId }));
 	bus.subscribe("run.completed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
-		taskBoard.detachRun(payload.runId);
+		taskBoard.detachRun(payload.runId, payload.outcome);
 		absorbDispatchFlow(payload);
 		foldDispatchSkillActivations(session, payload);
 	});
 	bus.subscribe("run.failed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
-		taskBoard.detachRun(payload.runId);
+		taskBoard.detachRun(payload.runId, payload.outcome);
 		absorbDispatchFlow(payload);
 		// A run that failed after loading a skill is the case the operator most
 		// needs the provenance for, and the receipt already carried it here.

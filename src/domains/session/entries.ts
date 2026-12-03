@@ -580,6 +580,8 @@ export interface TaskLedgerGoal {
 	description?: string;
 	origin?: "agent" | "user";
 	userTaskId?: string;
+	/** Dispatch runs started while this task was the active one; `outcome` is absent while a run is in flight. */
+	runs?: ReadonlyArray<{ id: string; agent: string; outcome?: string }>;
 }
 
 export interface TaskLedgerValidationEvidence {

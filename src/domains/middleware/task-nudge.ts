@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../core/tool-names.js";
-import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts } from "../session/task-board.js";
+import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts, taskRunsSummary } from "../session/task-board.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
@@ -65,12 +65,13 @@ const STALE_BOARD_CALLS = 20;
 export function taskBoardDigest(board: TaskBoardSnapshot): string {
 	const counts = taskBoardCounts(board);
 	const active = board.tasks.find((task) => task.status === "active");
+	const runs = active ? taskRunsSummary(active) : null;
 	const pending = board.tasks.filter((task) => task.status === "pending");
 	const next = pending.slice(0, 2).map((task) => `${task.id} ${task.title}`);
 	const more = pending.length > next.length ? `, +${pending.length - next.length} more` : "";
 	return (
 		`[Tasks] Board "${board.title}" ${counts.completed}/${counts.total} done; ` +
-		`${active ? `on ${active.id} ${active.title}` : "no task started"}` +
+		`${active ? `on ${active.id} ${active.title}${runs ? ` (${runs})` : ""}` : "no task started"}` +
 		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}.`
 	);
 }

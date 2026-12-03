@@ -78,6 +78,8 @@ function renderTaskBoardText(
 		if (task.status === "blocked" && task.reason) line += ` — blocked: ${task.reason}`;
 		if (task.status === "cancelled" && task.reason) line += ` — dropped: ${task.reason}`;
 		lines.push(line);
+		for (const run of task.runs ?? [])
+			lines.push(`  dispatched run ${run.id} (${run.agent}): ${run.outcome ?? "running"}`);
 		const operatorTask = userTasks.find((item) => item.id === task.userTaskId);
 		if (task.userTaskId) {
 			lines.push(
@@ -268,7 +270,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		description:
 			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
 			"use add to extend an existing board, with id to insert after that row, as when a step splits. " +
-			"Each row is one checkable step, including a dispatch and its collection. " +
+			"Each row is one checkable step, including a dispatch and its collection: runs dispatched while a row is started are recorded on it with their outcomes. " +
 			"The operator can add, reorder and drop rows too, and you are told when they do: work the board as it stands. " +
 			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
 			"At most one done per model response. It may share the next known start and work call; never predict a result. " +

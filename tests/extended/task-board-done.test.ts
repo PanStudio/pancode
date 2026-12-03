@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createTaskBoardDigestRegistration } from "../../src/domains/middleware/task-nudge.js";
+import { createTaskBoardDigestRegistration, taskBoardDigest } from "../../src/domains/middleware/task-nudge.js";
 import {
 	createTaskBoardStore,
 	foldSessionTaskHistory,
 	foldTaskBoard,
+	type TaskBoardSnapshot,
 	type TaskLedgerEntryFields,
 	toTaskLedgerEntryFields,
 	unverifiedTaskChecks,
@@ -409,5 +410,30 @@ describe("task board done", () => {
 		// The operator's step outlives the agent's next plan.
 		await tool.run({ action: "plan", title: "Limiter v2", tasks: ["Rework"] });
 		deepStrictEqual(order(), ["t5", "t6"]);
+	});
+	it("ties a dispatch to the task the agent is on and records how each run ended on that row", async () => {
+		const entries: unknown[] = [];
+		const board = createTaskBoardStore({ appendEntry: (entry) => entries.push(ledgerEnvelope(entry, "turn")) });
+		const tool = createTasksTool({ board });
+		await tool.run({ action: "plan", title: "Limiter", tasks: ["Review in parallel", "Docs"] });
+		await tool.run({ action: "start", id: "t1" });
+		board.attachRun("r1", "reviewer");
+		board.attachRun("r2", "scout");
+		board.detachRun("r1", "succeeded");
+		strictEqual(
+			taskBoardDigest(board.snapshot() as TaskBoardSnapshot),
+			'[Tasks] Board "Limiter" 0/2 done; on t1 Review in parallel (runs: 1 succeeded, 1 running); next t2 Docs.',
+		);
+		board.detachRun("r2", "failed");
+		const listed = await tool.run({ action: "list" });
+		match(
+			listed.kind === "ok" ? listed.output : "",
+			/dispatched run r1 \(reviewer\): succeeded\n {2}dispatched run r2 \(scout\): failed/,
+		);
+		// The linkage is in the ledger, so a resumed session still shows which runs served the row.
+		deepStrictEqual(foldTaskBoard(entries)?.tasks[0]?.runs, [
+			{ id: "r1", agent: "reviewer", outcome: "succeeded" },
+			{ id: "r2", agent: "scout", outcome: "failed" },
+		]);
 	});
 });

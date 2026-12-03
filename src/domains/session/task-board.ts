@@ -36,6 +36,16 @@ export interface TaskBoardTask {
 	reason?: string;
 	/** Free-text completion claim, not an observed validation result. */
 	evidence?: string;
+	/** Dispatch runs started while this task was the active one, each with how it ended once it has. */
+	runs?: TaskLedgerGoal["runs"];
+}
+
+/** A row's dispatched runs in a few words, such as "runs: 1 running, 2 succeeded". */
+export function taskRunsSummary(task: TaskBoardTask): string | null {
+	if (!task.runs?.length) return null;
+	const counts = new Map<string, number>();
+	for (const run of task.runs) counts.set(run.outcome ?? "running", (counts.get(run.outcome ?? "running") ?? 0) + 1);
+	return `runs: ${[...counts].map(([state, count]) => `${count} ${state}`).join(", ")}`;
 }
 
 export interface TaskBoardSnapshot {
@@ -191,10 +201,10 @@ export interface TaskBoardStore {
 	apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult;
 	/** The operator's edits since the last call, in words for the model; the caller delivers them. */
 	takeOperatorEdits(): string[];
-	/** Link an in-flight dispatch run to the board; a no-op without a board. */
-	attachRun(runId: string): void;
-	/** Unlink a finished dispatch run; a no-op when it was never attached. */
-	detachRun(runId: string): void;
+	/** Link an in-flight dispatch run to the board and to its active task; a no-op without a board. */
+	attachRun(runId: string, agent?: string): void;
+	/** Unlink a finished dispatch run and record its outcome on its task; a no-op when it was never attached. */
+	detachRun(runId: string, outcome?: string): void;
 	/**
 	 * Force the next read to refold from the ledger even if `getSessionId()`
 	 * reports the same id it did last time. A `/tree` switch moves the active
@@ -253,6 +263,7 @@ export function toTaskLedgerEntryFields(board: TaskBoardSnapshot, _now: Date): T
 		};
 		if (task.origin) goal.origin = task.origin;
 		if (task.userTaskId) goal.userTaskId = task.userTaskId;
+		if (task.runs?.length) goal.runs = task.runs;
 		if (task.status === "completed" && task.evidence) {
 			goal.description = `${TASK_BOARD_COMPLETION_CLAIM_PREFIX}${task.evidence}`;
 		} else if (task.reason) {
@@ -354,6 +365,8 @@ function toEntryView(entry: {
 				origin: goal.origin ?? "agent",
 			};
 			if (goal.userTaskId) task.userTaskId = goal.userTaskId;
+			// A run still in flight in an old entry ended with the process that dispatched it, unseen.
+			if (goal.runs?.length) task.runs = goal.runs.map((run) => (run.outcome ? run : { ...run, outcome: "unknown" }));
 			const required = entry.requiredValidationEvidence.filter(
 				(item) => item.id === goal.id || item.id.startsWith(`${goal.id}.`),
 			);
@@ -704,17 +717,26 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			persist(nextBoard);
 			return { ok: true, board: nextBoard, notes: result.notes };
 		},
-		attachRun(runId: string): void {
+		attachRun(runId: string, agent = "worker"): void {
 			syncToSession();
 			// A run can only link to a live board; without one, nothing tracks it.
 			if (board === null || runId.length === 0 || board.activeRunIds.includes(runId)) return;
-			board = { ...board, activeRunIds: [...board.activeRunIds, runId] };
+			// The run serves the task the agent is on, so that row shows its dispatch and, later, how it ended.
+			const tasks = board.tasks.map((task) =>
+				task.status === "active" ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
+			);
+			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
 			persist(board);
 		},
-		detachRun(runId: string): void {
+		detachRun(runId: string, outcome = "ended"): void {
 			syncToSession();
 			if (board === null || !board.activeRunIds.includes(runId)) return;
-			board = { ...board, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
+			const tasks = board.tasks.map((task) =>
+				task.runs?.some((run) => run.id === runId)
+					? { ...task, runs: task.runs.map((run) => (run.id === runId ? { ...run, outcome } : run)) }
+					: task,
+			);
+			board = { ...board, tasks, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
 			persist(board);
 		},
 		takeOperatorEdits(): string[] {
