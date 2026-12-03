@@ -386,7 +386,7 @@ function findIndentationRelaxedMatch(
 	const oldComparableLines = oldSequence.lines.map(stripLeadingWhitespace);
 	const contentLines = cachedContentLines(content, cache);
 	const strippedLines = cachedStrippedContentLines(content, cache);
-	const matches: { index: number; matchLength: number; matchedIndent: string; line: number }[] = [];
+	const matches: { index: number; matchLength: number; matchedIndent: string }[] = [];
 	const maxStart = contentLines.length - oldComparableLines.length;
 
 	for (let startLine = 0; startLine <= maxStart; startLine += 1) {
@@ -410,7 +410,6 @@ function findIndentationRelaxedMatch(
 			index: matchStart,
 			matchLength: matchEnd - matchStart,
 			matchedIndent: leadingWhitespace(firstLine.text),
-			line: startLine + 1,
 		});
 	}
 
@@ -418,13 +417,20 @@ function findIndentationRelaxedMatch(
 	const match = matches[0];
 	if (!match) return { found: false, index: -1, matchLength: 0, newText, occurrences: 0 };
 	const oldIndent = leadingWhitespace(oldSequence.lines[0] ?? "");
+	const matchLines =
+		matches.length > 1
+			? linesAtIndexes(
+					content,
+					matches.map((m) => m.index),
+				)
+			: undefined;
 	return {
 		found: true,
 		index: match.index,
 		matchLength: match.matchLength,
 		newText: applyIndentDelta(newText, oldIndent, match.matchedIndent),
 		occurrences: matches.length,
-		...(matches.length > 1 ? { matchLines: matches.map((entry) => entry.line) } : {}),
+		...(matchLines ? { matchLines } : {}),
 	};
 }
 
@@ -508,11 +514,7 @@ function duplicateError(
 ): Error {
 	const atLines =
 		matchLines && matchLines.length > 0
-			? ` at lines ${
-					matchLines.length <= MAX_DUPLICATE_LINES
-						? matchLines.join(", ")
-						: `${matchLines.slice(0, MAX_DUPLICATE_LINES).join(", ")}, ...`
-				}`
+			? ` at lines ${matchLines.slice(0, MAX_DUPLICATE_LINES).join(", ")}${matchLines.length > MAX_DUPLICATE_LINES ? " and more" : ""}`
 			: "";
 	if (totalEdits === 1) {
 		return new Error(

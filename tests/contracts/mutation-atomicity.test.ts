@@ -271,9 +271,16 @@ describe("atomic file mutations", () => {
 		if (fuzzy.kind === "error") match(fuzzy.message, /Found 2 occurrences of the text in .* at lines 2, 4\./u);
 
 		writeFileSync(target, "fn a() {\n\t\twork();\n}\nfn b() {\n\t\t\twork();\n}\n");
-		const indent = await editTool.run({ path: target, edits: [{ oldText: "work();\n", newText: "done();\n" }] });
+		const indent = await editTool.run({ path: target, edits: [{ oldText: " work();\n}", newText: " done();\n}" }] });
 		strictEqual(indent.kind, "error");
 		if (indent.kind === "error") match(indent.message, /Found 2 occurrences of the text in .* at lines 2, 5\./u);
+
+		writeFileSync(target, "dup\n".repeat(12));
+		const capped = await editTool.run({ path: target, edits: [{ oldText: "dup", newText: "one" }] });
+		strictEqual(capped.kind, "error");
+		if (capped.kind === "error") {
+			match(capped.message, /Found 12 occurrences of the text in .* at lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and more\./u);
+		}
 	});
 
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
