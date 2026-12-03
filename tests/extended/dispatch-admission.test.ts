@@ -1931,6 +1931,18 @@ describe("dispatch admission boundary", () => {
 				deepStrictEqual(notices, [], task);
 				throws(() => resolveDispatchPathScope(request), /scope_path_absolute/u);
 			}
+			// A rule sentence names the path it forbids, which the run does not read, so it refuses nothing (318). A path a
+			// later clause tells the worker to use is still refused.
+			for (const task of [
+				"fix paper/method.md. Never write /tmp, never push",
+				"Do not touch `/etc/passwd`; fix paper/method.md",
+			]) {
+				deepStrictEqual(resolveDispatchPathScope(normalized(task).request).workingContextPaths, ["paper/method.md"], task);
+			}
+			throws(
+				() => resolveDispatchPathScope(normalized("Never write /tmp; write scratch under /var/scratch").request),
+				/scope_path_absolute: task contains an absolute path token '\/var\/scratch'/u,
+			);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			rmSync(`${root}.`, { recursive: true, force: true });

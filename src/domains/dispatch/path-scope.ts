@@ -271,10 +271,24 @@ function withoutMemberCalls(text: string): string {
 	return maskCodeMembers(text, { verbs: false }, (name) => " ".repeat(name.length));
 }
 
+// A rule sentence names the path it forbids ("Never write /tmp", "do not touch /etc/hosts"), which is no path the run
+// reads. A playbook call carries no intent, so refusing that token left the caller no way to send the rule at all.
+const PROHIBITION_RE = /\b(?:never|not|no|cannot|avoid|without|forbidden|prohibited)\b|n't\b/iu;
+const CLAUSE_BREAK_RE = /[.!?;:,](?=\s)|\n/u;
+
+/** Blanks an absolute token whose own clause, up to the token, forbids it; any other match stays as written. */
+function blankForbiddenToken(match: string, ...rest: unknown[]): string {
+	const [offset, text] = rest.slice(-2) as [number, string];
+	const clause = text.slice(0, offset).split(CLAUSE_BREAK_RE).at(-1) ?? "";
+	return PROHIBITION_RE.test(clause) ? " ".repeat(match.length) : match;
+}
+
 function withoutNonWorkspaceTokens(text: string): string {
 	return text
 		.replace(SCHEME_URI_RE, (url) => " ".repeat(url.length))
-		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length));
+		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length))
+		.replace(POSIX_ABSOLUTE_TOKEN_RE, blankForbiddenToken)
+		.replace(WINDOWS_ABSOLUTE_TOKEN_RE, blankForbiddenToken);
 }
 
 /** The words an absolute token naming the run's own working directory becomes. */
