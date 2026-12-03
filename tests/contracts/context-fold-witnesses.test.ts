@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 import { Type } from "typebox";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
@@ -60,6 +60,7 @@ import { runResultPath } from "../../src/tools/worker-evidence.js";
 import {
 	type CapturedRequest,
 	type CaptureReply,
+	type CaptureScript,
 	type CaptureServer,
 	chatHarness,
 	startCaptureServer,
@@ -90,6 +91,13 @@ afterEach(() => {
 });
 
 const AT = "2026-09-21T09:00:00.000Z";
+const STEP = "extension_wtfp__next_step";
+const newSession = (): SessionContract =>
+	createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+
+function appendEntries(session: SessionContract, entries: SessionEntry[]) {
+	for (const entry of entries) session.appendEntry(entry as SessionEntryInput);
+}
 const READ = "read";
 const noDeclared = () => undefined;
 /** What S0 selects over the replay of `entries`, classified by the loop guard as the session classifies. */
@@ -113,18 +121,37 @@ function message(
 ): MessageEntry {
 	return { kind: "message", turnId, parentTurnId, timestamp: AT, role, payload };
 }
-function readCall(turnId: string, parentTurnId: string, id: string, file: string): MessageEntry {
-	return message(turnId, parentTurnId, "assistant", {
-		content: [{ type: "toolCall", id, name: READ, arguments: { path: file } }],
-		stopReason: "toolUse",
-	});
+const toolCall = (id: string, name: string, args: Record<string, unknown>) => ({
+	type: "toolCall",
+	id,
+	name,
+	arguments: args,
+});
+function callRow(turnId: string, parent: string, ...content: ReturnType<typeof toolCall>[]) {
+	return message(turnId, parent, "assistant", { content, stopReason: "toolUse" });
 }
-function readResult(turnId: string, parentTurnId: string, id: string, text: string, details?: unknown): MessageEntry {
+function readCall(turnId: string, parent: string, id: string, file: string) {
+	return callRow(turnId, parent, toolCall(id, READ, { path: file }));
+}
+function stepCall(turnId: string, parent: string, id: string) {
+	return callRow(turnId, parent, toolCall(id, STEP, {}));
+}
+function resultRow(
+	turnId: string,
+	parentTurnId: string,
+	id: string,
+	toolName: string,
+	text: string,
+	details?: unknown,
+) {
 	return message(turnId, parentTurnId, "tool_result", {
 		toolCallId: id,
-		toolName: READ,
+		toolName,
 		result: { content: [{ type: "text", text }], ...(details === undefined ? {} : { details }) },
 	});
+}
+function readResult(turnId: string, parent: string, id: string, text: string, details?: unknown) {
+	return resultRow(turnId, parent, id, READ, text, details);
 }
 function eviction(turnId: string, parentTurnId: string, refs: string[]): SessionEntry {
 	return {
@@ -153,6 +180,38 @@ const body = (owner: string, bytes: number): string => `${owner}:`.padEnd(bytes,
 const requestText = (messages: ReadonlyArray<AgentMessage>): string => JSON.stringify(messages);
 const withoutSystem = (request: CapturedRequest): string[] =>
 	wireElements(request).filter((element) => !element.startsWith("system:"));
+
+async function captureServer(t: TestContext, script: CaptureScript = () => ({ text: "answered" })) {
+	const server = await startCaptureServer(script);
+	t.after(() => server.close());
+	return server;
+}
+
+const READ_SIZE = 33 * 1024;
+const OLDER = body("OLDER", READ_SIZE);
+
+function repeatedReads(older: string, newer: string, details?: unknown, parent: string | null = null): SessionEntry[] {
+	return [
+		message("u1", parent, "user", { text: "read it twice" }),
+		readCall("a1", "u1", "c1", "src/big.ts"),
+		readResult("r1", "a1", "c1", older),
+		readCall("a2", "r1", "c2", "src/big.ts"),
+		readResult("r2", "a2", "c2", newer, details),
+	];
+}
+const readComplete = () => message("a3", "r2", "assistant", { content: [{ type: "text", text: "read" }] });
+
+/** A closed on-disk session with two identical reads, ready for an uncached reopen. */
+async function seedReadSession(server: CaptureServer, ...tail: SessionEntry[]): Promise<string> {
+	const seed = chatHarness({ server, route: { caching: false } });
+	try {
+		const { id } = seed.session.create({ cwd: process.cwd() });
+		appendEntries(seed.session, [...repeatedReads(OLDER, body("NEWER", READ_SIZE)), readComplete(), ...tail]);
+		return id;
+	} finally {
+		await seed.close();
+	}
+}
 
 describe("W12 (F14 -> CF-9): native checkpoint handles in the entry digest", () => {
 	it("two different native handles hash to different entry digests", () => {
@@ -233,12 +292,11 @@ describe("W6 (F7 -> CF-7): the worker guard's target and band", () => {
 });
 
 describe("W7 (F8 -> CF-8): the step chain lives in the stream", () => {
-	const STEP = "extension_wtfp__next_step";
 	const BODY = "Advance the paper one step: call extension_wtfp__next_step, run the step it returns, then summarize.";
 	const constraints = { turnPolicy: { mode: "step" as const, stepTool: STEP, template: "wtfp:advance" } };
 
 	it("a step chain reopened mid-pipeline still leads the next step", async () => {
-		const session: SessionContract = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+		const session = newSession();
 		try {
 			session.create({ cwd: process.cwd() });
 			const sessionId = session.current()?.id ?? null;
@@ -247,21 +305,12 @@ describe("W7 (F8 -> CF-8): the step chain lives in the stream", () => {
 			const at = (leafTurnId: string | null) => ({ sessionId, leafTurnId });
 			/** One step turn on the ledger: its user row, the step call and result, then the settled leaf. */
 			const stepTurn = (id: string, parent: string | null, userText: string, final: AgentMessage | null): string => {
-				session.appendEntry(message(`${id}-u`, parent, "user", { text: userText }) as SessionEntryInput);
-				session.appendEntry(
-					message(`${id}-a`, `${id}-u`, "assistant", {
-						content: [{ type: "toolCall", id: `${id}-c`, name: STEP, arguments: {} }],
-						stopReason: "toolUse",
-					}) as SessionEntryInput,
-				);
-				session.appendEntry(
-					message(`${id}-r`, `${id}-a`, "tool_result", {
-						toolCallId: `${id}-c`,
-						toolName: STEP,
-						result: { content: [{ type: "text", text: "step ran" }] },
-					}) as SessionEntryInput,
-				);
-				session.appendEntry(message(`${id}-z`, `${id}-r`, "assistant", final) as SessionEntryInput);
+				appendEntries(session, [
+					message(`${id}-u`, parent, "user", { text: userText }),
+					stepCall(`${id}-a`, `${id}-u`, `${id}-c`),
+					resultRow(`${id}-r`, `${id}-a`, `${id}-c`, STEP, "step ran"),
+					message(`${id}-z`, `${id}-r`, "assistant", final),
+				]);
 				return `${id}-z`;
 			};
 			const said = (text: string) =>
@@ -432,11 +481,11 @@ describe("W3 (F11 -> CF-2): a historical render and a historical fork see the ea
 	}
 
 	it("a fork at a2 copies only the display records written before a2's successor", async () => {
-		const session: SessionContract = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+		const session = newSession();
 		let childId: string;
 		try {
 			session.create({ cwd: process.cwd() });
-			for (const entry of laterEvictionOnAncestor()) session.appendEntry(entry as SessionEntryInput);
+			appendEntries(session, laterEvictionOnAncestor());
 			childId = session.fork("a2").id;
 		} finally {
 			await session.close();
@@ -452,31 +501,11 @@ describe("W3 (F11 -> CF-2): a historical render and a historical fork see the ea
 });
 
 describe("W4 and W5 (F2 -> CF-5): superseded selection over the rendered history", () => {
-	const SIZE = 33 * 1024;
-
 	it("W4: two identical 33 KB reads, the newer evicted: the request keeps the older body", {
 		timeout: 30_000,
 	}, async (t) => {
-		const OLDER = body("OLDER", SIZE);
-		const server = await startCaptureServer(() => ({ text: "answered" }));
-		t.after(() => server.close());
-		const seed = chatHarness({ server, route: { caching: false } });
-		let id: string;
-		try {
-			id = seed.session.create({ cwd: process.cwd() }).id;
-			for (const entry of [
-				message("u1", null, "user", { text: "read it twice" }),
-				readCall("a1", "u1", "c1", "src/big.ts"),
-				readResult("r1", "a1", "c1", OLDER),
-				readCall("a2", "r1", "c2", "src/big.ts"),
-				readResult("r2", "a2", "c2", body("NEWER", SIZE)),
-				message("a3", "r2", "assistant", { content: [{ type: "text", text: "read" }] }),
-				eviction("ev", "a3", ["r2"]),
-			])
-				seed.session.appendEntry(entry as SessionEntryInput);
-		} finally {
-			await seed.close();
-		}
+		const server = await captureServer(t);
+		const id = await seedReadSession(server, eviction("ev", "a3", ["r2"]));
 		const reopened = chatHarness({ server, route: { caching: false } });
 		try {
 			reopened.reopen(id);
@@ -491,17 +520,6 @@ describe("W4 and W5 (F2 -> CF-5): superseded selection over the rendered history
 		ok(sent.includes(OLDER), "a marker covers nothing: the older body stays");
 	});
 
-	/** An older full read and a newer identical read whose delivery `details` says how much it showed. */
-	function repeated(newer: string, details: unknown): SessionEntry[] {
-		return [
-			message("u1", null, "user", { text: "read it twice" }),
-			readCall("a1", "u1", "c1", "src/big.ts"),
-			readResult("r1", "a1", "c1", body("OLDER", 40 * 1024)),
-			readCall("a2", "r1", "c2", "src/big.ts"),
-			readResult("r2", "a2", "c2", newer, details),
-			message("a3", "r2", "assistant", { content: [{ type: "text", text: "read" }] }),
-		];
-	}
 	/** The request a rebuild sends once S0 has committed what it selects over the ledger's replay. */
 	const aged = (entries: SessionEntry[]): string => {
 		const selected = superseded(entries);
@@ -534,31 +552,22 @@ describe("W4 and W5 (F2 -> CF-5): superseded selection over the rendered history
 		return requestText(buildModelReplayAgentMessagesFromTurns([...entries, ...record]));
 	};
 
-	it("W5: a clipped repeat is not a full cover after a rebuild", () => {
-		const clipped = repeated(body("CLIPPED", 2_000), {
-			observation: { truncated: true, shownCount: 1, shownBytes: 2_000 },
+	for (const [name, newer, shownCount, shownBytes, why] of [
+		["clipped repeat", body("CLIPPED", 2_000), 1, 2_000, "a 2 KB slice does not stand in for a 40 KB read"],
+		["filtered repeat", "[read: output budget exhausted; nothing shown]", 0, 0, "an empty delivery covers nothing"],
+	] as const) {
+		it(`W5: a ${name} is not a full cover after a rebuild`, () => {
+			const older = body("OLDER", 40 * 1024);
+			const entries = repeatedReads(older, newer, { observation: { truncated: true, shownCount, shownBytes } });
+			// The rebuilt request is the replay of the ledger; its results no longer carry `details`.
+			ok(aged([...entries, readComplete()]).includes(older), why);
 		});
-		// The rebuilt request is the replay of the ledger; its results no longer carry `details`.
-		ok(aged(clipped).includes(body("OLDER", 40 * 1024)), "a 2 KB slice does not stand in for a 40 KB read");
-	});
-
-	it("W5: a filtered repeat that showed nothing is not a cover after a rebuild", () => {
-		const filtered = repeated("[read: output budget exhausted; nothing shown]", {
-			observation: { truncated: true, shownCount: 0, shownBytes: 0 },
-		});
-		ok(aged(filtered).includes(body("OLDER", 40 * 1024)), "an empty delivery covers nothing");
-	});
+	}
 
 	it("W5: parallel identical calls completed in reverse: the earlier call's result is the one superseded", () => {
 		const entries: SessionEntry[] = [
 			message("u1", null, "user", { text: "read it twice at once" }),
-			message("a1", "u1", "assistant", {
-				content: [
-					{ type: "toolCall", id: "c1", name: READ, arguments: { path: "src/big.ts" } },
-					{ type: "toolCall", id: "c2", name: READ, arguments: { path: "src/big.ts" } },
-				],
-				stopReason: "toolUse",
-			}),
+			callRow("a1", "u1", toolCall("c1", READ, { path: "src/big.ts" }), toolCall("c2", READ, { path: "src/big.ts" })),
 			// The ledger holds c2's result first; render orders results by call, so c1's comes first in the request.
 			readResult("r2", "a1", "c2", body("SECOND", 40 * 1024)),
 			readResult("r1", "r2", "c1", body("FIRST", 40 * 1024)),
@@ -575,11 +584,8 @@ describe("W4 and W5 (F2 -> CF-5): superseded selection over the rendered history
 });
 
 describe("W11 (F2, F5 -> CF-5): superseded results meet the fold", () => {
-	const OLDER = body("OLDER", 33 * 1024);
-
 	it("an id prepared for a request that is never sent is not recorded", { timeout: 30_000 }, async (t) => {
-		const server = await startCaptureServer(() => ({ text: "answered" }));
-		t.after(() => server.close());
+		const server = await captureServer(t);
 		let handle: EngineAgentHandle | undefined;
 		const harness = chatHarness({
 			server,
@@ -596,14 +602,7 @@ describe("W11 (F2, F5 -> CF-5): superseded results meet the fold", () => {
 			const agent = handle.agent;
 			const leaf = harness.session.readEntries().at(-1)?.turnId;
 			ok(leaf);
-			for (const entry of [
-				message("u1", leaf, "user", { text: "read it twice" }),
-				readCall("a1", "u1", "c1", "src/big.ts"),
-				readResult("r1", "a1", "c1", OLDER),
-				readCall("a2", "r1", "c2", "src/big.ts"),
-				readResult("r2", "a2", "c2", OLDER),
-			])
-				harness.session.appendEntry(entry as SessionEntryInput);
+			appendEntries(harness.session, repeatedReads(OLDER, OLDER, undefined, leaf));
 			const entries = harness.session.readEntries() as SessionEntry[];
 			deepStrictEqual(
 				superseded(entries).map((candidate) => candidate.toolCallId),
@@ -644,18 +643,10 @@ describe("W11 (F2, F5 -> CF-5): superseded results meet the fold", () => {
 
 describe("W9 (F12 -> CF-3): a run judges its own evidence, not the projected array", () => {
 	it("the step outcome survives a cut inside the submit", () => {
-		const STEP = "extension_wtfp__next_step";
 		const entries: SessionEntry[] = [
 			message("u1", null, "user", { text: "/wtfp:advance" }),
-			message("a1", "u1", "assistant", {
-				content: [{ type: "toolCall", id: "s1", name: STEP, arguments: {} }],
-				stopReason: "toolUse",
-			}),
-			message("r1", "a1", "tool_result", {
-				toolCallId: "s1",
-				toolName: STEP,
-				result: { content: [{ type: "text", text: "step: draft intro" }] },
-			}),
+			stepCall("a1", "u1", "s1"),
+			resultRow("r1", "a1", "s1", STEP, "step: draft intro"),
 			readCall("a2", "r1", "c2", "src/intro.md"),
 			readResult("r2", "a2", "c2", "intro"),
 			{
@@ -684,23 +675,24 @@ describe("W9 (F12 -> CF-3): a run judges its own evidence, not the projected arr
 		ok(recoveryAttemptHasOutput(submit.messages()));
 	});
 
-	it("a machine turn retries a later run that dropped before output and counts each call once", {
-		timeout: 30_000,
-	}, async (t) => {
-		// A tool round, a reply cut off while thinking (dropped from the array and re-run), a connection dropped
-		// before output on that re-run, then the answer.
-		const server = await startCaptureServer((_request, index) =>
-			index === 0
-				? { calls: [{ id: "c1", name: READ, arguments: { path: "src/intro.md" } }] }
-				: index === 1
-					? { thinkingOnlyLength: "deliberating" }
-					: index === 2
-						? { drop: true }
-						: { text: "intro drafted" },
-		);
-		t.after(() => server.close());
+	/** One tool round, a thinking-only length stop, then a dropped rerun. */
+	async function machineTurn(t: TestContext, ending: "answered" | "exhausted") {
+		const server = await captureServer(t, (_request, index) => {
+			if (index === 0)
+				return {
+					calls: [{ id: "c1", name: READ, arguments: { path: "src/intro.md" } }],
+					...(ending === "exhausted" ? { text: "Reading the intro first." } : {}),
+				};
+			if (index === 1) return { thinkingOnlyLength: "deliberating" };
+			return index === 2 || ending === "exhausted" ? { drop: true } : { text: "intro drafted" };
+		});
 		const harness = chatHarness({ server });
-		harness.settings.chat.retry = { ...harness.settings.chat.retry, baseDelayMs: 0, maxDelayMs: 0 };
+		harness.settings.chat.retry = {
+			...harness.settings.chat.retry,
+			baseDelayMs: 0,
+			maxDelayMs: 0,
+			...(ending === "exhausted" ? { maxRetries: 1 } : {}),
+		};
 		try {
 			const sessionId = harness.session.create({ cwd: process.cwd() }).id;
 			const result = await harness.loop.submitMachineTurn?.({
@@ -713,57 +705,37 @@ describe("W9 (F12 -> CF-3): a run judges its own evidence, not the projected arr
 				signal: new AbortController().signal,
 				onStarting: () => true,
 			});
-			strictEqual(server.requests.length, 4, "the dropped re-run was retried");
-			ok(harness.events.some((event) => event.type === "retry_status"));
-			strictEqual(result?.status, "succeeded", result?.reason);
-			strictEqual(result?.text, "intro drafted");
-			// Three calls answered at 12 tokens each, the cut-off reply among them though the array dropped it, and the
-			// dropped call unmeasured.
-			strictEqual(result?.usage?.tokens.measured, 36);
-			strictEqual(result?.usage?.tokens.unknownCount, 1);
+			return { result, requests: [...server.requests], events: [...harness.events] };
 		} finally {
 			await harness.close();
 		}
+	}
+
+	it("a machine turn retries a later run that dropped before output and counts each call once", {
+		timeout: 30_000,
+	}, async (t) => {
+		const { result, requests, events } = await machineTurn(t, "answered");
+		strictEqual(requests.length, 4, "the dropped re-run was retried");
+		ok(events.some((event) => event.type === "retry_status"));
+		strictEqual(result?.status, "succeeded", result?.reason);
+		strictEqual(result?.text, "intro drafted");
+		// Three measured calls at 12 tokens, including the cut-off reply; the dropped call is unmeasured.
+		strictEqual(result?.usage?.tokens.measured, 36);
+		strictEqual(result?.usage?.tokens.unknownCount, 1);
 	});
 
 	it("a machine turn whose ladder is exhausted settles on the failed attempt, not an earlier round's text (#445)", {
 		timeout: 30_000,
 	}, async (t) => {
-		// A tool round with text, a reply cut off while thinking (re-run), then two drops before output against one retry.
-		const server = await startCaptureServer((_request, index) =>
-			index === 0
-				? { text: "Reading the intro first.", calls: [{ id: "c1", name: READ, arguments: { path: "src/intro.md" } }] }
-				: index === 1
-					? { thinkingOnlyLength: "deliberating" }
-					: { drop: true },
-		);
-		t.after(() => server.close());
-		const harness = chatHarness({ server });
-		harness.settings.chat.retry = { ...harness.settings.chat.retry, maxRetries: 1, baseDelayMs: 0, maxDelayMs: 0 };
-		try {
-			const sessionId = harness.session.create({ cwd: process.cwd() }).id;
-			const result = await harness.loop.submitMachineTurn?.({
-				jobId: "job-1",
-				executionId: "run-1",
-				text: "draft the intro",
-				origin: "job job-1 run-1",
-				sessionId,
-				isAdmissionCurrent: () => true,
-				signal: new AbortController().signal,
-				onStarting: () => true,
-			});
-			strictEqual(server.requests.length, 4, "the dropped re-run was retried once, then the ladder gave up");
-			match(JSON.stringify(server.requests[1]), /Reading the intro first\./u, "an earlier round has text");
-			ok(harness.events.some((event) => event.type === "retry_status" && event.status.phase === "exhausted"));
-			strictEqual(result?.status, "failed");
-			match(result?.reason ?? "", /^Connection error\./u);
-			// The final message is the failed attempt, though the exhausted ladder pruned it from the array.
-			strictEqual(result?.text, "");
-			// The job summary (job-runtime.ts) is the reply text or else the reason: here the reason.
-			strictEqual(result?.text || result?.reason, result?.reason);
-		} finally {
-			await harness.close();
-		}
+		const { result, requests, events } = await machineTurn(t, "exhausted");
+		strictEqual(requests.length, 4, "the dropped re-run was retried once, then the ladder gave up");
+		match(JSON.stringify(requests[1]), /Reading the intro first\./u, "an earlier round has text");
+		ok(events.some((event) => event.type === "retry_status" && event.status.phase === "exhausted"));
+		strictEqual(result?.status, "failed");
+		match(result?.reason ?? "", /^Connection error\./u);
+		// The failed attempt has no text, so the job summary uses the reason.
+		strictEqual(result?.text, "");
+		strictEqual(result?.text || result?.reason, result?.reason);
 	});
 });
 
@@ -945,26 +917,8 @@ describe("W10 (F10 -> CF-10): the council peer briefing", () => {
 	 * cached route the parent keeps c1's body and so must the seed.
 	 */
 	it("a forked seat's seed carries c1 as the parent's request sent it", { timeout: 30_000 }, async (t) => {
-		const SIZE = 33 * 1024;
-		const OLDER = body("OLDER", SIZE);
-		const server = await startCaptureServer(() => ({ text: "answered" }));
-		t.after(() => server.close());
-		const seed = chatHarness({ server, route: { caching: false } });
-		let id: string;
-		try {
-			id = seed.session.create({ cwd: process.cwd() }).id;
-			for (const entry of [
-				message("u1", null, "user", { text: "read it twice" }),
-				readCall("a1", "u1", "c1", "src/big.ts"),
-				readResult("r1", "a1", "c1", OLDER),
-				readCall("a2", "r1", "c2", "src/big.ts"),
-				readResult("r2", "a2", "c2", body("NEWER", SIZE)),
-				message("a3", "r2", "assistant", { content: [{ type: "text", text: "read" }] }),
-			])
-				seed.session.appendEntry(entry as SessionEntryInput);
-		} finally {
-			await seed.close();
-		}
+		const server = await captureServer(t);
+		const id = await seedReadSession(server);
 		const parent = chatHarness({ server, route: { caching: false } });
 		const seated: DispatchRequest[] = [];
 		try {
@@ -1090,8 +1044,7 @@ describe("W1 and W2 (F6 -> CF-4): host inserts are records", () => {
 	it("W1, W2: the kept element sequence with both inserts is the same live, rebuilt and reopened", {
 		timeout: 60_000,
 	}, async (t) => {
-		const server = await startCaptureServer(script);
-		t.after(() => server.close());
+		const server = await captureServer(t, script);
 		const { harness, pins, id } = await liveTurn(server);
 		strictEqual(inserts(server.requests.at(-1)).length, 2, "the live history holds both inserts");
 		const expected = kept(server.requests.at(-1));
@@ -1139,7 +1092,7 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 	};
 	/** One session the way the loop keeps it: each row converted onto the live history as it is written. */
 	function ledger() {
-		const session: SessionContract = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+		const session = newSession();
 		const id = session.create({ cwd: process.cwd() }).id;
 		let leaf: string | null = null;
 		const runtime = { agent: { state: { messages: [] as AgentMessage[] } } };
@@ -1147,7 +1100,7 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 		const render = (entries: ReadonlyArray<SessionEntry>) =>
 			flat(buildModelReplayAgentMessagesFromTurns(entries, leaf ? { activeLeafTurnId: leaf } : {}));
 		const write = (...rows: MessageEntry[]) => {
-			for (const row of rows) session.appendEntry(row as SessionEntryInput);
+			appendEntries(session, rows);
 			leaf = rows.at(-1)?.turnId ?? leaf;
 		};
 		const row = (...rows: MessageEntry[]) => {
@@ -1185,19 +1138,34 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 			session.resume(id);
 			leaf = turnId;
 		};
+		row(user("u1", null, "first"), assistant("a1", "u1", "one"));
 		return { session, inserts, runtime, row, write, checkpoint, live, rebuilt, selected, reopened, resume };
 	}
 	const assistant = (turnId: string, parent: string, text: string) =>
 		message(turnId, parent, "assistant", { content: [{ type: "text", text }], stopReason: "stop" });
 	const user = (turnId: string, parent: string | null, text: string) => message(turnId, parent, "user", { text });
 
+	function withPendingReminder() {
+		const l = ledger();
+		l.row(user("u2", "a1", "second"));
+		l.inserts.insert(l.runtime, "reminder", [REMINDER]);
+		return l;
+	}
+
+	function withRestoredPrompt() {
+		const l = ledger();
+		// Write the user row, install restoration before it, then let the engine take the prompt.
+		const prompt = user("u2", "a1", "second");
+		l.write(prompt);
+		l.inserts.insert(l.runtime, "memory-restoration", [RESTORATION], { before: "u2" });
+		l.runtime.agent.state.messages.push(...buildModelReplayAgentMessagesFromTurns([prompt]));
+		return l;
+	}
+
 	for (const cut of ["a full cut", "a kept suffix"] as const)
 		for (const sent of [false, true])
 			it(`after ${cut}, ${sent ? "after a send with no reply" : "before send"}: live, rebuilt and reopened agree`, async () => {
-				const l = ledger();
-				l.row(user("u1", null, "first"), assistant("a1", "u1", "one"));
-				l.row(user("u2", "a1", "second"));
-				l.inserts.insert(l.runtime, "reminder", [REMINDER]);
+				const l = withPendingReminder();
 				deepStrictEqual(l.rebuilt(), l.live(), "the record renders where the live history holds it");
 				if (sent) l.inserts.dispatched();
 				l.checkpoint(cut === "a full cut" ? null : "u2");
@@ -1218,10 +1186,7 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 			});
 
 	it("a dispatch in another session leaves this session's unsent insert pending", () => {
-		const l = ledger();
-		l.row(user("u1", null, "first"), assistant("a1", "u1", "one"));
-		l.row(user("u2", "a1", "second"));
-		l.inserts.insert(l.runtime, "reminder", [REMINDER]);
+		const l = withPendingReminder();
 		l.session.create({ cwd: process.cwd() });
 		l.write(user("b1", null, "other session"));
 		l.inserts.dispatched();
@@ -1232,13 +1197,7 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 	});
 
 	it("one submit with restoration and queued steering: live, rebuilt and reopened agree", async () => {
-		const l = ledger();
-		l.row(user("u1", null, "first"), assistant("a1", "u1", "one"));
-		// The user row is written, the restoration is installed before it, then the engine takes the prompt.
-		const prompt = user("u2", "a1", "second");
-		l.write(prompt);
-		l.inserts.insert(l.runtime, "memory-restoration", [RESTORATION], { before: "u2" });
-		l.runtime.agent.state.messages.push(...buildModelReplayAgentMessagesFromTurns([prompt]));
+		const l = withRestoredPrompt();
 		l.inserts.dispatched();
 		l.row(readCall("a2", "u2", "c2", "src/a.ts"), readResult("r2", "a2", "c2", "body"));
 		l.inserts.insert(l.runtime, "reminder", [REMINDER]);
@@ -1258,12 +1217,7 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 	});
 
 	it("a /tree selection of a user row keeps the restoration its request carried", () => {
-		const l = ledger();
-		l.row(user("u1", null, "first"), assistant("a1", "u1", "one"));
-		const prompt = user("u2", "a1", "second");
-		l.write(prompt);
-		l.inserts.insert(l.runtime, "memory-restoration", [RESTORATION], { before: "u2" });
-		l.runtime.agent.state.messages.push(...buildModelReplayAgentMessagesFromTurns([prompt]));
+		const l = withRestoredPrompt();
 		const sent = l.live();
 		l.inserts.dispatched();
 		l.row(assistant("a2", "u2", "two"));
@@ -1272,7 +1226,6 @@ describe("W2 (F6 -> CF-4): the full element sequence with inserts", () => {
 
 	it("a cut that keeps a recovered reply but not its user row drops the reply and the exchange together", () => {
 		const l = ledger();
-		l.row(user("u1", null, "first"), assistant("a1", "u1", "one"));
 		l.row(user("u2", "a1", "second"));
 		l.write(
 			message("t", "u2", "assistant", { content: [{ type: "thinking", thinking: "deliberating" }], stopReason: "length" }),
@@ -1346,8 +1299,7 @@ describe("W8 (F13 -> CF-4): recovery exchanges are records", () => {
 	];
 	for (const row of cases) {
 		it(`${row.name} is the same in the next request live and after a reopen`, { timeout: 30_000 }, async (t) => {
-			const server = await startCaptureServer((_request, index) => row.reply(index));
-			t.after(() => server.close());
+			const server = await captureServer(t, (_request, index) => row.reply(index));
 			let bus: { emit(channel: string, payload: unknown): void } | undefined;
 			// The loop guard's lockout, raised while the turn's one tool runs.
 			const lockout = () => bus?.emit("safety.loop_blocked", { disposition: "lockout", tool: "probe" });
@@ -1410,12 +1362,11 @@ describe("W13 (F15 -> CF-2): admission prices the attempt it sends", () => {
 		timeout: 120_000,
 	}, async (t) => {
 		// The route rejects tool_choice "none", so a middleware text lock goes out as "auto" with the directive.
-		const server = await startCaptureServer((request) =>
+		const server = await captureServer(t, (request) =>
 			request.body.tool_choice === "none"
 				? { status: 400, error: "400 tool_choice 'none' is not supported by this model" }
 				: { text: "answered" },
 		);
-		t.after(() => server.close());
 		const prompt = "summarize what you know";
 		/** Whether one fresh submit at `window` reaches the server. */
 		const sends = async (window: number, choice: () => MiddlewareToolChoiceControl): Promise<boolean> => {
