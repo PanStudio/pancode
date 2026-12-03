@@ -192,7 +192,10 @@ describe("gateway in the session prompt", () => {
 			// 15,945: context attaches directly on the coordinator (+1,324 bytes, full description kept; maintainer 2026-12-01).
 			// 15,968: dispatch's mode description names select, envelope and team for gateway describe (+24 bytes, 0e9ca29d5b).
 			// 16,193: gateway chain steps carry typed items (+225 bytes), since a Gemini route nulled untyped step args (306).
-			ok(total <= 16_193, `eleven attached tools must stay within 16,193 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+			// 22,402: monitor, steer and tasks attach (1,251, 2,897 and 2,061 bytes): behind the gateway 53 of 54 overnight
+			// dispatches blocked on their workers and 13 of 35 sessions opened a board.
+			// 22,430: the tasks description teaches step-grain use of the board (+28 bytes, taskboard).
+			ok(total <= 22_430, `fourteen attached tools must stay within 22,430 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 			const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 			ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 			doesNotMatch(

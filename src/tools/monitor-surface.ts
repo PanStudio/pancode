@@ -8,7 +8,7 @@ import type { ToolSurface } from "./lazy-tool.js";
 export const monitorToolSurface = {
 	name: ToolNames.Monitor,
 	description:
-		"Inspect dispatched runs and session-owned interval jobs. scope=jobs lists jobs; job_id supports status/wait, including pending match delivery. Jobs expose occurrence evidence and never worker run records. For worker runs: status, peek, record, answer, tools and wait observe; collect settles a detached batch before final synthesis.",
+		"Inspect dispatched runs and session-owned interval jobs. scope=jobs lists jobs; job_id supports status/wait, including pending match delivery. Jobs expose occurrence evidence and never worker run records. For worker runs: status, peek, record, answer, tools and wait observe; collect waits for a detached batch and returns its results.",
 	parameters: Type.Object({
 		scope: Type.Optional(StringEnum(["jobs"])),
 		job_id: Type.Optional(Type.String({ description: "Conversation-owned job ID; supports status/wait." })),
@@ -25,7 +25,7 @@ export const monitorToolSurface = {
 		run_ids: Type.Optional(Type.Array(Type.String(), { description: "Run ids to collect (mode=collect)." })),
 		timeout_ms: Type.Optional(
 			Type.Number({
-				description: "Max ms to block: mode=wait default 60000, mode=collect default 30000, max 600000 for both.",
+				description: "Max ms to block, at most 600000: mode=wait default 60000, mode=collect default 600000.",
 			}),
 		),
 	}),

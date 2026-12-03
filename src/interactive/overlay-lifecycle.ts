@@ -39,6 +39,7 @@ export type OverlayLifecycleApplicationDeps = Pick<
 	| "getSessionId"
 	| "getSettings"
 	| "getTaskBoard"
+	| "editTaskBoard"
 	| "userTasks"
 	| "getDecisionBoard"
 	| "absorbFlow"
@@ -518,6 +519,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
 		...(deps.app.getTaskBoard ? { getTaskBoard: deps.app.getTaskBoard } : {}),
+		...(deps.app.editTaskBoard ? { editTaskBoard: deps.app.editTaskBoard } : {}),
 		...(deps.app.userTasks ? { userTasks: deps.app.userTasks } : {}),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.sessionFlowRestricted ? { sessionFlowRestricted: deps.app.sessionFlowRestricted } : {}),

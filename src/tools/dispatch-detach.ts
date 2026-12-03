@@ -337,7 +337,7 @@ async function runDetachedCollective(
 			? [CHECKS_WITHHELD_DETACHED]
 			: []),
 		"",
-		`Runs continue in the background. Collect results with monitor(mode="collect", batch_id="${batchId}"); block on one run with monitor(mode="wait", run_id=<id>).`,
+		detachedNextStep(batchId),
 	];
 	return {
 		kind: "ok",
@@ -435,7 +435,7 @@ export async function runDetached(
 			? [CHECKS_WITHHELD_DETACHED]
 			: []),
 		"",
-		`Runs continue in the background. Collect results with monitor(mode="collect", batch_id="${batchId}"); block on one run with monitor(mode="wait", run_id=<id>).`,
+		detachedNextStep(batchId),
 	];
 	return {
 		kind: "ok",
@@ -448,6 +448,10 @@ export async function runDetached(
 		},
 	};
 }
+
+/** What a detached start tells the model to do next: keep working, because the settle notice finds it at a tool boundary. */
+const detachedNextStep = (batchId: string): string =>
+	`Runs continue in the background, and PanCode names the batch at your next tool call once it finishes: keep working, do not poll. monitor(mode="collect", batch_id="${batchId}") returns the results and waits if you have nothing else to do; steer(action="guide" or "cancel", run_id=<id>) redirects a run.`;
 
 /**
  * Runs started with write roots no OS sandbox enforces have no bash or verify.
@@ -583,10 +587,7 @@ export async function backgroundedDispatchResult(
 			`${converted.undispatched.length} later ${mode} step(s) were never dispatched (agents: ${converted.undispatched.join(", ")}); re-issue them if they are still wanted.`,
 		);
 	}
-	lines.push(
-		"",
-		`Runs continue in the background. Collect results with monitor(mode="collect", batch_id="${converted.batchId}"); block on one run with monitor(mode="wait", run_id=<id>).`,
-	);
+	lines.push("", detachedNextStep(converted.batchId));
 	return {
 		kind: "ok",
 		output: lines.join("\n"),

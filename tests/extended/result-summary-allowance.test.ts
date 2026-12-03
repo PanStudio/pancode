@@ -453,12 +453,13 @@ it("round-trips a 1200-word cited Coder explanation through dispatch, the receip
 	}
 });
 
-it("fixes one answer budget per run at dispatch: told to the worker, sealed, and the same at sync, collect and record (M3)", {
+it("fixes one answer budget per run at dispatch: told to the worker, sealed, and shown with one allowance at sync, collect and record (M3)", {
 	timeout: 30_000,
 }, async () => {
 	const body = (name: string, bytes: number) =>
 		report(`${`${name} note. `.repeat(Math.ceil(bytes / (name.length + 7))).slice(0, bytes)} ${name} closing.`);
-	const outputs = [body("Alpha", 2_800), body("Bravo", 3_200), body("Charlie", 10_000)];
+	// Bravo overshoots the 4,000 bytes it is told by a third, as workers do; Charlie by far more.
+	const outputs = [body("Alpha", 2_800), body("Bravo", 5_200), body("Charlie", 10_000)];
 	const { bundle, dispatch, monitor, specs } = setup(outputs);
 	await bundle.extension.start();
 	try {
@@ -498,22 +499,23 @@ it("fixes one answer budget per run at dispatch: told to the worker, sealed, and
 			["sync", result.output],
 			["collect", collected.output],
 		] as const) {
-			ok(view.includes("Alpha closing.") && view.includes("Bravo closing."), `${label} shows the short answers whole`);
-			ok(!view.includes("Charlie closing."), `${label} cuts the long answer at its budget`);
+			ok(view.includes("Alpha closing."), `${label} shows the short answer whole`);
+			ok(view.includes("Bravo closing."), `${label} shows an answer within half again of its budget whole`);
+			ok(!view.includes("Charlie closing."), `${label} cuts the long answer`);
 			match(view, /answer excerpt: (\d+) of \d+ bytes/u, label);
-			ok(Number(/answer excerpt: (\d+) of/u.exec(view)?.[1]) <= 4_000, label);
+			ok(Number(/answer excerpt: (\d+) of/u.exec(view)?.[1]) <= 6_000, label);
 			ok(view.includes(pointer), `${label} names the call that returns the rest`);
 		}
 		const record = await monitor.run({ mode: "record", run_id: charlie.runId }, {});
-		ok(record.kind === "ok" && !record.output.includes("Charlie closing."), "the record shows the same budget");
-		ok(record.kind === "ok" && record.output.includes("answer cut at 4000 bytes"));
+		ok(record.kind === "ok" && !record.output.includes("Charlie closing."), "the record shows the same bytes");
+		ok(record.kind === "ok" && record.output.includes("answer cut at 6000 bytes"));
 		const answer = await monitor.run({ mode: "answer", run_id: charlie.runId }, {});
 		ok(answer.kind === "ok" && answer.output === outputs[2], "mode=answer returns the sealed answer alone");
 	} finally {
 		await bundle.extension.stop?.();
 	}
-	// Twelve runs at the 2,000-byte floor, each answering within it, overrun the 20,000-byte sync cap together: every
-	// run still shows its heading, and each the cap cuts names the call that returns its whole answer.
+	// Twelve runs at the 2,000-byte floor, each answering within it, overrun the 24,000-byte cap together, at sync and at
+	// collect: every run still shows its heading, and each the cap cuts names the call that returns its whole answer.
 	const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo"];
 	const twelve = [...names, "Lima"].map((name) => body(name, 1_750));
 	for (const output of twelve) ok(Buffer.byteLength(output, "utf8") <= 2_000);
@@ -539,20 +541,36 @@ it("fixes one answer budget per run at dispatch: told to the worker, sealed, and
 			return receipt && text !== undefined && twelve.includes(text) ? [{ runId: run.id, receipt, text }] : [];
 		});
 		strictEqual(sealed.length, 12);
-		let cut = 0;
-		for (const { runId, receipt, text } of sealed) {
-			strictEqual(receipt.settled.answerBudgetBytes, 2_000);
-			const closing = /"summary":"(\w+) note/u.exec(text)?.[1];
-			match(formatted, new RegExp(`^- ${runId} agent=coder`, "mu"), `${runId} keeps its heading`);
-			if (formatted.includes(`${closing} closing.`)) continue;
-			cut += 1;
-			ok(
-				formatted.includes(`monitor(mode="answer", run_id=${JSON.stringify(runId)})`),
-				`${runId} names where its whole answer is`,
-			);
+		const collected = await batch.monitor.run(
+			{ mode: "collect", run_ids: sealed.map(({ runId }) => runId), timeout_ms: 5_000 },
+			{},
+		);
+		strictEqual(collected.kind, "ok");
+		if (collected.kind !== "ok") return;
+		for (const [label, view] of [
+			["sync", formatted],
+			["collect", collected.output],
+		] as const) {
+			let cut = 0;
+			for (const { runId, receipt, text } of sealed) {
+				strictEqual(receipt.settled.answerBudgetBytes, 2_000);
+				const closing = /"summary":"(\w+) note/u.exec(text)?.[1];
+				// A collect row may lead with its assignment line, which names the terminal run.
+				match(
+					view,
+					new RegExp(`^- (?:${runId} agent=coder|assignment=.* terminal=${runId}$)`, "mu"),
+					`${label}: ${runId} keeps its heading`,
+				);
+				if (view.includes(`${closing} closing.`)) continue;
+				cut += 1;
+				ok(
+					view.includes(`monitor(mode="answer", run_id=${JSON.stringify(runId)})`),
+					`${label}: ${runId} names where its whole answer is`,
+				);
+			}
+			ok(Buffer.byteLength(view, "utf8") <= 24_000, `${label}: ${Buffer.byteLength(view, "utf8")}`);
+			ok(cut > 0, `${label}: the batch overran the cap`);
 		}
-		ok(cut > 0, "the batch overran the cap");
-		ok(Buffer.byteLength(formatted, "utf8") <= 20_000, String(Buffer.byteLength(formatted, "utf8")));
 	} finally {
 		await batch.bundle.extension.stop?.();
 	}

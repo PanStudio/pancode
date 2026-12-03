@@ -190,6 +190,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 						onDropUserTask: (id: string) => void deps.userTasks?.drop(id),
 					}
 				: {}),
+			...(deps.editTaskBoard ? { onEditBoard: deps.editTaskBoard } : {}),
 			onOpenArtifact: (path: string) => openView(`workspace:${path}`),
 			requestRender: deps.requestRender,
 			workspace: deps.getSessionMeta()?.cwd ?? process.cwd(),

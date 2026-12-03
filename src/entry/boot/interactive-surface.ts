@@ -189,6 +189,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		labelOperatorCommand: flowLedger.labelCommand,
 		beforeShellEntryRecorded,
 		getTaskBoard: () => taskBoard.cachedSnapshot(),
+		editTaskBoard: (mutation) => taskBoard.apply(mutation, "operator"),
 		getDecisionBoard: () => decisionBoard.snapshot(),
 		absorbFlow: (set) => flowLedger.absorb(set, { tool: "handoff" }),
 		sessionFlowRestricted: (sessionId) => flowLedger.isRestricted(sessionId),
