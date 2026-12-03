@@ -3,9 +3,9 @@
 import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { runBashCommand } from "../core/bash-exec.js";
+import { bashSecretValues, runBashCommand } from "../core/bash-exec.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { deserializeMainSandboxPolicy } from "../core/sandbox/main-session.js";
+import { deserializeMainSandboxPolicy, sandboxWriteRefused } from "../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../core/sandbox/types.js";
 import {
 	AUTONOMY_CEILING_ENV,
@@ -17,6 +17,7 @@ import {
 import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
+import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
@@ -24,18 +25,21 @@ const MAX_EXIT_TAIL_BYTES = 4096;
 const EXIT_TAIL_LINES = 40;
 const EXIT_TAIL_READ_TIMEOUT_MS = 500;
 
-function boundExitTail(text: string): string | undefined {
+function boundExitTail(text: string, truncated: boolean): string | undefined {
 	const lines = text.replaceAll("\r", "").split("\n");
 	while (lines.length > 0 && (lines.at(-1)?.trim().length ?? 0) === 0) lines.pop();
 	const trimmed = lines.join("\n");
 	if (trimmed.trim().length === 0) return undefined;
 	const buf = Buffer.from(trimmed, "utf8");
-	if (buf.byteLength <= MAX_EXIT_TAIL_BYTES) return trimmed;
-	let start = buf.byteLength - MAX_EXIT_TAIL_BYTES;
-	while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) start += 1;
-	const kept = buf.subarray(start).toString("utf8");
-	const omitted = buf.byteLength - Buffer.byteLength(kept, "utf8");
-	return `[... ${omitted} bytes omitted ...]\n${kept}`;
+	if (buf.byteLength > MAX_EXIT_TAIL_BYTES) {
+		let start = buf.byteLength - MAX_EXIT_TAIL_BYTES;
+		while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) start += 1;
+		const kept = buf.subarray(start).toString("utf8");
+		const omitted = buf.byteLength - Buffer.byteLength(kept, "utf8");
+		return `[... ${omitted} bytes omitted ...]\n${kept}`;
+	}
+	if (truncated) return `[... 0 bytes omitted ...]\n${trimmed}`;
+	return trimmed;
 }
 
 async function readOwnPaneTail(): Promise<string | undefined> {
@@ -45,7 +49,7 @@ async function readOwnPaneTail(): Promise<string | undefined> {
 	const client = createMuxClient({ socketPath, requestTimeoutMs: EXIT_TAIL_READ_TIMEOUT_MS });
 	try {
 		const read = await client.paneRead({ paneId, source: "recent_unwrapped", lines: EXIT_TAIL_LINES });
-		return boundExitTail(read.text);
+		return boundExitTail(read.text, read.truncated);
 	} catch {
 		return undefined;
 	} finally {
@@ -221,22 +225,32 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 		});
 		const exitCode = result.exitCode ?? (result.signal ? 128 + (osConstants.signals[result.signal] ?? 0) : 1);
 		const outcome = result.sandbox?.outcome ?? (result.exitCode === 126 ? "refused" : "ran");
-		if (receivedSighup || result.signal === "SIGHUP" || exitCode === 128 + (osConstants.signals.SIGHUP ?? 1)) {
+		// Closing a running pane intentionally skips `.record.json` (and its `sandbox.launched` telemetry) so no orphan record outlives `pane.closed`.
+		if (receivedSighup || result.signal === "SIGHUP") {
 			return exitCode;
 		}
+		const rawTail = await readOwnPaneTail();
 		const rawDetail = result.stderr.trim() || result.resourceNote?.trim() || undefined;
 		if (rawDetail !== undefined) process.stderr.write(`${rawDetail}\n`);
 		const notes: string[] = [];
 		if (rawDetail !== undefined) notes.push(rawDetail);
-		if (result.sandbox?.hint === "write-denied") {
+		if (
+			result.sandbox?.confinement === "sandboxed" &&
+			exitCode !== 0 &&
+			rawTail !== undefined &&
+			sandboxWriteRefused(rawTail)
+		) {
 			notes.push("sandbox blocked a write outside writable roots");
 		}
 		const denied = result.sandbox?.destinations?.filter((d) => d.decision === "denied") ?? [];
 		if (denied.length > 0) {
 			notes.push(`sandbox denied network access to ${denied.map((d) => `${d.host}:${d.port}`).join(", ")}`);
 		}
-		const detail = notes.length > 0 ? notes.join("; ") : undefined;
-		const tail = await readOwnPaneTail();
+		const rawDetailText = notes.length > 0 ? notes.join("; ") : undefined;
+		const secrets =
+			rawDetailText !== undefined || rawTail !== undefined ? await bashSecretValues(shellSandbox.env.secretNames) : [];
+		const detail = rawDetailText !== undefined ? maskCommandOutput(rawDetailText, secrets) : undefined;
+		const tail = rawTail !== undefined ? maskCommandOutput(rawTail, secrets) : undefined;
 		const exitRecord = {
 			outcome,
 			exitCode,

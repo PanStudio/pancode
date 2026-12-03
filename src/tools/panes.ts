@@ -79,10 +79,17 @@ function shareCapNote(
 	return placement.stacked ? `${prefix} (stacked under the dock)` : prefix;
 }
 
-function formatExitStatus(exit: PanesCommandExitSummary): string {
+function formatExitStatus(exit: Pick<PanesCommandExitSummary, "outcome" | "exitCode">): string {
 	return exit.outcome === "ran"
 		? `exited (code ${exit.exitCode ?? "?"})`
 		: `exited (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
+}
+
+function maskPaneOutput(text: string, truncated: boolean, secrets: ReadonlyArray<string>): string {
+	return maskCommandOutput(
+		truncated && !text.startsWith("[... ") ? `[... 0 bytes omitted ...]\n${text}` : text,
+		secrets,
+	);
 }
 
 function formatExitedCommandOutput(
@@ -128,8 +135,23 @@ async function handleWaitCommandOutput(
 	});
 	if (waited.status === "matched") {
 		const secrets = await bashSecretValues();
-		const text = maskCommandOutput(waited.text, secrets);
-		const matchedLine = waited.matchedLine !== null ? maskCommandOutput(waited.matchedLine, secrets) : null;
+		const text = maskPaneOutput(waited.text, waited.truncated, secrets);
+		let matchedLine: string | null = null;
+		if (waited.matchedLine !== null) {
+			if (waited.truncated && waited.matchedLine === waited.text.split("\n", 1)[0]) {
+				const omitted = /^\[\.\.\. (\d+) bytes omitted \.\.\.\]\n/u.exec(text);
+				const dropped = omitted !== null ? Number(omitted[1]) : 0;
+				const masked = maskPaneOutput(waited.matchedLine, true, secrets);
+				matchedLine =
+					dropped === 0 ||
+					(!waited.text.startsWith("[... ") && dropped >= Buffer.byteLength(waited.matchedLine, "utf8")) ||
+					masked.startsWith("[... 0 bytes omitted ...]\n")
+						? null
+						: masked;
+			} else {
+				matchedLine = maskCommandOutput(waited.matchedLine, secrets);
+			}
+		}
 		const output = `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`;
 		return {
 			kind: "ok",
@@ -512,7 +534,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const lines = typeof args.lines === "number" ? args.lines : undefined;
 				const cmdRead = await deps.panes.readCommand(target, lines);
 				if (cmdRead.status === "read") {
-					const text = maskCommandOutput(cmdRead.text, await bashSecretValues());
+					const text = maskPaneOutput(cmdRead.text, cmdRead.truncated, await bashSecretValues());
 					return {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${cmdRead.name}${cmdRead.truncated ? ", truncated" : ""} ---\n${text}`,
@@ -541,7 +563,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const result = await deps.panes.read(target, lines);
 				if (result.status === "read") {
 					// A peer's terminal shows whatever its commands printed, so it is masked as bash output is.
-					const text = maskCommandOutput(result.text, await bashSecretValues());
+					const text = maskPaneOutput(result.text, result.truncated, await bashSecretValues());
 					return {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label}${result.truncated ? ", truncated" : ""} ---\n${text}`,

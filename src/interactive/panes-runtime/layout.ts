@@ -230,35 +230,62 @@ function paneRecordKind(record: MuxPaneRecord): MuxPaneKind {
 	return record.kind ?? (record.purpose === "utility" ? "utility" : "view");
 }
 
+/** Build a standardized `gone` result for an exited command pane, attaching its exit summary if recorded. */
+export function exitedCommandGone(
+	name: string,
+	getSummary?: (name: string) => PanesCommandExitSummary | undefined,
+): { status: "gone"; target: string; exit?: PanesCommandExitSummary } {
+	const exit = getSummary?.(name);
+	return { status: "gone", target: name, ...(exit !== undefined ? { exit } : {}) };
+}
+
+type CommandPaneTargetResolution =
+	| { ok: true; pane: MuxPaneRecord; name: string }
+	| { status: "unavailable" | "refused"; reason: string }
+	| { status: "not-found"; target: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary };
+
+function resolveCommandPaneTarget(
+	ctx: PanesLayoutOperationsContext,
+	target: string,
+	verb: "output wait" | "read",
+	skipPeers = false,
+): CommandPaneTargetResolution {
+	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
+	const trimmed = target.trim();
+	const pane = matchExactPane(ctx.mux.list(), target);
+	if (!pane) {
+		const exited = findExitedCommandPane(ctx.mux, trimmed);
+		return exited
+			? exitedCommandGone(exited.name, ctx.getExitedCommandSummary)
+			: { status: "not-found", target: trimmed };
+	}
+	const kind = paneRecordKind(pane);
+	if (skipPeers && (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX))) {
+		return { status: "not-found", target: trimmed };
+	}
+	const name = paneDisplayName(pane);
+	if (kind !== "command") {
+		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; ${verb} applies only to command panes` };
+	}
+	return { ok: true, pane, name };
+}
+
 async function waitPaneOutput(
 	ctx: PanesLayoutOperationsContext,
 	request: Parameters<PanesOperations["waitOutput"]>[0],
 ): Promise<PanesOutputWaitResult> {
-	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 	const hasMatch = request.match !== undefined;
 	const hasRegex = request.regex !== undefined;
 	const pattern = hasRegex ? request.regex : request.match;
 	if (hasMatch === hasRegex || typeof pattern !== "string" || pattern.length === 0) {
-		return { status: "refused", reason: "provide exactly one of match or regex (non-empty)" };
+		return ctx.mux.available()
+			? { status: "refused", reason: "provide exactly one of match or regex (non-empty)" }
+			: { status: "unavailable", reason: ctx.unavailableReason() };
 	}
-	const trimmed = request.target.trim();
-	const pane = matchExactPane(ctx.mux.list(), request.target);
-	if (!pane) {
-		const exited = findExitedCommandPane(ctx.mux, trimmed);
-		if (exited) {
-			const exit = ctx.getExitedCommandSummary?.(exited.name);
-			return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
-		}
-		return { status: "not-found", target: trimmed };
-	}
-	const name = paneDisplayName(pane);
-	const kind = paneRecordKind(pane);
-	if (kind !== "command") {
-		return {
-			status: "refused",
-			reason: `pane '${name}' is a ${kind} pane; output wait applies only to command panes`,
-		};
-	}
+	const resolved = resolveCommandPaneTarget(ctx, request.target, "output wait");
+	if (!("ok" in resolved)) return resolved;
+	const { pane, name } = resolved;
 	const timeoutMs = clampInt(request.timeoutMs, DEFAULT_OUTPUT_WAIT_MS, MIN_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS);
 	const lines = clampInt(request.lines, DEFAULT_OUTPUT_WAIT_LINES, 1, MAX_OUTPUT_WAIT_LINES);
 	const outcome = await ctx.mux.waitForPaneOutput(pane.ref.paneId, {
@@ -281,10 +308,8 @@ async function waitPaneOutput(
 			return { status: "timed-out", name };
 		case "cancelled":
 			return { status: "cancelled", name };
-		case "gone": {
-			const exit = ctx.getExitedCommandSummary?.(name);
-			return { status: "gone", target: name, ...(exit !== undefined ? { exit } : {}) };
-		}
+		case "gone":
+			return exitedCommandGone(name, ctx.getExitedCommandSummary);
 		case "invalid-pattern":
 			return { status: "refused", reason: outcome.reason };
 		case "failed":
@@ -297,29 +322,12 @@ async function readCommandPane(
 	target: string,
 	lines?: number,
 ): Promise<PanesCommandReadResult> {
-	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
-	const trimmed = target.trim();
-	const pane = matchExactPane(ctx.mux.list(), target);
-	if (!pane) {
-		const exited = findExitedCommandPane(ctx.mux, trimmed);
-		if (exited) {
-			const exit = ctx.getExitedCommandSummary?.(exited.name);
-			return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
-		}
-		return { status: "not-found", target: trimmed };
-	}
-	const kind = paneRecordKind(pane);
-	if (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX)) {
-		return { status: "not-found", target: trimmed };
-	}
-	const name = paneDisplayName(pane);
-	if (kind !== "command") {
-		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; read applies only to command panes` };
-	}
+	const resolved = resolveCommandPaneTarget(ctx, target, "read", true);
+	if (!("ok" in resolved)) return resolved;
 	const clampedLines = clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES);
-	const read = await ctx.mux.readPane(pane.ref.paneId, clampedLines);
-	if (read === null) return { status: "unavailable", reason: `could not read pane '${name}'` };
-	return { status: "read", name, text: read.text, truncated: read.truncated };
+	const read = await ctx.mux.readPane(resolved.pane.ref.paneId, clampedLines);
+	if (read === null) return { status: "unavailable", reason: `could not read pane '${resolved.name}'` };
+	return { status: "read", name: resolved.name, text: read.text, truncated: read.truncated };
 }
 
 async function buildPanesInventory(ctx: PanesLayoutOperationsContext): Promise<PanesFullInventory> {
@@ -368,7 +376,7 @@ async function buildPanesInventory(ctx: PanesLayoutOperationsContext): Promise<P
 			visibility: "parked",
 			status: "exited",
 			focused: false,
-			...(exit !== undefined ? { exit } : {}),
+			...(exit !== undefined ? { exit: { outcome: exit.outcome, exitCode: exit.exitCode } } : {}),
 		});
 	}
 	return { available: true, docks, tabs, panes };

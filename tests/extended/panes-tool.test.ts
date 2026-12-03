@@ -806,8 +806,18 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 				strictEqual(events[0]?.exitCode, 2);
 
 				// Exited command pane reports exit code in list, wait (with and without match), and read (masked under banner).
-				const listed = output(await f.call({ action: "list" }));
+				const listRes = await f.call({ action: "list" });
+				const listed = output(listRes);
 				match(listed, /- server \(command, tab main, parked, exited \(code 2\)\)/);
+				const listDetails = listRes.kind === "ok" ? (listRes.details as { panes: Array<Record<string, unknown>> }) : null;
+				ok(listDetails !== null);
+				deepStrictEqual(listDetails.panes[0]?.exit, { outcome: "ran", exitCode: 2 });
+				strictEqual(JSON.stringify(listRes.details).includes(exitSecret), false, "list details must not leak secret");
+				strictEqual(
+					JSON.stringify(listRes.details).includes(secretSecondHalf),
+					false,
+					"list details must not leak cut secret fragment",
+				);
 
 				const waitMsg = errorMessage(await f.call({ action: "wait", target: "server", match: "ready" }));
 				match(waitMsg, /pane 'server' exited \(code 2\)/);
@@ -1326,6 +1336,58 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 			ok(output(res).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff ---\n`));
 			ok(output(res).includes("peer output ready"));
 			deepStrictEqual(f.readRequests, [{ paneId: "p1", lines: 50 }]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("drops cut secret head on truncated command read, command wait (including line 0 matchedLine), and handoff peer read", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-trunc-secret-"));
+		const stateDir = join(root, "state");
+		const workDir = join(root, "work");
+		mkdirSync(workDir, { recursive: true });
+		const cutFragment = "CRET_9f8e7d6c5b4a39281706";
+		let waitCase: "single" | "multi" = "single";
+		try {
+			const f = fixture({
+				stateDir: () => stateDir,
+				cwd: workDir,
+				readPane: async () => ({ text: `${cutFragment}\nend1`, truncated: true }),
+				waitForPaneOutput: async () =>
+					waitCase === "single"
+						? { status: "matched", matchedLine: cutFragment, text: `${cutFragment}\nend1`, truncated: true }
+						: {
+								status: "matched",
+								matchedLine: `${cutFragment} tok2 ready`,
+								text: `${cutFragment} tok2 ready\nend1`,
+								truncated: true,
+							},
+			});
+			strictEqual((await f.call({ action: "open", command: "node server.js", name: "srv" })).kind, "ok");
+			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
+
+			// Command read drops cut secret fragment while preserving end1.
+			const cmdReadOut = output(await f.call({ action: "read", target: "srv" }));
+			strictEqual(cmdReadOut.includes(cutFragment), false, "command read must drop cut secret fragment");
+			ok(cmdReadOut.includes("end1"), "command read must preserve trailing line");
+
+			// Command wait with line-0 single-token cut secret matchedLine drops fragment from both matchedLine and body.
+			waitCase = "single";
+			const waitSingleOut = output(await f.call({ action: "wait", target: "srv", match: "CRET" }));
+			strictEqual(waitSingleOut.includes(cutFragment), false, "command wait must drop cut secret fragment");
+			ok(waitSingleOut.includes("end1"), "command wait must preserve trailing line");
+
+			// Command wait with line-0 multi-token matchedLine drops cut head and preserves surviving tokens + end1.
+			waitCase = "multi";
+			const waitMultiOut = output(await f.call({ action: "wait", target: "srv", match: "ready" }));
+			strictEqual(waitMultiOut.includes(cutFragment), false, "command wait line-0 matchedLine must drop cut secret");
+			ok(waitMultiOut.includes("ready"), "command wait must preserve safe token on matched line 0");
+			ok(waitMultiOut.includes("end1"), "command wait must preserve trailing line");
+
+			// Handoff peer read drops cut secret fragment while preserving end1.
+			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff" }));
+			strictEqual(peerReadOut.includes(cutFragment), false, "handoff peer read must drop cut secret fragment");
+			ok(peerReadOut.includes("end1"), "handoff peer read must preserve trailing line");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

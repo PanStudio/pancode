@@ -23,7 +23,7 @@ import {
 	panePeerBinary,
 } from "../../domains/panes/operations.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
-import { clampInt, findExitedCommandPane, paneDisplayName } from "./layout.js";
+import { clampInt, exitedCommandGone, findExitedCommandPane, paneDisplayName } from "./layout.js";
 
 export const DEFAULT_READ_LINES = 120;
 export const MAX_READ_LINES = 400;
@@ -273,10 +273,7 @@ export function createPanesPeerOperations(
 						};
 					}
 					const exited = findExitedCommandPane(ctx.mux, target);
-					if (exited) {
-						const exit = ctx.getExitedCommandSummary?.(exited.name);
-						return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
-					}
+					if (exited) return exitedCommandGone(exited.name, ctx.getExitedCommandSummary);
 				}
 				return { status: "not-found", target };
 			}

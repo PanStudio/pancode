@@ -160,7 +160,7 @@ export interface PanesInventoryPane {
 	visibility: "visible" | "parked";
 	status: "running" | "exited";
 	focused: boolean;
-	exit?: PanesCommandExitSummary;
+	exit?: Pick<PanesCommandExitSummary, "outcome" | "exitCode">;
 }
 
 export interface PanesFullInventory {
