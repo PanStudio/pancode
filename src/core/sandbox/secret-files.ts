@@ -703,9 +703,9 @@ function gitCommonDir(root: string): string | null {
 /**
  * The work trees linked to `root`'s repository that lie inside it (PanCode's
  * task worktrees under `.pancode/worktrees` by default), read from each
- * `<common>/worktrees/<id>/gitdir`. None inside a `.git` directory. `linked` keeps a repository's trees for one
- * scan: a worker's scan has every sibling checkout as a root, and reading the list again for each one was 58 x 58
- * file reads, 105 of the 132 ms a cached scan took before every command in a repository with 58 worktrees.
+ * `<common>/worktrees/<id>/gitdir`. None inside a `.git` directory. `linked`
+ * holds each repository's whole list for one scan, whose roots are often every
+ * checkout of one repository.
  */
 function nestedLinkedWorktrees(root: string, linked: Map<string, string[]>): string[] {
 	const commonDir = gitCommonDir(root);
