@@ -9,6 +9,7 @@ import { formatCountdown } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import {
 	actionClassWords,
+	dispatchPlanAct,
 	dispatchPlanHeadline,
 	MCP_SKILL_APPROVAL_RULE_ID,
 	PANES_KEYBOARD_FOCUS_RULE_ID,
@@ -198,11 +199,7 @@ function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string
 	}
 	if (view.artifact?.kind === "settings-change") return "to save a settings change";
 	if (view.artifact?.kind === "fleet-run") return "to start a playbook run";
-	if (view.artifact?.kind === "dispatch-plan") {
-		if (plan?.winnerConfirmation !== undefined) return "to land a winning branch";
-		const count = plan?.members.length ?? 1;
-		return count > 1 ? `to start ${count} workers` : "to start a worker";
-	}
+	if (view.artifact?.kind === "dispatch-plan") return dispatchPlanAct(plan);
 	if (view.tool === "write" || view.tool === "edit") {
 		const place =
 			view.reach === "outside-workspace"
