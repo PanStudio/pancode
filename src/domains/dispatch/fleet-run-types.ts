@@ -12,6 +12,7 @@ import type { ExecutionPlan, ExecutionPlanStep } from "./execution-plan.js";
 import type { ExecutionPlanResult, ExecutionStepResult } from "./execution-scheduler.js";
 import type { FleetRunPreviewRoute } from "./fleet-run-preview.js";
 import type { FleetKeptWorktree } from "./fleet-task-worktree.js";
+import type { DispatchIntent } from "./intent.js";
 import type { FleetRunRecord } from "./state.js";
 import type { RunResult } from "./types.js";
 
@@ -115,6 +116,8 @@ export interface ExecuteFleetRunInput {
 	turnConstraints?: TurnConstraints;
 	/** The main agent's dispatch call that started the run, so each step reads as model-asked. */
 	parentToolCallId?: string;
+	/** The scope that call declared for every step; preflight, reservation and dispatch send it (fleetStepIntent). */
+	intent?: DispatchIntent;
 	/**
 	 * Routes sealed on the approval card per step id. When present, preflight and step dispatch refuse any route
 	 * drift instead of silently running a step on a different connection, model, or node.
