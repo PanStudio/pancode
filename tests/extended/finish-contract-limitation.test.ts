@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { FINISH_CONTRACT_EVIDENCE_TAGS } from "../../src/domains/evidence/finish-contract-map.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
@@ -18,6 +18,7 @@ import {
 	FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RETIRED_SUFFIX,
+	type FinishContractInput,
 	standingFailedCheck,
 } from "../../src/domains/safety/finish-contract.js";
 import { createFinishContractRegistration } from "../../src/domains/safety/finish-contract-registration.js";
@@ -52,13 +53,12 @@ function toolCall(toolCallId: string, name: string, args: Record<string, unknown
 	return { kind: "message", role: "tool_call", turnId: toolCallId, payload: { name, toolCallId, args } };
 }
 
-function toolResult(toolCallId: string, toolName: string, isError: boolean): unknown {
-	return {
-		kind: "message",
-		role: "tool_result",
-		turnId: toolCallId,
-		payload: { toolName, toolCallId, isError, result: isError ? { kind: "error" } : { kind: "ok" } },
-	};
+function resultRow(id: string, name: string, fields: Record<string, unknown>) {
+	return { kind: "message", role: "tool_result", turnId: id, payload: { toolName: name, toolCallId: id, ...fields } };
+}
+
+function toolResult(id: string, name: string, isError: boolean) {
+	return resultRow(id, name, { isError, result: { kind: isError ? "error" : "ok" } });
 }
 
 /** The high-rigor gate's turn_end effects for a session window and a final reply. */
@@ -74,58 +74,64 @@ function reprompted(effects: ReadonlyArray<{ kind: string }>): boolean {
 	return effects.some((effect) => effect.kind === "request_continuation");
 }
 
-/** The mutation window followed by one bash check call and its result. */
-function checkedWindow(command: string, isError = false): unknown[] {
-	return [
-		...mutationWindow(),
-		toolCall("bash-1", ToolNames.Bash, { command }),
-		toolResult("bash-1", ToolNames.Bash, isError),
-	];
+function toolSteps(id: string, name: string, args: Record<string, unknown>, isError = false) {
+	return [toolCall(id, name, args), toolResult(id, name, isError)];
 }
 
-/** A window that mutated one file and recorded no validation evidence. */
-function mutationWindow(): unknown[] {
-	return [
-		userMessage("user-1"),
-		toolCall("write-1", ToolNames.Write, { path: "src/thing.ts", content: "x" }),
-		toolResult("write-1", ToolNames.Write, false),
-	];
+function bash(command: string, id = "bash-1", isError = false) {
+	return toolSteps(id, ToolNames.Bash, { command }, isError);
+}
+
+function write(path: string, id = "write-1", content = "x") {
+	return toolSteps(id, ToolNames.Write, { path, content });
+}
+
+function assessReply(
+	entries: readonly unknown[],
+	text: string,
+	options: Omit<FinishContractInput, "sessionEntries" | "assistantTurnId"> = {},
+) {
+	return assessFinishContract({
+		sessionEntries: [...entries, assistantMessage("assistant-1", text)],
+		assistantTurnId: "assistant-1",
+		...options,
+	});
+}
+
+function checkedWindow(command: string, isError = false): unknown[] {
+	return [...mutationWindow(), ...bash(command, "bash-1", isError)];
+}
+
+function mutationWindow(path = "src/thing.ts"): unknown[] {
+	return [userMessage("user-1"), ...write(path)];
+}
+
+function workspace(t: TestContext, prefix: string) {
+	const root = mkdtempSync(join(tmpdir(), prefix));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return root;
 }
 
 describe("finish contract: the limitation receipt replaces the prose regex", () => {
 	it("does not demand code checks for PanCode settings and fleet definitions", () => {
 		for (const path of [".pancode/settings.yaml", ".pancode/settings.local.yaml", ".pancode/playbooks/review-sol.md"]) {
-			const entries = [
-				userMessage("user-1"),
-				toolCall("write-1", ToolNames.Write, { path, content: "x" }),
-				toolResult("write-1", ToolNames.Write, false),
-			];
+			const entries = mutationWindow(path);
 			strictEqual(assessFinishContract({ sessionEntries: entries }).kind, "ok");
 			strictEqual(assessFinishContract({ sessionEntries: [...entries, ...mutationWindow().slice(1)] }).kind, "engage");
 		}
 		for (const path of [".pancode/scripts/check.ts", ".pancode/playbooks/../../src/thing.ts"]) {
-			strictEqual(
-				assessFinishContract({
-					sessionEntries: [
-						userMessage("user-1"),
-						toolCall("write-1", ToolNames.Write, { path, content: "x" }),
-						toolResult("write-1", ToolNames.Write, false),
-					],
-				}).kind,
-				"engage",
-			);
+			strictEqual(assessFinishContract({ sessionEntries: mutationWindow(path) }).kind, "engage", path);
 		}
 	});
 
 	it("settles ok/explicit_limitation on a mutation plus a successful limitation receipt", () => {
 		const entries = [
 			...mutationWindow(),
-			toolCall("lim-1", ToolNames.Limitation, {
+			...toolSteps("lim-1", ToolNames.Limitation, {
 				scope: "tests could not run",
 				reason: "no-runner",
 				paths: ["src/thing.ts"],
 			}),
-			toolResult("lim-1", ToolNames.Limitation, false),
 			assistantMessage("assistant-1", "Edited src/thing.ts."),
 		];
 		const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
@@ -143,8 +149,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("still engages when the limitation call errored, so a rejected call leaves no receipt", () => {
 		const entries = [
 			...mutationWindow(),
-			toolCall("lim-1", ToolNames.Limitation, { scope: "tests could not run", reason: "nope" }),
-			toolResult("lim-1", ToolNames.Limitation, true),
+			...toolSteps("lim-1", ToolNames.Limitation, { scope: "tests could not run", reason: "nope" }, true),
 			assistantMessage("assistant-1", "Edited src/thing.ts; tests not verified."),
 		];
 		const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
@@ -205,8 +210,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("ignores a limitation receipt that landed before the last user message", () => {
 		const entries = [
-			toolCall("lim-0", ToolNames.Limitation, { scope: "earlier turn", reason: "blocked" }),
-			toolResult("lim-0", ToolNames.Limitation, false),
+			...toolSteps("lim-0", ToolNames.Limitation, { scope: "earlier turn", reason: "blocked" }),
 			...mutationWindow(),
 			assistantMessage("assistant-1", "Edited src/thing.ts."),
 		];
@@ -217,14 +221,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("retains package identity behind a literal workspace cd prefix", () => {
 		const root = process.cwd();
 		for (const command of [`cd '${root}' && npm test`, `cd . && npm test`]) {
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					...mutationWindow(),
-					toolCall("bash-1", ToolNames.Bash, { command }),
-					toolResult("bash-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Done."),
-				],
-				assistantTurnId: "assistant-1",
+			const assessment = assessReply(checkedWindow(command), "Done.", {
 				workspaceRoot: root,
 				rigor: "high",
 				activeAcceptance: { expectedOutputs: [], verification: [{ check: "test", timeoutMs: 1000 }] },
@@ -234,16 +231,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			strictEqual(assessment.evidence[0]?.cwd, root);
 		}
 		for (const command of ["cd .. && npm test", "cd . || npm test", "cd '$DEST' && npm test"]) {
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					...mutationWindow(),
-					toolCall("bash-1", ToolNames.Bash, { command }),
-					toolResult("bash-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Done."),
-				],
-				assistantTurnId: "assistant-1",
-				workspaceRoot: root,
-			});
+			const assessment = assessReply(checkedWindow(command), "Done.", { workspaceRoot: root });
 			strictEqual(assessment.kind, "engage");
 		}
 	});
@@ -251,10 +239,8 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("keeps validation evidence ahead of a limitation receipt in the decision order", () => {
 		const entries = [
 			...mutationWindow(),
-			toolCall("bash-1", ToolNames.Bash, { command: "npm test" }),
-			toolResult("bash-1", ToolNames.Bash, false),
-			toolCall("lim-1", ToolNames.Limitation, { scope: "lint skipped", reason: "out-of-scope" }),
-			toolResult("lim-1", ToolNames.Limitation, false),
+			...bash("npm test"),
+			...toolSteps("lim-1", ToolNames.Limitation, { scope: "lint skipped", reason: "out-of-scope" }),
 			assistantMessage("assistant-1", "Done."),
 		];
 		const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
@@ -272,44 +258,25 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("reports unknown behavior coverage for unrelated or partial passing checks, irrespective of final prose", (t) => {
 		for (const command of ["npm run lint", "node --test unrelated.test.mjs", "node --test thing.test.mjs"]) {
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					...mutationWindow(),
-					toolCall("bash-1", ToolNames.Bash, { command }),
-					toolResult("bash-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "All changed behavior in src/thing.ts is covered by imports and tests. Done."),
-				],
-				assistantTurnId: "assistant-1",
-			});
+			const assessment = assessReply(
+				checkedWindow(command),
+				"All changed behavior in src/thing.ts is covered by imports and tests. Done.",
+			);
 			strictEqual(assessment.kind, "ok");
 			strictEqual(assessment.reason, "validation_evidence");
 			strictEqual(assessment.verificationScope?.behaviorCoverage, "unknown");
 			strictEqual(assessment.verificationScope?.passedChecks.length, 1);
-			ok(assessment.kind === "ok");
 			strictEqual(assessment.advisory, FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE);
 		}
 		// A red the receipt seals after the last change never reads as "checks passed"; a later pass replaces it (bt-44).
-		const root = mkdtempSync(join(tmpdir(), "finish-red-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
-		const tsc = (id: string, exitCode: number) => [
-			toolCall(id, ToolNames.Bash, { command: "npx tsc --noEmit" }),
-			{
-				kind: "message",
-				role: "tool_result",
-				turnId: id,
-				payload: { toolName: ToolNames.Bash, toolCallId: id, isError: exitCode !== 0, result: { details: { exitCode } } },
-			},
+		const root = workspace(t, "finish-red-");
+		const runWithExit = (id: string, command: string, exitCode: number) => [
+			toolCall(id, ToolNames.Bash, { command }),
+			resultRow(id, ToolNames.Bash, { isError: exitCode !== 0, result: { details: { exitCode } } }),
 		];
+		const tsc = (id: string, exitCode: number) => runWithExit(id, "npx tsc --noEmit", exitCode);
 		const advisory = (...checks: unknown[][]) => {
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					...mutationWindow(),
-					toolCall("bash-1", ToolNames.Bash, { command: "npm run lint" }),
-					toolResult("bash-1", ToolNames.Bash, false),
-					...checks.flat(),
-					assistantMessage("assistant-1", "Done."),
-				],
-				assistantTurnId: "assistant-1",
+			const assessment = assessReply([...checkedWindow("npm run lint"), ...checks.flat()], "Done.", {
 				workspaceRoot: root,
 			});
 			return assessment.kind === "ok" ? assessment.advisory : undefined;
@@ -319,23 +286,11 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		// With no pass beside it, a red that ran after the edit is named on a typed field for the operator; the model-facing
 		// message stays the base advisory, and a check started before the edit is not one the edit met (CLI-P54).
 		const failedAfter = (...checks: unknown[][]) => {
-			const assessment = assessFinishContract({
-				sessionEntries: [...mutationWindow(), ...checks.flat(), assistantMessage("assistant-1", "Done.")],
-				assistantTurnId: "assistant-1",
-				workspaceRoot: root,
-			});
+			const assessment = assessReply([...mutationWindow(), ...checks.flat()], "Done.", { workspaceRoot: root });
 			strictEqual(assessment.kind === "engage" && assessment.message, FINISH_CONTRACT_ADVISORY_MESSAGE);
 			return assessment.kind === "engage" ? assessment.failedAfterEdit : undefined;
 		};
-		const failing = (id: string, command: string) => [
-			toolCall(id, ToolNames.Bash, { command }),
-			{
-				kind: "message",
-				role: "tool_result",
-				turnId: id,
-				payload: { toolName: ToolNames.Bash, toolCallId: id, isError: true, result: { details: { exitCode: 1 } } },
-			},
-		];
+		const failing = (id: string, command: string) => runWithExit(id, command, 1);
 		deepStrictEqual(failedAfter(tsc("tsc-1", 2)), ["npx tsc --noEmit"]);
 		deepStrictEqual(failedAfter(tsc("tsc-1", 2), failing("py-1", 'pytest -k "a, b"')), [
 			"npx tsc --noEmit",
@@ -346,11 +301,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		ok(secret?.startsWith("API_KEY=[redacted] npx tsc") && secret.length <= 120, secret);
 		const [call, result] = tsc("tsc-0", 2);
 		const [user, write, written] = mutationWindow();
-		const overlapping = assessFinishContract({
-			sessionEntries: [user, call, write, written, result, assistantMessage("assistant-1", "Done.")],
-			assistantTurnId: "assistant-1",
-			workspaceRoot: root,
-		});
+		const overlapping = assessReply([user, call, write, written, result], "Done.", { workspaceRoot: root });
 		strictEqual(overlapping.kind === "engage" && overlapping.failedAfterEdit, undefined);
 	});
 
@@ -378,11 +329,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("retains explicitly requested check scope and limitations without turning unknown coverage into a gate", async () => {
-		const entries = [
-			...mutationWindow(),
-			toolCall("bash-1", ToolNames.Bash, { command: "npm test" }),
-			toolResult("bash-1", ToolNames.Bash, false),
-		];
+		const entries = checkedWindow("npm test");
 		const activeAcceptance = {
 			expectedOutputs: ["src/thing.ts"],
 			verification: [
@@ -414,8 +361,11 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			{ check: "lint", state: "unverified" },
 		]);
 		entries.push(
-			toolCall("lim-1", ToolNames.Limitation, { scope: "lint not authorized", reason: "out-of-scope", paths: ["lint"] }),
-			toolResult("lim-1", ToolNames.Limitation, false),
+			...toolSteps("lim-1", ToolNames.Limitation, {
+				scope: "lint not authorized",
+				reason: "out-of-scope",
+				paths: ["lint"],
+			}),
 		);
 		const high = createFinishContractRegistration({
 			readSessionEntries: () => entries,
@@ -449,13 +399,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("still fires when the check did not run, failed, ran before the edit, or was only named (CLI-P24)", async () => {
-		const before = [
-			userMessage("user-1"),
-			toolCall("bash-0", ToolNames.Bash, { command: "corepack pnpm -s run typecheck" }),
-			toolResult("bash-0", ToolNames.Bash, false),
-			toolCall("write-1", ToolNames.Write, { path: "src/thing.ts", content: "x" }),
-			toolResult("write-1", ToolNames.Write, false),
-		];
+		const before = [userMessage("user-1"), ...bash("corepack pnpm -s run typecheck", "bash-0"), ...write("src/thing.ts")];
 		for (const [name, entries] of [
 			["no check", mutationWindow()],
 			["failed check", checkedWindow("corepack pnpm -s run typecheck", true)],
@@ -470,8 +414,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("waits on a step turn a step continuation follows and assesses the whole pipeline at its end (bt-12 #4)", async () => {
 		const entries = [
 			userMessage("user-1"),
-			toolCall("write-1", ToolNames.Write, { path: "src/clean.py", content: "x" }),
-			toolResult("write-1", ToolNames.Write, false),
+			...write("src/clean.py"),
 			assistantMessage("assistant-1", "Stage 2/3 clean done."),
 		];
 		const audits: CompletionEvaluationInput[] = [];
@@ -503,13 +446,8 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("accepts a successful native Node test receipt after an edit but not a failed test", () => {
 		for (const isError of [false, true]) {
-			const entries = [
-				...mutationWindow(),
-				toolCall("node-test", ToolNames.Bash, { command: "node --test sum.test.mjs" }),
-				toolResult("node-test", ToolNames.Bash, isError),
-				assistantMessage("assistant-1", "Test run completed."),
-			];
-			const assessment = assessFinishContract({ sessionEntries: entries, assistantTurnId: "assistant-1" });
+			const entries = [...mutationWindow(), ...bash("node --test sum.test.mjs", "node-test", isError)];
+			const assessment = assessReply(entries, "Test run completed.");
 			strictEqual(assessment.reason, isError ? "unvalidated_mutation" : "validation_evidence");
 		}
 	});
@@ -540,23 +478,17 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 						...(exitCode === 0 ? { outcome: "ok" } : { outcome: "error", blockReason: "bash: command failed (exit 1)" }),
 					},
 				};
-				const assessment = assessFinishContract({
-					sessionEntries: [
-						userMessage("user-1"),
-						toolCall("suite", ToolNames.Bash, { command }),
-						result,
-						assistantMessage("assistant-1", "Suite run."),
-					],
-					assistantTurnId: "assistant-1",
-				});
+				const assessment = assessReply(
+					[userMessage("user-1"), toolCall("suite", ToolNames.Bash, { command }), result],
+					"Suite run.",
+				);
 				strictEqual(assessment.reason, exitCode === 0 ? "validation_evidence" : "unvalidated_mutation", command);
 				ok(assessment.mutatedPaths.includes(file), command);
 			}
 	});
 
 	it("counts no scratch, unexpanded, outside or git-ignored shell redirect as a changed file (FX-1)", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-scratch-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-scratch-");
 		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 		execFileSync("git", ["init", "-q"], { cwd: root, env });
 		writeFileSync(join(root, ".gitignore"), "dist/\n");
@@ -569,30 +501,14 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			"echo x > dist/bundle.js",
 			"echo x > src/a.ts",
 		].join("; ");
-		const assessment = assessFinishContract({
-			sessionEntries: [
-				userMessage("user-1"),
-				toolCall("shell", ToolNames.Bash, { command }),
-				toolResult("shell", ToolNames.Bash, false),
-				assistantMessage("assistant-1", "Done."),
-			],
-			assistantTurnId: "assistant-1",
-			workspaceRoot: root,
-		});
+		const assessment = assessReply([userMessage("user-1"), ...bash(command, "shell")], "Done.", { workspaceRoot: root });
 		deepStrictEqual(assessment.mutatedPaths, ["src/a.ts"]);
 	});
 
 	it("credits no bash, verify, operator or declared pass a later edit retired, nor the high-rigor gate (x8-1)", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-retired-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
-		const edit = (id: string) => [
-			toolCall(id, ToolNames.Write, { path: "src/thing.ts", content: id }),
-			toolResult(id, ToolNames.Write, false),
-		];
-		const ran = (name: string, args: Record<string, unknown>) => [
-			toolCall("check", name, args),
-			toolResult("check", name, false),
-		];
+		const root = workspace(t, "finish-retired-");
+		const edit = (id: string) => write("src/thing.ts", id, id);
+		const ran = (name: string, args: Record<string, unknown>) => toolSteps("check", name, args);
 		const checks: Array<[string, unknown[]]> = [
 			["npm test", ran(ToolNames.Bash, { command: "npm test" })],
 			["verify", ran(ToolNames.Verify, { check: "test" })],
@@ -605,15 +521,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		for (const [label, check] of checks)
 			for (const stale of [false, true]) {
 				const assess = (rigor: "normal" | "high") =>
-					assessFinishContract({
-						sessionEntries: [
-							userMessage("user-1"),
-							...edit("edit-1"),
-							...check,
-							...(stale ? edit("edit-2") : []),
-							assistantMessage("assistant-1", "Done."),
-						],
-						assistantTurnId: "assistant-1",
+					assessReply([userMessage("user-1"), ...edit("edit-1"), ...check, ...(stale ? edit("edit-2") : [])], "Done.", {
 						workspaceRoot: root,
 						sessionVerifiers: [{ id: "make-check", command: "make check" }],
 						rigor,
@@ -629,23 +537,11 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("counts running every changed file after its last edit as the check, and names a partial run (bt-12)", () => {
 		const assess = (before: unknown[], after: unknown[], paths = ["src/clean.py"]) =>
-			assessFinishContract({
-				sessionEntries: [
-					userMessage("user-1"),
-					...before,
-					...paths.flatMap((path, index) => [
-						toolCall(`write-${index}`, ToolNames.Write, { path, content: "x" }),
-						toolResult(`write-${index}`, ToolNames.Write, false),
-					]),
-					...after,
-					assistantMessage("assistant-1", "Cleaned the data."),
-				],
-				assistantTurnId: "assistant-1",
-			});
-		const run = (id: string, command: string, isError = false) => [
-			toolCall(id, ToolNames.Bash, { command }),
-			toolResult(id, ToolNames.Bash, isError),
-		];
+			assessReply(
+				[userMessage("user-1"), ...before, ...paths.flatMap((path, i) => write(path, `write-${i}`)), ...after],
+				"Cleaned the data.",
+			);
+		const run = (id: string, command: string, isError = false) => bash(command, id, isError);
 		const ran = assess([], run("run-1", "python3 -B src/clean.py data/raw.csv | tail -5"));
 		strictEqual(ran.reason, "validation_evidence");
 		deepStrictEqual(ran.verificationScope?.passedChecks, ["python3 -B src/clean.py data/raw.csv"]);
@@ -662,17 +558,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 
 	it("reads project runners and notebook executors as running the changed file (SC-3)", () => {
 		const ranAfter = (path: string, command: string) =>
-			assessFinishContract({
-				sessionEntries: [
-					userMessage("user-1"),
-					toolCall("write-1", ToolNames.Write, { path, content: "x" }),
-					toolResult("write-1", ToolNames.Write, false),
-					toolCall("run-1", ToolNames.Bash, { command }),
-					toolResult("run-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Done."),
-				],
-				assistantTurnId: "assistant-1",
-			}).reason === "validation_evidence";
+			assessReply([...mutationWindow(path), ...bash(command, "run-1")], "Done.").reason === "validation_evidence";
 		strictEqual(ranAfter("src/clean.py", "uv run src/clean.py data/raw.csv"), true);
 		strictEqual(ranAfter("src/clean.py", "uv run --with pandas python -B src/clean.py"), true);
 		strictEqual(ranAfter("Makefile", "make all"), true);
@@ -699,8 +585,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("credits a declared check the model ran whole through the shell after its last edit, and nothing looser", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-declared-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-declared-");
 		mkdirSync(join(root, ".pancode"));
 		writeFileSync(
 			join(root, ".pancode", "verifiers.yaml"),
@@ -708,16 +593,9 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		);
 		const sessionVerifiers = [{ id: "run-acceptance", command: "./acceptance.sh --strict && echo done" }];
 		const assess = (command: string, isError = false, beforeEdit = false) => {
-			const run = [toolCall("sh-1", ToolNames.Bash, { command }), toolResult("sh-1", ToolNames.Bash, isError)];
+			const run = bash(command, "sh-1", isError);
 			const edit = mutationWindow().slice(1);
-			const entries = [
-				userMessage("user-1"),
-				...(beforeEdit ? [...run, ...edit] : [...edit, ...run]),
-				assistantMessage("assistant-1", "Fixed."),
-			];
-			return assessFinishContract({
-				sessionEntries: entries,
-				assistantTurnId: "assistant-1",
+			return assessReply([userMessage("user-1"), ...(beforeEdit ? [...run, ...edit] : [...edit, ...run])], "Fixed.", {
 				workspaceRoot: root,
 				sessionVerifiers,
 			});
@@ -777,19 +655,13 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("credits a declared npm test the model ran as npm run test, through bash or verify", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-declared-script-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-declared-script-");
 		const assess = (run: unknown[], command = "npm test") =>
-			assessFinishContract({
-				sessionEntries: [...mutationWindow(), ...run, assistantMessage("assistant-1", "Fixed.")],
-				assistantTurnId: "assistant-1",
+			assessReply([...mutationWindow(), ...run], "Fixed.", {
 				workspaceRoot: root,
 				sessionVerifiers: [{ id: "run-acceptance", command }],
 			});
-		const viaBash = assess([
-			toolCall("sh-1", ToolNames.Bash, { command: "npm run test" }),
-			toolResult("sh-1", ToolNames.Bash, false),
-		]);
+		const viaBash = assess(bash("npm run test", "sh-1"));
 		ok(viaBash.verificationScope?.passedChecks.includes("run-acceptance"));
 		const verifyResult = {
 			kind: "message",
@@ -805,16 +677,12 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		const viaVerify = assess([toolCall("v-1", ToolNames.Verify, { check: "test" }), verifyResult]);
 		ok(viaVerify.verificationScope?.passedChecks.includes("run-acceptance"));
 		// `bun test` is bun's own runner, not the package's test script.
-		const bunRun = assess(
-			[toolCall("sh-1", ToolNames.Bash, { command: "bun run test" }), toolResult("sh-1", ToolNames.Bash, false)],
-			"bun test",
-		);
+		const bunRun = assess(bash("bun run test", "sh-1"), "bun test");
 		ok(!bunRun.verificationScope?.passedChecks.includes("run-acceptance"));
 	});
 
 	it("credits every declared check a chain runs, unless an earlier segment can skip or move it or a later one edits", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-declared-chain-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-declared-chain-");
 		const sessionVerifiers = [
 			{ id: "run-acceptance", command: "./acceptance.sh" },
 			{ id: "run-second", command: "./second.sh" },
@@ -822,18 +690,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			{ id: "run-pwd", command: "pwd" },
 		];
 		const assess = (command: string) =>
-			assessFinishContract({
-				sessionEntries: [
-					userMessage("user-1"),
-					...mutationWindow().slice(1),
-					toolCall("sh-1", ToolNames.Bash, { command }),
-					toolResult("sh-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Fixed."),
-				],
-				assistantTurnId: "assistant-1",
-				workspaceRoot: root,
-				sessionVerifiers,
-			});
+			assessReply([...mutationWindow(), ...bash(command, "sh-1")], "Fixed.", { workspaceRoot: root, sessionVerifiers });
 		const passedChecks = (command: string) => [...(assess(command).verificationScope?.passedChecks ?? [])].sort();
 		deepStrictEqual(passedChecks("./acceptance.sh && ./second.sh"), ["run-acceptance", "run-second"]);
 		deepStrictEqual(passedChecks("true && pwd"), ["run-pwd"]);
@@ -859,8 +716,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("reads a declared check through wrappers, pipes and logs as a check of the same spelling (x10-1)", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-declared-steps-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-declared-steps-");
 		mkdirSync(join(root, ".pancode"));
 		const check = (id: string, command: string) =>
 			`  - id: ${id}\n    description: ${id}\n    command: [${command}]\n    cwd: .\n    timeoutMs: 600000\n    tags: []\n`;
@@ -875,15 +731,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 				{ command },
 				{ cwd: root, declaredChecks, outputTarget: checkOutputReader(root) },
 			);
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					userMessage("user-1"),
-					...mutationWindow().slice(1),
-					toolCall("sh-1", ToolNames.Bash, { command }),
-					toolResult("sh-1", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Fixed."),
-				],
-				assistantTurnId: "assistant-1",
+			const assessment = assessReply([...mutationWindow(), ...bash(command, "sh-1")], "Fixed.", {
 				workspaceRoot: root,
 				activeAcceptance: { expectedOutputs: [], verification: [{ check: "ci", timeoutMs: 600000 }] },
 			});
@@ -976,8 +824,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			strictEqual(assessment.reason, passed ? "validation_evidence" : "unvalidated_mutation", JSON.stringify(details));
 		}
 		// The run record stands in the shared fold only until a later change retires it, like any check (x9-1).
-		const root = mkdtempSync(join(tmpdir(), "finish-dispatch-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-dispatch-");
 		const edit = mutationWindow().slice(1);
 		const dispatched = [
 			toolCall("dispatch-1", ToolNames.Dispatch, { agent_id: "verifier", task: "Verify the edit" }),
@@ -987,14 +834,9 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 				payload: { toolName: "dispatch", toolCallId: "dispatch-1", result: { details: run } },
 			},
 		];
-		const bashCheck = [
-			toolCall("sh-1", ToolNames.Bash, { command: "npm test" }),
-			toolResult("sh-1", ToolNames.Bash, false),
-		];
+		const bashCheck = bash("npm test", "sh-1");
 		const assess = (steps: unknown[], rigor: "normal" | "high" = "normal") =>
-			assessFinishContract({
-				sessionEntries: [userMessage("user-1"), ...steps, assistantMessage("assistant-1", "Done.")],
-				assistantTurnId: "assistant-1",
+			assessReply([userMessage("user-1"), ...steps], "Done.", {
 				workspaceRoot: root,
 				rigor,
 				activeAcceptance: { expectedOutputs: [], verification: [{ check: "test", timeoutMs: 60_000 }] },
@@ -1021,8 +863,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("names the passes a later worktree change retired instead of saying no check ran (FX-5)", () => {
 		const mutated = [
 			...checkedWindow("npm test"),
-			toolCall("bash-2", ToolNames.Bash, { command: "git checkout -- src/thing.ts" }),
-			toolResult("bash-2", ToolNames.Bash, false),
+			...bash("git checkout -- src/thing.ts", "bash-2"),
 			assistantMessage("assistant-1", "Done."),
 		];
 		const assessment = assessFinishContract({
@@ -1042,12 +883,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		);
 		// A check run after the change stands, and nothing is reported retired.
 		const rechecked = assessFinishContract({
-			sessionEntries: [
-				...mutated.slice(0, -1),
-				toolCall("bash-3", ToolNames.Bash, { command: "npm test" }),
-				toolResult("bash-3", ToolNames.Bash, false),
-				assistantMessage("assistant-1", "Done."),
-			],
+			sessionEntries: [...mutated.slice(0, -1), ...bash("npm test", "bash-3"), assistantMessage("assistant-1", "Done.")],
 			assistantTurnId: "assistant-1",
 			workspaceRoot: process.cwd(),
 		});
@@ -1055,8 +891,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("keeps passes after hook-free git add/commit and invalidates on hooks, amend, env, editors, or worktree git (261)", (t) => {
-		const repo = mkdtempSync(join(tmpdir(), "git-hooks-261-"));
-		t.after(() => rmSync(repo, { recursive: true, force: true }));
+		const repo = workspace(t, "git-hooks-261-");
 		execFileSync("git", ["init", "-q"], { cwd: repo });
 		for (const command of [
 			'git add src/thing.ts && git commit -m "feat: thing" && git log -1',
@@ -1067,8 +902,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		const assessment = assessFinishContract({
 			sessionEntries: [
 				...checkedWindow("npm test"),
-				toolCall("bash-git", ToolNames.Bash, { command: 'git add src/thing.ts && git commit -m "feat: thing"' }),
-				toolResult("bash-git", ToolNames.Bash, false),
+				...bash('git add src/thing.ts && git commit -m "feat: thing"', "bash-git"),
 				assistantMessage("assistant-1", "Done."),
 			],
 			assistantTurnId: "assistant-1",
@@ -1107,8 +941,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "finish-not-run-"));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = workspace(t, "finish-not-run-");
 		// The engine drops an error result's details, so the typed marker rides on the persisted payload.
 		const verified = (payload: Record<string, unknown>) =>
 			standingFailedCheck({
@@ -1182,11 +1015,7 @@ describe("finish contract: only a change that ran in the workspace needs validat
 	});
 
 	it("settles ok/deletion_only when the turn only removed tests, and engages for removed source or a write", () => {
-		const removal = [
-			userMessage("user-1"),
-			toolCall("rm-1", ToolNames.Bash, { command: "rm -r test" }),
-			toolResult("rm-1", ToolNames.Bash, false),
-		];
+		const removal = [userMessage("user-1"), ...bash("rm -r test", "rm-1")];
 		const deleted = assessFinishContract({
 			sessionEntries: [...removal, assistantMessage("assistant-1", "Removed test/.")],
 			assistantTurnId: "assistant-1",
@@ -1196,8 +1025,7 @@ describe("finish contract: only a change that ran in the workspace needs validat
 		const source = assessFinishContract({
 			sessionEntries: [
 				userMessage("user-1"),
-				toolCall("rm-2", ToolNames.Bash, { command: "rm src/util.js" }),
-				toolResult("rm-2", ToolNames.Bash, false),
+				...bash("rm src/util.js", "rm-2"),
 				assistantMessage("assistant-1", "Removed src/util.js."),
 			],
 			assistantTurnId: "assistant-1",
@@ -1206,8 +1034,7 @@ describe("finish contract: only a change that ran in the workspace needs validat
 		const requested = assessFinishContract({
 			sessionEntries: [
 				{ kind: "message", role: "user", turnId: "user-2", payload: { text: "Delete the src folder, then commit." } },
-				toolCall("rm-3", ToolNames.Bash, { command: "rm -rf src" }),
-				toolResult("rm-3", ToolNames.Bash, false),
+				...bash("rm -rf src", "rm-3"),
 				assistantMessage("assistant-2", "Removed src/."),
 			],
 			assistantTurnId: "assistant-2",
@@ -1216,8 +1043,7 @@ describe("finish contract: only a change that ran in the workspace needs validat
 		const edited = assessFinishContract({
 			sessionEntries: [
 				...removal,
-				toolCall("write-1", ToolNames.Write, { path: "src/a.js", content: "x" }),
-				toolResult("write-1", ToolNames.Write, false),
+				...write("src/a.js"),
 				assistantMessage("assistant-1", "Removed test/ and edited src/a.js."),
 			],
 			assistantTurnId: "assistant-1",

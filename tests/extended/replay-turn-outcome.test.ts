@@ -15,7 +15,7 @@ import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/i
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
 import { BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
-import type { SessionEntry } from "../../src/domains/session/entries.js";
+import type { MessageRole, SessionEntry } from "../../src/domains/session/entries.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract, TelemetryView } from "../../src/domains/telemetry/contract.js";
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
@@ -174,22 +174,14 @@ test("the reasoning behind a final answer replays where it streamed, in every st
 	const entries = [
 		{ turnId: "u", parentTurnId: null, timestamp: at(0), kind: "message", role: "user", payload: { text: "Q" } },
 		{ turnId: "a1", parentTurnId: "u", timestamp: at(1), kind: "message", role: "assistant", payload: first },
-		{
-			turnId: "c1",
-			parentTurnId: "a1",
-			timestamp: at(1),
-			kind: "message",
-			role: "tool_call",
-			payload: { name: "read", toolCallId: "read-1", args: { path: "notes.txt" } },
-		},
-		{
-			turnId: "r1",
-			parentTurnId: "c1",
-			timestamp: at(2),
-			kind: "message",
-			role: "tool_result",
-			payload: { toolCallId: "read-1", toolName: "read", result: "notes", isError: false, durationMs: 5 },
-		},
+		message("c1", "a1", at(1), "tool_call", { name: "read", toolCallId: "read-1", args: { path: "notes.txt" } }),
+		message("r1", "c1", at(2), "tool_result", {
+			toolCallId: "read-1",
+			toolName: "read",
+			result: "notes",
+			isError: false,
+			durationMs: 5,
+		}),
 		{ turnId: "a2", parentTurnId: "r1", timestamp: at(3), kind: "message", role: "assistant", payload: last },
 	] as SessionEntry[];
 	for (const style of ["compact", "standard", "detailed"] as const) {
@@ -290,7 +282,33 @@ test("a legacy replayed prompt drops the skill-request preamble the model receiv
 	assert.match(output, /▌ \/skill test-hygiene pin the timers/u);
 });
 
-test("an unknown dynamic tool reads by its persisted action class, live and on replay", () => {
+type Panel = ReturnType<typeof createChatPanel>;
+
+function rows(panel: Panel, width = 120) {
+	return panel
+		.render(width)
+		.map(stripTerminalSequences)
+		.filter((line) => line.length > 0);
+}
+
+function message(
+	turnId: string,
+	parentTurnId: string | null,
+	timestamp: string,
+	role: MessageRole,
+	payload: unknown,
+): SessionEntry {
+	return { kind: "message", turnId, parentTurnId, timestamp, role, payload };
+}
+
+function answer(text = "Answer") {
+	return { role: "assistant" as const, content: [{ type: "text", text }], stopReason: "stop", usage };
+}
+
+function persistedTool(
+	end: Parameters<ReturnType<typeof createTurnPersistence>["appendToolResultTurn"]>[0],
+	args: object,
+) {
 	const persisted: Array<{ kind: string; payload: Record<string, unknown> }> = [];
 	const session = {
 		append(turn: { kind: string; payload: Record<string, unknown> }) {
@@ -308,6 +326,32 @@ test("an unknown dynamic tool reads by its persisted action class, live and on r
 		removeQueuedMirrorEntry: () => {},
 		promptCachePayloadForAssistant: () => ({}),
 	});
+	persistence.appendToolResultTurn(end);
+	const payload = persisted[0]?.payload;
+	assert.ok(payload, "the tool result reached session persistence");
+	const live = createChatPanel({ now: () => Date.parse("2026-09-17T00:00:00Z") });
+	live.applyEvent({
+		type: "tool_execution_start",
+		toolCallId: end.toolCallId,
+		toolName: end.toolName,
+		args,
+	} as ChatLoopEvent);
+	live.applyEvent(end as ChatLoopEvent);
+	// Rendering the ledger on an advancing clock must never invent a tool duration.
+	let clock = Date.parse("2026-09-17T00:00:00Z");
+	const replayed = createChatPanel({ now: () => (clock += 7) });
+	rehydrateChatPanelFromTurns(replayed, [
+		message("turn-0", null, "2026-09-17T00:00:00Z", "tool_call", {
+			name: end.toolName,
+			toolCallId: end.toolCallId,
+			args,
+		}),
+		message("turn-1", "turn-0", "2026-09-17T00:00:01Z", "tool_result", payload),
+	]);
+	return { payload, live: rows(live), replayed: rows(replayed) };
+}
+
+test("an unknown dynamic tool reads by its persisted action class, live and on replay", () => {
 	const args = { stage: "staging" };
 	// Enriched the way the turn runtime enriches every end event it forwards.
 	const result = { content: [{ type: "text", text: "preview deployed" }], details: {} };
@@ -321,62 +365,14 @@ test("an unknown dynamic tool reads by its persisted action class, live and on r
 		resultSummary: toolResultSummary(result),
 		actionClass: "execute",
 	};
-	persistence.appendToolResultTurn(end);
-	assert.equal(persisted[0]?.payload.actionClass, "execute");
-
-	const rowOf = (lines: readonly string[]) =>
-		lines.map(stripTerminalSequences).find((line) => line.includes("deploy_preview"));
-	const live = createChatPanel();
-	live.applyEvent({
-		type: "tool_execution_start",
-		toolCallId: "deploy-1",
-		toolName: "deploy_preview",
-		args,
-	} as ChatLoopEvent);
-	live.applyEvent(end as ChatLoopEvent);
-	const liveRow = rowOf(live.render(120));
-	assert.equal(liveRow, "$ ran deploy_preview · 16B ✓ · 1.2s");
-
-	const replayed = createChatPanel();
-	rehydrateChatPanelFromTurns(replayed, [
-		{
-			turnId: "turn-0",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			kind: "message",
-			role: "tool_call",
-			payload: { name: "deploy_preview", toolCallId: "deploy-1", args },
-		},
-		{
-			turnId: "turn-1",
-			parentTurnId: "turn-0",
-			timestamp: "2026-09-17T00:00:01Z",
-			kind: "message",
-			role: "tool_result",
-			payload: persisted[0]?.payload,
-		},
-	] as SessionEntry[]);
-	assert.equal(rowOf(replayed.render(120)), liveRow);
+	const { payload, live, replayed } = persistedTool(end, args);
+	assert.equal(payload.actionClass, "execute");
+	const rowOf = (lines: string[]) => lines.find((line) => line.includes("deploy_preview"));
+	assert.equal(rowOf(live), "$ ran deploy_preview · 16B ✓ · 1.2s");
+	assert.equal(rowOf(replayed), rowOf(live));
 });
 
 test("a refused skill load reads the same live and on replay, from its persisted refusal", () => {
-	const persisted: Array<{ kind: string; payload: Record<string, unknown> }> = [];
-	const session = {
-		append(turn: { kind: string; payload: Record<string, unknown> }) {
-			persisted.push(turn);
-			return { id: `persisted-${persisted.length}` };
-		},
-		current: () => null,
-	} as unknown as SessionContract;
-	const persistence = createTurnPersistence({
-		state: { lastTurnId: null } as ChatTurnState,
-		session,
-		getSettings: () => ({}) as PancodeSettings,
-		middlewareToolChoice: {} as MiddlewareToolChoiceControl,
-		consumePersistedEcho: () => false,
-		removeQueuedMirrorEntry: () => {},
-		promptCachePayloadForAssistant: () => ({}),
-	});
 	const args = { scope: "skills", name: "tech-spec" };
 	const result = {
 		content: [{ type: "text", text: 'context: skill "tech-spec" requires explicit operator activation.' }],
@@ -390,60 +386,12 @@ test("a refused skill load reads the same live and on replay, from its persisted
 		isError: true,
 		resultSummary: toolResultSummary(result),
 	};
-	persistence.appendToolResultTurn(end);
-
-	// A fixed clock keeps the live row's optional duration out of this replay
-	// parity check, even when the suite pauses between start and end events.
-	const live = createChatPanel({ now: () => Date.parse("2026-09-17T00:00:00Z") });
-	live.applyEvent({ type: "tool_execution_start", toolCallId: "load-1", toolName: "context", args } as ChatLoopEvent);
-	live.applyEvent(end as ChatLoopEvent);
-	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
-	assert.deepEqual(plain(live.render(120)), ["§ skill tech-spec not loaded · manual-only: /skill tech-spec ✗ failed"]);
-
-	// The replay clock advances on every read, as a slow runner's does. A
-	// replayed row may only state a duration the ledger recorded, never the
-	// time rehydration itself took.
-	let replayClock = Date.parse("2026-09-17T00:00:00Z");
-	const replayed = createChatPanel({ now: () => (replayClock += 7) });
-	rehydrateChatPanelFromTurns(replayed, [
-		{
-			turnId: "turn-0",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			kind: "message",
-			role: "tool_call",
-			payload: { name: "context", toolCallId: "load-1", args },
-		},
-		{
-			turnId: "turn-1",
-			parentTurnId: "turn-0",
-			timestamp: "2026-09-17T00:00:01Z",
-			kind: "message",
-			role: "tool_result",
-			payload: persisted[0]?.payload,
-		},
-	] as SessionEntry[]);
-	assert.deepEqual(plain(replayed.render(120)), plain(live.render(120)));
+	const { live, replayed } = persistedTool(end, args);
+	assert.deepEqual(live, ["§ skill tech-spec not loaded · manual-only: /skill tech-spec ✗ failed"]);
+	assert.deepEqual(replayed, live);
 });
 
 test("a finish the completion protocol refused leaves no transcript row, live or on replay; the session keeps it (R2-F15)", () => {
-	const persisted: Array<{ kind: string; payload: Record<string, unknown> }> = [];
-	const session = {
-		append(turn: { kind: string; payload: Record<string, unknown> }) {
-			persisted.push(turn);
-			return { id: `persisted-${persisted.length}` };
-		},
-		current: () => null,
-	} as unknown as SessionContract;
-	const persistence = createTurnPersistence({
-		state: { lastTurnId: null } as ChatTurnState,
-		session,
-		getSettings: () => ({}) as PancodeSettings,
-		middlewareToolChoice: {} as MiddlewareToolChoiceControl,
-		consumePersistedEcho: () => false,
-		removeQueuedMirrorEntry: () => {},
-		promptCachePayloadForAssistant: () => ({}),
-	});
 	const args = { state: "done" };
 	const refusal =
 		finishSiblingRefusal({ name: "finish", arguments: args }, { content: [{ type: "toolCall" }, { type: "toolCall" }] })
@@ -458,36 +406,11 @@ test("a finish the completion protocol refused leaves no transcript row, live or
 		resultSummary: toolResultSummary(result),
 		protocolRetry: true as const,
 	};
-	persistence.appendToolResultTurn(end);
-	assert.equal(persisted[0]?.payload.protocolRetry, true);
-	assert.deepEqual(persisted[0]?.payload.result, result);
-
-	const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).filter((line) => line.length > 0);
-	const live = createChatPanel();
-	live.applyEvent({ type: "tool_execution_start", toolCallId: "finish-1", toolName: "finish", args } as ChatLoopEvent);
-	live.applyEvent(end as ChatLoopEvent);
-	assert.deepEqual(plain(live.render(120)), []);
-
-	const replayed = createChatPanel();
-	rehydrateChatPanelFromTurns(replayed, [
-		{
-			turnId: "turn-0",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			kind: "message",
-			role: "tool_call",
-			payload: { name: "finish", toolCallId: "finish-1", args },
-		},
-		{
-			turnId: "turn-1",
-			parentTurnId: "turn-0",
-			timestamp: "2026-09-17T00:00:01Z",
-			kind: "message",
-			role: "tool_result",
-			payload: persisted[0]?.payload,
-		},
-	] as SessionEntry[]);
-	assert.deepEqual(plain(replayed.render(120)), []);
+	const { payload, live, replayed } = persistedTool(end, args);
+	assert.equal(payload.protocolRetry, true);
+	assert.deepEqual(payload.result, result);
+	assert.deepEqual(live, []);
+	assert.deepEqual(replayed, []);
 });
 
 test("a replayed receipt states the duration, cold-cache reasons and end time the live one did", (t) => {
@@ -497,17 +420,7 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 	const turnCall = (turnId: string, cacheRead = 0) =>
 		telemetryCall("replay-receipt", { turnId, usage: { input: 7, output: 5, cacheRead }, usd: null });
 	const view = telemetryViewOf("replay-receipt", [...turnCall("u"), ...turnCall("u2")]);
-	const plainRows = (panel: ReturnType<typeof createChatPanel>) =>
-		panel
-			.render(120)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0);
-	const final = {
-		role: "assistant" as const,
-		content: [{ type: "text", text: "Answer" }],
-		stopReason: "stop",
-		usage,
-	};
+	const final = answer();
 	// Live: the run measures its own clock, and the chat loop's footer cache
 	// notice hands the transcript the reasons it expected a cold cache for. The
 	// loop consumes those reasons just before it prompts, so the notice lands
@@ -528,7 +441,7 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 	live.applyEvent({ type: "message_end", message: final } as unknown as ChatLoopEvent);
 	clock += 5_000;
 	live.applyEvent({ type: "agent_end", messages: [final] } as unknown as ChatLoopEvent);
-	const liveRows = plainRows(live);
+	const liveRows = rows(live);
 	assert.equal(liveRows.at(-1), "✓ Done · 5.0s · in 7 · out 5 · prompt read again after a prompt rebuild · 18:42");
 	// The reasons belong to that run alone: the next one, a queued follow-up
 	// here, starts warm.
@@ -536,39 +449,28 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 	live.applyEvent({ type: "message_start", message: { role: "assistant", content: [] } } as unknown as ChatLoopEvent);
 	live.applyEvent({ type: "message_end", message: final } as unknown as ChatLoopEvent);
 	live.applyEvent({ type: "agent_end", messages: [final] } as unknown as ChatLoopEvent);
-	assert.equal(plainRows(live).at(-1), "✓ Done · 0ms · in 7 · out 5 · 18:42");
+	assert.equal(rows(live).at(-1), "✓ Done · 0ms · in 7 · out 5 · 18:42");
 	assert.doesNotMatch(liveRows.join("\n"), /cache may be cold/u, "the notice itself stays in the footer");
 
 	// Replay: the same facts from the ledger's timestamps and prompt-cache record.
 	// The replay reads the ledger's end, not its own clock, which runs later the same local day.
 	const ledger = [
-		{
-			turnId: "u",
-			parentTurnId: null,
-			timestamp: "2026-09-17T23:42:00.000Z",
-			kind: "message",
-			role: "user",
-			payload: { text: "Question" },
-		},
-		{
-			turnId: "a",
-			parentTurnId: "u",
-			timestamp: "2026-09-17T23:42:05.000Z",
-			kind: "message",
-			role: "assistant",
-			payload: {
-				...final,
-				promptCache: { input: 7, cacheRead: 0, cacheWrite: 0, expectedColdReasons: ["prompt_recompiled"] },
-			},
-		},
-	] as SessionEntry[];
-	const replayed = createChatPanel({
-		now: () => Date.parse("2026-09-18T01:00:00Z"),
-		getOutputStyle: () => "detailed",
-		getTelemetry: () => view,
-	});
-	rehydrateChatPanelFromTurns(replayed, ledger);
-	assert.equal(plainRows(replayed).at(-1), liveRows.at(-1));
+		message("u", null, "2026-09-17T23:42:00.000Z", "user", { text: "Question" }),
+		message("a", "u", "2026-09-17T23:42:05.000Z", "assistant", {
+			...final,
+			promptCache: { input: 7, cacheRead: 0, cacheWrite: 0, expectedColdReasons: ["prompt_recompiled"] },
+		}),
+	];
+	const replayReceipt = (at: string, telemetry: TelemetryView, entries = ledger) => {
+		const panel = createChatPanel({
+			now: () => Date.parse(at),
+			getOutputStyle: () => "detailed",
+			getTelemetry: () => telemetry,
+		});
+		rehydrateChatPanelFromTurns(panel, entries);
+		return rows(panel).at(-1);
+	};
+	assert.equal(replayReceipt("2026-09-18T01:00:00Z", view), liveRows.at(-1));
 	// After /fork the copied turn's calls stay in the parent's journal; the child's receipt still states them.
 	const forkView = telemetryViewOf("replay-fork", [], new Map(), {
 		sessionId: "replay-receipt",
@@ -576,81 +478,47 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 		turnId: "a",
 		at: "2026-09-17T23:42:05.000Z",
 	});
-	const forked = createChatPanel({
-		now: () => Date.parse("2026-09-18T01:00:00Z"),
-		getOutputStyle: () => "detailed",
-		getTelemetry: () => forkView,
-	});
-	rehydrateChatPanelFromTurns(forked, ledger);
-	assert.equal(plainRows(forked).at(-1), liveRows.at(-1));
+	assert.equal(replayReceipt("2026-09-18T01:00:00Z", forkView), liveRows.at(-1));
 	// Resumed on a later day, the receipt names the day the turn ended.
-	const resumed = createChatPanel({
-		now: () => Date.parse("2026-09-19T15:00:00Z"),
-		getOutputStyle: () => "detailed",
-		getTelemetry: () => view,
-	});
-	rehydrateChatPanelFromTurns(resumed, ledger);
 	assert.equal(
-		plainRows(resumed).at(-1),
+		replayReceipt("2026-09-19T15:00:00Z", view),
 		"✓ Done · 5.0s · in 7 · out 5 · prompt read again after a prompt rebuild · Sep 17 18:42",
 	);
 
 	// A cache that served tokens was not cold: the receipt states the reuse instead.
 	const warmView = telemetryViewOf("replay-receipt", turnCall("u", 68_608));
-	const warm = createChatPanel({
-		now: () => Date.parse("2026-09-17T12:00:00Z"),
-		getOutputStyle: () => "detailed",
-		getTelemetry: () => warmView,
-	});
-	const cached = { ...final, usage: { ...usage, cacheRead: 68_608 } };
-	rehydrateChatPanelFromTurns(warm, [
-		{
-			turnId: "u",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			kind: "message",
-			role: "user",
-			payload: { text: "Q" },
-		},
-		{
-			turnId: "a",
-			parentTurnId: "u",
-			timestamp: "2026-09-17T00:01:36Z",
-			kind: "message",
-			role: "assistant",
-			payload: { ...cached, promptCache: { expectedColdReasons: ["dispatch"] } },
-		},
-	] as SessionEntry[]);
-	assert.equal(plainRows(warm).at(-1), "✓ Done · 1m36s · in 7 · out 5 · cached 68.6k · Sep 16 19:01");
+	const warm = replayReceipt("2026-09-17T12:00:00Z", warmView, [
+		message("u", null, "2026-09-17T00:00:00Z", "user", { text: "Q" }),
+		message("a", "u", "2026-09-17T00:01:36Z", "assistant", {
+			...final,
+			usage: { ...usage, cacheRead: 68_608 },
+			promptCache: { expectedColdReasons: ["dispatch"] },
+		}),
+	]);
+	assert.equal(warm, "✓ Done · 1m36s · in 7 · out 5 · cached 68.6k · Sep 16 19:01");
 });
+
+function receiptHistory(sessionId: string, count: number, output: number) {
+	const final = answer();
+	const ledger = Array.from({ length: count }, (_, turn) => {
+		const minute = `2026-09-17T10:${String(turn).padStart(2, "0")}`;
+		return [
+			message(`u${turn}`, turn === 0 ? null : `a${turn - 1}`, `${minute}:00.000Z`, "user", { text: `Question ${turn}` }),
+			message(`a${turn}`, `u${turn}`, `${minute}:05.000Z`, "assistant", final),
+		];
+	}).flat();
+	const turnCalls = Array.from({ length: count }, (_, turn) =>
+		telemetryCall(sessionId, { turnId: `u${turn}`, usage: { input: 7, output: output + turn }, usd: null }),
+	).flat();
+	return { ledger, turnCalls };
+}
 
 test("a resume's replayed receipts read their spend in idle steps, newest first, and end as the synchronous read", (t) => {
 	pinZone(t, "UTC");
 	// Each step reads until its 3 ms deadline; a clock one tick per read lets a step stop part way through.
 	let tick = 0;
 	t.mock.method(performance, "now", () => (tick += 1));
-	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
-	const ledger = Array.from({ length: 6 }, (_, turn) => [
-		{
-			turnId: `u${turn}`,
-			parentTurnId: turn === 0 ? null : `a${turn - 1}`,
-			timestamp: `2026-09-17T10:0${turn}:00.000Z`,
-			kind: "message",
-			role: "user",
-			payload: { text: `Question ${turn}` },
-		},
-		{
-			turnId: `a${turn}`,
-			parentTurnId: `u${turn}`,
-			timestamp: `2026-09-17T10:0${turn}:05.000Z`,
-			kind: "message",
-			role: "assistant",
-			payload: final,
-		},
-	]).flat() as SessionEntry[];
-	const turnCalls = Array.from({ length: 6 }, (_, turn) =>
-		telemetryCall("idle-receipts", { turnId: `u${turn}`, usage: { input: 7, output: 100 + turn }, usd: null }),
-	).flat();
+	const { ledger, turnCalls } = receiptHistory("idle-receipts", 6, 100);
 	const first = telemetryViewOf("idle-receipts", turnCalls);
 	// The journal grows between views: a later call lands, the six turns' settled calls stay what they were.
 	const second = telemetryViewOf("idle-receipts", [
@@ -734,29 +602,7 @@ test("regular-mode scrollback receipts stage pre-renders across idle steps and c
 	pinZone(t, "UTC");
 	let tick = 0;
 	t.mock.method(performance, "now", () => (tick += 1));
-	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
-	const turns = 16;
-	const ledger = Array.from({ length: turns }, (_, turn) => [
-		{
-			turnId: `u${turn}`,
-			parentTurnId: turn === 0 ? null : `a${turn - 1}`,
-			timestamp: `2026-09-17T10:${String(turn).padStart(2, "0")}:00.000Z`,
-			kind: "message",
-			role: "user",
-			payload: { text: `Question ${turn}` },
-		},
-		{
-			turnId: `a${turn}`,
-			parentTurnId: `u${turn}`,
-			timestamp: `2026-09-17T10:${String(turn).padStart(2, "0")}:05.000Z`,
-			kind: "message",
-			role: "assistant",
-			payload: final,
-		},
-	]).flat() as SessionEntry[];
-	const turnCalls = Array.from({ length: turns }, (_, turn) =>
-		telemetryCall("scrollback-receipts", { turnId: `u${turn}`, usage: { input: 7, output: 200 + turn }, usd: null }),
-	).flat();
+	const { ledger, turnCalls } = receiptHistory("scrollback-receipts", 16, 200);
 	const merged = telemetryViewOf("scrollback-receipts", turnCalls);
 	const seedingView: TelemetryView = Object.defineProperty(Object.create(merged), "seeding", { value: true });
 	const now = () => Date.parse("2026-09-17T12:00:00Z");
@@ -886,13 +732,8 @@ test("regular-mode scrollback receipts stage pre-renders across idle steps and c
 
 test("a resumed receipt states the duration the live run measured, not the gap between its ledger rows (bt-deep 8)", (t) => {
 	pinZone(t, "UTC");
-	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
-	const receipt = (panel: ReturnType<typeof createChatPanel>) =>
-		panel
-			.render(120)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0)
-			.at(-1);
+	const final = answer();
+	const receipt = (panel: Panel) => rows(panel).at(-1);
 	let clock = Date.parse("2026-09-17T12:00:00.000Z");
 	const recorded: Array<{ turnId: string; elapsedMs: number }> = [];
 	const live = createChatPanel({ now: () => clock, recordTurnTiming: (fields) => recorded.push(fields) });
@@ -904,22 +745,8 @@ test("a resumed receipt states the duration the live run measured, not the gap b
 	live.applyEvent({ type: "agent_end", messages: [final] } as unknown as ChatLoopEvent);
 	assert.deepEqual(recorded, [{ turnId: "u", elapsedMs: 5_900 }]);
 	const ledger = [
-		{
-			turnId: "u",
-			parentTurnId: null,
-			timestamp: "2026-09-17T12:00:00.100Z",
-			kind: "message",
-			role: "user",
-			payload: { text: "Question" },
-		},
-		{
-			turnId: "a",
-			parentTurnId: "u",
-			timestamp: "2026-09-17T12:00:05.800Z",
-			kind: "message",
-			role: "assistant",
-			payload: final,
-		},
+		message("u", null, "2026-09-17T12:00:00.100Z", "user", { text: "Question" }),
+		message("a", "u", "2026-09-17T12:00:05.800Z", "assistant", final),
 		{
 			turnId: "t",
 			parentTurnId: "a",
@@ -941,17 +768,12 @@ test("a receipt's clock follows the time locale, and a receipt rendered before m
 	pinZone(t, "America/Chicago", "en_US.UTF-8");
 	let clock = Date.parse("2026-09-17T23:42:00Z");
 	const panel = createChatPanel({ now: () => clock, getOutputStyle: () => "detailed" });
-	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
+	const final = answer();
 	panel.appendUser("Question");
 	panel.applyEvent({ type: "agent_start", turnId: "u" } as ChatLoopEvent);
 	panel.applyEvent({ type: "message_end", message: final } as unknown as ChatLoopEvent);
 	panel.applyEvent({ type: "agent_end", messages: [final] } as unknown as ChatLoopEvent);
-	const receipt = () =>
-		panel
-			.render(120)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0)
-			.at(-1);
+	const receipt = () => rows(panel).at(-1);
 	assert.match(receipt() ?? "", / · 6:42\sPM$/u);
 	// Nothing changed but the local day: the settled receipt is not served from the cache.
 	clock = Date.parse("2026-09-18T06:00:00Z");
@@ -960,11 +782,6 @@ test("a receipt's clock follows the time locale, and a receipt rendered before m
 
 test("a middleware reminder reads the same live and on replay, and a skill activation adds no line", () => {
 	const message = "[PanCode] This turn used 9+ read-only exploration calls without a successful Scout dispatch.";
-	const rows = (panel: ReturnType<typeof createChatPanel>) =>
-		panel
-			.render(60)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0);
 	const live = createChatPanel();
 	live.applyEvent({
 		type: "notice",
@@ -1001,9 +818,9 @@ test("a middleware reminder reads the same live and on replay, and a skill activ
 		},
 	] as SessionEntry[]);
 	// Text written to the model keeps one row in the operator's transcript; /view holds the rest.
-	assert.deepEqual(rows(live), ["i Reminder to the model · This turn used 9+ read-on… · /view"]);
-	assert.deepEqual(rows(replayed), rows(live));
-	assert.doesNotMatch(rows(replayed).join("\n"), /\[skill\]/u);
+	assert.deepEqual(rows(live, 60), ["i Reminder to the model · This turn used 9+ read-on… · /view"]);
+	assert.deepEqual(rows(replayed, 60), rows(live, 60));
+	assert.doesNotMatch(rows(replayed, 60).join("\n"), /\[skill\]/u);
 });
 
 // A memory note is an advisory: a titled callout at every width, the same live and
@@ -1013,11 +830,6 @@ test("a memory note renders as a titled callout without refs at 40 through 200 c
 	const message =
 		"Memory: [tm-p-1] you already tried `pnpm test` at step 4 and it failed twice ([tm-p-1], [tm-p-2]) because the fixture home was missing.";
 	for (const width of [40, 60, 80, 120, 200]) {
-		const rows = (panel: ReturnType<typeof createChatPanel>) =>
-			panel
-				.render(width)
-				.map(stripTerminalSequences)
-				.filter((line) => line.length > 0);
 		const live = createChatPanel();
 		live.applyEvent({
 			type: "notice",
@@ -1038,8 +850,8 @@ test("a memory note renders as a titled callout without refs at 40 through 200 c
 			}) as SessionEntry;
 		const replayed = createChatPanel();
 		rehydrateChatPanelFromTurns(replayed, [entry({ message, severity: "advisory", source: "memory" })]);
-		const text = rows(live).join("\n");
-		assert.match(rows(live)[0] ?? "", /^i Memory ─+$/u, `${width}`);
+		const text = rows(live, width).join("\n");
+		assert.match(rows(live, width)[0] ?? "", /^i Memory ─+$/u, `${width}`);
 		const sentence = text.replace(/[│┌┐└┘─]/gu, " ").replace(/\s+/gu, " ");
 		assert.match(
 			sentence,
@@ -1047,39 +859,27 @@ test("a memory note renders as a titled callout without refs at 40 through 200 c
 		);
 		assert.doesNotMatch(text, /tm-p-|Memory:/u);
 		assert.ok(
-			rows(live).every((line) => line.length <= width),
+			rows(live, width).every((line) => line.length <= width),
 			`${width}: a row exceeds the terminal`,
 		);
-		assert.deepEqual(rows(replayed), rows(live));
+		assert.deepEqual(rows(replayed, width), rows(live, width));
 	}
 });
 
 test("a replayed act states the age its ledger entry records in /view, not the age of the resume", () => {
 	const entries = [
-		{
-			turnId: "turn-0",
-			parentTurnId: null,
-			timestamp: "2026-09-17T00:00:00Z",
-			kind: "message",
-			role: "user",
-			payload: { text: "run the tests" },
-		},
-		{
-			turnId: "turn-1",
-			parentTurnId: "turn-0",
-			timestamp: "2026-09-17T00:01:00Z",
-			kind: "message",
-			role: "tool_call",
-			payload: { name: "bash", toolCallId: "b1", args: { command: "npm test" } },
-		},
-		{
-			turnId: "turn-2",
-			parentTurnId: "turn-1",
-			timestamp: "2026-09-17T00:01:02Z",
-			kind: "message",
-			role: "tool_result",
-			payload: { toolCallId: "b1", toolName: "bash", result: "ok", isError: false },
-		},
+		message("turn-0", null, "2026-09-17T00:00:00Z", "user", { text: "run the tests" }),
+		message("turn-1", "turn-0", "2026-09-17T00:01:00Z", "tool_call", {
+			name: "bash",
+			toolCallId: "b1",
+			args: { command: "npm test" },
+		}),
+		message("turn-2", "turn-1", "2026-09-17T00:01:02Z", "tool_result", {
+			toolCallId: "b1",
+			toolName: "bash",
+			result: "ok",
+			isError: false,
+		}),
 		{
 			turnId: "turn-3",
 			parentTurnId: "turn-2",
@@ -1335,48 +1135,53 @@ test("/export reports a workspace file by its relative path, after a notice that
 	}
 });
 
-test("a collected block is persisted before the first model call while operator text stays raw", async () => {
+function chatSession(id: string, now: () => number = Date.now) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	const context = dispatchStubContext({ settings });
+	const stub = dispatchStubContext({ settings });
 	const connection = settings.connections[0];
 	assert.ok(connection);
 	settings.chat.connection = connection.id;
 	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	const entries: SessionEntry[] = [];
 	let leaf: string | null = null;
+	const stamped = (fields: object, turnId: string) =>
+		({ ...fields, turnId, timestamp: new Date(now()).toISOString() }) as SessionEntry;
 	const session = {
-		current: () => ({ id: "orientation-session", cwd: process.cwd() }),
+		current: () => ({ id, cwd: process.cwd() }),
 		pendingCreate: () => null,
 		tree: () => ({ leafId: leaf }),
 		leafId: () => leaf,
-		append(turn: Parameters<SessionContract["append"]>[0]) {
-			const id = turn.id ?? `turn-${entries.length + 1}`;
-			leaf = id;
-			entries.push({
-				kind: "message",
-				turnId: id,
-				parentTurnId: turn.parentId,
-				timestamp: new Date().toISOString(),
-				role: turn.kind,
-				payload: turn.payload,
-			} as SessionEntry);
-			return { id };
+		append(turn: TurnInput) {
+			leaf = turn.id ?? `turn-${entries.length + 1}`;
+			entries.push(
+				stamped({ kind: "message", parentTurnId: turn.parentId, role: turn.kind, payload: turn.payload }, leaf),
+			);
+			return { id: leaf };
 		},
 		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-			const row = { ...entry, turnId: `entry-${entries.length + 1}`, timestamp: new Date().toISOString() } as SessionEntry;
-			entries.push(row);
-			return row;
+			entries.push(stamped(entry, `entry-${entries.length + 1}`));
+			return entries.at(-1);
 		},
 	} as unknown as SessionContract;
+	return {
+		entries,
+		deps: {
+			getSettings: () => settings,
+			providers: stub.getContract("providers") as ProvidersContract,
+			knownConnections: () => new Set([connection.id]),
+			session,
+			readSessionEntries: () => entries,
+		},
+	};
+}
+
+test("a collected block is persisted before the first model call while operator text stays raw", async () => {
+	const { entries, deps } = chatSession("orientation-session");
 	const block = "[Collected]\nfinished batch results";
 	let submitted = "";
 	const loop = createChatLoop({
-		getSettings: () => settings,
-		providers: context.getContract("providers") as ProvidersContract,
-		knownConnections: () => new Set([connection.id]),
-		session,
-		readSessionEntries: () => entries,
+		...deps,
 		turnControl: {
 			async run(input) {
 				assert.equal(entries.filter((entry) => entry.kind === "message" && entry.role === "user").length, 0);
@@ -1518,12 +1323,7 @@ test("a receipt whose run ended before its last call was folded settles on the t
 		},
 	};
 	const panel = createChatPanel({ getOutputStyle: () => "detailed", getTelemetry: () => view, now: () => 0 });
-	const receipt = () =>
-		panel
-			.render(120)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0)
-			.at(-1);
+	const receipt = () => rows(panel).at(-1);
 	panel.appendUser("Question");
 	panel.applyEvent({ type: "agent_start", turnId: "u" } as ChatLoopEvent);
 	for (const value of messages) {
@@ -1595,12 +1395,7 @@ test("a narrow receipt keeps the cached share beside the amounts it is part of (
 		panel.applyEvent({ type: "message_end", message: value } as unknown as ChatLoopEvent);
 	}
 	panel.applyEvent({ type: "agent_end", messages } as unknown as ChatLoopEvent);
-	const receipt = (width: number) =>
-		panel
-			.render(width)
-			.map(stripTerminalSequences)
-			.filter((line) => line.length > 0)
-			.at(-1);
+	const receipt = (width: number) => rows(panel, width).at(-1);
 	assert.equal(receipt(120), "✓ Done · 0ms · 2 calls · in 40.0k · out 8.0k · cached 100k · 00:00");
 	// Too narrow for every fact: the call count yields before `cached`, the rest of the prompt beside `in`.
 	assert.equal(receipt(60), "✓ Done · 0ms · in 40.0k · out 8.0k · cached 100k · 00:00");
@@ -1613,14 +1408,7 @@ test("a replayed receipt says the turn ended with workers still running when the
 	pinZone(t, "UTC");
 	const answer = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage });
 	const ledger = [
-		{
-			kind: "message",
-			role: "user",
-			turnId: "u1",
-			parentTurnId: null,
-			timestamp: "2026-09-17T11:00:00.000Z",
-			payload: "Go",
-		},
+		message("u1", null, "2026-09-17T11:00:00.000Z", "user", "Go"),
 		{
 			kind: "workerRun",
 			turnId: "w1",
@@ -1632,30 +1420,9 @@ test("a replayed receipt says the turn ended with workers still running when the
 			agentId: "coder",
 			runtime: { kind: "pancode", connectionId: "local", wireModelId: "worker-model" },
 		},
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "a1",
-			parentTurnId: "w1",
-			timestamp: "2026-09-17T11:00:03.000Z",
-			payload: answer("Dispatched"),
-		},
-		{
-			kind: "message",
-			role: "user",
-			turnId: "u2",
-			parentTurnId: "a1",
-			timestamp: "2026-09-17T11:01:00.000Z",
-			payload: "And?",
-		},
-		{
-			kind: "message",
-			role: "assistant",
-			turnId: "a2",
-			parentTurnId: "u2",
-			timestamp: "2026-09-17T11:01:02.000Z",
-			payload: answer("It finished"),
-		},
+		message("a1", "w1", "2026-09-17T11:00:03.000Z", "assistant", answer("Dispatched")),
+		message("u2", "a1", "2026-09-17T11:01:00.000Z", "user", "And?"),
+		message("a2", "u2", "2026-09-17T11:01:02.000Z", "assistant", answer("It finished")),
 	] as SessionEntry[];
 	const receipts = (durationMs: number) => {
 		const panel = createChatPanel({ getOutputStyle: () => "standard" });
@@ -1770,35 +1537,8 @@ test("a finish declaring partly_done or not_done settles that receipt, live and 
 });
 
 test("a steered run's receipt sums every call under the turn it started under, live and on replay (304)", async () => {
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.prewarm = false;
-	const context = dispatchStubContext({ settings });
-	const connection = settings.connections[0];
-	assert.ok(connection);
-	settings.chat.connection = connection.id;
-	settings.chat.model = connection.defaultModel ?? "gpt-4o";
-	const entries: SessionEntry[] = [];
-	let leaf: string | null = null;
 	let clock = Date.parse("2026-09-17T23:42:00.000Z");
-	const stamped = (fields: object, turnId: string) =>
-		({ ...fields, turnId, timestamp: new Date(clock).toISOString() }) as SessionEntry;
-	const session = {
-		current: () => ({ id: "steered", cwd: process.cwd() }),
-		pendingCreate: () => null,
-		tree: () => ({ leafId: leaf }),
-		leafId: () => leaf,
-		append(turn: TurnInput) {
-			leaf = turn.id ?? `turn-${entries.length + 1}`;
-			entries.push(
-				stamped({ kind: "message", parentTurnId: turn.parentId, role: turn.kind, payload: turn.payload }, leaf),
-			);
-			return { id: leaf };
-		},
-		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-			entries.push(stamped(entry, `entry-${entries.length + 1}`));
-			return entries.at(-1);
-		},
-	} as unknown as SessionContract;
+	const { entries, deps } = chatSession("steered", () => clock);
 	const journals = createSessionJournals(pancodeStateDir(), () => {
 		throw new Error("fixture journal unavailable");
 	});
@@ -1806,11 +1546,7 @@ test("a steered run's receipt sums every call under the turn it started under, l
 	const panel = () => createChatPanel({ now: () => clock, getOutputStyle: () => "detailed", getTelemetry: () => view });
 	const live = panel();
 	const loop = createChatLoop({
-		getSettings: () => settings,
-		providers: context.getContract("providers") as ProvidersContract,
-		knownConnections: () => new Set([connection.id]),
-		session,
-		readSessionEntries: () => entries,
+		...deps,
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" });
