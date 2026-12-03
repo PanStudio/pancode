@@ -32,10 +32,14 @@
  * This projection drops the two per-delta cumulative snapshots and keeps the
  * incremental `delta` plus the structural discriminants (`type`,
  * `contentIndex`), collapsing worker stdout back to linear size while
- * preserving every consumer contract. Every non-`message_update` event
- * (including the load-bearing `message_end`/`agent_end` transcripts and every
- * `pancode_*` event) passes through byte-identical, so unknown-event passthrough
- * and terminal reconstruction are unaffected.
+ * preserving every consumer contract.
+ *
+ * Three boundary frames repeat messages `message_end` and `tool_execution_end`
+ * already carried: `message_start`, `turn_end`, and `agent_end` with the whole
+ * transcript. The dispatch host reads only their type, so they cross bare.
+ * `agent_end` is a worker's last frame and stood unsent when the exit drain
+ * began (444 KB after twelve tool rounds), failing the run on a busy host
+ * (#425). Every other event passes through byte-identical.
  */
 
 import type { AgentEvent } from "../engine/types.js";
@@ -45,14 +49,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
+/** Per frame type, the message copies no worker-stdout consumer reads. */
+const UNREAD_COPIES = new Map<unknown, ReadonlyArray<string>>([
+	["message_update", ["message"]],
+	["message_start", ["message"]],
+	["turn_end", ["message", "toolResults"]],
+	["agent_end", ["messages"]],
+]);
+
 export function projectWorkerEventForStdout(event: AgentEvent | PancodeWorkerEvent): unknown {
-	if (!isRecord(event) || event.type !== "message_update") return event;
-	// Drop the top-level cumulative AgentMessage snapshot.
-	const { message: _message, assistantMessageEvent, ...rest } = event as Record<string, unknown>;
-	if (!isRecord(assistantMessageEvent)) return rest;
-	// Drop the nested cumulative AssistantMessage snapshot, keep the rest
-	// (`type`, `contentIndex`, `delta`, and any once-per-block fields such as
-	// `content`/`toolCall` that are not re-emitted per delta).
-	const { partial: _partial, ...slimAssistantMessageEvent } = assistantMessageEvent;
-	return { ...rest, assistantMessageEvent: slimAssistantMessageEvent };
+	const unread = isRecord(event) ? UNREAD_COPIES.get(event.type) : undefined;
+	if (unread === undefined) return event;
+	const slim = Object.fromEntries(Object.entries(event).filter(([key]) => !unread.includes(key)));
+	if (!isRecord(slim.assistantMessageEvent)) return slim;
+	// Drop the nested cumulative snapshot; `delta` and the once-per-block fields stay.
+	const { partial: _partial, ...slimAssistantMessageEvent } = slim.assistantMessageEvent;
+	return { ...slim, assistantMessageEvent: slimAssistantMessageEvent };
 }

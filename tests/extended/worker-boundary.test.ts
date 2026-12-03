@@ -228,6 +228,18 @@ describe("worker boundary", () => {
 			type: "message_update",
 			assistantMessageEvent: { type: "text_delta", delta: "tail" },
 		});
+		// The closing frame crosses as a boundary: a transcript left unsent at exit failed the run on a busy host.
+		const { message } = update;
+		deepStrictEqual(
+			[
+				{ type: "message_start", message },
+				{ type: "turn_end", message, toolResults: [message] },
+				{ type: "agent_end", messages: [message] },
+			].map((event) => projectWorkerEventForStdout(event as never)),
+			[{ type: "message_start" }, { type: "turn_end" }, { type: "agent_end" }],
+		);
+		const end = { type: "message_end", message };
+		strictEqual(projectWorkerEventForStdout(end as never), end);
 		const queue = createBoundedEventQueue(2);
 		queue.push({ type: "message_update", delta: "old" });
 		queue.push({ type: "message_end", message: { content: "sealed result" } });
