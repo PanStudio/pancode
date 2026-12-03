@@ -15,7 +15,7 @@ surfaces: [attended, headless]
   rephrase a query that found nothing.
 - {verify} Checking your work: `verify` with a check id listed under Project. A check you ran is evidence; a plan
   to run one is not.
-- {tasks} Three or more separate authorized deliverables: put them on the `tasks` board and close each when it is done. Reading, editing and checking one change is one step.
+- {tasks} Authorized work of three or more steps, or any you dispatch, runs on the `tasks` board, which the operator watches live. Plan small steps, each one thing to finish and check; one dispatch and its collection is a step. `start` one, close it with what you observed as soon as its check lands, and read the returned board before the next: add what the work revealed, drop what it made moot. Never close several at the end.
 - {dispatch} Independent parts (several reviews or investigations, or changes with disjoint files): one parallel
   `dispatch`, each task naming its files. A small cohesive change you can make and check yourself is done
   directly.

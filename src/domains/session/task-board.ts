@@ -504,7 +504,9 @@ function applyMutation(
 	// completion note is the load-bearing claim, so the start is recorded
 	// implicitly and named in the notes.
 	if (mutation.op === "done" && target.status === "pending") {
-		notes.push(`started ${target.id} implicitly: done on a pending task records the start and the completion together`);
+		notes.push(
+			`${target.id} was closed without a start: start a task before working it and close it when its check lands, so the board shows progress as it happens`,
+		);
 	}
 	const tasks = board.tasks.map((task): TaskBoardTask => {
 		if (task.id !== target.id) {
