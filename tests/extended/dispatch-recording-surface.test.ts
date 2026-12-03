@@ -174,15 +174,17 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 	const link = join(env.dir, "link");
 	symlinkSync(sibling, link);
 	writeFileSync(join(sibling, "input.txt"), "sibling evidence\n");
+	const workspaceRuns: string[][] = [];
 	const context = dispatchStubContext();
 	const bundle = makeDispatchBundle(context, {
 		journalRunEvents: false,
-		spawnWorker: () => ({
+		spawnWorker: (spec, options) => ({
 			pid: null,
 			heartbeatAt: { current: Date.now(), monotonic: performance.now() },
 			abort() {},
 			promise: Promise.resolve({ exitCode: 0, signal: null }),
 			events: (async function* () {
+				if (options?.cwd === host) workspaceRuns.push([...spec.envelope.read.outside]);
 				const content = JSON.stringify({
 					findings: [{ claim: "sibling evidence", path: "input.txt", line: 1 }],
 					needsSplit: false,
@@ -198,6 +200,7 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 	try {
 		const approvals: string[] = [];
 		const approvalTasks: unknown[] = [];
+		let denied: string | null = null;
 		const tool = createDispatchTool({
 			dispatch: bundle.contract,
 			getAutonomy: () => "yolo",
@@ -205,15 +208,16 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 			approveExternalRead: async (root, _options, task) => {
 				approvals.push(root);
 				approvalTasks.push(task);
-				return { requestId: "approval-1", requestedBy: "operator" };
+				return root === denied ? null : { requestId: "approval-1", requestedBy: "operator" };
 			},
 			getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
 		});
-		const scout = { agent: "scout", mode: "parallel", intent: { read_roots: [`${link}/`] } };
+		// Only cwd places a Scout in an outside checkout; an absolute read root would be read beside the workspace.
+		const scout = { agent: "scout", mode: "parallel", cwd: link, intent: { read_roots: ["."] } };
 		const writing = tool.prepareAdmissionArguments?.({
 			...scout,
 			task: "Inspect and fix the sibling checkout.",
-			intent: { read_roots: [`${link}/`], write_roots: ["src/"] },
+			intent: { read_roots: ["."], write_roots: ["src/"] },
 		});
 		const refused = writing === undefined ? null : await tool.run(writing);
 		equal(refused?.kind, "error", JSON.stringify(refused));
@@ -265,6 +269,38 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		equal(timedDetached.kind, "ok", JSON.stringify(timedDetached));
 		match(timedDetached.kind === "ok" ? timedDetached.output : "", /dispatch \(detached\) batch=/);
 		deepStrictEqual(approvals, [root, root, root]);
+
+		const second = join(env.dir, "second");
+		mkdirSync(second);
+		writeFileSync(join(host, "input.txt"), "sibling evidence\n");
+		const beside = {
+			...scout,
+			cwd: host,
+			task: "Inspect the references.",
+			intent: { read_roots: [link, sibling, second] },
+		};
+		const wider = await tool.run({
+			...scout,
+			cwd: host,
+			intent: { read_roots: [link] },
+			tasks: [{ task: beside.task, intent: beside.intent }],
+		});
+		equal(wider.kind, "error", JSON.stringify(wider));
+		match(JSON.stringify(wider), /intent_scope_widening/);
+		denied = realpathSync(second);
+		const expected = [root, denied];
+		approvals.length = 0;
+		const rejected = await tool.run(beside);
+		equal(rejected.kind, "error", JSON.stringify(rejected));
+		match(JSON.stringify(rejected), /external_read_approval_required/);
+		deepStrictEqual(approvals, expected);
+		deepStrictEqual(workspaceRuns, []);
+		denied = null;
+		approvals.length = 0;
+		const accepted = await tool.run(beside);
+		equal(accepted.kind, "ok", JSON.stringify(accepted));
+		deepStrictEqual(approvals, expected);
+		deepStrictEqual(workspaceRuns, [[...expected].sort()]);
 	} finally {
 		await bundle.extension.stop?.();
 	}

@@ -79,8 +79,8 @@ export const COORDINATOR_DISPATCH_ARGUMENTS = {
 export function coordinatorDispatchParameters() {
 	const intent = Type.Object({
 		// No description: intent renders twice here and every request resends it.
-		// The Scout absolute-checkout form is taught on demand by the admission
-		// refusals for an outside read root (scout-workspace.ts, intent.ts) (#433).
+		// An absolute outside read root and the Scout's outside cwd are taught on demand by the admission
+		// refusals that meet an absolute path (OUTSIDE_READ_FORMS) (#433).
 		read_roots: Type.Optional(Type.Array(Type.String())),
 		write_roots: Type.Optional(Type.Array(Type.String())),
 		expected_outputs: Type.Optional(Type.Array(Type.String())),
@@ -196,7 +196,7 @@ const DispatchIntentSchema = Type.Object(
 			Type.Array(Type.String(), {
 				maxItems: 32,
 				description:
-					"Workspace-relative reads, or one absolute checkout directory for read-only Scout with per-run operator approval. Headless refuses that task.",
+					"Workspace-relative reads, or absolute outside directories to read beside the workspace. Each outside root requires operator approval.",
 			}),
 		),
 		write_roots: Type.Optional(
