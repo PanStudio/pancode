@@ -3,7 +3,7 @@
 /**
  * The autonomous window (ob-yolo D6): how far yolo runs on its own before it
  * pauses for the operator. It counts tool calls, active turn time and cap tokens
- * (prompt growth and output in full, carried prefix at one tenth, `settledCallTokens`)
+ * (prompt growth and output in full, carried prefix at one tenth, `callCapUsage`)
  * since the operator last spoke, across every continuation PanCode sends itself,
  * and latches a halt when one passes its cap or the safety judge escalates.
  * The latch holds until the operator speaks or resumes; until then every
@@ -51,7 +51,7 @@ export interface AutonomousCaps {
 export interface AutonomyUsage {
 	toolCalls: number;
 	activeMs: number;
-	/** Cap tokens: prompt growth and output in full, carried prefix at one tenth (`settledCallTokens`). */
+	/** Cap tokens: prompt growth and output in full, carried prefix at one tenth (`callCapUsage`). */
 	tokens: number;
 }
 
@@ -406,8 +406,12 @@ export function autonomousCaps(
 }
 
 /** Weight of carried prefix tokens in the autonomous token cap (cw-2, item 291). */
-const CACHE_READ_CAP_WEIGHT = 0.1;
+const CARRIED_PREFIX_CAP_WEIGHT = 0.1;
 
+/**
+ * Cap tokens for one settled call: growth over `previousPrompt` and output in full, carried prefix at
+ * `CARRIED_PREFIX_CAP_WEIGHT` (first call without `previousPrompt` carries `cacheRead`; total-only counts in full).
+ */
 function callCapUsage(usage: unknown, previousPrompt: number | null): { tokens: number; prompt: number | null } {
 	if (usage === null || typeof usage !== "object") return { tokens: 0, prompt: null };
 	const read = (field: string): number => {
@@ -421,17 +425,11 @@ function callCapUsage(usage: unknown, previousPrompt: number | null): { tokens: 
 	const output = read("output");
 	const prompt = input + cacheRead + cacheWrite;
 	if (prompt === 0 && output === 0) return { tokens: Math.round(read("total")), prompt: null };
-	// Only prompt growth over the prior call is new work; the carried prefix weighs 0.1 on hit or miss.
-	const promptWeighted =
-		previousPrompt === null
-			? input + cacheWrite + cacheRead * CACHE_READ_CAP_WEIGHT
-			: Math.max(0, prompt - previousPrompt) + Math.min(prompt, previousPrompt) * CACHE_READ_CAP_WEIGHT;
-	return { tokens: Math.round(promptWeighted + output), prompt: prompt > 0 ? prompt : null };
-}
-
-/** Cap tokens for one settled call: growth over `previousPrompt` + output full, carried prefix at 0.1; total-only full. */
-export function settledCallTokens(usage: unknown, previousPrompt: number | null = null): number {
-	return callCapUsage(usage, previousPrompt).tokens;
+	const carried = Math.min(prompt, previousPrompt ?? cacheRead);
+	return {
+		tokens: Math.round(prompt - carried + carried * CARRIED_PREFIX_CAP_WEIGHT + output),
+		prompt: prompt > 0 ? prompt : null,
+	};
 }
 
 /** Name a refused call for the operator: credentials scrubbed by key and by value shape, then clipped to 200 characters. */

@@ -22,7 +22,6 @@ import {
 	describeOpenDecision,
 	headlessHaltNotice,
 	OPEN_DECISION_LIMIT,
-	settledCallTokens,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
@@ -160,10 +159,15 @@ test("a new session starts a fresh window", () => {
 	strictEqual(fx.window.usage().toolCalls, 1);
 });
 
-test("settled call tokens weigh cache reads at one tenth and the notices name the way back", () => {
-	// A breakdown wins over the total, which counts cache reads in full; reads weigh 0.1 (cw-2).
+test("settled call tokens weigh carried prefix at one tenth and the notices name the way back", () => {
+	const countOne = (usage: unknown): number => {
+		const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+		fx.window.tokens(usage);
+		return fx.window.usage().tokens;
+	};
+	// A breakdown wins over the total, which counts cache reads in full; carried prefix weighs 0.1 (cw-2).
 	strictEqual(
-		settledCallTokens({
+		countOne({
 			total: { value: 91_300 },
 			input: { value: 800 },
 			cacheRead: { value: 90_000 },
@@ -173,20 +177,9 @@ test("settled call tokens weigh cache reads at one tenth and the notices name th
 		10_300,
 	);
 	// A total alone cannot be weighted, so it counts in full.
-	strictEqual(settledCallTokens({ total: { value: 90 } }), 90);
-	strictEqual(
-		settledCallTokens({ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }),
-		14,
-	);
-	strictEqual(settledCallTokens(null), 0);
-	// With a previous prompt, a cache miss counts only prompt growth in full and carried prefix at 0.1 (item 291).
-	strictEqual(
-		settledCallTokens(
-			{ input: { value: 93_100 }, cacheRead: { value: 0 }, cacheWrite: { value: 0 }, output: { value: 300 } },
-			91_100,
-		),
-		11_410,
-	);
+	strictEqual(countOne({ total: { value: 90 } }), 90);
+	strictEqual(countOne({ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }), 14);
+	strictEqual(countOne(null), 0);
 	const halt: AutonomyHalt = {
 		kind: "calls",
 		limit: 600,
@@ -385,6 +378,15 @@ test("a cache miss mid-window counts only prompt growth plus weighted prefix and
 		output: { value: 400 },
 	});
 	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400);
+	// Growth after compaction measures from the shrunken 20,000 baseline, not the pre-compaction peak:
+	// prompt 25,000 -> growth 5,000 + 20,000*0.1 + output 100 = 7,100.
+	fx.window.tokens({
+		input: { value: 5_000 },
+		cacheRead: { value: 20_000 },
+		cacheWrite: { value: 0 },
+		output: { value: 100 },
+	});
+	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400 + 7_100);
 	// Operator speaks -> previousPrompt resets, so the next call falls back to first-call split.
 	fx.window.reopen();
 	fx.window.tokens({
