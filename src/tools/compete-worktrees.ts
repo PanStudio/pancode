@@ -363,20 +363,16 @@ export function isGitRepository(root: string): boolean {
 	}
 }
 
-function assertPositiveInt(value: number, label: string): void {
-	if (!Number.isInteger(value) || value < 1) throw new Error(`invalid compete candidate ${label} ${value}`);
-}
-
 export function competeCandidateTag(index: number, member?: number): string {
-	assertPositiveInt(index, "index");
-	if (member !== undefined) assertPositiveInt(member, "member");
+	if (!Number.isInteger(index) || index < 1) throw new Error(`invalid compete candidate index ${index}`);
+	if (member !== undefined && (!Number.isInteger(member) || member < 1)) {
+		throw new Error(`invalid compete candidate member ${member}`);
+	}
 	return member !== undefined ? `${index}.${member}` : `${index}`;
 }
 
 function candidateDirName(index: number, member?: number): string {
-	assertPositiveInt(index, "index");
-	if (member !== undefined) assertPositiveInt(member, "member");
-	return member !== undefined ? `candidate-${index}-${member}` : `candidate-${index}`;
+	return `candidate-${competeCandidateTag(index, member).replace(".", "-")}`;
 }
 
 function parseCompeteCandidateSuffix(suffix: string, sep: "." | "-" = "."): { index: number; member?: number } | null {

@@ -189,7 +189,7 @@ export async function measureSubmissionSelect(
 	});
 	return {
 		id: select.check.slice(0, 128),
-		status: measured.ok ? "passed" : "failed",
+		status: measured.ok ? "passed" : signal?.aborted ? "skipped" : "failed",
 		metric: select.metric,
 		direction: select.direction,
 		...(measured.ok ? { value: measured.value } : {}),

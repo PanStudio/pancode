@@ -7,8 +7,10 @@
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
+import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { processAlive } from "../../core/process-identity.js";
@@ -42,7 +44,7 @@ function pathsPresentInCommit(
 ): { ok: true; paths: Set<string> } | { ok: false; reason: string } {
 	if (candidates.length === 0) return { ok: true, paths: new Set() };
 	try {
-		const out = git(root, ["ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
+		const out = git(root, ["--literal-pathspecs", "ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
 		return { ok: true, paths: new Set(out.split("\0").filter((entry) => entry.length > 0)) };
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
@@ -123,7 +125,9 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 	}
 }
 
-/** Remove stale `measure-*` scratch checkouts left behind by dead processes. */
+const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
+
+/** Remove stale `measure-*` scratch checkouts left behind by dead processes on this host. */
 function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
 	let entries: string[];
 	try {
@@ -133,12 +137,10 @@ function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void
 	}
 	let swept = false;
 	for (const name of entries) {
-		if (!name.startsWith("measure-")) continue;
-		const pidMatch = /^measure-p(\d+)-/u.exec(name);
-		if (pidMatch !== null) {
-			const ownerPid = Number.parseInt(pidMatch[1] as string, 10);
-			if (ownerPid === process.pid || processAlive(ownerPid)) continue;
-		}
+		const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
+		if (match === null || match[1] !== HOST_TAG) continue;
+		const ownerPid = Number.parseInt(match[2] as string, 10);
+		if (ownerPid === process.pid || processAlive(ownerPid)) continue;
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
 		removeCleanCheckout(canonicalRoot, target);
@@ -180,7 +182,7 @@ export async function withCleanCommitCheckout<T>(
 	sweepStaleMeasureCheckouts(canonicalRoot, parent);
 	const checkoutPath = join(
 		parent,
-		`measure-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
+		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
 	);
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");

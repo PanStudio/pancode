@@ -711,8 +711,14 @@ export function pathsNamedByCheck(check: DeclaredCheck, canonicalRoot?: string):
 			if (rel.length === 0 || rel === "." || rel.startsWith("../") || rel === "..") return;
 			candidate = rel;
 		}
-		const normalized = path.posix.normalize(candidate);
-		if (normalized === "." || normalized.startsWith("../") || normalized === ".." || path.posix.isAbsolute(normalized))
+		const normalized = path.posix.normalize(candidate).replace(/\/+$/u, "");
+		if (
+			normalized.length === 0 ||
+			normalized === "." ||
+			normalized.startsWith("../") ||
+			normalized === ".." ||
+			path.posix.isAbsolute(normalized)
+		)
 			return;
 		named.add(normalized);
 	};
