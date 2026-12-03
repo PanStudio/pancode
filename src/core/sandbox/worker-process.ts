@@ -582,13 +582,9 @@ export type SandboxedSpawnPlan =
 	  }
 	| { kind: "refused"; message: string; launch?: SandboxPlanFacts };
 
-/** The active worker's own directory roots (excluding siblings), or undefined outside a configured worker sandbox. */
-export function workerSandboxOwnSecretRoots(): string[] | undefined {
-	return active === null ? undefined : workerOwnSecretRoots(active);
-}
-
-/** The worker's own directory write roots and readable roots, minus Git metadata. */
-function workerOwnSecretRoots(policy: WorkerSandboxSpec): string[] {
+/** The worker's own directory write roots and readable roots (minus `.git`), defaulting to the active worker sandbox. */
+export function workerOwnSecretRoots(policy: WorkerSandboxSpec | null = active): string[] | undefined {
+	if (policy === null) return undefined;
 	const roots = [
 		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
 		...policy.readableRoots,
@@ -696,7 +692,7 @@ export function workerSpawnMasks(
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
-	const ownRoots = workerOwnSecretRoots(policy);
+	const ownRoots = workerOwnSecretRoots(policy) ?? [];
 	const scan = discoverSecretMasks(
 		{ workspaceRoots: [...ownRoots, ...workerSiblingSecretRoots(policy)], ownRoots },
 		base,
@@ -705,6 +701,11 @@ export function workerSpawnMasks(
 		const target = scan.overflowRoot ?? cwd;
 		throw new Error(
 			`sandbox: secret mask limit exceeded in ${target} (${scan.totalMasksRequired ?? scan.masks.length} > ${SECRET_MASK_LIMIT}); refusing to spawn without masking the worker's workspace`,
+		);
+	}
+	if (scan.timedOutRoot !== undefined) {
+		throw new Error(
+			`sandbox: secret scan timed out in ${scan.timedOutRoot}; refusing to spawn without masking the worker's workspace`,
 		);
 	}
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];

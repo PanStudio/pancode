@@ -6,7 +6,7 @@ import path from "node:path";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
-import { workerSandboxOwnSecretRoots } from "../../core/sandbox/worker-process.js";
+import { workerOwnSecretRoots } from "../../core/sandbox/worker-process.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
@@ -430,7 +430,7 @@ export function createRegistryRun(reg: RegistryScope) {
 					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
 				) {
 					// Invalidate only own roots so sibling caches survive; a sibling .env created by another process refreshes within 60 s.
-					invalidateWorkspaceSecretScans(workerSandboxOwnSecretRoots());
+					invalidateWorkspaceSecretScans(workerOwnSecretRoots());
 				}
 				// A body that delegated to a nested invocation the registry refused
 				// (the gateway calling a denied capability) hands the refusal back
