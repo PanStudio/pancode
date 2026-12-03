@@ -72,6 +72,8 @@ export function assertTurnConstraintCompatibility(
 		throw new Error("dispatch: host verification is outside the parent task's explicit tool scope");
 	}
 	if (req.worktree === true && !turnDelegatesTool(constraints, "write")) {
-		throw new Error("dispatch: worktree creation requires write in the parent task's explicit tool scope");
+		throw new Error(
+			"dispatch: worktree creation requires write in the delegated tool scope (pass --delegate-tools including write, or --allow-tools when no delegation ceiling is set)",
+		);
 	}
 }
