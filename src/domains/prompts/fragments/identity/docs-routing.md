@@ -20,7 +20,7 @@ Before proposing playbook commands or YAML, call pancode_docs with query="fleet 
 and read the bundled source `domains/agents/playbooks/build-review.md` under the
 PanCode source path. Use the actual schema, not guessed keys such as `after`.
 `pancode playbook new <name> --from <builtin>` copies a built-in playbook into
-`.pancode/playbooks/<name>.md`. Built-in templates use version 3 YAML frontmatter
+`.pancode/playbooks/<name>.md`. Built-in templates use version 5 YAML frontmatter
 with name, description, steps (kind/id/agent/scope/dependencies), maxWorkers,
 onFailure, and a Markdown task body containing `{{task}}`. The `--from` argument
 is required: for example, `pancode playbook new plan-review --from plan-build-review`.

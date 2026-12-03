@@ -22,7 +22,11 @@ onFailure: stop
 This is one chain with several authors. Do only the step you were given.
 
 Review. The change under review is the uncommitted work already in this checkout. A separate read-only
-reviewer judges it against the request and answers a typed pass/fail with per-check evidence.
+reviewer judges it against the request and answers a typed pass/fail with per-check evidence. Run required
+declared `verify()` checks (including covering `test:file`) first before wide reads so verification never
+exhausts the tool budget, and keep inspection-only check names free of check nouns (`test`, `spec`,
+`typecheck`, `lint`, `build`, `compile`, `smoke`, `tested`, `built`, `linted`) and slash words (put file
+paths in `evidence`, or prefix with `read`/`inspect`/`review`, or `necessity: <path> <hunk header>`).
 
 Repair. When a check fails you receive its findings and the previous attempt's report as input data. Fix
 exactly what was reported and nothing else. Never weaken or delete a test to make it pass, and do not widen the
