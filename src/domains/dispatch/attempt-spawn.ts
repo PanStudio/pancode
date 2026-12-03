@@ -263,7 +263,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					attempt.onFollowerStarted?.(started);
 				},
 			);
-		} else worker = spawnNow(await claimLane());
+		} else {
+			const lane = await claimLane();
+			if (preparation?.signal?.aborted === true) {
+				lane?.release();
+				preparation.signal.throwIfAborted();
+			}
+			worker = spawnNow(lane);
+		}
 	} catch (error) {
 		attempt.modelRoute?.close();
 		restorePeerOverlay();

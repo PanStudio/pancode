@@ -63,7 +63,7 @@ import {
 	validateJobSpec,
 } from "../../src/domains/dispatch/validation.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
-import { writerSetConflict } from "../../src/domains/dispatch/writer-set.js";
+import { joinWriterSet, WriterSetBusyError, writerSetConflict } from "../../src/domains/dispatch/writer-set.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import { endpointCapacityFor } from "../../src/domains/providers/endpoint-capacity.js";
 import {
@@ -3090,6 +3090,37 @@ describe("dispatch admission boundary", () => {
 			fs.renameSync = realRename;
 			syncBuiltinESMExports();
 			await controller.stop();
+		}
+	});
+
+	it("serializes concurrent conflicting joinWriterSet calls on a cold checkout so only one joins and others time out busy (265d)", async () => {
+		const checkout = mkdtempSync(join(tmpdir(), "pancode-writer-set-race-"));
+		const rootFile = join(checkout, "a.ts");
+		try {
+			const deadlineAt = Date.now() + 120;
+			const settled = await Promise.allSettled(
+				["g1", "g2", "g3"].map((group) =>
+					joinWriterSet({
+						checkout,
+						member: { group, roots: [rootFile], isolated: false, agentId: "coder", runId: group },
+						deadlineAt,
+						pollMs: 15,
+					}),
+				),
+			);
+			const joined = settled.filter(
+				(entry): entry is PromiseFulfilledResult<Awaited<ReturnType<typeof joinWriterSet>>> => entry.status === "fulfilled",
+			);
+			const rejected = settled.filter((entry): entry is PromiseRejectedResult => entry.status === "rejected");
+			try {
+				strictEqual(joined.length, 1, "exactly one conflicting writer may join a cold checkout");
+				strictEqual(rejected.length, 2);
+				for (const failure of rejected) ok(failure.reason instanceof WriterSetBusyError, String(failure.reason));
+			} finally {
+				for (const entry of joined) entry.value.release();
+			}
+		} finally {
+			rmSync(checkout, { recursive: true, force: true });
 		}
 	});
 });

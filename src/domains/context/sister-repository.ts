@@ -17,6 +17,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { sha256Hex } from "../../core/hash.js";
+import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
@@ -148,6 +149,7 @@ async function headCommit(root: string, signal: AbortSignal): Promise<string> {
 			encoding: "utf8",
 			timeout: HEAD_TIMEOUT_MS,
 			maxBuffer: 4_096,
+			env: withoutRepositoryEnv(),
 			signal,
 		});
 		head = stdout.trim() || "uncommitted";

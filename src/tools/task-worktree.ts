@@ -285,7 +285,7 @@ export async function createTaskWorktree(
 			: gitAsync(canonical, UNBORN_HEAD_ARGV).catch(() => {
 					throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 				}),
-		gitAsync(canonical, ["branch", "--show-current"]),
+		gitAsync(canonical, ["branch", "--show-current"]).catch(() => ""),
 	]);
 	const resolvedLandBase = landBase ?? resolvedBase;
 	const claimParent = diskWorktreeParent(canonical);

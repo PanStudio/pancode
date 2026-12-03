@@ -184,8 +184,10 @@ export async function shareWorktreeDependencies(worktree: {
 			// A real ignored directory keeps links out of commits even with a `node_modules/` rule.
 			await mkdir(destination);
 			try {
-				const entries = (await readdir(source)).filter((entry) => !EPHEMERAL_DEPENDENCY_ENTRIES.has(entry));
-				await Promise.all(entries.map((entry) => symlink(join(source, entry), join(destination, entry))));
+				for (const entry of await readdir(source)) {
+					if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
+					await symlink(join(source, entry), join(destination, entry));
+				}
 			} catch (error) {
 				await rm(destination, { recursive: true, force: true });
 				throw error;
