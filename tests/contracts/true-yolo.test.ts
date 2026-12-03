@@ -2417,6 +2417,17 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 	strictEqual(quoted.reasonCode, "yolo-floor:yolo-floor-raw-text");
 	match(quoted.rejection?.detail ?? "", /^rule: yolo-floor-raw-text$/mu);
 	match(quoted.reasons.join("\n"), /matched yolo-floor-delete-target/u);
+	// Long raw-text candidates quote ~120 chars around the matched span, and a trust data hit explains it is refused even as data (278).
+	const longPadding = "const benign = 1;\n".repeat(20);
+	const longTrust = judge(`H=$(mktemp -d); node -e '\n${longPadding}pancode config trust plugins\n${longPadding}'`);
+	strictEqual(longTrust.ruleId, "yolo-floor-raw-text");
+	const longTrustDetail = longTrust.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "";
+	match(longTrustDetail, /pancode config trust plugins/u);
+	match(longTrustDetail, /text containing a trust command is refused even as data/u);
+	doesNotMatch(longTrustDetail, /ask them to run it themselves/u);
+	const longDelete = judge(`H=$(mktemp -d); node -e '\n${longPadding}rm -rf /usr/lib\n${longPadding}'`);
+	strictEqual(longDelete.ruleId, "yolo-floor-raw-text");
+	match(longDelete.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /rm -rf \/usr\/lib/u);
 
 	// FX-25: replay the two reported command shapes with inert TypeScript fixtures.
 	const templates = Array.from(

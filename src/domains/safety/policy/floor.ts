@@ -656,6 +656,70 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	return null;
 }
 
+const RAW_TEXT_EXCERPT_CHARS = 120;
+
+/** Quote ~120 chars around the first match in a raw-text candidate so long commands show the offending span (item 278). */
+function rawTextMatchExcerpt(
+	candidate: string,
+	match: DamageControlMatch,
+	floorRules: ReadonlyArray<SourcedRule>,
+	trees: PancodeOwnedTrees,
+): string {
+	if (candidate.length <= RAW_TEXT_EXCERPT_CHARS) return candidate;
+	const findOffset = (): number => {
+		const rule = floorRules.find((entry) => entry.rule.id === match.ruleId);
+		if (rule !== undefined) {
+			const hit = rule.rule.pattern.exec(candidate);
+			if (hit !== null) return hit.index;
+		}
+		const patterns: RegExp[] = [];
+		if (match.ruleId === YOLO_FLOOR_RULE_IDS.trustAuthority) {
+			patterns.push(/\bconfig\b[^\n]{0,80}\btrust\b/iu, /\bconfig\b[^\n]{0,80}\S*ust\b/iu, /\btrust\b/iu, /\bconfig\b/iu);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.settingsAuthority) {
+			patterns.push(
+				/\b(?:config\s+(?:--?\S+\s+)*(?:set|unset|trust)|configure|auth\s+(?:login|logout|token)|credentials|mcp\s+trust)\b/iu,
+			);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.pancodeCredentials) {
+			const spelled = /credential store \(([^)]+)\)/u.exec(match.reason)?.[1];
+			if (spelled !== undefined) {
+				const idx = candidate.indexOf(spelled);
+				if (idx >= 0) return idx;
+			}
+			patterns.push(/credentials\.yaml|PANCODE_CONFIG_DIR/u);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.pancodeOwned) {
+			for (const spelling of trees.spellings) {
+				const idx = candidate.indexOf(spelling);
+				if (idx >= 0) return idx;
+			}
+			patterns.push(
+				/\b(?:PANCODE_(?:HOME|CONFIG_DIR|DATA_DIR|STATE_DIR|CACHE_DIR)|XDG_(?:CONFIG|DATA|STATE|CACHE)_HOME)\b/u,
+			);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.deleteTarget) {
+			const target = /\(([^)]+)\); yolo never deletes/u.exec(match.reason)?.[1];
+			if (target !== undefined) {
+				const idx = candidate.indexOf(target);
+				if (idx >= 0) return idx;
+			}
+			patterns.push(/\b(?:rm|rmdir|unlink|shred|find)\b/u);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.workspaceGit) {
+			patterns.push(/\.git\b/u);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.mkfs) {
+			patterns.push(/\b(?:mkfs(?:\.[\w.-]+)?|mke2fs|newfs(?:_[\w]+)?)\b/u);
+		} else if (match.ruleId === YOLO_FLOOR_RULE_IDS.wipefs) {
+			patterns.push(/\bwipefs\b/u);
+		}
+		for (const pattern of patterns) {
+			const hit = pattern.exec(candidate);
+			if (hit !== null) return hit.index;
+		}
+		return 0;
+	};
+	const at = findOffset();
+	const start = Math.max(0, Math.min(candidate.length - RAW_TEXT_EXCERPT_CHARS, at - 30));
+	const end = Math.min(candidate.length, start + RAW_TEXT_EXCERPT_CHARS);
+	return `${start > 0 ? "..." : ""}${candidate.slice(start, end)}${end < candidate.length ? "..." : ""}`;
+}
+
 export function createEngineFloor(
 	cwd: string,
 	ownedTrees: PancodeOwnedTrees,
@@ -850,10 +914,18 @@ export function createEngineFloor(
 				(read === null ? null : floorMatch(read, "read"));
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
-				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
-					? YOLO_FLOOR_AUTHORITY_REMEDY
-					: "write that text to a file with the write tool and pass the file";
-				const reason = `matched ${YOLO_FLOOR_RULE_IDS.rawText}: ${RAW_TEXT_REASON}: "${candidate.slice(0, 200)}" is a floor command even if it is only quoted data (fail-closed); ${remedy}`;
+				// For raw-text data hits, explain that the text is refused even as data instead of telling the model to ask
+				// the operator to run a quoted string (item 278).
+				const excerpt = rawTextMatchExcerpt(candidate, hit.match, floorRules, trees);
+				const isTrustData =
+					hit.match.ruleId === YOLO_FLOOR_RULE_IDS.trustAuthority ||
+					(hit.match.ruleId === YOLO_FLOOR_RULE_IDS.settingsAuthority && /\btrust\b/iu.test(excerpt));
+				const remedy = isTrustData
+					? "text containing a trust command is refused even as data; only the operator makes this change, so remove or rephrase the text rather than moving it to a script"
+					: YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
+						? "text containing an operator-only command is refused even as data; only the operator makes this change, so remove or rephrase the text rather than moving it to a script"
+						: "write that text to a file with the write tool and pass the file";
+				const reason = `matched ${YOLO_FLOOR_RULE_IDS.rawText}: ${RAW_TEXT_REASON}: "${excerpt}" is a floor command even if it is only quoted data (fail-closed); ${remedy}`;
 				return held(
 					{ match: { ...hit.match, ruleId: YOLO_FLOOR_RULE_IDS.rawText, reason }, source: hit.source },
 					[hit.match.reason],
