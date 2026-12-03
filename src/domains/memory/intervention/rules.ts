@@ -214,6 +214,7 @@ export function createInterventionRules(scope: InterventionScope) {
 				entryId,
 				attempts,
 				firstStep,
+				lastStep: step.step,
 				callDescription: step.callDescription,
 				errorDigest: step.resultDigest,
 			},
