@@ -248,6 +248,34 @@ describe("atomic file mutations", () => {
 		}
 	});
 
+	it("names the matching line numbers when duplicate oldText occurrences fail an edit (290)", async () => {
+		writeFileSync(target, "header\nreturn ok;\nmiddle\n\nreturn ok;\nfooter\n");
+		const exact = await editTool.run({ path: target, edits: [{ oldText: "return ok;", newText: "return done;" }] });
+		strictEqual(exact.kind, "error");
+		if (exact.kind === "error") match(exact.message, /Found 2 occurrences of the text in .* at lines 2, 5\./u);
+
+		const multi = await editTool.run({
+			path: target,
+			edits: [
+				{ oldText: "header", newText: "top" },
+				{ oldText: "return ok;", newText: "return done;" },
+			],
+		});
+		strictEqual(multi.kind, "error");
+		if (multi.kind === "error") match(multi.message, /Found 2 occurrences of edits\[1\] in .* at lines 2, 5\./u);
+
+		// Fuzzy (smart quotes) and indentation-relaxed duplicate matches also name their lines.
+		writeFileSync(target, "a\n“dup”\nb\n“dup”\n");
+		const fuzzy = await editTool.run({ path: target, edits: [{ oldText: '"dup"', newText: '"one"' }] });
+		strictEqual(fuzzy.kind, "error");
+		if (fuzzy.kind === "error") match(fuzzy.message, /Found 2 occurrences of the text in .* at lines 2, 4\./u);
+
+		writeFileSync(target, "fn a() {\n\t\twork();\n}\nfn b() {\n\t\t\twork();\n}\n");
+		const indent = await editTool.run({ path: target, edits: [{ oldText: "work();\n", newText: "done();\n" }] });
+		strictEqual(indent.kind, "error");
+		if (indent.kind === "error") match(indent.message, /Found 2 occurrences of the text in .* at lines 2, 5\./u);
+	});
+
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
 		const notebook = join(scratch.dir, "eda.ipynb");
 		const output = { output_type: "stream", name: "stdout", text: ["MAE 35.67\n"] };

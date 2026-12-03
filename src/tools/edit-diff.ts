@@ -89,6 +89,21 @@ interface ResolvedMatch {
 	matchLength: number;
 	newText: string;
 	occurrences: number;
+	matchLines?: readonly number[];
+}
+
+function linesAtIndexes(content: string, indexes: ReadonlyArray<number>): number[] {
+	const lines: number[] = [];
+	let pos = 0;
+	let line = 1;
+	for (const index of indexes) {
+		for (let nl = content.indexOf("\n", pos); nl !== -1 && nl < index; nl = content.indexOf("\n", nl + 1)) {
+			line += 1;
+		}
+		pos = index;
+		lines.push(line);
+	}
+	return lines;
 }
 
 function findNonOverlappingOccurrences(content: string, text: string): number[] {
@@ -251,6 +266,7 @@ function findExactMatch(content: string, oldText: string, newText: string): Reso
 		matchLength: oldText.length,
 		newText,
 		occurrences: indexes.length,
+		...(indexes.length > 1 ? { matchLines: linesAtIndexes(content, indexes) } : {}),
 	};
 }
 
@@ -356,6 +372,7 @@ function findFuzzyMatch(content: string, oldText: string, newText: string, cache
 		matchLength: originalMatch.matchLength,
 		newText: spliceFuzzyNewText(matchedOriginal, oldText, newText),
 		occurrences: indexes.length,
+		...(indexes.length > 1 ? { matchLines: linesAtIndexes(fuzzyContent, indexes) } : {}),
 	};
 }
 
@@ -369,7 +386,7 @@ function findIndentationRelaxedMatch(
 	const oldComparableLines = oldSequence.lines.map(stripLeadingWhitespace);
 	const contentLines = cachedContentLines(content, cache);
 	const strippedLines = cachedStrippedContentLines(content, cache);
-	const matches: { index: number; matchLength: number; matchedIndent: string }[] = [];
+	const matches: { index: number; matchLength: number; matchedIndent: string; line: number }[] = [];
 	const maxStart = contentLines.length - oldComparableLines.length;
 
 	for (let startLine = 0; startLine <= maxStart; startLine += 1) {
@@ -393,6 +410,7 @@ function findIndentationRelaxedMatch(
 			index: matchStart,
 			matchLength: matchEnd - matchStart,
 			matchedIndent: leadingWhitespace(firstLine.text),
+			line: startLine + 1,
 		});
 	}
 
@@ -406,6 +424,7 @@ function findIndentationRelaxedMatch(
 		matchLength: match.matchLength,
 		newText: applyIndentDelta(newText, oldIndent, match.matchedIndent),
 		occurrences: matches.length,
+		...(matches.length > 1 ? { matchLines: matches.map((entry) => entry.line) } : {}),
 	};
 }
 
@@ -478,14 +497,30 @@ function notFoundError(path: string, editIndex: number, totalEdits: number, cont
 	);
 }
 
-function duplicateError(path: string, editIndex: number, totalEdits: number, occurrences: number): Error {
+const MAX_DUPLICATE_LINES = 10;
+
+function duplicateError(
+	path: string,
+	editIndex: number,
+	totalEdits: number,
+	occurrences: number,
+	matchLines?: readonly number[],
+): Error {
+	const atLines =
+		matchLines && matchLines.length > 0
+			? ` at lines ${
+					matchLines.length <= MAX_DUPLICATE_LINES
+						? matchLines.join(", ")
+						: `${matchLines.slice(0, MAX_DUPLICATE_LINES).join(", ")}, ...`
+				}`
+			: "";
 	if (totalEdits === 1) {
 		return new Error(
-			`Found ${occurrences} occurrences of the text in ${path}. The text must be unique. Please provide more context to make it unique.`,
+			`Found ${occurrences} occurrences of the text in ${path}${atLines}. The text must be unique. Please provide more context to make it unique.`,
 		);
 	}
 	return new Error(
-		`Found ${occurrences} occurrences of edits[${editIndex}] in ${path}. Each oldText must be unique. Please provide more context to make it unique.`,
+		`Found ${occurrences} occurrences of edits[${editIndex}] in ${path}${atLines}. Each oldText must be unique. Please provide more context to make it unique.`,
 	);
 }
 
@@ -517,7 +552,7 @@ export function applyEditsToNormalizedContent(
 		if (!edit) continue;
 		const match = resolveMatch(baseContent, edit.oldText, edit.newText, matchCache);
 		if (!match.found) throw notFoundError(path, i, normalizedEdits.length, baseContent, edit.oldText);
-		if (match.occurrences > 1) throw duplicateError(path, i, normalizedEdits.length, match.occurrences);
+		if (match.occurrences > 1) throw duplicateError(path, i, normalizedEdits.length, match.occurrences, match.matchLines);
 		matchedEdits.push({
 			editIndex: i,
 			matchIndex: match.index,
