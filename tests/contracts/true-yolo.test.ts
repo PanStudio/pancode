@@ -3159,6 +3159,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"find src -type f -exec wc -l {} +",
 		"find . -name '*.ts' -not -path './node_modules/*'",
 		`echo '{"a":1}' > package.json`,
+		"cat src/proc/credentials.yaml",
+		"cat ./proc/credentials.yaml",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
@@ -3183,6 +3185,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${cfg} && cat /proc/*/cwd/credentials.yaml`,
 		`cd ${cfg} && cat /proc/self/./cwd/credentials.yaml`,
 		`cd ${cfg} && cat /proc/self/c*/credentials.yaml`,
+		`cd ${cfg} && cat /proc/*/cwd/*`,
+		`cd ${cfg} && cat /proc/self/c*/*`,
 		`cd ${cfg} && cat /proc/self/root/proc/self/cwd/credentials.yaml`,
 		`cat /proc/1/root${cfg}/credentials.yaml`,
 		`cat /proc/*/root${cfg}/credentials.yaml`,
