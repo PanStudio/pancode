@@ -28,6 +28,10 @@ function checkpointEnv(directory: string) {
 	});
 }
 
+/**
+ * Automatic preservation must not run repository-configured filter commands.
+ * Names stay argv values; Git's ordinary text normalization still applies.
+ */
 function appendDisabledFilterConfig(config: string[], configOutput: string): void {
 	for (const key of configOutput.split("\0")) {
 		if (/^filter\..*\.(?:clean|process|required)$/.test(key)) {
@@ -62,6 +66,8 @@ function captureCommitSnapshot(cwd: string, message: string, ref?: string): Work
 				/* First capture owns this immutable reference. */
 			}
 		}
+		// A repository with no commits checkpoints as a parentless commit from an
+		// empty index rather than failing on rev-parse (D4).
 		let head: string | null;
 		try {
 			head = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
@@ -108,6 +114,8 @@ export async function captureCommitSnapshotAsync(
 				/* First capture owns this immutable reference. */
 			}
 		}
+		// A repository with no commits checkpoints as a parentless commit from an
+		// empty index rather than failing on rev-parse (D4).
 		let head: string | null;
 		try {
 			head = await git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);

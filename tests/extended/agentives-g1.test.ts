@@ -1382,7 +1382,7 @@ describe("S3a submission derivation classifier", () => {
 		}
 	});
 
-	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", () => {
+	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", async () => {
 		const repo = makeTempRoot();
 		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
 		runGit(["init", "-q", "-b", "main"]);
@@ -1396,7 +1396,7 @@ describe("S3a submission derivation classifier", () => {
 		runGit(["add", "big.txt"]);
 		runGit(["commit", "-q", "-m", "big"]);
 		const commit = runGit(["rev-parse", "HEAD"]);
-		const facts = submissionGitFacts(repo, base, commit);
+		const facts = await submissionGitFacts(repo, base, commit);
 		assert.ok(facts !== null);
 		assert.match(facts.tree, /^[0-9a-f]{40}$/u);
 		assert.match(facts.patch, /^[0-9a-f]{64}$/u);

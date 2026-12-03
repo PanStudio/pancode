@@ -9,7 +9,7 @@
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
-import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
@@ -243,11 +243,7 @@ function submissionGitOptions() {
 	};
 }
 
-function runSubmissionGit(cwd: string, args: string[]): string {
-	return gitExecFileSync(["-C", cwd, ...args], { stdio: ["ignore", "pipe", "pipe"], ...submissionGitOptions() });
-}
-
-async function runSubmissionGitAsync(cwd: string, args: string[]): Promise<string> {
+async function runSubmissionGit(cwd: string, args: string[]): Promise<string> {
 	return (await gitExecFileAsync(["-C", cwd, ...args], submissionGitOptions())).stdout;
 }
 
@@ -255,26 +251,17 @@ async function runSubmissionGitAsync(cwd: string, args: string[]): Promise<strin
  * Compute tree, whitespace-preserving patch id and bounded hunk digests for `base..commit`.
  * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
  */
-export function submissionGitFacts(gitCwd: string, base: string, commit: string): SubmissionGitFacts | null {
-	const tree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).trim();
-	const baseTree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).trim();
-	if (tree === baseTree) return null;
-	const diffText = runSubmissionGit(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
-	return { tree, ...digestSubmissionDiff(diffText) };
-}
-
-/** Async variant of {@link submissionGitFacts} so mid-run submits and batch settlement do not block the event loop. */
-export async function submissionGitFactsAsync(
+export async function submissionGitFacts(
 	gitCwd: string,
 	base: string,
 	commit: string,
 ): Promise<SubmissionGitFacts | null> {
 	const [tree, baseTree] = await Promise.all([
-		runSubmissionGitAsync(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).then((out) => out.trim()),
-		runSubmissionGitAsync(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).then((out) => out.trim()),
+		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).then((out) => out.trim()),
+		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).then((out) => out.trim()),
 	]);
 	if (tree === baseTree) return null;
-	const diffText = await runSubmissionGitAsync(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
+	const diffText = await runSubmissionGit(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
 	return { tree, ...digestSubmissionDiff(diffText) };
 }
 

@@ -25,7 +25,7 @@ import {
 	type SeatJoin,
 	type SubmissionFact,
 	submissionCheckSummary,
-	submissionGitFactsAsync,
+	submissionGitFacts,
 	visibleEntries,
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
@@ -236,7 +236,7 @@ export async function submitFromSeat(
 	const seen = seat.confirmedCursor?.();
 	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
 	const snapshot = await captureCommitSnapshotAsync(worktree.path, `pancode mid-run submission ${runId}`);
-	const facts = await submissionGitFactsAsync(worktree.path, worktree.base, snapshot.commit);
+	const facts = await submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
 	}

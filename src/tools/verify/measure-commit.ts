@@ -6,7 +6,7 @@
  * the operator's live checkout, uncommitted worktree byproducts, or a candidate-rewritten scoring script.
  */
 import { randomBytes } from "node:crypto";
-import { realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -34,13 +34,18 @@ function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
 }
 
-function pathsPresentInCommit(root: string, ref: string, candidates: ReadonlyArray<string>): Set<string> {
-	if (candidates.length === 0) return new Set();
+function pathsPresentInCommit(
+	root: string,
+	ref: string,
+	candidates: ReadonlyArray<string>,
+): { ok: true; paths: Set<string> } | { ok: false; reason: string } {
+	if (candidates.length === 0) return { ok: true, paths: new Set() };
 	try {
 		const out = git(root, ["ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
-		return new Set(out.split("\0").filter((entry) => entry.length > 0));
-	} catch {
-		return new Set();
+		return { ok: true, paths: new Set(out.split("\0").filter((entry) => entry.length > 0)) };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, reason: `could not inspect check paths in ${ref.slice(0, 12)}: ${detail}` };
 	}
 }
 
@@ -61,15 +66,17 @@ function resolveCheckOwnPaths(
 	const candidates = pathsNamedByCheck(check, canonicalRoot);
 	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
 	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
+	if (!inBaseline.ok) return inBaseline;
 	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
-	if (cwdCheck.length > 0 && !inCommit.has(relCwd)) {
+	if (!inCommit.ok) return inCommit;
+	if (cwdCheck.length > 0 && !inCommit.paths.has(relCwd)) {
 		return { ok: false, reason: `check cwd '${relCwd}' does not exist in commit` };
 	}
-	const present = candidates.filter((rel) => inBaseline.has(rel) || inCommit.has(rel));
+	const present = candidates.filter((rel) => inBaseline.paths.has(rel) || inCommit.paths.has(rel));
 	return {
 		ok: true,
 		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
-		baselinePaths: present.filter((rel) => inBaseline.has(rel)),
+		baselinePaths: present.filter((rel) => inBaseline.paths.has(rel)),
 	};
 }
 
@@ -115,6 +122,45 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 	}
 }
 
+function pidAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/** Remove stale `measure-*` scratch checkouts left behind by dead processes. */
+function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
+	let entries: string[];
+	try {
+		entries = readdirSync(parent);
+	} catch {
+		return;
+	}
+	let swept = false;
+	for (const name of entries) {
+		if (!name.startsWith("measure-")) continue;
+		const pidMatch = /^measure-p(\d+)-/u.exec(name);
+		if (pidMatch !== null) {
+			const ownerPid = Number.parseInt(pidMatch[1] as string, 10);
+			if (ownerPid === process.pid || pidAlive(ownerPid)) continue;
+		}
+		const target = join(parent, name);
+		if (!isCanonicalWorktreePathInside(parent, target)) continue;
+		removeCleanCheckout(canonicalRoot, target);
+		swept = true;
+	}
+	if (swept) {
+		try {
+			git(canonicalRoot, ["worktree", "prune"]);
+		} catch {
+			// Best-effort prune after sweeping crashed checkouts.
+		}
+	}
+}
+
 export interface CleanCommitCheckout {
 	canonicalRoot: string;
 	path: string;
@@ -139,12 +185,16 @@ export async function withCleanCommitCheckout<T>(
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
 	makeDirectorySync(parent, 0o700);
-	const checkoutPath = join(parent, `measure-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`);
+	sweepStaleMeasureCheckouts(canonicalRoot, parent);
+	const checkoutPath = join(
+		parent,
+		`measure-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
+	);
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
-	git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 	try {
+		git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined && options.restorePaths !== undefined && options.restorePaths.length > 0) {
 			git(checkoutPath, ["checkout", options.baseline, "--", ...options.restorePaths]);
 		}

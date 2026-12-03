@@ -363,16 +363,19 @@ export function isGitRepository(root: string): boolean {
 	}
 }
 
+function assertPositiveInt(value: number, label: string): void {
+	if (!Number.isInteger(value) || value < 1) throw new Error(`invalid compete candidate ${label} ${value}`);
+}
+
 export function competeCandidateTag(index: number, member?: number): string {
-	if (!Number.isInteger(index) || index < 1) throw new Error(`invalid compete candidate index ${index}`);
-	if (member !== undefined && (!Number.isInteger(member) || member < 1)) {
-		throw new Error(`invalid compete candidate member ${member}`);
-	}
+	assertPositiveInt(index, "index");
+	if (member !== undefined) assertPositiveInt(member, "member");
 	return member !== undefined ? `${index}.${member}` : `${index}`;
 }
 
 function candidateDirName(index: number, member?: number): string {
-	competeCandidateTag(index, member);
+	assertPositiveInt(index, "index");
+	if (member !== undefined) assertPositiveInt(member, "member");
 	return member !== undefined ? `candidate-${index}-${member}` : `candidate-${index}`;
 }
 
@@ -693,11 +696,6 @@ function exactGroupBranches(root: string, group: string): string[] {
 		.filter((branch) => parseCompeteBranch(branch)?.group === group);
 }
 
-/** The branch of a group's candidate (or team member). */
-function competeBranchForCandidate(_root: string, group: string, index: number, member?: number): string {
-	return competeBranch(group, index, member);
-}
-
 function removeRegisteredWorktree(root: string, path: string): void {
 	try {
 		git(root, ["worktree", "remove", "--force", path]);
@@ -723,7 +721,7 @@ function preserveCandidateWorktree(
 	const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
 	if (existsSync(path)) captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${tag}`);
 	else {
-		const branch = competeBranchForCandidate(ownership.root, ownership.group, index, member);
+		const branch = competeBranch(ownership.group, index, member);
 		if (exactGroupBranches(ownership.root, ownership.group).includes(branch)) {
 			try {
 				git(ownership.root, ["rev-parse", "--verify", ref]);
@@ -995,7 +993,7 @@ export function settleRecoveredCompeteDecision(
 		return null;
 	}
 	const branches = exactGroupBranches(ownership.root, group);
-	const winnerBranch = competeBranchForCandidate(ownership.root, group, winnerIndex, winnerMember);
+	const winnerBranch = competeBranch(group, winnerIndex, winnerMember);
 	const winnerPath = join(ownership.directory, candidateDirName(winnerIndex, winnerMember));
 	if (
 		!branches.includes(winnerBranch) ||

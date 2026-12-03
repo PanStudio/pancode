@@ -10,7 +10,7 @@ import {
 	recordSubmission,
 	skipTasks,
 	submissionCheckSummary,
-	submissionGitFactsAsync,
+	submissionGitFacts,
 } from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
@@ -422,73 +422,109 @@ function hasLocalBranch(gitCwd: string, branch: string): boolean {
 	}
 }
 
+function batchDeadlineAt(
+	startedAtMs: number,
+	timeoutMs: number | undefined,
+	envelope?: DispatchEnvelopeSettings,
+): number | undefined {
+	const ms =
+		timeoutMs !== undefined && envelope?.deadlineMs !== undefined
+			? Math.min(timeoutMs, envelope.deadlineMs)
+			: (timeoutMs ?? envelope?.deadlineMs);
+	return ms === undefined ? undefined : startedAtMs + ms;
+}
+
 /** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
 async function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
 	select?: DispatchSelectRule,
 	signal?: AbortSignal,
+	deadlineAt?: number,
 ): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return;
+	const deadlineController = deadlineAt !== undefined ? new AbortController() : null;
+	const remainingMs = deadlineAt === undefined ? undefined : Math.max(0, deadlineAt - Date.now());
+	const deadlineTimer =
+		deadlineController !== null && remainingMs !== undefined
+			? setTimeout(() => deadlineController.abort("batch deadline reached"), remainingMs)
+			: null;
+	const measureSignal =
+		deadlineController !== null && signal !== undefined
+			? AbortSignal.any([signal, deadlineController.signal])
+			: (deadlineController?.signal ?? signal);
 	const settingsByRoot = new Map<string, ReturnType<typeof readLayeredSettings>["settings"]>();
-	for (const run of runs) {
-		const worktree = run.receipt.worktree;
-		if (worktree === undefined) continue;
-		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
-		const end = attempt?.end;
-		if (attempt === undefined || end === undefined) continue;
-		try {
-			const gitCwd =
-				worktree.root !== undefined && existsSync(worktree.root)
-					? worktree.root
-					: existsSync(worktree.path)
-						? worktree.path
-						: undefined;
-			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
-			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
-			if (commit.length === 0) continue;
-			const base =
-				worktree.base !== undefined && worktree.base.length > 0
-					? worktree.base
-					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
-			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
-			const facts = await submissionGitFactsAsync(gitCwd, base, commit);
-			if (facts === null) continue;
-			let check = submissionCheckSummary(run.receipt.hostVerification);
-			if (select !== undefined) {
-				let settings = settingsByRoot.get(gitCwd);
-				if (settings === undefined) {
-					settings = readLayeredSettings(gitCwd).settings;
-					settingsByRoot.set(gitCwd, settings);
+	try {
+		for (const run of runs) {
+			const worktree = run.receipt.worktree;
+			if (worktree === undefined) continue;
+			const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
+			const end = attempt?.end;
+			if (attempt === undefined || end === undefined) continue;
+			try {
+				const gitCwd =
+					worktree.root !== undefined && existsSync(worktree.root)
+						? worktree.root
+						: existsSync(worktree.path)
+							? worktree.path
+							: undefined;
+				if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
+				const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
+				if (commit.length === 0) continue;
+				const base =
+					worktree.base !== undefined && worktree.base.length > 0
+						? worktree.base
+						: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
+				if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
+				const facts = await submissionGitFacts(gitCwd, base, commit);
+				if (facts === null) continue;
+				let check = submissionCheckSummary(run.receipt.hostVerification);
+				if (select !== undefined) {
+					if (measureSignal?.aborted) {
+						check = {
+							id: select.check.slice(0, 128),
+							status: "failed",
+							metric: select.metric,
+							direction: select.direction,
+						};
+					} else {
+						let settings = settingsByRoot.get(gitCwd);
+						if (settings === undefined) {
+							settings = readLayeredSettings(gitCwd).settings;
+							settingsByRoot.set(gitCwd, settings);
+						}
+						check = await measureSubmissionSelect({
+							root: gitCwd,
+							select,
+							commit,
+							baseline: base,
+							settings,
+							...(measureSignal === undefined ? {} : { signal: measureSignal }),
+						});
+					}
 				}
-				check = await measureSubmissionSelect({
-					root: gitCwd,
-					select,
-					commit,
-					baseline: base,
-					settings,
-					...(signal === undefined ? {} : { signal }),
-				});
+				recordSubmission(
+					{ ledger: board.ledger, collective: board.collective, member: attempt.member },
+					{
+						commit,
+						tree: facts.tree,
+						base,
+						run: run.receipt.runId,
+						end: end.entry,
+						retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
+						...(end.seen === undefined ? {} : { seen: end.seen }),
+						patch: facts.patch,
+						hunks: facts.hunks,
+						...(check === undefined ? {} : { check }),
+					},
+				);
+			} catch (error) {
+				reportDispatchDiagnostic(`record submission for worktree run ${run.receipt.runId}`, error);
 			}
-			recordSubmission(
-				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
-				{
-					commit,
-					tree: facts.tree,
-					base,
-					run: run.receipt.runId,
-					end: end.entry,
-					retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
-					...(end.seen === undefined ? {} : { seen: end.seen }),
-					patch: facts.patch,
-					hunks: facts.hunks,
-					...(check === undefined ? {} : { check }),
-				},
-			);
-		} catch (error) {
-			reportDispatchDiagnostic(`record submission for worktree run ${run.receipt.runId}`, error);
 		}
+	} finally {
+		if (deadlineTimer !== null) clearTimeout(deadlineTimer);
 	}
 }
 
@@ -631,7 +667,7 @@ export async function runBatch(
 				},
 			),
 		);
-		await recordBatchWorktreeSubmissions(board, runs, select, signal);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, batchDeadlineAt(startedAtMs, timeoutMs, envelope));
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -701,7 +737,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		await recordBatchWorktreeSubmissions(board, runs, select, signal);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, batchDeadlineAt(startedAtMs, timeoutMs, envelope));
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,
