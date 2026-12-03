@@ -256,6 +256,39 @@ it("excludes a host suspend gap without mutating getter-only heartbeat stamps (p
 	}
 });
 
+it("keeps a detached reconnecting remote worker alive through the stall watchdog", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const controlled = controlledWorker();
+	let detached = true;
+	controlled.worker.isDetached = () => detached;
+	let monotonic = 0;
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		spawnWorker: () => controlled.worker,
+		heartbeatIntervalMs: 1_000,
+		heartbeatSpec: { windowMs: 5_000, graceMs: 10_000 },
+		monotonicNow: () => monotonic,
+	});
+	await bundle.extension.start();
+	try {
+		const run = await bundle.contract.dispatch(request);
+		for (let sec = 1; sec <= 30; sec += 1) {
+			monotonic = sec * 1_000;
+			t.mock.timers.tick(1_000);
+		}
+		strictEqual(bundle.contract.getRun(run.runId)?.status, "running");
+		strictEqual(bundle.contract.snapshot().running[0]?.heartbeat, "alive");
+		strictEqual(controlled.aborts(), 0);
+		detached = false;
+		controlled.finish();
+		strictEqual((await run.finalPromise).outcome, "succeeded");
+	} finally {
+		controlled.finish();
+		await bundle.extension.stop?.();
+	}
+});
+
 it("never rewrites runs.json for a live worker's spend; a heartbeat transition does (FL-24)", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const stateDir = process.env.PANCODE_STATE_DIR;

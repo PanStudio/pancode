@@ -341,7 +341,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		task: req.task,
 		budget: lifecycle.budgetEnvelope,
 		cwd: lifecycle.cwd,
-		node: placement?.node ?? null,
+		node: attempt.node,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,
@@ -352,6 +352,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		...(hostRun === undefined ? {} : { hostRun }),
 		heartbeatAt,
 		heartbeatStatus: "alive",
+		...(worker.isDetached ? { isDetached: worker.isDetached } : {}),
 		// A worker refuses a command it cannot sandbox unless admission allowed it to run unconfined.
 		...(attempt.spec.sandbox !== undefined && attempt.spec.sandbox.unconfined !== true
 			? { shellConfined: true as const }

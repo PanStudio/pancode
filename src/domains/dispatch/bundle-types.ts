@@ -133,6 +133,10 @@ export interface ActiveRun {
 	heartbeatSuspendOffsetMs?: number;
 	/** Set while the finalizer waits on the operator's merge card; the worker is gone, the orchestrator is the live party. */
 	awaitingOperator?: boolean;
+	/** True while a detachable remote worker's SSH link is down and the transport is reattaching. */
+	isDetached?: () => boolean;
+	/** True when remote worker cleanup could not be verified, so automatic retry must not duplicate work. */
+	remoteCleanupIncomplete?: boolean;
 	/** Budget admission exempted the route (unpriced or zero-rate), so the session cost-ceiling stop leaves it running. */
 	budgetExempt?: boolean;
 	/** Set when every command the worker spawns runs in its OS sandbox or is refused (`workerRunShellConfined`). */

@@ -61,6 +61,7 @@ export interface WorkerDetachSpool {
 	readonly dir: string;
 	appendBulk(line: string): void;
 	appendStderr(text: string): void;
+	touchHeartbeat(): void;
 	startInboxTail(onLine: (line: string) => void): void;
 	finish(exitCode: number, keepForAttach: boolean): void;
 }
@@ -151,10 +152,12 @@ export function openWorkerDetachSpool(opts: {
 	const bulkPath = join(dir, "bulk.ndjson");
 	const stderrPath = join(dir, "stderr.log");
 	const inboxPath = join(dir, "inbox.ndjson");
+	const hbPath = join(dir, "hb");
 	const metaPath = join(dir, "meta.json");
 	writeFileSync(bulkPath, "", { mode: 0o600 });
 	writeFileSync(stderrPath, "", { mode: 0o600 });
 	writeFileSync(inboxPath, "", { mode: 0o600 });
+	writeFileSync(hbPath, "", { mode: 0o600 });
 
 	const meta: SpoolMeta = {
 		version: 1,
@@ -202,6 +205,13 @@ export function openWorkerDetachSpool(opts: {
 				appendFileSync(stderrPath, text, { mode: 0o600 });
 			} catch {
 				// Best-effort diagnostic spool.
+			}
+		},
+		touchHeartbeat(): void {
+			try {
+				writeFileSync(hbPath, "", { mode: 0o600 });
+			} catch {
+				// Best-effort liveness stamp; attach stops heartbeating if this goes stale.
 			}
 		},
 		startInboxTail(onLine: (line: string) => void): void {
@@ -338,6 +348,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	const bulkPath = join(dir, "bulk.ndjson");
 	const stderrPath = join(dir, "stderr.log");
 	const inboxPath = join(dir, "inbox.ndjson");
+	const hbPath = join(dir, "hb");
 	inboxPathForForward = inboxPath;
 	for (const line of queuedStdin.splice(0)) {
 		try {
@@ -378,8 +389,21 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		}
 	};
 
-	emitControlFrame({ kind: "heartbeat" });
-	const hb = setInterval(() => emitControlFrame({ kind: "heartbeat" }), ATTACH_HEARTBEAT_MS);
+	const emitIfWorkerFresh = (): void => {
+		const latest = readMeta(metaPath);
+		if (latest === null) return;
+		if (latest.state === "exited") {
+			emitControlFrame({ kind: "heartbeat" });
+			return;
+		}
+		try {
+			if (Date.now() - statSync(hbPath).mtimeMs <= 5_000) emitControlFrame({ kind: "heartbeat" });
+		} catch {
+			// Missing heartbeat file leaves the orchestrator watchdog in charge.
+		}
+	};
+	emitIfWorkerFresh();
+	const hb = setInterval(emitIfWorkerFresh, ATTACH_HEARTBEAT_MS);
 	hb.unref?.();
 
 	try {

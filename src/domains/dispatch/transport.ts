@@ -114,6 +114,7 @@ const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 const DEFAULT_RECONNECT_BUDGET_MS = 5 * 60_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 2_000;
 const MAX_RECONNECT_DELAY_MS = 15_000;
+const RECONNECT_SUSPEND_GAP_MS = 15_000;
 const ATTACH_STDERR_TAIL_BYTES = 4096;
 
 /** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
@@ -268,6 +269,14 @@ function runRemoteAttachAttempt(opts: {
 			if (done) return;
 			done = true;
 			opts.onChild(null);
+			const outRem = stdoutReader.takeRemainder()?.trim();
+			if (outRem) {
+				const parsed = parseBulkFrame(outRem);
+				if (parsed.ok) {
+					opts.onHeartbeat();
+					opts.onBulkFrame(parsed.value);
+				}
+			}
 			const rem = stderrReader.takeRemainder();
 			if (rem && !isControlLine(rem)) appendErr(rem);
 			resolve({ exitCode, signal, stderr: stderr.trim() });
@@ -335,6 +344,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			let abortedByHost = false;
 			let channelFailureTriggeredCleanup = false;
 			let settled = false;
+			let detachedReconnecting = false;
 			let activeAttachChild: ChildProcess | null = null;
 			let cancelSleep: (() => void) | null = null;
 			const killRemote = (): void => {
@@ -471,15 +481,32 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")));
 
 				if (linkLost && detach !== undefined) {
+					detachedReconnecting = true;
 					if (initialEventsStarted) await initialEventsDrained;
-					const deadline = monotonicNow() + reconnectBudgetMs;
+					// Window starts only after the first failed post-wake reconnect so a multi-hour host sleep never
+					// exhausts the budget before attempting recovery.
+					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
+					let attempt = 0;
 					let lastErr = "";
-					while (!abortedByHost && monotonicNow() < deadline) {
+					while (!abortedByHost) {
+						if (attempt > 0) {
+							if (deadline !== null && monotonicNow() >= deadline) break;
+							const waitMs = deadline === null ? delayMs : Math.min(delayMs, Math.max(0, deadline - monotonicNow()));
+							const beforeSleep = monotonicNow();
+							await abortableSleep(waitMs);
+							if (abortedByHost) break;
+							const sleepGap = monotonicNow() - beforeSleep - waitMs;
+							if (deadline !== null && sleepGap > RECONNECT_SUSPEND_GAP_MS) deadline += sleepGap;
+						}
+						attempt += 1;
 						stampHeartbeat();
-						await abortableSleep(Math.min(delayMs, Math.max(0, deadline - monotonicNow())));
-						if (abortedByHost) break;
-						stampHeartbeat();
+						let sawLiveActivity = false;
+						const markReattachedLive = (): void => {
+							sawLiveActivity = true;
+							detachedReconnecting = false;
+							stampHeartbeat();
+						};
 						const reattached = await runRemoteAttachAttempt({
 							sshBinary,
 							node,
@@ -489,17 +516,29 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							onChild: (child) => {
 								activeAttachChild = child;
 							},
-							onBulkFrame: pushReattachFrame,
-							onHeartbeat: stampHeartbeat,
+							onBulkFrame: (frame) => {
+								markReattachedLive();
+								pushReattachFrame(frame);
+							},
+							onHeartbeat: markReattachedLive,
 							...(forwarded.onControl !== undefined ? { onControl: forwarded.onControl } : {}),
 						});
 						if (reattached.stderr) lastErr = reattached.stderr;
 						if (abortedByHost) break;
 						if (reattached.exitCode === 2 && /detach attach refused|no spool found/iu.test(reattached.stderr)) break;
 						if (reattached.exitCode === 255 || reattached.signal !== null) {
-							delayMs = Math.min(MAX_RECONNECT_DELAY_MS, delayMs * 2);
+							detachedReconnecting = true;
+							if (sawLiveActivity) {
+								deadline = null;
+								delayMs = reconnectInitialDelayMs;
+							} else if (deadline === null) {
+								deadline = monotonicNow() + reconnectBudgetMs;
+							} else {
+								delayMs = Math.min(MAX_RECONNECT_DELAY_MS, delayMs * 2);
+							}
 							continue;
 						}
+						detachedReconnecting = false;
 						settled = true;
 						endReattachFrames();
 						return {
@@ -508,6 +547,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							...(reattached.stderr ? { stderrTail: reattached.stderr } : {}),
 						};
 					}
+					detachedReconnecting = false;
 					if (!abortedByHost) killRemote();
 					settled = true;
 					endReattachFrames();
@@ -520,6 +560,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						...result,
 						exitCode: result.exitCode === 0 ? 1 : result.exitCode,
 						channelFailure: result.channelFailure ?? ("ssh_link" as const),
+						...(cleanupFailure !== null ? { remoteCleanupIncomplete: true } : {}),
 						stderrTail: [result.stderrTail, lastErr, note].filter(Boolean).join("\n"),
 					};
 				}
@@ -548,7 +589,10 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					...(preStartFailure
 						? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) }
 						: linkLost
-							? { channelFailure: result.channelFailure ?? ("ssh_link" as const) }
+							? {
+									channelFailure: result.channelFailure ?? ("ssh_link" as const),
+									...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
+								}
 							: {}),
 					stderrTail,
 				};
@@ -557,6 +601,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			return {
 				...worker,
 				events: mergedEvents,
+				isDetached: () => detachedReconnecting,
 				send(value: unknown): boolean {
 					if (activeAttachChild?.stdin && !activeAttachChild.stdin.destroyed) {
 						try {

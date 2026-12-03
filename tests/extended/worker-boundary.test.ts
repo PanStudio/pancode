@@ -651,8 +651,19 @@ describe("worker channel facts", () => {
 				makeShim("ssh-drop", announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);', killMarker)),
 			);
 			strictEqual(drop.channelFailure, "ssh_link");
+			strictEqual(drop.remoteCleanupIncomplete, undefined);
 			strictEqual(resolveRunOutcome(ev(drop.exitCode, drop.channelFailure)).detail, "SSH link to remote node lost");
 			match(readFileSync(killMarker, "utf8"), /kill -TERM -515151/);
+
+			// 2b. Failed killRemote on link loss flags remoteCleanupIncomplete so retry cannot duplicate work.
+			const unverifiedDrop = await runSsh(
+				makeShim(
+					"ssh-drop-uncleaned",
+					`if ((process.argv.at(-1) ?? "").includes("kill -0")) process.exit(1);\n${announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);')}`,
+				),
+			);
+			strictEqual(unverifiedDrop.channelFailure, "ssh_link");
+			strictEqual(unverifiedDrop.remoteCleanupIncomplete, true);
 
 			// 3. Post-announce exit 255 without link-loss stderr (remote signal/OOM) is not mislabeled ssh_link.
 			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);")));
@@ -709,14 +720,22 @@ describe("worker channel facts", () => {
 			);
 			const sshShimScript = join(env.dir, "ssh-detach.mjs");
 			const sshShim = join(env.dir, "ssh-detach");
+			const attachAttemptsFile = join(env.dir, "attach-attempts");
 			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
 			writeFileSync(
 				sshShimScript,
 				[
 					`import { spawn } from "node:child_process";`,
+					`import { existsSync, readFileSync, writeFileSync } from "node:fs";`,
 					`import { createInterface } from "node:readline";`,
 					`const cmd = process.argv.at(-1) ?? "";`,
+					// Token must never leak onto the SSH command line or env.
+					`if (cmd.includes(${JSON.stringify(detachToken)})) { process.stderr.write("token leaked on argv\\n"); process.exit(99); }`,
 					`if (cmd.includes("--attach")) {`,
+					`  const count = existsSync(${JSON.stringify(attachAttemptsFile)}) ? Number(readFileSync(${JSON.stringify(attachAttemptsFile)}, "utf8")) : 0;`,
+					`  writeFileSync(${JSON.stringify(attachAttemptsFile)}, String(count + 1));`,
+					// Fail the first attach attempt (simulating Wi-Fi not up yet on wake), then succeed on the second.
+					`  if (count === 0) { process.stderr.write("ssh: connect to host ws.invalid: Network is unreachable\\n"); process.exit(255); }`,
 					`  const c = spawn(${JSON.stringify(process.execPath)}, ["--import", ${JSON.stringify(tsxUrl)}, ${JSON.stringify(attachScript)}], { stdio: "inherit" });`,
 					`  c.once("exit", (code) => process.exit(code ?? 1));`,
 					`} else {`,
@@ -761,6 +780,8 @@ describe("worker channel facts", () => {
 			await drainEvents;
 			strictEqual(result.exitCode, 0, result.stderrTail);
 			strictEqual(result.channelFailure, undefined);
+			strictEqual(spawned.isDetached?.(), false);
+			strictEqual(Number(readFileSync(attachAttemptsFile, "utf8")), 2);
 			deepStrictEqual(received, ["c1", "c2", "c3"]);
 			strictEqual(existsSync(join(remoteState, "runs", `remote-${detachRunId}`)), false, "spool cleaned after drain");
 

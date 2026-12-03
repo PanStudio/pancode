@@ -271,7 +271,9 @@ async function main(): Promise<number> {
 	// operator's configured model ids onto the spec so this process protects
 	// the same residents as the orchestrator.
 	setProtectedModelsProvider(() => spec.protectedModels ?? []);
-	const stopHeartbeat = startWorkerHeartbeat();
+	let detachSpool: WorkerDetachSpool | null = null;
+	let channelDetached = false;
+	const stopHeartbeat = startWorkerHeartbeat(1000, () => detachSpool?.touchHeartbeat());
 
 	// A grant from another host names the store by ids; nothing starts unless this node's store is that store.
 	let sharedStoreDirs: string[] = [];
@@ -333,8 +335,9 @@ async function main(): Promise<number> {
 	} catch {
 		// An unresolvable root is sent as given; only the mapping of a landing under it is lost.
 	}
-	const requestHook: WorkerHookTransport = (request, timeoutMs) =>
-		new Promise((resolve, reject) => {
+	const requestHook: WorkerHookTransport = (request, timeoutMs) => {
+		if (channelDetached) return Promise.reject(new Error("the control channel is detached"));
+		return new Promise((resolve, reject) => {
 			const requestId = randomUUID();
 			const timer = setTimeout(() => {
 				pendingHooks.delete(requestId);
@@ -356,6 +359,7 @@ async function main(): Promise<number> {
 				payload: { ...request, workspaceRoot: hookWorkspaceRoot, requestId },
 			});
 		});
+	};
 
 	const input: WorkerRunInput = {
 		systemPrompt: spec.systemPrompt,
@@ -465,8 +469,6 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
-	let detachSpool: WorkerDetachSpool | null = null;
-	let channelDetached = false;
 	let detachedCapTimer: ReturnType<typeof setTimeout> | null = null;
 	if (spec.detach !== undefined) {
 		sweepStaleSpools();

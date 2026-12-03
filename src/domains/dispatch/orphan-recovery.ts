@@ -138,7 +138,10 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			sealed += 1;
 			continue;
 		}
-		const detail = "abandoned: orchestrator exited before the run finalized";
+		const detail =
+			row.node?.kind === "ssh"
+				? `abandoned: orchestrator exited while remote worker on node '${row.node.id}' was running; remote worker is bounded by its run timeout`
+				: "abandoned: orchestrator exited before the run finalized";
 		let records: readonly TelemetryRecord[] = [];
 		try {
 			records = readRunJournalRecords(stateDir, row.id);

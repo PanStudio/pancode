@@ -138,8 +138,9 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 			if (!isDeepStrictEqual(row.spend, spend) || !isDeepStrictEqual(row.spendSums, spendSums)) {
 				rt.runs.ledger.update(run.runId, { spend, spendSums });
 			}
-			if (run.awaitingOperator === true) {
-				// The orchestrator is the live party; keep the row fresh and unclassified.
+			if (run.awaitingOperator === true || run.isDetached?.() === true) {
+				// The orchestrator is the live party (awaiting operator or reattaching a detached remote worker);
+				// keep the row fresh and unclassified so the stall watchdog never kills it during reconnect.
 				rt.runs.ledger.update(run.runId, {
 					status: "running",
 					pid: process.pid,

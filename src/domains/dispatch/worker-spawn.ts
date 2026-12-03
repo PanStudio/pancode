@@ -136,6 +136,8 @@ export interface SpawnedWorkerResult {
 	 * and exits 1. Absent when the host never signalled.
 	 */
 	hostSignals?: NodeJS.Signals[];
+	/** True when an SSH transport's remote cleanup failed, so the remote worker may still be running. */
+	remoteCleanupIncomplete?: boolean;
 }
 
 export interface SpawnedWorker {
@@ -162,6 +164,8 @@ export interface SpawnedWorker {
 	bulkLaneStats?(): WorkerBulkLaneStats;
 	/** The ledger channel; null when the spec names no ledger or the worker does not exist yet. */
 	ledger?(): WorkerLedgerLink | null;
+	/** True while a detachable remote worker's link is down and the transport is reattaching. */
+	isDetached?(): boolean;
 }
 
 export interface WorkerBulkLaneStats {
