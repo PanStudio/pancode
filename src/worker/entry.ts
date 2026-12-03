@@ -21,7 +21,8 @@ guardControlLane();
 process.title = "pancode-worker";
 
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { AI_AGENT_NAME } from "../core/agent-environment.js";
 import { killLiveCommandGroups, setToolEnvAutonomy, startLoginEnvCapture } from "../core/bash-exec.js";
 import { deleteInjectedCompileCacheFrom } from "../core/compile-cache.js";
@@ -60,7 +61,7 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
-import { emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
+import { configureStdoutSpool, emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
@@ -81,7 +82,8 @@ import {
 	workerSpecToolNames,
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
-import { emitControlFrame, guardControlLane } from "./control-lane.js";
+import { detachControlLane, emitControlFrame, guardControlLane } from "./control-lane.js";
+import { openWorkerDetachSpool, type WorkerDetachSpool } from "./detach-spool.js";
 import { projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
@@ -91,6 +93,8 @@ import { createOrderedSteerHandler, createWorkerStdinDemux } from "./stdin-demux
 
 /** Bound between channel-close abort and forced exit for a hung run. */
 const CHANNEL_CLOSE_EXIT_GRACE_MS = 5000;
+/** Cap on autonomous detached execution after SSH link loss (5 m reconnect window + 1 m slack). */
+const DETACHED_ORPHAN_CAP_MS = 6 * 60_000;
 
 /**
  * The process group an abort must escalate against. A remote launch exports
@@ -262,7 +266,46 @@ async function main(): Promise<number> {
 	// operator's configured model ids onto the spec so this process protects
 	// the same residents as the orchestrator.
 	setProtectedModelsProvider(() => spec.protectedModels ?? []);
-	const stopHeartbeat = startWorkerHeartbeat();
+	let detachSpool: WorkerDetachSpool | null = null;
+	let channelDetached = false;
+	let capFired = false;
+	let detachedSinceAt: number | null = null;
+	let detachedCapMs = DETACHED_ORPHAN_CAP_MS;
+	let abortStarted = false;
+	let runSettled = false;
+	let forceExit: ReturnType<typeof setTimeout> | null = null;
+	let handle: WorkerRunHandle | null = null;
+	const abortOnce: WorkerRunHandle["abort"] = (cause) => {
+		if (abortStarted || runSettled) return;
+		abortStarted = true;
+		emitControlFrame({ kind: "cancel_ack", at: Date.now() });
+		handle?.abort(cause);
+	};
+	const armForceExit = (): void => {
+		if (forceExit !== null) return;
+		forceExit = setTimeout(() => {
+			if (capFired && detachSpool !== null) rmSync(detachSpool.dir, { recursive: true, force: true });
+			killLiveCommandGroups();
+			process.exit(1);
+		}, CHANNEL_CLOSE_EXIT_GRACE_MS);
+		forceExit.unref?.();
+	};
+	const stopHeartbeat = startWorkerHeartbeat(1000, () => {
+		detachSpool?.touchHeartbeat();
+		if (detachedSinceAt === null || detachSpool === null) return;
+		// Reset monotonic orphan clock while an orchestrator `--attach` is live so long reattached runs never abort.
+		if (detachSpool.isAttachLive()) {
+			detachedSinceAt = performance.now();
+			return;
+		}
+		if (performance.now() - detachedSinceAt >= detachedCapMs && !runSettled) {
+			capFired = true;
+			detachedSinceAt = null;
+			process.stderr.write("[worker] detached orphan cap reached; aborting run\n");
+			abortOnce("internal");
+			armForceExit();
+		}
+	});
 
 	// A grant from another host names the store by ids; nothing starts unless this node's store is that store.
 	let sharedStoreDirs: string[] = [];
@@ -456,6 +499,30 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
+	if (spec.detach !== undefined) {
+		try {
+			detachSpool = openWorkerDetachSpool({
+				runId: spec.detach.runId,
+				token: spec.detach.token,
+				pid: process.pid,
+				onSpoolError: (err, spoolDir) => {
+					const msg = err instanceof Error ? err.message : String(err);
+					configureStdoutSpool(null);
+					detachSpool = null;
+					if (channelDetached) {
+						abortOnce("internal");
+						armForceExit();
+					} else {
+						rmSync(spoolDir, { recursive: true, force: true });
+						process.stderr.write(`[worker] detach spool write failed (${msg}); detach disabled\n`);
+					}
+				},
+			});
+			configureStdoutSpool((line) => detachSpool?.appendBulk(line));
+		} catch (err) {
+			process.stderr.write(`[worker] detach spool unavailable: ${err instanceof Error ? err.message : String(err)}\n`);
+		}
+	}
 	// The worker's bash commands carry its own level as the ceiling for any pancode they start.
 	setToolEnvAutonomy(() => spec.envelope.approval.autonomy);
 	void startLoginEnvCapture();
@@ -463,14 +530,15 @@ async function main(): Promise<number> {
 	// carries the full cumulative message twice (top-level + assistantMessageEvent
 	// .partial), which reserializes quadratically on stdout. No worker-stdout
 	// consumer reads those cumulative snapshots (see event-projection.ts).
-	const handle = startWorkerRun(input, (event) => emitEvent(projectWorkerEventForStdout(event)));
+	handle = startWorkerRun(input, (event) => emitEvent(projectWorkerEventForStdout(event)));
+	const runHandle = handle;
 	// The demux buffers lines that landed before the runtime handle existed.
 	// Single-shot subprocesses expose no steer method, and an SDK query can race
 	// completion. The runtime emits the receipt-bearing pancode_steer_received event
 	// only after it accepts the message; rejected input is diagnostic-only.
 	demux.onSteer(
 		createOrderedSteerHandler(
-			(text) => handle.steer?.(text) ?? false,
+			(text) => runHandle.steer?.(text) ?? false,
 			({ text, sequence }) =>
 				emitEvent({ type: "pancode_steer_received", payload: { chars: text.trim().length, sequence } }),
 			(reason, { sequence }) => {
@@ -483,51 +551,51 @@ async function main(): Promise<number> {
 	// duplicate requestIds return false and are dropped without crashing the
 	// worker; runtimes without an escalation loop simply have no handler.
 	demux.onPermissionDecision(({ requestId, decision, binding, cause }) => {
-		const resolved = handle.resolvePermission?.(requestId, decision, binding, cause) ?? false;
+		const resolved = runHandle.resolvePermission?.(requestId, decision, binding, cause) ?? false;
 		if (!resolved) {
 			process.stderr.write(`[worker] dropped permission_decision for unknown request '${requestId}'\n`);
 		}
 	});
 	// A hold renewal moves the parked ask's backstop; one for an ask already answered changes nothing.
 	demux.onPermissionHold(({ requestId, holdMs }) => {
-		if (!(handle.holdPermission?.(requestId, holdMs) ?? false)) {
+		if (!(runHandle.holdPermission?.(requestId, holdMs) ?? false)) {
 			process.stderr.write(`[worker] dropped permission_hold for request '${requestId}'\n`);
 		}
 	});
-	// Parent monitor: the control channel closing after the spec means the
-	// dispatcher is gone (orchestrator exit, SSH channel drop). Abort the run
-	// and bound the exit so no worker is ever stranded on a remote node. The
-	// timer is unref'd: it cannot keep an otherwise-finished process alive,
-	// but it fires if a hung run is still holding the event loop.
-	let abortStarted = false;
-	let runSettled = false;
-	let forceExit: ReturnType<typeof setTimeout> | null = null;
-	const abortOnce: WorkerRunHandle["abort"] = (cause) => {
-		if (abortStarted || runSettled) return;
-		abortStarted = true;
-		emitControlFrame({ kind: "cancel_ack", at: Date.now() });
-		handle.abort(cause);
-	};
 	demux.onChannelClose(() => {
 		for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
 		pendingHooks.clear();
-		ledgerPort.channelClosed();
 		if (runSettled) return;
+		if (detachSpool !== null) {
+			// Keep running autonomously in spool-only mode; orchestrator reconnects via `pancode worker --attach`.
+			// Reopen demux so control frames arriving via inbox.ndjson reach steers, permission decisions and hooks.
+			channelDetached = true;
+			detachControlLane((text) => detachSpool?.appendStderr(text));
+			configureStdoutSpool("detached");
+			demux.reopen();
+			process.stderr.write("[worker] control channel closed; continuing detached in spool mode\n");
+			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
+			const deadlineAt = spec.limits.time?.deadlineAt;
+			detachedCapMs =
+				typeof deadlineAt === "number"
+					? Math.min(DETACHED_ORPHAN_CAP_MS, Math.max(1_000, deadlineAt - Date.now()))
+					: DETACHED_ORPHAN_CAP_MS;
+			detachedSinceAt = performance.now();
+			return;
+		}
+		ledgerPort.channelClosed();
 		process.stderr.write("[worker] control channel closed; aborting run\n");
 		abortOnce("owner_channel_closed");
-		if (forceExit !== null) return;
-		forceExit = setTimeout(() => {
-			killLiveCommandGroups();
-			process.exit(1);
-		}, CHANNEL_CLOSE_EXIT_GRACE_MS);
-		forceExit.unref?.();
+		armForceExit();
 	});
 	// A gap in the bulk trail cannot seal as a complete run, so the run stops
 	// through the same owner as a cancel and exitAfterDrain refuses a clean code.
 	// The failure surfaces inside an event sink; abort after it unwinds.
 	// The worker's own lane failed, not its parent: the stop is internal, never parent_cancel (FL-9).
 	onStdoutFailure(() => queueMicrotask(() => abortOnce("internal")));
+	const signalAbort = new AbortController();
 	const onSignal = (signal: NodeJS.Signals): void => {
+		signalAbort.abort();
 		// #425: a signal abort must leave its route in the worker's own diagnostics.
 		process.stderr.write(`[worker] ${signal} received; aborting run\n`);
 		abortOnce();
@@ -537,22 +605,25 @@ async function main(): Promise<number> {
 	};
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
+	let finalExitCode = 1;
 	try {
-		const result = await handle.promise;
-		return result.exitCode;
+		finalExitCode = (await runHandle.promise).exitCode;
+		return finalExitCode;
 	} finally {
 		runSettled = true;
 		if (forceExit !== null) clearTimeout(forceExit);
 		stopHeartbeat();
+		const dropped = demux.droppedLineCount();
+		if (dropped > 0) process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
+		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
+		detachSpool?.finish(finalExitCode, keepForAttach);
+		if (keepForAttach && detachSpool !== null) {
+			const remainingMs =
+				detachedSinceAt !== null ? Math.max(0, detachedCapMs - (performance.now() - detachedSinceAt)) : detachedCapMs;
+			await detachSpool.waitForAttachOrExpire(remainingMs, signalAbort.signal);
+		}
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
-		const dropped = demux.droppedLineCount();
-		if (dropped > 0) {
-			process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
-		}
-		// Best-effort dispose of any LMStudioClient instances cached by the
-		// engine so we close their WebSocket sessions cleanly before the worker
-		// process exits.
 	}
 }
 

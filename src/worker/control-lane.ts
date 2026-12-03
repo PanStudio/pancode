@@ -35,26 +35,42 @@ export function neutralizeControlPrefix(text: string, atLineStart: boolean): str
 
 let rawStderrWrite: ((chunk: string) => boolean) | null = null;
 let stderrAtLineStart = true;
+let detachedStderrSink: ((text: string) => void) | null = null;
 
-/** Route every non-frame stderr write in this worker through neutralizeControlPrefix. */
+/** Route subsequent stderr writes and non-heartbeat control frames to `sink` instead of the closed stderr pipe. */
+export function detachControlLane(sink: (text: string) => void): void {
+	detachedStderrSink = sink;
+}
+
+/** Route every non-frame stderr write in this worker through neutralizeControlPrefix and guard stderr EPIPE. */
 export function guardControlLane(): void {
 	if (rawStderrWrite !== null) return;
+	process.stderr.on("error", () => {
+		// Control-lane diagnostics are best effort; a vanished SSH pipe must not crash a detachable worker.
+	});
 	const raw = process.stderr.write.bind(process.stderr) as (chunk: string | Uint8Array, ...rest: unknown[]) => boolean;
 	rawStderrWrite = (chunk) => raw(chunk);
 	process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
 		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
 		const safe = neutralizeControlPrefix(text, stderrAtLineStart);
 		if (text.length > 0) stderrAtLineStart = text.endsWith("\n");
+		if (detachedStderrSink !== null) {
+			detachedStderrSink(safe);
+			return true;
+		}
 		return raw(safe, ...rest);
 	}) as typeof process.stderr.write;
 }
 
 export function emitControlFrame(frame: WorkerControlFrame): void {
+	// Heartbeats are synthesized by `--attach` from meta.json mtime; carry all other control frames over stderr.log.
+	if (detachedStderrSink !== null && frame.kind === "heartbeat") return;
 	try {
 		const encoded = encodeControlFrame(frame);
-		if (rawStderrWrite === null) process.stderr.write(encoded);
+		const sink = detachedStderrSink ?? rawStderrWrite;
+		if (sink === null) process.stderr.write(encoded);
 		else {
-			rawStderrWrite(stderrAtLineStart ? encoded : `\n${encoded}`);
+			sink(stderrAtLineStart ? encoded : `\n${encoded}`);
 			stderrAtLineStart = true;
 		}
 	} catch {

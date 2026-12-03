@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { resolveReviewSubject, taskBranchRefusal } from "../../src/cli/run-review.js";
+import type { AskUserResult } from "../../src/tools/ask-user.js";
 import {
-	discardTaskLand,
+	discardTaskLandResult,
 	executeTaskLand,
 	heldLandCardPin,
 	landHeldTaskBranch,
@@ -16,6 +17,8 @@ import {
 } from "../../src/tools/task-land.js";
 import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
 import { previewTaskWorktree } from "../../src/tools/task-worktree-preview.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
 describe("fleet land", () => {
 	let root: string;
@@ -126,11 +129,12 @@ describe("fleet land", () => {
 		const plan = planTaskLand({ root, ref: "t5", mode: "merge" });
 		match(plan.refusal ?? "", /conflicts/u);
 		git(task.path, "commit", "-q", "--allow-empty", "-m", "moved after the preview");
-		throws(() => discardTaskLand(plan), /moved since it was planned/u);
-		match(
-			discardTaskLand(planTaskLand({ root, ref: "t5", mode: "merge" })),
-			/removed pancode\/task\/t5 and its worktree and claim/u,
-		);
+		const moved = discardTaskLandResult(plan);
+		strictEqual(moved.ok, false);
+		if (!moved.ok) match(moved.reason, /moved since it was planned/u);
+		const removed = discardTaskLandResult(planTaskLand({ root, ref: "t5", mode: "merge" }));
+		strictEqual(removed.ok, true);
+		if (removed.ok) match(removed.summary, /removed pancode\/task\/t5 and its worktree and claim/u);
 		strictEqual(existsSync(task.path), false);
 		strictEqual(git(root, "branch", "--list", "pancode/task/*"), "");
 		strictEqual(git(root, "rev-parse", "HEAD"), head);
@@ -216,5 +220,124 @@ describe("fleet land", () => {
 		strictEqual(git(root, "show", "HEAD:a.txt"), "partial-work");
 		strictEqual(git(root, "show", ":b.txt"), "unrelated-staged");
 		strictEqual(git(root, "diff", "--cached", "--name-only"), "b.txt");
+	});
+
+	it("host dispatch discard deletes on Delete, blocks drift and non-PanCode branches, omits --yes, and reports partial deletion truthfully (78)", async () => {
+		const del: AskUserResult = { answers: [{ question: "q", answer: "Delete", options: ["Delete"] }] };
+		const runHost = async (refs: string[], ask?: (q: ReadonlyArray<{ question: string }>) => Promise<AskUserResult>) => {
+			const bundle = makeDispatchBundle(dispatchStubContext(), {
+				...(ask ? { operatorAsk: { available: () => true, ask: async (qs) => ask(qs) } } : {}),
+			});
+			await bundle.extension.start();
+			try {
+				const fn = bundle.contract.discardKeptTasks;
+				if (!fn) throw new Error("missing discardKeptTasks");
+				return await fn({ refs, cwd: root });
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		};
+
+		// 1. No operator -> refused without --yes.
+		const noOp = await runHost(["t1"]);
+		strictEqual(noOp.outcome, "refused");
+		doesNotMatch(noOp.detail, /--yes/u);
+		match(noOp.detail, /fleet land <run> --discard/u);
+
+		// 2. Plain non-PanCode branch (no claim, no pancode-base) -> refused with no shell command.
+		git(root, "branch", "pancode/task/mine");
+		const foreign = await runHost(["mine"], async () => del);
+		strictEqual(foreign.outcome, "refused");
+		match(foreign.detail, /PanCode did not create/u);
+		doesNotMatch(foreign.detail, /fleet land/u);
+		strictEqual(git(root, "branch", "--list", "pancode/task/mine"), "pancode/task/mine");
+
+		// 3. Commit on main while card is open does NOT trigger false drift; Delete discards cleanly.
+		const tOk = keptTask("d1", "a.txt", "task-d1\n");
+		const okRes = await runHost(["d1"], async () => {
+			writeFileSync(join(root, "a.txt"), "main-conflict\n");
+			git(root, "add", "a.txt");
+			git(root, "commit", "-qm", "operator commit on main");
+			return del;
+		});
+		strictEqual(okRes.outcome, "discarded", okRes.detail);
+		strictEqual(existsSync(tOk.path), false);
+		strictEqual(git(root, "branch", "--list", tOk.branch), "");
+
+		// 4. Commit on the task branch while card is open -> refused on pin drift, branch kept.
+		const tDrift = keptTask("d2", "b.txt", "task-d2\n");
+		const driftRes = await runHost(["d2"], async () => {
+			writeFileSync(join(tDrift.path, "b.txt"), "task-d2-v2\n");
+			git(tDrift.path, "add", "b.txt");
+			git(tDrift.path, "commit", "-qm", "late commit");
+			return del;
+		});
+		strictEqual(driftRes.outcome, "refused");
+		match(driftRes.detail, /moved while the card was open/u);
+		doesNotMatch(driftRes.detail, /--yes/u);
+		match(git(root, "branch", "--list", tDrift.branch), /pancode\/task\/d2/u);
+
+		// 5. Must-fix 1: kept worktree detached or on another branch is refused before any card (precious work untouched).
+		const tOff = keptTask("d-off", "b.txt", "task-doff\n");
+		git(tOff.path, "checkout", "-q", "--detach");
+		writeFileSync(join(tOff.path, "precious.txt"), "keep me\n");
+		const offRes = await runHost(["d-off"], async () => del);
+		strictEqual(offRes.outcome, "refused", offRes.detail);
+		match(offRes.detail, /detached HEAD/u);
+		strictEqual(existsSync(join(tOff.path, "precious.txt")), true);
+
+		// 6. Must-fix 2: batch [x1, x2, x3] with x2 branch checked out elsewhere -> partial, single-line detail naming removed x1, failed x2 error:, and untouched x3.
+		keptTask("x1", "a.txt", "task-x1\n");
+		const tX2 = keptTask("x2", "b.txt", "task-x2\n");
+		const tX3 = keptTask("x3", "b.txt", "task-x3\n");
+		const blocker = join(root, "..", `blocker-${Date.now()}`);
+		git(root, "worktree", "add", "--force", blocker, tX2.branch);
+		try {
+			const partRes = await runHost(["x1", "x2", "x3"], async () => del);
+			strictEqual(partRes.outcome, "partial", partRes.detail);
+			strictEqual(partRes.detail.includes("\n"), false, "partial detail must be single-line for failureExcerpt");
+			match(partRes.detail, /discarded pancode\/task\/x1/u);
+			match(partRes.detail, /failed on pancode\/task\/x2:.*error:/u);
+			match(partRes.detail, /left pancode\/task\/x3 untouched/u);
+			doesNotMatch(partRes.detail, /nothing discarded/u);
+			doesNotMatch(partRes.detail, /--yes/u);
+			strictEqual(existsSync(tX3.path), true);
+		} finally {
+			rmSync(blocker, { recursive: true, force: true });
+		}
+
+		// 7. Should #2 + #3: >20 commits count accurately with "not on <destination>" and gitignored files appear on the card.
+		writeFileSync(join(root, ".gitignore"), ".pancode/\nsecret.env\n");
+		git(root, "add", ".gitignore");
+		git(root, "commit", "-qm", "ignore secret.env");
+		const tMany = keptTask("d-many", "b.txt", "c0\n");
+		for (let i = 1; i < 25; i += 1) git(tMany.path, "commit", "-q", "--allow-empty", "-m", `c${i}`);
+		writeFileSync(join(tMany.path, "secret.env"), "API_KEY=1\n");
+		let cardText = "";
+		const manyRes = await runHost(["d-many"], async (qs) => {
+			cardText = qs[0]?.question ?? "";
+			return del;
+		});
+		strictEqual(manyRes.outcome, "discarded", manyRes.detail);
+		match(cardText, /25 commits not on main/u);
+		match(cardText, /gitignored: 1 gitignored path \(secret\.env\)/u);
+
+		// 8. Should #4: task branch checked out only in a worktree outside the allowed root is refused at plan time.
+		const outside = join(root, "..", `outside-${Date.now()}`);
+		git(root, "worktree", "add", "-q", "-b", "pancode/task/d-out", outside, "HEAD");
+		git(root, "config", "branch.pancode/task/d-out.pancode-base", git(root, "rev-parse", "HEAD"));
+		try {
+			let cardAsked = false;
+			const outRes = await runHost(["d-out"], async () => {
+				cardAsked = true;
+				return del;
+			});
+			strictEqual(outRes.outcome, "refused", outRes.detail);
+			strictEqual(cardAsked, false);
+			match(outRes.detail, /outside PanCode's allowed worktree root/u);
+		} finally {
+			git(root, "worktree", "remove", "--force", outside);
+			git(root, "branch", "-D", "pancode/task/d-out");
+		}
 	});
 });

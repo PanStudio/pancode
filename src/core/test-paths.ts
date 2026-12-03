@@ -10,7 +10,7 @@ const PROSE_EXTENSION = /\.(?:md|markdown|rst|adoc|mmd|txt)$/iu;
 // A build or deploy tool reads these .txt files, so writing one is a change to check, not prose.
 const BUILD_INPUT_TEXT =
 	/(?:^|\/)(?:[^/]*(?:requirements|constraints)[^/]*\.txt|CMakeLists\.txt|runtime\.txt|requirements\/.*)$/iu;
-const TEST_FILE_NAME =
+export const TEST_FILE_NAME =
 	/\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.(?:go|py|rs|rb|exs?)$|(?:^|\/)test_[^/]*\.py$|(?:Test|Tests|Spec)\.(?:java|kt|cs|swift|scala)$/u;
 
 export function isTestFilePath(path: string): boolean {

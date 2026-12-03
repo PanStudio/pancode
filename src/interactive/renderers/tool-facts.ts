@@ -7,6 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { formatSize } from "../../core/views/tool-words.js";
+import { isCheckerValidationExempt } from "../../domains/dispatch/failure-headline.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isGatewayChain } from "../../tools/gateway-display.js";
 import type { ResolvedToolRow } from "../../tools/presentation.js";
@@ -261,10 +262,7 @@ function runFactsOf(run: unknown): RunFacts {
 		outcome,
 		integrity: seal === "verified" ? "verified" : seal === "failed" ? "compromised" : "unverified",
 		// A succeeded checker's failing check is a finding/caveat, not a failed validation of the checker run.
-		validation:
-			(entry.checkerVerdict !== undefined || typeof entry.reviewFindings === "number") && grounding === "failed"
-				? "none"
-				: (RUN_VALIDATION[grounding] ?? "unknown"),
+		validation: isCheckerValidationExempt(entry, grounding) ? "none" : (RUN_VALIDATION[grounding] ?? "unknown"),
 	};
 }
 

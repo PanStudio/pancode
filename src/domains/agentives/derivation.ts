@@ -266,16 +266,3 @@ export function createSubmissionDiffDigester(maxHunks = SUBMISSION_MAX_HUNKS): S
 		},
 	};
 }
-
-/**
- * Compute a verbatim patch id (sha256 over file paths, rename/mode/binary headers, and verbatim `+/-` lines in order,
- * ignoring `@@` line numbers) and bounded position-independent hunk digests from a `git diff -U0 --full-index`.
- */
-export function digestSubmissionDiff(
-	diffText: string,
-	maxHunks = SUBMISSION_MAX_HUNKS,
-): { patch: string; hunks: string[] } {
-	const digester = createSubmissionDiffDigester(maxHunks);
-	for (const line of diffText.split("\n")) digester.pushLine(line);
-	return digester.finish();
-}

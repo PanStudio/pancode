@@ -297,7 +297,7 @@ function failingVerifyChecks(runId: string, stateDir: string): Array<{ check: st
 		.map(([check, last]) => ({ check, reason: last.reason === null ? null : firstSentence(last.reason) }));
 }
 
-/** Caveat wording when a succeeded checker's verdict passed while one of its own checks failed (item 237). */
+/** Caveat wording when a succeeded checker's verdict passed while one of its own checks failed. */
 function checkerCaveatOf(runId: string, record: RunTelemetryV1 | null, stateDir: string): string {
 	const typed = record?.settled?.quality?.typedValidations ?? [];
 	const commands = typed

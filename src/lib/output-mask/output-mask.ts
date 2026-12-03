@@ -146,17 +146,14 @@ export function maskCommandOutput(text: string, known: readonly string[], ending
 	return `${maskWhole(head, known, "cut-off")}[... ${count} bytes omitted ...]\n${tail.text}`;
 }
 
-function maskTruncatedHead(text: string, known: readonly string[], extraOmittedBytes = 0): string {
-	const newline = text.indexOf("\n");
-	if (newline < 0) return `[... ${extraOmittedBytes + Buffer.byteLength(text, "utf8")} bytes omitted ...]`;
-	const dropped = Buffer.byteLength(text.slice(0, newline + 1), "utf8");
-	const { lead, rest } = stripOrphanedPem(text.slice(newline + 1));
-	return `[... ${extraOmittedBytes + dropped} bytes omitted ...]\n${lead}${maskWhole(rest, known, "complete")}`;
-}
-
 /** Mask one bounded output window, dropping line 0 outright when `truncated` so a cut head secret never leaks. */
 export function maskOutputWindow(text: string, known: readonly string[], truncated: boolean, omitted = 0): string {
-	return truncated ? maskTruncatedHead(text, known, omitted) : maskCommandOutput(text, known);
+	if (!truncated) return maskCommandOutput(text, known);
+	const newline = text.indexOf("\n");
+	if (newline < 0) return `[... ${omitted + Buffer.byteLength(text, "utf8")} bytes omitted ...]`;
+	const dropped = Buffer.byteLength(text.slice(0, newline + 1), "utf8");
+	const { lead, rest } = stripOrphanedPem(text.slice(newline + 1));
+	return `[... ${omitted + dropped} bytes omitted ...]\n${lead}${maskWhole(rest, known, "complete")}`;
 }
 
 /**

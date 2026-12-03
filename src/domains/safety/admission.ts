@@ -114,7 +114,7 @@ export interface AdmissionInput {
 	 * bound cwd.
 	 */
 	cwd?: string;
-	safety: Pick<SafetyContract, "evaluate">;
+	safety: Pick<SafetyContract, "evaluate"> & Partial<Pick<SafetyContract, "policy">>;
 	/** Operator autonomy. Read for the main principal only; workers never inherit it. */
 	autonomy?: AutonomyLevel;
 	/**
@@ -381,14 +381,14 @@ function workerSandboxContainedCdOnly(
 	return reasons.length > 0 && reasons.every((reason) => reason.startsWith("bash-cd-outside-workspace:"));
 }
 
-function hasOnlyPlainVerifyArgs(extra: unknown): boolean {
+function hasPlainVerifyArgs(args: Record<string, unknown>): boolean {
 	return (
-		extra === undefined || (Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
+		(args.unsandboxed === undefined || args.unsandboxed === false) &&
+		args.path === undefined &&
+		args.browser === undefined &&
+		(args.args === undefined ||
+			(Array.isArray(args.args) && args.args.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a))))
 	);
-}
-
-function isBuildCheck(id: string, tags?: ReadonlyArray<string>): boolean {
-	return id === "build" || id.startsWith("build:") || id.startsWith("build-") || tags?.includes("build") === true;
 }
 
 /**
@@ -402,14 +402,13 @@ function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, in
 	const worktree = input.git?.taskWorktree;
 	if (worktree === undefined || input.git === undefined) return false;
 	const args = effect.args ?? {};
-	if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
 	if (effect.tool === ToolNames.Bash) {
+		if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
 		if (typeof args.command !== "string" || /[\r\n]/u.test(args.command)) return false;
 		if (!WORKER_CHECK_COMMAND.test(args.command.trim())) return false;
 	} else if (effect.tool === ToolNames.Verify) {
 		if (typeof args.check !== "string" || !WORKER_CHECK_ID.test(args.check)) return false;
-		if (args.path !== undefined || args.browser !== undefined) return false;
-		if (!hasOnlyPlainVerifyArgs(args.args)) return false;
+		if (!hasPlainVerifyArgs(args)) return false;
 	} else return false;
 	const base = input.cwd ?? input.git.cwd;
 	const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? resolve(base, args.cwd) : base;
@@ -424,26 +423,21 @@ function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, in
  * is the write and network boundary (the safety net sees only the wrapper command such as `npm run lint`). Admitted
  * like test runners instead of turning a default ask into `read_only` (item 236), excluding `browser` and `reproduce`
  * catalog checks (which spawn drivers or git worktrees outside the worker sandbox) and the `build` family (which
- * always fails EROFS on output dirs). Unconfined runs, `unsandboxed: true`, non-`verify` calls, outward exposure, task
- * gates, and option-shaped extra args keep their existing asks/denials.
+ * always fails EROFS on output dirs).
  */
 function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (!readOnlyRun(input) || input.readOnlyShellConfined !== true) return false;
 	if (effect.tool !== ToolNames.Verify || isTaskGateCall(effect.tool, effect.args)) return false;
-	if (decision.kind !== "allow" || typeof decision.policy?.command !== "string") return false;
+	if (typeof decision.policy?.command !== "string") return false;
 	if (decision.classification.actionClass !== "execute" || decision.classification.exposure === "outward") return false;
 	const args = prepareVerifyArguments(effect.args ?? {});
-	if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
-	if (args.path !== undefined || args.browser !== undefined) return false;
-	if (!hasOnlyPlainVerifyArgs(args.args)) return false;
-	const safetyPolicy = (input.safety as Partial<SafetyContract>).policy;
-	const workspaceRoot = input.cwd ?? safetyPolicy?.metadata().cwd ?? process.cwd();
-	const resolution = resolveVerifyCall(workspaceRoot, args);
+	if (!hasPlainVerifyArgs(args)) return false;
+	const resolution = resolveVerifyCall(input.cwd ?? input.safety.policy?.metadata().cwd ?? process.cwd(), args);
 	if (resolution.kind !== "package" && resolution.kind !== "toolchain" && resolution.kind !== "catalog") return false;
 	if (resolution.kind === "catalog" && (resolution.check.kind === "browser" || resolution.check.kind === "reproduce")) {
 		return false;
 	}
-	return !isBuildCheck(resolution.check.id, resolution.check.tags);
+	return !/^build(?:$|[:-])/u.test(resolution.check.id) && !resolution.check.tags?.includes("build");
 }
 
 function readOnlyRun(input: AdmissionInput): boolean {

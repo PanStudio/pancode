@@ -41,6 +41,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	let subscribeHeldBoard = attempt.subscribeHeldBoard;
 	const {
 		abort,
+		abortSubmit,
 		admitLedgerPost,
 		closeRunJournal,
 		endpoint,
@@ -257,6 +258,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	} catch (error) {
 		// A capture started above would otherwise keep its manifest at "recording".
 		if (envelope !== undefined) recordingJournal.terminal(envelope.id, "failed");
+		abortSubmit();
 		try {
 			worker.abort();
 		} catch (abortError) {
@@ -298,15 +300,23 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		ledgerSeat: attempt.ledgerSeat,
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
+			abortSubmit();
 			abort();
 		},
-		kill: abort,
+		kill: () => {
+			abortSubmit();
+			abort();
+		},
 		...(steer ? { steer } : {}),
 		...(resolvePermission ? { resolvePermission } : {}),
 		...(holdPermission ? { holdPermission } : {}),
 		promise: workerDone.then(
-			() => undefined,
-			() => undefined,
+			() => {
+				abortSubmit();
+			},
+			() => {
+				abortSubmit();
+			},
 		),
 		recipe: lifecycle.recipe,
 		permit: lifecycle.permit,
@@ -323,7 +333,8 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		task: req.task,
 		budget: lifecycle.budgetEnvelope,
 		cwd: lifecycle.cwd,
-		node: placement?.node ?? null,
+		// Preserve null when no fleet node was placed so no-fleet retries never record fromNode:"local".
+		node: placement?.node !== undefined ? attempt.node : null,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,
@@ -334,6 +345,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		...(hostRun === undefined ? {} : { hostRun }),
 		heartbeatAt,
 		heartbeatStatus: "alive",
+		...(worker.isDetached ? { isDetached: worker.isDetached } : {}),
 		// A worker refuses a command it cannot sandbox unless admission allowed it to run unconfined.
 		...(attempt.spec.sandbox !== undefined && attempt.spec.sandbox.unconfined !== true
 			? { shellConfined: true as const }

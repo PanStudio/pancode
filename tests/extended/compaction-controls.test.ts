@@ -23,6 +23,8 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { planEviction } from "../../src/domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
+import { compactionWindowFinding } from "../../src/domains/install/doctor/connections.js";
+import { tagCompactionFailure } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import type { LivePrefixSummary } from "../../src/domains/memory/compaction/types.js";
 import { COMPACTION_SYSTEM_PROMPT } from "../../src/domains/memory/compaction-prompts.js";
@@ -1041,6 +1043,185 @@ describe("production compaction controls", () => {
 		// The success lifts the pause; the summary it committed then holds the next automatic one in its rearm band.
 		await context.runAutoCompact(runtime, false);
 		strictEqual(attempts, 4, "a committed summary holds the next automatic summary until context grows");
+	});
+
+	it("falls back to summary-less eviction without retrying on a compaction window failure and warns in doctor (235)", async () => {
+		// 1. On a deterministic "window" failure, auto-compact falls back to eviction for that attempt, emits a one-line
+		// notice naming the compaction model's window, does NOT pause with a 3-failure notice, and does not retry.
+		const saved = JSON.parse(
+			readFileSync(new URL("../fixtures/context-pressure-pipeline.json", import.meta.url), "utf8"),
+		) as { entries: SessionEntry[]; systemPrompt: string; tools: AgentRuntime["agent"]["state"]["tools"] };
+		const f = fixture();
+		const state = createTurnState("off");
+		const runtime = {
+			connectionId: "chat-target",
+			runtimeId: "fixture",
+			wireModelId: "chat",
+			runtimeResolution: {
+				pricedBy: "free",
+				capabilityDecisions: { maxTokens: 8192 },
+				contextWindowDetails: {
+					desiredContextWindow: 32768,
+					effectiveContextWindow: 32768,
+					contextWindowSource: "configured",
+				},
+			},
+			agent: {
+				state: {
+					systemPrompt: saved.systemPrompt,
+					tools: saved.tools,
+					messages: [],
+					thinkingLevel: "off",
+					model: { id: "chat", provider: "fixture", api: "openai-completions", contextWindow: 32768, maxTokens: 8192 },
+				},
+				replaceMessages(next: unknown[]) {
+					this.state.messages = next as never[];
+				},
+			},
+		} as unknown as AgentRuntime;
+		state.runtime = runtime;
+		const bus = createTelemetryHub();
+		const notices: Array<{ text: string; key: string | undefined }> = [];
+		const activityConclusions: string[] = [];
+		bus.subscribe("context.activity_changed", (event) => {
+			if (event.operation?.outcome && event.message) {
+				activityConclusions.push(event.message);
+			}
+		});
+		let summaryAttempts = 0;
+		const context = createTurnContext({
+			bus,
+			state,
+			session: f.session,
+			getSettings: () => f.settings,
+			providers: f.providers,
+			readSessionEntries: f.entries,
+			autoCompact: () => {
+				summaryAttempts += 1;
+				return Promise.reject(
+					tagCompactionFailure(
+						new Error("compaction estimated input 250000 tokens plus output 1024 exceeds model context window 100000"),
+						"window",
+					),
+				);
+			},
+			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
+			emitNotice: (text, _level, key) => notices.push({ text, key }),
+		});
+		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; high protectLastSteps skips pre-summary
+		// eviction so llm_summary runs, then fallback evicts with protectLastSteps: 1.
+		f.settings.context.workingSet.enabled = true;
+		f.settings.context.workingSet.protectLastSteps = 20;
+		f.settings.context.workingSet.target = 0.05;
+		f.settings.context.compaction.threshold = 0.7;
+		const entries = saved.entries.slice(0, 17);
+		f.state.writer.replaceEntries(entries);
+		f.pinLeaf(entries.at(-1)?.turnId ?? null);
+		state.lastTurnId = entries.at(-1)?.turnId ?? null;
+		context.refreshAgentMessagesFromSession(runtime);
+
+		const tokensBefore = context.liveBudget().inputTokens ?? 0;
+		strictEqual(
+			await context.runAutoCompact(runtime, false),
+			true,
+			"window failure must fall back to summary-less compaction",
+		);
+		const tokensAfter = context.liveBudget().inputTokens ?? 0;
+		strictEqual(summaryAttempts, 1, "deterministic window failure must not retry");
+		ok(tokensAfter < tokensBefore, `expected summary-less eviction to reduce tokens (${tokensBefore} -> ${tokensAfter})`);
+		const windowNotice = notices.find((n) =>
+			/compaction summary skipped:.*context window; compacted without a summary/iu.test(n.text),
+		);
+		ok(
+			windowNotice !== undefined,
+			`expected one-line notice naming compaction window skip, got: ${notices.map((n) => n.text).join(" | ")}`,
+		);
+		strictEqual(
+			windowNotice.key,
+			"context.status",
+			"window skip notice must be keyed so repeats replace rather than stack",
+		);
+		const opEntry = [...f.entries()]
+			.reverse()
+			.find((entry) => entry.kind === "custom" && entry.customType === CONTEXT_OPERATION_CUSTOM_TYPE);
+		strictEqual(
+			(opEntry?.kind === "custom" ? (opEntry.data as { notice?: string } | undefined)?.notice : undefined) ?? "",
+			windowNotice.text,
+			"window skip notice must persist as the context-operation entry's notice field",
+		);
+		strictEqual(
+			notices.some((n) => /automatic compaction paused/u.test(n.text)),
+			false,
+			"fallback must not emit the automatic compaction paused notice",
+		);
+		// A second automatic pass on the same route does not retry the oversized summary call, and its held conclusion
+		// names the small compaction window rather than repeated failures.
+		f.settings.context.workingSet.rearmFraction = 0;
+		f.settings.context.compaction.threshold = 0.05;
+		await context.runAutoCompact(runtime, false);
+		strictEqual(summaryAttempts, 1, "subsequent automatic passes must not retry the oversized summary call");
+		match(activityConclusions.at(-1) ?? "", /window is too small/iu);
+
+		// Required-fit overflow with eviction disabled throws without emitting a misleading "continuing" notice.
+		notices.length = 0;
+		f.settings.context.workingSet.enabled = false;
+		await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /exceeds model context window/u);
+		strictEqual(
+			notices.some((n) => /continuing without a summary/u.test(n.text)),
+			false,
+			"required-fit throw must not emit a continuing notice",
+		);
+
+		// 2. Doctor warns on the incident's own single-connection config (100k vs 1M), threshold-proportional (120k vs
+		// 200k at 0.7 threshold), and bare slash-containing model ids (e.g. "anthropic/claude-haiku-4.5" on openrouter).
+		const warnSettings = structuredClone(f.settings);
+		warnSettings.context.compaction.threshold = 0.7;
+		warnSettings.connections = [
+			{
+				id: "copilot",
+				runtime: "copilot-sdk",
+				defaultModel: "claude-opus-4.6",
+				capabilities: { contextWindow: 1_000_000 },
+			},
+		];
+		warnSettings.chat.connection = "copilot";
+		warnSettings.chat.model = "claude-opus-4.6";
+		warnSettings.context.compaction.model = "copilot/claude-haiku-5.5";
+		const makeSnapshot = (modelId: string, contextWindow: number) =>
+			new Map([
+				[
+					"copilot",
+					{
+						version: 1 as const,
+						connectionId: "copilot",
+						runtimeId: "copilot-sdk",
+						url: "https://api.githubcopilot.com",
+						observedAt: "2026-12-02T00:00:00.000Z",
+						models: ["claude-opus-4.6", modelId],
+						modelCapabilities: { [modelId]: { contextWindow } },
+					},
+				],
+			]);
+		const snapshotWarning = compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 100_000), new Map());
+		ok(snapshotWarning !== null && snapshotWarning.level === "warn");
+		match(snapshotWarning.detail, /100k.*70% compaction threshold.*1\.0M/iu);
+
+		// Threshold check: 120k < 200k * 0.7 (140k) warns; 140k >= 140k stays quiet.
+		warnSettings.connections[0] = {
+			id: "copilot",
+			runtime: "copilot-sdk",
+			defaultModel: "claude-opus-4.6",
+			capabilities: { contextWindow: 200_000 },
+		};
+		ok(compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 120_000), new Map()) !== null);
+		strictEqual(compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 140_000), new Map()), null);
+
+		// Bare slash-containing model id (prefix is not a connection id) resolves on chatConn instead of returning null.
+		warnSettings.context.compaction.model = "anthropic/claude-haiku-4.5";
+		ok(compactionWindowFinding(warnSettings, makeSnapshot("anthropic/claude-haiku-4.5", 100_000), new Map()) !== null);
+
+		delete warnSettings.context.compaction.model;
+		strictEqual(compactionWindowFinding(warnSettings, new Map(), new Map()), null);
 	});
 
 	it("counts failed overflow summaries toward the automatic pause while overflow recovery still runs", async () => {

@@ -67,6 +67,7 @@ import {
 	parseBulkFrame,
 	parseWorkerHookRequest,
 	WORKER_BULK_FRAME_MAX_BYTES,
+	WORKER_DETACH_EXITED_MARKER,
 	WORKER_HOOK_REQUEST_EVENT,
 	WORKER_STDOUT_FAILURE_MARKER,
 	WORKER_STDOUT_INCOMPLETE_MARKER,
@@ -136,6 +137,8 @@ export interface SpawnedWorkerResult {
 	 * and exits 1. Absent when the host never signalled.
 	 */
 	hostSignals?: NodeJS.Signals[];
+	/** True when an SSH transport's remote cleanup failed, so the remote worker may still be running. */
+	remoteCleanupIncomplete?: boolean;
 }
 
 export interface SpawnedWorker {
@@ -162,6 +165,8 @@ export interface SpawnedWorker {
 	bulkLaneStats?(): WorkerBulkLaneStats;
 	/** The ledger channel; null when the spec names no ledger or the worker does not exist yet. */
 	ledger?(): WorkerLedgerLink | null;
+	/** True while a detachable remote worker's link is down and the transport is reattaching. */
+	isDetached?(): boolean;
 }
 
 export interface WorkerBulkLaneStats {
@@ -277,6 +282,13 @@ export interface WorkerProcessOptions {
 	now?: () => number;
 	/** Monotonic clock used for heartbeat spans, defaulting to `performance.now`. */
 	monotonicNow?: () => number;
+	/**
+	 * Internal reattach handshake (SSH detach recovery): sends `initialFrame` on stdin instead of `spec`,
+	 * adopts `attestation` as already admitted, and bounds the wait for the first frame/heartbeat by `announceDeadlineMs`.
+	 */
+	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
+	/** Invoked on each parsed bulk, control, heartbeat or detach-exited frame for SSH reattach bookkeeping. */
+	onFrame?: (kind: "bulk" | "control" | "heartbeat" | "exited", exitCode?: number) => void;
 }
 
 /**
@@ -373,11 +385,13 @@ function attachWorkerChannel(
 	// readable without ever asking a later wall-clock read how much time passed.
 	const heartbeatWallAnchor = now();
 	const heartbeatMonotonicAnchor = monotonicNow();
+	const attach = opts?.attachHandshake;
 	const heartbeatAt: HeartbeatStamp = {
 		current: heartbeatWallAnchor,
 		monotonic: heartbeatMonotonicAnchor,
 	};
 	const stampHeartbeat = (): void => {
+		if (attach !== undefined) clearAnnounceDeadline();
 		const stamp = monotonicNow();
 		heartbeatAt.monotonic = stamp;
 		heartbeatAt.current = heartbeatWallAnchor + (stamp - heartbeatMonotonicAnchor);
@@ -396,9 +410,9 @@ function attachWorkerChannel(
 		bulkPauses: 0,
 		bulkDiscarding: false,
 		bulkOverflowed: false,
-		announceAccepted: false,
+		announceAccepted: attach !== undefined,
 		announceFailed: false,
-		attestation: null,
+		attestation: attach?.attestation ?? null,
 		channelFailure: null,
 		isAlive,
 		appendStderr,
@@ -416,7 +430,14 @@ function attachWorkerChannel(
 	const { send, failChannel, reportStdoutFailure } = stdinLane;
 	const { queue, events, push, end, overflowBulkLane } = createBulkLane(scope);
 	const gate = createAttestationGate(scope, push);
-	const { preAnnounce, clearTimers, startAnnounceDeadline, failAttestation, startAttestationGrace } = gate;
+	const {
+		preAnnounce,
+		clearAnnounceDeadline,
+		clearTimers,
+		startAnnounceDeadline,
+		failAttestation,
+		startAttestationGrace,
+	} = gate;
 	const ledgerPager = spec.ledger === undefined ? null : createLedgerPager(scope, stdinLane, spec.ledger.view);
 	if (ledgerPager !== null) stdinLane.onIdle(ledgerPager.pump);
 	const { handleControlLine } = createControlLane(scope, gate, send, ledgerPager);
@@ -472,10 +493,15 @@ function attachWorkerChannel(
 		child.stdin.on("error", () => {
 			// #425: each write callback owns its frame type; the stream event has no frame identity.
 		});
-		child.stdin.write(`${JSON.stringify(spec)}\n`, (error) => {
+		const initialFrame = attach !== undefined ? attach.initialFrame : spec;
+		child.stdin.write(`${JSON.stringify(initialFrame)}\n`, (error) => {
 			if (error) failChannel("spec", error.message, "write-failed", error);
 		});
-		startAnnounceDeadline();
+		startAnnounceDeadline(
+			attach === undefined
+				? undefined
+				: `reattach attempt timed out waiting for worker response (${opts?.announceDeadlineMs ?? 15_000} ms)`,
+		);
 	}
 
 	function handleBulkLine(line: string, bytes: number): void {
@@ -489,6 +515,8 @@ function attachWorkerChannel(
 			return;
 		}
 		if (scope.announceFailed) return;
+		if (attach !== undefined) stampHeartbeat();
+		opts?.onFrame?.("bulk");
 		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
 		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
 			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
@@ -541,6 +569,12 @@ function attachWorkerChannel(
 			(line) => {
 				if (isControlLine(line)) {
 					handleControlLine(line);
+					return;
+				}
+				if (attach !== undefined && line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
+					stampHeartbeat();
+					const code = Number.parseInt(line.slice(WORKER_DETACH_EXITED_MARKER.length).trim(), 10);
+					opts?.onFrame?.("exited", Number.isSafeInteger(code) ? code : 1);
 					return;
 				}
 				if (line.startsWith(WORKER_STDOUT_FAILURE_MARKER)) {

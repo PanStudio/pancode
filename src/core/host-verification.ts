@@ -42,8 +42,10 @@ export function formatCheckCommand(commandOrArgv: string | ReadonlyArray<string>
 
 export function unrunPackageChecksOf(
 	checks: ReadonlyArray<RunRefusedPackageCheck> | undefined,
-): RunRefusedPackageCheck[] {
-	return (checks ?? []).filter((entry) => entry.status !== "run");
+): Array<RunRefusedPackageCheck & { status: "skipped" | "unattended" }> {
+	return (checks ?? []).filter(
+		(entry): entry is RunRefusedPackageCheck & { status: "skipped" | "unattended" } => entry.status !== "run",
+	);
 }
 
 /** Total unrun refused commands represented by `checks`, expanding any cap-exceeded summary entry via `overflowCount`. */

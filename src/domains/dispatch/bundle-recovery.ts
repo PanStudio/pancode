@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync } from "node:fs";
+import { readSettings } from "../../core/config.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
@@ -10,6 +11,7 @@ import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
+import { reapRemoteOrphan } from "./transport.js";
 
 export interface StartupRecoveryDeps {
 	readonly options: DispatchBundleOptions | undefined;
@@ -52,6 +54,26 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					return existsSync(telemetryJournalPath(directory)) && !existsSync(telemetryBundlePath(directory));
 				},
 			});
+			// Reap any abandoned remote SSH workers whose orchestrator died before settling them (219b).
+			if (recovery.remoteOrphans.length > 0) {
+				let configuredNodes: ReturnType<typeof readSettings>["fleet"]["nodes"] = [];
+				try {
+					configuredNodes = (options?.getSettings?.() ?? readSettings()).fleet.nodes;
+				} catch {
+					// Unreadable settings skips remote orphan reaping rather than failing boot.
+				}
+				const queue = recovery.remoteOrphans.flatMap((orphan) => {
+					const node = configuredNodes.find((entry) => entry.id === orphan.nodeId);
+					return node ? [{ node, orphan }] : [];
+				});
+				const runNext = async (): Promise<void> => {
+					for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+						const err = await reapRemoteOrphan(next.node, next.orphan);
+						if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${next.orphan.runId}`, new Error(err));
+					}
+				};
+				void trackDurableWrite(Promise.all(Array.from({ length: Math.min(4, queue.length) }, runNext)));
+			}
 			// Each abandoned run's record lands before its terminal row does, as a live run's does.
 			await Promise.all(
 				recovery.unsettled.map(({ runId, settlement }) =>

@@ -76,6 +76,7 @@ function toRow(
 		...(entry.resultContract !== undefined ? { resultContract: entry.resultContract } : {}),
 		...(entry.commitPlacement !== undefined ? { commitPlacement: { ...entry.commitPlacement } } : {}),
 		runId: entry.runId,
+		...(entry.sessionId !== undefined ? { sessionId: entry.sessionId } : {}),
 		agentId: entry.agentId,
 		...(entry.agentAudience !== undefined ? { agentAudience: entry.agentAudience } : {}),
 		...(entry.requestOrigin !== undefined ? { requestOrigin: entry.rootRequestOrigin ?? entry.requestOrigin } : {}),
@@ -256,7 +257,7 @@ export function createDispatchBoardStore(
 	 * earlier PanCode recorded. What a count or usage of workers reads.
 	 */
 	workerRows(): ReadonlyArray<DispatchBoardRow>;
-	/** This process's worker runs only, live and settled: what the footer band's unacknowledged failures read. */
+	/** This session's worker runs only, live and settled: what the footer band's unacknowledged failures read. */
 	sessionWorkerRows(): ReadonlyArray<DispatchBoardRow>;
 	reconcile(): void;
 	setFleetPhase(runId: string, phase: DispatchBoardPhase): void;
@@ -265,7 +266,7 @@ export function createDispatchBoardStore(
 	unsubscribe(): void;
 } {
 	let current = projection.snapshot();
-	const plans = createFleetPlanRuns(Date.now, readDurablePlans);
+	const plans = createFleetPlanRuns(Date.now, readDurablePlans, currentSessionId);
 	const unsubscribe = projection.subscribe((snapshot) => {
 		current = snapshot;
 	});
@@ -320,6 +321,7 @@ export function createDispatchBoardStore(
 	};
 	const projectRows = (activeOnly: boolean): ReadonlyArray<DispatchBoardRow> => {
 		const view = projection.read?.live() ?? null;
+		const activeSession = currentSessionId?.() ?? null;
 		return [...current.runs]
 			.reverse()
 			.sort(
@@ -331,8 +333,14 @@ export function createDispatchBoardStore(
 				const live = dispatchRunUsage(view, run.runId);
 				const usage = isTerminalStatus(run.status) ? settledUsage(run.runId, live) : live;
 				const row = toRow(run, current.generatedAt, usage, dispatchRunTtft(view, run.runId));
+				const fromEarlierSession =
+					activeSession !== null &&
+					isTerminalStatus(row.status) &&
+					typeof row.sessionId === "string" &&
+					row.sessionId !== activeSession;
 				return {
 					...row,
+					...(fromEarlierSession ? { earlier: true as const } : {}),
 					telemetry: view?.run(run.runId) ?? null,
 					...(row.status === "running"
 						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
@@ -349,15 +357,17 @@ export function createDispatchBoardStore(
 			const byRun = new Map(workers.map((row) => [row.runId, row]));
 			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now()));
 			const history = historyRows();
-			if (planRows.length === 0 && history.length === 0) return boardOrder(workers);
+			if (planRows.length === 0 && history.length === 0 && !workers.some((row) => row.earlier === true))
+				return boardOrder(workers);
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
 			return [
 				...boardOrder([
-					...workers,
+					...workers.filter((row) => row.earlier !== true),
 					...history.filter((row) => row.earlier !== true),
 					...planRows.filter((row) => row.earlier !== true),
 				]),
 				...boardOrder([
+					...workers.filter((row) => row.earlier === true),
 					...planRows.filter((row) => row.earlier === true),
 					...history.filter((row) => row.earlier === true),
 				]),
@@ -379,13 +389,14 @@ export function createDispatchBoardStore(
 			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
 		},
 		workerRows: () => {
+			const workers = projectRows(false);
 			const history = historyRows();
 			return [
-				...boardOrder([...projectRows(false), ...history.filter((row) => row.earlier !== true)]),
-				...boardOrder(history.filter((row) => row.earlier === true)),
+				...boardOrder([...workers.filter((row) => row.earlier !== true), ...history.filter((row) => row.earlier !== true)]),
+				...boardOrder([...workers.filter((row) => row.earlier === true), ...history.filter((row) => row.earlier === true)]),
 			];
 		},
-		sessionWorkerRows: () => boardOrder(projectRows(false)),
+		sessionWorkerRows: () => boardOrder(projectRows(false).filter((row) => row.earlier !== true)),
 		reconcile() {
 			projection.reconcileRuns();
 			current = projection.snapshot();

@@ -59,31 +59,58 @@ export interface ContinuityEvidenceInput {
  * terminal success would let an acknowledgement cite a turn that was still
  * working.
  */
-function terminalStatus(entry: MessageEntry): TerminalResponseEvidence["status"] {
+function classifyTerminalResponse(entry: MessageEntry): Pick<TerminalResponseEvidence, "status" | "toolUse"> {
 	const payload = entry.payload;
-	if (!payload || typeof payload !== "object") return "empty";
+	if (!payload || typeof payload !== "object") return { status: "empty" };
 	const record = payload as Record<string, unknown>;
 	const stop = record.stopReason;
-	if (stop === "error") return "error";
-	if (stop === "aborted") return "aborted";
-	if (stop === "interrupted") return "interrupted";
-	if (typeof record.errorMessage === "string" && record.errorMessage.length > 0) return "error";
-	// Any other recorded stop reason is a recorded failure or a non-terminal
-	// stop (`toolUse`, `length`); neither acknowledges a delivery.
-	if (stop !== undefined && stop !== "stop") return "empty";
-	if (record.continuityDeliveryId !== undefined && stop !== "stop") return "empty";
+	if (stop === "error" || stop === "aborted" || stop === "interrupted") return { status: stop };
+	if (typeof record.errorMessage === "string" && record.errorMessage.length > 0) return { status: "error" };
+	// Any other recorded stop reason is a non-terminal stop (`toolUse`, `length`); neither acknowledges a delivery.
+	if (stop === "toolUse") return { status: "empty", toolUse: true };
+	if (stop !== "stop" && (stop !== undefined || record.continuityDeliveryId !== undefined)) return { status: "empty" };
 	const content = Array.isArray(record.content) ? record.content : [];
-	for (const block of content) {
-		if (!block || typeof block !== "object") continue;
-		if ((block as Record<string, unknown>).type === "toolCall") return "empty";
+	if (content.some((block) => block && typeof block === "object" && (block as { type?: unknown }).type === "toolCall"))
+		return { status: "empty" };
+	if (
+		(record.terminalToolResult === true && stop === "stop") ||
+		(typeof record.text === "string" && record.text.trim().length > 0) ||
+		content.some(
+			(block) =>
+				block &&
+				typeof block === "object" &&
+				(block as { type?: unknown }).type === "text" &&
+				typeof (block as { text?: unknown }).text === "string" &&
+				(block as { text: string }).text.trim().length > 0,
+		)
+	)
+		return { status: "success" };
+	return { status: "empty" };
+}
+
+/** True when `entry` is a user turn injected into an already-running turn (steer or follow-up). */
+function isInRunUserTurn(entry: SessionEntry | undefined): boolean {
+	if (entry?.kind !== "message" || entry.role !== "user") return false;
+	const queued =
+		entry.payload && typeof entry.payload === "object" ? (entry.payload as { queued?: unknown }).queued : undefined;
+	return queued === "steer" || queued === "follow-up";
+}
+
+/** True when walking `parentTurnId` from `startTurnId` reaches `targetTurnId` without crossing a top-level user turn. */
+export function reachesTurnWithinRun(
+	entriesById: ReadonlyMap<string, SessionEntry>,
+	startTurnId: string | null,
+	targetTurnId: string,
+): boolean {
+	const visited = new Set<string>();
+	let cursor = startTurnId;
+	while (cursor !== null && cursor !== targetTurnId && !visited.has(cursor)) {
+		visited.add(cursor);
+		const entry = entriesById.get(cursor);
+		if (!entry || (entry.kind === "message" && entry.role === "user" && !isInRunUserTurn(entry))) return false;
+		cursor = entry.parentTurnId;
 	}
-	if (typeof record.text === "string" && record.text.trim().length > 0) return "success";
-	for (const block of content) {
-		if (!block || typeof block !== "object") continue;
-		const typed = block as Record<string, unknown>;
-		if (typed.type === "text" && typeof typed.text === "string" && typed.text.trim().length > 0) return "success";
-	}
-	return "empty";
+	return cursor === targetTurnId;
 }
 
 /**
@@ -100,36 +127,25 @@ function terminalResponses(entries: ReadonlyArray<SessionEntry>): TerminalRespon
 	const messages = new Map(
 		entries.filter((entry): entry is MessageEntry => entry.kind === "message").map((entry) => [entry.turnId, entry]),
 	);
+	// Track unique prior delivery intents by deliveryId; a duplicate id maps to null so it is rejected.
+	const deliveriesById = new Map<string, string | null>();
 	for (let position = 0; position < entries.length; position += 1) {
 		const entry = entries[position];
-		if (entry?.kind !== "message" || entry.role !== "assistant" || entry.parentTurnId === null) continue;
+		if (!entry) continue;
+		if (entry.kind === "handoffTransaction" && entry.event.phase === "delivered") {
+			const id = entry.event.deliveryId;
+			deliveriesById.set(id, deliveriesById.has(id) ? null : entry.event.continuationTurnId);
+			continue;
+		}
+		if (entry.kind !== "message" || entry.role !== "assistant" || entry.parentTurnId === null) continue;
 		let continuationTurnId = entry.parentTurnId;
 		const payload = entry.payload as { continuityDeliveryId?: unknown } | null;
 		if (typeof payload?.continuityDeliveryId === "string") {
-			const delivery = entries
-				.slice(0, position)
-				.filter(
-					(candidate) =>
-						candidate.kind === "handoffTransaction" &&
-						candidate.event.phase === "delivered" &&
-						candidate.event.deliveryId === payload.continuityDeliveryId,
-				);
-			if (delivery.length !== 1) continue;
-			const intent = delivery[0];
-			if (intent?.kind !== "handoffTransaction" || intent.event.phase !== "delivered") continue;
-			const visited = new Set<string>();
-			let ancestor: string | null = entry.parentTurnId;
-			while (ancestor && ancestor !== intent.event.continuationTurnId && !visited.has(ancestor)) {
-				visited.add(ancestor);
-				const parent = messages.get(ancestor);
-				// New operator input ends this delivery's authority, even on the same branch.
-				if (parent?.role === "user") break;
-				ancestor = parent?.parentTurnId ?? null;
-			}
-			if (ancestor !== intent.event.continuationTurnId) continue;
-			continuationTurnId = ancestor;
+			const targetTurnId = deliveriesById.get(payload.continuityDeliveryId);
+			if (!targetTurnId || !reachesTurnWithinRun(messages, entry.parentTurnId, targetTurnId)) continue;
+			continuationTurnId = targetTurnId;
 		}
-		rows.push({ entryId: entry.turnId, continuationTurnId, status: terminalStatus(entry), position });
+		rows.push({ entryId: entry.turnId, continuationTurnId, ...classifyTerminalResponse(entry), position });
 	}
 	return rows;
 }

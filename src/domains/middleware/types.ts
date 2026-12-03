@@ -196,7 +196,9 @@ export type ToolCallDispatchLanding =
 	| { kind: "list" }
 	| { kind: "apply-winner"; branch: string; cwd: string }
 	/** `ref` is the run id or task branch the call names; the operator lands it from a Land card. */
-	| { kind: "land"; ref: string; cwd: string };
+	| { kind: "land"; ref: string; cwd: string }
+	/** `refs` are kept task branches or compete groups the operator discards from one Discard card. */
+	| { kind: "discard"; refs: ReadonlyArray<string>; cwd: string };
 
 export interface MiddlewareHookInput {
 	hook: MiddlewareHook;

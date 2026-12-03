@@ -233,7 +233,7 @@ function readRunningSnapshot(
 	return running;
 }
 
-function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): void {
+function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>, context?: TelemetryContext): void {
 	// A lifecycle update must earn its trust again from the current run record.
 	delete summary.trust;
 	delete summary.resultContract;
@@ -243,6 +243,7 @@ function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>): 
 	if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
 	summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
 	const additions = {
+		sessionId: parseNonEmptyString(id.sessionId) ?? summary.sessionId ?? parseNonEmptyString(context?.sessionId),
 		agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
 		requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
 		rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),
@@ -476,13 +477,15 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		const event = runLifecycleEvent("run.settled", { runId: context?.runId, outcome: payload.outcome });
 		const summary = event === null ? undefined : runs.get(event.runId);
 		if (event === null || summary === undefined) return;
+		const sessionId = parseNonEmptyString(context?.sessionId);
+		if (sessionId !== undefined && summary.sessionId === undefined) summary.sessionId = sessionId;
 		endRun(summary, event, undefined);
 		summary.finishedAtMs ??= Date.now();
 		summary.runRecordId ??= summary.runId;
 		settleFromRunResult(summary, false);
 		markChanged();
 	}
-	function onStarted(raw: unknown): void {
+	function onStarted(raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
 		if (!runId) return;
@@ -491,7 +494,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		// A late start never brings an ended run back.
 		if (!runLifecycleLive(summary.lifecycle)) return;
 		summary.lifecycle = reduceRunLifecycle(summary.lifecycle, { kind: "started", runId, outcome: null });
-		applyIdentity(summary, payload as Partial<DispatchRunIdentity>);
+		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		summary.status = summary.lifecycle.phase === "cancelling" ? "cancelling" : "running";
 		summary.startedAtMs = now;
 		delete summary.retry;
@@ -590,13 +593,13 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		// or publishing snapshots for ignored frames such as thinking repeats (#428).
 		if (changed) scheduleFlush();
 	}
-	function onCompleted(raw: unknown): void {
+	function onCompleted(raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
 		if (!runId) return;
 		const now = Date.now();
 		const summary = runs.get(runId) ?? emptyRun(runId, now);
-		applyIdentity(summary, payload as Partial<DispatchRunIdentity>);
+		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		const alreadySettled = summary.lifecycle?.phase === "settled";
 		const event = runLifecycleEvent("run.completed", payload);
 		endRun(summary, event, undefined);
@@ -613,13 +616,13 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		putRun(runId, summary);
 		markChanged();
 	}
-	function onFailed(raw: unknown): void {
+	function onFailed(raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
 		if (!runId) return;
 		const now = Date.now();
 		const summary = runs.get(runId) ?? emptyRun(runId, now);
-		applyIdentity(summary, payload as Partial<DispatchRunIdentity>);
+		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		const alreadySettled = summary.lifecycle?.phase === "settled";
 		const event = runLifecycleEvent("run.failed", payload);
 		endRun(summary, event, payload.reason);
@@ -654,7 +657,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	}
 
 	const unsubscribes: Array<() => void> = [
-		bus.subscribe("run.enqueued", (raw: unknown) => {
+		bus.subscribe("run.enqueued", (raw: unknown, context?: TelemetryContext) => {
 			const payload = (raw ?? {}) as Record<string, unknown>;
 			const runId = asRunId(payload.runId);
 			if (!runId) return;
@@ -662,7 +665,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			const summary = runs.get(runId) ?? emptyRun(runId, now);
 			if (!runLifecycleLive(summary.lifecycle)) return;
 			summary.lifecycle = reduceRunLifecycle(summary.lifecycle, { kind: "enqueued", runId, outcome: null });
-			applyIdentity(summary, payload as Partial<DispatchRunIdentity>);
+			applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 			if (summary.lifecycle.phase === "queued") summary.status = "enqueued";
 			delete summary.retry;
 			putRun(runId, summary);

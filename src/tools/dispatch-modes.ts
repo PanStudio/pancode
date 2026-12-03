@@ -48,9 +48,9 @@ import {
 	type DispatchEnvelopeSettings,
 	type DispatchEnvelopeSummary,
 	type DispatchToolDeps,
-	effectiveDispatchTimeoutMs,
+	envelopeLimitsFor,
 } from "./dispatch-types.js";
-import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
+import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
@@ -381,7 +381,10 @@ export async function runPipeline(
 						const earlierWt = runs[i]?.receipt.worktree;
 						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 						try {
-							discardTaskLand(planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }));
+							const res = discardTaskLandResult(
+								planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }),
+							);
+							if (!res.ok) reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, res.reason);
 						} catch (error) {
 							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
 						}
@@ -405,20 +408,7 @@ interface BatchOutcome {
 	envelope?: DispatchEnvelopeSummary;
 }
 
-type EnvelopeLimits = Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
 type CloseEnvelope = NonNullable<BodyOf<"collective.close">["envelope"]>;
-
-function envelopeLimitsFor(
-	envelope: DispatchEnvelopeSettings | undefined,
-	startedAtMs: number,
-): EnvelopeLimits | undefined {
-	if (envelope === undefined) return undefined;
-	return {
-		...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
-		...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-		...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-	};
-}
 
 function hasLocalBranch(gitCwd: string, branch: string): boolean {
 	try {
@@ -445,7 +435,7 @@ async function recordBatchWorktreeSubmissions(
 		deadlineSignal !== undefined && signal !== undefined
 			? AbortSignal.any([signal, deadlineSignal])
 			: (deadlineSignal ?? signal);
-	const settingsByRoot = new Map<string, ReturnType<typeof readLayeredSettings>["settings"]>();
+	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
@@ -461,7 +451,6 @@ async function recordBatchWorktreeSubmissions(
 						: undefined;
 			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
 			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
-			if (commit.length === 0) continue;
 			const base =
 				worktree.base !== undefined && worktree.base.length > 0
 					? worktree.base
@@ -471,19 +460,25 @@ async function recordBatchWorktreeSubmissions(
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {
-				let settings = settingsByRoot.get(gitCwd);
-				if (settings === undefined) {
-					settings = readLayeredSettings(gitCwd).settings;
-					settingsByRoot.set(gitCwd, settings);
+				try {
+					settings ??= readLayeredSettings(gitCwd).settings;
+					check = await measureSubmissionSelect({
+						root: gitCwd,
+						select,
+						commit,
+						baseline: base,
+						settings,
+						...(measureSignal === undefined ? {} : { signal: measureSignal }),
+					});
+				} catch (error) {
+					reportDispatchDiagnostic(`measure batch submission for worktree run ${run.receipt.runId}`, error);
+					check = {
+						id: select.check.slice(0, 128),
+						status: measureSignal?.aborted ? "skipped" : "failed",
+						metric: select.metric,
+						direction: select.direction,
+					};
 				}
-				check = await measureSubmissionSelect({
-					root: gitCwd,
-					select,
-					commit,
-					baseline: base,
-					settings,
-					...(measureSignal === undefined ? {} : { signal: measureSignal }),
-				});
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
@@ -646,14 +641,7 @@ export async function runBatch(
 				},
 			),
 		);
-		const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
-		await recordBatchWorktreeSubmissions(
-			board,
-			runs,
-			select,
-			signal,
-			deadlineAt ?? (effectiveMs === undefined ? undefined : startedAtMs + effectiveMs),
-		);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -724,14 +712,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
-		await recordBatchWorktreeSubmissions(
-			board,
-			runs,
-			select,
-			signal,
-			deadlineAt ?? (effectiveMs === undefined ? undefined : startedAtMs + effectiveMs),
-		);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,

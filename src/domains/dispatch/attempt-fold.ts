@@ -72,8 +72,7 @@ export function confinePackageCheck(
 ): { cwd: string; relCwd: string } | null {
 	if (rawCwd?.startsWith("~")) return null;
 	const realBase = canonicalizePath(baseCwd);
-	const resolvedCwd = rawCwd && rawCwd.length > 0 ? resolvePath(baseCwd, rawCwd) : baseCwd;
-	const realCwd = canonicalizePath(resolvedCwd);
+	const realCwd = canonicalizePath(rawCwd ? resolvePath(baseCwd, rawCwd) : baseCwd);
 	const realTarget = realCwd ? canonicalizePath(resolvePath(realCwd, targetPath)) : null;
 	if (!realBase || !realCwd || !realTarget) return null;
 	if (!isSameOrDescendant(realCwd, realBase) || !isSameOrDescendant(realTarget, realBase)) return null;
@@ -113,7 +112,7 @@ function captureRefusedPackageCheck(
 	const parsed = parseStandaloneExtensionCheckArgv(rawCommand);
 	const confined = parsed ? confinePackageCheck(base, rawCwd, parsed.targetPath) : null;
 	const key = parsed
-		? `${confined ? confined.cwd : (rawCwd ?? "")}\0${parsed.argv.join("\0")}`
+		? `${confined?.cwd ?? rawCwd ?? ""}\0${parsed.argv.join("\0")}`
 		: `${rawCwd ?? ""}\0${rawCommand.trim()}`;
 	if (attempt.refusedPackageCheckKeys.has(key)) return;
 	attempt.refusedPackageCheckKeys.add(key);
@@ -128,9 +127,7 @@ function captureRefusedPackageCheck(
 		};
 		return;
 	}
-	const command = parsed
-		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : rawCwd)
-		: formatCheckCommand(rawCommand, rawCwd);
+	const command = formatCheckCommand(parsed ? parsed.argv : rawCommand, confined?.relCwd ?? rawCwd);
 	list.push(
 		parsed && confined
 			? { command, eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(rawCwd ? { rawCwd } : {}) } }
@@ -619,9 +616,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			if (tool === ToolNames.Gateway && event.payload.toolCallId)
 				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) {
-				skillActivations.push(event.payload.skillActivation);
-			}
+			if (isSkillActivation(event.payload.skillActivation)) skillActivations.push(event.payload.skillActivation);
 			foldToolDecision(
 				event.payload,
 				tool,

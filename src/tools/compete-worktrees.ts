@@ -774,7 +774,7 @@ export function mergeWinnerBranch(root: string, branch: string): ReturnType<type
  * The owner manifest is removed last so an interrupted cleanup remains
  * recoverable.
  */
-async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<void> {
+export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalPathInside(ownership.directory, path)) continue;
@@ -798,12 +798,27 @@ async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<v
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
 		const parsed = parseCompeteBranch(branch);
-		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+		if (parsed === null) continue;
+		const ref = workspaceCheckpointRef(
+			"compete",
+			`${ownership.group}:${competeCandidateTag(parsed.index, parsed.member)}`,
+		);
+		const tip = `refs/heads/${branch}^{commit}`;
+		let archived = false;
 		try {
 			git(ownership.root, ["rev-parse", "--verify", ref]);
+			archived = true;
 		} catch {
-			git(ownership.root, ["update-ref", ref, branch, ""]);
+			git(ownership.root, ["update-ref", ref, tip, ""]);
+		}
+		if (archived) {
+			try {
+				git(ownership.root, ["merge-base", "--is-ancestor", tip, ref]);
+			} catch {
+				throw new Error(
+					`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch} (inspect ${branch}, then run \`git update-ref -d ${ref}\` to re-archive and retry)`,
+				);
+			}
 		}
 		git(ownership.root, ["branch", "-D", branch]);
 	}
@@ -834,10 +849,6 @@ async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<v
 	} catch {
 		// Non-empty (another group) or already absent.
 	}
-}
-
-export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
-	await cleanupWorktreeGroup(ownership);
 }
 
 function parseCompeteGroupRef(ref: string): string | null {
@@ -871,10 +882,9 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
 	}
 	const branches = exactGroupBranches(ownership.root, group);
-	const archiveRefs = branches.map((branch) => {
-		const index = branch.split("/").at(-1) ?? "1";
-		return workspaceCheckpointRef("compete", `${group}:${index}`);
-	});
+	const archiveRefs = branches.map((branch) =>
+		workspaceCheckpointRef("compete", `${group}:${branch.split("/").at(-1) ?? "1"}`),
+	);
 	return { ownership, group, branches, archiveRefs };
 }
 
@@ -940,17 +950,6 @@ export function pruneCompeteCheckpointRefs(root: string): string[] {
 }
 
 /**
- * Archive a preserved compete group's winner under `refs/pancode/compete/<sha>` (using the same
- * checkpoint capture and pruning rule as losing candidates) and remove its branch(es) and worktree.
- */
-export async function discardCompeteGroup(root: string, ref: string): Promise<CompeteDiscardPlan> {
-	const plan = planCompeteGroupDiscard(root, ref);
-	if (plan === null) throw new Error(`compete group not found: ${ref}`);
-	await cleanupWorktreeGroup(plan.ownership);
-	return plan;
-}
-
-/**
  * Finish an abandoned compete transaction after its pending judge output has
  * been authenticated and parsed. A recovered winner is preserved for an
  * operator rather than auto-merged: restart recovery restores evidence and a
@@ -965,7 +964,7 @@ export async function settleRecoveredCompeteDecision(
 	let ownership = loadCompeteGroup(root, group);
 	if (ownership === null) return null;
 	if (ownership.state === "cleanup-ready") {
-		await cleanupWorktreeGroup(ownership);
+		await cleanupCompeteGroup(ownership);
 		return null;
 	}
 	if (ownership.state === "winner-preserved") {
@@ -985,7 +984,7 @@ export async function settleRecoveredCompeteDecision(
 
 	if (winnerIndex === null) {
 		ownership = markCompeteGroupCleanupReady(ownership);
-		await cleanupWorktreeGroup(ownership);
+		await cleanupCompeteGroup(ownership);
 		return null;
 	}
 	const branches = exactGroupBranches(ownership.root, group);
@@ -1108,7 +1107,7 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 			}
 		}
 		try {
-			await cleanupWorktreeGroup(ownership);
+			await cleanupCompeteGroup(ownership);
 			result.cleaned.push(entry.name);
 		} catch (err) {
 			result.failed.push({ group: entry.name, message: errorMessage(err) });

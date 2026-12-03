@@ -31,7 +31,6 @@ import {
 	contractDeclaresTaskGates,
 	extractTaskGates,
 	TASK_GATE_MAX_TIMEOUT_MS,
-	taskGateBounds,
 	taskGateCheck,
 } from "../../src/tools/verify/task-gates.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
@@ -379,7 +378,6 @@ describe("verifier task gates", () => {
 		const nonBuildGate = extracted.gates[1];
 		ok(buildGate !== undefined && nonBuildGate !== undefined);
 		strictEqual(taskGateCheck(buildGate).timeoutMs, 300_000);
-		strictEqual(taskGateBounds({}, taskGateCheck(buildGate).timeoutMs).timeout_ms, 300_000);
 		strictEqual(taskGateCheck(nonBuildGate).timeoutMs, SAFE_EXEC_DEFAULT_TIMEOUT_MS);
 		strictEqual(SAFE_EXEC_DEFAULT_TIMEOUT_MS, 120_000);
 
@@ -436,7 +434,12 @@ describe("verifier task gates", () => {
 			match(declaredTimedOut.message, /^verify: timed out after 0\.3 s \(declared timeout_ms=300\)/u);
 		}
 		// Task gates clamp explicit timeout_ms past TASK_GATE_MAX_TIMEOUT_MS and report the cap instead of advising larger.
-		strictEqual(taskGateBounds({ timeout_ms: 900_000 }, 120_000).timeout_ms, TASK_GATE_MAX_TIMEOUT_MS);
+		const clamped = await runTaskGateCheck(
+			{ ...taskGateCheck(nonBuildGate), command: [process.execPath, "-e", ""] },
+			{ timeout_ms: 900_000 },
+		);
+		strictEqual(clamped.kind, "ok");
+		strictEqual(clamped.details?.declaredTimeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
 		const cappedTimedOut = await runVectorTool(
 			"verify",
 			process.execPath,

@@ -3,6 +3,7 @@
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
+import { reachesTurnWithinRun } from "../../domains/session/continuity/evidence.js";
 import { createContinuityPersistencePorts } from "../../domains/session/continuity/ports.js";
 import { continuityReplayText } from "../../domains/session/continuity/projection.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
@@ -46,7 +47,13 @@ export function createChatLoopContinuity(
 						stillCurrent: () =>
 							context.navigationRevision() === revision &&
 							state.runtime === runtime &&
-							state.activeUserTurnId === operator &&
+							(state.activeUserTurnId === operator ||
+								(state.activeUserTurnId !== null &&
+									reachesTurnWithinRun(
+										new Map((deps.readSessionEntries?.() ?? []).map((entry) => [entry.turnId, entry])),
+										state.activeUserTurnId,
+										operator,
+									))) &&
 							`${deps.getSettings().chat.connection}/${deps.getSettings().chat.model}` === route,
 					},
 				}),

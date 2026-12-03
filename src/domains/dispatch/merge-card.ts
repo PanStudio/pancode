@@ -295,11 +295,6 @@ export interface LandCardInput {
 	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 }
 
-/**
- * The Land card for a task branch an earlier run kept, reopened by the agent's
- * `dispatch land`. It offers Land and Keep branch only; deleting a kept branch
- * stays with the operator. Esc and an abort settle on Keep branch.
- */
 async function askBinaryCard<T extends string>(
 	deps: MergeCardDeps,
 	question: AskUserQuestion,
@@ -320,13 +315,13 @@ async function askBinaryCard<T extends string>(
 	}
 }
 
+/** Land card for a kept task branch (`dispatch land`): offers Land and Keep branch; Esc/abort settle on Keep. */
 export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
 	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
-	const omitted = input.commits.length - listed.length;
 	const prompt = [
 		`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
 		...listed,
-		...(omitted > 0 ? [`- … and ${omitted} more`] : []),
+		...(input.commits.length > listed.length ? [`- … and ${input.commits.length - listed.length} more`] : []),
 		...(input.uncommitted > 0
 			? [
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
@@ -346,15 +341,54 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 				{ label: KEEP, description: keepDescription(input.branch) },
 			],
 		},
-		{
-			...mergeCardPresentation(
-				"Land task branch?",
-				`${landAuthorization(input)} Keep branch merges nothing.`,
-				"Reversible: Land and Keep branch can be undone or redone with git.",
-			),
-			requestedByCopy: "the agent's dispatch land request",
-		},
+		mergeCardPresentation(
+			"Land task branch?",
+			`${landAuthorization(input)} Keep branch merges nothing.`,
+			"Reversible: Land and Keep branch can be undone or redone with git.",
+			{ requestedByCopy: "the agent's dispatch land request" },
+		),
 		[LAND, "land"],
+		[KEEP, "keep"],
+	);
+}
+
+export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string; ignored?: string }> };
+
+/** Single Discard card for 1..N kept task branches or compete groups; defaults to Keep (#78). */
+export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {
+	const n = input.entries.length;
+	const listed = input.entries
+		.slice(0, LISTED_PATHS)
+		.map(
+			(e) => `- ${e.label}: ${boundedCheck(e.detail)}${e.ignored ? `\n  gitignored: ${boundedCheck(e.ignored)}` : ""}`,
+		);
+	return askBinaryCard(
+		deps,
+		{
+			header: "Discard kept task work?",
+			// Opens on Keep: an Enter that lands as the card appears must not delete branches.
+			defaultOption: 1,
+			question: [
+				`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
+				...listed,
+				...(n > listed.length ? [`- … and ${n - listed.length} more`] : []),
+			].join("\n"),
+			options: [
+				{
+					label: DELETE,
+					description:
+						"Removes kept worktrees (including gitignored files) and branches (compete commits are archived under refs/pancode/compete/).",
+				},
+				{ label: KEEP, description: "Leaves every branch and worktree preserved; deletes nothing." },
+			],
+		},
+		mergeCardPresentation(
+			"Discard kept task work?",
+			"Discard is your action, carried out by PanCode on the host outside the agent's sandbox; refused if any target changed after this card was shown. Keep deletes nothing.",
+			"Reversible: no for deleted task branches (compete commits are archived under refs/pancode/compete/). Keep deletes nothing.",
+			{ requestedByCopy: "the agent's dispatch discard request" },
+		),
+		[DELETE, "discard"],
 		[KEEP, "keep"],
 	);
 }
@@ -402,7 +436,6 @@ export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCard
 		[SKIP_CHECK, "skip"],
 	);
 }
-
 /**
  * Runs one card at a time. A batch can withhold several members at once and
  * the screen holds one round, so each member waits its turn here instead of

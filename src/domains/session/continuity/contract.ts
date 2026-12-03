@@ -249,6 +249,8 @@ export interface TerminalResponseEvidence {
 	entryId: string;
 	continuationTurnId: string;
 	status: "success" | "empty" | "error" | "aborted" | "interrupted";
+	/** True when `status === "empty"` specifically because the model stopped to invoke tools (`stopReason === "toolUse"`). */
+	toolUse?: true;
 	/** Index into `ContinuityFoldInput.entries`; see its note on one coordinate system. */
 	position: number;
 }

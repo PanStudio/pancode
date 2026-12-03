@@ -563,6 +563,12 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 				);
 				return 0;
 			}
+			if (subArgs[0] === "--attach") {
+				return (await import("../worker/detach-spool.js")).runWorkerAttach();
+			}
+			if (subArgs[0] === "--reap") {
+				return (await import("../worker/detach-spool.js")).runWorkerReap();
+			}
 			// Internal: the native worker stream server (WorkerSpec on stdin,
 			// NDJSON on stdout). The entry module runs main() on import and owns
 			// process exit; this settles only on a pre-run import failure.
