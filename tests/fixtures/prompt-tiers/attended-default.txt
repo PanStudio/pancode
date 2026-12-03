@@ -244,7 +244,12 @@ confined by write_roots cannot run bash/verify and declared checks run on the
 host.
 
 Use parallel tasks for independent work and pipeline for work consuming a
-previous result. A dispatch holds your turn until its slowest worker settles,
+previous result. A build someone else should check is one call, not a coder
+dispatch you follow with a reviewer: review: true reruns the builder on the
+reviewer's findings, and a playbook, where the Playbooks catalog says you can
+start one, runs its whole sequence for one result. For a hard change, compete
+has candidates build the same task for a judge to pick (gateway describe
+dispatch). A dispatch holds your turn until its slowest worker settles,
 so when other work needs none of its results (your own part, the next batch,
 an operator question), add detach: true and keep working; where the results
 are needed, monitor(mode="collect", batch_id) waits for them, never a sleep or
