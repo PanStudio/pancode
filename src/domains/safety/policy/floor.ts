@@ -250,6 +250,9 @@ const UNSAFE_CONFIG_CD_PREFIX = /^\/(?:proc|dev\/(?:fd|stdin|std[^/]*))(?:\/|$)/
 const normalizeProcPath = (raw: string): string =>
 	raw.startsWith("/") ? path.posix.normalize(raw) : raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
 
+/** A leading `~`, `$HOME` or `${HOME}`, which the shell expands to the home directory. */
+const HOME_PREFIX = /^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u;
+
 /** True when a normalized `/proc/` token uses a glob/brace to reach a `cwd` or `root` segment. */
 function isDangerousProcGlob(normalized: string): boolean {
 	return (
@@ -503,9 +506,7 @@ function credentialReadHit(
 		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
 		const rewritten = procRoot === null ? raw : normalized.slice(procRoot[0].length).replace(/^\/(?=\$)/u, "") || "/";
 		let target = replaceConfigDirVar(
-			rewritten
-				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
-				.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
+			rewritten.replace(HOME_PREFIX, home).replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
 			primaryConfigDir,
 			true,
 		);
@@ -594,11 +595,7 @@ function credentialReadHit(
 	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);
 	const isConfigDirTarget = (raw: string): boolean => {
-		const expanded = replaceConfigDirVar(
-			raw.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, homedir()),
-			primaryConfigDir,
-			true,
-		);
+		const expanded = replaceConfigDirVar(raw.replace(HOME_PREFIX, home), primaryConfigDir, true);
 		if (/[$`*?[{]/u.test(expanded)) return false;
 		const resolved = path.resolve(callCwd, expanded);
 		const real = canonicalizePath(resolved, memo);
@@ -650,8 +647,7 @@ function credentialReadHit(
 		if (judged.has(token)) continue;
 		judged.add(token);
 		const normalized = normalizeProcPath(token);
-		const isProc = normalized.startsWith("/proc/");
-		if (!listsOnly && isProc && isDangerousProcGlob(normalized)) return hit(token);
+		if (!listsOnly && isDangerousProcGlob(normalized)) return hit(token);
 		if (bases === null) {
 			if (
 				lands(token, !listsOnly) ||
