@@ -250,6 +250,8 @@ function groundedByVerifyRun(
 const CHECK_NOUN =
 	/\b(?:tests?|testing|specs?|type[- ]?check(?:s|ing)?|lint(?:s|ing)?|builds?|compil(?:e|es|ing)|smoke)\b/iu;
 const ENDS_IN_CHECK_NOUN = new RegExp(`${CHECK_NOUN.source}(?:\\s+checks?)?\\W*$`, "iu");
+/** A singular regression test named as an inspection criterion ("regression test", "the test is a real regression test"). */
+const REGRESSION_TEST_END = /\bregression\s+test\W*$/iu;
 /** Words that say a check ran or how it ended: "tests pass", "build succeeds", "no lint errors". */
 const RUN_OUTCOME =
 	/\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|successful(?:ly)?|clean|ok|ran|runs?|exit(?:s|ed)?|errors?|failures?|warnings?)\b/iu;
@@ -261,42 +263,76 @@ const CHECK_EXECUTED = /\bchecks?\b.*\b(?:ran|runs?|executed|exit(?:s|ed)?)\b/iu
 /**
  * Whether a name without a command claims a check ran: a check noun heads it ("unit tests", "typecheck", "lint
  * check"), a run outcome goes with it ("tests pass", "lint clean"), or it says the check ran ("tested", "style check
- * ran"). A check noun that only qualifies what was read ("test coverage", "spec compliance") and a criterion name
- * ("Style check") claim no run.
+ * ran"). A check noun that only qualifies what was read ("test coverage", "spec compliance"), a singular regression
+ * test criterion ("regression test", "the test is a real regression test") and a criterion name ("Style check") claim
+ * no run.
  */
 function claimsCheckRun(name: string): boolean {
 	if (CHECK_RAN.test(name) || CHECK_EXECUTED.test(name)) return true;
-	return CHECK_NOUN.test(name) && (ENDS_IN_CHECK_NOUN.test(name.trim()) || RUN_OUTCOME.test(name));
+	const trimmed = name.trim();
+	return (
+		CHECK_NOUN.test(name) &&
+		((ENDS_IN_CHECK_NOUN.test(trimmed) && !REGRESSION_TEST_END.test(trimmed)) || RUN_OUTCOME.test(name))
+	);
 }
 
 const HUNK_HEADER = /@@\s*-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s*@@/gu;
+const NECESSITY_CHECK = /^necessity:\s*(\S+)\s+(.*)$/iu;
+/** A repo-relative file path (with extension and optional line or symbol suffix) cited by a necessity check. */
+const CITED_FILE_PATH = /^(?!\.{1,2}\/|\/)(?:[\w.-]+\/)*[\w.-]+\.[a-z][a-z0-9]{0,9}(?::\d+(?:-\d+)?|#[\w.$]+)?$/iu;
+/**
+ * An executable or script path (`./gradlew`, `./bin/test`, `../scripts/check.sh`, `/usr/bin/check`, `scripts/check.sh`,
+ * `bin/test`, `tools/check.sh`), without matching English slash pairs (`limit/tail`, `read/write`) or slash commands.
+ */
+const SCRIPT_PATH =
+	/(?:^|[\s(`"'[])(?:\.\.?\/[\w./-]+|\/[\w.-]+\/[\w./-]+|(?:scripts|bin|sbin|libexec|node_modules)\/[\w./-]+|[\w.-]+(?:\/[\w.-]+)+\.(?:sh|bash|zsh|ksh|fish|bat|cmd|ps1|exe|bin|run)(?=$|[\s),;:`"'\]]))/iu;
+
+/** A claim naming a writing formatter (--write/--fix), which is no check. */
+function isWriteModeClaim(name: string): boolean {
+	return checkWritesTree(
+		name
+			.trim()
+			.replace(/^[`'"]+|[`'"]+$/gu, "")
+			.split(/\s+/u),
+	);
+}
 
 /**
  * A passing claim that is inspection prose, not a validation: it names no command the grounding vocabulary detects (in
  * the whole claim or one of its parenthesised or listed parts) and no `verify`, and it reads as an inspection ("Inspect
- * supplied Scout findings", "read src/math.ts", a reviewer's "clamp implementation and scope" or "test coverage") or
- * names neither a script path nor a check run ("fixture"). The reviewer recipe's judgement check, `necessity: <path>
- * <hunk header>`, cites a hunk, so its path is no script (321); only that shape is one, and the words beside its hunk
+ * supplied Scout findings", "read src/math.ts", a reviewer's "clamp implementation and scope", "test coverage",
+ * "no caller relies on limit/tail 0" or "the test is a real regression test") or names neither a script path nor a
+ * check run ("fixture"). The reviewer recipe's judgement check, `necessity: <path> <hunk or symbol>`, cites a hunk or
+ * source file, so its path is no script (321, 344); only that shape is one, and the words beside its cited path or hunk
  * header still read as any name. It neither grounds nor lowers assurance (DESIGN 4.8): a builder's rests on its
  * change, a reviewer's on the reads the cited-evidence obligation counts. "tests pass", "npm test: 12 passing",
- * "./gradlew", "necessity: npm test", "necessity: ./gradlew" and "unit tests pass (necessity)" stay claims, so a
- * check claimed and never run is still ungrounded.
+ * "./gradlew", "scripts/check.sh", "./bin/test", "necessity: npm test", "necessity: ./gradlew" and
+ * "unit tests pass (necessity)" stay claims, so a check claimed and never run is still ungrounded.
  */
 function isInspectionProse(name: string): boolean {
-	if (/^(?:tool:)?verify$/iu.test(name.trim()) || namedVerifyChecks(name).length > 0) return false;
-	const parts = [name, ...name.split(/[(),;:`"']/u)];
+	const trimmed = name.trim();
+	if (/^(?:tool:)?verify$/iu.test(trimmed) || namedVerifyChecks(trimmed).length > 0) return false;
+	const parts = [trimmed, ...trimmed.split(/[(),;:`"']/u)];
 	if (parts.some((part) => detectValidationCommand(part, "grounding").kind === "validation")) return false;
-	const cited = /^necessity:\s*\S+\s(.*)$/iu.exec(name.trim())?.[1];
-	const uncited = cited?.replace(HUNK_HEADER, " ");
-	if (uncited !== undefined && uncited !== cited) return !claimsCheckRun(uncited);
+	if (isWriteModeClaim(trimmed)) return false;
+	const necessity = NECESSITY_CHECK.exec(trimmed);
+	if (necessity !== null) {
+		const target = (necessity[1] ?? "").replace(/^`|`$|[:,]+$/gu, "");
+		const detail = necessity[2] ?? "";
+		const uncited = detail.replace(HUNK_HEADER, " ");
+		const hasHunk = uncited !== detail;
+		if ((hasHunk && !/^(?:\.\.?\/|\/)/u.test(target)) || (CITED_FILE_PATH.test(target) && !SCRIPT_PATH.test(target))) {
+			return !SCRIPT_PATH.test(uncited) && !claimsCheckRun(uncited);
+		}
+	}
 	if (
 		/^(?:read|inspect(?:ed)?|review(?:ed)?|source|file)\b|^checked\s+\S+\.(?:[cm]?[jt]sx?|md|txt|json|yaml|yml)\b/iu.test(
-			name.trim(),
+			trimmed,
 		)
 	)
 		return true;
-	if (/(?:^|\s)\.{0,2}\/?[\w.-]+\/[\w./-]*|(?:^|\s)\.\/[\w.-]+/u.test(name)) return false;
-	return !claimsCheckRun(name);
+	if (SCRIPT_PATH.test(trimmed)) return false;
+	return !claimsCheckRun(trimmed);
 }
 
 /**
@@ -457,16 +493,7 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 		return msg("unattributable validation", "; it ran the check, but the command's exit status was not the check's");
 	if (grounding.basis === "no-command-executed")
 		return msg("unverifiable validation", " and executed no command at all");
-	const writeMode =
-		grounding.ungrounded.length > 0 &&
-		grounding.ungrounded.every((name) =>
-			checkWritesTree(
-				name
-					.trim()
-					.replace(/^[`'"]+|[`'"]+$/gu, "")
-					.split(/\s+/u),
-			),
-		);
+	const writeMode = grounding.ungrounded.length > 0 && grounding.ungrounded.every(isWriteModeClaim);
 	return msg(
 		"unmatched validation",
 		writeMode
