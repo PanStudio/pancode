@@ -72,7 +72,7 @@ One gateway provides `find`, `describe`, `call`, and `chain`. Source: [index.ts]
 | `args` | Validated inner-tool arguments for call. |
 | `server` | Find one MCP server. |
 | `refresh` | Find only; explicitly connect and refresh the named server. |
-| `steps` | Chain: 1–16 operations, each with `capability`, `args` (an object or a JSON-object string), and optional `id` and `after:[ids]`. Ids must be unique. `id` may be omitted only when no step uses `after` or `$from`; omitted ids default to `s1`, `s2`, ... by position. A shape error names the field as `steps[i].<field>`. |
+| `steps` | Chain: 1–16 operations, each with `capability`, `args` (an object or a JSON-object string), and optional `id` and `after:[ids]`. Ids must be unique. Only a step that another step names in `after` or a `$from` reference needs an `id`; every other step may omit it and gets a positional id, `s1`, `s2`, ... by its place in the list, or `s<n>_2` when an explicit id or a reference already uses `s<n>`. A positional id cannot be referenced: an `after` or `$from` naming an id no step declares is refused as `steps[i] depends on unknown step id "<id>"`. A shape error names the field as `steps[i].<field>`. |
 
 `find` returns bounded pages within 32 KiB, including required argument names and bounded validated argument examples for registered capabilities. A first-page `find` whose query names a gateway capability exactly also returns, as `described`, what `describe` would answer, so the call needs no describe round trip; a recorded MCP catalog entry is described from the catalog without launching its server. Startup capability guidance also includes a bounded argument cue and example. `describe` returns schema, usage, and
 authority notes; `call` validates against the live schema and runs under the
@@ -134,7 +134,7 @@ writes when continuing. Skill instructions and operator answers return to the
 model before dependent work. If a read reveals an unforeseen interview need,
 PanCode first reasons from the evidence and formulates the interview; the chain
 executor does not invent questions. `self_compact` is a standalone gateway call,
-never a chain step or a sibling in a tool batch.
+never a chain step or a sibling in a tool batch, and `finish` is never a chain step.
 
 `details.chainResults` lists each settled step with its executed `args`, its
 result and its own admission verdict. A step whose `$from` reference cannot be
@@ -306,13 +306,13 @@ Reads a UTF-8 text file, an image, or a document rendered as text: a Jupyter not
 | `path` | One file; relative/absolute, with `~` home expansion. Required unless `paths` is given. |
 | `paths` | Several files in one call, up to 16, in place of `path`; `offset`, `limit`, `tail` and `line_numbers` apply to each. Not with `pages` or `member`. |
 | `offset` | 1-indexed line, default 1. |
-| `limit` | Maximum lines. |
-| `tail` | Last N lines; overrides offset/limit. |
+| `limit` | Maximum lines, at least 1. |
+| `tail` | Last N lines, N at least 1; overrides offset/limit. |
 | `line_numbers` | Prefix source line numbers; default false. |
 | `pages` | PDF only: a page range such as `3-7`; default the first 50 pages. |
 | `member` | Archive only: the member to read; without it, read lists the members. |
 
-Each call stops at 2000 lines or the 50 KiB read cap; the turn budget may lower it. Files are read in bounded windows; exact line counts stop after 32 MiB, then total is unknown (`N+`). Images are limited to 20 MB. A read image stays in the session history on any route, and each request decides whether to send it: a model whose resolved vision capability accepts images gets the image, and any other model gets `[Image omitted from this request: the current model does not accept image input.]` in its place, so switching to a vision model later shows the original image ([image-context.ts](../../src/engine/image-context.ts)). An explicit text-only deployment probe counts as no image input even when the model family normally accepts images. The managed Codex, Pi, OpenCode and Claude Code CLI bridges and the Claude SDK runtime take text work orders, so they never receive image blocks even if the underlying model supports vision. NUL and invalid UTF-8 in inspected bytes error with zero-based byte offsets. A bounded read says nothing about unread regions.
+Each call stops at 2000 lines or the 50 KiB read cap; the turn budget may lower it. A `limit` or `tail` below 1 is refused in one line, such as `read: limit and tail must be at least 1 (got limit=0); omit limit for the default window`; a `paths` call with one is refused once, before any file is read. Files are read in bounded windows; exact line counts stop after 32 MiB, then total is unknown (`N+`). Images are limited to 20 MB. A read image stays in the session history on any route, and each request decides whether to send it: a model whose resolved vision capability accepts images gets the image, and any other model gets `[Image omitted from this request: the current model does not accept image input.]` in its place, so switching to a vision model later shows the original image ([image-context.ts](../../src/engine/image-context.ts)). An explicit text-only deployment probe counts as no image input even when the model family normally accepts images. The managed Codex, Pi, OpenCode and Claude Code CLI bridges and the Claude SDK runtime take text work orders, so they never receive image blocks even if the underlying model supports vision. NUL and invalid UTF-8 in inspected bytes error with zero-based byte offsets. A bounded read says nothing about unread regions.
 
 Truncation provides the first unshown line as `next: offset=...`; read uses the file itself for continuation, never offloads. Oversized single lines return a UTF-8 prefix and hint to narrow grep/edit. Tail continuation widens when total is unknown; numbered tail is refused if absolute line numbers cannot be established. `details.file` includes bytes/mtime and `details.fileChange` reports observed identity changes; neither locks against writers.
 
@@ -348,7 +348,7 @@ On a Jupyter notebook (`.ipynb`, nbformat 4), `oldText` matches a cell's source 
 
 Edit and write serialize same-target changes and publish through a temporary file, fsync, and rename. Symlink paths update their target; mode bits are preserved. Ownership/ACL/xattrs/timestamps are not copied, external writers are not locked, and the last rename wins. A post-rename directory-fsync failure reports publication with a durability warning.
 
-Success reports replacement counts, `details.paths`, before/after byte and mtime identities, and a diff with `firstChangedLine` when both versions are at most 1 MiB. Larger diffs are skipped explicitly.
+Success reports replacement counts, `details.paths`, before/after byte and mtime identities, and a diff with `firstChangedLine` when both versions are at most 1 MiB. Larger diffs are skipped explicitly. When the edited file lies inside the working directory, the result line also asks for validation: `Validate now: rerun the failing test or verify; navigation tools do not validate edits.`, or `run the notebook` for a notebook. An edit to a file outside it carries no such request.
 
 Prefer edit for existing files; batch disjoint edits to one file in one call.
 
@@ -397,6 +397,8 @@ Filesystem targets resolving outside the workspace escalate to `system_modify`. 
 Operator display is independently folded and tail-biased at 16 KiB. If display or context omits captured bytes, terminal output is retained in a per-session scratch artifact; live updates follow the selected policy but create no artifacts. Results record requested/applied context modes, captured/display/context bytes, truncation/downgrade, retrieval path, and exit/signal/timeout/abort/cap facts. Credentials are masked before any of these, the scratch artifact included, as [Command output](../architecture/evidence-and-memory.md#command-output) describes; `summary` also applies repository-secret redaction. More than 16 MiB combined stdout/stderr stops with error; use `run_script` for larger output.
 
 A command that outlives `timeout_ms` is stopped, and the result opens with `bash: this command ran past its own <limit> timeout and was stopped.`, where `<limit>` gives human units and the raw value, such as `5 min (300000 ms)`. It adds a note when the command printed nothing, then `The bash tool still works; the next call runs normally.` Only a test command also gets `Validation did not finish.` with a hint to narrow the selection. A command the host ended instead reads `bash: command aborted after <n>s of its <limit> time limit.` followed by the cause, or by a note that none was recorded.
+
+Exit code 141 on a command PanCode did not stop is not reported as a failure. Under `pipefail` a pipe such as `seq 1 100000 | head -1` ends with 141 (SIGPIPE) once its reader closes early, though the output is complete. The result returns that output with the note `bash: exit 141: the reading end of a pipe closed early (SIGPIPE).`, while `details` keep `exitCode: 141` and outcome `nonzero`, so a check whose pipe closed this way never counts as a passed check.
 
 `safety.limits.bashIdleTimeoutMs` (default `0`, off) adds an idle watchdog in milliseconds to the main session's foreground `bash` calls. A command that prints nothing and uses no CPU anywhere in its process tree for that duration is stopped, and the result opens with `bash: this command printed nothing and used no CPU for <limit> and was stopped as idle (safety.limits.bashIdleTimeoutMs), before the <limit> timeout ran out.` A command that is computing quietly keeps running, because CPU use counts as activity.
 
@@ -896,6 +898,8 @@ Runs git through a fixed argv, never a shell, and accepts no free-form command s
 
 A field an op does not take is refused before anything runs. The error names the fields the op accepts and an example call, so a call such as `log` with a nested `args` array cannot silently run the default log. A named revision follows `--end-of-options`, so it can never be read as an option.
 
+For `status`, `diff`, `log` and `show`, `max_output_bytes` only trims the returned text, and the command itself runs under the default 600000-byte output cap. Longer output keeps its head and its tail around a `[... <N> bytes omitted ...]` marker: about one third of the budget left after the marker goes to the head and the rest to the tail. An inspection whose output passes the 600000-byte default cap fails as a mutation does. For `add` and `commit`, `max_output_bytes` is the command's hard output cap: output past it stops the command, and the call fails with `git: output exceeded <N> bytes` followed by the output kept up to the cap.
+
 The argv each op runs:
 
 - `status`: `git status --short --branch`, then `-- <path>`.
@@ -1366,7 +1370,9 @@ Arguments:
 - `limitations` (optional). `{what, why}` entries, `why` one of `blocked_by_policy`, `missing_access`, `needs_decision`, `out_of_scope`, `out_of_budget`, `not_reproducible`, `tool_unavailable` or `other`. A `why` written as prose is filed as `other`, and its text joins `what`.
 - `unverified`, `remaining` (optional). String arrays: what the turn left unchecked, and what is left to do.
 
-The model writes its final reply and calls `finish` alone in the same response. A `finish` beside other calls is refused while its siblings run, and the model declares once it has their results; that sibling refusal is the model's own retry, so the session record and the model's context keep it while the transcript shows no row for it and the exit summary does not count it as a failed tool. A `finish` called without any reply text in the current user turn is refused by `finish` itself (`refusal.kind: "no_reply"`), shown as a failed tool row in the transcript, and bounded by the loop guard's repeat detector across reworded summaries. The result reads `completion declared: <state>`, or `completion declared: <state> (<N> limitation(s))` when limitations are given, and ends the turn: no further model round runs. The declaration comes only from the call's arguments; PanCode never reads a completion state from the reply text.
+The model calls `finish` as the only tool call in its response, with the final reply beside it or as text in the response that follows. A `finish` beside other calls is refused while its siblings run, and the model declares once it has their results; that sibling refusal is the model's own retry, so the session record and the model's context keep it while the transcript shows no row for it and the exit summary does not count it as a failed tool. `finish` is never a chain step either. When the current user turn already carries reply text, including text in the same response, the result reads `completion declared: <state>`, or `completion declared: <state> (<N> limitation(s))` when limitations are given, and ends the turn: no further model round runs.
+
+A `finish` called before any reply text in the current user turn is not refused. It records its declaration, and its result adds `No reply has reached the operator yet: write it now as text, with no tool call.` instead of ending the turn. The next response, when it is text with no tool call, is the reply and ends the turn on that declaration; the declaration closes the turn only when that reply directly follows it. The `turn.settled` journal record counts these calls in `bareFinishRefusals`, and the loop guard's repeat detector treats every `finish` call as the same call whatever its arguments, so a run of bare calls stays bounded. The declaration comes only from the call's arguments; PanCode never reads a completion state from the reply text.
 
 `finish` applies only to a turn that called another tool. A reply that called none (a greeting, an answer, a question back) is complete as text and never calls it; the tool description, the tool contract line and the unattended report rule state that same scope. An attended turn may leave `finish` out. An unattended turn (a headless `run`, a job, or a yolo continuation the host started, not a turn a middleware continuation request carries onward) that called a tool, wrote a reply, and ended without declaring gets one more round whose reminder asks for the declaration. That round runs at most once per operator prompt, and never when tools are locked or the turn ended on a turn-ending tool.
 
@@ -1435,6 +1441,8 @@ Arguments:
 - `alternatives` (required). One to six rejected options, at most 256 bytes each.
 - `rationale` (required). Why the choice won, at most 1024 bytes.
 - `label` (optional). Short title, at most 128 bytes.
+
+Sizes are counted in UTF-8 bytes after trimming. A field over its cap is refused, and the error names the cap and the size sent, such as `decide: value exceeds the 512-byte cap (513 bytes)` or `decide: alternatives exceeds the 6-entry cap (7 entries)`.
 
 The call appends one `decisionLedger` entry with `origin: "agent"` and returns the decision ref `<interviewId>/<key>`. A repeat key supersedes the earlier agent decision with the new rationale as its correction; an operator decision with the same key is never overwritten and the call fails. Dispatch seals every active ref onto the run request, envelope, and run record, and PanCode-controlled commits carry one `PanCode-Decision:` trailer per ref.
 

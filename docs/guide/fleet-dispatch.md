@@ -866,10 +866,10 @@ One table says which recipe does which job ([dispatch-jobs.ts](../../src/domains
 
 | Job | Recipe | Writes |
 | --- | --- | --- |
-| inspect | `scout` | no |
+| locate or map code | `scout` | no |
 | review a diff | `reviewer` | no |
 | run checks | `verifier` | no |
-| diagnose a failure | `debugger` | no |
+| diagnose a failure or defect | `debugger` | no |
 | add tests | `tester` | yes |
 | implement | `coder` | yes |
 | docs | `documenter` | yes |
@@ -877,7 +877,9 @@ One table says which recipe does which job ([dispatch-jobs.ts](../../src/domains
 | open-world survey | `world-knowledge` | no |
 | run records | `provenance` | no |
 
-There is no default recipe. A dispatch with no `agent`, or `agent: "auto"`, classifies the task text into a job and runs that row's recipe. A test task is a check and a debug task a diagnosis unless the task asks for a change, which it does when a verb such as fix, add or write opens a clause; "do not edit files" and "change nothing" ask for none. Arguments that declare writes (non-empty `write_roots` or `expected_outputs`, a `review` gate, or compete) turn a read job into `implement`, and `write_roots: []` with no expected outputs turns a writing job into `inspect`. When the row's recipe is not installed, `scout` runs. A capability mismatch is judged on whether the job writes: a recipe that cannot write, pinned to a writing job, is a mismatch whose suggestion is the job's recipe or else `coder`, while a pinned `debugger` diagnosing a crash is not one.
+The rendered line reads `Job table (omitted agent: the job's recipe): locate or map code=scout; review a diff=reviewer; run checks=verifier; diagnose a failure or defect=debugger; add tests=tester; implement=coder; docs=documenter; supplied sources=researcher; open-world survey=world-knowledge; run records=provenance.`
+
+There is no default recipe. A dispatch with no `agent`, or `agent: "auto"`, classifies the task text into a job and runs that row's recipe. A task led by a read verb (read, inspect, explain, summarize, describe, map, locate, trace, look at, find where, judge or rank) that asks for no change is judged on the verdict it asks for, not on its lead verb: prose that names review, rank, audit, critique or inspect for goes to `reviewer`, prose that names a defect, bug or root cause, or asks to debug or diagnose, goes to `debugger`, and a remaining `judge` goes to `reviewer`. File paths in the task do not count, so a task that only reads a test file named after reviews is still orientation for `scout` ([agent-candidates.ts](../../src/domains/dispatch/agent-candidates.ts)). A test task is a check and a debug task a diagnosis unless the task asks for a change, which it does when a verb such as fix, add or write opens a clause; "do not edit files" and "change nothing" ask for none. Arguments that declare writes (non-empty `write_roots` or `expected_outputs`, a `review` gate, or compete) turn a read job into `implement`, and `write_roots: []` with no expected outputs turns a writing job into `inspect`. When the row's recipe is not installed, `scout` runs. A capability mismatch is judged on whether the job writes: a recipe that cannot write, pinned to a writing job, is a mismatch whose suggestion is the job's recipe or else `coder`, while a pinned `debugger` diagnosing a crash is not one.
 
 The builtin `reviewer` judges one subject (a diff, a run's result, or a change in the tree) against its acceptance criteria and never edits. It is a verification-class recipe: `verify` required; `read`, `grep`, `find`, `ls`, `git` and `code_nav` optional; no shell; a budget of 20 tool calls with 3 in reserve. Its `review-verdict` contract is the review gate's own shape, one JSON object `{"verdict":"pass|fail","checks":[{"name","passed","evidence"}]}` with no `assurance` field, and a check it could not run reports `passed: false` with evidence that starts `unverified:`. A completed review whose conforming verdict is `fail` found issues; it did not fail as a run. The worker card, the Fleet band and the board read `done` with `review found N issues` instead of a failed run. Each failed check becomes an `independent-review` evidence finding (`review found: <check>: <evidence>`), and the band stops pinning a failure once `/fleet` or the workers dock has shown it. It is the default decider of a [review gate](#review-gate); a compete judge still defaults to `verifier`.
 
@@ -954,6 +956,14 @@ parent checkout as the merge destination. The host commits the task worktree
 when the worker finishes. A worker in an attested task worktree can also use
 typed `git add` and `git commit` on its task branch when its permit admits those
 operations.
+
+In a batch of two or more tasks in parallel or sequential mode, and in every
+pipeline, `worktree` and `apply` given at the top level are inherited only by
+tasks that can use them. A task whose recipe is read-only drops an inherited
+`worktree` and `apply`, and outside a pipeline a verification-class task (such as
+`verifier` or `reviewer`) drops an inherited `apply`. A task that sets `worktree` or `apply`
+itself keeps its own value, and a single task keeps the top-level values
+([dispatch-arguments.ts](../../src/tools/dispatch-arguments.ts)).
 
 A sandboxed worker in a task worktree cannot read the secret files of the checkout
 the worktree was cut from. Its sandbox masks the secret files of the worktree, of
@@ -1206,7 +1216,10 @@ package that `pnpm-workspace.yaml` `packages` or `package.json` `workspaces` nam
 `apps/*`). Each one is linked only when its manifest and lockfile inputs match the project's,
 Git ignores the path, and the worktree has no such directory yet; the worktree gets a real
 ignored directory holding one link per entry, and the worker's sandbox keeps the project
-checkout read-only. Source: `shareTaskWorktreeDependencies` in `src/tools/task-worktree-dependencies.ts`.
+checkout read-only. Steps of one playbook share a task worktree, so when one step is still filling a
+directory there, a step that starts beside it waits for that fill to finish instead of
+seeing a half-filled directory, and a failed fill reports its error to every step that
+waited on it. Source: `shareWorktreeDependencies` in `src/tools/task-worktree-dependencies.ts`.
 
 Each task worktree is claimed by `.pancode/worktrees/<runId>.task-owner.json`,
 which always stays under the project root and records the working tree's path,
@@ -1309,6 +1322,23 @@ missing directory, the filesystem root, a system tree, the home directory, an
 ancestor of the workspace, a credential store or a directory holding one is
 refused as `external_read_root_invalid`, and an absolute path inside the workspace
 as `intent_path_absolute`.
+
+A read root never moves a worker, a Scout included: the worker stays in its
+workspace and reads the outside directories beside it. Only `cwd` moves a
+read-only Scout into an outside directory, and that Scout may still name further
+outside directories in `intent.read_roots`. An outside Scout `cwd` passes the same
+directory checks, and the Scout may declare no writes, outputs, verification or
+task worktree (`external_read_write_scope`); any other worker with an outside `cwd`
+is refused as `intent_path_absolute`
+([scout-workspace.ts](../../src/domains/dispatch/scout-workspace.ts)).
+
+The operator approves outside directories once per dispatch call. One approval
+card names every outside directory the call's tasks read, and each run is granted
+only its own. A refusal rejects every task that reads outside in one
+`external_read_approval_required` line that says why: a denial, a card nobody
+answered in time, contained yolo, or nobody to ask. Tasks that read only the
+workspace still run, except in a dependency plan (`depends_on`), which refuses to
+run without its rejected tasks ([dispatch-runner.ts](../../src/tools/dispatch-runner.ts)).
 
 A task works in one repository. When its `cwd` and declared paths fall in two,
 such as a nested checkout and its parent, it is refused as
@@ -1538,7 +1568,10 @@ therefore survives session exit; `monitor` `list` and `collect` show only the ba
 runs this session dispatched, and the single-run modes also read runs of the same project. Gather results with the monitor tool: `mode="wait"`
 observes one assignment for a bounded time (60 seconds by default, at most 10 minutes). It
 never cancels the assignment; `steer` with `action="cancel"` cancels its current attempt
-and suppresses later attempts. `mode="collect"` is the barrier over a batch id
+and suppresses later attempts. A playbook step's run id answers for that step: `wait`,
+`status`, `collect` and `steer` read the step's own assignment, not the fleet root's, so a
+wait on a running check step waits for that step
+([bundle-contract.ts](../../src/domains/dispatch/bundle-contract.ts)). `mode="collect"` is the barrier over a batch id
 or assignment-id list. It blocks while assignments are in flight, polling every
 second for 30 seconds by default (at most 10 minutes), and then returns each assignment's
 terminal attempt plus `attemptRunIds` history, each answer in the compact form
@@ -1823,7 +1856,7 @@ When `proposals: true`, every roster member first runs with a read-only dispatch
 - `pancode playbook commands init [--json]` discovers declared package scripts, just recipes, Makefile targets, and supported `pyproject.toml` script and tool entries. It writes a fully commented `.pancode/playbooks/commands.yaml` draft. Uncommenting an entry confirms its exact argument vector, and an existing registry is never replaced.
 - `pancode fleet run <name> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]` runs a playbook ([fleet.ts](../../src/cli/fleet.ts)). One positional argument after the name fills the playbook's `{{task}}`; quote a task with spaces, since a second positional is refused. Giving the task both ways (`--var task=...` too) is a usage error, and so is a task for a playbook whose prompt has no `{{task}}`. Preflight resolves every agent, connection and profile, requires each step scope to fit inside the orchestrator scope, checks that the session budget is open and can hold `budgetUsd` (a session ceiling of `0` is always open and holds any `budgetUsd`), binds routes, and checks the write boundaries; a preflight failure exits 2 before anything dispatches. The run prints `fleet <name>: root=fleet-<hex> plan=<hash> steps=<n> loops=<m>` on stderr, one line per settled step on stdout, and a summary on stdout with each loop's terminal reason, staleness re-runs, steps that need an operator decision, and write-boundary violations. Exit code 0 means every required step succeeded, no step was skipped, and every loop resolved; any other finished run exits 1, and an error thrown by the scheduler exits 2 like a preflight failure. `fleet view <fleetRootId>` lists the steps and the run id of each.
 
-`--output-format json` prints one `fleet_end` result document on stdout and nothing else there. `--output-format stream-json` prints one JSON line per event (`fleet_started`, `step_dispatched`, `step_settled`) and ends with the same `fleet_end` line. The document carries `schemaVersion: 1`, `rootId`, `playbook`, `planHash`, `exitCode`, `completion` (`state` of `completed`, `stopped` or `refused`, with a `stopReason`), `verdict` (an `aggregate` of `pass`, `partial` or `fail` and each step's outcome), `usage`, `cost`, typed `causes[]` and the `limits` in force; a run that kept a task worktree adds `worktree` (`path`, `branch`, `commit`, the `preview` command and the `land` command), absent when the run used no task worktree or changed nothing in it. `pancode schema fleet-result` prints its JSON Schema. With `--output-format`, a reader that closes stdout turns the exit code into 141 once the fleet has sealed, and the fleet is never canceled for that.
+`--output-format json` prints one `fleet_end` result document on stdout and nothing else there. `--output-format stream-json` prints one JSON line per event (`fleet_started`, `step_dispatched`, `step_settled`) and ends with the same `fleet_end` line. The document carries `schemaVersion: 1`, `rootId`, `playbook`, `planHash`, `exitCode`, `completion` (`state` of `completed`, `stopped` or `refused`, with a `stopReason`), `verdict` (an `aggregate` of `pass`, `partial` or `fail` and each step's outcome: `succeeded`, `failed`, `rejected` or `replayed`), `usage`, `cost`, typed `causes[]` and the `limits` in force; a run that kept a task worktree adds `worktree` (`path`, `branch`, `commit`, the `preview` command and the `land` command), absent when the run used no task worktree or changed nothing in it. A loop check step that ran and rejected the change reads `rejected`, not `succeeded`, and neither a `rejected` nor a `failed` step counts toward the summary's `steps (N of M succeeded)` line ([fleet-end-document.ts](../../src/domains/dispatch/fleet-end-document.ts)). The commit that keeps a worktree run's work is titled in the first builder's own words: of the builder steps (steps whose recipe returns a `mutation-report`), the first in plan order that ran supplies its `commitMessage`, else its summary, else its task, the same order a dispatched worktree builder's commit follows. When no builder step ran, the commit keeps the subject `fleet <playbook>` ([fleet-run.ts](../../src/domains/dispatch/fleet-run.ts)). `pancode schema fleet-result` prints its JSON Schema. With `--output-format`, a reader that closes stdout turns the exit code into 141 once the fleet has sealed, and the fleet is never canceled for that.
 
 `--cwd <dir>` runs the playbook as if started in that directory. `--timeout <duration>` (`90s`, `15m`; a bare number is seconds) counts from process start, stops the fleet at the deadline and exits 124. `--max-cost-usd <usd>` stops the fleet once its settled steps have spent that much and exits 4; the cap in force is the lower of the flag and the playbook's `budgetUsd`, and a step already in flight finishes its spend before the stop lands. A playbook `budgetUsd` without the flag stays a preflight check.
 
@@ -1873,6 +1906,15 @@ CLI exits 1) only when `fleet.limits.runTimeoutMs` passes first. Dead local
 owners are taken over. A record from another host is taken over once this host's
 clock is 60 seconds past its expiry; owners renew every 10 seconds for 30. The set is scoped
 to one user's state directory. Source: `src/domains/dispatch/writer-set.ts`.
+
+Within one session, `/fleet run` and the main agent's `dispatch(playbook=...)` share
+one launcher, and plans started there do not queue on each other. A playbook with worktree isolation
+writes only its own task worktree, so it starts at once beside any running plan.
+A plan that runs in the checkout is refused, with nothing dispatched, while another
+plan that runs in the checkout is still running in that session, and the refusal
+names the running plan and its root:
+`plan <name> (root=<rootId>) is still running in this checkout; another plan that runs in the checkout is refused until it settles, and one with worktree isolation can start now. Nothing was dispatched`.
+Source: `src/domains/dispatch/fleet-run-launcher.ts`.
 
 ### Per-step write boundaries
 
