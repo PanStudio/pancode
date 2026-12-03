@@ -43,6 +43,7 @@ import {
 	type WorkerRefusal,
 	workerRefusalLimitReason,
 } from "../worker-refusals.js";
+import { finalOnlyContractRepairs } from "../worker-result-contract.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 import { createWorkerSafety } from "../worker-tools.js";
 import { claudeSdkBridgedTools, createPancodeToolBridge } from "./pancode-tool-bridge.js";
@@ -363,6 +364,7 @@ interface PermissionGateInput {
 	telemetryContext?: WorkerTelemetryContext;
 	workerExecuteAutonomy?: "yolo";
 	readOnly?: boolean;
+	repairLocked?: boolean;
 	safety: ReturnType<typeof createWorkerSafety>;
 	cwd: string;
 	onPermission: "deny" | "fail";
@@ -593,6 +595,12 @@ function buildPreToolUseHook(input: PermissionGateInput): HookCallback {
 	return async (hookInput, toolUseID) => {
 		if (hookInput.hook_event_name !== "PreToolUse") return { continue: true };
 		const id = hookInput.tool_use_id || toolUseID;
+		// A result-contract repair round is final-only, as on the native worker.
+		const reason = "Tool use is over. Answer from the evidence you already gathered.";
+		if (input.repairLocked === true)
+			return {
+				hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+			};
 		if (blockedByRefusalReport(input, id)) {
 			return {
 				continue: false,
@@ -735,6 +743,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 	const canUseTool = buildCanUseTool(permissionGate);
 	const preToolUseHook = buildPreToolUseHook(permissionGate);
 	const postToolUseHook = buildPostToolUseHook(emit, process.cwd());
+	const repairs = input.resultContract && finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
 
 	const postToolBatchHook: HookCallback = async (hookInput) => {
 		if (hookInput.hook_event_name !== "PostToolBatch" || !budgetGate?.phaseReached()) return { continue: true };
@@ -944,6 +953,19 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 				if (sdkMessage.type === "result") {
 					result = sdkMessage;
 					pendingTurns--;
+					const clean = pendingTurns <= 0 && !resultError(result) && !permissionFailure && !budgetFailure && !aborted;
+					const verdict = clean ? repairs?.(streamState.text || resultText(result)) : null;
+					if (verdict && "repair" in verdict && prompt.push(sdkUserTextMessage(verdict.repair, true))) {
+						pendingTurns++;
+						permissionGate.repairLocked = true;
+						streamState.text = "";
+						continue;
+					}
+					if (verdict && "exhausted" in verdict)
+						emit({
+							type: "pancode_run_outcome",
+							payload: { outcomeCode: "result_contract_exhausted", detail: verdict.exhausted },
+						});
 					if (pendingTurns <= 0 || resultError(result)) {
 						prompt.close();
 						break;

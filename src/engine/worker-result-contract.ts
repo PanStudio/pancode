@@ -10,7 +10,12 @@ import {
 } from "../core/response-schema.js";
 import { validateResultContract } from "../domains/agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../domains/agents/result-contract-filesystem.js";
-import { RESULT_CONTRACT_REPAIR_TOOL } from "../domains/agents/result-contract-repair.js";
+import { gateCitationViolation } from "../domains/agents/result-contract-gate.js";
+import {
+	RESULT_CONTRACT_REPAIR_LIMIT,
+	RESULT_CONTRACT_REPAIR_TOOL,
+	resultContractRepairUserMessage,
+} from "../domains/agents/result-contract-repair.js";
 import { resultContractResponseSchema } from "../domains/agents/result-contract-schema.js";
 import type {
 	ObservedReadRanges,
@@ -26,14 +31,15 @@ import type { WorkerRunInput } from "./worker-run-types.js";
 /**
  * Why this run's terminal message misses its contract, or null when it holds.
  * A message that announces further work fails even when it parses, because the
- * synthesis lock means no further work will happen.
+ * synthesis lock means no further work will happen. A runtime that cannot see its
+ * reads and effects omits them; the parent's sealed validation still holds those.
  */
 export function terminalContractViolation(
 	contract: ResultContract,
 	message: AgentMessage | undefined,
 	cwd: string,
-	observedReadRanges: ObservedReadRanges,
-	observedRunEffects: ObservedRunEffects,
+	observedReadRanges?: ObservedReadRanges,
+	observedRunEffects?: ObservedRunEffects,
 ): string | null {
 	if (!isAssistantMessage(message)) return null;
 	const text = assistantMessageText(message);
@@ -61,14 +67,38 @@ export function terminalContractViolation(
 		contract,
 		output: text,
 		cwd,
-		observedReadRanges,
-		observedRunEffects,
+		...(observedReadRanges !== undefined ? { observedReadRanges } : {}),
+		...(observedRunEffects !== undefined ? { observedRunEffects } : {}),
 		// Repair rounds judge shape and grounding only. Network posture belongs to
 		// the orchestrator's sealed validation, which runs again on the receipt.
 		networkAllowed: true,
 		filesystem: nodeResultContractFilesystem(),
 	});
 	return validation.conformance === "pass" ? null : (validation.reason ?? "invalid result");
+}
+
+/**
+ * The native final-only repair for a runtime PanCode does not drive turn by turn (claude-sdk, subprocess CLIs): null
+ * when the terminal text holds, else the next repair, or the exhausted detail after RESULT_CONTRACT_REPAIR_LIMIT.
+ */
+export function finalOnlyContractRepairs(
+	contract: ResultContract,
+	cwd: string,
+): (text: string) => { repair: string } | { exhausted: string } | null {
+	let attempt = 0;
+	let citationAsked = false;
+	return (text) => {
+		const message = { role: "assistant", content: [{ type: "text", text }] } as unknown as AgentMessage;
+		const shape = terminalContractViolation(contract, message, cwd);
+		const open = !citationAsked && attempt < RESULT_CONTRACT_REPAIR_LIMIT;
+		const reason = shape ?? (open ? gateCitationViolation(contract, text) : null);
+		if (reason === null) return null;
+		if (attempt >= RESULT_CONTRACT_REPAIR_LIMIT)
+			return { exhausted: `result contract failed after ${attempt} bounded repair rounds: ${reason}` };
+		attempt += 1;
+		citationAsked ||= shape === null;
+		return { repair: resultContractRepairUserMessage({ contract, reason, attempt, anchors: [] }).content[0].text };
+	};
 }
 
 function responseSchemaRuntimeRefusal(input: WorkerRunInput): Error {
