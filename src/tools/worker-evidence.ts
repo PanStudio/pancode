@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { parseCompletionDeclaration } from "../core/completion.js";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
 import {
@@ -9,6 +9,7 @@ import {
 	unrunPackageChecksOf,
 } from "../core/host-verification.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
+import { checkoutHead } from "../core/project-root.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -35,6 +36,7 @@ import { classify } from "../domains/safety/action-classifier.js";
 import { telemetryObjectRef } from "../domains/telemetry/objects.js";
 import { readRunRecord } from "../domains/telemetry/run-record.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
+import { git } from "./worktree-git.js";
 
 /**
  * A finished run as worker evidence reads it: the facts its run.settled records, the result object it delivered and
@@ -577,21 +579,39 @@ export function checksAreReviewJudgments(readOnly: boolean, resultContractSource
 }
 
 /**
- * The next step after a builder failed with its changes kept in the checkout. The host reruns no attempt that changed
- * files, so the step is the parent's, and with no line naming it the parent finished each such run by hand: six of
- * fourteen coder runs in one night, none dispatched again. What remains is the worker's own list when its report
- * carries one, because the answer excerpt above can end before it; the report is read the way the grader read it, so a
- * fenced report keeps its list. An assurance failure is a failed or unobserved validation, which the run's detail names.
- * A task-worktree builder's changes are committed on its kept branch, and a fresh `worktree: true` worker is cut from
- * the checkout without them, so its line names the kept worktree as the next worker's cwd.
+ * The host doesn't retry an attempt that edited files. A fresh worker needs the full report's remaining list and,
+ * for an unmerged commit, the kept worktree's cwd: a new worktree cut from the checkout wouldn't have its edits.
  */
 function keptChangeContinuation(run: FinishedRun, answerText: string): string | null {
 	const code = run.facts.outcomeCode;
 	if (code !== "worker_partial_work" && code !== "assurance_compromised") return null;
 	const worktree = run.delivered?.worktree;
-	const kept = worktree?.commit !== undefined && run.facts.worktree?.applied !== true;
-	const changed = (kept ? worktree.changedPaths : run.delivered?.checkoutChanges?.changedPaths)?.length ?? 0;
-	if (changed === 0 || (worktree && !kept)) return null;
+	const paths = (worktree ?? run.delivered?.checkoutChanges)?.changedPaths;
+	if (!paths?.length) return null;
+	if (worktree) {
+		const { root, path, branch, commit } = worktree;
+		if (
+			run.facts.worktree?.applied !== false ||
+			worktree.reason === "operator_discarded" ||
+			!root ||
+			!commit ||
+			checkoutHead(path) !== commit
+		)
+			return null;
+		// A collect can replay this receipt after its branch was landed, discarded, or checked out elsewhere.
+		try {
+			const registered = git(root, ["branch", "--no-merged=HEAD", "--format=%(worktreepath)", "--list", branch]);
+			if (registered !== path.split(sep).join("/")) return null;
+			// A squash can deliver every edited path while leaving the unmerged branch checked out.
+			if (
+				checkoutHead(root) !== worktree.base &&
+				!git(root, ["--literal-pathspecs", "diff", "--name-only", "-z", commit, "HEAD", "--", ...paths])
+			)
+				return null;
+		} catch {
+			return null;
+		}
+	}
 	const report = parseJsonObjectPayload(answerText);
 	const declared = report.ok ? parseCompletionDeclaration(report.value.completion) : null;
 	const remaining = declared?.ok === true ? (declared.completion.remaining ?? []) : [];
@@ -601,10 +621,10 @@ function keptChangeContinuation(run: FinishedRun, answerText: string): string | 
 			: remaining.length > 0
 				? `what remains: ${truncateUtf8(remaining.join("; "), 600, "…")}`
 				: "what its report says remains";
-	const [place, cwd] = kept
-		? [`its kept worktree, committed on ${worktree.branch},`, `cwd=${JSON.stringify(worktree.path)}, `]
+	const [place, cwd] = worktree
+		? [`its kept worktree, committed on ${worktree.branch},`, `worktree=false, cwd=${JSON.stringify(worktree.path)}, `]
 		: ["the checkout", ""];
-	return `next step: its ${changed} changed ${changed === 1 ? "path stays" : "paths stay"} in ${place} and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with ${cwd}the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
+	return `next step: its ${paths.length} changed ${paths.length === 1 ? "path stays" : "paths stay"} in ${place} and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with ${cwd}the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
 }
 
 /**
