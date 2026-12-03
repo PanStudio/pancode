@@ -120,6 +120,7 @@ export async function gradeAttemptResult(
 		rt.grants.grantRunFallbacks.delete(envelope.id);
 	}
 	const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
+	const unfinishedTools = snapshotUnfinishedTools(inFlightTools);
 	const evidence: RunTerminationEvidence = {
 		exitCode: result.exitCode ?? null,
 		abortedByOperator: activeRun.aborted,
@@ -131,6 +132,7 @@ export async function gradeAttemptResult(
 		permissionFailure: false,
 		policyDenied: null,
 		stopReason: null,
+		...(unfinishedTools.length > 0 ? { inFlightTools: unfinishedTools } : {}),
 	};
 	const { outcome, detail } = resolveRunOutcome(evidence);
 	// The process's end, then one grader over what the host observed (DESIGN 4.8, fleet M9).
@@ -149,8 +151,7 @@ export async function gradeAttemptResult(
 	// commit of an independent SSH checkout and the local task commit
 	// both take this one answer.
 	const authoredPaths =
-		toolTelemetryCoverageOf(telemetryIngestionErrorsOf(result), snapshotUnfinishedTools(inFlightTools).length) ===
-		"complete"
+		toolTelemetryCoverageOf(telemetryIngestionErrorsOf(result), unfinishedTools.length) === "complete"
 			? observedRunEffects.mutatedPaths
 			: null;
 	let changeReturnFailure: string | null = null;

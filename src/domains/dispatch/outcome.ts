@@ -45,6 +45,8 @@ export interface RunTerminationEvidence {
 	abortCause?: AbortReason["cause"] | null;
 	/** Control operation whose write could not reach the worker (#425). */
 	channelFailure?: string | null;
+	/** Tools still in flight when the run terminated, named in stall diagnostics (item 251). */
+	inFlightTools?: ReadonlyArray<{ tool: string; count: number }>;
 }
 
 export interface ResolvedOutcome {
@@ -60,7 +62,12 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	// stalled peer goes through the cancel/close path, which must not launder
 	// a stall into an operator abort.
 	if (evidence.stallKilled) {
-		return { outcome: "stalled", detail: "no worker activity within the stall window" };
+		const tools = evidence.inFlightTools?.map((entry) => entry.tool) ?? [];
+		const detail =
+			tools.length > 0
+				? `no worker activity within the stall window (in-flight: ${tools.join(", ")})`
+				: "no worker activity within the stall window";
+		return { outcome: "stalled", detail };
 	}
 	// The run's wall clock or the call's timeout_ms stopped it: a bound, not an operator action (DESIGN 4.5, fleet M8).
 	if (evidence.abortedByOperator && evidence.abortCause === "timeout") {

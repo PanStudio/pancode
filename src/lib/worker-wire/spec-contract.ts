@@ -1248,6 +1248,7 @@ const WORKER_SANDBOX_KEYS = new Set([
 	"unconfined",
 	"homeReads",
 	"sharedVenv",
+	"siblingSecretMasks",
 ]);
 
 function readAbsolutePaths(value: unknown, source: string): void {
@@ -1292,6 +1293,20 @@ function validateWorkerSandbox(value: unknown): void {
 	if (sandbox.sharedVenv !== undefined && sandbox.sharedVenv !== true)
 		throw new Error("WorkerSpec.sandbox.sharedVenv must be true when present");
 	if (sandbox.homeReads !== undefined) validateWorkerHomeReads(sandbox.homeReads);
+	if (sandbox.siblingSecretMasks !== undefined) validateWorkerSiblingMasks(sandbox.siblingSecretMasks);
+}
+
+function validateWorkerSiblingMasks(value: unknown): void {
+	const source = "WorkerSpec.sandbox.siblingSecretMasks";
+	if (!Array.isArray(value)) throw new Error(`${source} must be an array`);
+	for (const [index, entry] of value.entries()) {
+		const item = readRecord(entry, `${source}[${index}]`);
+		exactKeys(item, ["path", "kind"], `${source}[${index}]`);
+		if (typeof item.path !== "string" || !isAbsolute(item.path) || item.path.includes("\0")) {
+			throw new Error(`${source}[${index}].path must be an absolute path`);
+		}
+		readEnum(item.kind, `${source}[${index}].kind`, ["file", "directory"] as const);
+	}
 }
 
 /** Roots are checked as spelled; the worker expands `~/` in its own host's home. */
