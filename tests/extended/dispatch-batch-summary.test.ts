@@ -104,7 +104,7 @@ test("dispatch batch shows sealed tool calls and provenance-aware cost without i
 	);
 });
 
-test("parallel dispatch returns scheduler assignments on a board with no worker posts and keeps a recovered attempt visible", async () => {
+test("parallel dispatch adds no board when no worker posted and keeps a recovered attempt visible", async () => {
 	const { runDispatchTool } = await import("../../src/tools/dispatch-runner.js");
 	const { describeDispatchPlan } = await import("../../src/tools/dispatch-plan.js");
 	{
@@ -200,7 +200,7 @@ test("parallel dispatch returns scheduler assignments on a board with no worker 
 			/^recovered board-1 after attempt 0 board-1-first failed: worker_final_output_missing \(.*cause=generation_guard\)\)$/mu,
 		);
 		deepStrictEqual([result.details?.failedCount, result.details?.recoveredCount], [0, 1]);
-		match(String(result.details?.agentLedgerBoard), /Assignments:[\s\S]*Inspect entry points[\s\S]*Inspect boundaries/u);
+		deepStrictEqual(result.details?.agentLedgerBoard, undefined);
 		const detailRuns = result.details?.runs as ReadonlyArray<{ runtimeResolution?: { wireModelId?: string } }>;
 		deepStrictEqual(
 			detailRuns.map((entry) => entry.runtimeResolution?.wireModelId),
