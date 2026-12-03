@@ -3065,6 +3065,8 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"pancode config {--hash,x} trust plugins",
 		"pancode {config,--scope} {user,trust} plugins",
 		"pancode {,}config t{r,x}ust plugins",
+		`pancode config ${"{-x,}".repeat(7)}trust`,
+		`pancode config {--scope,--hash}${"{,}".repeat(9)} trust`,
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
@@ -3073,6 +3075,14 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		);
 		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
 	}
+	// Oversized (>64 KB) brace-containing words must never throw TypeError from braceExpand (245 r2).
+	const hugeBracedJs = `node -e 'const x = {${"a,b,".repeat(20_000)}};'`;
+	strictEqual(engine.evaluate(bashCall(hugeBracedJs), "yolo", OPERATOR_YOLO).kind, "allow");
+	const hugeConfigTrust = `pancode config {${"a,".repeat(35_000)}trust} plugins`;
+	strictEqual(
+		engine.evaluate(bashCall(hugeConfigTrust), "yolo", OPERATOR_YOLO).reasonCode,
+		"yolo-floor:trust-authority",
+	);
 	for (const benignIndirect of [
 		"eval 'echo \"pancode config trust\"'",
 		"eval 'pancode config trust --help'",
