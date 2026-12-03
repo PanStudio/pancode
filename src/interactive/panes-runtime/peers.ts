@@ -14,6 +14,7 @@ import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef 
 import {
 	PANE_HANDOFF_LABEL_SUFFIX,
 	PANE_INTERRUPT_KEYS,
+	type PanesCommandExitSummary,
 	type PanesOpenResult,
 	type PanesOperations,
 	type PanesReadResult,
@@ -22,9 +23,10 @@ import {
 	panePeerBinary,
 } from "../../domains/panes/operations.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
+import { clampInt, lookupExitedCommandGone, paneDisplayName } from "./layout.js";
 
-const DEFAULT_READ_LINES = 120;
-const MAX_READ_LINES = 400;
+export const DEFAULT_READ_LINES = 120;
+export const MAX_READ_LINES = 400;
 const DEFAULT_WAIT_MS = 120_000;
 const MAX_WAIT_MS = 600_000;
 const WAIT_GRACE_MS = 5_000;
@@ -64,6 +66,7 @@ export interface PanesPeerOperationsContext {
 	openUtility: (
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
 	) => Promise<MuxPaneRef | { refused: string } | null>;
+	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
 }
 
 export function createPanesPeerOperations(
@@ -153,11 +156,11 @@ export function createPanesPeerOperations(
 			}
 		},
 
-		async read(target: string, lines = DEFAULT_READ_LINES): Promise<PanesReadResult> {
+		async read(target: string, lines?: number): Promise<PanesReadResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), target);
 			if (!match) return { status: "not-found", target };
-			const read = await ctx.mux.readPane(match.ref.paneId, Math.max(1, Math.min(MAX_READ_LINES, Math.trunc(lines))));
+			const read = await ctx.mux.readPane(match.ref.paneId, clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES));
 			if (read === null) return { status: "unavailable", reason: `the pane host could not read ${match.label}` };
 			return { status: "read", paneId: match.ref.paneId, label: match.label, text: read.text, truncated: read.truncated };
 		},
@@ -257,10 +260,26 @@ export function createPanesPeerOperations(
 		async wait(target: string, options = {}): Promise<PanesWaitResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), target);
-			if (!match) return { status: "not-found", target };
+			if (!match) {
+				const needle = target.trim().toLowerCase();
+				if (needle.length > 0) {
+					const cmdPane = ctx.mux
+						.list()
+						.find((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === needle);
+					if (cmdPane) {
+						return {
+							status: "refused",
+							reason: `waiting on command pane '${paneDisplayName(cmdPane)}' requires match or regex`,
+						};
+					}
+					const gone = lookupExitedCommandGone(ctx.mux, target, ctx.getExitedCommandSummary);
+					if (gone) return gone;
+				}
+				return { status: "not-found", target };
+			}
 			const paneId = match.ref.paneId;
 			const signal = options.signal;
-			const budget = Math.max(1_000, Math.min(MAX_WAIT_MS, Math.trunc(options.timeoutMs ?? DEFAULT_WAIT_MS)));
+			const budget = clampInt(options.timeoutMs, DEFAULT_WAIT_MS, 1_000, MAX_WAIT_MS);
 			const started = performance.now();
 			// A prompt sent a moment ago has not flipped the peer to `working` yet,
 			// so an idle reading inside the grace window is not a settled one.

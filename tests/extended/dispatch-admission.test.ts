@@ -734,6 +734,46 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("refuses envelope.runs smaller than the parallel task count at admission and admits equal or larger counts", async () => {
+		const context = dispatchStubContext();
+		const specs = context.getContract("agents")?.listSpecs() ?? [];
+		const bundle = makeDispatchBundle(context);
+		await bundle.extension.start();
+		try {
+			const admission = createDispatchAdmissionController({
+				dispatch: bundle.contract,
+				getAgentSpecs: () => specs,
+			});
+			const tasks = [
+				{ task: "Read README.md and summarize it." },
+				{ task: "Read package.json and summarize it." },
+				{ task: "Read tsconfig.json and summarize it." },
+			];
+			const refused = admission.prepareAdmissionArguments({
+				agent: "scout",
+				mode: "parallel",
+				tasks,
+				envelope: { runs: 2 },
+			});
+			match(
+				String(refused[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]),
+				/envelope\.runs \(2\) must be at least the task count \(3\)/u,
+			);
+			admission.disposeAdmissionArguments(refused);
+
+			const exact = admission.prepareAdmissionArguments({
+				agent: "scout",
+				mode: "parallel",
+				tasks,
+				envelope: { runs: 3 },
+			});
+			strictEqual(exact[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(exact));
+			admission.disposeAdmissionArguments(exact);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("runs a dependency plan's first step before the steps that depend on it", async () => {
 		const started: string[] = [];
 		const context = dispatchStubContext();
@@ -1034,6 +1074,25 @@ describe("dispatch admission boundary", () => {
 			match(roReadonly.result.message, /fixture: launcher reached/u);
 			strictEqual(launched.length, 1);
 			strictEqual(launched[0]?.turnConstraints?.readOnly, true);
+
+			// Under --allow-tools, worktree-isolated playbooks follow the same delegated-write gate as compete (231).
+			scope = "worktree";
+			launched.length = 0;
+			const noWrite = await registry.invoke(
+				{ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } } } },
+				{ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] } },
+			);
+			ok(noWrite.kind === "ok" && noWrite.result.kind === "error", JSON.stringify(noWrite));
+			match(noWrite.result.message, /--delegate-tools including write, or --allow-tools/u);
+			strictEqual(launched.length, 0);
+
+			const withWrite = await registry.invoke(
+				{ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } } } },
+				{ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["write"] } },
+			);
+			ok(withWrite.kind === "ok" && withWrite.result.kind === "error", JSON.stringify(withWrite));
+			match(withWrite.result.message, /fixture: launcher reached/u);
+			strictEqual(launched.length, 1);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			await bundle.extension.stop?.();

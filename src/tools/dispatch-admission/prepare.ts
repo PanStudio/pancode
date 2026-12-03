@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { selectWorkerContext } from "../../domains/context/worker/select.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	councilJudgeAgentId,
@@ -19,12 +19,14 @@ import {
 	councilSeatDownReason,
 	councilTooFewLiveSeats,
 	JUDGE_GATE_PROMPT,
+	renderCompeteTeamMemberTask,
 	renderCouncilVoteMemberTask,
 } from "../../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
+import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
 	councilVoterPersona,
@@ -54,19 +56,63 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type { DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitDiscardCall,
 	admitLandCall,
 	announceOverlappingWriteRoots,
 	COMPETE_NO_REVIEW_MESSAGE,
+	COMPETE_SELECT_ONLY_MESSAGE,
 	COMPETE_SINGLE_TASK_MESSAGE,
+	competeSelectFromArgs,
 	competeSettingsFromArgs,
 	councilSettingsFromArgs,
 	REVIEW_SINGLE_TASK_MESSAGE,
 	reviewSettingsFromArgs,
 } from "./settings.js";
+
+function validateWorktreeRequests(
+	requests: ReadonlyArray<DispatchRequest>,
+	mode: DispatchMode,
+	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
+): string | null {
+	const parentCheckout = gitCheckoutRoot(process.cwd());
+	for (const request of requests) {
+		if (request.worktree !== true) continue;
+		if (mode === "compete") return "worktree_compete_incompatible";
+		if (parentCheckout === null) return "worktree_non_git_checkout";
+		if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
+		if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only") {
+			return "worktree_read_only_agent";
+		}
+		if (request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))) {
+			return "worktree_cwd_outside_checkout";
+		}
+	}
+	return null;
+}
+
+function parseBatchSelect(
+	args: Record<string, unknown>,
+	mode: DispatchMode,
+	review: unknown,
+	requests: ReadonlyArray<DispatchRequest>,
+): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
+	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
+	const worktreeBatch =
+		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);
+	if (!worktreeBatch) {
+		return {
+			ok: false,
+			message:
+				mode === "parallel"
+					? "dispatch: select on a parallel batch requires worktree: true on every task (and no review gate)"
+					: COMPETE_SELECT_ONLY_MESSAGE,
+		};
+	}
+	return competeSelectFromArgs(args, requests[0]?.cwd ?? process.cwd());
+}
 
 /**
  * What admission of a call's stripped arguments reads from its controller. The wave notice is a live view: reserving a
@@ -86,6 +132,57 @@ export interface StrippedArgumentScope {
 	resolveTask: DependencyPlanAdmission["resolveTask"];
 	markReservedPlan: DependencyPlanAdmission["markReservedPlan"];
 	readonly reservedWaveNotice: string | null;
+}
+
+const ENVELOPE_FIELDS = new Map<string, keyof DispatchEnvelopeSettings>([
+	["deadline_ms", "deadlineMs"],
+	["tokens", "tokens"],
+	["runs", "runs"],
+]);
+
+function envelopeSettingsFromArgs(
+	args: Record<string, unknown>,
+): { ok: true; envelope: DispatchEnvelopeSettings | undefined } | { ok: false; message: string } {
+	const raw = args.envelope;
+	if (raw === undefined) return { ok: true, envelope: undefined };
+	if (!isRecord(raw)) return { ok: false, message: "dispatch: envelope must be an options object" };
+	const unknown = Object.keys(raw).filter((key) => !ENVELOPE_FIELDS.has(key));
+	if (unknown.length > 0) {
+		return {
+			ok: false,
+			message: `dispatch: envelope has unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; expected deadline_ms, tokens, or runs`,
+		};
+	}
+	const envelope: DispatchEnvelopeSettings = {};
+	for (const [field, key] of ENVELOPE_FIELDS) {
+		const value = raw[field];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+			return { ok: false, message: `dispatch: envelope.${field} must be a positive integer` };
+		}
+		envelope[key] = value;
+	}
+	if (Object.keys(envelope).length === 0) {
+		return { ok: false, message: "dispatch: envelope must specify at least one of deadline_ms, tokens, or runs" };
+	}
+	return { ok: true, envelope };
+}
+
+function envelopeRefusal(
+	envelope: DispatchEnvelopeSettings | undefined,
+	mode: DispatchMode,
+	detach: unknown,
+	expectedRuns: number,
+): string | null {
+	if (envelope === undefined) return null;
+	if (mode !== "parallel" && mode !== "compete")
+		return `dispatch: envelope is supported only for parallel or compete dispatch; got '${mode}'`;
+	if (detach === true) return "dispatch: envelope cannot combine with detach: true";
+	if (envelope.runs !== undefined && envelope.runs < expectedRuns) {
+		const subject = mode === "compete" ? "candidate run count" : "task count";
+		return `dispatch: envelope.runs (${envelope.runs}) must be at least the ${subject} (${expectedRuns})`;
+	}
+	return null;
 }
 
 export function prepareStrippedArguments(
@@ -138,12 +235,13 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "dispatch: apply_winner must be an options object");
 		}
 		const branch = stringArg(args.apply_winner, "branch");
-		const match = branch
-			? /^(?:pancode|pancode)\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)$/.exec(branch)
-			: null;
 		if (branch === undefined) return shapeRejection(args, "dispatch: apply_winner.branch is required");
-		if (match === null) {
-			return shapeRejection(args, "dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> branch");
+		const parsed = parseCompeteBranch(branch);
+		if (parsed === null) {
+			return shapeRejection(
+				args,
+				"dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> or <slot>.<member> branch",
+			);
 		}
 		try {
 			const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
@@ -158,7 +256,7 @@ export function prepareStrippedArguments(
 						tasks: [],
 						costCeilingUsd: resolvedCostCeiling(),
 						deadlineMs: null,
-						confirmation: { branch, group: match[1] ?? "", index: Number.parseInt(match[2] ?? "", 10), cwd },
+						confirmation: { branch, group: parsed.group, index: parsed.index, cwd },
 					}),
 				),
 				{ kind: "apply-winner", branch, cwd },
@@ -237,6 +335,8 @@ export function prepareStrippedArguments(
 			"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
 		);
 	}
+	const envelopeResult = envelopeSettingsFromArgs(args);
+	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
@@ -262,22 +362,8 @@ export function prepareStrippedArguments(
 		if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
 		announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
 	}
-	const parentCheckout = gitCheckoutRoot(process.cwd());
-	for (const request of parsed.requests) {
-		if (request.worktree !== true) continue;
-		if (mode === "compete") return shapeRejection(args, "worktree_compete_incompatible");
-		if (parentCheckout === null) return shapeRejection(args, "worktree_non_git_checkout");
-		if (gitHeadIsUnborn(parentCheckout)) return shapeRejection(args, WORKTREE_UNBORN_HEAD_MESSAGE);
-		const spec = deps.getAgentSpecs().find((candidate) => candidate.id === request.agentId);
-		if (spec?.capabilityClass === "read-only") return shapeRejection(args, "worktree_read_only_agent");
-		if (request.cwd !== undefined) {
-			const requested = resolve(request.cwd);
-			const rel = relative(parentCheckout, requested);
-			if (relativePathEscapes(rel)) {
-				return shapeRejection(args, "worktree_cwd_outside_checkout");
-			}
-		}
-	}
+	const worktreeRejection = validateWorktreeRequests(parsed.requests, mode, specs);
+	if (worktreeRejection !== null) return shapeRejection(args, worktreeRejection);
 	const reviewResult = reviewSettingsFromArgs(args);
 	if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
 	if (reviewResult.review !== undefined) {
@@ -290,8 +376,19 @@ export function prepareStrippedArguments(
 	if (mode === "compete" && (parsed.requests.length !== 1 || parsed.requests[0] === undefined)) {
 		return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 	}
-	const competeResult = mode === "compete" ? competeSettingsFromArgs(args) : undefined;
+	const batchSelectResult = parseBatchSelect(args, mode, reviewResult.review, parsed.requests);
+	if (!batchSelectResult.ok) return shapeRejection(args, batchSelectResult.message);
+	const batchSelect = batchSelectResult.select;
+	if (batchSelect !== undefined) for (const request of parsed.requests) request.submissionSelect = batchSelect;
+	const competeResult =
+		mode === "compete" ? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? process.cwd()) : undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
+	const expectedRuns =
+		mode === "compete" && competeResult !== undefined
+			? competeResult.compete.candidates * (competeResult.compete.team ?? 1)
+			: parsed.requests.length;
+	const envelopeError = envelopeRefusal(envelopeResult.envelope, mode, args.detach, expectedRuns);
+	if (envelopeError !== null) return shapeRejection(args, envelopeError);
 	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
 	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
 	if (mode === "council") {
@@ -303,6 +400,9 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "council_verification_unsupported");
 		}
 	}
+	if (mode !== "compete" && args.team !== undefined) {
+		return shapeRejection(args, "dispatch: team is only supported in compete mode");
+	}
 	// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
 	// describing rewrites of a request that never runs are dropped with it (CLI-P34).
 	if (args.detach === true) {
@@ -310,6 +410,9 @@ export function prepareStrippedArguments(
 		if (reviewResult.review !== undefined) {
 			return shapeRejection(args, "dispatch: detach cannot combine with a review gate; run gated dispatch attached");
 		}
+	}
+	if (envelopeResult.envelope !== undefined && reviewResult.review !== undefined) {
+		return shapeRejection(args, "dispatch: envelope cannot combine with review");
 	}
 	const snapshotFields = {
 		requests: parsed.requests,
@@ -320,6 +423,8 @@ export function prepareStrippedArguments(
 		review: reviewResult.review,
 		compete: competeResult?.ok === true ? competeResult.compete : undefined,
 		council: councilResult?.ok === true ? councilResult.council : undefined,
+		...(envelopeResult.envelope !== undefined ? { envelope: envelopeResult.envelope } : {}),
+		...(batchSelect !== undefined ? { select: batchSelect } : {}),
 	};
 	if (
 		parsed.requests.some((request) => request.externalReadRoot !== undefined) &&
@@ -375,21 +480,28 @@ export function prepareStrippedArguments(
 			const base = parsed.requests[0];
 			if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 			const subjects: Array<{ runId: string; digest: null }> = [];
+			const teamSize = compete.team ?? 1;
+			const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
+			let position = 0;
 			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
-				subjects.push({ runId: `plan-candidate-${candidate}`, digest: null });
-				tasks.push(
-					resolveTask(
-						withRunRole(
-							{
-								...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
-								gate: { role: "candidate", group: "plan-preview", cycle: candidate },
-							},
-							roleFacts,
+				for (let member = 1; member <= teamSize; member += 1) {
+					position += 1;
+					subjects.push({ runId: `plan-candidate-${position}`, digest: null });
+					tasks.push(
+						resolveTask(
+							withRunRole(
+								{
+									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+									task: candidateTask,
+									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
+								},
+								roleFacts,
+							),
+							"candidate",
+							position,
 						),
-						"candidate",
-						candidate,
-					),
-				);
+					);
+				}
 			}
 			tasks.push(
 				resolveTask(
@@ -398,7 +510,10 @@ export function prepareStrippedArguments(
 						...(base.budget === undefined ? {} : { budget: base.budget }),
 						...(base.record === undefined ? {} : { record: base.record }),
 						executionRole: "judge",
-						task: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
+						task:
+							compete.select !== undefined
+								? `Plan-time capability check for the ${compete.candidates}-candidate tie-breaker judge (winner selected by host check '${compete.select.check}', metric '${compete.select.metric}', direction ${compete.select.direction}; judge runs only on an exact tie).`
+								: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
 						systemPrompt: JUDGE_GATE_PROMPT,
 						readOnly: true,
 						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },
@@ -507,10 +622,11 @@ export function prepareStrippedArguments(
 				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
 		}
 		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
-		const callTimeoutMs = timeoutMsArg(args);
-		if (callTimeoutMs !== undefined)
+		const timeoutsMs = [timeoutMsArg(args), envelopeResult.envelope?.deadlineMs].filter((ms) => ms !== undefined);
+		const effectiveTimeoutMs = timeoutsMs.length > 0 ? Math.min(...timeoutsMs) : undefined;
+		if (effectiveTimeoutMs !== undefined)
 			for (const task of tasks)
-				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, callTimeoutMs);
+				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, effectiveTimeoutMs);
 
 		// Scope has already been resolved on tasks. Rendering the raw call here
 		// would discard its typed intent and run legacy prose inference again.

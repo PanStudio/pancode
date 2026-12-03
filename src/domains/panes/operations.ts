@@ -146,6 +146,13 @@ export interface PanesInventoryTab {
 	paneCount: number;
 }
 
+export interface PanesCommandExitSummary {
+	outcome: "ran" | "refused" | "launch-failed";
+	exitCode: number | null;
+	detail?: string;
+	tail?: string;
+}
+
 export interface PanesInventoryPane {
 	name: string;
 	kind: MuxPaneKind;
@@ -153,6 +160,7 @@ export interface PanesInventoryPane {
 	visibility: "visible" | "parked";
 	status: "running" | "exited";
 	focused: boolean;
+	exit?: Pick<PanesCommandExitSummary, "outcome" | "exitCode">;
 }
 
 export interface PanesFullInventory {
@@ -362,8 +370,25 @@ export type PanesWaitResult =
 	/** `state` is the last reading, which may be `unknown` or `unrecognized`; nothing is known to have finished. */
 	| { status: "timed-out"; paneId: string; label: string; state: string }
 	| { status: "cancelled"; paneId: string; label: string }
-	| { status: "gone"; target: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
 	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
+	| { status: "unavailable"; reason: string };
+
+export type PanesOutputWaitResult =
+	| { status: "matched"; name: string; matchedLine: string | null; text: string; truncated: boolean }
+	| { status: "timed-out"; name: string }
+	| { status: "cancelled"; name: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
+	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
+	| { status: "unavailable"; reason: string };
+
+export type PanesCommandReadResult =
+	| { status: "read"; name: string; text: string; truncated: boolean }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
+	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type PanesCloseResult =
@@ -424,6 +449,9 @@ export interface PanesOperations {
 		preset?: string;
 		view?: PanesViewId;
 		argv?: ReadonlyArray<string>;
+		command?: string;
+		/** Narrow a command pane's sandbox policy to read-only (tightening-only; ignored otherwise). */
+		readOnly?: boolean;
 		once?: boolean;
 		name?: string;
 		where?: MuxPanePlacement;
@@ -477,6 +505,17 @@ export interface PanesOperations {
 		signal?: AbortSignal;
 	}): Promise<PanesSendResult>;
 	wait(target: string, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<PanesWaitResult>;
+	/** Wait server-side until a command pane's output matches a substring or regex. */
+	waitOutput(request: {
+		target: string;
+		match?: string;
+		regex?: string;
+		lines?: number;
+		timeoutMs?: number;
+		signal?: AbortSignal;
+	}): Promise<PanesOutputWaitResult>;
+	/** Read recent output from a command pane by exact name. */
+	readCommand(target: string, lines?: number): Promise<PanesCommandReadResult>;
 	/**
 	 * The files pane as one operator verb. `toggle` is the keybinding's single
 	 * tap: it opens or reveals the pane and moves the keyboard in, or parks it

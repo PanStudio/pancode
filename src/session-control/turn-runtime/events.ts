@@ -18,6 +18,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
+import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/index.js";
 import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
@@ -231,6 +232,13 @@ export function createAgentEventHandler(
 		// that turn's spend from the read model (#434 §11.3).
 		if ((enrichedEvent.type === "agent_start" || enrichedEvent.type === "agent_end") && state.activeUserTurnId)
 			enrichedEvent = { ...enrichedEvent, turnId: state.activeUserTurnId } as unknown as typeof enrichedEvent;
+		if (
+			enrichedEvent.type === "agent_end" &&
+			state.activeInterruptReason !== null &&
+			state.activeInterruptByAutonomyCap
+		) {
+			enrichedEvent = { ...enrichedEvent, pancodeAbortReason: AUTONOMOUS_CAP_REASON } as unknown as typeof enrichedEvent;
+		}
 		let publicEvent = enrichedEvent;
 		let journalAccounted = false;
 		if (enrichedEvent.type === "message_end" && enrichedEvent.message?.role === "assistant") {

@@ -97,7 +97,7 @@ export async function onFleetStepSettled(
 	const revalidation = fleetRunRecord.steps.some((recorded) => recorded.stepId === step.id);
 	if (step.loop?.role === "check" && !revalidation) {
 		const ref = workspaceCheckpointRef("loop", `${fleetRootId}:${step.loop.loopId}:${step.loop.attempt}`);
-		captureWorkspaceCheckpoint(
+		await captureWorkspaceCheckpoint(
 			workspaceRoot,
 			ref,
 			`Fleet ${fleetRootId} loop ${step.loop.loopId} cycle ${step.loop.attempt}`,

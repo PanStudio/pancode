@@ -141,6 +141,9 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		receiptDraft.hostVerification = hostVerification;
 		receiptDraft.verification = verificationWithHostVerdict(receiptDraft.verification, hostVerification);
 	}
+	if (settling.refusedPackageChecks.length > 0) {
+		receiptDraft.refusedPackageChecks = settling.refusedPackageChecks;
+	}
 	if (remoteReturn && worktreeReceipt) {
 		// The remote commit's byproducts stay on the node, so the local commit never saw them.
 		const remoteLeft = attempt.remoteImport?.leftUncommitted;

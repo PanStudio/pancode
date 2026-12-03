@@ -202,6 +202,15 @@ export function checkProposedBody(
 			return refs.length === 1 ? null : "review cites exactly the entry it reviews in refs";
 		case "graph.propose":
 			return checkGraphProposal(view, body, author);
+		case "submit": {
+			if (author.principal !== "member" || author.member === undefined)
+				return "only a seated collective member may submit";
+			if (view.policy.form !== "peers") return "mid-run submit is only supported in a peers collective";
+			const seat = view.members.find((candidate) => candidate.id === author.member);
+			if (seat?.join?.worktree !== true)
+				return `${author.member} is not running in its own worktree; mid-run submit requires a worktree member`;
+			return null;
+		}
 		default:
 			return null;
 	}

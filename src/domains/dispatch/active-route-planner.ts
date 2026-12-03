@@ -64,6 +64,7 @@ export function routeValidationProjection(
 		ownerSessionId,
 		ownerSessionCwdHash,
 		resolvedVerification,
+		submissionSelect,
 		resultContractOverride,
 		expect,
 		resultSummary,
@@ -117,6 +118,19 @@ export function routeValidationProjection(
 			...(ownerSessionCwdHash !== undefined ? { ownerSessionCwdHash } : {}),
 			...(resolvedVerification !== undefined
 				? { resolvedVerification: resolvedVerification.map((check) => ({ ...check, argv: [...check.argv] })) }
+				: {}),
+			...(submissionSelect !== undefined
+				? {
+						submissionSelect: {
+							...submissionSelect,
+							resolved: {
+								...submissionSelect.resolved,
+								command: [...submissionSelect.resolved.command],
+								tags: [...submissionSelect.resolved.tags],
+								source: { ...submissionSelect.resolved.source },
+							},
+						},
+					}
 				: {}),
 			...(resultContractOverride !== undefined ? { resultContractOverride } : {}),
 			...(expect !== undefined ? { expect } : {}),

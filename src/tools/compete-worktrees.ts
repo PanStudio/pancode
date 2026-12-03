@@ -43,7 +43,7 @@ import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/disp
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
-import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
+import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "./dispatch-admission/settings.js";
 import {
 	currentProcessLease,
 	ownerIsAlive,
@@ -63,6 +63,8 @@ import { mergeWorktreeBranch } from "./worktree-merge.js";
 
 export interface CandidateWorktree {
 	index: number;
+	/** 1-based member ordinal within the team slot when a compete candidate is a team of k > 1. */
+	member?: number;
 	branch: string;
 	path: string;
 	provenance?: RunGateWorktreeProvenance;
@@ -78,6 +80,7 @@ export interface CompeteGroupOwnership {
 	token: string;
 	state: CompeteGroupState;
 	winnerIndex?: number;
+	winnerMember?: number;
 }
 
 export interface CompeteRecoveryResult {
@@ -103,6 +106,7 @@ interface CompeteGroupManifest {
 	createdAt: string;
 	updatedAt: string;
 	winnerIndex?: number;
+	winnerMember?: number;
 	owner: ProcessLease;
 	runs: CompeteRunLease[];
 }
@@ -293,6 +297,12 @@ function manifestFromUnknown(value: unknown): CompeteGroupManifest | null {
 	) {
 		return null;
 	}
+	if (
+		manifest.winnerMember !== undefined &&
+		(typeof manifest.winnerMember !== "number" || !Number.isInteger(manifest.winnerMember) || manifest.winnerMember < 1)
+	) {
+		return null;
+	}
 	return manifest as unknown as CompeteGroupManifest;
 }
 
@@ -318,6 +328,7 @@ function ownershipFromManifest(manifest: CompeteGroupManifest): CompeteGroupOwne
 		token: manifest.token,
 		state: manifest.state,
 		...(manifest.winnerIndex !== undefined ? { winnerIndex: manifest.winnerIndex } : {}),
+		...(manifest.winnerMember !== undefined ? { winnerMember: manifest.winnerMember } : {}),
 	};
 }
 
@@ -352,14 +363,43 @@ export function isGitRepository(root: string): boolean {
 	}
 }
 
-function competeBranch(group: string, index: number): string {
-	validateGroup(group);
+export function competeCandidateTag(index: number, member?: number): string {
 	if (!Number.isInteger(index) || index < 1) throw new Error(`invalid compete candidate index ${index}`);
-	return `pancode/compete/${group}/${index}`;
+	if (member !== undefined && (!Number.isInteger(member) || member < 1)) {
+		throw new Error(`invalid compete candidate member ${member}`);
+	}
+	return member !== undefined ? `${index}.${member}` : `${index}`;
 }
 
-function competeBranchMatches(branch: string, group: string, index: number): boolean {
-	return branch === competeBranch(group, index);
+function candidateDirName(index: number, member?: number): string {
+	return `candidate-${competeCandidateTag(index, member).replace(".", "-")}`;
+}
+
+function parseCompeteCandidateSuffix(suffix: string, sep: "." | "-" = "."): { index: number; member?: number } | null {
+	const parts = suffix.split(sep);
+	if (parts.length > 2 || parts.some((part) => !/^[1-9]\d*$/u.test(part))) return null;
+	const index = Number.parseInt(parts[0] as string, 10);
+	const member = parts[1] !== undefined ? Number.parseInt(parts[1], 10) : undefined;
+	return member !== undefined ? { index, member } : { index };
+}
+
+/** Parse a `pancode/compete/<group>/<n>` or `pancode/compete/<group>/<slot>.<member>` branch name. */
+export function parseCompeteBranch(branch: string): { group: string; index: number; member?: number } | null {
+	const parts = branch.split("/");
+	if (parts.length !== 4 || parts[0] !== "pancode" || parts[1] !== "compete") return null;
+	const group = parts[2] ?? "";
+	if (!SAFE_GROUP.test(group)) return null;
+	const suffix = parseCompeteCandidateSuffix(parts[3] ?? "");
+	return suffix === null ? null : { group, ...suffix };
+}
+
+function competeBranch(group: string, index: number, member?: number): string {
+	validateGroup(group);
+	return `pancode/compete/${group}/${competeCandidateTag(index, member)}`;
+}
+
+function competeBranchMatches(branch: string, group: string, index: number, member?: number): boolean {
+	return branch === competeBranch(group, index, member);
 }
 
 /** Claim the group before creating a branch or candidate worktree. */
@@ -456,13 +496,12 @@ export function settleCompeteGroupRun(ownership: CompeteGroupOwnership, runId: s
 }
 
 export function markCompeteGroupCleanupReady(ownership: CompeteGroupOwnership): CompeteGroupOwnership {
-	const current = assertOwnership(ownership);
+	const { winnerIndex: _winnerIndex, winnerMember: _winnerMember, ...rest } = assertOwnership(ownership);
 	const next: CompeteGroupManifest = {
-		...current,
+		...rest,
 		state: "cleanup-ready",
 		updatedAt: new Date().toISOString(),
 	};
-	Reflect.deleteProperty(next, "winnerIndex");
 	replaceManifest(ownership, next);
 	return ownershipFromManifest(next);
 }
@@ -470,13 +509,15 @@ export function markCompeteGroupCleanupReady(ownership: CompeteGroupOwnership): 
 export function markCompeteGroupWinnerPreserved(
 	ownership: CompeteGroupOwnership,
 	winnerIndex: number,
+	winnerMember?: number,
 ): CompeteGroupOwnership {
-	competeBranch(ownership.group, winnerIndex);
-	const current = assertOwnership(ownership);
+	competeBranch(ownership.group, winnerIndex, winnerMember);
+	const { winnerMember: _previousMember, ...rest } = assertOwnership(ownership);
 	const next: CompeteGroupManifest = {
-		...current,
+		...rest,
 		state: "winner-preserved",
 		winnerIndex,
+		...(winnerMember !== undefined ? { winnerMember } : {}),
 		updatedAt: new Date().toISOString(),
 	};
 	replaceManifest(ownership, next);
@@ -484,23 +525,24 @@ export function markCompeteGroupWinnerPreserved(
 }
 
 /**
- * Create one worktree for `index` from an explicit baseline commit. The
- * baseline is a parameter rather than HEAD so every candidate in a compete
- * transaction starts from the same approved state.
+ * Create one worktree for `index` (and optional team `member`) from an explicit
+ * baseline commit. The baseline is a parameter rather than HEAD so every
+ * candidate in a compete transaction starts from the same approved state.
  */
 export function createCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	index: number,
 	baseline: string,
+	member?: number,
 ): CandidateWorktree {
 	assertOwnership(ownership);
-	const branch = competeBranch(ownership.group, index);
-	const path = join(ownership.directory, `candidate-${index}`);
+	const branch = competeBranch(ownership.group, index, member);
+	const path = join(ownership.directory, candidateDirName(index, member));
 	if (!isCanonicalPathInside(ownership.directory, path)) {
-		throw new Error(`candidate ${index} path escapes compete group ${ownership.group}`);
+		throw new Error(`candidate ${competeCandidateTag(index, member)} path escapes compete group ${ownership.group}`);
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
-	return { index, branch, path, provenance: { path, branch } };
+	return { index, ...(member !== undefined ? { member } : {}), branch, path, provenance: { path, branch } };
 }
 
 /**
@@ -647,21 +689,7 @@ function registeredWorktreePaths(root: string): string[] {
 function exactGroupBranches(root: string, group: string): string[] {
 	return git(root, ["branch", "--list", "--format=%(refname:short)"])
 		.split("\n")
-		.filter((branch) => {
-			const parts = branch.split("/");
-			return (
-				parts.length === 4 &&
-				parts[0] === "pancode" &&
-				parts[1] === "compete" &&
-				parts[2] === group &&
-				/^\d+$/.test(parts[3] ?? "")
-			);
-		});
-}
-
-/** The branch of a group's candidate. */
-export function competeBranchForCandidate(_root: string, group: string, index: number): string {
-	return competeBranch(group, index);
+		.filter((branch) => parseCompeteBranch(branch)?.group === group);
 }
 
 function removeRegisteredWorktree(root: string, path: string): void {
@@ -674,16 +702,22 @@ function removeRegisteredWorktree(root: string, path: string): void {
 }
 
 /** Archive dirty work before removing the candidate. */
-function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: string, index: number): void {
+async function preserveCandidateWorktree(
+	ownership: CompeteGroupOwnership,
+	path: string,
+	index: number,
+	member?: number,
+): Promise<void> {
 	if (
-		resolve(path) !== resolve(join(ownership.directory, `candidate-${index}`)) ||
+		resolve(path) !== resolve(join(ownership.directory, candidateDirName(index, member))) ||
 		!isCanonicalPathInside(ownership.directory, path)
 	)
 		throw new Error("candidate checkpoint path is outside its proven group");
-	const ref = workspaceCheckpointRef("compete", `${ownership.group}:${index}`);
-	if (existsSync(path)) captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${index}`);
+	const tag = competeCandidateTag(index, member);
+	const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+	if (existsSync(path)) await captureWorkspaceCheckpoint(path, ref, `Compete ${ownership.group} candidate ${tag}`);
 	else {
-		const branch = competeBranchForCandidate(ownership.root, ownership.group, index);
+		const branch = competeBranch(ownership.group, index, member);
 		if (exactGroupBranches(ownership.root, ownership.group).includes(branch)) {
 			try {
 				git(ownership.root, ["rev-parse", "--verify", ref]);
@@ -694,21 +728,22 @@ function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: strin
 	}
 }
 
-export function removeCandidateWorktree(
+export async function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
-): void {
+): Promise<void> {
 	assertOwnership(ownership);
-	const expectedPath = join(ownership.directory, `candidate-${worktree.index}`);
+	const expectedPath = join(ownership.directory, candidateDirName(worktree.index, worktree.member));
+	const tag = competeCandidateTag(worktree.index, worktree.member);
 	if (
 		resolve(worktree.path) !== resolve(expectedPath) ||
-		!competeBranchMatches(worktree.branch, ownership.group, worktree.index) ||
+		!competeBranchMatches(worktree.branch, ownership.group, worktree.index, worktree.member) ||
 		!isCanonicalPathInside(ownership.directory, worktree.path)
 	) {
-		throw new Error(`candidate ${worktree.index} does not belong to compete group ${ownership.group}`);
+		throw new Error(`candidate ${tag} does not belong to compete group ${ownership.group}`);
 	}
-	preserveCandidateWorktree(ownership, worktree.path, worktree.index);
+	await preserveCandidateWorktree(ownership, worktree.path, worktree.index, worktree.member);
 	removeRegisteredWorktree(ownership.root, worktree.path);
 	if (deleteBranch && exactGroupBranches(ownership.root, ownership.group).includes(worktree.branch)) {
 		git(ownership.root, ["branch", "-D", worktree.branch]);
@@ -718,7 +753,7 @@ export function removeCandidateWorktree(
 	);
 	const branchRemains = deleteBranch && exactGroupBranches(ownership.root, ownership.group).includes(worktree.branch);
 	if (stillRegistered || existsSync(worktree.path) || branchRemains) {
-		throw new Error(`failed to remove candidate ${worktree.index} from compete group ${ownership.group}`);
+		throw new Error(`failed to remove candidate ${tag} from compete group ${ownership.group}`);
 	}
 }
 
@@ -739,12 +774,15 @@ export function mergeWinnerBranch(root: string, branch: string): ReturnType<type
  * The owner manifest is removed last so an interrupted cleanup remains
  * recoverable.
  */
-function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
+async function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): Promise<void> {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalPathInside(ownership.directory, path)) continue;
-		const index = Number.parseInt(path.split(/[\\/]/).at(-1)?.replace("candidate-", "") ?? "", 10);
-		if (Number.isInteger(index)) preserveCandidateWorktree(ownership, path, index);
+		const leaf = path.split(/[\\/]/).at(-1) ?? "";
+		const parsed = leaf.startsWith("candidate-")
+			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
+			: null;
+		if (parsed !== null) await preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
 		removeRegisteredWorktree(ownership.root, path);
 	}
 	git(ownership.root, ["worktree", "prune"]);
@@ -759,8 +797,9 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 	}
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
-		const index = Number.parseInt(branch.split("/").at(-1) ?? "", 10);
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${index}`);
+		const parsed = parseCompeteBranch(branch);
+		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
+		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
 		try {
 			git(ownership.root, ["rev-parse", "--verify", ref]);
 		} catch {
@@ -797,8 +836,8 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 	}
 }
 
-export function cleanupCompeteGroup(ownership: CompeteGroupOwnership): void {
-	cleanupWorktreeGroup(ownership);
+export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
+	await cleanupWorktreeGroup(ownership);
 }
 
 function parseCompeteGroupRef(ref: string): string | null {
@@ -862,6 +901,9 @@ export function pruneCompeteCheckpointRefs(root: string): string[] {
 			if (loadCompeteGroup(canonical, entry.name) === null) continue;
 			for (let index = 1; index <= COMPETE_MAX_CANDIDATES; index++) {
 				protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}`));
+				for (let member = 1; member <= COMPETE_MAX_TEAM; member++) {
+					protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}.${member}`));
+				}
 			}
 		}
 	} catch {
@@ -904,19 +946,22 @@ export function pruneCompeteCheckpointRefs(root: string): string[] {
  * operator rather than auto-merged: restart recovery restores evidence and a
  * safe decision point, but never invents authority for a Git mutation.
  */
-export function settleRecoveredCompeteDecision(
+export async function settleRecoveredCompeteDecision(
 	root: string,
 	group: string,
 	winnerIndex: number | null,
-): CompeteGroupOwnership | null {
+	winnerMember?: number,
+): Promise<CompeteGroupOwnership | null> {
 	let ownership = loadCompeteGroup(root, group);
 	if (ownership === null) return null;
 	if (ownership.state === "cleanup-ready") {
-		cleanupWorktreeGroup(ownership);
+		await cleanupWorktreeGroup(ownership);
 		return null;
 	}
 	if (ownership.state === "winner-preserved") {
-		if (winnerIndex !== null && ownership.winnerIndex === winnerIndex) return ownership;
+		if (winnerIndex !== null && ownership.winnerIndex === winnerIndex && ownership.winnerMember === winnerMember) {
+			return ownership;
+		}
 		throw new Error(`compete group ${group} was already preserved with a different winner`);
 	}
 	const manifest = assertOwnership(ownership);
@@ -930,23 +975,33 @@ export function settleRecoveredCompeteDecision(
 
 	if (winnerIndex === null) {
 		ownership = markCompeteGroupCleanupReady(ownership);
-		cleanupWorktreeGroup(ownership);
+		await cleanupWorktreeGroup(ownership);
 		return null;
 	}
 	const branches = exactGroupBranches(ownership.root, group);
-	const winnerBranch = competeBranchForCandidate(ownership.root, group, winnerIndex);
-	const winnerPath = join(ownership.directory, `candidate-${winnerIndex}`);
+	const winnerBranch = competeBranch(group, winnerIndex, winnerMember);
+	const winnerPath = join(ownership.directory, candidateDirName(winnerIndex, winnerMember));
 	if (
 		!branches.includes(winnerBranch) ||
 		!registeredWorktreePaths(ownership.root).some((path) => resolve(path) === resolve(winnerPath))
 	) {
 		throw new Error(`recovered winner ${winnerBranch} has no intact candidate worktree`);
 	}
-	ownership = markCompeteGroupWinnerPreserved(ownership, winnerIndex);
+	ownership = markCompeteGroupWinnerPreserved(ownership, winnerIndex, winnerMember);
 	for (const branch of branches) {
-		const index = Number.parseInt(branch.split("/").at(-1) ?? "", 10);
-		if (index === winnerIndex) continue;
-		removeCandidateWorktree(ownership, { index, branch, path: join(ownership.directory, `candidate-${index}`) }, true);
+		const parsed = parseCompeteBranch(branch);
+		if (parsed === null) continue;
+		if (parsed.index === winnerIndex && parsed.member === winnerMember) continue;
+		await removeCandidateWorktree(
+			ownership,
+			{
+				index: parsed.index,
+				...(parsed.member !== undefined ? { member: parsed.member } : {}),
+				branch,
+				path: join(ownership.directory, candidateDirName(parsed.index, parsed.member)),
+			},
+			true,
+		);
 	}
 	return ownership;
 }
@@ -1043,7 +1098,7 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 			}
 		}
 		try {
-			cleanupWorktreeGroup(ownership);
+			await cleanupWorktreeGroup(ownership);
 			result.cleaned.push(entry.name);
 		} catch (err) {
 			result.failed.push({ group: entry.name, message: errorMessage(err) });

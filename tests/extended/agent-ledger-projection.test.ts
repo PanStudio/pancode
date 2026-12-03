@@ -130,7 +130,7 @@ test("scheduler facts precede receipt findings and oldest posts drop before find
 	assert.doesNotMatch(bounded, /Findings/u);
 });
 
-test("a result that already prints each run's answer repeats none of its findings, and workers are not told to claim or repost", () => {
+test("a result that already prints each run's answer repeats none of its findings, and workers get timed board guidance", () => {
 	const p = projection();
 	const post = (seq: number, claim: string) => ({
 		id: `e${seq}`,
@@ -148,7 +148,8 @@ test("a result that already prints each run's answer repeats none of its finding
 	assert.match(board, /Peer-only note/u);
 	const hint = toolPromptHintsForNames(["ledger"], "worker")[0]?.hint ?? "";
 	assert.doesNotMatch(hint, /Before working|After inspection/u);
-	assert.match(hint, /do not repost them/u);
+	assert.match(hint, /before starting/u);
+	assert.match(hint, /as soon as you confirm/u);
 });
 
 test("projection survives run-row resume and renders an empty board and worker snapshot without a claim prerequisite", async () => {

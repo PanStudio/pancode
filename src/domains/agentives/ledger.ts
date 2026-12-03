@@ -174,8 +174,23 @@ export class AgentLedger {
 		});
 	}
 
+	/** Check whether one proposal would be admitted, without appending anything. */
+	validateProposal(ingress: LedgerIngress, raw: unknown): Extract<LedgerAdmission, { ok: false }> | null {
+		const checked = this.checkIngressProposal(ingress, raw);
+		return "ok" in checked ? checked : null;
+	}
+
 	/** Admit one proposal. A refusal is a reason the proposer can act on; nothing is appended. */
 	propose(ingress: LedgerIngress, raw: unknown, flowSet?: FlowRestrictionSet): LedgerAdmission {
+		const checked = this.checkIngressProposal(ingress, raw);
+		if ("ok" in checked) return checked;
+		return this.admit(checked.proposal, checked.view, checked.author, flowSet);
+	}
+
+	private checkIngressProposal(
+		ingress: LedgerIngress,
+		raw: unknown,
+	): Extract<LedgerAdmission, { ok: false }> | { proposal: LedgerProposal; view: CollectiveView; author: LedgerAuthor } {
 		if (ingress.principal === "acp-client") return refuse("invalid", "an ACP client may not post to the agent ledger");
 		if (this.store.state !== "open") return refuse("unavailable", `the agent ledger is ${this.store.state}`);
 		const parsed = parseLedgerProposal(raw);
@@ -199,7 +214,7 @@ export class AgentLedger {
 		const refs = (proposal.refs ?? []).map((id) => this.entry(id) as LedgerEntry);
 		const kindProblem = checkProposedBody(view, proposal.body, refs, author);
 		if (kindProblem !== null) return refuse("invalid", kindProblem);
-		return this.admit(proposal, view, author, flowSet);
+		return { proposal, view, author };
 	}
 
 	private checkProposal(
@@ -233,6 +248,13 @@ export class AgentLedger {
 			const target = this.entry(id);
 			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
 				return refuse("invalid", missing(id));
+		}
+		for (const id of proposal.body.kind === "submit" ? (proposal.body.builtOn ?? []) : []) {
+			const target = this.entry(id);
+			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
+				return refuse("invalid", missing(id));
+			if (target.body.kind !== "submission")
+				return refuse("invalid", `${id} is not a submission; builtOn may cite only submission entries`);
 		}
 		if (proposal.task !== undefined && !view.tasks.some((task) => task.id === proposal.task))
 			return refuse("invalid", missing(proposal.task));

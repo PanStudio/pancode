@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkillActivation } from "../../core/skill-activation.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -11,6 +15,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../../core/worker-output.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
+import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
 import type { SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -57,6 +62,84 @@ function foldProviderFailure(
 	if (!answered || (isRecord(message.usage) && message.usage.callInvoked === false)) return;
 	if (attempt.failureMessage === attempt.providerErrorMessage) attempt.failureMessage = undefined;
 	attempt.providerErrorMessage = null;
+}
+
+/** Confine a check's cwd and target path inside `baseCwd`, rejecting `~` home expansion and symlink escapes. */
+export function confinePackageCheck(
+	baseCwd: string,
+	rawCwd: string | undefined,
+	targetPath: string,
+): { cwd: string; relCwd: string } | null {
+	if (rawCwd?.startsWith("~")) return null;
+	const realBase = canonicalizePath(baseCwd);
+	const resolvedCwd = rawCwd && rawCwd.length > 0 ? resolvePath(baseCwd, rawCwd) : baseCwd;
+	const realCwd = canonicalizePath(resolvedCwd);
+	const realTarget = realCwd ? canonicalizePath(resolvePath(realCwd, targetPath)) : null;
+	if (!realBase || !realCwd || !realTarget) return null;
+	if (!isSameOrDescendant(realCwd, realBase) || !isSameOrDescendant(realTarget, realBase)) return null;
+	return { cwd: realCwd, relCwd: relative(realBase, realCwd) || "." };
+}
+
+function trackPackageCheckStart(attempt: SpawnedAttempt, callId: string, toolName: string, args: unknown): void {
+	const eff = effectiveToolCall(toolName, args);
+	attempt.pendingCapabilities.set(callId, eff.toolName);
+	if (!isRecord(eff.args)) return;
+	if (eff.toolName === ToolNames.Bash && typeof eff.args.command === "string") {
+		const cwd = typeof eff.args.cwd === "string" && eff.args.cwd ? eff.args.cwd : undefined;
+		attempt.pendingBashCalls.set(callId, { command: eff.args.command, ...(cwd ? { cwd } : {}) });
+	} else if (eff.toolName === ToolNames.Verify) {
+		const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+		const { verifyCommand, callCwd } = resolveVerifyJudgment({ tool: ToolNames.Verify, args: eff.args }, base);
+		const rel = relative(base, callCwd);
+		const cwd =
+			typeof eff.args.cwd === "string" && eff.args.cwd.startsWith("~")
+				? eff.args.cwd
+				: rel && rel !== "."
+					? callCwd
+					: undefined;
+		const check = typeof eff.args.check === "string" && eff.args.check ? `verify ${eff.args.check}` : "verify";
+		attempt.pendingBashCalls.set(callId, { command: verifyCommand ?? check, ...(cwd ? { cwd } : {}) });
+	}
+}
+
+function captureRefusedPackageCheck(
+	attempt: SpawnedAttempt,
+	callId: string,
+	payload: { outcome?: unknown; ruleId?: unknown },
+): void {
+	const pending = attempt.pendingBashCalls.get(callId);
+	attempt.pendingBashCalls.delete(callId);
+	if (!pending || payload.outcome !== "blocked" || payload.ruleId !== HUB_CONFIRM_RULE_ID) return;
+	const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+	const parsed = parseStandaloneExtensionCheckArgv(pending.command);
+	const confined = parsed ? confinePackageCheck(base, pending.cwd, parsed.targetPath) : null;
+	const key = parsed
+		? `${confined ? confined.cwd : (pending.cwd ?? "")}\0${parsed.argv.join("\0")}`
+		: `${pending.cwd ?? ""}\0${pending.command.trim()}`;
+	if (attempt.refusedPackageCheckKeys.has(key)) return;
+	attempt.refusedPackageCheckKeys.add(key);
+	const list = attempt.refusedPackageChecks;
+	if (list.length >= MAX_REFUSED_PACKAGE_CHECKS) {
+		const count = (list[MAX_REFUSED_PACKAGE_CHECKS - 1]?.overflowCount ?? 1) + 1;
+		list[MAX_REFUSED_PACKAGE_CHECKS - 1] = {
+			command: `+${count} more refused hub-confirm commands`,
+			eligible: null,
+			ineligibleReason: "cap_exceeded",
+			overflowCount: count,
+		};
+		return;
+	}
+	const command = parsed
+		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : pending.cwd)
+		: formatCheckCommand(pending.command, pending.cwd);
+	list.push(
+		parsed && confined
+			? {
+					command,
+					eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(pending.cwd ? { rawCwd: pending.cwd } : {}) },
+				}
+			: { command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
+	);
 }
 
 export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
@@ -187,7 +270,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
-			pendingCapabilities.set(event.toolCallId, effectiveToolCall(event.toolName, event.args).toolName);
+			trackPackageCheckStart(attempt, event.toolCallId, event.toolName, event.args);
 		}
 		if (event.type === "pancode_steer_received") {
 			acknowledgeSteer(event.payload?.sequence);
@@ -533,14 +616,14 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
 			recordToolCompletion(inFlightTools, event.payload);
 			recordCallFinish(inFlightCalls, event.payload);
-			const tool = pendingCapabilities.get(event.payload.toolCallId ?? "") ?? event.payload.tool;
-			pendingCapabilities.delete(event.payload.toolCallId ?? "");
+			const callId = event.payload.toolCallId ?? "";
+			const tool = pendingCapabilities.get(callId) ?? event.payload.tool;
+			pendingCapabilities.delete(callId);
+			captureRefusedPackageCheck(attempt, callId, event.payload);
 			if (tool === ToolNames.Gateway && event.payload.toolCallId)
 				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) {
-				skillActivations.push(event.payload.skillActivation);
-			}
+			if (isSkillActivation(event.payload.skillActivation)) skillActivations.push(event.payload.skillActivation);
 			foldToolDecision(
 				event.payload,
 				tool,

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
+import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import type { BrowserComponent } from "../../domains/install/browser-component.js";
 import type { BrowserReply, BrowserRequest } from "./protocol.js";
 
@@ -96,6 +97,9 @@ class BrowserWorker {
 		key: string,
 		onGone: () => void,
 	): Promise<BrowserWorker> {
+		if (sandbox === undefined && workerSandboxConfigured()) {
+			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
+		}
 		makeDirectorySync(scratchDir);
 		const argv = browserDriverArgv();
 		let file = argv[0] as string;

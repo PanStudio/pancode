@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative } from "node:path";
+import { unrunPackageCheckCommands } from "../../core/host-verification.js";
 import { heldLandCardPin, landHeldTaskBranch } from "../../tools/task-land.js";
 import {
 	applyTaskWorktree,
@@ -55,6 +56,7 @@ export async function landAttemptWorktree(
 		notedDetail,
 		observedRunEffects,
 		onAccounted,
+		refusedPackageChecks,
 		resultValidation,
 		withheldDetail,
 		withheldVerdict,
@@ -173,6 +175,7 @@ export async function landAttemptWorktree(
 				(worktreeReceipt.changedPaths?.length ?? 0) > 0;
 			const landPin =
 				asksCard && previewedCommit !== undefined ? heldLandCardPin(req.taskWorktree.root, previewedCommit) : null;
+			const unrunPackageChecks = unrunPackageCheckCommands(refusedPackageChecks);
 			const card =
 				asksCard && previewedProtected !== null
 					? await rt.grants.askWithheldMerge(activeRun, {
@@ -186,6 +189,7 @@ export async function landAttemptWorktree(
 								mergeGateInput?.notRunChecks,
 							),
 							...(hostVerification !== undefined ? { hostVerification } : {}),
+							...(unrunPackageChecks.length > 0 ? { unrunPackageChecks } : {}),
 							protectedPaths: previewedProtected,
 						})
 					: null;

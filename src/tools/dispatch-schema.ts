@@ -111,7 +111,7 @@ export function coordinatorDispatchParameters() {
 		mode: Type.Optional(
 			Type.String({
 				description:
-					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council and review: gateway describe dispatch.",
+					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council, review, select, envelope and team: gateway describe dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
@@ -477,6 +477,25 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		writers: Type.Optional(
 			Type.Literal(1, { description: "Serialize writer admission in task order while readers run concurrently." }),
 		),
+		envelope: Type.Optional(
+			Type.Object(
+				{
+					deadline_ms: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Collective deadline relative to dispatch, in ms." }),
+					),
+					tokens: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Uncached input plus output token allowance across members." }),
+					),
+					runs: Type.Optional(
+						Type.Integer({ minimum: 1, description: "Total attempt allowance in the collective; retries count." }),
+					),
+				},
+				{
+					additionalProperties: false,
+					description: "Shared collective envelope for parallel batches and compete dispatches.",
+				},
+			),
+		),
 		worktree: Type.Optional(
 			Type.Boolean({
 				description: "true runs a singular writer task in an isolated git worktree; false or omitted works in place.",
@@ -485,6 +504,28 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		tags: Type.Optional(DispatchStoreTagsSchema),
 		apply: Type.Optional(
 			StringEnum(["merge", "preserve"], { description: "merge (default) or preserve the worktree branch." }),
+		),
+		select: Type.Optional(
+			Type.Object(
+				{
+					check: Type.String({
+						minLength: 1,
+						description: "Declared catalog check id to measure each verified candidate or worktree submission.",
+					}),
+					metric: Type.String({
+						minLength: 1,
+						description: "Numeric key in the check's JSON output (or wall_ms for perf-budget).",
+					}),
+					direction: StringEnum(["min", "max"] as const, {
+						description: "Whether lower (min) or higher (max) is better.",
+					}),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"Host-measured scalar scoring: picks the best verified compete winner (exact ties go to the judge) or scores worktree parallel batch submissions.",
+				},
+			),
 		),
 		detach: Type.Optional(
 			Type.Boolean({
@@ -523,10 +564,20 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							{ description: "Compete candidates, 2 to 4 (default 2), or one {connection, model} each." },
 						),
 					),
+					team: Type.Optional(
+						Type.Integer({
+							minimum: 1,
+							maximum: 4,
+							description:
+								"Members per compete candidate team, 1 to 4 (default 1); candidates * team at most 8; team > 1 requires select.",
+						}),
+					),
 					apply_winner: Type.Optional(
 						Type.Object(
 							{
-								branch: Type.String({ description: "Preserved winner branch: pancode/compete/<group>/<n>." }),
+								branch: Type.String({
+									description: "Preserved winner branch: pancode/compete/<group>/<n> or <slot>.<member>.",
+								}),
 								cwd: Type.Optional(Type.String({ description: "Repository root (default: current directory)." })),
 							},
 							{

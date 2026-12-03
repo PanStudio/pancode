@@ -36,10 +36,11 @@
 import { readFileSync } from "node:fs";
 import { GLYPH } from "../core/glyphs.js";
 import { COLOR_DEPTHS, type ColorDepth } from "../core/terminal-preferences.js";
-import { pancodeStateDir, resetXdgCache } from "../core/xdg.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
+import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import {
 	isCollectiveIdToken,
@@ -138,12 +139,7 @@ interface ParsedViewArgs {
 	watchPath?: string;
 	tapPath?: string;
 	colorDepth?: ColorDepth;
-	dirs?: {
-		config?: string;
-		data?: string;
-		state?: string;
-		cache?: string;
-	};
+	dirs?: CliDirs;
 	follow: boolean;
 	pane: boolean;
 	all: boolean;
@@ -210,21 +206,11 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 			i += 1;
 			continue;
 		}
-		const dirRole =
-			arg === "--config-dir"
-				? "config"
-				: arg === "--data-dir"
-					? "data"
-					: arg === "--state-dir"
-						? "state"
-						: arg === "--cache-dir"
-							? "cache"
-							: null;
-		if (dirRole !== null) {
-			const value = args[i + 1];
-			if (value === undefined || value.startsWith("-")) return `${arg} requires a directory path`;
+		const dirFlag = parseCliDirFlag(arg, args[i + 1]);
+		if (dirFlag !== null) {
+			if (typeof dirFlag === "string") return dirFlag;
 			parsed.dirs ??= {};
-			parsed.dirs[dirRole] = value;
+			parsed.dirs[dirFlag.role] = dirFlag.value;
 			i += 1;
 			continue;
 		}
@@ -261,21 +247,6 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 }
 
 /**
- * Pin the already-resolved parent layout before any fleet-view read. These are
- * internal self-invocation flags rather than inherited raw environment: the
- * pane shell may discard or replace its environment, but it cannot reinterpret
- * the four absolute values already present in argv.
- */
-function applyViewDirs(dirs: ParsedViewArgs["dirs"]): void {
-	if (dirs === undefined) return;
-	if (dirs.config !== undefined) process.env.PANCODE_CONFIG_DIR = dirs.config;
-	if (dirs.data !== undefined) process.env.PANCODE_DATA_DIR = dirs.data;
-	if (dirs.state !== undefined) process.env.PANCODE_STATE_DIR = dirs.state;
-	if (dirs.cache !== undefined) process.env.PANCODE_CACHE_DIR = dirs.cache;
-	resetXdgCache();
-}
-
-/**
  * The selection file is one line: the run id the watch view should render.
  * Empty, missing, or torn content reads as "no selection" and costs one poll
  * interval, never a crash; the writer (src/interactive/watch-pane.ts) replaces
@@ -308,7 +279,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stdout.write(HELP);
 		return 0;
 	}
-	applyViewDirs(parsed.dirs);
+	applyCliDirs(parsed.dirs);
 	const scope = fleetInspectionScope(parsed.all);
 	if (parsed.watchPath !== undefined) {
 		// The watch loop needs an interactive terminal for the same reason

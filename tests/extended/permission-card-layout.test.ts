@@ -1037,6 +1037,37 @@ test("council same-model warning counts distinct debating seats without synthesi
 	match(body, /workers follow fleet routing, not the session's \/model/u);
 });
 
+test("compete dispatch card verdict names candidates and judge instead of counting the judge as a candidate (153)", () => {
+	const plan = [
+		"dispatch plan: topology=compete tasks=3",
+		'  1. role=candidate#1 agent=coder target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
+		'  2. role=candidate#2 agent=coder target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
+		'  3. role=judge#1 agent=reviewer target=copilot model=gpt-6-luna node=local task_preview="fix bug"',
+	].join("\n");
+	const card = islandParts(
+		{
+			requestId: "req-153",
+			tool: ToolNames.Dispatch,
+			actionClass: "execute",
+			axis: { kind: "autonomy", level: "default" },
+			origin: { kind: "main" },
+			reason: "dispatch requests execute",
+			artifact: { kind: "dispatch-plan", text: plan },
+			exposure: "local",
+			reach: "workspace",
+		},
+		100,
+		"",
+		true,
+		false,
+		false,
+	);
+	const face = stripTerminalSequences([...card.verdict, ...card.body].join(" ")).replace(/\s+/gu, " ");
+	match(face, /Panos wants to start 2 candidates and a judge\./u);
+	doesNotMatch(face, /to start 3 workers/u);
+	match(face, /2 candidates compete on: fix bug; judge#1 picks, you confirm/u);
+});
+
 test("shared external-read approval card shows every long task without a single-task prefix (134)", () => {
 	const longA = `Inspect API endpoints ${"a".repeat(260)} alpha-end`;
 	const longB = `Inspect CLI handlers ${"b".repeat(260)} beta-end`;

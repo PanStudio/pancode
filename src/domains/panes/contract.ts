@@ -23,7 +23,12 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { MuxDetection } from "./detect.js";
 import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
-import { type ArrangeTabResult, createTabLayoutOps, type MuxCloseTabResult } from "./runtime/arrange.js";
+import {
+	type ArrangeTabResult,
+	createTabLayoutOps,
+	type MuxCloseTabResult,
+	type MuxPaneOutputWaitOutcome,
+} from "./runtime/arrange.js";
 import {
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
@@ -158,6 +163,11 @@ export interface MuxContract extends DomainContract {
 	exitedPanes(): ReadonlyArray<{ name: string; kind: MuxPaneKind; tabName: string }>;
 	/** Clear one exited pane entry by name; true when an entry was removed. */
 	forgetExited(name: string): boolean;
+	/** Block until an owned pane's output matches a substring or regex, or the budget expires. */
+	waitForPaneOutput(
+		paneId: string,
+		request: { match: string; regex?: boolean; lines?: number; timeoutMs: number; signal?: AbortSignal },
+	): Promise<MuxPaneOutputWaitOutcome>;
 	/**
 	 * Bring keyboard focus back to PanCode's own hosting pane. This is the return
 	 * half of every explicit pane interaction: a pick in the files pane, a

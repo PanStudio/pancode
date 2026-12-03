@@ -34,6 +34,15 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 		delegation.ledgerSeat = await seatRequest(req);
 		let running: Awaited<ReturnType<typeof openDelegation>>;
 		try {
+			const limits = delegation.ledgerSeat?.ledger.collective(delegation.ledgerSeat.ref.collective)?.policy.limits;
+			if (
+				limits !== undefined &&
+				(limits.deadlineAt !== undefined || limits.tokens !== undefined || limits.runs !== undefined)
+			) {
+				throw new Error(
+					"dispatch: ACP delegation cannot join a collective with envelope limits (deadline_ms, tokens, or runs); use native workers",
+				);
+			}
 			running = await openDelegation(
 				delegation,
 				req,

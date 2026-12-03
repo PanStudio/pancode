@@ -13,6 +13,7 @@ import type {
 	LedgerKind,
 	LedgerTaskDef,
 } from "../../lib/worker-wire/agentives.js";
+import type { SubmissionRecord } from "./derivation.js";
 
 export type CollectiveStatus = "open" | "settling" | "closed" | "collected" | "told";
 export type TaskState =
@@ -91,6 +92,7 @@ export interface GraphProposalView extends Posted {
 	resolvedBy?: string;
 	reason?: string;
 }
+export type SubmissionView = SubmissionRecord & { at: string; task?: string };
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
@@ -110,6 +112,7 @@ export interface StopView {
 	author: LedgerAuthor;
 	target: string;
 	reason: string;
+	limit?: BodyOf<"stop">["limit"];
 }
 interface DetachedCollectiveView {
 	at: string;
@@ -134,6 +137,7 @@ export interface CollectiveView {
 		reviews: ReviewView[];
 		messages: MessageView[];
 		proposals: GraphProposalView[];
+		submissions: SubmissionView[];
 	};
 	/** The round in progress, one past the last barrier. */
 	round: number;
@@ -212,7 +216,13 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.grants.set(grant.request, { ...grant, entry: id });
 	},
 	stop: (acc, { id, author, body }) => {
-		acc.view.stops.push({ id, author, target: body.target, reason: body.reason });
+		acc.view.stops.push({
+			id,
+			author,
+			target: body.target,
+			reason: body.reason,
+			...(body.limit === undefined ? {} : { limit: body.limit }),
+		});
 		if (body.target === acc.view.id) acc.stopped = true;
 	},
 	"collective.close": (acc, { body: { kind: _, ...close } }) => {
@@ -270,6 +280,16 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		const proposal: GraphProposalView = { ...posted(entry), tasks: entry.body.tasks, status: "pending" };
 		acc.proposals.set(entry.id, proposal);
 		acc.view.board.proposals.push(proposal);
+	},
+	submit: () => undefined,
+	submission: (acc, { id, seq, at, task, body: { kind: _, ...submission } }) => {
+		acc.view.board.submissions.push({
+			id,
+			seq,
+			at,
+			...(task === undefined ? {} : { task }),
+			...submission,
+		});
 	},
 };
 
@@ -405,7 +425,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 			tasks: [],
 			members: [],
 			attempts: [],
-			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [] },
+			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [], submissions: [] },
 			round: 1,
 			barriers: [],
 			verdicts: [],

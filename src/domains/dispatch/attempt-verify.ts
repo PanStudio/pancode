@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../../core/host-verification.js";
+import { accessSync, existsSync, constants as fsConstants } from "node:fs";
+import { delimiter, join, resolve as resolvePath } from "node:path";
+import {
+	HOST_VERIFICATION_EVENT,
+	REFUSED_PACKAGE_CHECK_PREFIX,
+	type VerificationSlotState,
+} from "../../core/host-verification.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { isTestFilePath } from "../../core/test-paths.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
+import { confinePackageCheck } from "./attempt-fold.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { attemptEventIdentity } from "./bundle-support.js";
@@ -21,6 +29,8 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
+import { runResolvedCheck } from "./host-verification-runner.js";
+import type { ResolvedCheck } from "./host-verification-scope.js";
 import {
 	compromisedCause,
 	mergeGateVerdict,
@@ -37,8 +47,149 @@ import {
 } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
 import { snapshotToolStats } from "./tool-stats.js";
-import type { RunOutcomeCode } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode, RunRefusedPackageCheck } from "./types.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
+
+function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
+	const bin = argv[0] ?? "";
+	const found = (env.PATH ?? "").split(delimiter).some((dir) => {
+		if (!dir) return false;
+		try {
+			accessSync(join(dir, bin), fsConstants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	});
+	return found && ((bin !== "node" && bin !== "tsx") || existsSync(resolvePath(cwd, argv[1] ?? "")));
+}
+
+async function runRefusedPackageChecks(
+	rt: DispatchRuntime,
+	attempt: FinalizingAttempt,
+	existing: RunHostVerification | undefined,
+	skipHostChecks: boolean,
+	input: {
+		slot: VerificationSlotEvents;
+		env?: NodeJS.ProcessEnv;
+		shellSandbox?: ReturnType<typeof hostVerificationSandbox>;
+		onDiagnostic: (e: unknown) => void;
+	},
+): Promise<{
+	hostVerification: RunHostVerification | undefined;
+	refusedPackageChecks: RunRefusedPackageCheck[];
+	ranResolvedChecks: ResolvedCheck[];
+}> {
+	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
+	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
+	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map((c) =>
+		c.eligible
+			? null
+			: {
+					command: c.command,
+					status: "unattended",
+					reason: c.ineligibleReason ?? "ineligible",
+					...(c.overflowCount !== undefined ? { overflowCount: c.overflowCount } : {}),
+				},
+	);
+	const mark = (idx: number, status: RunRefusedPackageCheck["status"], reason?: string) => {
+		const command = candidates[idx]?.command ?? "";
+		recorded[idx] = { command, status, ...(reason ? { reason } : {}) };
+	};
+	const finish = (hv: RunHostVerification | undefined = existing, ranResolvedChecks: ResolvedCheck[] = []) => ({
+		hostVerification: hv,
+		refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
+		ranResolvedChecks,
+	});
+	const sandbox = input.shellSandbox;
+	if (skipHostChecks || activeRun.aborted || sandbox === undefined) {
+		const why = skipHostChecks ? "host_checks_skipped" : activeRun.aborted ? "aborted" : "no_sandbox";
+		for (let idx = 0; idx < candidates.length; idx += 1) if (recorded[idx] === null) mark(idx, "unattended", why);
+		return finish();
+	}
+	// Re-check confinement before showing the card so any TOCTOU swap during the worker run is never offered.
+	const cardEntries: Array<{ idx: number; command: string; argv: string[]; targetPath: string; rawCwd?: string }> = [];
+	for (const [idx, c] of candidates.entries()) {
+		if (!c.eligible) continue;
+		if (!confinePackageCheck(baseCwd, c.eligible.rawCwd, c.eligible.targetPath))
+			mark(idx, "unattended", "outside_worktree");
+		else cardEntries.push({ idx, command: c.command, ...c.eligible });
+	}
+	if (cardEntries.length === 0) return finish();
+	const ans = await rt.grants.askRefusedCheck(activeRun, {
+		agentId: req.agentId,
+		runId: envelope.id,
+		commands: cardEntries.map((entry) => entry.command),
+		cwd: baseCwd,
+		...(req.taskWorktree ? { branch: req.taskWorktree.branch } : {}),
+	});
+	if (ans?.choice !== "run") {
+		const status = ans === null ? "unattended" : "skipped";
+		for (const entry of cardEntries) mark(entry.idx, status, ans === null ? "card_not_shown" : undefined);
+		return finish();
+	}
+	const canceled = new AbortController();
+	const watch = setInterval(() => {
+		if (activeRun.aborted) canceled.abort();
+	}, 500);
+	watch.unref?.();
+	const ran: RunHostVerificationCheck[] = [];
+	const ranResolvedChecks: ResolvedCheck[] = [];
+	const env = input.env ?? process.env;
+	try {
+		for (const [i, entry] of cardEntries.entries()) {
+			if (canceled.signal.aborted || activeRun.aborted) {
+				mark(entry.idx, "unattended", "aborted");
+				continue;
+			}
+			// Re-canonicalize cwd and target immediately before spawning to block TOCTOU symlink swaps (79).
+			const confined = confinePackageCheck(baseCwd, entry.rawCwd, entry.targetPath);
+			if (confined === null) {
+				mark(entry.idx, "unattended", "outside_worktree");
+				continue;
+			}
+			if (!executableAvailableForCheck(entry.argv, confined.cwd, env)) {
+				mark(entry.idx, "unattended", "executable_unavailable");
+				continue;
+			}
+			const resolvedCheck: ResolvedCheck = {
+				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${i + 1}`,
+				argv: entry.argv,
+				cwd: confined.cwd,
+				timeoutMs: 120_000,
+				kind: "command",
+			};
+			const { check } = await runResolvedCheck({
+				runId: envelope.id,
+				index: (req.resolvedVerification?.length ?? 0) + i,
+				resolvedCheck,
+				stateDir: pancodeStateDir(),
+				env,
+				shellSandbox: sandbox,
+				onDiagnostic: input.onDiagnostic,
+				slot: input.slot,
+				signal: canceled.signal,
+			});
+			// Aborted or unexecuted checks stay unrun and never reject the run.
+			if (canceled.signal.aborted || activeRun.aborted) mark(entry.idx, "unattended", "aborted");
+			else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
+			else {
+				ran.push(check);
+				ranResolvedChecks.push(resolvedCheck);
+				mark(entry.idx, "run");
+			}
+		}
+	} finally {
+		clearInterval(watch);
+	}
+	if (ran.length === 0) return finish();
+	// Append-only: a refused package check may reject on failure, never upgrade an undeclared run to verified.
+	const status: RunHostVerification["status"] = ran.some((c) => c.exitCode !== 0)
+		? "rejected"
+		: (existing?.status ?? "skipped");
+	return finish({ ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] }, ranResolvedChecks);
+}
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
@@ -73,9 +224,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		req.council !== undefined ||
 		(req.readOnly === true && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges));
 	const runHostChecks = (req.resolvedVerification?.length ?? 0) > 0 && !skipHostChecks;
-	const hostVerificationSandboxPolicy = runHostChecks
-		? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
-		: undefined;
+	const hostVerificationSandboxPolicy =
+		runHostChecks || (!skipHostChecks && attempt.refusedPackageChecks.length > 0)
+			? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
+			: undefined;
 	// The worker has ended, so the card's phase is the run's own: a check queued behind the machine's one
 	// verification slot says so instead of reading as a worker waiting for its model.
 	let hostVerificationPhase: VerificationSlotState | null = null;
@@ -122,13 +274,23 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// buildReceiptDraft below, which is why batch settlement needs no
 	// receipt restructuring: every member parks here with its outcome
 	// resolved and nothing sealed.
-	const hostVerification =
+	const baseVerification =
 		settlement === undefined
 			? await runHostVerification(hostVerificationInput)
 			: await settlement.arrive(hostVerificationInput);
+	const { hostVerification, refusedPackageChecks, ranResolvedChecks } = await runRefusedPackageChecks(
+		rt,
+		attempt,
+		baseVerification,
+		skipHostChecks,
+		hostVerificationInput,
+	);
 	await compareHostVerificationBase({
 		verification: hostVerification,
-		request: req,
+		request:
+			ranResolvedChecks.length > 0
+				? { ...req, resolvedVerification: [...(req.resolvedVerification ?? []), ...ranResolvedChecks] }
+				: req,
 		slot: hostVerificationSlot,
 		...(hostVerificationSandboxPolicy?.homeReads !== undefined
 			? { homeReads: hostVerificationSandboxPolicy.homeReads }
@@ -270,6 +432,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	settling.operatorMerged = operatorMerged;
 	return {
 		hostVerification,
+		refusedPackageChecks,
 		checkoutBefore,
 		checkoutAfter,
 		notedDetail,

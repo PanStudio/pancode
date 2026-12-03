@@ -91,6 +91,29 @@ function checkKind(
 			return hasSeat(view, body.kind === "directive" ? body.target : body.member)
 				? {}
 				: missing(body.kind === "directive" ? body.target : body.member);
+		case "submission": {
+			if (!hasSeat(view, body.member)) return missing(body.member);
+			const endEntry = lookup(body.end);
+			if (body.midRun === true) {
+				if (
+					endEntry === undefined ||
+					endEntry.collective !== view.id ||
+					endEntry.body.kind !== "submit" ||
+					endEntry.author.principal !== "member" ||
+					endEntry.author.member !== body.member
+				)
+					return `mid-run submission end ${body.end} must name a submit entry by ${body.member} in ${view.id}`;
+				return {};
+			}
+			if (
+				endEntry === undefined ||
+				endEntry.collective !== view.id ||
+				endEntry.body.kind !== "attempt.end" ||
+				endEntry.body.member !== body.member
+			)
+				return `submission end ${body.end} must name an attempt.end for ${body.member} in ${view.id}`;
+			return {};
+		}
 		case "directive.ack":
 			return ref?.body.kind === "directive" && ref.body.target === body.target
 				? {}
