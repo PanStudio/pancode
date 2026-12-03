@@ -3,11 +3,18 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import type { SessionArtifact } from "../domains/session/session-artifacts.js";
-import type { SessionTaskHistoryBoard, TaskBoardSnapshot, TaskBoardTask } from "../domains/session/task-board.js";
+import type {
+	SessionTaskHistoryBoard,
+	TaskBoardMutation,
+	TaskBoardMutationResult,
+	TaskBoardSnapshot,
+	TaskBoardTask,
+} from "../domains/session/task-board.js";
 import {
 	observedTaskChecks,
 	taskBoardCounts,
 	taskCompletionStanding,
+	taskRunsSummary,
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
 import type { UserTask } from "../domains/user-tasks/store.js";
@@ -58,7 +65,7 @@ function muted(text: string): string {
 
 /** Only an operator's task says whose it is; on the agent's own board every other row would repeat `agent`. */
 function taskOriginLabel(task: TaskBoardTask): string | null {
-	return task.origin === "user" ? `operator ${task.userTaskId ?? "unlinked"}` : null;
+	return task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null;
 }
 
 /**
@@ -73,6 +80,11 @@ function taskReadingRank(task: TaskBoardTask): number {
 	if (task.status === "cancelled") return 6;
 	const standing = taskCompletionStanding(task);
 	return standing === "unverified" ? 3 : standing === "claim only" ? 4 : 5;
+}
+
+/** A row the operator can still drop: not yet settled. */
+function taskIsLive(task: TaskBoardTask): boolean {
+	return task.status === "pending" || task.status === "active" || task.status === "blocked";
 }
 
 function tasksInReadingOrder(tasks: ReadonlyArray<TaskBoardTask>): TaskBoardTask[] {
@@ -97,6 +109,7 @@ function taskStateClause(task: TaskBoardTask): string {
 		standing === "unverified" ? "claimed done" : STATUS_PRESENTATION[task.status].label,
 		contradicted ? "check failed" : standing === null ? null : STANDING_WORDS[standing],
 		taskOriginLabel(task),
+		taskRunsSummary(task),
 	]
 		.filter((part): part is string => part !== null)
 		.join(` ${GLYPH.sep} `);
@@ -581,13 +594,16 @@ export interface OpenTasksOverlayOptions {
 	onHandUserTask?: (id: string) => void;
 	onDoneUserTask?: (id: string) => void;
 	onDropUserTask?: (id: string) => void;
+	/** The operator's edit of the agent's live board: drop a row, reorder the pending ones, insert a step. */
+	onEditBoard?: (mutation: TaskBoardMutation) => TaskBoardMutationResult;
 	onOpenArtifact?: (path: string) => void;
 	requestRender?: () => void;
 	workspace?: string;
 }
 
 /** An operator task title typed and stepped out of with Esc, offered again by the next `a`. */
-let keptTaskTitle = "";
+type CurrentRow = Extract<TasksOverlaySelection, { kind: "current" }>;
+let keptDraft: { title: string; row: CurrentRow | undefined } | undefined;
 
 function boardRenderKey(board: TaskBoardSnapshot | null): string {
 	if (board === null) return "";
@@ -603,7 +619,7 @@ function boardRenderKey(board: TaskBoardSnapshot | null): string {
 							`${entry.id}:${entry.status}:${entry.description}:${entry.command ?? ""}:${entry.artifactPath ?? ""}:${entry.notes ?? ""}`,
 					)
 					.join(",");
-				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}`;
+				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}:${taskRunsSummary(task) ?? ""}`;
 			})
 			.join(";"),
 	].join("|");
@@ -615,9 +631,11 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	private userTasks: ReadonlyArray<UserTask> = [];
 	private capturedEpoch = 0;
 	private selectedIndex = 0;
-	/** The operator task `x` was pressed on once; the next `x` on it drops it. */
-	private armedDrop: string | null = null;
+	/** Includes the board generation: a replacement plan can reuse the same row id. */
+	private armedDrop: TasksOverlaySelection | undefined;
 	private addInput: Input | null = null;
+	/** The board task a typed step goes after; null while the field takes an operator inbox task. */
+	private insertAfter: CurrentRow | undefined;
 	private status = "";
 	/**
 	 * The dock's fixed budget cut the board behind "… N more rows", so the
@@ -657,7 +675,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 				tierRevision(),
 				this.capturedEpoch,
 				this.selectedIndex,
-				this.armedDrop ?? "",
+				this.armedDrop ? 1 : 0,
 				this.status,
 				offset,
 				followFlag,
@@ -669,7 +687,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.layout = layout;
 		const pinned: string[] = [];
 		if (this.addInput) {
-			pinned.push("", fitRow(pancodeTheme().fg("sectionHeading", "New operator task"), safeWidth));
+			const heading = this.insertAfter ? `New step after ${this.insertAfter.task.id}` : "New operator task";
+			pinned.push("", fitRow(pancodeTheme().fg("sectionHeading", heading), safeWidth));
 			pinned.push(...this.addInput.render(safeWidth).map((line) => fitRow(line, safeWidth)));
 		}
 		if (this.status) pinned.push("", ...wrapTextWithAnsi(pancodeTheme().fg("warning", this.status), safeWidth));
@@ -722,9 +741,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (this.addInput) {
 			// Esc leaves the field and keeps what was typed; `a` brings it back, even after the board closes.
 			if (matchesKey(data, "esc")) {
-				keptTaskTitle = this.addInput.getValue().trim().length > 0 ? this.addInput.getValue() : "";
+				const title = this.addInput.getValue();
+				keptDraft = title.trim() ? { title, row: this.insertAfter } : undefined;
 				this.addInput = null;
-				this.status = keptTaskTitle ? `Draft kept ${GLYPH.sep} a reopens it` : "";
+				this.status = keptDraft ? `Draft kept ${GLYPH.sep} a reopens it` : "";
 				this.requestRender();
 				return;
 			}
@@ -737,8 +757,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		}
 		// A drop asks once: the first `x` arms the row, a second drops it, and any other key keeps it.
 		const armed = this.armedDrop;
-		this.armedDrop = null;
-		if (armed !== null && !matchesKey(data, "x")) {
+		this.armedDrop = undefined;
+		if (armed && !matchesKey(data, "x")) {
 			this.requestRender();
 			return;
 		}
@@ -748,7 +768,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			return;
 		}
 		if (matchesKey(data, "a")) {
-			this.beginAdd();
+			this.beginAdd(keptDraft?.row);
 			return;
 		}
 		const state = this.state();
@@ -777,17 +797,34 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.options.onOpenArtifact(selected.artifact.path);
 			return;
 		}
+		if (
+			matchesKey(data, "x") &&
+			(selected?.kind === "user" ||
+				(selected?.kind === "current" && this.options.onEditBoard && taskIsLive(selected.task)))
+		) {
+			if (!isSameSelection(armed, selected)) this.armedDrop = selected;
+			else if (selected.kind === "user") this.mutateUserTask("dropped", selected.task.id, this.options.onDropUserTask);
+			else
+				this.editBoard(
+					{ op: "drop", id: selected.task.id, reason: "dropped by the operator" },
+					`Dropped ${selected.task.id}.`,
+				);
+			this.requestRender();
+			return;
+		}
+		if (selected?.kind === "current" && this.options.onEditBoard) {
+			const { task } = selected;
+			const by = data === "K" || matchesKey(data, "shift+k") ? -1 : data === "J" || matchesKey(data, "shift+j") ? 1 : 0;
+			if (matchesKey(data, "i")) this.beginAdd(selected);
+			else if (by !== 0) {
+				if (this.editBoard({ op: "move", id: task.id, by }, `Moved ${task.id}.`))
+					this.select(this.selectedIndex + by, rows.length);
+			}
+			return;
+		}
 		if (selected?.kind !== "user") return;
 		if (matchesKey(data, "h")) this.mutateUserTask("handed", selected.task.id, this.options.onHandUserTask);
 		else if (matchesKey(data, "d")) this.mutateUserTask("done", selected.task.id, this.options.onDoneUserTask);
-		else if (matchesKey(data, "x")) {
-			if (armed !== selected.task.id) {
-				this.armedDrop = selected.task.id;
-				this.requestRender();
-				return;
-			}
-			this.mutateUserTask("dropped", selected.task.id, this.options.onDropUserTask);
-		}
 	}
 
 	invalidate(): void {
@@ -799,14 +836,18 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (this.addInput) return buildHint([{ key: "Enter", verb: "add" }], "back, keeps draft");
 		// Only the keys the selected row answers: Enter opens an artifact, and h, d and x act on operator tasks.
 		const selected = selectableRows(this.state())[this.selectedIndex];
-		if (this.armedDrop !== null && selected?.kind === "user" && selected.task.id === this.armedDrop)
+		if ((selected?.kind === "user" || selected?.kind === "current") && isSameSelection(this.armedDrop, selected))
 			return buildHint(confirmOnceRail("x", "remove", selected.task.title));
+		const current = selected?.kind === "current" && this.options.onEditBoard ? selected.task : null;
 		return buildHint([
 			{ key: GLYPH.upDown, verb: "select" },
 			...(this.windowRows > 0 ? [{ key: "PgUp/PgDn", verb: "page" }] : []),
 			{ key: "Tab", verb: "section" },
 			...(selected?.kind === "artifact" && this.options.onOpenArtifact ? [{ key: "Enter", verb: "view" }] : []),
-			{ key: "a", verb: keptTaskTitle ? "resume draft" : "add" },
+			{ key: "a", verb: keptDraft ? "resume draft" : "add" },
+			...(current ? [{ key: "i", verb: "insert step" }] : []),
+			...(current?.status === "pending" ? [{ key: "J/K", verb: "reorder" }] : []),
+			...(current && taskIsLive(current) ? [{ key: "x", verb: "drop" }] : []),
 			...(selected?.kind === "user" && selected.task.status === "open" ? [{ key: "h", verb: "hand" }] : []),
 			...(selected?.kind === "user" && selected.task.status !== "done" && selected.task.status !== "dropped"
 				? [
@@ -884,14 +925,24 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		}
 	}
 
-	private beginAdd(): void {
-		if (!this.options.onAddUserTask) {
+	/** Apply the operator's edit to the live board; the status line says it landed and that the agent hears of it. */
+	private editBoard(mutation: TaskBoardMutation, landed: string): boolean {
+		const result = this.options.onEditBoard?.(mutation);
+		this.status =
+			result === undefined ? "Board edits are unavailable." : result.ok ? `${landed} The agent is told.` : result.message;
+		this.requestRender();
+		return result?.ok === true;
+	}
+
+	private beginAdd(row?: CurrentRow): void {
+		if (!row && !this.options.onAddUserTask) {
 			this.status = "Operator task actions are unavailable.";
 			this.requestRender();
 			return;
 		}
+		this.insertAfter = row;
 		const input = new Input();
-		input.setValue(keptTaskTitle);
+		if (keptDraft && (row ? isSameSelection(keptDraft.row, row) : !keptDraft.row)) input.setValue(keptDraft.title);
 		input.handleInput("\x1b[F");
 		input.onSubmit = (value) => {
 			const title = value.trim();
@@ -901,11 +952,16 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 				return;
 			}
 			try {
-				this.options.onAddUserTask?.(title);
-				this.refreshUserTasks();
+				if (row) {
+					if (this.readBoard()?.boardId !== row.boardId) throw new Error("Board replaced; select the row again.");
+					if (!this.editBoard({ op: "add", tasks: [title], after: row.task.id, origin: "user" }, "Step added.")) return;
+				} else {
+					this.options.onAddUserTask?.(title);
+					this.refreshUserTasks();
+					this.status = "Operator task added.";
+				}
 				this.addInput = null;
-				keptTaskTitle = "";
-				this.status = "Operator task added.";
+				keptDraft = undefined;
 			} catch (error) {
 				this.status = error instanceof Error ? error.message : String(error);
 			}

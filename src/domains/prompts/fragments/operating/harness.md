@@ -19,8 +19,10 @@ surfaces: [attended, headless]
 - {dispatch} Independent parts (several reviews or investigations, or changes with disjoint files): one parallel
   `dispatch`, each task naming its files. A small cohesive change you can make and check yourself is done
   directly.
-- {monitor} After a dispatch, the run record says what a worker did and its prose says what it claims. Spot-check
-  what matters before you repeat it as fact.
+- {monitor} A dispatch waits for its slowest worker: when other work needs none of its results, add `detach: true`,
+  keep working, and call `monitor` mode=collect with the batch id where you need them; it waits, so never sleep or
+  poll. {steer} Correct a detached worker going wrong with `steer`. The run record says what a worker did and its
+  prose what it claims: spot-check what matters before you repeat it as fact.
 - {job} Waiting on something outside this turn (CI, a batch job, a long build): create a `job` that polls a
   command and wakes you when its output matches. Do not sleep or poll in the shell.
 - {panes} A process that must keep running (a server, a watcher, another agent): `panes`, not a backgrounded

@@ -39,8 +39,8 @@ export function toolResultPayload(payload: unknown): ToolResultPayload {
 		(typeof obj.name === "string" && obj.name) ||
 		(typeof obj.tool === "string" && obj.tool) ||
 		"tool";
-	// The coordinator runs monitor, bash and the search tools through gateway
-	// op=call; receipt settlement, markers and recall key on the capability.
+	// A gateway op=call result keys receipt settlement, markers and recall on
+	// the capability it ran.
 	const toolName = effectiveToolCall(recorded, undefined, isRecord(result) ? result.details : undefined).toolName;
 	return { obj, result, toolName };
 }

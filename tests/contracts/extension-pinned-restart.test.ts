@@ -52,6 +52,7 @@ async function firstRequestAfterResume(bridge: ReturnType<typeof processFor>, se
 		flushAppends: () => {},
 		replaceEntries: () => {},
 		tree: () => ({ leafId: null, nodes: [] }),
+		pendingCreate: () => null,
 		leafId: () => null,
 	} as unknown as SessionContract;
 	const sent: string[] = [];

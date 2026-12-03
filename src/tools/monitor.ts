@@ -71,9 +71,11 @@ const WAIT_MAX_TIMEOUT_MS = 10 * 60_000;
  * Collect blocks while its runs are in flight. A non-blocking collect answered
  * "collect again later" instantly, so a coordinator polling it tripped the
  * identical-call loop guard on the third call and lost its tools for the turn
- * (D3). Blocking turns each poll into real elapsed time.
+ * (D3). It waits as long as a blocking dispatch would: workers ran 234 s at the
+ * median and 460 s at p90 overnight, so a 30 s default sent a model back to
+ * collect eight times for a median run, one model round each.
  */
-const COLLECT_DEFAULT_TIMEOUT_MS = 30_000;
+const COLLECT_DEFAULT_TIMEOUT_MS = WAIT_MAX_TIMEOUT_MS;
 
 export interface MonitorToolDeps {
 	dispatch: DispatchContract;

@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createTaskBoardDigestRegistration, taskBoardDigest } from "../../src/domains/middleware/task-nudge.js";
 import {
 	createTaskBoardStore,
 	foldSessionTaskHistory,
 	foldTaskBoard,
+	type TaskBoardSnapshot,
 	type TaskLedgerEntryFields,
 	toTaskLedgerEntryFields,
 	unverifiedTaskChecks,
@@ -380,5 +382,105 @@ describe("task board done", () => {
 		strictEqual(first?.evidence, "14/16 failed; repeat requested");
 		deepStrictEqual(first && unverifiedTaskChecks(first), { failed: ["headless"], noRecordedPass: [] });
 		deepStrictEqual(store.historySnapshot(), history);
+	});
+	it("lets the operator drop, reorder and insert rows, and tells the model through the digest", async () => {
+		const board = createTaskBoardStore({ appendEntry: () => {} });
+		const tool = createTasksTool({ board });
+		await tool.run({ action: "plan", title: "Limiter", tasks: ["Clamp", "Backoff", "Docs"] });
+		// The agent splits a step: add with id inserts after that row.
+		await tool.run({ action: "add", id: "t1", tasks: ["Clamp tests"] });
+		const order = () => board.snapshot()?.tasks.map((task) => task.id);
+		deepStrictEqual(order(), ["t1", "t4", "t2", "t3"]);
+		strictEqual(board.apply({ op: "move", id: "t3", by: -1 }, "operator").ok, true);
+		strictEqual(board.apply({ op: "drop", id: "t4", reason: "dropped by the operator" }, "operator").ok, true);
+		strictEqual(board.apply({ op: "add", tasks: ["Changelog"], after: "t1", origin: "user" }, "operator").ok, true);
+		deepStrictEqual(order(), ["t1", "t5", "t4", "t3", "t2"]);
+		strictEqual(board.apply({ op: "move", id: "t1", by: -1 }, "operator").ok, false);
+		const digest = createTaskBoardDigestRegistration({
+			getBoard: () => board.snapshot(),
+			takeOperatorEdits: () => board.takeOperatorEdits(),
+		});
+		for (const turnMode of ["answer", "proposal"]) {
+			deepStrictEqual(digest.evaluate({ hook: "turn_start", metadata: { turnMode } }), []);
+			deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read", metadata: { turnMode } }), []);
+		}
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "tasks", metadata: { nested: true } }), []);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read", metadata: { origin: "harness" } }), []);
+		const told = digest.evaluate({ hook: "after_tool", toolName: "read" });
+		strictEqual(told[0]?.kind, "annotate_tool_result");
+		match(
+			told[0]?.kind === "annotate_tool_result" ? told[0].message : "",
+			/The operator edited the board: moved t3 earlier; pending order is now t1, t4, t3, t2; dropped t4 "Clamp tests"; added t5 "Changelog" after t1\./,
+		);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read" }), []);
+		// The operator's step outlives the agent's next plan.
+		await tool.run({ action: "plan", title: "Limiter v2", tasks: ["Rework"] });
+		deepStrictEqual(order(), ["t5", "t6"]);
+	});
+	it("ties a dispatch to the task the agent is on and records how each run ended on that row", async () => {
+		const entries: unknown[] = [];
+		const board = createTaskBoardStore({ appendEntry: (entry) => entries.push(ledgerEnvelope(entry, "turn")) });
+		const tool = createTasksTool({ board });
+		await tool.run({ action: "plan", title: "Limiter", tasks: ["Review in parallel", "Docs"] });
+		board.attachRun("ambient", "scout");
+		deepStrictEqual(board.snapshot()?.activeRunIds, []);
+		await tool.run({ action: "start", id: "t1" });
+		board.detachRun("ambient", "succeeded");
+		board.attachRun("r1", "reviewer");
+		board.attachRun("r2", "scout");
+		board.detachRun("r1", "succeeded");
+		strictEqual(
+			taskBoardDigest(board.snapshot() as TaskBoardSnapshot),
+			'[Tasks] Board "Limiter" 0/2 done; on t1 Review in parallel (runs: 1 succeeded, 1 running); next t2 Docs.',
+		);
+		await tool.run({ action: "done", id: "t1", note: "Reviewed" });
+		await tool.run({ action: "plan", title: "Follow-up", tasks: ["Publish docs"] });
+		await tool.run({ action: "start", id: "t2" });
+		board.detachRun("r2", "failed");
+		strictEqual(board.snapshot()?.tasks[0]?.status, "completed");
+		strictEqual(board.snapshot()?.tasks[1]?.runs, undefined);
+		const settled = board.snapshot();
+		ok(settled);
+		match(taskBoardDigest(settled), /t1 runs: 1 succeeded, 1 failed/);
+		const listed = await tool.run({ action: "list" });
+		match(
+			listed.kind === "ok" ? listed.output : "",
+			/dispatched run r1 \(reviewer\): succeeded\n {2}dispatched run r2 \(scout\): failed/,
+		);
+		// The linkage is in the ledger, so a resumed session still shows which runs served the row.
+		deepStrictEqual(foldTaskBoard(entries)?.tasks[0]?.runs, [
+			{ id: "r1", agent: "reviewer", outcome: "succeeded" },
+			{ id: "r2", agent: "scout", outcome: "failed" },
+		]);
+	});
+	it("opens a board when add comes before any plan", () => {
+		const entries: unknown[] = [];
+		const board = createTaskBoardStore({
+			readEntries: () => entries,
+			appendEntry: (entry) => entries.push(ledgerEnvelope(entry, "turn")),
+		});
+		strictEqual(board.apply({ op: "add", tasks: ["Bad anchor"], after: "t9" }).ok, false);
+		strictEqual(board.snapshot(), null);
+		strictEqual(board.apply({ op: "add", tasks: ["Clamp"], origin: "user" }).ok, true);
+		const digest = createTaskBoardDigestRegistration({
+			getBoard: board.snapshot,
+			takeOperatorEdits: board.takeOperatorEdits,
+		});
+		const told = digest.evaluate({ hook: "turn_start" })[0];
+		ok(told?.kind === "inject_reminder");
+		match(told.message, /operator edited the board: added t1 "Clamp"/);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read" }), []);
+		board.invalidate();
+		strictEqual(board.snapshot()?.title, "Tasks");
+		strictEqual(board.snapshot()?.tasks[0]?.origin, "user");
+		strictEqual(board.apply({ op: "block", id: "t1", reason: "awaiting review" }).ok, true);
+		strictEqual(board.apply({ op: "plan", title: "New", tasks: ["Docs"] }).ok, true);
+		deepStrictEqual(
+			board.snapshot()?.tasks.map((task) => [task.title, task.status]),
+			[
+				["Clamp", "blocked"],
+				["Docs", "pending"],
+			],
+		);
 	});
 });

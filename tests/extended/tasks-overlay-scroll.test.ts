@@ -4,13 +4,17 @@ import { deepStrictEqual, doesNotMatch, match, ok } from "node:assert/strict";
 import { after, test } from "node:test";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
 import type { SessionArtifact } from "../../src/domains/session/session-artifacts.js";
-import type { TaskBoardSnapshot } from "../../src/domains/session/task-board.js";
+import { createTaskBoardStore, type TaskBoardSnapshot } from "../../src/domains/session/task-board.js";
 import type { UserTask } from "../../src/domains/user-tasks/store.js";
 import type { Component, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import type { DockFrame } from "../../src/interactive/dock.js";
 import { DOCK_BODY_ROWS_MAX, dockTop } from "../../src/interactive/dock.js";
-import { formatCompositeTasksOverlayBodyLines, openTasksOverlay } from "../../src/interactive/tasks-overlay.js";
+import {
+	formatCompositeTasksOverlayBodyLines,
+	type OpenTasksOverlayOptions,
+	openTasksOverlay,
+} from "../../src/interactive/tasks-overlay.js";
 import { GLYPH } from "../../src/interactive/theme/index.js";
 
 // BT-015: at 144x35 the docked board ended at "… 3 more rows" under Artifacts.
@@ -64,7 +68,11 @@ interface Harness {
 	dropped: string[];
 }
 
-function mount(board: TaskBoardSnapshot = BOARD, userTasks: UserTask[] = USER_TASKS): Harness {
+function mount(
+	board: TaskBoardSnapshot | (() => TaskBoardSnapshot | null) = BOARD,
+	userTasks: UserTask[] = USER_TASKS,
+	options: OpenTasksOverlayOptions = {},
+): Harness {
 	const tui = {
 		terminal: { rows: 35, setTitle: () => {} },
 		requestRender: () => {},
@@ -72,7 +80,8 @@ function mount(board: TaskBoardSnapshot = BOARD, userTasks: UserTask[] = USER_TA
 	} as unknown as TUI;
 	const done: string[] = [];
 	const dropped: string[] = [];
-	const handle = openTasksOverlay(tui, () => board, {
+	const handle = openTasksOverlay(tui, typeof board === "function" ? board : () => board, {
+		...options,
 		getSessionSnapshot: () => ({ history: [], artifacts: ARTIFACTS }),
 		getUserTasks: () => userTasks,
 		onDoneUserTask: (id) => done.push(id),
@@ -157,6 +166,36 @@ test("the selection walks into operator tasks and the window follows it (BT-015)
 	}
 	match(selectedRow(screen) ?? "", /t4 {3}Review/u);
 	match(screen.slice(0, 2).join("\n"), /Divide rounding/u, "returning to the first task shows the board title");
+});
+
+test("board edit keys act on the displayed generation, even across a reused row id", () => {
+	const store = createTaskBoardStore();
+	store.apply({ op: "plan", title: "One", tasks: ["Alpha", "Beta"] });
+	const ui = mount(store.snapshot, [], { onEditBoard: (mutation) => store.apply(mutation, "operator") });
+	const rows = () => store.snapshot()?.tasks.map((task) => [task.title, task.status]);
+	ui.press("J");
+	deepStrictEqual(rows(), [
+		["Beta", "pending"],
+		["Alpha", "pending"],
+	]);
+	ui.press("K");
+	ui.press("i");
+	ui.press("Step");
+	ui.press("\r");
+	deepStrictEqual(rows(), [
+		["Alpha", "pending"],
+		["Step", "pending"],
+		["Beta", "pending"],
+	]);
+	ui.press("x", 2);
+	deepStrictEqual(rows()?.[0], ["Alpha", "cancelled"]);
+	// Two different plans, both with t1 at the top: the old confirmation cannot drop the new row.
+	store.apply({ op: "drop", id: "t3" });
+	store.apply({ op: "plan", title: "Two", tasks: ["Before"] });
+	ui.press("x");
+	store.apply({ op: "plan", title: "Three", tasks: ["After"] });
+	ui.press("x");
+	deepStrictEqual(rows(), [["After", "pending"]]);
 });
 
 test("Tab moves the selection to the next section and the window follows (BT-015)", () => {
