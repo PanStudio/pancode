@@ -1311,6 +1311,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 					mode: "compete",
 					candidates: 2,
 					team: 2,
+					envelope: { tokens: 20_000, runs: 8, deadline_ms: 60_000 },
 					select: { check: "score", metric: "score", direction: "min" },
 					cwd: fx.root,
 				}),
@@ -1337,6 +1338,17 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 		ok(contest);
 		strictEqual(contest.policy.root, decision.group);
 		strictEqual(peers.length, 2, "expected one peers collective per slot");
+		ok(typeof contest.policy.limits.deadlineAt === "number");
+		for (const peer of peers) {
+			deepStrictEqual(
+				{
+					tokens: peer.policy.limits.tokens,
+					runs: peer.policy.limits.runs,
+					deadlineAt: peer.policy.limits.deadlineAt,
+				},
+				{ tokens: 10_000, runs: 4, deadlineAt: contest.policy.limits.deadlineAt },
+			);
+		}
 		strictEqual(observedByTag.get("1.1")?.collective, observedByTag.get("1.2")?.collective);
 		strictEqual(observedByTag.get("2.1")?.collective, observedByTag.get("2.2")?.collective);
 		ok(observedByTag.get("1.1")?.collective !== observedByTag.get("2.1")?.collective);
