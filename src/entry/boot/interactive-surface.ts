@@ -31,7 +31,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		config,
 		contextDomain,
 		createRoutedSession,
-		createRoutedSessionAsync,
+		routedSessionInput,
 		decisionBoard,
 		dispatch,
 		dispatchBackground,
@@ -294,10 +294,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						createRoutedSession();
 						taskBoard.snapshot();
 					},
-					onNewSessionAsync: async () => {
-						await createRoutedSessionAsync();
-						taskBoard.snapshot();
-					},
+					routedSessionInput,
 					onForkSession: (parentTurnId, input) => {
 						try {
 							session.fork(parentTurnId, input);
