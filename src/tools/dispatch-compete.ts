@@ -79,14 +79,15 @@ import {
 	pipelineFailureReason,
 	subjectRef,
 } from "./dispatch-gate-runs.js";
-import { envelopeLimitsFor } from "./dispatch-modes.js";
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
-import type {
-	DispatchCompeteSettings,
-	DispatchEnvelopeSettings,
-	DispatchResultForm,
-	DispatchToolDeps,
+import {
+	type DispatchCompeteSettings,
+	type DispatchEnvelopeSettings,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
+	envelopeLimitsFor,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
@@ -744,9 +745,10 @@ export async function runCompete(
 	deadlineAt?: number,
 ): Promise<CompeteOutcome> {
 	const startedAtMs = Date.now();
+	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
 	const timeoutStop: CompeteStop = {
-		message: `compete dispatch timed out after ${timeoutMs ?? 0}ms`,
-		reason: { cause: "timeout", detail: `timed out after ${timeoutMs ?? 0}ms` },
+		message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
+		reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
 	};
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {

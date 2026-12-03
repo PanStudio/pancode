@@ -7,6 +7,7 @@ import type { DispatchContract, DispatchRequest, DispatchSelectRule } from "../d
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import type {
 	CandidateWorktree,
 	CompeteGroupOwnership,
@@ -83,6 +84,20 @@ export function effectiveDispatchTimeoutMs(
 	return timeoutMs !== undefined && envelope?.deadlineMs !== undefined
 		? Math.min(timeoutMs, envelope.deadlineMs)
 		: (timeoutMs ?? envelope?.deadlineMs);
+}
+
+type EnvelopeLimits = Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
+
+export function envelopeLimitsFor(
+	envelope: DispatchEnvelopeSettings | undefined,
+	startedAtMs: number,
+): EnvelopeLimits | undefined {
+	if (envelope === undefined) return undefined;
+	return {
+		...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
+		...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
+		...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
+	};
 }
 
 export interface DispatchEnvelopeSummary {
