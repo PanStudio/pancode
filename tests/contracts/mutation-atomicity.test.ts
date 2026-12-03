@@ -235,12 +235,6 @@ describe("atomic file mutations", () => {
 			match(miss.message, /First missing line: "return computeTotal\(items, false\);"/u);
 			match(miss.message, /closest: line 2: "return computeTotal\(items, true\);"/u);
 		}
-		const nonAdjacent = await editTool.run({
-			path: target,
-			edits: [{ oldText: "function alpha() {\nfunction beta() {", newText: "x" }],
-		});
-		strictEqual(nonAdjacent.kind, "error");
-		if (nonAdjacent.kind === "error") match(nonAdjacent.message, /Every line exists separately.*line 1/u);
 		// Blank lines after the anchor are skipped, and clipping preserves surrogate pairs (277 r1).
 		writeFileSync(target, "function alpha() {\n\n\n\treturn 42;\n}\n");
 		const skippedBlank = await editTool.run({
