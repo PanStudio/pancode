@@ -488,9 +488,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 								key: "p",
 								label: "Allow for this session",
 								...(deps.overlay.isPermissionSettling?.() === true ? { disabledReason: "Read the card first" } : {}),
-								run: () => {
-									if (deps.overlay.isPermissionSettling?.() !== true) deps.overlay.confirmPermissionForSession?.();
-								},
+								run: () => deps.overlay.confirmPermissionForSession?.(),
 							},
 						]
 					: []),
