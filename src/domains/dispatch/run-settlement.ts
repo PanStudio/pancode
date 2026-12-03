@@ -459,7 +459,13 @@ export function settleFinishedRun(
 				resultContract: receipt.quality.resultContract ? { ...receipt.quality.resultContract } : null,
 			},
 			validationGrounding: receipt.validationGrounding
-				? { ...receipt.validationGrounding, ungrounded: [...receipt.validationGrounding.ungrounded] }
+				? {
+						...receipt.validationGrounding,
+						ungrounded: [...receipt.validationGrounding.ungrounded],
+						...(receipt.validationGrounding.staleEditedPaths
+							? { staleEditedPaths: [...receipt.validationGrounding.staleEditedPaths] }
+							: {}),
+					}
 				: null,
 			...(receipt.unclassifiedAfterLastCheck
 				? {
@@ -761,7 +767,13 @@ export function receiptAssurance(receipt: {
 			resultContract: receipt.quality.resultContract ? { ...receipt.quality.resultContract } : null,
 		},
 		validationGrounding: receipt.validationGrounding
-			? { ...receipt.validationGrounding, ungrounded: [...receipt.validationGrounding.ungrounded] }
+			? {
+					...receipt.validationGrounding,
+					ungrounded: [...receipt.validationGrounding.ungrounded],
+					...(receipt.validationGrounding.staleEditedPaths
+						? { staleEditedPaths: [...receipt.validationGrounding.staleEditedPaths] }
+						: {}),
+				}
 			: null,
 		hostVerification: settledHostVerification(receipt.hostVerification),
 	});

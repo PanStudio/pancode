@@ -282,6 +282,7 @@ export async function gradeAttemptResult(
 	// whether *any* command ran rather than the named one. A claim with
 	// no matching execution is not correctness evidence, so it seals
 	// unmeasured and says which claim it was.
+	const freshness = runEffects.checkFreshness();
 	const groundingInput: ValidationGroundingInput = {
 		contractKind: appliedResultContract?.kind ?? null,
 		output: finalText,
@@ -294,7 +295,8 @@ export async function gradeAttemptResult(
 		executedCommands: observedRunEffects.verificationCommands,
 		unattributableCommands: observedRunEffects.unattributableVerificationCommands,
 		// Only verify runs on the final tree ground a claim by check id or resolved command (bt-9, bt-27c).
-		verifyRuns: runEffects.checkFreshness().verifyRuns,
+		verifyRuns: freshness.verifyRuns,
+		...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
 		executedCheckingCalls: countCheckingCalls(toolStats, verifyCalls.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.

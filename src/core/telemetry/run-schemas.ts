@@ -450,6 +450,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 						grounded: count,
 						ungrounded: Type.Array(text, { maxItems: 64 }),
 						basis: vocabulary(VALIDATION_GROUNDING_BASES),
+						staleEditedPaths: Type.Optional(Type.Array(text, { maxItems: 16 })),
 					},
 					closed,
 				),
