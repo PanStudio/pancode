@@ -1498,4 +1498,75 @@ describe("dispatch member controls", () => {
 			await closeCollective(opened.ledger, opened.collective);
 		}
 	});
+
+	it("preserves FIFO spawn order across concurrent dispatches on different cwds under maxWorkers=1 (265c)", async () => {
+		const repoA = join(scratch.dir, "order-repo-a");
+		const dirB = join(scratch.dir, "order-dir-b");
+		const dirC = join(scratch.dir, "order-dir-c");
+		mkdirSync(repoA, { recursive: true });
+		mkdirSync(dirB, { recursive: true });
+		mkdirSync(dirC, { recursive: true });
+		writeFileSync(join(repoA, "a.txt"), "a\n");
+		for (const args of [
+			["init", "-q", "-b", "main"],
+			["config", "user.email", "t@local"],
+			["config", "user.name", "t"],
+			["add", "."],
+			["commit", "-q", "-m", "init"],
+		]) {
+			execFileSync("git", args, { cwd: repoA, stdio: "pipe" });
+		}
+		const spawnOrder: string[] = [];
+		const f = await fixture(
+			0,
+			(worker, _count, spec) => {
+				spawnOrder.push(spec.task);
+				void setImmediate().then(() => worker.finish());
+			},
+			(settings) => {
+				settings.fleet.concurrency = 1;
+			},
+		);
+		try {
+			const handles = await Promise.all([
+				f.contract.dispatch({
+					...f.request,
+					agentId: "coder",
+					executionRole: "builder",
+					task: "order-A",
+					cwd: repoA,
+					worktree: true,
+					apply: "preserve",
+				}),
+				f.contract.dispatch({ ...f.request, task: "order-B", cwd: dirB }),
+				f.contract.dispatch({ ...f.request, task: "order-C", cwd: dirC }),
+			]);
+			await Promise.all(handles.map((handle) => handle.finalPromise));
+			deepStrictEqual(spawnOrder, ["order-A", "order-B", "order-C"]);
+
+			// Aborting a middle waiter (B) while A is still in pre-admission must not let C overtake A (265c).
+			spawnOrder.length = 0;
+			const abortB = new AbortController();
+			const pA2 = f.contract.dispatch({
+				...f.request,
+				agentId: "coder",
+				executionRole: "builder",
+				task: "order-A2",
+				cwd: repoA,
+				worktree: true,
+				apply: "preserve",
+			});
+			const pB2 = f.contract.dispatch({ ...f.request, task: "order-B2", cwd: dirB }, undefined, {
+				signal: abortB.signal,
+			});
+			const pC2 = f.contract.dispatch({ ...f.request, task: "order-C2", cwd: dirC });
+			abortB.abort();
+			await rejects(pB2, /cancel|abort/iu);
+			const [hA2, hC2] = await Promise.all([pA2, pC2]);
+			await Promise.all([hA2.finalPromise, hC2.finalPromise]);
+			deepStrictEqual(spawnOrder, ["order-A2", "order-C2"]);
+		} finally {
+			await f.stop();
+		}
+	});
 });

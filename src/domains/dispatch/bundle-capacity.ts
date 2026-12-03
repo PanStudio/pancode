@@ -32,6 +32,11 @@ import {
 } from "./reservation-store.js";
 import type { DispatchRequestOrigin, RunLineage, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
 
+export interface AdmissionOrderTicket {
+	waitTurn(signal?: AbortSignal): Promise<void>;
+	release(): void;
+}
+
 export function createCapacityMachine(rt: DispatchRuntime) {
 	const { context } = rt;
 	const { getEffectiveSettings, now, providers, scheduling } = rt.core;
@@ -285,33 +290,97 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		return req.runIdHint === undefined ? req.lineage.rootRunId : rt.control.controlRootForAttempt(req, req.runIdHint);
 	}
 
+	let preAdmissionActive = 0;
+	let admissionOrderTail: Promise<void> = Promise.resolve();
+	function enterAdmissionOrder(): AdmissionOrderTicket {
+		preAdmissionActive += 1;
+		const prev = admissionOrderTail;
+		let released = false;
+		let resolveGate!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			resolveGate = resolve;
+		});
+		// A ticket's tail settles only after both its predecessor and its own gate settle, so an aborted middle
+		// waiter never lets a later caller overtake an earlier caller still in pre-admission.
+		admissionOrderTail = prev.then(() => gate);
+		const release = (): void => {
+			if (released) return;
+			released = true;
+			preAdmissionActive = Math.max(0, preAdmissionActive - 1);
+			resolveGate();
+		};
+		return {
+			waitTurn(signal) {
+				if (signal === undefined) return prev;
+				if (signal.aborted) {
+					release();
+					return Promise.reject(new AdmissionCanceledError());
+				}
+				return new Promise<void>((resolve, reject) => {
+					const onAbort = (): void => {
+						release();
+						reject(new AdmissionCanceledError());
+					};
+					signal.addEventListener("abort", onAbort, { once: true });
+					void prev.then(() => {
+						signal.removeEventListener("abort", onAbort);
+						if (signal.aborted) {
+							release();
+							reject(new AdmissionCanceledError());
+							return;
+						}
+						resolve();
+					});
+				});
+			},
+			release,
+		};
+	}
+
 	/** Native and ACP launches both queue, admit and resolve the ledger here; `fail` releases what a later launch failure holds. */
-	function acquireDispatchLaunch(
+	async function acquireDispatchLaunch(
 		req: DispatchRequest,
 		queuedIdentity: (DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin }) | null,
 		node: RunNodeIdentity | null,
 		timing: RunPhaseMarks,
 		endpoint: EndpointCapacity | null,
 		signal: AbortSignal | undefined,
+		ticket?: AdmissionOrderTicket,
 	): Promise<LaunchAcquisition> {
-		return acquireLaunch({
-			admit: async () => {
-				if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, node);
-				try {
-					return await admitAssignmentCapacity(req, node?.id ?? "local", timing, endpoint, signal);
-				} catch (error) {
-					if (queuedIdentity !== null) publishCapacityAdmissionFailure(queuedIdentity, error, signal);
-					throw error;
-				} finally {
-					if (queuedIdentity !== null) pendingCapacity.delete(queuedIdentity.runId);
-				}
-			},
-			controller: capacityAdmission,
-			requireLedger: rt.runs.requireLedger,
-			ownsAssignment: req.lineage === undefined,
-			startsMember: req.lineage !== undefined && req.runIdHint !== undefined && capacityKey(req) === req.runIdHint,
-			signal,
-		});
+		if (ticket !== undefined) {
+			try {
+				await ticket.waitTurn(signal);
+			} catch (error) {
+				ticket.release();
+				throw error;
+			}
+		}
+		let launchPromise: Promise<LaunchAcquisition>;
+		try {
+			launchPromise = acquireLaunch({
+				admit: async () => {
+					if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, node);
+					try {
+						return await admitAssignmentCapacity(req, node?.id ?? "local", timing, endpoint, signal);
+					} catch (error) {
+						if (queuedIdentity !== null) publishCapacityAdmissionFailure(queuedIdentity, error, signal);
+						throw error;
+					} finally {
+						if (queuedIdentity !== null) pendingCapacity.delete(queuedIdentity.runId);
+					}
+				},
+				controller: capacityAdmission,
+				requireLedger: rt.runs.requireLedger,
+				ownsAssignment: req.lineage === undefined,
+				startsMember: req.lineage !== undefined && req.runIdHint !== undefined && capacityKey(req) === req.runIdHint,
+				signal,
+			});
+		} finally {
+			// `acquireLaunch` enqueues synchronously into `capacityAdmission.admit` before awaiting a slot, so releasing
+			// here hands FIFO order to the next caller with zero gap between `preAdmissionCount` and `queuedCount`.
+			ticket?.release();
+		}
+		return await launchPromise;
 	}
 
 	async function rebindReservationSlot(
@@ -368,7 +437,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		capacityAdmission,
 		configuredGlobalCapacity,
 		endpointCapacityForConnection,
+		enterAdmissionOrder,
 		pendingCapacity,
+		preAdmissionCount: () => preAdmissionActive,
 		prepareReservation,
 		probeEndpointsAtDefaultBound,
 		rebindReservationSlot,

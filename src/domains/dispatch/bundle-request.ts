@@ -8,14 +8,15 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import {
 	type CheckoutRootLookup,
-	checkoutRootLookup,
 	cleanupAccountedTaskWorktree,
-	createTaskWorktree,
+	createAsyncCheckoutRootLookup,
+	createTaskWorktreeAsync,
 } from "../../tools/task-worktree.js";
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
-import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRoot } from "../../tools/worktree-root.js";
+import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
+import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import { resolveDispatchConnection } from "./connection-resolution.js";
@@ -74,10 +75,19 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		preparation: DispatchPreparationOptions | undefined,
 		settlement: BatchVerificationGate | undefined,
 		checkoutRoot: CheckoutRootLookup,
+		admissionTicket: AdmissionOrderTicket,
 	): ReturnType<typeof rt.attempt.admitDispatchAttempt> {
 		const probeClaims: ProbeClaim[] = [];
 		try {
-			return await rt.attempt.admitDispatchAttempt(req, probeClaims, observer, preparation, settlement, checkoutRoot);
+			return await rt.attempt.admitDispatchAttempt(
+				req,
+				probeClaims,
+				observer,
+				preparation,
+				settlement,
+				checkoutRoot,
+				admissionTicket,
+			);
 		} catch (error) {
 			// A half-open route admitted this dispatch as its probe, but the run never
 			// started. Without the release the route would wait on a probe outcome
@@ -87,8 +97,29 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		}
 	}
 
-	async function dispatchRequest(
+	function dispatchRequest(
 		req: DispatchRequest,
+		observer?: DispatchAdmissionObserver,
+		preparation?: DispatchPreparationOptions,
+		settlement?: BatchVerificationGate,
+	): Promise<{
+		runId: string;
+		events: AsyncIterableIterator<unknown>;
+		finalPromise: Promise<RunResult>;
+	}> {
+		// Reserve FIFO admission order synchronously before any async I/O so concurrent dispatches enter the capacity
+		// queue in call order and withheld merge cards see siblings in flight (265c). Held across awaitStartupRecovery
+		// and pre-acquire git/worktree steps (bounded by 30 s git timeouts; writer-set queuing releases early via
+		// onQueued, and later waiters can abort via their own signal).
+		const admissionTicket = rt.capacity.enterAdmissionOrder();
+		return dispatchRequestWithTicket(req, admissionTicket, observer, preparation, settlement).finally(() => {
+			admissionTicket.release();
+		});
+	}
+
+	async function dispatchRequestWithTicket(
+		req: DispatchRequest,
+		admissionTicket: AdmissionOrderTicket,
 		observer?: DispatchAdmissionObserver,
 		preparation?: DispatchPreparationOptions,
 		settlement?: BatchVerificationGate,
@@ -100,8 +131,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// Restart recovery settles before any run is admitted, so no stale
 		// worktree or abandoned lease is reused (boot-recovery.ts).
 		await rt.recovery.awaitStartupRecovery();
-		// Every stage of this admission, the attempt's included, reads the checkout once.
-		const checkoutRoot = checkoutRootLookup();
+		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c).
+		let checkoutRoot = await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]);
 		// A retry re-enters here with the request it was first admitted under, so
 		// only a request that has never been stamped takes the current session.
 		const sessionOrigin = options?.getSessionOrigin?.();
@@ -178,11 +209,14 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 						checkout,
 						deadlineAt: wallClock.deadlineAt,
 						...(preparation?.signal !== undefined ? { signal: preparation.signal } : {}),
-						onQueued: (waitingOn) =>
+						onQueued: (waitingOn) => {
+							// Release early so later dispatches may overtake a writer queued behind a live set (intended).
+							admissionTicket.release();
 							reportDispatchDiagnostic(
 								`writer set for ${req.agentId}`,
 								new Error(`queued behind ${waitingOn}; it starts when that settles`),
-							),
+							);
+						},
 						// A read-only run writes nothing, so it carries no holder: the envelope's one definition of read-only.
 						...(requestedWriteNone({
 							readOnly: req.readOnly,
@@ -238,7 +272,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				// only: with fleet nodes the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
 				const fleetSettings = getEffectiveSettings()?.fleet;
-				let worktreeRoot = resolveWorktreeRoot({
+				let worktreeRoot = await resolveWorktreeRootAsync({
 					setting: fleetSettings?.worktrees?.root ?? "disk",
 					projectRoot: root,
 					remoteEligible: (fleetSettings?.nodes?.length ?? 0) > 0,
@@ -254,7 +288,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
-				taskWorktree = createTaskWorktree(
+				taskWorktree = await createTaskWorktreeAsync(
 					root,
 					runId,
 					req.taskWorktreeBase,
@@ -290,18 +324,23 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				...(writeRoots === undefined ? {} : { writeRoots }),
 				...(resolvedVerification === undefined ? {} : { resolvedVerification }),
 			};
+			// Seed the new worktree's cwd asynchronously so envelope-stage never forks git synchronously (265c).
+			checkoutRoot = await createAsyncCheckoutRootLookup([workerCwd], new Map([[resolvePath(requestedCwd), root]]));
 		}
 		let handle: Awaited<ReturnType<typeof dispatchAttempt>>;
 		try {
 			preparation?.signal?.throwIfAborted();
-			handle = await dispatchAttempt(prepared, observer, preparation, settlement, checkoutRoot);
+			handle = await dispatchAttempt(prepared, observer, preparation, settlement, checkoutRoot, admissionTicket);
 			writerLease?.bindRun(handle.runId);
 		} catch (error) {
 			writerLease?.release();
 			if (createdWorktree !== undefined) {
 				try {
 					// No commit accounted for anything: a fresh worktree holds its base and no untracked file.
-					const kept = cleanupAccountedTaskWorktree(createdWorktree, { commit: createdWorktree.base, untracked: new Map() });
+					const kept = cleanupAccountedTaskWorktree(createdWorktree, {
+						commit: createdWorktree.base,
+						untracked: new Map(),
+					});
 					if (kept !== null) {
 						reportDispatchDiagnostic(
 							`keep task worktree ${createdWorktree.runId} after admission failure`,

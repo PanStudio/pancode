@@ -19,6 +19,7 @@ import type { createAttemptReceiptDraft } from "./attempt-receipt.js";
 import type { openAttemptRun } from "./attempt-run.js";
 import type { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { verifyAttemptOnHost } from "./attempt-verify.js";
+import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { CheckoutSnapshot } from "./checkout-changes.js";
 import type {
@@ -62,6 +63,8 @@ export interface NativeAttemptState {
 	settlement: BatchVerificationGate | undefined;
 	/** The admission's checkout reader, shared with the request stage that opened it. */
 	checkoutRoot: CheckoutRootLookup;
+	/** FIFO admission ticket reserved synchronously when `dispatchRequest` started (265c). */
+	admissionTicket: AdmissionOrderTicket | undefined;
 	activeRouteObservation: RouteObservationHandle | null;
 	routeObservation: RouteObservationHandle;
 	remoteReturn: FleetChangeReturn | undefined;

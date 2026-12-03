@@ -17,8 +17,13 @@ export type AdmissionQueueOutcome<T> =
 	| { state: "admitted"; request: AdmissionQueueRequest<T>; admittedAt: number; queueWaitMs: number }
 	| { state: "canceled" | "timed_out"; request: AdmissionQueueRequest<T> };
 
-/** Pure, total queue ordering: priority first, plan order where comparable, FIFO, request id. */
-function compareAdmissionRequests<T>(a: AdmissionQueueRequest<T>, b: AdmissionQueueRequest<T>): number {
+/** Pure, total queue ordering: priority first, plan order where comparable, FIFO (queuedAt, then enqueue sequence), request id. */
+function compareAdmissionRequests<T>(
+	a: AdmissionQueueRequest<T>,
+	b: AdmissionQueueRequest<T>,
+	aSeq?: number,
+	bSeq?: number,
+): number {
 	if (a.priority !== b.priority) return b.priority - a.priority;
 	if (
 		a.planId !== null &&
@@ -29,12 +34,13 @@ function compareAdmissionRequests<T>(a: AdmissionQueueRequest<T>, b: AdmissionQu
 	)
 		return a.planOrder - b.planOrder;
 	if (a.queuedAt !== b.queuedAt) return a.queuedAt - b.queuedAt;
+	if (aSeq !== undefined && bSeq !== undefined && aSeq !== bSeq) return aSeq - bSeq;
 	return a.requestId.localeCompare(b.requestId);
 }
 export function orderAdmissionRequests<T>(
 	requests: ReadonlyArray<AdmissionQueueRequest<T>>,
 ): AdmissionQueueRequest<T>[] {
-	return [...requests].sort(compareAdmissionRequests);
+	return [...requests].sort((a, b) => compareAdmissionRequests(a, b));
 }
 
 export interface AdmissionQueue<T> {
@@ -61,10 +67,12 @@ export function createAdmissionQueue<T>(options: {
 	// A plan slot belongs to an assignment, not to an attempt: a retry re-enters
 	// the queue with the slot it already holds and must not be blocked by itself.
 	const activePlans = new Map<string, Set<string>>();
+	let nextSequence = 0;
 	const entries = new Map<
 		string,
 		{
 			request: AdmissionQueueRequest<T>;
+			sequence: number;
 			startedAt: number;
 			resolve: (outcome: AdmissionQueueOutcome<T>) => void;
 			reject: (error: Error) => void;
@@ -102,7 +110,16 @@ export function createAdmissionQueue<T>(options: {
 					effectiveDeadline === undefined
 						? undefined
 						: setTimeout(expire, Math.min(2_147_483_647, Math.max(0, effectiveDeadline - now())));
-				entries.set(request.requestId, { request: bounded, startedAt: performance.now(), resolve, reject, timer });
+				const sequence = nextSequence;
+				nextSequence += 1;
+				entries.set(request.requestId, {
+					request: bounded,
+					sequence,
+					startedAt: performance.now(),
+					resolve,
+					reject,
+					timer,
+				});
 			});
 		},
 		cancel(requestId) {
@@ -117,7 +134,10 @@ export function createAdmissionQueue<T>(options: {
 			return true;
 		},
 		admitNext(nowMs = now(), canAdmit = () => true) {
-			for (const request of orderAdmissionRequests([...entries.values()].map((entry) => entry.request))) {
+			const ordered = [...entries.values()].sort((a, b) =>
+				compareAdmissionRequests(a.request, b.request, a.sequence, b.sequence),
+			);
+			for (const { request } of ordered) {
 				if (request.deadlineAt !== undefined && request.deadlineAt <= nowMs) {
 					remove(request.requestId, "timed_out");
 					continue;

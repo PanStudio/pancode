@@ -186,6 +186,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			const siblingsShareCheckout =
 				rt.capacity.pendingCapacity.size > 0 ||
 				rt.capacity.capacityAdmission.queuedCount() > 0 ||
+				rt.capacity.preAdmissionCount() > 0 ||
 				[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
 			if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		}

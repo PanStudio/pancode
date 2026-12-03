@@ -99,7 +99,7 @@ import { pancodeConfigPath } from "../../src/core/xdg.js";
 import { resolveWorkerEnvelope } from "../../src/domains/dispatch/envelope.js";
 import { workerIsolationRefusal } from "../../src/domains/dispatch/model-route-binding.js";
 import type { SpawnedWorker, SpawnOptions } from "../../src/domains/dispatch/worker-spawn.js";
-import { workerSandboxFor } from "../../src/domains/dispatch/worker-spec.js";
+import { workerSandboxForAsync } from "../../src/domains/dispatch/worker-spec.js";
 import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -455,7 +455,7 @@ test("under bwrap a running command cannot read PanCode's credential store after
 	assert.doesNotMatch(output, /STORE_BEFORE|STORE_AFTER|credentials\.yaml\.tmp/u, output);
 });
 
-test("workerSandboxFor shares task worktree dependencies only when the placed envelope has a sandbox backend", (t) => {
+test("workerSandboxForAsync shares task worktree dependencies only when the placed envelope has a sandbox backend", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-gate-")));
 	const externalParent = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-parent-")));
 	t.after(() => {
@@ -501,7 +501,7 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 		parentTokens: [],
 		provenance: { version: 1 as const, mode: "inferred" as const, workingContextPaths: [], writeBoundaries: [] },
 	});
-	const unsandboxed = workerSandboxFor({
+	const unsandboxed = await workerSandboxForAsync({
 		runtimeKind: "http",
 		req: {
 			agentId: "coder",
@@ -523,7 +523,7 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 	);
 	const consented = baseEnvelope("none", true);
 	assert.equal(consented.sandbox.unconfined, true);
-	const allowed = workerSandboxFor({
+	const allowed = await workerSandboxForAsync({
 		runtimeKind: "http",
 		req: { agentId: "coder", executionRole: "builder", task: "edit", cwd: root },
 		pathScope: emptyScope(root),
@@ -532,7 +532,7 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 	});
 	assert.equal(allowed.spec?.unconfined, true);
 
-	const sandboxed = workerSandboxFor({
+	const sandboxed = await workerSandboxForAsync({
 		runtimeKind: "http",
 		req: {
 			agentId: "coder",

@@ -57,6 +57,7 @@ import type {
 } from "./types.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
 import type { SpawnedWorker, SpawnOptions as WorkerSpawnOptions, WorkerSpec } from "./worker-spawn.js";
+import type { ResolvedWorkerSandbox } from "./worker-spec.js";
 
 export interface ActiveRun {
 	runId: string;
@@ -336,6 +337,8 @@ export interface DispatchLifecycleStage {
 	envelope: WorkerEnvelope;
 	/** The OS sandbox availability resolved for the worker's placement. */
 	placedSandbox: SandboxAvailability;
+	/** Resolved worker sandbox policy shared between prompt rendering and WorkerSpec assembly (265c). */
+	workerSandbox: ResolvedWorkerSandbox;
 	/** What to write over a delegated harness's instruction files in the run's task worktree; absent without an overlay. */
 	peerOverlay?: ReadonlyArray<{ file: string; content: string }>;
 	/** The run's prompt with the rules in the message instead, for when the overlay cannot be written at spawn. */

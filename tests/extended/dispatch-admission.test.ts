@@ -1455,6 +1455,16 @@ describe("dispatch admission boundary", () => {
 		await rejects(queue.enqueue(queued("second")), /queue full/u);
 		queue.cancel("first");
 		strictEqual((await first).state, "canceled");
+
+		// 25 same-millisecond requests dequeue in exact FIFO enqueue order regardless of requestId sort order (265c).
+		const fifo = createAdmissionQueue<string>({ maxSize: 32, now: () => 10 });
+		const ids = Array.from({ length: 25 }, (_, i) => `req-${String(24 - i).padStart(2, "0")}`);
+		const pending = ids.map((id) => fifo.enqueue(queued(id)));
+		deepStrictEqual(
+			ids.map(() => fifo.admitNext(10)?.requestId),
+			ids,
+		);
+		await Promise.all(pending);
 	});
 
 	it("keeps queue spans monotonic while admission timestamps and deadlines remain epoch", async (t) => {

@@ -7,6 +7,7 @@ import { settleAcpRun } from "./acp-attempt-settle.js";
 import { spawnAcpPeer } from "./acp-attempt-spawn.js";
 import type { AcpDelegationState } from "./acp-attempt-state.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
+import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -24,6 +25,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 		observer?: DispatchAdmissionObserver,
 		hostRun?: DispatchPreparationOptions["hostRun"],
 		signal?: AbortSignal,
+		admissionTicket?: AdmissionOrderTicket,
 	): Promise<{
 		runId: string;
 		events: AsyncIterableIterator<unknown>;
@@ -53,6 +55,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 				observer,
 				hostRun,
 				signal,
+				admissionTicket,
 			);
 		} catch (error) {
 			// Admission, spawn or run setup threw: no run will seal, so the seat's attempt ends here.
@@ -72,6 +75,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 		observer?: DispatchAdmissionObserver,
 		hostRun?: DispatchPreparationOptions["hostRun"],
 		signal?: AbortSignal,
+		admissionTicket?: AdmissionOrderTicket,
 	) {
 		const admittedDelegation = Object.assign(
 			delegation,
@@ -86,6 +90,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 				observer,
 				hostRun,
 				signal,
+				admissionTicket,
 			),
 		);
 		const spawnedDelegation = Object.assign(admittedDelegation, await spawnAcpPeer(rt, admittedDelegation));
