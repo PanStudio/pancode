@@ -316,7 +316,7 @@ test("the operator's scope reaches the net for the main principal at yolo and fo
 	deepStrictEqual(seen.slice(0, 4), [OPERATOR_YOLO, undefined, undefined, undefined]);
 	// A worker never takes the caller's scope; it inherits one with no scratch roots and no script sandbox, marked as a
 	// worker's so the net keeps protected startup paths blocked.
-	deepStrictEqual(seen[4], { scratchRoots: [], scriptSandbox: "unsandboxed", worker: true });
+	deepStrictEqual(seen[4], { scratchRoots: [], worker: true });
 });
 
 test("yolo runs bash from a cwd outside the workspace; default and worker yolo keep the block", async (t) => {

@@ -43,11 +43,7 @@ export function createOperatorScopes(reg: RegistryScope) {
 	// The operator's own yolo exists only on the main session's registry (#419).
 	const operatorYoloScope = (level: AutonomyLevel): OperatorYoloScope | undefined =>
 		level === "yolo" && (deps.principal ?? "main") === "main" && deps.scratchRoots !== undefined
-			? {
-					scratchRoots: deps.scratchRoots(),
-					...(deps.scriptSandbox !== undefined ? { scriptSandbox: deps.scriptSandbox() } : {}),
-					...(deps.hookDrift !== undefined ? { hookDrift: deps.hookDrift } : {}),
-				}
+			? { scratchRoots: deps.scratchRoots() }
 			: undefined;
 	// The operator's own default exists only there too, beside its containment.
 	const operatorDefaultScope = (level: AutonomyLevel): OperatorDefaultScope | undefined =>

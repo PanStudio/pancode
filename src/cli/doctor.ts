@@ -27,7 +27,6 @@ import {
 	mainSandboxWritableRoots,
 	mainShellContained,
 	secretFilesWarn,
-	yoloScriptSandboxState,
 	yoloShellState,
 } from "../core/sandbox/main-session.js";
 import { hostResourceStatus, resourceStatusLine, resourceStatusRefuses } from "../core/sandbox/resource-limits.js";
@@ -444,7 +443,6 @@ async function deepFindings(
 		workspaceRoot,
 		autonomy: deep.autonomy ?? safety.autonomy,
 		scratchRoots: safety.scratchRoots,
-		scriptSandbox: yoloScriptSandboxState(safety.sandbox, sandboxAvailability()),
 		containment: {
 			sandbox: mainShellContained(safety.sandbox, sandboxAvailability()),
 			snapshots: safety.snapshots !== "off" && workspaceSnapshotRepositoryPresent(workspaceRoot),
