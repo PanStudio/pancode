@@ -145,7 +145,9 @@ export type WorkerChannelOperation =
 	| "spec"
 	| "ledger_delta"
 	| "admit"
-	| "hook_result";
+	| "hook_result"
+	| "ssh_connect"
+	| "ssh_link";
 
 export class WorkerChannelFailure extends Error {
 	readonly failureClass = "node-channel" as const;

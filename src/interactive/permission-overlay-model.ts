@@ -321,6 +321,7 @@ export function permissionChoices(
 export function taskRowValue(task: NonNullable<ApprovalRequestView["task"]>): string {
 	if (task.dispatch !== undefined) {
 		const { position, count } = task.dispatch;
+		if (/^\(\d+ tasks read this root\)/u.test(task.text)) return `dispatch: "${task.text}"`;
 		return `dispatch${count > 1 ? ` task ${position} of ${count}` : ""}: "${task.text}"`;
 	}
 	return `"${task.text}" ${GLYPH.sep} you${task.via === undefined ? "" : ` ${GLYPH.sep} via ${task.via}`}`;

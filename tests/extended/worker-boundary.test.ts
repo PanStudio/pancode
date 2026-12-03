@@ -22,6 +22,7 @@ import { parseCodeReport } from "../../src/domains/agents/result-contract-code-r
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
+import { resolveRunOutcome, resolveRunTerminalReason } from "../../src/domains/dispatch/outcome.js";
 import { createSshWorkerTransport } from "../../src/domains/dispatch/transport.js";
 import {
 	approvedIdentityForSpec,
@@ -572,6 +573,92 @@ describe("worker channel facts", () => {
 		} finally {
 			worker?.abort();
 			await worker?.promise;
+			env.restore();
+		}
+	});
+
+	it("separates SSH pre-start failures, link drops and bare exit 255", {
+		timeout: 15_000,
+		skip: process.platform === "win32",
+	}, async () => {
+		const ev = (exitCode: number | null, channelFailure: string | null = null) => ({
+			exitCode,
+			abortedByOperator: false,
+			stallKilled: false,
+			timedOut: false,
+			permissionFailure: false,
+			policyDenied: null,
+			stopReason: null,
+			channelFailure,
+		});
+		strictEqual(resolveRunOutcome(ev(255)).detail, "exit code 255");
+
+		const env = await isolatePancodeEnv("pancode-ssh-link-loss-");
+		try {
+			const sshSpec = {
+				...bulkFixtureSpec,
+				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
+			};
+			const unknown = { known: false };
+			const baseAtt = {
+				...approvedIdentityForSpec(sshSpec),
+				protocolVersion: WORKER_PROTOCOL_VERSION,
+				pid: 515151,
+				processGroupId: 515151,
+				host: "ws",
+				resources: {
+					labels: [],
+					cpuCount: unknown,
+					totalMemoryBytes: unknown,
+					freeMemoryBytes: unknown,
+					gpuCount: unknown,
+					vramBytes: unknown,
+					residentModels: unknown,
+				},
+			};
+			const makeShim = (name: string, body: string) => {
+				const script = join(env.dir, `${name}.mjs`);
+				const bin = join(env.dir, name);
+				writeFileSync(script, body);
+				writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`);
+				chmodSync(bin, 0o755);
+				return bin;
+			};
+			const announceThen = (after: string, killMarker?: string) => `
+				import { createInterface } from "node:readline";
+				import { writeFileSync } from "node:fs";
+				const cmd = process.argv.at(-1) ?? "";
+				${killMarker ? `if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killMarker)}, cmd); process.exit(0); }` : ""}
+				createInterface({ input: process.stdin }).once("line", () => {
+					process.stderr.write(${JSON.stringify(`${CONTROL_FRAME_PREFIX}${JSON.stringify({ kind: "announce", attestation: baseAtt })}\n`)});
+					setTimeout(() => { ${after} }, 80);
+				});`;
+			const runSsh = (bin: string) =>
+				createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: bin }).spawn(bulkFixtureSpec).promise;
+
+			// 1. Pre-start failure seals ssh_connect, not link loss.
+			const pre = await runSsh(makeShim("ssh-pre", 'process.stderr.write("Permission denied.\\n"); process.exit(255);'));
+			strictEqual(pre.channelFailure, "ssh_connect");
+			strictEqual(
+				resolveRunOutcome(ev(pre.exitCode, pre.channelFailure)).detail,
+				"SSH connection to remote node failed before worker started",
+			);
+			strictEqual(resolveRunTerminalReason(ev(pre.exitCode, pre.channelFailure), null).terminalReason, "channel_failure");
+
+			// 2. Post-announce OpenSSH link-loss stderr sets ssh_link and attempts killRemote().
+			const killMarker = join(env.dir, "kill-marker");
+			const drop = await runSsh(
+				makeShim("ssh-drop", announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);', killMarker)),
+			);
+			strictEqual(drop.channelFailure, "ssh_link");
+			strictEqual(resolveRunOutcome(ev(drop.exitCode, drop.channelFailure)).detail, "SSH link to remote node lost");
+			match(readFileSync(killMarker, "utf8"), /kill -TERM -515151/);
+
+			// 3. Post-announce exit 255 without link-loss stderr (remote signal/OOM) is not mislabeled ssh_link.
+			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);")));
+			strictEqual(oom.channelFailure, undefined);
+			doesNotMatch(oom.stderrTail ?? "", /SSH link to node/);
+		} finally {
 			env.restore();
 		}
 	});

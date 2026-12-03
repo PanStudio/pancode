@@ -671,18 +671,13 @@ function extractTsJsImports(root: SyntaxNode): string[] {
 function extractPythonImports(root: SyntaxNode): string[] {
 	const imports: string[] = [];
 	for (const node of descendants(root, "import_statement")) {
-		for (const child of namedChildren(node)) {
-			if (child.type === "dotted_name") imports.push(child.text);
-			if (child.type === "aliased_import") {
-				const name = child.childForFieldName("name") ?? child.namedChild(0);
-				if (name) imports.push(name.text);
-			}
+		for (const child of node.childrenForFieldName("name")) {
+			const name = child?.type === "aliased_import" ? child.childForFieldName("name") : child;
+			if (name) imports.push(name.text);
 		}
 	}
 	for (const node of descendants(root, "import_from_statement")) {
-		const moduleName =
-			node.childForFieldName("module_name") ??
-			namedChildren(node).find((child) => child.type === "relative_import" || child.type === "dotted_name");
+		const moduleName = node.childForFieldName("module_name");
 		if (moduleName) {
 			imports.push(moduleName.text);
 			const prefix = moduleName.text.endsWith(".") ? moduleName.text : `${moduleName.text}.`;

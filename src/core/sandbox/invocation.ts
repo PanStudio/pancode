@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { pdeathsigHelperPath } from "./availability.js";
 import { buildBwrapInvocation, DEFAULT_BWRAP_PATH } from "./bwrap.js";
 import { buildSeatbeltInvocation, SEATBELT_EXECUTABLE } from "./seatbelt.js";
 import type { SandboxBackend, SandboxInvocation, SandboxInvocationSpec } from "./types.js";
@@ -11,6 +12,6 @@ export function buildSandboxInvocation(
 	executable?: string,
 ): SandboxInvocation {
 	return backend === "bwrap"
-		? buildBwrapInvocation(spec, executable ?? DEFAULT_BWRAP_PATH)
+		? buildBwrapInvocation(spec, executable ?? DEFAULT_BWRAP_PATH, pdeathsigHelperPath())
 		: buildSeatbeltInvocation(spec, executable ?? SEATBELT_EXECUTABLE);
 }

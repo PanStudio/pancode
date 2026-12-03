@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { RESULT_COMMIT_MESSAGE_MAX_BYTES, resultSummaryMaxBytes } from "./result-contract-allowance.js";
+import {
+	RESULT_COMMIT_MESSAGE_MAX_BYTES,
+	resultSummaryMaxBytes,
+	STRUCTURED_HELPER_RESULT_MAX_BYTES,
+} from "./result-contract-allowance.js";
 import { COUNCIL_BALLOT_SHAPE, councilBallotShape } from "./result-contract-council.js";
 import { packetCiteExample, packetCitesRule } from "./result-contract-gate.js";
 import { MUTATION_FAILURE_RULE } from "./result-contract-schema.js";
@@ -35,13 +39,13 @@ export function resultContractShape(contract: ResultContract): string {
 			return '{"findings":[{"claim":"what you observed","path":"src/file.ts","line":1}],"needsSplit":false,"proposedSubtasks":[]} or {"findings":[],"needsSplit":true,"proposedSubtasks":[{"id":"inspect","task":"Inspect the boundary","dependencies":[],"expectedResultContract":"scout-report","requestedAuthority":"read-only"}]} or, if you cannot produce a citation you are sure of, at least {"findings":[{"claim":"what you observed"}]}, which is accepted as an ungrounded lead rather than losing the run';
 		case "verifier-report":
 			if (contract.assurance !== undefined)
-				return `{"verdict":"fail","assurance":"${contract.assurance}","checks":[{"name":"f.post","passed":false,"evidence":"specification source and argument, trace or missing proof evidence","obligation":{"target":"src/file.c:f","kind":"post","pre":"input contract","post":"output contract","formula":"verification condition","status":"unknown"}}]}. Every check requires an obligation; optional fields are invariant, hazard and check (an exact declared proof check ID). Statuses: mechanized, modeled, argued, assumed, refuted, unknown. Assurance is fixed at ${contract.assurance}. Assumed, refuted and unknown never pass. Machine claims require this run's matching native verify proof evidence on unchanged inputs; missing evidence must be unknown with passed=false, never an invented execution.`;
-			return 'one of {"verdict":"pass","checks":[{"name":"npm run typecheck","passed":true,"evidence":"exit 0"}]} or {"verdict":"fail","checks":[{"name":"npm run typecheck","passed":false,"evidence":"exit 1"}]}; verdict legal values are pass | fail and checks[].passed legal values are true | false';
+				return `{"verdict":"fail","assurance":"${contract.assurance}","checks":[{"name":"f.post","passed":false,"evidence":"specification source and argument, trace or missing proof evidence","obligation":{"target":"src/file.c:f","kind":"post","pre":"input contract","post":"output contract","formula":"verification condition","status":"unknown"}}]}. Every check requires an obligation; optional fields are invariant, hazard and check (an exact declared proof check ID). Statuses: mechanized, modeled, argued, assumed, refuted, unknown. Assurance is fixed at ${contract.assurance}. Assumed, refuted and unknown never pass. Machine claims require this run's matching native verify proof evidence on unchanged inputs; missing evidence must be unknown with passed=false, never an invented execution. Must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes.`;
+			return `one of {"verdict":"pass","checks":[{"name":"npm run typecheck","passed":true,"evidence":"exit 0"}]} or {"verdict":"fail","checks":[{"name":"npm run typecheck","passed":false,"evidence":"exit 1"}]}; verdict legal values are pass | fail, checks[].passed legal values are true | false, and the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
 		case "review-verdict": {
 			if (contract.packet === undefined || contract.packet.length === 0)
-				return 'one of {"verdict":"pass","checks":[{"name":"...","passed":true,"evidence":"what you inspected and observed"}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed"}]}; the verdict must agree with every check';
+				return `one of {"verdict":"pass","checks":[{"name":"...","passed":true,"evidence":"what you inspected and observed"}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed"}]}; the verdict must agree with every check and the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`;
 			const example = packetCiteExample(contract.packet);
-			return `one of {"verdict":"pass","checks":[{"name":"the change does what the task asks","passed":true,"evidence":"what you inspected and observed","cites":["${example}"]}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed","cites":["${example}"]}]}; the verdict must agree with every check; ${packetCitesRule(contract.packet)}`;
+			return `one of {"verdict":"pass","checks":[{"name":"the change does what the task asks","passed":true,"evidence":"what you inspected and observed","cites":["${example}"]}]} or {"verdict":"fail","checks":[{"name":"...","passed":false,"evidence":"what you inspected and observed","cites":["${example}"]}]}; the verdict must agree with every check, the JSON object must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes, and ${packetCitesRule(contract.packet)}`;
 		}
 		case "judge-verdict":
 			if (contract.candidates === undefined) return '{"verdict":"the conclusion","text":"the supported synthesis"}';

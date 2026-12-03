@@ -20,6 +20,7 @@ const PROBE_TIMEOUT_MS = 5000;
 
 let cached: SandboxAvailability | null = null;
 let cachedNetIsolation: string | null | undefined;
+let cachedPdeathsigHelper: string | null | undefined;
 /** A full pass {@link prewarmSandboxAvailability} found, for the first host read to take; never read as `cached`. */
 let prewarmed: SandboxAvailability | null = null;
 let prewarming: Promise<void> | null = null;
@@ -87,6 +88,40 @@ function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string
 		if (!skipped.includes(untrusted)) skipped.push(untrusted);
 	}
 	return { skipped };
+}
+
+/**
+ * Resolve and probe `setpriv --pdeathsig KILL` once per process on Linux.
+ * Older util-linux (< 2.33) and busybox setpriv lack `--pdeathsig`, so probing once keeps masked launches
+ * from failing there while arming PR_SET_PDEATHSIG(SIGKILL) everywhere it is supported.
+ */
+export function pdeathsigHelperPath(): string | null {
+	if (process.platform !== "linux") return null;
+	if (cachedPdeathsigHelper !== undefined) return cachedPdeathsigHelper;
+	const seen = new Set<string>();
+	const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
+	let resolved: string | null = null;
+	for (const candidate of ["/usr/bin/setpriv", "/bin/setpriv", ...dirs.map((dir) => path.join(dir, "setpriv"))]) {
+		if (seen.has(candidate) || !executable(candidate)) continue;
+		seen.add(candidate);
+		if (untrustedBwrapReason(candidate) !== null) continue;
+		let real: string;
+		try {
+			real = realpathSync(candidate);
+		} catch {
+			continue;
+		}
+		const check = probeSpawn(real, ["--pdeathsig", "KILL", "/bin/true"], {
+			encoding: "utf8",
+			timeout: PROBE_TIMEOUT_MS,
+		});
+		if (!check.error && check.status === 0) {
+			resolved = real;
+			break;
+		}
+	}
+	cachedPdeathsigHelper = resolved;
+	return resolved;
 }
 
 /** The kind of Windows Subsystem for Linux kernel this is, read from its release string; null off WSL. */

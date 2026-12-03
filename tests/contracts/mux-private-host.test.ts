@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, equal, match, notEqual, ok } from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
@@ -40,6 +40,7 @@ import {
 	markWorkspaceExit,
 	pancodeHostSessionOf,
 	readWorkspaceExitResult,
+	workspacePidStem,
 	workspaceSessionFor,
 } from "../../src/domains/panes/workspace/exit-marker.js";
 import { holdExitSummaryForLauncher } from "../../src/domains/panes/workspace/exit-summary-handoff.js";
@@ -601,6 +602,7 @@ describe("private host attached-client shutdown", () => {
 		"reused workspace",
 		"reattached launcher",
 		"terminal hangup",
+		"ssh terminal hangup",
 	] as const) {
 		it(`handles launcher termination with a delayed co-attached client (${scenario})`, {
 			skip: process.platform === "win32",
@@ -707,10 +709,12 @@ describe("private host attached-client shutdown", () => {
 				server.once("error", reject);
 				server.listen(socketPath, resolve);
 			});
+			const sshHangup = scenario === "ssh terminal hangup";
 			const base = {
 				herdrPath: binary,
 				herdrVersion: "fixture",
 				nested: false,
+				...(sshHangup ? { ssh: true } : {}),
 				outputStyle: "standard" as const,
 				cwd: scratch,
 				pancodeArgv: ["unused"],
@@ -757,13 +761,13 @@ describe("private host attached-client shutdown", () => {
 			const terminateFollower = process.listeners("SIGTERM").find((handler) => !beforeFollower.has(handler));
 			ok(terminateFollower);
 			const reattached = scenario === "reattached launcher";
-			const hungUp = scenario === "terminal hangup";
+			const hungUp = scenario === "terminal hangup" || sshHangup;
 			if (hungUp) hangup("SIGHUP");
 			else (reattached ? terminateFollower : terminate)("SIGTERM");
 			const first = await (reattached ? follower : creator);
 			equal(first.status, "closed");
 			if (first.status === "closed") equal(first.exitCode, hungUp ? 129 : 143);
-			if (scenario === "reused workspace" || reattached) {
+			if (scenario === "reused workspace" || reattached || sshHangup) {
 				equal(stopped, false);
 				equal(methods.includes("workspace.close"), false);
 				equal(
@@ -776,9 +780,159 @@ describe("private host attached-client shutdown", () => {
 				equal(stopped, !other);
 				equal(methods.includes("workspace.close"), other);
 			}
-			if (!reattached) await follower;
+			if (!reattached && !sshHangup) await follower;
 		});
 	}
+
+	it("SSH relaunch detaches a live SSH holder to rejoin, local launch does not hijack it, stuck SSH refuses with kill -HUP, and SIGTERM stops hosted PanCode", {
+		timeout: 15_000,
+		skip: process.platform === "win32",
+	}, async (t) => {
+		const scratch = mkdtempSync(join(tmpdir(), "host-ssh-rejoin-"));
+		const socketPath = join(tmpdir(), `${SESSION}.sock`);
+		const binary = join(scratch, "client");
+		const program = join(scratch, "client.mjs");
+		writeFileSync(
+			program,
+			[
+				'import { createConnection } from "node:net";',
+				'if (process.argv[2] === "pane") process.exit(0);',
+				"const socket = createConnection(process.env.HERDR_SOCKET_PATH);",
+				'socket.on("connect", () => socket.write(JSON.stringify({ method: "test.attach" }) + "\\n"));',
+				'socket.on("end", () => process.exit(0));',
+				'process.on("SIGHUP", () => { socket.end(); process.exit(0); });',
+			].join("\n"),
+		);
+		writeFileSync(
+			binary,
+			`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
+			{ mode: 0o755 },
+		);
+		let workspace = true;
+		let tokens: Record<string, string> = { pancode_workspace: "00000000-0000-0000-0000-000000000000" };
+		let stopped = false;
+		let hostedExitedBeforeStop = false;
+		let hostedRef: ReturnType<typeof spawn> | null = null;
+		const server = createServer((socket) => {
+			let pending = "";
+			socket.on("data", (chunk) => {
+				pending += chunk.toString();
+				if (!pending.includes("\n")) return;
+				const request = JSON.parse(pending.trim());
+				if (request.method === "test.attach") return;
+				let result: unknown = {};
+				const pane = () => ({ pane_id: "w1:p1", tab_id: "t1", workspace_id: "w1", cwd: scratch, tokens: { ...tokens } });
+				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
+				if (request.method === "workspace.list") result = { workspaces: workspace ? [{ workspace_id: "w1" }] : [] };
+				if (request.method === "pane.list") result = { panes: workspace ? [pane()] : [] };
+				if (request.method === "workspace.create") {
+					workspace = true;
+					result = { workspace: { workspace_id: "w1" }, root_pane: pane() };
+				}
+				if (request.method === "pane.report_metadata") tokens = { ...tokens, ...request.params.tokens };
+				if (request.method === "server.stop") {
+					hostedExitedBeforeStop = hostedRef?.exitCode === 143;
+					stopped = true;
+					workspace = false;
+					server.close();
+				}
+				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
+			});
+		});
+		const spawned: Array<ReturnType<typeof spawn>> = [];
+		t.after(async () => {
+			for (const child of spawned) {
+				try {
+					child.kill("SIGKILL");
+				} catch {}
+			}
+			if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+			rmSync(socketPath, { force: true });
+			rmSync(`${workspacePidStem(socketPath)}w1_p1`, { force: true });
+			rmSync(scratch, { recursive: true, force: true });
+		});
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+		const platform = {
+			hostLayout: () => ({
+				socketPath,
+				herdrArgs: [],
+				hostEnv: { HERDR_SOCKET_PATH: socketPath },
+				configPath: join(scratch, "config.toml"),
+				shell: { defaultShell: null, shellMode: "non_login" as const },
+				sessionFile: join(scratch, "session.json"),
+				disposableDirs: [],
+				cleanupArgs: null,
+			}),
+			paneLaunch: () => ({ env: {}, line: "" }),
+			detach: (child: import("node:child_process").ChildProcess) => child.kill("SIGHUP"),
+			afterClientExit: () => undefined,
+		};
+		const opts = (ssh = false) => ({
+			herdrPath: binary,
+			herdrVersion: "fixture",
+			nested: false,
+			...(ssh ? { ssh: true } : {}),
+			outputStyle: "standard" as const,
+			cwd: scratch,
+			pancodeArgv: ["unused"],
+			platform,
+		});
+
+		// 1. A local launch must NOT hijack an SSH-held session.
+		const holder = spawn(
+			process.execPath,
+			["-e", 'process.on("SIGHUP", () => process.exit(129)); setInterval(() => {}, 1000);'],
+			{
+				stdio: "ignore",
+			},
+		);
+		spawned.push(holder);
+		await sleep(100);
+		tokens.pancode_launcher = `${holder.pid}:${processBirthToken(holder.pid) ?? ""}:ssh`;
+		equal((await launchWorkspace(opts(false))).status, "fallback");
+		equal(holder.exitCode, null, "local launch must not signal an SSH holder");
+
+		// 2. An SSH relaunch detaches the live SSH holder via SIGHUP and rejoins.
+		const beforeHup = new Set(process.listeners("SIGHUP"));
+		const rejoin = launchWorkspace(opts(true));
+		equal(await new Promise((resolve) => holder.once("exit", resolve)), 129);
+		while (!process.listeners("SIGHUP").some((handler) => !beforeHup.has(handler))) await sleep(20);
+		process.listeners("SIGHUP").find((handler) => !beforeHup.has(handler))?.("SIGHUP");
+		equal((await rejoin).status, "closed");
+		equal(stopped, false);
+
+		// 3. A stuck SSH holder that ignores SIGHUP refuses clearly with kill -HUP.
+		const stuck = spawn(process.execPath, ["-e", 'process.on("SIGHUP", () => {}); setInterval(() => {}, 1000);'], {
+			stdio: "ignore",
+		});
+		spawned.push(stuck);
+		await sleep(100);
+		tokens.pancode_launcher = `${stuck.pid}:${processBirthToken(stuck.pid) ?? ""}:ssh`;
+		const refused = await launchWorkspace(opts(true));
+		equal(refused.status, "refused");
+		if (refused.status === "refused") match(refused.reason, new RegExp(`kill -HUP ${stuck.pid}`));
+
+		// 4. Ending a created session (SIGTERM) stops the hosted PanCode PID before server.stop.
+		workspace = false;
+		tokens = {};
+		hostedRef = spawn(
+			process.execPath,
+			["-e", 'process.on("SIGTERM", () => process.exit(143)); setInterval(() => {}, 1000);'],
+			{
+				stdio: "ignore",
+			},
+		);
+		spawned.push(hostedRef);
+		await sleep(100);
+		writeFileSync(`${workspacePidStem(socketPath)}w1_p1`, `${hostedRef.pid}:${processBirthToken(hostedRef.pid) ?? ""}`);
+		const beforeTerm = new Set(process.listeners("SIGTERM"));
+		const endRun = launchWorkspace(opts(false));
+		while (!process.listeners("SIGTERM").some((handler) => !beforeTerm.has(handler))) await sleep(20);
+		process.listeners("SIGTERM").find((handler) => !beforeTerm.has(handler))?.("SIGTERM");
+		await endRun;
+		equal(stopped, true);
+		equal(hostedExitedBeforeStop, true, "hosted PanCode must be stopped before server.stop");
+	});
 });
 
 describe("private host after the PanCode pane's shell exits", () => {

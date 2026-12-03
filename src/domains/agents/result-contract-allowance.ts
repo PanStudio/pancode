@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { INTERNAL_HELPER_RESULT_KINDS } from "../../lib/worker-wire/protocol.js";
-import { isHoareResultContract, type ResultContract } from "./result-contract-types.js";
+import type { ResultContract } from "./result-contract-types.js";
 
 /** Shared acceptance/capture ceiling: a worker may not accept a result the parent cannot retain. */
 export const STRUCTURED_HELPER_RESULT_MAX_BYTES = 32_768;
@@ -84,9 +84,13 @@ export function withResultSummaryAllowance(contract: ResultContract, maxSummaryB
  */
 export function resultContractOutputBytes(contract: ResultContract | null | undefined): number | null {
 	if (contract === null || contract === undefined) return null;
-	if (isHoareResultContract(contract)) return 32_768;
-	if (contract.kind !== "mutation-report" && (INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(contract.kind))
+	if (
+		contract.kind === "review-verdict" ||
+		contract.kind === "verifier-report" ||
+		(contract.kind !== "mutation-report" && (INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(contract.kind))
+	) {
 		return STRUCTURED_HELPER_RESULT_MAX_BYTES;
+	}
 	if (contract.kind !== "mutation-report") return null;
 	return (
 		2 * resultSummaryMaxBytes(contract) + 2 * RESULT_COMMIT_MESSAGE_MAX_BYTES + RESULT_OUTPUT_ENVELOPE_HEADROOM_BYTES
