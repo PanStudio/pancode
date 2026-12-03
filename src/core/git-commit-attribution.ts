@@ -1002,7 +1002,7 @@ function committerIdent(cwd: string, env: NodeJS.ProcessEnv, now = Date.now()): 
  * the author: an author is already chosen in the environment, or no
  * configured committer identity resolves (PanCode never drops the human), or
  * the committer is PanCode itself. Does not consult the setting or the process
- * mode; see {@link autonomousLandAuthorship}.
+ * mode; see {@link landCommitAttribution}.
  */
 export function resolvePancodeCommitAuthorship(
 	cwd: string,
@@ -1016,37 +1016,25 @@ export function resolvePancodeCommitAuthorship(
 }
 
 /**
- * Authorship for a commit PanCode makes in process when it lands dispatched work
- * (task worktree commits and merges, `fleet land`). Only autonomous runs
- * (headless, worker, scheduled job) author as PanCode under `auto`; interactive
- * landings keep the operator as author with PanCode trailers.
- */
-export function autonomousLandAuthorship(
-	cwd: string,
-	source: NodeJS.ProcessEnv = process.env,
-): PancodeCommitAuthorship | null {
-	if (!gitCommitAttributionEnabled(source) || autonomousCommitAuthor(source) !== "pancode") return null;
-	return resolvePancodeCommitAuthorship(cwd, source);
-}
-
-/**
- * Attribute a commit message produced by an in-process land path (which bypasses
- * the managed commit-msg hook). Autonomous landings under `auto` author as
+ * Authorship and attributed message for an in-process land commit (which
+ * bypasses the managed commit-msg hook). Autonomous runs under `auto` author as
  * PanCode with the human co-author; interactive or `human` landings keep the
- * operator as author and carry PanCode's Assisted-by and Co-authored-by trailers
- * when attribution is enabled.
+ * operator as author and carry PanCode's Assisted-by and Co-authored-by
+ * trailers when attribution is enabled.
  */
-export function attributeLandCommitMessage(
+export function landCommitAttribution(
+	cwd: string,
 	message: string,
-	authorship: PancodeCommitAuthorship | null,
-	source: NodeJS.ProcessEnv = process.env,
-): string {
-	if (authorship !== null) return attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human });
-	return attributeCommitMessage(
-		message,
-		{ materiallyAssisted: true, materiallyAuthored: true },
-		gitCommitAttributionEnabled(source),
-	);
+): { authorship: PancodeCommitAuthorship | null; message: string } {
+	const enabled = gitCommitAttributionEnabled();
+	const authorship = enabled && autonomousCommitAuthor() === "pancode" ? resolvePancodeCommitAuthorship(cwd) : null;
+	return {
+		authorship,
+		message:
+			authorship !== null
+				? attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human })
+				: attributeCommitMessage(message, { materiallyAssisted: true, materiallyAuthored: true }, enabled),
+	};
 }
 
 function applyPancodeAuthor(env: NodeJS.ProcessEnv, authorship: PancodeCommitAuthorship): void {

@@ -14,7 +14,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
-import { attributeLandCommitMessage, autonomousLandAuthorship } from "../core/git-commit-attribution.js";
+import { landCommitAttribution } from "../core/git-commit-attribution.js";
 import { copyGitIndex } from "../core/git-index-copy.js";
 import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
@@ -353,19 +353,14 @@ export function executeTaskLand(
 			const commit =
 				plan.mode === "squash" ? squashCommit(plan, source, options.message) : { message: options.message, env: {} };
 			// A single-commit squash keeps that commit's author and trailers; any other landing commit applies land attribution.
-			const preserveCommit = Object.keys(commit.env).length > 0;
-			const authorship = preserveCommit ? null : autonomousLandAuthorship(plan.root);
 			const landingMessage = commit.message ?? `Merge branch '${plan.branch}'`;
+			const { authorship, message } =
+				Object.keys(commit.env).length > 0
+					? { authorship: null, message: landingMessage }
+					: landCommitAttribution(plan.root, landingMessage);
 			landing = git(
 				plan.root,
-				[
-					...hostCommitIdentity(plan.root, COMMIT_IDENTITY),
-					"commit-tree",
-					plan.tree,
-					...parents,
-					"-m",
-					preserveCommit ? landingMessage : attributeLandCommitMessage(landingMessage, authorship),
-				],
+				[...hostCommitIdentity(plan.root, COMMIT_IDENTITY), "commit-tree", plan.tree, ...parents, "-m", message],
 				authorship === null ? commit.env : { ...commit.env, ...authorship.env },
 			);
 		}
