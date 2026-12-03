@@ -22,6 +22,7 @@ import { callChangesTree } from "../../src/domains/safety/index.js";
 import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
 import {
 	type CreateLoopGuardRegistrationOptions,
+	callReadWidth,
 	callRepeatsAsRead,
 	createLoopGuardRegistration,
 	INTERACTIVE_LOOP_BLOCK_BUDGET,
@@ -847,7 +848,7 @@ test("loop guard read coverage: a grep between rereads keeps the count, a fold f
 test("read-streak decision gate: an unattended streak past every note refuses reads, then halts the run (X7)", () => {
 	const stalls: string[] = [];
 	const rule = createReadStreakRegistration({
-		classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: callChangesTree },
+		classifiers: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree: callChangesTree },
 		workspaceRoot: () => process.cwd(),
 		stall: (detail) => stalls.push(detail),
 	});
@@ -937,7 +938,7 @@ function never(): never {
 test("read-streak counts a multi-path read as one batched round, not a run of single reads (313)", async () => {
 	const notes: Array<"ladder" | "serial" | null> = [];
 	const streak = createReadStreakRegistration({
-		classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: callChangesTree },
+		classifiers: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree: callChangesTree },
 		workspaceRoot: () => process.cwd(),
 		observer: {
 			observeReadStreak: (step) => {

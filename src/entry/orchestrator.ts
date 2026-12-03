@@ -45,6 +45,7 @@ import {
 	setProtectedModelsProvider,
 } from "../engine/apis/residency.js";
 import {
+	callReadWidth,
 	callRepeatsAsRead,
 	createLoopGuardRegistration,
 	INTERACTIVE_LOOP_BLOCK_BUDGET,
@@ -322,6 +323,7 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		buildBanner,
 		BUILTIN_SLASH_COMMANDS,
 		BUILTIN_SLASH_NAMES,
+		callReadWidth,
 		callRepeatsAsRead,
 		clampThinkingLevel,
 		createAcpElicitationChannel,

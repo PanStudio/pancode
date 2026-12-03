@@ -29,7 +29,7 @@ import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
-import { callRepeatsAsRead } from "../../src/engine/loop-guard.js";
+import { callReadWidth, callRepeatsAsRead } from "../../src/engine/loop-guard.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import type { TurnOutcomeRecord } from "../../src/lib/turn-control/index.js";
@@ -560,6 +560,7 @@ it("exploration notes settle acted, ignored and moot, and the turn records its r
 					workspaceRoot: () => scratch.dir,
 					readStreak: {
 						repeatsAsRead: callRepeatsAsRead,
+						readWidth: callReadWidth,
 						changesTree: sessionChangesTree(() => ({ safety: { scratchRoots: [scratchRoot] } })),
 					},
 					readStreakObserver: collector,
