@@ -16,7 +16,6 @@ import {
 import {
 	agentLedgerFlows,
 	type LedgerBoardRef,
-	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
 	runOnBoard,
@@ -388,11 +387,8 @@ export async function collectRuns(
 	const board =
 		ledgerBoard === null
 			? null
-			: renderAgentLedgerSection(ledgerBoard, {
-					assignments: projectLedgerAssignments(ledgerRuns, readRun),
-					// Each run's answer is printed with its run, so its findings are not repeated on the board.
-					answered: projectReceiptFindings(ledgerRuns, readRun),
-				});
+			: // Each run's answer is printed with its run, so its findings are not repeated on the board.
+				renderAgentLedgerSection(ledgerBoard, projectReceiptFindings(ledgerRuns, readRun));
 	// The batch is only reported collected when the durable mark actually
 	// persisted; on failure it stays open for a later collect and the result
 	// says so instead of pretending.

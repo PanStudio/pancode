@@ -3,6 +3,7 @@
 import { BASH_HARD_CAP_BYTES } from "../core/bash-exec.js";
 import { type ToolName, ToolNames } from "../core/tool-names.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
+import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { BASH_DEFAULT_RESULT_DISPOSITION } from "./bash.js";
 import { DATA_OBSERVATION_SELF_CAP_BYTES, STORE_OBSERVATION_SELF_CAP_BYTES } from "./gateway/caps.js";
 import { OBSERVATION_POLICY_SLACK_BYTES, OBSERVE_SELF_CAPS } from "./observation.js";
@@ -37,6 +38,14 @@ const observePolicy = (selfCapBytes: number, followUpHint: string) =>
 
 const summaryPolicy = (followUpHint: string) =>
 	({ kind: "summary", maxBytes: 16_384, followUpHint }) satisfies ToolMetadata["resultSizePolicy"];
+
+// A batch result fits itself to BATCH_RESULT_BYTES and leaves every cut run a pointer to its answer; the 16KB
+// backstop cut it again, blind, and dropped the last runs with no way back to them.
+const batchResultPolicy = (followUpHint: string) =>
+	({
+		...summaryPolicy(followUpHint),
+		maxBytes: policyCap(BATCH_RESULT_BYTES),
+	}) satisfies ToolMetadata["resultSizePolicy"];
 
 const exactMutationPolicy = {
 	kind: "exact",
@@ -403,7 +412,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			},
 		],
 		uiLabel: "Dispatch",
-		resultSizePolicy: summaryPolicy(
+		resultSizePolicy: batchResultPolicy(
 			"Use the dispatch run records or ask a narrower worker follow-up for omitted output.",
 		),
 		// No hint: the Tool Contract's inventory line already says when
@@ -441,7 +450,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			{ goal: "List existing worker runs and results without starting a worker", args: { mode: "list" }, startup: true },
 		],
 		uiLabel: "Monitor",
-		resultSizePolicy: summaryPolicy("Use monitor(mode=record) for full details."),
+		resultSizePolicy: batchResultPolicy("Use monitor(mode=record) for full details."),
 	},
 	[ToolNames.Steer]: {
 		objective: "Guide or cancel a running dispatched worker.",
