@@ -1315,7 +1315,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 			cwd: fx.root,
 		});
 		strictEqual(refusedTokens.kind, "error");
-		match(refusedTokens.message, /envelope\.tokens \(3\) must be at least the candidate run count \(4\)/u);
+		match(refusedTokens.message, /envelope\.tokens \(3\) must allow at least 1 token per run \(4 runs\)/u);
 		const result = await withTelemetryContext(
 			{ sessionId: "compete-team-s2", agent: { role: "main", id: "compete-team-s2" } },
 			() =>
