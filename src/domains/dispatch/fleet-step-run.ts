@@ -135,30 +135,21 @@ export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDe
 }
 
 /**
- * Typed scope for one fleet step, drawn from the boundary its playbook already
- * declared and the scope the run's caller declared for every step. Empty when
- * neither declared anything for this position, which without a caller's scope
- * is every step of a playbook below version 4 and every readonly step: those keep
- * the prose inference path rather than being handed an empty declaration that
- * would silently switch off path-scoped rule selection for them.
- *
- * The caller's write roots are scope here, as the playbook's own `writes:` are
- * (run-agent.ts): the playbook holds the write boundary, and a call cannot move it.
- *
- * A playbook whose declared paths do not survive the boundary grammar is a
- * compile-time authoring bug, not a dispatch-time one, so a malformed entry
- * falls back to inference here rather than aborting a run mid-wave; the
- * playbook loader is the surface that refuses it.
+ * Typed scope for one fleet step: the boundary its playbook declared (`writes:`) and the scope the run's caller
+ * declared for every step. Both arrive as scope, write roots included: the playbook holds the write boundary, and a
+ * call cannot move it. A step neither names a path for (a playbook below version 4 or a readonly step, under a call
+ * that declared nothing or an empty intent) keeps the prose inference path: any declaration, even an empty one,
+ * switches it off (path-scope.ts). A malformed playbook path falls back to inference too; the playbook loader is the
+ * surface that refuses it, not a run mid-wave.
  */
 export function fleetStepIntent(
-	writes: ReadonlyArray<string> | undefined,
-	declared: DispatchIntent | undefined,
+	writes: ReadonlyArray<string> = [],
+	declared?: DispatchIntent,
 ): Pick<DispatchRequest, "intent"> {
-	if (declared === undefined && (writes === undefined || writes.length === 0)) return {};
-	const built = declaredScopeIntent({
-		readRoots: declared?.readRoots ?? [],
-		relevantPaths: [...(declared?.relevantPaths ?? []), ...(declared?.writeRoots ?? []), ...(writes ?? [])],
-	});
+	const readRoots = declared?.readRoots ?? [];
+	const relevantPaths = [...(declared?.relevantPaths ?? []), ...(declared?.writeRoots ?? []), ...writes];
+	if (readRoots.length === 0 && relevantPaths.length === 0) return {};
+	const built = declaredScopeIntent({ readRoots, relevantPaths });
 	return built.ok ? { intent: built.intent } : {};
 }
 

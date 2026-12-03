@@ -50,9 +50,8 @@ const PLAYBOOK_FIELDS: ReadonlySet<string> = new Set(["name", "vars", "preview",
 const SHAPE = 'playbook={"name":"<playbook>","vars":{"task":"<text>"}}';
 
 /**
- * A playbook call's `intent`, the object a dispatch takes, applied to every step as declared scope. The playbook holds
- * each step's write boundary, checks and outputs, so a call that names its own checks or outputs is told so instead
- * of having them dropped.
+ * A playbook call's `intent`: every step's declared scope. The playbook holds each step's write boundary, checks and
+ * outputs, so a call naming checks or outputs is refused instead of having them dropped.
  */
 function playbookIntent(raw: unknown): { ok: true; intent?: DispatchIntent } | { ok: false; message: string } {
 	if (raw === undefined) return { ok: true };
@@ -296,7 +295,7 @@ function playbookPreviewText(ref: PlaybookRef, text: string): string {
 		`playbook ${ref.name}: preview only; nothing was started.`,
 		text,
 		"",
-		`start it with dispatch(playbook=${call}); the operator approves this card first`,
+		`start it with dispatch(playbook=${call})${ref.intent !== undefined ? " and this call's intent" : ""}; the operator approves this card first`,
 	].join("\n");
 }
 

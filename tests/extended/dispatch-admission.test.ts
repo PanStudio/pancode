@@ -936,8 +936,11 @@ describe("dispatch admission boundary", () => {
 			// The call's intent is every step's declared scope, sealed with the plan, so no step reads its scope out of
 			// the task prose. The playbook keeps its own write boundary, checks and outputs: write roots arrive as scope
 			// and a named check is refused.
-			const scoped = (intent: Record<string, unknown>) =>
-				registry.invoke({ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } }, intent } });
+			const scoped = (intent: Record<string, unknown>, playbook: Record<string, unknown> = {}) =>
+				registry.invoke({
+					tool: "dispatch",
+					args: { playbook: { name: "survey", vars: { task: "the parser" }, ...playbook }, intent },
+				});
 			strictEqual(previewed.at(-1)?.intent, undefined);
 			ok((await scoped({ read_roots: ["docs"], write_roots: ["src"], relevant_paths: ["src/parser"] })).kind === "ok");
 			deepStrictEqual(launched[2]?.preview.intent?.writeRoots, ["src"]);
@@ -945,6 +948,13 @@ describe("dispatch admission boundary", () => {
 			deepStrictEqual([sent?.readRoots, sent?.writeRoots, sent?.relevantPaths], [["docs"], [], ["src", "src/parser"]]);
 			match(JSON.stringify(await scoped({ verification: [{ check: "test" }] })), /so omit verification/u);
 			strictEqual(launched.length, 3);
+			// An intent naming no path leaves the step its inferred scope: an empty declaration would switch inference off.
+			ok((await scoped({ verification: [] })).kind === "ok");
+			strictEqual(previewed.at(-1)?.intent, undefined);
+			// The intent is part of the card, so a preview's start call names it.
+			const shown = await scoped({ read_roots: ["docs"] }, { preview: true });
+			ok(shown.kind === "ok" && shown.result.kind === "ok");
+			match(shown.result.output, /\) and this call's intent;/u);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			await bundle.extension.stop?.();

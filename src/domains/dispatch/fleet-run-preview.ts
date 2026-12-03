@@ -154,7 +154,7 @@ export interface FleetRunPreviewInput {
 		profile?: string;
 		ledger?: DispatchRequest["ledger"];
 	}) => FleetRunPreviewRoute | null;
-	/** Scope the caller declares for every step, such as a `dispatch(playbook=..., intent=...)` call's. */
+	/** Scope the caller declares for every step, such as a `dispatch(playbook=..., intent=...)` call's; a resume keeps its run's. */
 	intent?: DispatchIntent;
 	/** Playbook and registry loaders, overridable so tests project a fixture. */
 	load?: (workspaceRoot: string, name: string) => { playbook: Playbook; commands: PlaybookCommandRegistry | null };
@@ -262,6 +262,8 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 		return fail();
 	}
 	const ledger = hasConcurrentAgentSteps(plan) ? { id: "fleet-preview", collective: "c1", task: "t1" } : undefined;
+	const record = input.resume === undefined ? null : (input.readRun ?? readFleetRun)(input.resume);
+	const intent = input.intent ?? record?.intent;
 	const routes = new Map<string, FleetRunPreviewRoute>();
 	if (input.resolveRoute !== undefined) {
 		for (const step of plan.steps) {
@@ -272,7 +274,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					agentId: step.agentId,
 					task: step.task,
 					scope: step.scope,
-					...fleetStepIntent(step.writes, input.intent),
+					...fleetStepIntent(step.writes, intent),
 					...(ledger !== undefined ? { ledger } : {}),
 					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { profile: step.profile } : {}),
@@ -303,7 +305,6 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 	// approves the exact prefix that will be replayed, on every surface.
 	let resume: FleetRunPreview["resume"];
 	if (input.resume !== undefined) {
-		const record = (input.readRun ?? readFleetRun)(input.resume);
 		if (record === null) {
 			diagnostics.push(`resume run '${input.resume}' was not found in the durable fleet ledger`);
 		} else {
@@ -425,7 +426,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 			// Ceilings belong to the approved plan; live session spend is re-checked for admissibility on compile
 			// rather than invalidating an approval when the turn that proposed the playbook finishes folding its own cost.
 			budget: { ceilingUsd: budget.ceilingUsd, playbookUsd: budget.playbookUsd },
-			...(input.intent !== undefined ? { intent: input.intent } : {}),
+			...(intent !== undefined ? { intent } : {}),
 			// Absent for a fresh run, so its approval identity is unchanged.
 			...(resume !== undefined
 				? {
@@ -451,7 +452,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 			commands,
 			task,
 			...(resume !== undefined ? { resume } : {}),
-			...(input.intent !== undefined ? { intent: input.intent } : {}),
+			...(intent !== undefined ? { intent } : {}),
 		},
 	};
 }

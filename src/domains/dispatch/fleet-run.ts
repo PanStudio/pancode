@@ -294,6 +294,7 @@ async function runFleetHoldingWorkspace(
 		endedAt: null,
 		resumedFrom: input.resume?.record.id ?? null,
 		...(place.taskWorktree !== undefined ? { worktree: place.taskWorktree } : {}),
+		...(input.intent !== undefined ? { intent: input.intent } : {}),
 		steps: [...replayed].map(([stepId, result]) => ({ stepId, result })),
 	};
 	// The digest of the last root record bytes this run wrote, which the final
