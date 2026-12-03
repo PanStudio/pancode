@@ -304,7 +304,8 @@ export interface ToolInvokeOptions {
 	turnConstraints?: TurnConstraints;
 	/**
 	 * Host-owned, finish only: whether this user turn already carries reply text (`state.turnReplied` or the call's own
-	 * assistant message via `replySegment`). Absent refuses fail-closed so no other caller can admit a bare finish.
+	 * assistant message via `replySegment`), so finish ends the turn. Absent or false, finish records its declaration and
+	 * asks for the reply instead (#316).
 	 */
 	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */

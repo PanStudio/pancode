@@ -17,7 +17,9 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
  * The main agent's completion declaration (fleet design 4.3). The model writes its reply text and calls `finish` alone
- * in the same response; the result ends the turn (`terminate`), so no further round is spent. The declaration is the
+ * in the same response; the result ends the turn (`terminate`), so no further round is spent. A `finish` in a user turn
+ * with no reply text yet still records its declaration, and its result asks for the reply instead of ending the turn
+ * (#316): the next text-only response is the reply and ends the turn, on every route. The declaration is the
  * typed signal every reader takes: the run envelope, `run --exit-code`, the finish gate and the open-tasks nudge. It is
  * never read from the reply text. The tool is pure: the tool_call and tool_result pair in the session ledger is its
  * whole effect.
@@ -106,8 +108,8 @@ function unattendedTurn(turn: {
 	return turn.promptOrigin !== "operator" && turn.promptOrigin !== "peer";
 }
 
-export const FINISH_WITHOUT_REPLY_REFUSAL =
-	"Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user as text first; then, in that same response, call finish as the only tool call.";
+/** What a declaration recorded before any reply asks for (#316); the reply that follows ends the turn. */
+export const FINISH_REPLY_REQUEST = "No reply has reached the operator yet: write it now as text, with no tool call.";
 
 /** What a declaration's result says: its state and how many limitations it records. */
 function declarationText(completion: CompletionDeclaration): string {
@@ -179,7 +181,7 @@ export const finishTool: ToolSpec = {
 	// tools": 10 of 18 headless "hi" runs called finish, and gemini-4-carbon spent 154 s and 10.7k reasoning
 	// tokens on "hi" deciding which rule won (lab 2026-11-22).
 	description:
-		"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. Your reply must state only what is done and what is left for the user, never promise further work you will do next. finish adds no text of its own and ends the turn.",
+		"After tool work, declare how the turn ended (done, partly_done, or not_done) with finish as the only tool call, beside your reply; without one, finish asks for it. A text-only reply that called no tool skips finish. Your reply states only what is done and what is left for the user, never further work you will do next.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		limitations: Type.Optional(
@@ -200,12 +202,17 @@ export const finishTool: ToolSpec = {
 				kind: "error",
 				message: `finish: state must be one of ${COMPLETION_STATES.join(", ")}, each limitation needs what and why (${COMPLETION_LIMITATION_REASONS.join(", ")}), and unverified and remaining are string arrays`,
 			};
-		// Fail closed when absent or false: finish never runs or declares without reply text in this user turn.
-		if (options?.finishReplied !== true)
-			return { kind: "error", message: FINISH_WITHOUT_REPLY_REFUSAL, details: { refusal: { kind: "no_reply" } } };
 		// M-37: a finish call that runs proves the tools are open, so a limitation saying they are gone is false.
 		if (completion.limitations.some((entry) => claimsToolsGone(entry.what)))
 			return { kind: "error", message: `finish: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
+		// #316: with no reply in this user turn (or no host word on it), the declaration stands and the turn waits for the
+		// reply, so the call is never a wasted round and the turn still ends on text the operator reads.
+		if (options?.finishReplied !== true)
+			return {
+				kind: "ok",
+				output: `${declarationText(completion)}${FINISH_REPLY_REQUEST}\n`,
+				details: { completion, replyPending: true },
+			};
 		return {
 			kind: "ok",
 			output: declarationText(completion),
