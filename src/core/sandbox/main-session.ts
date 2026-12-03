@@ -1353,6 +1353,7 @@ function planMainSandboxLaunch(
 					policy.secretRoots.workspace,
 					...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
 				],
+				ownRoots: [policy.secretRoots.workspace],
 				scratchRoots: policy.secretRoots.scratchRoots,
 			},
 			baseMasks,

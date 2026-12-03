@@ -577,7 +577,7 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 	try {
 		// 1. Slow git (0.3 s/call) exhausts the 2 s shared budget: own root keeps git, all 14 siblings fail closed on depth-7 and late siblings fail closed on count-cap (>2,000 dirs).
 		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`);
-		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings] });
+		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings], ownRoots: [own] });
 		strictEqual(covers(slow.masks, join(own, deepRel, ".env")), true);
 		strictEqual(covers(slow.masks, join(own, deepRel, "tracked.txt")), false);
 		for (const [i, wt] of siblings.entries()) {
@@ -586,37 +586,54 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 				strictEqual(covers(slow.masks, join(wt, countRel, ".env")), true, `${wt} count-cap .env must be masked`);
 		}
 
-		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside a work tree also fails closed.
+		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside a sibling work tree fails closed,
+		// while a slow-git own root with 40 depth-6 tracked dirs keeps its own source readable.
 		invalidateWorkspaceSecretScans();
 		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) exit 1 ;; esac\nexec "${realGit}" "$@"\n`);
-		const failed = discoverSecretMasks({ workspaceRoots: [own] });
-		strictEqual(covers(failed.masks, join(own, deepRel, ".env")), true);
-		strictEqual(covers(failed.masks, join(own, countRel, ".env")), true);
+		const failedSib = discoverSecretMasks({ workspaceRoots: [siblings[10] as string] });
+		strictEqual(covers(failedSib.masks, join(siblings[10] as string, deepRel, ".env")), true);
+		strictEqual(covers(failedSib.masks, join(siblings[10] as string, countRel, ".env")), true);
 
-		// 3. Wide siblings hitting >512 raw fallback folders under exit-1 git collapse per root and
-		// never starve a real untracked .env in a later sibling.
-		const wideRoots: string[] = [];
-		for (let w = 0; w < 3; w += 1) {
+		const javaOwn = join(root, "java-own");
+		execFileSync("git", ["worktree", "add", "-q", "-b", "java-own", javaOwn], { cwd: repo });
+		for (let m = 0; m < 40; m += 1) {
+			const pkg = join(javaOwn, "src", "main", "java", "com", "acme", `m${m}`);
+			mkdirSync(pkg, { recursive: true });
+			writeFileSync(join(pkg, "App.java"), `class App${m} {}\n`);
+		}
+		writeFileSync(join(javaOwn, ".env"), "JAVA_OWN=1\n");
+		invalidateWorkspaceSecretScans();
+		const ownJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn], ownRoots: [javaOwn] });
+		strictEqual(covers(ownJavaScan.masks, join(javaOwn, ".env")), true);
+		strictEqual(covers(ownJavaScan.masks, join(javaOwn, "src", "main", "java", "com", "acme", "m39", "App.java")), false);
+
+		// 3. >=17 wide siblings x 25 fallback folders under exit-1 git (>512 raw masks) collapse trailing
+		// sibling roots to whole-directory masks, keeping total masks <= 512 and every secret covered.
+		const manySiblings: string[] = [];
+		for (let w = 0; w < 22; w += 1) {
 			const wt = join(root, `wide-${w}`);
 			execFileSync("git", ["worktree", "add", "-q", "-b", `wide-${w}`, wt], { cwd: repo });
-			for (let g = 0; g < 10; g += 1) {
-				for (let c = 0; c < 21; c += 1) {
-					mkdirSync(join(wt, `g${g}`, "d2", "d3", "d4", "d5", "d6", `c${c}`), { recursive: true });
-				}
+			for (let g = 0; g < 25; g += 1) {
+				mkdirSync(join(wt, `g${g}`, "d2", "d3", "d4", "d5", "d6", "d7"), { recursive: true });
 			}
-			writeFileSync(join(wt, "g9", "d2", "d3", "d4", "d5", "d6", "c20", ".env"), `WIDE=${w}\n`);
-			wideRoots.push(wt);
+			writeFileSync(join(wt, "g24", "d2", "d3", "d4", "d5", "d6", "d7", ".env"), `WIDE=${w}\n`);
+			manySiblings.push(wt);
 		}
 		const lastSibling = join(root, "wide-last");
 		execFileSync("git", ["worktree", "add", "-q", "-b", "wide-last", lastSibling], { cwd: repo });
 		writeFileSync(join(lastSibling, ".env"), "LAST=1\n");
 		invalidateWorkspaceSecretScans();
-		const wideScan = discoverSecretMasks({ workspaceRoots: [...wideRoots, lastSibling] });
-		strictEqual(covers(wideScan.masks, join(lastSibling, ".env")), true);
-		for (const wt of wideRoots) {
-			strictEqual(covers(wideScan.masks, join(wt, "g9", "d2", "d3", "d4", "d5", "d6", "c20", ".env")), true);
-		}
+		const wideScan = discoverSecretMasks({
+			workspaceRoots: [javaOwn, ...manySiblings, lastSibling],
+			ownRoots: [javaOwn],
+		});
+		strictEqual(wideScan.maskLimitHit, false);
 		ok(wideScan.masks.length <= 512, `expected collapsed masks <= 512, got ${wideScan.masks.length}`);
+		strictEqual(covers(wideScan.masks, join(javaOwn, "src", "main", "java", "com", "acme", "m39", "App.java")), false);
+		strictEqual(covers(wideScan.masks, join(lastSibling, ".env")), true);
+		for (const wt of manySiblings) {
+			strictEqual(covers(wideScan.masks, join(wt, "g24", "d2", "d3", "d4", "d5", "d6", "d7", ".env")), true);
+		}
 	} finally {
 		process.env.PATH = prevPath;
 	}

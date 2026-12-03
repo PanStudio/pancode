@@ -29,7 +29,7 @@ import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
 import { missingBaselineLine } from "./seccomp.js";
-import { discoverSecretMasks } from "./secret-files.js";
+import { discoverSecretMasks, SECRET_MASK_LIMIT } from "./secret-files.js";
 import { holdStartupMountPoints, type StartupPathProtection, startupPathProtection } from "./startup-paths.js";
 import type {
 	SandboxAvailability,
@@ -699,11 +699,16 @@ export function workerSpawnMasks(
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
-	return [
-		...base,
-		...(config !== null ? [config] : []),
-		...discoverSecretMasks({ workspaceRoots: workerSecretRoots(policy) }, base).masks,
-	];
+	const scan = discoverSecretMasks(
+		{ workspaceRoots: workerSecretRoots(policy), ownRoots: workerSecretRoots(policy, false) },
+		base,
+	);
+	if (scan.maskLimitHit) {
+		throw new Error(
+			`sandbox: secret mask limit exceeded (${scan.totalMasksRequired ?? scan.masks.length} > ${SECRET_MASK_LIMIT}); refusing to spawn without masking the worker's workspace`,
+		);
+	}
+	return [...base, ...(config !== null ? [config] : []), ...scan.masks];
 }
 
 /**

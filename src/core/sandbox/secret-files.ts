@@ -24,13 +24,12 @@ import type { SandboxMaskedPath } from "./types.js";
  */
 
 /**
- * Individual-mask budget before discovery collapses overflow roots to whole-directory
- * masks so bubblewrap's argv and Seatbelt's profile stay bounded without leaving
- * secret candidates unmasked.
+ * Individual-mask budget before discovery collapses non-own overflow roots to
+ * whole-directory masks so bubblewrap's argv and Seatbelt's profile stay bounded.
+ * Own roots never collapse; if masks still exceed this cap, `maskLimitHit` is
+ * set so worker launches refuse rather than dropping masks or blanking cwd.
  */
-const SECRET_MASK_LIMIT = 512;
-/** Per-root ceiling on fail-closed fallback frontier masks before collapsing to top-level folders or the root. */
-const FALLBACK_MASKS_PER_ROOT = 32;
+export const SECRET_MASK_LIMIT = 512;
 /** Directory levels below a root a scan descends. */
 const SCAN_DEPTH = 6;
 /**
@@ -43,11 +42,9 @@ const SCAN_DEPTH = 6;
 const WALK_DIRECTORY_BUDGET = 2_000;
 /** Names one root's walk may judge before it reads no further directory. */
 const WALK_ENTRY_BUDGET = 100_000;
-/** Shared wall-clock budget for `git ls-files` probes across one discovery call (remaining roots fall back to the bounded walk). */
+/** Shared wall-clock budgets for `git ls-files` probes and synchronous walks across one discovery call. */
 const GIT_SCAN_BUDGET_MS = 2_000;
-/** Wall-clock limits on synchronous directory walks, top-level signatures, and fallback reads so a slow disk never stalls heartbeats. */
-const WALK_ROOT_TIME_BUDGET_MS = 1_000;
-const WALK_TOTAL_TIME_BUDGET_MS = 4_000;
+const WALK_TIME_BUDGET_MS = 2_000;
 /** A workspace's scan is reused this long, or until its top directory changes. */
 const WORKSPACE_SCAN_TTL_MS = 10_000;
 /**
@@ -253,8 +250,6 @@ interface SecretCandidate {
 	 * (`.env -> venv`) is left alone.
 	 */
 	anyKind: boolean;
-	/** Emitted by fail-closed unscanned-folder / depth-cap fallback rather than a matched secret name. */
-	fallback?: true;
 }
 
 interface RootScan {
@@ -369,19 +364,13 @@ function classifySecretFile(relative: string, absolute: string, out: SecretCandi
 }
 
 /**
- * Fail closed when the walk wall-clock budget stops a root scan early: mask top-level
- * secret files and every non-excluded, non-skipped subdirectory rather than leaving
- * unscanned subtrees readable. Recurses only along ancestors of excluded roots so an
- * excluded root (such as a nested task worktree) stays unmasked for its own scan.
+ * Mask `dir` as a whole directory unless it encloses an excluded root (such as a
+ * nested task worktree), in which case recurse only along the ancestor chain to
+ * that excluded root so it stays unmasked for its own scan.
  */
-function maskUnscannedDirectory(
-	dir: string,
-	exclude: ReadonlySet<string>,
-	out: SecretCandidate[],
-	budget: ScanBudget,
-): void {
-	if (budget.walkRemainingMs <= 0 && !hasExcludedDescendant(dir, exclude)) {
-		out.push({ path: dir, kind: "secret", anyKind: true, fallback: true });
+function maskFolder(dir: string, exclude: ReadonlySet<string>, out: SecretCandidate[], budget: ScanBudget): void {
+	if (!hasExcludedDescendant(dir, exclude)) {
+		out.push({ path: dir, kind: "secret", anyKind: true });
 		return;
 	}
 	const started = performance.now();
@@ -397,27 +386,14 @@ function maskUnscannedDirectory(
 		const childAbsolute = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
 			if (exclude.has(childAbsolute) || isSkippedSecretScanDirectory(entry.name)) continue;
-			if (hasExcludedDescendant(childAbsolute, exclude)) {
-				maskUnscannedDirectory(childAbsolute, exclude, out, budget);
-			} else {
-				out.push({ path: childAbsolute, kind: "secret", anyKind: true, fallback: true });
-			}
-			continue;
+			maskFolder(childAbsolute, exclude, out, budget);
+		} else if (mayBeSecretName(entry.name)) {
+			classifySecretFile(entry.name, childAbsolute, out);
 		}
-		if (mayBeSecretName(entry.name)) classifySecretFile(entry.name, childAbsolute, out);
 	}
 }
 
-/** Per-parent unscanned-folder count past which fallback masking collapses sibling frames into one parent mask so SECRET_MASK_LIMIT never starves later roots. */
-const FALLBACK_PARENT_COLLAPSE_THRESHOLD = 24;
-
-/**
- * Mask remaining unscanned folders in `buckets` (BFS guarantees they never overlap).
- * Collapses a non-root parent with many unscanned children into one parent mask so
- * a wide directory tree cannot exhaust SECRET_MASK_LIMIT and starve later roots.
- * When the walk ran without git, remaining tracked subdirectories reached later in
- * BFS are masked here too: without a git listing the scan cannot tell tracked from untracked.
- */
+/** Mask remaining unscanned BFS folders in `buckets` (guaranteed disjoint). */
 function maskUnscannedBuckets(
 	root: string,
 	buckets: ReadonlyArray<ReadonlyArray<{ relative: string; out: SecretCandidate[] }>>,
@@ -426,87 +402,16 @@ function maskUnscannedBuckets(
 	exclude: ReadonlySet<string>,
 	budget: ScanBudget,
 ): void {
-	const remaining: Array<{ relative: string; parent: string; out: SecretCandidate[] }> = [];
-	const parentCounts = new Map<string, number>();
 	for (let depth = startDepth; depth < buckets.length; depth += 1) {
 		const level = buckets[depth];
 		if (level === undefined) continue;
 		for (let i = depth === startDepth ? startHead : 0; i < level.length; i += 1) {
 			const frame = level[i];
 			if (frame === undefined) continue;
-			const slash = frame.relative.lastIndexOf("/");
-			const parent = slash > 0 ? frame.relative.slice(0, slash) : "";
-			remaining.push({ relative: frame.relative, parent, out: frame.out });
-			if (parent.length > 0) parentCounts.set(parent, (parentCounts.get(parent) ?? 0) + 1);
+			const target = frame.relative.length === 0 ? root : path.join(root, frame.relative);
+			maskFolder(target, exclude, frame.out, budget);
 		}
 	}
-	const collapsedParents = new Set<string>();
-	for (const frame of remaining) {
-		if (frame.relative.length === 0) {
-			maskUnscannedDirectory(root, exclude, frame.out, budget);
-			continue;
-		}
-		if (frame.parent.length > 0 && (parentCounts.get(frame.parent) ?? 0) >= FALLBACK_PARENT_COLLAPSE_THRESHOLD) {
-			const parentAbs = path.join(root, frame.parent);
-			if (!hasExcludedDescendant(parentAbs, exclude)) {
-				if (!collapsedParents.has(parentAbs)) {
-					collapsedParents.add(parentAbs);
-					frame.out.push({ path: parentAbs, kind: "secret", anyKind: true, fallback: true });
-				}
-				continue;
-			}
-		}
-		const target = path.join(root, frame.relative);
-		if (hasExcludedDescendant(target, exclude)) {
-			maskUnscannedDirectory(target, exclude, frame.out, budget);
-		} else {
-			frame.out.push({ path: target, kind: "secret", anyKind: true, fallback: true });
-		}
-	}
-}
-
-/** Collapse one root's fallback frontier masks when they exceed {@link FALLBACK_MASKS_PER_ROOT}. */
-function collapseRootFallbacks(
-	root: string,
-	candidates: SecretCandidate[],
-	exclude: ReadonlySet<string>,
-	budget: ScanBudget,
-): SecretCandidate[] {
-	let fallbackCount = 0;
-	for (const candidate of candidates) if (candidate.fallback === true) fallbackCount += 1;
-	if (fallbackCount <= FALLBACK_MASKS_PER_ROOT) return candidates;
-	const real: SecretCandidate[] = [];
-	const topTargets = new Set<string>();
-	for (const candidate of candidates) {
-		if (candidate.fallback !== true) {
-			real.push(candidate);
-			continue;
-		}
-		const rel = path.relative(root, candidate.path);
-		if (rel.length === 0 || rel.startsWith("..")) {
-			topTargets.add(root);
-		} else {
-			const top = rel.split(path.sep, 1)[0] ?? "";
-			topTargets.add(top.length > 0 ? path.join(root, top) : root);
-		}
-	}
-	const collapsed: SecretCandidate[] = [];
-	if (topTargets.has(root) || (topTargets.size > FALLBACK_MASKS_PER_ROOT && !hasExcludedDescendant(root, exclude))) {
-		if (hasExcludedDescendant(root, exclude)) {
-			maskUnscannedDirectory(root, exclude, collapsed, budget);
-		} else {
-			collapsed.push({ path: root, kind: "secret", anyKind: true, fallback: true });
-		}
-	} else {
-		for (const target of topTargets) {
-			if (hasExcludedDescendant(target, exclude)) {
-				maskUnscannedDirectory(target, exclude, collapsed, budget);
-			} else {
-				collapsed.push({ path: target, kind: "secret", anyKind: true, fallback: true });
-			}
-		}
-	}
-	return [...real, ...collapsed];
 }
 
 /** Bounded breadth-first walk below `seeds`; links are tested by name and never followed. */
@@ -518,7 +423,7 @@ function walk(
 	failClosed = false,
 ): void {
 	const started = performance.now();
-	const deadlineMs = started + Math.min(WALK_ROOT_TIME_BUDGET_MS, budget.walkRemainingMs);
+	const deadlineMs = started + budget.walkRemainingMs;
 	const buckets: Array<Array<{ relative: string; out: SecretCandidate[] }>> = Array.from(
 		{ length: SCAN_DEPTH },
 		() => [],
@@ -531,10 +436,6 @@ function walk(
 		const level = buckets[depth];
 		if (level === undefined) continue;
 		for (let head = 0; head < level.length; head += 1) {
-			// Without failClosed (non-git roots and post-git untracked walks), count caps keep v097's
-			// contract (report cappedRoots without masking arbitrary project trees). When a git work
-			// tree lost `git ls-files` (failClosed), both count caps and the wall-clock deadline fail
-			// closed by masking remaining unscanned folders (tracked subtrees included).
 			if (state.directories >= WALK_DIRECTORY_BUDGET || state.visited >= WALK_ENTRY_BUDGET) {
 				state.capped = true;
 				if (failClosed) maskAt = { depth, head };
@@ -542,7 +443,7 @@ function walk(
 			}
 			if (performance.now() >= deadlineMs) {
 				state.capped = true;
-				maskAt = { depth, head };
+				if (failClosed) maskAt = { depth, head };
 				break outer;
 			}
 			const frame = level[head];
@@ -572,16 +473,8 @@ function walk(
 						if (depth + 1 < SCAN_DEPTH) {
 							buckets[depth + 1]?.push({ relative, out: frame.out });
 						} else if (failClosed) {
-							// A git work tree that lost `git ls-files` cannot see past SCAN_DEPTH; mask its
-							// depth-cap frontier fail-closed so deeper secrets stay hidden. If an own root
-							// exhausts or fails git, tracked files past SCAN_DEPTH are masked too while
-							// shallow tracked files stay readable.
 							state.capped = true;
-							if (hasExcludedDescendant(childAbsolute, state.exclude)) {
-								maskUnscannedDirectory(childAbsolute, state.exclude, frame.out, budget);
-							} else {
-								frame.out.push({ path: childAbsolute, kind: "secret", anyKind: true, fallback: true });
-							}
+							maskFolder(childAbsolute, state.exclude, frame.out, budget);
 						}
 					}
 					continue;
@@ -625,13 +518,16 @@ export function isSecretPath(relative: string, absolute: string, directory: bool
 	return kind !== null && contentIsSecret(kind, absolute);
 }
 
-function scanRoot(root: string, exclude: ReadonlySet<string>, budget: ScanBudget): RootScan {
+function scanRoot(root: string, exclude: ReadonlySet<string>, isOwn: boolean, budget: ScanBudget): RootScan {
 	const candidates: SecretCandidate[] = [];
 	const state: WalkState = { directories: 0, visited: 0, capped: false, exclude };
 	const listing = gitListing(root, budget);
 	if (listing === null) {
-		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget, budget.gitExhausted || inGitWorkTree(root));
-		return { candidates: collapseRootFallbacks(root, candidates, exclude, budget), capped: state.capped };
+		// Non-own git work trees that lost git ls-files fail closed at depth/count/time limits;
+		// own roots never mask non-secret source directories or collapse cwd.
+		const failClosed = !isOwn && (budget.gitExhausted || inGitWorkTree(root));
+		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget, failClosed);
+		return { candidates, capped: state.capped };
 	}
 	// A clean tracked file stays readable: its committed content is readable
 	// through git objects in the sandbox anyway, and a masked tracked file
@@ -684,7 +580,7 @@ function scanRoot(root: string, exclude: ReadonlySet<string>, budget: ScanBudget
 			if (candidate !== undefined) candidates.push(candidate);
 		}
 	}
-	return { candidates: collapseRootFallbacks(root, candidates, exclude, budget), capped: state.capped };
+	return { candidates, capped: state.capped };
 }
 
 /** Top-level entry count past which the workspace cache falls back to directory mtime alone. */
@@ -726,7 +622,7 @@ function pathIdentity(entry: string): string | null {
 function topLevelSignature(root: string, budget: ScanBudget): string | null {
 	if (budget.walkRemainingMs <= 0) return null;
 	const started = performance.now();
-	const deadlineMs = started + Math.min(WALK_ROOT_TIME_BUDGET_MS, budget.walkRemainingMs);
+	const deadlineMs = started + budget.walkRemainingMs;
 	try {
 		const names = readdirSync(root);
 		if (names.length > TOP_LEVEL_SIGNATURE_LIMIT) return null;
@@ -800,14 +696,15 @@ function gitIndexStamp(root: string): string | null {
 function cachedScan(
 	root: string,
 	workspace: boolean,
+	isOwn: boolean,
 	exclude: ReadonlySet<string>,
 	now: number,
 	budget: ScanBudget,
 ): RootScan {
 	const stamp = workspace ? directoryStamp(root) : null;
 	const index = workspace ? gitIndexStamp(root) : null;
-	// The roots a scan skips change what it finds, so they are part of its key.
-	const key = [root, ...[...exclude].sort()].join("\0");
+	// The roots a scan skips and own-root fail-closed mode change what it finds, so both are part of its key.
+	const key = [root, isOwn ? "1" : "0", ...[...exclude].sort()].join("\0");
 	const cached = scanCache.get(key);
 	let currentTopLevel: string | null | undefined;
 	if (cached !== undefined) {
@@ -831,7 +728,7 @@ function cachedScan(
 			? currentTopLevel
 			: topLevelSignature(root, budget)
 		: null;
-	const scan = scanRoot(root, exclude, budget);
+	const scan = scanRoot(root, exclude, isOwn, budget);
 	scanCache.set(key, {
 		root,
 		at: now,
@@ -931,21 +828,42 @@ function nestedLinkedWorktrees(root: string): string[] {
 
 export interface SecretMaskScan {
 	masks: SandboxMaskedPath[];
-	/** True when a walk ran out of budget or more than {@link SECRET_MASK_LIMIT} secrets were found. */
+	/** True when a walk ran out of budget or more than {@link SECRET_MASK_LIMIT} masks were required. */
 	capped: boolean;
 	/** The physical roots whose walk ran out of budget, so secret files further in them stay readable. */
 	cappedRoots: string[];
 	/** The subset of `cappedRoots` that belong to `workspaceRoots` (nested linked worktrees included). */
 	cappedWorkspaceRoots: string[];
-	/** True when discovery hit {@link SECRET_MASK_LIMIT} and collapsed overflow roots to whole-directory masks. */
+	/** True when even after collapsing non-own roots, required masks still exceed {@link SECRET_MASK_LIMIT}. */
 	maskLimitHit: boolean;
+	/** Total masks required before enforcing {@link SECRET_MASK_LIMIT}, present when `maskLimitHit` is true. */
+	totalMasksRequired?: number;
 }
 
-function collapseRootMasks(root: string, exclude: ReadonlySet<string>, budget: ScanBudget): SecretCandidate[] {
-	if (!hasExcludedDescendant(root, exclude)) return [{ path: root, kind: "secret", anyKind: true, fallback: true }];
-	const out: SecretCandidate[] = [];
-	maskUnscannedDirectory(root, exclude, out, budget);
-	return out;
+function resolveCandidates(
+	candidates: ReadonlyArray<SecretCandidate>,
+	existingTaken: ReadonlySet<string>,
+	existingDirs: ReadonlyArray<string>,
+): SandboxMaskedPath[] {
+	const taken = new Set(existingTaken);
+	const dirs = [...existingDirs];
+	const resolved: SandboxMaskedPath[] = [];
+	for (const candidate of candidates) {
+		const target = physicalPath(candidate.path);
+		if (target === null || taken.has(target)) continue;
+		if (dirs.some((dir) => isStrictDescendant(target, dir))) continue;
+		let isDirectory: boolean;
+		try {
+			isDirectory = statSync(target).isDirectory();
+		} catch {
+			continue;
+		}
+		if (isDirectory ? !candidate.anyKind : !contentIsSecret(candidate.kind, target)) continue;
+		taken.add(target);
+		if (isDirectory) dirs.push(target);
+		resolved.push({ path: target, kind: isDirectory ? "directory" : "file" });
+	}
+	return resolved.filter((mask) => !dirs.some((dir) => isStrictDescendant(mask.path, dir)));
 }
 
 /**
@@ -959,18 +877,25 @@ function collapseRootMasks(root: string, exclude: ReadonlySet<string>, budget: S
  * already in `existing` are dropped.
  */
 export function discoverSecretMasks(
-	roots: { workspaceRoots: ReadonlyArray<string>; scratchRoots?: ReadonlyArray<string> },
+	roots: {
+		workspaceRoots: ReadonlyArray<string>;
+		scratchRoots?: ReadonlyArray<string>;
+		/** Roots owned by the worker/session itself: never collapsed to whole-directory masks or blanked on slow git. */
+		ownRoots?: ReadonlyArray<string>;
+	},
 	existing: ReadonlyArray<SandboxMaskedPath> = [],
 	now: number = Date.now(),
 ): SecretMaskScan {
 	const workspaceRoots = [...new Set(roots.workspaceRoots.map(physicalPath).filter((root) => root !== null))];
 	const scratchRoots = [...new Set((roots.scratchRoots ?? []).map(physicalPath).filter((root) => root !== null))];
+	const ownRootSet = new Set((roots.ownRoots ?? []).map(physicalPath).filter((root) => root !== null));
 	// Task worktrees nested in a workspace are full checkouts: walked as part
 	// of it they use up its budget before its own secrets, so each is a root
 	// of its own, where the git listing is cheap.
 	for (const root of [...workspaceRoots]) {
 		for (const tree of nestedLinkedWorktrees(root)) if (!workspaceRoots.includes(tree)) workspaceRoots.push(tree);
 	}
+	const existingTaken = new Set(existing.map((mask) => mask.path));
 	const existingDirs = existing
 		.filter((mask) => mask.kind === "directory")
 		.map((mask) => physicalPath(mask.path) ?? path.resolve(mask.path));
@@ -978,15 +903,15 @@ export function discoverSecretMasks(
 	const cappedWorkspaceRoots: string[] = [];
 	const rootScans: Array<{
 		root: string;
+		isOwn: boolean;
 		exclude: ReadonlySet<string>;
-		real: SecretCandidate[];
-		fallback: SecretCandidate[];
+		masks: SandboxMaskedPath[];
 	}> = [];
 	const allRoots = [...workspaceRoots, ...scratchRoots];
 	const budget: ScanBudget = {
 		gitRemainingMs: GIT_SCAN_BUDGET_MS,
 		gitExhausted: false,
-		walkRemainingMs: WALK_TOTAL_TIME_BUDGET_MS,
+		walkRemainingMs: WALK_TIME_BUDGET_MS,
 	};
 	for (const [index, root] of allRoots.entries()) {
 		// A root already hidden by an existing directory mask holds nothing left to discover.
@@ -998,118 +923,55 @@ export function discoverSecretMasks(
 			...existingDirs.filter((dir) => isStrictDescendant(dir, root)),
 		]);
 		const isWorkspaceRoot = index < workspaceRoots.length;
-		const scan = cachedScan(root, isWorkspaceRoot, exclude, now, budget);
+		const isOwn = ownRootSet.has(root);
+		const scan = cachedScan(root, isWorkspaceRoot, isOwn, exclude, now, budget);
 		if (scan.capped) {
 			cappedRoots.push(root);
 			if (isWorkspaceRoot) cappedWorkspaceRoots.push(root);
 		}
-		const real: SecretCandidate[] = [];
-		const fallback: SecretCandidate[] = [];
-		for (const candidate of scan.candidates) {
-			if (candidate.fallback === true) fallback.push(candidate);
-			else real.push(candidate);
-		}
-		rootScans.push({ root, exclude, real, fallback });
+		rootScans.push({
+			root,
+			isOwn,
+			exclude,
+			masks: resolveCandidates(scan.candidates, existingTaken, existingDirs),
+		});
 	}
+	// One pass: if total masks exceed SECRET_MASK_LIMIT, collapse non-own roots from the back
+	// to whole-directory masks (never own roots) until the projected total fits.
+	let total = rootScans.reduce((sum, entry) => sum + entry.masks.length, 0);
 	let capped = cappedRoots.length > 0;
-	let maskLimitHit = false;
-	const taken = new Set(existing.map((mask) => mask.path));
-	const directories = existing.filter((mask) => mask.kind === "directory").map((mask) => mask.path);
+	if (total > SECRET_MASK_LIMIT) {
+		for (let i = rootScans.length - 1; i >= 0 && total > SECRET_MASK_LIMIT; i -= 1) {
+			const entry = rootScans[i];
+			if (entry === undefined || entry.isOwn || entry.masks.length <= 1) continue;
+			const fallbackCandidates: SecretCandidate[] = [];
+			maskFolder(entry.root, entry.exclude, fallbackCandidates, budget);
+			const collapsed = resolveCandidates(fallbackCandidates, existingTaken, existingDirs);
+			if (collapsed.length < entry.masks.length) {
+				total -= entry.masks.length - collapsed.length;
+				entry.masks = collapsed;
+				capped = true;
+			}
+		}
+	}
+	const taken = new Set(existingTaken);
+	const directories = [...existingDirs];
 	const masks: SandboxMaskedPath[] = [];
-	const resolveMask = (candidate: SecretCandidate): SandboxMaskedPath | null => {
-		const target = physicalPath(candidate.path);
-		if (target === null || taken.has(target)) return null;
-		if (directories.some((dir) => isStrictDescendant(target, dir))) return null;
-		let isDirectory: boolean;
-		try {
-			isDirectory = statSync(target).isDirectory();
-		} catch {
-			return null;
-		}
-		if (isDirectory ? !candidate.anyKind : !contentIsSecret(candidate.kind, target)) return null;
-		return { path: target, kind: isDirectory ? "directory" : "file" };
-	};
-	const addMask = (mask: SandboxMaskedPath): void => {
-		if (mask.kind === "directory") {
-			// Drop any masks strictly inside this directory so collapsing a root frees budget.
-			for (let i = masks.length - 1; i >= 0; i -= 1) {
-				const entry = masks[i];
-				if (entry !== undefined && isStrictDescendant(entry.path, mask.path)) {
-					taken.delete(entry.path);
-					masks.splice(i, 1);
-				}
-			}
-			directories.push(mask.path);
-		}
-		taken.add(mask.path);
-		masks.push(mask);
-	};
-	const addCollapsedRoot = (entry: { root: string; exclude: ReadonlySet<string> }): void => {
-		for (const collapsed of collapseRootMasks(entry.root, entry.exclude, budget)) {
-			const resolved = resolveMask(collapsed);
-			if (resolved !== null) addMask(resolved);
-		}
-	};
-
-	// Pass 1: mask real secret candidates across every root before any fallback frontier masks.
-	for (const [rootIndex, entry] of rootScans.entries()) {
-		let overflowed = false;
-		for (const candidate of entry.real) {
-			const resolved = resolveMask(candidate);
-			if (resolved === null) continue;
+	let overflowCount = 0;
+	for (const entry of rootScans) {
+		for (const mask of entry.masks) {
+			if (taken.has(mask.path) || directories.some((dir) => isStrictDescendant(mask.path, dir))) continue;
 			if (masks.length >= SECRET_MASK_LIMIT) {
-				capped = true;
-				maskLimitHit = true;
-				overflowed = true;
-				break;
+				overflowCount += 1;
+				continue;
 			}
-			addMask(resolved);
-		}
-		if (overflowed) {
-			// Collapse this root and every remaining root with candidates rather than dropping secrets fail-open.
-			for (let i = rootIndex; i < rootScans.length; i += 1) {
-				const remaining = rootScans[i];
-				if (remaining !== undefined && (remaining.real.length > 0 || remaining.fallback.length > 0)) {
-					addCollapsedRoot(remaining);
-					remaining.fallback.length = 0;
-				}
-			}
-			break;
+			taken.add(mask.path);
+			if (mask.kind === "directory") directories.push(mask.path);
+			masks.push(mask);
 		}
 	}
-
-	// Pass 2: emit fallback frontier masks. If total fallback candidates exceed remaining budget,
-	// collapse trailing roots (siblings before own root) to whole-directory masks so nothing is dropped.
-	let totalFallback = rootScans.reduce((sum, entry) => sum + entry.fallback.length, 0);
-	const collapseFromBack = new Set<number>();
-	if (masks.length + totalFallback > SECRET_MASK_LIMIT) {
-		for (let i = rootScans.length - 1; i >= 0 && masks.length + totalFallback > SECRET_MASK_LIMIT; i -= 1) {
-			const count = rootScans[i]?.fallback.length ?? 0;
-			if (count <= 1) continue;
-			collapseFromBack.add(i);
-			totalFallback -= count - 1;
-		}
-	}
-	for (const [rootIndex, entry] of rootScans.entries()) {
-		if (entry.fallback.length === 0) continue;
-		if (collapseFromBack.has(rootIndex)) {
-			capped = true;
-			maskLimitHit = true;
-			addCollapsedRoot(entry);
-			continue;
-		}
-		for (const candidate of entry.fallback) {
-			const resolved = resolveMask(candidate);
-			if (resolved === null) continue;
-			if (masks.length >= SECRET_MASK_LIMIT) {
-				capped = true;
-				maskLimitHit = true;
-				addCollapsedRoot(entry);
-				break;
-			}
-			addMask(resolved);
-		}
-	}
+	const maskLimitHit = overflowCount > 0;
+	if (maskLimitHit) capped = true;
 	// A directory found after a file inside it still hides that file; the file mask would only fail.
 	return {
 		masks: masks.filter((mask) => !directories.some((dir) => isStrictDescendant(mask.path, dir))),
@@ -1117,5 +979,6 @@ export function discoverSecretMasks(
 		cappedRoots,
 		cappedWorkspaceRoots,
 		maskLimitHit,
+		...(maskLimitHit ? { totalMasksRequired: masks.length + overflowCount } : {}),
 	};
 }
