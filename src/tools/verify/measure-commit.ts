@@ -11,6 +11,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
@@ -122,15 +123,6 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 	}
 }
 
-function pidAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
 /** Remove stale `measure-*` scratch checkouts left behind by dead processes. */
 function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
 	let entries: string[];
@@ -145,7 +137,7 @@ function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void
 		const pidMatch = /^measure-p(\d+)-/u.exec(name);
 		if (pidMatch !== null) {
 			const ownerPid = Number.parseInt(pidMatch[1] as string, 10);
-			if (ownerPid === process.pid || pidAlive(ownerPid)) continue;
+			if (ownerPid === process.pid || processAlive(ownerPid)) continue;
 		}
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;

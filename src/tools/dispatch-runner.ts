@@ -51,14 +51,15 @@ import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-play
 import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./dispatch-review.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
-import type {
-	DispatchAddToCollectiveExecutionSnapshot,
-	DispatchApplyWinnerExecutionSnapshot,
-	DispatchEnvelopeSummary,
-	DispatchExecutionSnapshot,
-	DispatchLandExecutionSnapshot,
-	DispatchResultForm,
-	DispatchToolDeps,
+import {
+	type DispatchAddToCollectiveExecutionSnapshot,
+	type DispatchApplyWinnerExecutionSnapshot,
+	type DispatchEnvelopeSummary,
+	type DispatchExecutionSnapshot,
+	type DispatchLandExecutionSnapshot,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -470,10 +471,7 @@ export async function runDispatchTool(
 	const maxOutputBytes = snapshot.maxOutputBytes;
 	const resultForm = snapshot.resultForm ?? "compact";
 	const timeoutMs = snapshot.timeoutMs;
-	const effectiveTimeoutMs =
-		timeoutMs !== undefined && snapshot.envelope?.deadlineMs !== undefined
-			? Math.min(timeoutMs, snapshot.envelope.deadlineMs)
-			: (timeoutMs ?? snapshot.envelope?.deadlineMs);
+	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, snapshot.envelope);
 	const deadlineAt = effectiveTimeoutMs === undefined ? undefined : Date.now() + effectiveTimeoutMs;
 	// All modes, including derived Scout/review runs, share the invocation's
 	// admission bounds. Keep these off the serializable approved request.

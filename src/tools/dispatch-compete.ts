@@ -81,11 +81,12 @@ import {
 } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
-import type {
-	DispatchCompeteSettings,
-	DispatchEnvelopeSettings,
-	DispatchResultForm,
-	DispatchToolDeps,
+import {
+	type DispatchCompeteSettings,
+	type DispatchEnvelopeSettings,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
@@ -785,10 +786,7 @@ function resolveCompeteDeadline(
 	envelope: DispatchEnvelopeSettings | undefined,
 	deadlineAt: number | undefined,
 ): { timeoutMs: number | undefined; deadlineAt: number | undefined } {
-	const effectiveMs =
-		timeoutMs !== undefined && envelope?.deadlineMs !== undefined
-			? Math.min(timeoutMs, envelope.deadlineMs)
-			: (timeoutMs ?? envelope?.deadlineMs);
+	const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
 	const effectiveDeadlineAt =
 		effectiveMs === undefined ? deadlineAt : Math.min(startedAtMs + effectiveMs, deadlineAt ?? Number.POSITIVE_INFINITY);
 	return { timeoutMs: effectiveMs, deadlineAt: effectiveDeadlineAt };
