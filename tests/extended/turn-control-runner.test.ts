@@ -65,9 +65,10 @@ test("collect combines two finished batches and durably marks both", async () =>
 			},
 		},
 	} as unknown as DispatchContract;
+	const missing: string[] = [];
 	const h = harness({
 		dispatch,
-		finishedDetachedBatchIds: () => records.filter((record) => record.collectedAt === null).map((record) => record.id),
+		finishedDetachedBatchIds: () => [...missing, ...records.filter((r) => r.collectedAt === null).map((r) => r.id)],
 	});
 	const result = await h.runner.run(input());
 	assert.match(result.block ?? "", /^\[Collected\]/u);
@@ -79,7 +80,8 @@ test("collect combines two finished batches and durably marks both", async () =>
 	assert.deepEqual(result.record.executed.runIds, ["batch-a", "batch-b"]);
 	const next = await h.runner.run(input());
 	assert.deepEqual(next.record.decision, { kind: "none", reason: "nothing-finished" });
-	// Each result arrives whole, so a boundary stops taking batches once it holds one result's worth and says more follow.
+	// Two of these cross the byte threshold, though all three together are under 24,000 JS characters.
+	const detail = "界".repeat(4300);
 	for (const id of ["big-1", "big-2", "big-3"]) {
 		records.push({
 			id,
@@ -88,11 +90,16 @@ test("collect combines two finished batches and durably marks both", async () =>
 			createdAt: "f",
 			collectedAt: null,
 		});
-		runs.push({ ...fixtureEnvelope(id), outcome: "failed", exitCode: 1, outcomeDetail: "d".repeat(13_000) });
+		runs.push({ ...fixtureEnvelope(id), outcome: "failed", exitCode: 1, outcomeDetail: detail });
 	}
 	const first = await h.runner.run(input());
-	assert.equal((first.block ?? "").split("d".repeat(13_000)).length, 3);
+	assert.equal((first.block ?? "").split(detail).length, 3);
 	assert.ok(first.block?.endsWith("\n\n1 more finished batch(es) follow at the next turn boundary."));
 	assert.deepEqual(marked.slice(2), ["big-1", "big-2"]);
-	assert.match((await h.runner.run(input())).block ?? "", /collect complete for batch big-3/u);
+	missing.push(...Array.from({ length: 10 }, (_, i) => `${i}-${detail}`));
+	const last = (await h.runner.run(input())).block ?? "";
+	assert.match(last, /collect complete for batch big-3/u);
+	assert.ok(last.includes(detail), "diagnostics never displace a fitted result");
+	assert.match(last, /6 more batch\(es\)/u);
+	assert.ok(Buffer.byteLength(last) < 20_000, "failed collects cannot grow the turn without bound");
 });

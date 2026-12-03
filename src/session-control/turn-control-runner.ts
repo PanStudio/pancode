@@ -19,6 +19,7 @@ import {
 import { collectDetachedBatch } from "../tools/monitor-collect.js";
 import { monitorFleetRoot } from "../tools/monitor-fleet.js";
 import type { ToolInvokeOptions } from "../tools/registry/contract.js";
+import { truncateUtf8 } from "../tools/truncate-utf8.js";
 
 interface TurnControlInput {
 	userTurnId: string;
@@ -91,56 +92,55 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				const ownership = dispatchOwnership(dispatchOwnerOf(monitorDeps.dispatch, deps.getInvokeOptions?.().sessionId));
 				const rendered: string[] = [];
 				const runIds: string[] = [];
-				let collectedCount = 0;
+				let resultBytes = 0;
 				const failures: string[] = [];
+				let failedCount = 0;
 				for (const batchId of decision.batchIds) {
 					if (input.signal.aborted) throw new Error("canceled");
-					// Each result arrives whole, so one boundary takes about one result's worth; a batch left open is
-					// collected at the next one.
-					if (rendered.join("").length >= BATCH_RESULT_BYTES) break;
+					// Collect marks a batch before returning. Admit the crossing batch whole (under two batch caps
+					// total, plus framing) and leave the rest unmarked for the next turn.
+					if (resultBytes >= BATCH_RESULT_BYTES) break;
 					try {
-						if (isFleetRootId(batchId)) {
-							const outcome = await monitorFleetRoot({
-								rootId: batchId,
-								mode: "collect",
-								timeoutMs: 0,
-								signal: input.signal,
-								ownership,
-								...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
-							});
-							if (outcome.kind !== "ok") throw new Error(outcome.message);
-							if (outcome.details?.complete !== true) throw new Error(`fleet root ${batchId} has not sealed`);
-							rendered.push(outcome.output);
-							collectedCount += 1;
-							runIds.push(batchId);
-							continue;
-						}
-						const outcome = await collectDetachedBatch(monitorDeps, batchId, ownership);
+						const fleet = isFleetRootId(batchId);
+						const outcome = fleet
+							? await monitorFleetRoot({
+									rootId: batchId,
+									mode: "collect",
+									timeoutMs: 0,
+									signal: input.signal,
+									ownership,
+									...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
+								})
+							: await collectDetachedBatch(monitorDeps, batchId, ownership);
 						if (outcome.kind !== "ok") throw new Error(outcome.message);
-						if (outcome.details?.complete !== true || outcome.details.collected !== true)
+						if (fleet) {
+							if (outcome.details?.complete !== true) throw new Error(`fleet root ${batchId} has not sealed`);
+							runIds.push(batchId);
+						} else if (outcome.details?.complete !== true || outcome.details.collected !== true) {
 							throw new Error(`batch ${batchId} is not durably collected`);
-						rendered.push(outcome.output);
-						collectedCount += 1;
-						if (Array.isArray(outcome.details.runs))
+						} else if (Array.isArray(outcome.details.runs))
 							for (const run of outcome.details.runs) {
 								if (run !== null && typeof run === "object" && typeof run.runId === "string") runIds.push(run.runId);
 							}
+						rendered.push(outcome.output);
+						resultBytes += Buffer.byteLength(outcome.output) + 2; // include the join separator
 					} catch (error) {
-						// S9: a later failure must not discard results from an already marked batch.
-						failures.push(`batch ${batchId}: ${error instanceof Error ? error.message : String(error)}`);
+						// Failures are not fitted results. Bound their diagnostics without starving later ready batches.
+						failedCount++;
+						if (failures.length < 4)
+							failures.push(
+								truncateUtf8(`batch ${batchId}: ${error instanceof Error ? error.message : String(error)}`, 960, "…"),
+							);
 					}
 				}
 				if (input.signal.aborted) throw new Error("canceled");
-				if (collectedCount === 0) throw new Error(failures.join("; "));
-				const left = decision.batchIds.length - collectedCount - failures.length;
-				const block = renderCollectedBlock(
-					[
-						...rendered,
-						...failures.map((failure) => `Collection unavailable for ${failure}`),
-						...(left > 0 ? [`${left} more finished batch(es) follow at the next turn boundary.`] : []),
-					].join("\n\n"),
-				);
-				deps.emitNotice(`[Collected] ${collectedCount} batch(es)`);
+				if (failedCount > failures.length) failures.push(`${failedCount - failures.length} more batch(es)`);
+				if (rendered.length === 0) throw new Error(failures.join("; "));
+				const left = decision.batchIds.length - rendered.length - failedCount;
+				deps.emitNotice(`[Collected] ${rendered.length} batch(es)`);
+				for (const failure of failures) rendered.push(`Collection unavailable for ${failure}`);
+				if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
+				const block = renderCollectedBlock(rendered.join("\n\n"));
 				return {
 					block: withElsewhere(block, elsewhere),
 					record: { ...record, executed: { runIds, blockChars: block.length, durationMs: performance.now() - started } },
