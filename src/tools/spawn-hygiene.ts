@@ -264,10 +264,9 @@ export async function spawnLineStream(
 	const cwd = options.cwd ?? process.cwd();
 	// A worker's search binary runs under the worker's sandbox, like every other child the worker starts,
 	// with no network: its reads then stop at the sandbox's masks too, not only at the tool's path filter.
-	// The plan scans for secret files synchronously, for seconds where the repository has many linked worktrees, and
-	// the searches of one model response all arrive here in one loop phase. Planned inline, their scans ran as a
-	// single block in which the worker's heartbeat timer never fired, and past 15 s the host killed the worker as
-	// stalled. Each plan takes a loop turn of its own, so a beat goes out between two of them (251).
+	// Planning scans for secret files synchronously, for seconds in a repository with many linked worktrees, and the
+	// searches of one model response arrive together: each plan takes a loop turn of its own so the worker's heartbeat
+	// fires between them, where one block of scans outlasted the host's 15 s stall limit.
 	const plan = await runInOwnTurn(() => planSandboxedSpawn({ argv: [file, ...args] }, cwd, [], { network: false }));
 	return new Promise((resolve) => {
 		let timedOut = false;
