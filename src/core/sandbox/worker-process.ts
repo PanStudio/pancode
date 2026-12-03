@@ -242,7 +242,7 @@ function workerSandboxMaskedPaths(candidates?: ReadonlyArray<string>): SandboxMa
 }
 
 /**
- * The worker sandbox's credential and escape masks, which the yolo script sandbox reuses as they are. Built at
+ * The worker sandbox's credential and escape masks, which the main-session sandbox reuses as they are. Built at
  * every launch, since a credential path that appears mid-session (`gh auth login`, an installed desktop app) has
  * no mask in a list made earlier; it is a few dozen stat calls.
  */

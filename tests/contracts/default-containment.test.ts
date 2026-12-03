@@ -36,11 +36,7 @@ import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { denialLines } from "../../src/domains/safety/denial.js";
 import { createEscapeScopeLedger, ESCAPE_SCOPE_CUSTOM_TYPE } from "../../src/domains/safety/escape-scope.js";
 import { EMPTY_INFORMATION_FLOW_INPUT } from "../../src/domains/safety/information-flow.js";
-import {
-	createSafetyPolicyEngine,
-	type OperatorDefaultScope,
-	type OperatorYoloScope,
-} from "../../src/domains/safety/policy-engine.js";
+import { createSafetyPolicyEngine, type OperatorDefaultScope } from "../../src/domains/safety/policy-engine.js";
 import {
 	createSafetyJudge,
 	operatorOnlyAsk,
@@ -1438,7 +1434,7 @@ test("an execute-class MCP tool call asks at default even when a project policy 
 	);
 });
 
-test("an MCP tool call keeps a rail's own ask or block, and at yolo is never refused as an unsandboxed script", () => {
+test("an MCP tool call keeps a rail's own block", () => {
 	const engine = createSafetyPolicyEngine({ cwd: workspace("pancode-mcp-execute-yolo-") });
 	const mcp = (command: string): ClassifierCall => ({
 		tool: ToolNames.Bash,
@@ -1448,15 +1444,6 @@ test("an MCP tool call keeps a rail's own ask or block, and at yolo is never ref
 	const floor = engine.evaluate(mcp("rm -rf ~"));
 	strictEqual(floor.kind, "block");
 	strictEqual(floor.ruleId === "mcp-execute", false, "a rail's block keeps its own rule");
-	for (const scriptSandbox of ["refused", "sandboxed"] as const) {
-		const scope: OperatorYoloScope = { scratchRoots: [], scriptSandbox };
-		const decision = engine.evaluate(mcp("python3 ./stub_mcp.py"), "yolo", scope);
-		deepStrictEqual(
-			{ kind: decision.kind, ruleId: decision.ruleId, sandbox: decision.shellSandbox },
-			{ kind: "allow", ruleId: "mcp-execute", sandbox: undefined },
-			scriptSandbox,
-		);
-	}
 });
 
 // M-7: an escape approved for the session covers reruns of its exact, unchanged script files only.

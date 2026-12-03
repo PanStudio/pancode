@@ -9,6 +9,7 @@ import { runCommandVector } from "../../src/core/safe-exec.js";
 import { readTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import type { WorkerTelemetryFrame } from "../../src/core/telemetry/forwarder.js";
 import { factKnownValue } from "../../src/core/telemetry/known.js";
+import { RESULT_CONTRACT_REPAIR_LIMIT } from "../../src/domains/agents/result-contract-repair.js";
 import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usage.js";
 import {
 	ClaudeAgentSdkUnavailableError,
@@ -24,6 +25,7 @@ import {
 } from "../../src/domains/providers/auth/index.js";
 import { loadClaudeAgentSdk } from "../../src/engine/claude/sdk-module.js";
 import { startClaudeSdkWorkerRun } from "../../src/engine/claude/sdk-runtime.js";
+import { assistantMessageText } from "../../src/engine/worker-assistant-reply.js";
 import type { WorkerRunInput } from "../../src/engine/worker-run-types.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -172,6 +174,60 @@ test("SDK steering uses one open input lane, keeps PanCode mediation, and closes
 	strictEqual(module.state.options.pathToClaudeCodeExecutable, process.env.CLAUDE_CODE_EXECUTABLE);
 	strictEqual((module.state.options.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN, "sk-ant-oat01-latest");
 	strictEqual(await handle.steer("Too late"), false);
+});
+
+/** Streams each scripted reply as deltas and asks the PreToolUse hook about a read on every turn. */
+const REPAIR_SDK = `
+export const state = { prompts: [], replies: [], decisions: [] };
+export function query({ prompt, options }) {
+  const hook = options.hooks.PreToolUse[0].hooks[0];
+  const output = (async function* () {
+    for await (const input of prompt) {
+      const turn = state.prompts.push(input.message.content[0].text);
+      const toolInput = { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "a.txt" }, tool_use_id: "t" + turn };
+      state.decisions.push((await hook(toolInput, "t" + turn, { signal: options.abortController.signal })).hookSpecificOutput);
+      const text = state.replies.shift();
+      yield { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } };
+      yield { type: "result", subtype: "success", result: text, usage: {} };
+    }
+  })();
+  output.close = () => {};
+  output.interrupt = async () => {};
+  return output;
+}
+`;
+
+test("SDK repairs a result that misses its contract on the open lane, tools off, up to the limit (296)", async (t) => {
+	const env = await isolatePancodeEnv();
+	t.after(env.restore);
+	const prefix = join(env.dir, "repair");
+	sdk(prefix, REPAIR_SDK);
+	process.env.PANCODE_CLAUDE_SDK_DIR = prefix;
+	const { state } = (await loadClaudeAgentSdk()) as unknown as {
+		state: { prompts: string[]; replies: string[]; decisions: Array<Record<string, string>> };
+	};
+	const run = async (replies: string[]) => {
+		Object.assign(state, { prompts: [], replies, decisions: [] });
+		const outcomes: string[] = [];
+		const result = await startClaudeSdkWorkerRun(
+			{ ...workerInput(env.dir), resultContract: { kind: "review-verdict" } },
+			(event) => event.type === "pancode_run_outcome" && outcomes.push(event.payload.outcomeCode),
+		).promise;
+		return { exitCode: result.exitCode, outcomes, text: assistantMessageText(result.messages.at(-1)) };
+	};
+	const verdict = JSON.stringify({ verdict: "pass", checks: [{ name: "diff", passed: true, evidence: "read it" }] });
+	const repaired = await run(["Looks right to me.", verdict]);
+	deepStrictEqual(repaired, { exitCode: 0, outcomes: [], text: verdict }, "the repaired reply replaces the refused one");
+	match(state.prompts[1] ?? "", /Validator reason: .*\n.*Tool use is over/u);
+	strictEqual(state.decisions[0]?.permissionDecision, "allow", "work rounds keep their tools");
+	deepStrictEqual(
+		[state.decisions[1]?.permissionDecision, state.decisions[1]?.permissionDecisionReason],
+		["deny", "Tool use is over. Answer from the evidence you already gathered."],
+	);
+	const exhausted = await run(["a", "b", "c", "d"]);
+	strictEqual(state.prompts.length, 1 + RESULT_CONTRACT_REPAIR_LIMIT);
+	deepStrictEqual(exhausted.outcomes, ["result_contract_exhausted"]);
+	strictEqual(exhausted.text, "c");
 });
 
 test("SDK cancellation closes a waiting input lane and does not accept late steering", async (t) => {
