@@ -1,25 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { bashSearchPath } from "../../../core/bash-exec.js";
-import { canonicalizePath, createPathWalkMemo } from "../../../core/path-canonical.js";
-import { mainSandboxWritableRoots } from "../../../core/sandbox/main-session.js";
-import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
+import { createPathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { classify, normalizeCallPaths } from "../action-classifier.js";
 import { declaredWrapperReadings } from "../check-prefix.js";
-import type { OutwardPlaces } from "../containment.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import { pathPolicyTargets } from "../policy-bash-paths.js";
 import { commandArg } from "../policy-call-args.js";
-import {
-	containedShellCall,
-	reachesOutward,
-	runsProjectCommand,
-	yoloRequiredSandbox,
-} from "../policy-damage-resort.js";
+import { containedShellCall, runsProjectCommand } from "../policy-damage-resort.js";
 import type { OperatorDefaultScope, OperatorScope, OperatorYoloScope, SafetyPolicyDecision } from "../policy-engine.js";
 import {
 	holdsAtYolo,
@@ -27,16 +18,10 @@ import {
 	LOGIN_PATH_PENDING_YOLO_HOLD,
 	SCRIPT_UNPLACEABLE_RULE_ID,
 	YOLO_ADMITTED_REASON_PREFIX,
-	YOLO_SANDBOX_NOT_LEFT,
-	YOLO_SANDBOX_REFUSED,
-	YOLO_SANDBOX_REFUSED_OUTWARD,
-	YOLO_SANDBOX_REQUIRED_RULE_ID,
 } from "../policy-floor-scripts.js";
 import { type createStartupPathChecker, EXECUTION_TOOLS, startupPathPolicyInput } from "../policy-write-landing.js";
-import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import { mutationCandidates } from "../skill-authority.js";
-import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
 import { YOLO_FLOOR_RULE_IDS } from "../yolo-floor.js";
 import type { createEngineAuthority } from "./authority.js";
 import { baseDecision, gateDecision, resolveVerifyJudgment } from "./decisions.js";
@@ -66,26 +51,10 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 	};
 
 	/**
-	 * Where an outward line of a call run from `callCwd` would run, and every tree the main-session sandbox
-	 * lets a contained command write, as written and with links resolved.
-	 */
-	const outwardPlaces = (scope: OperatorYoloScope, callCwd: string): OutwardPlaces => {
-		const workspace = canonicalizePath(cwd) ?? cwd;
-		const roots = mainSandboxWritableRoots(workspace, effectiveScratchRoots(scope.scratchRoots, cwd));
-		return {
-			workspace,
-			fileRoots: [...new Set(roots.flatMap((root) => [root, canonicalizePath(root) ?? root]))],
-			cwd: canonicalizePath(callCwd) ?? callCwd,
-			searchPath: bashSearchPath(),
-		};
-	};
-
-	/**
-	 * A call under the operator's yolo, judged the skip-permissions way (#407).
-	 * What holds: the run's ceilings (write roots, an invalid approved policy,
-	 * a required sandbox the host lacks), the yolo floor and operator-authored
-	 * rules. Every other ask and block the net would raise is admitted, and the
-	 * allow keeps the rail it passed over in its reasons for the audit.
+	 * A call under the operator's unconfined yolo or a worker's yolo, judged the skip-permissions way (#407).
+	 * What holds: the run's ceilings (write roots, an invalid approved policy), the yolo floor and
+	 * operator-authored rules. Every other ask and block the net would raise is admitted, and the allow keeps
+	 * the rail it passed over in its reasons for the audit. No sandbox: unconfined yolo runs unsandboxed.
 	 */
 	const evaluateTrueYolo = (
 		rawCall: ClassifierCall,
@@ -108,25 +77,6 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 			const targets = pathPolicyTargets(call, callCwd);
 			const hit = startupPathHit(call, mutationCandidates(targets, callCwd, null, createPathWalkMemo()));
 			if (hit !== null) return gateDecision("block", base, startupPathPolicyInput(hit));
-		}
-		const held: string[] = [];
-		const required = yoloRequiredSandbox(rawCall, call, base.classification, judgedCommand, scope, () => ({
-			...outwardPlaces(scope, callCwd),
-			held,
-		}));
-		if (required === "refused" || required === "unsandboxed") {
-			return gateDecision("block", base, {
-				ruleId: YOLO_SANDBOX_REQUIRED_RULE_ID,
-				reasonCode: YOLO_SANDBOX_REQUIRED_RULE_ID,
-				reasons: [
-					required === "unsandboxed"
-						? YOLO_SANDBOX_NOT_LEFT
-						: reachesOutward(call, base.classification, judgedCommand)
-							? `${YOLO_SANDBOX_REFUSED_OUTWARD}${held.length > 0 ? `; this one stays inside because ${held.join("; ")}` : ""}`
-							: YOLO_SANDBOX_REFUSED,
-				],
-				policySource: "builtin-classifier",
-			});
 		}
 		const normal = evaluateCall(rawCall, posture, undefined, homes);
 		if (normal.kind === "allow" || holdsAtYolo(normal)) return normal;
@@ -310,29 +260,9 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		scope: OperatorScope | undefined,
 	): SafetyPolicyDecision => {
 		if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
-		const decision =
-			scope === undefined
-				? unscopedFloor(rawCall, evaluateCall(rawCall, posture), posture)
-				: evaluateTrueYolo(rawCall, posture, scope);
-		// A command the operator's yolo admitted under `safety.sandbox: required`
-		// runs in the main-session sandbox, whatever stage allowed it (#419, #407).
-		if (decision.kind !== "allow" || scope?.scriptSandbox !== "sandboxed") return decision;
-		const call = normalizeCallPaths(rawCall);
-		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		if (
-			decision.ruleId === HUB_CONFIRM_RULE_ID &&
-			judgedCommand !== null &&
-			selfPancodeBinDir(false) !== null &&
-			isStandaloneHubStateMutation(judgedCommand)
-		)
-			return decision;
-		const places = () => outwardPlaces(scope, callCwd);
-		if (yoloRequiredSandbox(rawCall, call, classify(call), judgedCommand, scope, places) !== "sandboxed") return decision;
-		const shellSandbox = {
-			workspace: canonicalizePath(cwd) ?? cwd,
-			scratchRoots: effectiveScratchRoots(scope.scratchRoots, cwd),
-		};
-		return { ...decision, shellSandbox };
+		return scope === undefined
+			? unscopedFloor(rawCall, evaluateCall(rawCall, posture), posture)
+			: evaluateTrueYolo(rawCall, posture, scope);
 	};
 
 	return { evaluateScoped, evaluateOperatorDefault };

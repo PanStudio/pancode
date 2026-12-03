@@ -4,14 +4,11 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { bashSearchPath } from "../../core/bash-exec.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { ToolNames } from "../../core/tool-names.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { RunScriptInterpreter } from "../../tools/run-script.js";
-import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandWriteTargets, shellCommandSteps } from "./command-path-walks.js";
 import { downloadedFiles, unpackedTargets } from "./command-readings.js";
 import type { DamageControlMatch } from "./damage-control.js";
-import { commandArg } from "./policy-call-args.js";
 import type { SafetyPolicyDecision, SafetyPolicySource } from "./policy-engine.js";
 import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 import type { ScriptLine, ScriptNames, ScriptReader, ScriptShell } from "./script-shell.js";
@@ -24,7 +21,7 @@ import {
 	readScriptLine,
 } from "./script-shell.js";
 import type { ScriptSource } from "./shell-segments.js";
-import { hasUnparsedShellScript, scriptLineSources, shellScriptSources } from "./shell-segments.js";
+import { scriptLineSources } from "./shell-segments.js";
 import { YOLO_FLOOR_REASON_PREFIX, yoloFloorShellScript } from "./yolo-floor.js";
 
 /** Why the floor reads a line as raw text. */
@@ -41,14 +38,6 @@ export interface ScriptHit {
 	source: SafetyPolicySource;
 }
 
-/** True for run_script and for a bash command that hands a shell a script file it names (#419). */
-export function runsScriptFile(call: ClassifierCall): boolean {
-	if (call.tool === ToolNames.RunScript) return true;
-	if (call.tool !== ToolNames.Bash) return false;
-	const command = commandArg(call.args);
-	return command !== null && hasUnparsedShellScript(command) && shellScriptSources(command).sources.length > 0;
-}
-
 /** The `RUN_SCRIPT_INTERPRETERS` entries that read their script as shell source (#421). */
 const RUN_SCRIPT_SHELLS: ReadonlySet<string> = new Set<RunScriptInterpreter>(["bash", "sh"]);
 
@@ -57,21 +46,6 @@ export function runsUnderShell(args: Record<string, unknown> | undefined): boole
 	const interpreter = args?.interpreter;
 	return typeof interpreter === "string" && RUN_SCRIPT_SHELLS.has(interpreter.trim());
 }
-
-/** Why yolo refuses a command when `safety.sandbox` is `required` and the host has no backend. */
-export const YOLO_SANDBOX_REFUSED =
-	'safety.sandbox is "required" and no OS sandbox is available, so yolo does not run this command; use a typed tool, or have the operator set safety.sandbox to auto';
-
-/** Why yolo refuses an outward line it would have run inside, when `safety.sandbox` is `required` and the host has no backend. */
-export const YOLO_SANDBOX_REFUSED_OUTWARD =
-	'safety.sandbox is "required" and no OS sandbox is available, so yolo does not run this command; an outward command runs only alone on its line, with literal arguments and only the options its CLI is allowed, from the workspace repository';
-
-/** Why yolo refuses `unsandboxed: true` when `safety.sandbox` is `required`. */
-export const YOLO_SANDBOX_NOT_LEFT =
-	'safety.sandbox is "required", so yolo does not run this command outside the sandbox; drop unsandboxed: true, or have the operator set safety.sandbox to auto';
-
-/** Rule id of that refusal, a ceiling the operator set (#407). */
-export const YOLO_SANDBOX_REQUIRED_RULE_ID = "yolo-sandbox-required";
 
 /** Reason code prefix of a call yolo admitted past a rail that would have asked or blocked (#407). */
 export const YOLO_ADMITTED_REASON_PREFIX = "yolo-admitted:";
@@ -88,7 +62,6 @@ const YOLO_HELD_RULE_IDS: ReadonlySet<string> = new Set([
 	"oversized-path",
 	"verify-cwd-invalid",
 	"project-policy-invalid",
-	YOLO_SANDBOX_REQUIRED_RULE_ID,
 	PROJECT_SETTINGS_CONFIRM_RULE_ID,
 	HUB_CONFIRM_RULE_ID,
 	"skill-authority",

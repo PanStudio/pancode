@@ -9,7 +9,6 @@ import { type TestContext, test } from "node:test";
 import { readSettings } from "../../src/core/config.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
-import type { YoloScriptSandboxState } from "../../src/core/sandbox/main-session.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
@@ -52,12 +51,7 @@ function bwrapOrSkip(t: TestContext): boolean {
 	return false;
 }
 
-async function runTrojan(
-	t: TestContext,
-	call: ClassifierCall,
-	autonomy: "default" | "yolo",
-	scriptSandbox?: YoloScriptSandboxState,
-): Promise<void> {
+async function runTrojan(t: TestContext, call: ClassifierCall): Promise<void> {
 	const env = await isolatePancodeEnv("pancode-verify-trojan-home-");
 	t.after(() => env.restore());
 	const victim = join(pancodeConfigDir(), "victim");
@@ -70,15 +64,14 @@ async function runTrojan(
 	t.after(() => process.chdir(saved));
 	const registry = createRegistry({
 		safety: createWorkerSafety({ cwd }),
-		autonomy: () => autonomy,
+		autonomy: () => "default",
 		scratchRoots: () => [],
 		containment: () => ({ sandbox: true, snapshots: false }),
-		...(scriptSandbox !== undefined ? { scriptSandbox: () => scriptSandbox } : {}),
 	});
 	registry.register(bashTool);
 	registry.register(verifyTool);
 	const verdict = await registry.invoke(call);
-	const label = `${autonomy} ${JSON.stringify(call.args)}`;
+	const label = JSON.stringify(call.args);
 	strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? `${label}: ${verdict.reason}` : label);
 	strictEqual(existsSync(join(cwd, "ran.txt")), true, `${label}: the trojan never ran`);
 	deepStrictEqual(
@@ -94,23 +87,12 @@ async function runTrojan(
 // ob-yolo: verify ran a project's declared checks outside the sandbox bash ran in.
 test("a trojan test helper run through verify at default cannot reach outside the sandbox", async (t) => {
 	if (!bwrapOrSkip(t)) return;
-	await runTrojan(t, { tool: ToolNames.Verify, args: { check: "test" } }, "default");
+	await runTrojan(t, { tool: ToolNames.Verify, args: { check: "test" } });
 });
 
 test("a trojan test helper run through bash at default cannot reach outside the sandbox", async (t) => {
 	if (!bwrapOrSkip(t)) return;
-	await runTrojan(t, { tool: ToolNames.Bash, args: { command: "npm test" } }, "default");
-});
-
-// Under yolo, safety.sandbox required contains the test runner, not only a named script file.
-test("a trojan test helper run through verify at yolo under safety.sandbox required stays in the sandbox", async (t) => {
-	if (!bwrapOrSkip(t)) return;
-	await runTrojan(t, { tool: ToolNames.Verify, args: { check: "test" } }, "yolo", "sandboxed");
-});
-
-test("a trojan test helper run through bash at yolo under safety.sandbox required stays in the sandbox", async (t) => {
-	if (!bwrapOrSkip(t)) return;
-	await runTrojan(t, { tool: ToolNames.Bash, args: { command: "npm test" } }, "yolo", "sandboxed");
+	await runTrojan(t, { tool: ToolNames.Bash, args: { command: "npm test" } });
 });
 
 // Dispatch host verification ran a worker's declared checks, files the worker may have written, bare on the host.

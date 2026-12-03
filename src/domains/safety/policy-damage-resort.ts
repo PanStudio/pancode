@@ -2,25 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
-import type { GitHookChange } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { ActionClass, Classification, ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { findDeletesNotFollowing, removedAbsolutePaths } from "./command-readings.js";
-import type { OutwardPlaces } from "./containment.js";
 import {
 	cleansIgnoredFiles,
-	outwardLineLeaves,
 	outwardShellReason,
 	SNAPSHOT_RECOVERABLE_GIT_RULE_IDS,
 	STARTUP_PATH_RULE_ID,
 } from "./containment.js";
 import type { DamageControlMatch } from "./damage-control.js";
-import { commandInvokesGit, describeGitHookChange } from "./hook-drift.js";
 import { inertQuotedMatch } from "./literal-exemption.js";
 import { commandArg, hasShellOperators, isUnderOrSame } from "./policy-call-args.js";
-import type { DeferredAsk, OperatorYoloScope, SafetyPolicySource, SourcedRule } from "./policy-engine.js";
-import { runsScriptFile } from "./policy-floor-scripts.js";
+import type { DeferredAsk, SafetyPolicySource, SourcedRule } from "./policy-engine.js";
 import type { LoadedProjectSafetyPolicy, ProjectCommandPolicy } from "./project-policy.js";
 import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 
@@ -131,11 +126,7 @@ export function runsProjectCommand(call: ClassifierCall, verifyCommand: string |
 }
 
 /** True when the call reaches outward (a push, a publish, a code host or cloud CLI, a network write). */
-export function reachesOutward(
-	call: ClassifierCall,
-	classification: Classification,
-	verifyCommand: string | null,
-): boolean {
+function reachesOutward(call: ClassifierCall, classification: Classification, verifyCommand: string | null): boolean {
 	const command = call.tool === ToolNames.Verify ? verifyCommand : commandArg(call.args);
 	// The classifier's outward `git push` is read again here, where a line that rebinds `git` stays in (R2-safety-secrets-09).
 	if (classification.exposure === "outward" && command === null) return true;
@@ -159,68 +150,6 @@ export function containedShellCall(
 	// An MCP tool runs on its server's own process, which no main-session sandbox holds.
 	if (call.projection === "mcp-server") return false;
 	return !reachesOutward(call, classification, verifyCommand);
-}
-
-/**
- * How `safety.sandbox: required` holds one call of the operator's yolo: a
- * script, and every call the default would contain, runs `sandboxed`, or is
- * `refused` when the host has no backend; such a call that asks to leave the
- * sandbox with `unsandboxed: true` is refused as `unsandboxed`. An outward call
- * that names no script keeps the credentials it needs and runs `free` only when
- * its line is one simple command with literal arguments ({@link outwardLineLeaves});
- * any other outward line is held like a call that reaches nowhere. Every call
- * runs `free` when the operator did not require the sandbox.
- */
-export function yoloRequiredSandbox(
-	rawCall: ClassifierCall,
-	call: ClassifierCall,
-	classification: Classification,
-	verifyCommand: string | null,
-	scope: OperatorYoloScope,
-	places: () => OutwardPlaces,
-): "sandboxed" | "refused" | "unsandboxed" | "free" {
-	const state = scope.scriptSandbox;
-	if (state !== "sandboxed" && state !== "refused") return "free";
-	// The typed git tool runs a fixed argv, never through the sandbox; its hooks are the hooks guard's to judge.
-	// Neither does an MCP tool call, which runs on its server's own process.
-	if (call.projection === "typed-git" || call.projection === "mcp-server" || !runsProjectCommand(call, verifyCommand))
-		return "free";
-	const script = runsScriptFile(rawCall);
-	if (!script && reachesOutward(call, classification, verifyCommand)) {
-		const command = call.tool === ToolNames.Verify ? verifyCommand : commandArg(call.args);
-		if (command === null) return "free";
-		const where = places();
-		if (outwardLineLeaves(command, where)) {
-			const drift = commandInvokesGit(command) ? hookDriftHeld(scope, where.workspace) : null;
-			if (drift === null) return "free";
-			where.held?.push(drift);
-		}
-	}
-	if (call.args?.unsandboxed === true) return "unsandboxed";
-	return state;
-}
-
-/** Hook drift entries a held line's explanation names before it counts the rest. */
-const HELD_DRIFT_NAMED = 5;
-
-/**
- * Why an outward git or gh line stays inside a required sandbox: the hook
- * files and executable git config added or changed since the drift guard's
- * baseline, or null when there are none or no guard is wired. A check that
- * throws holds the line, since what git would run is then unknown.
- */
-function hookDriftHeld(scope: OperatorYoloScope, workspace: string): string | null {
-	if (scope.hookDrift === undefined) return null;
-	let changes: ReadonlyArray<GitHookChange>;
-	try {
-		changes = scope.hookDrift.check({ silent: true })?.changes ?? [];
-	} catch {
-		return "the git hook fingerprint could not be read";
-	}
-	if (changes.length === 0) return null;
-	const named = changes.slice(0, HELD_DRIFT_NAMED).map((change) => describeGitHookChange(change, workspace));
-	const more = changes.length > HELD_DRIFT_NAMED ? `; and ${changes.length - HELD_DRIFT_NAMED} more` : "";
-	return `git hook files or executable git config changed since the session started, and git would run them outside the sandbox: ${named.join("; ")}${more}`;
 }
 
 /** A hard rule blocks; an `ask: true` rule asks. The same test matchSourcedRule ranks by. */
