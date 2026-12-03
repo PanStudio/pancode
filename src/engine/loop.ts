@@ -708,7 +708,7 @@ function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
 	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
 	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
 	if (classified.actionClass === "unknown") {
-		return isMcpToolName(name) && !isMcpResourceCapability(name.slice(name.indexOf("__") + 2));
+		return isMcpToolName(name) && !isMcpResourceCapability(name.slice(name.lastIndexOf("__") + 2));
 	}
 	return classified.actionClass !== "read";
 }
