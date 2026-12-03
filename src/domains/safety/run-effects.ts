@@ -762,9 +762,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			pending.delete(toolCallId);
 			const call = inFlight.get(toolCallId);
 			inFlight.delete(toolCallId);
+			// A bash call a closed pipe ended (exit 141) comes back ok, but a nonzero exit never settles a check as passed.
+			const exitCode = resultDetails(result)?.exitCode;
+			const exitFailed = callFailed || (call?.tool === ToolNames.Bash && typeof exitCode === "number" && exitCode !== 0);
 			// `check; echo "EXIT=$?"` exits as echo did; the status it printed is the check's, so the call is judged on it.
-			const echoed = callFailed ? null : echoedCheckExit(resultDetails(result));
-			const failed = echoed === null ? callFailed : echoed !== 0;
+			const echoed = exitFailed ? null : echoedCheckExit(resultDetails(result));
+			const failed = echoed === null ? exitFailed : echoed !== 0;
 			const ranRed = (outcome: "ok" | "error" | "blocked" | null) => (failed && outcome === "ok" ? "error" : outcome);
 			// A call that ran with no mutation but its own landing since it started judged the tree as it now stands.
 			const settleRan = (ownMutation: boolean) => {

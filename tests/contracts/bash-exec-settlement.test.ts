@@ -526,6 +526,17 @@ describe("bash timeout diagnostics when shell exits before background pipes clos
 	});
 });
 
+describe("a pipe its reader closed early is not a failed command (326)", { skip: process.platform === "win32" }, () => {
+	it("returns the complete output ok, keeps exit 141 and notes the SIGPIPE", async () => {
+		const result = await bashTool.run({ command: "seq 1 100000 | head -1" }, {});
+		strictEqual(result.kind, "ok");
+		if (result.kind !== "ok") return;
+		strictEqual(result.details?.outcome, "nonzero");
+		strictEqual(result.details?.exitCode, 141);
+		match(result.output, /^1\n+bash: exit 141: the reading end of a pipe closed early \(SIGPIPE\)\./u);
+	});
+});
+
 describe("Windows process-tree taskkill command (C78)", () => {
 	it("targets taskkill.exe with /T for graceful stop and /T /F for forced kill", () => {
 		deepStrictEqual(win32TaskkillSpec(4321, false), {

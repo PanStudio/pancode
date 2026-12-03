@@ -591,7 +591,9 @@ export const bashTool: ToolSpec = {
 				});
 			}
 			if (outputCapped) return noted(bashOutputCapResult(result, outputPolicy, options));
-			if (error) {
+			// Under pipefail `cmd | head` exits 141 once head stops reading (SIGPIPE): the output is whole, not a failure.
+			const pipeClosed = result.exitCode === 141;
+			if (error && !pipeClosed) {
 				const code = typeof error.code === "number" ? error.code : (error as { code?: string }).code;
 				const sandboxHint =
 					options?.shellSandbox === undefined ? null : mainSandboxWriteHint(rawOutput, options.shellSandbox);
@@ -610,11 +612,12 @@ export const bashTool: ToolSpec = {
 				});
 			}
 			const body = shown.length > 0 ? shown : "(no output)";
+			const pipeNote = pipeClosed ? "\n\nbash: exit 141: the reading end of a pipe closed early (SIGPIPE)." : "";
 			return noted({
 				kind: "ok",
-				output: `${body}${observeToolsNudge(args.command, options?.sessionId)}${pancodeIssueNudge(args.command)}`,
+				output: `${body}${pipeNote}${observeToolsNudge(args.command, options?.sessionId)}${pancodeIssueNudge(args.command)}`,
 				details: {
-					...bashResultDetails(result, rawOutput, "success", elapsedMs, receiptCommand),
+					...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand),
 					...observedLinesDetail(args.command, rawOutput, outputPolicy, cwd),
 				},
 			});
