@@ -8,6 +8,7 @@ import { afterEach, describe, it } from "node:test";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { createSubmissionDiffDigester } from "../../src/domains/agentives/derivation.js";
 import {
 	AgentLedger,
 	AgentLedgerError,
@@ -15,7 +16,6 @@ import {
 	classifySubmissions,
 	closeCollective,
 	contestIsolationOf,
-	digestSubmissionDiff,
 	foldLedger,
 	followMainPeerData,
 	heldLedger,
@@ -1402,6 +1402,12 @@ describe("S3a submission derivation classifier", () => {
 		assert.match(facts.patch, /^[0-9a-f]{64}$/u);
 		assert.equal(facts.hunks.length, 1);
 	});
+
+	function digestSubmissionDiff(diffText: string): { patch: string; hunks: string[] } {
+		const digester = createSubmissionDiffDigester();
+		for (const line of diffText.split("\n")) digester.pushLine(line);
+		return digester.finish();
+	}
 
 	it("digestSubmissionDiff preserves -- and ++ content lines inside hunks and distinguishes whitespace-only changes", () => {
 		const removeSqlComment = [

@@ -240,7 +240,7 @@ function sandboxHint(output: string, options: VerifyRunOptions | undefined, reso
 		.join("");
 }
 
-function resolveVerifyTimeout(
+export function resolveVerifyTimeout(
 	args: Record<string, unknown>,
 	defaultTimeoutMs: number,
 	capMs?: number,
@@ -297,18 +297,17 @@ export async function runTaskGateCheck(
 ): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
-	const bounds = taskGateBounds(args, check.timeoutMs);
-	const { verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
-		{ cwd: process.cwd(), ...bounds },
+		{ cwd: process.cwd(), timeout_ms: timeoutMs, ...taskGateBounds(args) },
 		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, process.cwd(), options), {
 		...check,
-		timeoutMs: bounds.timeout_ms,
+		timeoutMs,
 	});
 }
 

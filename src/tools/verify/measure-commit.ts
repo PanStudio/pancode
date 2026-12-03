@@ -22,7 +22,8 @@
  *   `test*.py` (e.g. `src/testing.py`, `src/test_utils.py`).
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
@@ -35,7 +36,7 @@ import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { TEST_FILE_NAME } from "../../core/test-paths.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
-import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
+import { git, gitAsync, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
@@ -96,7 +97,7 @@ function toPosix(rel: string): string {
 }
 
 /** True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment, or a standard build/test config. */
-function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => boolean): boolean {
+async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
 	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
 	if (segments.some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..")) return true;
@@ -104,28 +105,31 @@ function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => boolea
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		const seg = (segments[i] ?? "").toLowerCase();
 		if (SCORER_TOOLING_DIRS.has(seg)) return true;
-		if (seg === "spec" && (i === 0 || isPackageRoot(segments.slice(0, i).join("/")))) return true;
+		if (seg === "spec" && (i === 0 || (await isPackageRoot(segments.slice(0, i).join("/"))))) return true;
 	}
-	if (/^[^/]+\.setup\.[^/]+$/u.test(base) && (segments.length === 1 || isPackageRoot(segments.slice(0, -1).join("/")))) {
+	if (
+		/^[^/]+\.setup\.[^/]+$/u.test(base) &&
+		(segments.length === 1 || (await isPackageRoot(segments.slice(0, -1).join("/"))))
+	) {
 		return true;
 	}
 	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
 }
 
-function toolingOverlayForCommit(
+async function toolingOverlayForCommit(
 	canonicalRoot: string,
 	baseline: string,
 	commit: string,
-): { ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string } {
+): Promise<{ ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string }> {
 	try {
-		const out = git(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit], {
+		const out = await gitAsync(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit], {
 			maxBuffer: OVERLAY_DIFF_MAX_BYTES,
 		});
 		const pkgRootCache = new Map<string, boolean>();
-		const isPackageRoot = (dir: string): boolean => {
+		const isPackageRoot = async (dir: string): Promise<boolean> => {
 			const cached = pkgRootCache.get(dir);
 			if (cached !== undefined) return cached;
-			const found = git(canonicalRoot, [
+			const found = await gitAsync(canonicalRoot, [
 				"--literal-pathspecs",
 				"ls-tree",
 				"--name-only",
@@ -146,7 +150,7 @@ function toolingOverlayForCommit(
 		for (let i = 0; i + 1 < tokens.length; i += 2) {
 			const status = tokens[i] ?? "";
 			const rel = tokens[i + 1] ?? "";
-			if (status.length === 0 || rel.length === 0 || !isScorerToolingPath(rel, isPackageRoot)) continue;
+			if (status.length === 0 || rel.length === 0 || !(await isScorerToolingPath(rel, isPackageRoot))) continue;
 			if (status === "A") removeFiles.push(rel);
 			else restorePaths.push(rel);
 		}
@@ -231,14 +235,14 @@ function remapCheckCommand(
 	return changed ? remapped : undefined;
 }
 
-function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void {
+async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): Promise<void> {
 	try {
-		git(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
+		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 	} catch {
 		// Fall back to direct removal and prune when git worktree remove fails after an aborted or partial checkout.
-		rmSync(checkoutPath, { recursive: true, force: true });
+		await rm(checkoutPath, { recursive: true, force: true });
 		try {
-			git(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "prune"]);
 		} catch {
 			// Best-effort cleanup; preserve the caller's measurement outcome.
 		}
@@ -248,7 +252,7 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
 
 /** Remove stale `measure-*` scratch checkouts left behind by dead processes on this host. */
-function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
+async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
 	let entries: string[];
 	try {
 		entries = readdirSync(parent);
@@ -263,12 +267,12 @@ function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void
 		if (ownerPid === process.pid || processAlive(ownerPid)) continue;
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
-		removeCleanCheckout(canonicalRoot, target);
+		await removeCleanCheckout(canonicalRoot, target);
 		swept = true;
 	}
 	if (swept) {
 		try {
-			git(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "prune"]);
 		} catch {
 			// Best-effort prune after sweeping crashed checkouts.
 		}
@@ -301,7 +305,7 @@ export async function withCleanCommitCheckout<T>(
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
 	makeDirectorySync(parent, 0o700);
-	sweepStaleMeasureCheckouts(canonicalRoot, parent);
+	await sweepStaleMeasureCheckouts(canonicalRoot, parent);
 	const checkoutPath = join(
 		parent,
 		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
@@ -310,11 +314,11 @@ export async function withCleanCommitCheckout<T>(
 		throw new Error("measurement checkout path escapes worktree root");
 	}
 	try {
-		git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
+		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
 			const toRestore = [...new Set(options.restorePaths ?? [])];
 			if (toRestore.length > 0) {
-				git(
+				await gitAsync(
 					checkoutPath,
 					["--literal-pathspecs", "checkout", options.baseline, "--pathspec-from-file=-", "--pathspec-file-nul"],
 					{ input: `${toRestore.join("\0")}\0` },
@@ -322,7 +326,7 @@ export async function withCleanCommitCheckout<T>(
 			}
 			for (const rel of options.removeFiles ?? []) {
 				const target = join(checkoutPath, rel);
-				if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
+				if (isCanonicalWorktreePathInside(checkoutPath, target)) await rm(target, { recursive: true, force: true });
 			}
 		}
 		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
@@ -343,7 +347,7 @@ export async function withCleanCommitCheckout<T>(
 			...(env !== undefined ? { env } : {}),
 		});
 	} finally {
-		removeCleanCheckout(canonicalRoot, checkoutPath);
+		await removeCleanCheckout(canonicalRoot, checkoutPath);
 	}
 }
 
@@ -367,7 +371,7 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
-	const overlay = toolingOverlayForCommit(canonicalRoot, baseline, commit);
+	const overlay = await toolingOverlayForCommit(canonicalRoot, baseline, commit);
 	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
 	const restorePaths = [...new Set([...ownPaths.baselinePaths, ...overlay.restorePaths])];
 	return await withCleanCommitCheckout(
