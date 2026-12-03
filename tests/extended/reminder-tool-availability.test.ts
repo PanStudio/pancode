@@ -176,7 +176,7 @@ describe("reminders gate on the turn's callable tools", () => {
 			[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0],
 		);
 		const note = fired[9]?.[0];
-		ok(note?.kind === "annotate_tool_result" && note.message.includes('agent "scout"'));
+		ok(note?.kind === "inject_reminder" && note.audience === "model" && note.message.includes('agent "scout"'));
 		ok(note.message.includes("src/, tests/, docs/"));
 		// No dispatch on the surface (a read-only or scoped session), two areas, or a dispatch already made: silent.
 		deepStrictEqual(survey(SCOPED, threeAreas).flat(), []);
@@ -265,7 +265,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		const n1 = first[0]?.message ?? "";
 		ok(n1.startsWith("[PanCode] 25 read-only calls in a row with no edit or plan update."));
 		ok(n1.includes("make the edit or record the plan with tasks."));
-		ok(!n1.includes("question") && !n1.includes("one round"));
+		ok(!n1.includes("question") && !n1.includes("one round") && !n1.includes("dispatch"));
 		// A plan recorded through gateway resets the streak and re-arms the ladder.
 		deepStrictEqual(call(ToolNames.Gateway, { op: "call", capability: "tasks", args: { action: "plan" } }), []);
 		const again = reads(21);
@@ -276,10 +276,10 @@ describe("reminders gate on the turn's callable tools", () => {
 			[25],
 		);
 		ok(crossing[0]?.message.endsWith("Send the reads and searches you already know you need together in one round."));
-		// A continuation keeps the streak; the 40th read draws the firmer note.
+		// A continuation keeps the streak; the 40th read draws the firmer note, which names the scout once dispatch is callable.
 		start({
 			turnOrigin: "continuation",
-			activeCapabilityNames: surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks),
+			activeCapabilityNames: surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks, ToolNames.Dispatch),
 		});
 		const second = notes(reads(15, 2));
 		deepStrictEqual(
@@ -289,6 +289,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		const n2 = second[0]?.message ?? "";
 		ok(n2.startsWith("[PanCode] 40 read-only calls in a row and still no edit or plan update."));
 		ok(n2.includes("The earlier reads are still in this conversation"));
+		ok(n2.includes("record the plan with tasks, dispatch a scout for what is still unknown, or state plainly"));
 		// A turn that cannot write gets one answer-worded note, at 40 only, with no batching sentence.
 		start({ turnOrigin: "operator", turnMode: "answer", activeCapabilityNames: surface(ToolNames.Read) });
 		const answer = notes(reads(65, 1));
@@ -299,7 +300,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		ok(answer[0]?.message.includes("Answer from what you have now"));
 		ok(!answer[0]?.message.includes("one round"));
 		// The batching sentence goes out once per streak: after the standalone note the 25th read's note has none.
-		const writer = surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks);
+		const writer = surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks, ToolNames.Dispatch);
 		start({ turnOrigin: "operator", activeCapabilityNames: writer });
 		const once = notes(reads(25, 1));
 		deepStrictEqual(
@@ -307,6 +308,7 @@ describe("reminders gate on the turn's callable tools", () => {
 			[4, 25],
 		);
 		ok(!once[1]?.message.includes("one round"));
+		ok(once[1]?.message.includes("record the plan with tasks, or dispatch a scout for what is still unknown."));
 		// Typed git add and commit, decide, artifact and run_script are progress.
 		const progress = [
 			() => call(ToolNames.Git, { op: "commit", message: "wip" }),
