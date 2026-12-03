@@ -332,8 +332,11 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 					execArgv: [],
 					resourceLimits: { maxOldGenerationSizeMb: 1024 },
 				});
-				// Permanent exit listener so a worker that dies while idle is never reused.
+				// Permanent exit and error listeners so a worker that dies while idle is never reused or unhandled.
 				created.once("exit", () => clearNavWorkerState(created));
+				created.on("error", () => {
+					if (navWorker === created) resetNavWorker();
+				});
 				navWorker = created;
 			}
 			const worker = navWorker;

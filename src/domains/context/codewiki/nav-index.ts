@@ -96,7 +96,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		list.sort((a, b) => a.line - b.line || localeCompare(a.name, b.name) || localeCompare(a.kind, b.kind));
 	}
 	const symNames = [...symbolToIdxSets.keys()].sort(compareCodepoints);
-	const symFileLists = symNames.map((name) => [...(symbolToIdxSets.get(name) as Set<number>)].sort(byLocaleRank));
+	const symFileLists = symNames.map((name) => [...(symbolToIdxSets.get(name) as Set<number>)]);
 
 	const internalSets: Set<number>[] = Array.from({ length: fileCount }, () => new Set());
 	const externalSets: Set<string>[] = Array.from({ length: fileCount }, () => new Set());
