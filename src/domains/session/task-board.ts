@@ -36,8 +36,13 @@ export interface TaskBoardTask {
 	reason?: string;
 	/** Free-text completion claim, not an observed validation result. */
 	evidence?: string;
-	/** Dispatch runs started while this task was the active one, each with how it ended once it has. */
+	/** Dispatch runs linked to this task (see {@link TaskBoardStore.attachRun}), each with how it ended once it has. */
 	runs?: TaskLedgerGoal["runs"];
+}
+
+/** A run of the task has not ended yet; a refold marks every run of an old entry ended. */
+function hasRunInFlight(task: TaskBoardTask): boolean {
+	return task.runs?.some((run) => !run.outcome) === true;
 }
 
 /** A row's dispatched runs in a few words, such as "runs: 1 running, 2 succeeded". */
@@ -203,7 +208,8 @@ export interface TaskBoardStore {
 	takeOperatorEdits(): string[];
 	/**
 	 * Link an in-flight dispatch run to the board and to a task: the row the first run of the same dispatch `call`
-	 * linked to, else the row started last. A no-op without a board or such a row.
+	 * linked to, which becomes active again if a start parked it, else the row started last while it is active. A
+	 * no-op without a board or such a row.
 	 */
 	attachRun(runId: string, agent?: string, call?: string): void;
 	/** Unlink a finished dispatch run and record its outcome on its task; a no-op when it was never attached. */
@@ -424,7 +430,7 @@ function applyMutation(
 		// Keep the owner of a live dispatch addressable even when it closes before collection and the agent replans.
 		const tasks =
 			mutation.op === "plan"
-				? (board?.tasks.filter((task) => isOpenUserTask(task) || task.runs?.some((run) => !run.outcome)) ?? [])
+				? (board?.tasks.filter((task) => isOpenUserTask(task) || hasRunInFlight(task)) ?? [])
 				: [...(board?.tasks ?? [])];
 		if (mutation.op === "plan" && board) {
 			const replaced = taskBoardCounts(board).open - taskBoardCounts({ tasks }).open;
@@ -539,7 +545,7 @@ function applyMutation(
 			// Starting a task parks any other active one so the board names the current focus, except a row whose
 			// dispatched run is still in flight: parking it hid parallel work behind a pending row (319).
 			if (mutation.op === "start" && task.status === "active") {
-				if (task.runs?.some((run) => board.activeRunIds.includes(run.id))) {
+				if (hasRunInFlight(task)) {
 					notes.push(`${task.id} stays active while its run is in flight`);
 					return task;
 				}
@@ -637,8 +643,9 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 	let cachedSessionId: string | null | undefined;
 	let dirty = true;
 	let board: TaskBoardSnapshot | null = null;
-	// A playbook's later steps and a held batch's followers start after the agent has moved to another row, so every
-	// run of one dispatch call follows the call's first run to its row instead of whichever row is active by then (319).
+	// The row the agent started last, where a dispatch call's first run links. A playbook's later steps and a held
+	// batch's followers start after the agent has moved on, so every later run of one call follows the call's first run
+	// to its row instead of whichever row is active by then (319).
 	let focusId: string | null = null;
 	const firstRunOfCall = new Map<string, string>();
 
@@ -648,6 +655,8 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		operatorEdits.length = 0;
 		dirty = false;
 		cachedSessionId = sessionId;
+		// Which row of a refolded board was started last is not on record.
+		focusId = null;
 		try {
 			board = deps.readEntries ? foldTaskBoard(deps.readEntries()) : null;
 		} catch {
@@ -719,16 +728,18 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		attachRun(runId: string, agent = "worker", call?: string): void {
 			syncToSession();
 			if (!board || !runId || board.activeRunIds.includes(runId)) return;
-			const first = call === undefined ? undefined : firstRunOfCall.get(call);
-			if (call !== undefined && first === undefined) firstRunOfCall.set(call, runId);
-			const active = board.tasks.filter((task) => task.status === "active");
+			const first = call ? firstRunOfCall.get(call) : undefined;
+			if (call && first === undefined) firstRunOfCall.set(call, runId);
+			// A finished focus row does not hand a new call to another row that is active only for its own run.
 			const row =
 				first === undefined
-					? (active.find((task) => task.id === focusId) ?? active[0])
+					? board.tasks.find((task) => task.status === "active" && (focusId === null || task.id === focusId))
 					: board.tasks.find((task) => task.runs?.some((run) => run.id === first));
 			if (!row) return;
+			// A start between two runs of one call, such as between playbook steps, parked the row its work returns to.
+			const status = row.status === "pending" ? "active" : row.status;
 			const tasks = board.tasks.map((task) =>
-				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
+				task === row ? { ...task, status, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
 			);
 			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
 			persist(board);

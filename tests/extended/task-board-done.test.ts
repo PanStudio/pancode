@@ -12,6 +12,7 @@ import {
 	toTaskLedgerEntryFields,
 	unverifiedTaskChecks,
 } from "../../src/domains/session/task-board.js";
+import { formatCompositeTasksOverlayBodyLines } from "../../src/interactive/tasks-overlay.js";
 import { createTasksTool } from "../../src/tools/tasks.js";
 
 const observedAt = "2026-09-24T12:00:00.000Z";
@@ -449,7 +450,10 @@ describe("task board done", () => {
 		);
 		// A row with a run in flight stays active when the agent starts another, and a later run of the same dispatch
 		// call follows the call's first run to its row instead of the row started since (319).
-		const parallel = createTaskBoardStore({ appendEntry: () => {} });
+		const parallelEntries: unknown[] = [];
+		const parallel = createTaskBoardStore({
+			appendEntry: (entry) => parallelEntries.push(ledgerEnvelope(entry, "turn")),
+		});
 		const rows = createTasksTool({ board: parallel });
 		await rows.run({ action: "plan", title: "Items", tasks: ["One", "Two", "Three"] });
 		await rows.run({ action: "start", id: "t1" });
@@ -462,6 +466,15 @@ describe("task board done", () => {
 			taskBoardDigest(parallel.snapshot() as TaskBoardSnapshot),
 			'[Tasks] Board "Items" 0/3 done; on t1 One (runs: 2 running), t2 Two (runs: 1 running); next t3 Three.',
 		);
+		const overlay = formatCompositeTasksOverlayBodyLines({
+			board: parallel.snapshot(),
+			history: [],
+			artifacts: [],
+			userTasks: [],
+		}).join("\n");
+		match(overlay, /2 active/);
+		match(overlay, /t1 .*One.*active \S+ runs: 2 running/);
+		match(overlay, /t2 .*Two.*active \S+ runs: 1 running/);
 		parallel.detachRun("build", "succeeded");
 		parallel.detachRun("verify", "succeeded");
 		const third = await rows.run({ action: "start", id: "t3" });
@@ -469,6 +482,42 @@ describe("task board done", () => {
 		deepStrictEqual(
 			parallel.snapshot()?.tasks.map((task) => task.status),
 			["pending", "active", "active"],
+		);
+		// The call's next step returns to the row a start parked between its steps, and a new call made after the row
+		// started last closed links to no row, not to one active only for its own run.
+		parallel.attachRun("review", "reviewer", "call-1");
+		await rows.run({ action: "done", id: "t3", note: "Done" });
+		parallel.attachRun("late", "scout", "call-3");
+		const live = parallel.snapshot();
+		deepStrictEqual(
+			live?.tasks.map((task) => [task.status, task.runs?.map((run) => run.id)]),
+			[
+				["active", ["build", "verify", "review"]],
+				["active", ["other"]],
+				["completed", undefined],
+			],
+		);
+		deepStrictEqual(live?.activeRunIds, ["other", "review"]);
+		// A resumed session folds the same links, with the runs its process never saw end no longer in flight.
+		const resumed = createTaskBoardStore({ readEntries: () => parallelEntries, appendEntry: () => {} });
+		deepStrictEqual(
+			resumed.snapshot()?.tasks.map((task) => [task.status, task.runs?.map((run) => `${run.id}:${run.outcome}`)]),
+			[
+				["active", ["build:succeeded", "verify:succeeded", "review:unknown"]],
+				["active", ["other:unknown"]],
+				["completed", undefined],
+			],
+		);
+		// Its runs ended with the old process, so starting a row parks the rest, and a new call links to the row started.
+		resumed.apply({ op: "start", id: "t2" });
+		resumed.attachRun("after", "coder", "call-4");
+		deepStrictEqual(
+			resumed.snapshot()?.tasks.map((task) => [task.status, task.runs?.at(-1)?.id]),
+			[
+				["pending", "review"],
+				["active", "after"],
+				["completed", undefined],
+			],
 		);
 		// The linkage is in the ledger, so a resumed session still shows which runs served the row.
 		deepStrictEqual(foldTaskBoard(entries)?.tasks[0]?.runs, [
