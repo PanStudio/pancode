@@ -2,8 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { FleetNodeSettings } from "../core/defaults.js";
-import { capacityLeaseUsage } from "../domains/dispatch/capacity-lease.js";
-import { addFleetNode, inspectFleetNodes, removeFleetNode, testFleetNode } from "../domains/dispatch/fleet-nodes.js";
+import {
+	addFleetNode,
+	inspectFleetNodes,
+	readActiveLeaseNodes,
+	removeFleetNode,
+	testFleetNode,
+} from "../domains/dispatch/fleet-nodes.js";
 import { type FleetPreflightRecord, fleetNodeSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
 
 const HELP = `pancode fleet nodes <command>
@@ -135,12 +140,7 @@ export async function runFleetNodes(args: ReadonlyArray<string>): Promise<number
 		if (sub === "list") {
 			const parsed = parse(args.slice(1), ["--json"], []);
 			if (parsed.positional.length) throw new Error("list takes no node id");
-			let leaseNodes: Readonly<Record<string, number>> = {};
-			try {
-				leaseNodes = capacityLeaseUsage().nodes;
-			} catch {
-				// Unreadable capacity-lease store reports zero active workers.
-			}
+			const leaseNodes = readActiveLeaseNodes();
 			const nodes = inspectFleetNodes(process.cwd(), leaseNodes);
 			if (parsed.flags.has("--json")) process.stdout.write(`${JSON.stringify({ nodes }, null, 2)}\n`);
 			else {

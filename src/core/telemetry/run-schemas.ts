@@ -1000,18 +1000,7 @@ export const NodeStateChangedSchema = Type.Object(
 	{
 		nodeId: ExistingId,
 		state: vocabulary(["online", "offline"]),
-		previousState: vocabulary(["online", "offline"]),
 		reason: nullable(Type.String({ maxLength: 512 })),
-	},
-	closed,
-);
-/** A live worker run transitioned between alive, stale and dead heartbeat states. */
-export const RunHeartbeatChangedSchema = Type.Object(
-	{
-		runId: ExistingId,
-		nodeId: nullable(ExistingId),
-		status: vocabulary(["alive", "stale", "dead"]),
-		heartbeatAt: nullable(utc),
 	},
 	closed,
 );

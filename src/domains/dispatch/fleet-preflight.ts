@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDevVersion, readBuildProvenance } from "../../core/build-info.js";
 import { sha256Hex } from "../../core/hash.js";
-import { machineFingerprintFromRaw } from "../../core/machine-id.js";
+import { machineFingerprintFromRaw, observeMachineFingerprintSync } from "../../core/machine-id.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { installedBuildId } from "../../core/running-build.js";
 import { runCommandVector } from "../../core/safe-exec.js";
@@ -372,13 +372,11 @@ function machineFingerprint(lines: ReadonlyArray<string>): string | null {
 	return machineFingerprintFromRaw(raw);
 }
 
-let localMachine: Promise<string | null> | undefined;
+let localMachine: string | null | undefined;
 /** This client's own fingerprint, so a node that is this machine is named as such. */
 function localMachineFingerprint(): Promise<string | null> {
-	localMachine ??= runCommandVector("sh", ["-c", MACHINE_PROBE], { timeoutMs: 5000 })
-		.then((result) => machineFingerprint(result.stdout.split("\n").map((line) => line.trim())))
-		.catch(() => null);
-	return localMachine;
+	if (localMachine === undefined) localMachine = observeMachineFingerprintSync();
+	return Promise.resolve(localMachine);
 }
 
 const PREFLIGHT_MARKER = "pancode-preflight/1";

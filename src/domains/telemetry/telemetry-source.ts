@@ -316,7 +316,7 @@ function* loadSession(
 
 const PROCESS_ID = /^prc_[0-9a-f-]+$/u;
 const QUOTA_KINDS = ["quota.read"] as const;
-const NODE_HEALTH_KINDS = ["node.state_changed", "run.heartbeat_changed"] as const;
+const NODE_STATE_KINDS = ["node.state_changed"] as const;
 
 /**
  * The quota readings this host's process journals hold, oldest journal first. A quota window belongs to the account,
@@ -359,29 +359,27 @@ export function loadHostQuotaRecordsAsync(stateDir: string): Promise<TelemetryRe
 	return runAsync(stateDir, hostQuotaRecords(stateDir, null));
 }
 
-export type HostNodeHealthRecord = Extract<TelemetryRecord, { k: "node.state_changed" | "run.heartbeat_changed" }>;
+export type HostNodeStateRecord = Extract<TelemetryRecord, { k: "node.state_changed" }>;
 
-function* hostNodeHealthRecords(stateDir: string): Load<HostNodeHealthRecord[]> {
+function* hostNodeStateRecords(stateDir: string): Load<HostNodeStateRecord[]> {
 	const host = hostname();
-	const records: HostNodeHealthRecord[] = [];
+	const records: HostNodeStateRecord[] = [];
 	const directories = ((yield* list(telemetryProcessesDirectory(stateDir))) ?? [])
 		.filter((name) => PROCESS_ID.test(name))
 		.sort()
 		.map((name) => telemetryProcessDirectory(stateDir, name));
 	for (const directory of directories) {
-		for (const { record, origin } of (yield* journal(directory, NODE_HEALTH_KINDS)).records) {
-			if ((record.k === "node.state_changed" || record.k === "run.heartbeat_changed") && origin.host === host) {
-				records.push(record);
-			}
+		for (const { record, origin } of (yield* journal(directory, NODE_STATE_KINDS)).records) {
+			if (record.k === "node.state_changed" && origin.host === host) records.push(record);
 		}
 	}
 	records.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
 	return records;
 }
 
-/** This host's persisted node state and heartbeat transitions across process journals, oldest first. */
-export function loadHostNodeHealthRecords(stateDir: string): HostNodeHealthRecord[] {
-	return runSync(stateDir, hostNodeHealthRecords(stateDir));
+/** This host's persisted node state transitions across process journals, oldest first. */
+export function loadHostNodeStateRecords(stateDir: string): HostNodeStateRecord[] {
+	return runSync(stateDir, hostNodeStateRecords(stateDir));
 }
 
 /** One process journal: the calls its process made with no session or run (#434). */

@@ -7,7 +7,7 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
-import { type HostNodeHealthRecord, loadHostNodeHealthRecords } from "../telemetry/index.js";
+import { type HostNodeStateRecord, loadHostNodeStateRecords } from "../telemetry/index.js";
 import { capacityLeaseUsage } from "./capacity-lease.js";
 import {
 	type FleetPreflightConnection,
@@ -30,35 +30,27 @@ export interface FleetNodeInspection {
 	ageMs: number | null;
 	/** Active workers currently holding durable capacity leases on this node. */
 	activeWorkers: number;
-	/** Most recent passing preflight, online transition, or alive heartbeat timestamp for this node. */
+	/** Most recent passing preflight or online transition timestamp for this node. */
 	lastSeenAt: string | null;
 	record: FleetPreflightRecord | null;
 }
 
-function newestIso(values: Iterable<string | null | undefined>): string | null {
-	let best: string | null = null;
-	let bestMs = Number.NEGATIVE_INFINITY;
-	for (const value of values) {
-		if (!value) continue;
-		const ms = Date.parse(value);
-		if (Number.isFinite(ms) && ms > bestMs) {
-			bestMs = ms;
-			best = value;
-		}
-	}
-	return best;
+function laterIso(a: string | null, b: string | null): string | null {
+	if (!a) return b;
+	if (!b) return a;
+	return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
-function readNodeHealthEvents(): ReadonlyArray<HostNodeHealthRecord> {
+function readNodeStateEvents(): ReadonlyArray<HostNodeStateRecord> {
 	try {
-		return loadHostNodeHealthRecords(pancodeStateDir());
+		return loadHostNodeStateRecords(pancodeStateDir());
 	} catch {
 		// Unreadable or absent process telemetry journals degrade cleanly to preflight-only readiness.
 		return [];
 	}
 }
 
-function readActiveLeaseNodes(): Readonly<Record<string, number>> {
+export function readActiveLeaseNodes(): Readonly<Record<string, number>> {
 	try {
 		return capacityLeaseUsage().nodes;
 	} catch {
@@ -72,22 +64,19 @@ export function inspectFleetNodes(
 	leaseNodes: Readonly<Record<string, number>> = readActiveLeaseNodes(),
 ): FleetNodeInspection[] {
 	const records = readFleetPreflightRecords();
-	const healthEvents = readNodeHealthEvents();
+	const stateEvents = readNodeStateEvents();
 	const resolvedProject = resolve(projectRoot);
 	return readSettings().fleet.nodes.map((node) => {
 		const record = records.find((item) => item.nodeId === node.id && item.projectRoot === resolvedProject) ?? null;
 		const verdict = fleetPreflightVerdict(node, resolvedProject, records);
 		const age = record ? Date.now() - Date.parse(record.checkedAt) : null;
 		const activeWorkers = leaseNodes[node.id] ?? 0;
-		let latestState: Extract<HostNodeHealthRecord, { k: "node.state_changed" }> | null = null;
-		const seenStamps: Array<string | null | undefined> = [record?.ok ? record.checkedAt : null];
-		for (const entry of healthEvents) {
-			if (entry.k === "node.state_changed" && entry.data.nodeId === node.id) {
-				latestState = entry;
-				if (entry.data.state === "online") seenStamps.push(entry.t);
-			} else if (entry.k === "run.heartbeat_changed" && entry.data.nodeId === node.id && entry.data.status === "alive") {
-				seenStamps.push(entry.data.heartbeatAt ?? entry.t);
-			}
+		let latestState: HostNodeStateRecord | null = null;
+		let latestOnlineAt: string | null = null;
+		for (const entry of stateEvents) {
+			if (entry.data.nodeId !== node.id) continue;
+			latestState = entry;
+			if (entry.data.state === "online") latestOnlineAt = entry.t;
 		}
 		const checkedMs = record?.ok ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
 		const offlineState =
@@ -113,7 +102,7 @@ export function inspectFleetNodes(
 			checkedAt: record?.checkedAt ?? null,
 			ageMs: age !== null && Number.isFinite(age) ? Math.max(0, age) : null,
 			activeWorkers,
-			lastSeenAt: newestIso(seenStamps),
+			lastSeenAt: laterIso(record?.ok ? record.checkedAt : null, latestOnlineAt),
 			readiness,
 		};
 	});

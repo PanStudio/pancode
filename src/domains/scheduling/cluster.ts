@@ -21,6 +21,7 @@
  */
 
 import type { FleetNodeSettings } from "../../core/defaults.js";
+import type { EventPayload } from "../../core/telemetry/events.js";
 import type { LocalCapacity, LocalCapacityBound } from "./local-capacity.js";
 
 export type FleetNodeState = "online" | "offline";
@@ -88,13 +89,8 @@ interface NodeRuntimeState {
 	stateReason: string | null;
 	consecutiveFailures: number;
 	lastSeenMs: number | null;
-}
-
-export interface FleetNodeStateChange {
-	nodeId: string;
-	state: FleetNodeState;
-	previousState: FleetNodeState;
-	reason: string | null;
+	/** Whether this process has already emitted an online confirmation for this node. */
+	reportedOnline: boolean;
 }
 
 export interface FleetRegistryOptions {
@@ -103,12 +99,12 @@ export interface FleetRegistryOptions {
 	localCapacity?: () => LocalCapacity;
 	/** Durable lease-derived usage; never a process-local counter. */
 	activeWorkers?: (nodeId: string) => number;
-	/** Invoked when a node transitions between online and offline. */
-	onStateChange?: (change: FleetNodeStateChange) => void;
+	/** Invoked when a node transitions to offline or confirms online (including first success per process). */
+	onStateChange?: (change: EventPayload<"node.state_changed">) => void;
 }
 
 function freshState(): NodeRuntimeState {
-	return { state: "online", stateReason: null, consecutiveFailures: 0, lastSeenMs: null };
+	return { state: "online", stateReason: null, consecutiveFailures: 0, lastSeenMs: null, reportedOnline: false };
 }
 
 export function createFleetRegistry(
@@ -188,11 +184,11 @@ export function createFleetRegistry(
 			state.consecutiveFailures += 1;
 			if (state.state === "online" && state.consecutiveFailures >= NODE_DEATH_FAILURE_THRESHOLD) {
 				state.state = "offline";
+				state.reportedOnline = false;
 				state.stateReason = `classified dead after ${state.consecutiveFailures} consecutive channel failures (${reason})`;
 				options?.onStateChange?.({
 					nodeId: id,
 					state: "offline",
-					previousState: "online",
 					reason: state.stateReason,
 				});
 			}
@@ -211,14 +207,14 @@ export function createFleetRegistry(
 			const state = stateFor(id);
 			state.consecutiveFailures = 0;
 			state.lastSeenMs = now();
-			if (state.state === "offline") {
-				// A node that just completed a run over its channel is alive again.
+			if (state.state === "offline" || !state.reportedOnline) {
+				// Emit on offline->online recovery and once per process so a previous process's offline mark clears.
 				state.state = "online";
 				state.stateReason = null;
+				state.reportedOnline = true;
 				options?.onStateChange?.({
 					nodeId: id,
 					state: "online",
-					previousState: "offline",
 					reason: null,
 				});
 			}

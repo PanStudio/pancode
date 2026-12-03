@@ -353,8 +353,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		signal: "token",
 	},
 	"process.started": {},
-	"node.state_changed": { nodeId: "host", state: "keep", previousState: "keep", reason: "withhold" },
-	"run.heartbeat_changed": { runId: "id", nodeId: "host", status: "keep", heartbeatAt: "keep" },
+	"node.state_changed": { nodeId: "host", state: "keep", reason: "withhold" },
 	"process.exited": keep("exitCode"),
 	"process.booted": {
 		...keep("surface", "totalMs", "interactivity"),

@@ -168,8 +168,8 @@ function nodeOf(run: Pick<RunEnvelope, "node">): RunSettled["node"] {
 	return {
 		id: run.node.id,
 		kind: run.node.kind,
-		...(run.node.host !== undefined ? { host: run.node.host } : {}),
-		...(run.node.attestedHost !== undefined ? { attestedHost: run.node.attestedHost } : {}),
+		...(run.node.host !== undefined ? { host: run.node.host.slice(0, 256) } : {}),
+		...(run.node.attestedHost !== undefined ? { attestedHost: run.node.attestedHost.slice(0, 256) } : {}),
 		...(run.node.hostMismatch !== undefined ? { hostMismatch: run.node.hostMismatch } : {}),
 	};
 }

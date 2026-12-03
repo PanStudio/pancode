@@ -171,7 +171,8 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 		task: spec.task,
 		runtime: spec.runtime,
 	});
-	const machine = observeMachineFingerprintSync();
+	// Only SSH workers need machine-id attestation (avoids synchronous ioreg on local macOS workers).
+	const machine = process.env.SSH_CONNECTION || process.env.SSH_CLIENT ? observeMachineFingerprintSync() : null;
 	emitControlFrame({
 		kind: "announce",
 		attestation: {

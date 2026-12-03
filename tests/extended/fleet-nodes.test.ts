@@ -23,7 +23,7 @@ import {
 import { sameFleetBuild } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
 import { defaultRoutingIntent } from "../../src/domains/dispatch/routing-intent.js";
-import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { approvedIdentityForSpec } from "../../src/domains/dispatch/worker-protocol.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
@@ -291,7 +291,7 @@ describe("fleet node management", () => {
 		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
 	});
 
-	it("derives offline readiness from persisted node.state_changed events and ignores orphan-abandoned runs", async () => {
+	it("derives offline readiness from node.state_changed and clears it across processes on first channel success", async () => {
 		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
@@ -301,55 +301,110 @@ describe("fleet node management", () => {
 		chmodSync(ssh, 0o755);
 		await testFleetNode("ws", scratch, { sshBinary: ssh, connections: [], verifyProject: false, record: true });
 
-		// Orphan-abandoned runs in runs.json (e.g. laptop closed) must never mark a healthy node offline.
-		const ledger = openRunRegistry({ maxRuns: 10 });
-		for (let i = 0; i < 2; i += 1) {
-			const row = ledger.create({
-				agentId: "coder",
-				executionRole: "builder",
-				task: `orphan-${i}`,
-				connectionId: "c",
-				wireModelId: "m",
-				runtimeId: "r",
-				runtimeKind: "http",
-				sessionId: null,
-				cwd: scratch,
-			});
-			ledger.update(row.id, {
-				status: "dead",
-				outcome: "stalled",
-				endedAt: new Date(Date.now() + 10_000 + i * 1000).toISOString(),
-				node: { id: "ws", kind: "ssh", host: "ws-ts" },
-			});
-		}
-		await ledger.persist();
-		strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "ready for this project");
-
-		// Persisted node.state_changed offline marks the node offline; a later online event restores it.
 		const pj = createProcessJournal(pancodeStateDir(), () => {});
 		try {
-			const registry = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], {
-				onStateChange: (change) => {
-					telemetryHub().emit("node.state_changed", change);
-				},
-			});
-			registry.recordChannelFailure("ws", "ssh_link");
-			registry.recordChannelFailure("ws", "ssh_link");
+			const emit = (change: { nodeId: string; state: "online" | "offline"; reason: string | null }) => {
+				telemetryHub().emit("node.state_changed", change);
+			};
+			// Process 1 marks the node offline after 2 channel failures.
+			const process1 = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], { onStateChange: emit });
+			process1.recordChannelFailure("ws", "ssh_link");
+			process1.recordChannelFailure("ws", "ssh_link");
 			await pj.flush();
 			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "offline");
 
-			registry.recordChannelSuccess("ws");
+			// Process 2 starts fresh (every node starts online locally); its first channel success clears persisted offline once.
+			let process2Emits = 0;
+			const process2 = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], {
+				onStateChange: (change) => {
+					process2Emits += 1;
+					emit(change);
+				},
+			});
+			process2.recordChannelSuccess("ws");
+			process2.recordChannelSuccess("ws");
 			await pj.flush();
+			strictEqual(process2Emits, 1);
 			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "ready for this project");
 		} finally {
 			await pj.close(0);
 		}
 	});
 
-	it("persists attested host and machine-id mismatch through real onAnnounce wiring and clamps overlong hosts", async () => {
-		const recordedRaw = "0123456789abcdef0123456789abcdef";
-		const recordedFp = machineFingerprintFromRaw(recordedRaw);
+	it("clamps overlong hosts at parse and settle and checks machine-id fingerprints on SSH nodes only", () => {
+		const recordedFp = machineFingerprintFromRaw("0123456789abcdef0123456789abcdef");
 		ok(recordedFp !== null);
+		// Local runs return untouched; matching SSH fingerprint is never flagged even with a generic hostname.
+		const local = { id: "local", kind: "local" as const };
+		strictEqual(resolveAttestedNode(local, { host: "laptop", machine: "fedcba9876543210" }, recordedFp), local);
+		strictEqual(
+			resolveAttestedNode({ id: "ws", kind: "ssh", host: "ws-ts" }, { host: "ubuntu", machine: recordedFp }, recordedFp)
+				.hostMismatch,
+			undefined,
+		);
+		strictEqual(
+			resolveAttestedNode(
+				{ id: "ws", kind: "ssh", host: "ws-ts" },
+				{ host: "ubuntu", machine: "fedcba9876543210" },
+				recordedFp,
+			).hostMismatch,
+			true,
+		);
+
+		// Overlong configured host is clamped in run.settled; overlong attested host is clamped in parseControlFrame.
+		const settled = settleUnfinishedRun(
+			{
+				...fixtureEnvelope("clamp-1"),
+				node: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "a".repeat(400) },
+			},
+			{
+				terminal: { terminalReason: "completed" },
+				outcome: "succeeded",
+				detail: "ok",
+				endedAt: new Date().toISOString(),
+				processExitCode: 0,
+			},
+		);
+		strictEqual(settled.facts.node?.host?.length, 256);
+		strictEqual(settled.facts.node?.attestedHost?.length, 256);
+
+		const unknown = { known: false as const };
+		const longHostFrame = parseControlFrame(
+			`${CONTROL_FRAME_PREFIX}${JSON.stringify({
+				kind: "announce",
+				attestation: {
+					protocolVersion: WORKER_PROTOCOL_VERSION,
+					specVersion: WORKER_SPEC_VERSION,
+					pid: 123,
+					processGroupId: 123,
+					host: "x".repeat(400),
+					machine: "fedcba9876543210",
+					settingsFingerprint: "0".repeat(64),
+					specDigest: "1".repeat(64),
+					runtimeId: "r",
+					connectionId: "c",
+					endpointIdentityHash: "2".repeat(64),
+					wireModelId: "m",
+					toolSignature: "3".repeat(64),
+					resources: {
+						labels: [],
+						cpuCount: unknown,
+						totalMemoryBytes: unknown,
+						freeMemoryBytes: unknown,
+						gpuCount: unknown,
+						vramBytes: unknown,
+						residentModels: unknown,
+					},
+				},
+			})}`,
+		);
+		ok(longHostFrame.ok && longHostFrame.value.kind === "announce");
+		strictEqual(longHostFrame.value.attestation.host.length, 256);
+		strictEqual(longHostFrame.value.attestation.machine, "fedcba9876543210");
+	});
+
+	it("persists attested host and boolean machine-id mismatch through real onAnnounce dispatch wiring", async () => {
+		const recordedRaw = "0123456789abcdef0123456789abcdef";
 		const project = join(scratch, "repo");
 		mkdirSync(project, { recursive: true });
 		writeFileSync(join(project, "a.txt"), "ok\n");
@@ -367,50 +422,7 @@ describe("fleet node management", () => {
 		process.env.PATH = `${scratch}:${originalPath}`;
 		try {
 			await testFleetNode("ws", project, { sshBinary: ssh, connections: [], verifyProject: true, record: true });
-
-			// Matching machine fingerprint does not flag mismatch even when hostname equals local or differs from alias.
-			strictEqual(
-				resolveAttestedNode({ id: "ws", kind: "ssh", host: "ws-ts" }, { host: "ubuntu", machine: recordedFp }, recordedFp)
-					.hostMismatch,
-				undefined,
-			);
-
-			// Protocol parser clamps overlong attested host to 256 chars so run.settled always seals.
 			const unknown = { known: false as const };
-			const longHostFrame = parseControlFrame(
-				`${CONTROL_FRAME_PREFIX}${JSON.stringify({
-					kind: "announce",
-					attestation: {
-						protocolVersion: WORKER_PROTOCOL_VERSION,
-						specVersion: WORKER_SPEC_VERSION,
-						pid: 123,
-						processGroupId: 123,
-						host: "x".repeat(400),
-						machine: "fedcba9876543210",
-						settingsFingerprint: "0".repeat(64),
-						specDigest: "1".repeat(64),
-						runtimeId: "r",
-						connectionId: "c",
-						endpointIdentityHash: "2".repeat(64),
-						wireModelId: "m",
-						toolSignature: "3".repeat(64),
-						resources: {
-							labels: [],
-							cpuCount: unknown,
-							totalMemoryBytes: unknown,
-							freeMemoryBytes: unknown,
-							gpuCount: unknown,
-							vramBytes: unknown,
-							residentModels: unknown,
-						},
-					},
-				})}`,
-			);
-			ok(longHostFrame.ok && longHostFrame.value.kind === "announce");
-			strictEqual(longHostFrame.value.attestation.host.length, 256);
-			strictEqual(longHostFrame.value.attestation.machine, "fedcba9876543210");
-
-			// Real onAnnounce wiring through dispatch persists attestedHost + boolean hostMismatch into run.settled.
 			const wsNode = { id: "ws", kind: "ssh" as const, host: "ws-ts" };
 			const wsSandbox = {
 				available: true,

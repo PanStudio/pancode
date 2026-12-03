@@ -51,13 +51,11 @@ export function resolveAttestedNode(
 	attestation: { host: string; machine?: string },
 	recordedMachine: string | null,
 ): RunNodeIdentity {
+	if (node.kind !== "ssh") return node;
 	const cleaned = attestation.host.trim().slice(0, 256);
 	if (cleaned.length === 0) return node;
 	const hostMismatch =
-		node.kind === "ssh" &&
-		recordedMachine !== null &&
-		attestation.machine !== undefined &&
-		attestation.machine !== recordedMachine;
+		recordedMachine !== null && attestation.machine !== undefined && attestation.machine !== recordedMachine;
 	return {
 		...node,
 		attestedHost: cleaned,
