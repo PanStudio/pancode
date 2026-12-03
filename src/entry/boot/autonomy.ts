@@ -41,7 +41,6 @@ import {
 	autonomyHaltNotice,
 	autonomyHaltReason,
 	createAutonomyWindow,
-	settledCallTokens,
 } from "../../domains/safety/autonomy-window.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
 import {
@@ -341,7 +340,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		if (context?.agent.role === "main" && payload.inner !== true) autonomyWindow.toolCall();
 	});
 	bus.subscribe("call.settled", (payload, context) => {
-		if (context?.agent.role === "main") autonomyWindow.tokens(settledCallTokens(payload.usage));
+		if (context?.agent.role === "main") autonomyWindow.tokens(payload.usage);
 	});
 	// The safety judge reviews what autonomy default would park for the operator
 	// against the operator's own messages. Its round goes through System One's
