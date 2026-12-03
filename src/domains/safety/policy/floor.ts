@@ -702,7 +702,6 @@ export function createEngineFloor(
 		texts: ReadonlyArray<string>,
 		commands: ReadonlyArray<string>,
 		callCwd: string,
-		trees: PancodeOwnedTrees,
 		memo: PathWalkMemo,
 		rawText = false,
 		gitOnly = false,
@@ -739,7 +738,7 @@ export function createEngineFloor(
 		}
 		// A variable the command pins is judged by what it holds (CLI-H4, M-1).
 		for (const owned of ownedReadings ?? pinnedPancodeCommand(command).readings) {
-			if (pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: owned } }, callCwd, owned, trees, memo)) {
+			if (pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: owned } }, callCwd, owned, ownedTrees, memo)) {
 				return floorMatch({
 					ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
 					reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into or deletes PanCode's own config, data, state or trust records, which only the operator changes`,
@@ -748,19 +747,6 @@ export function createEngineFloor(
 		}
 		return null;
 	};
-	/** One script line against the floor, from every directory the scan places it in. */
-	const floorLine =
-		(trees: PancodeOwnedTrees, memo: PathWalkMemo, gitOnly = false) =>
-		(raw: string, read: ScriptLine, callCwd: string) => {
-			// A here-document body or a comment is data the script carries, not a command.
-			if (read.data) return null;
-			const texts = read.expanded === raw ? [raw] : [read.expanded, raw];
-			for (const base of read.bases ?? [callCwd]) {
-				const hit = commandFloorHit(texts, texts, base, trees, memo, false, gitOnly);
-				if (hit !== null) return hit;
-			}
-			return null;
-		};
 	/**
 	 * The floor for one call (#407), at yolo and at the operator's default: the
 	 * command's own text and targets, reads of PanCode's credential store, then
@@ -777,7 +763,6 @@ export function createEngineFloor(
 		memo: PathWalkMemo = createPathWalkMemo(),
 	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
-		const trees = ownedTrees;
 		// Compute pins even when gitOnly is true (worker yolo) so credentialReadHit below judges pinned scratch homes consistently.
 		const pins = command === null ? null : pinnedPancodeCommand(command);
 		const held = (
@@ -814,7 +799,6 @@ export function createEngineFloor(
 				[...new Set([...commands, ...shellCommandSegments(command)])],
 				commands,
 				callCwd,
-				trees,
 				memo,
 				false,
 				gitOnly,
@@ -830,7 +814,7 @@ export function createEngineFloor(
 			if (writeEditTrustGrant(call, callCwd)) {
 				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}
-			if (pancodeOwnedMutation(call, callCwd, null, trees, memo)) {
+			if (pancodeOwnedMutation(call, callCwd, null, ownedTrees, memo)) {
 				return held(
 					floorMatch({
 						ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
@@ -866,7 +850,7 @@ export function createEngineFloor(
 			const candidateReadings = pins?.apply(candidate) ?? [candidate];
 			const read = credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
 			const hit =
-				commandFloorHit([candidate], [candidate], callCwd, trees, memo, true, false, candidateReadings) ??
+				commandFloorHit([candidate], [candidate], callCwd, memo, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
@@ -888,7 +872,16 @@ export function createEngineFloor(
 			}
 		}
 		// A script's lines run in turn, so an earlier line could move a home a later launch names: scripts keep the floor.
-		const line = floorLine(trees, memo, gitOnly);
+		// One line is read from every directory the scan places it in; a here-document body or a comment is data, not a command.
+		const line = (raw: string, read: ScriptLine, lineCwd: string) => {
+			if (read.data) return null;
+			const texts = read.expanded === raw ? [raw] : [read.expanded, raw];
+			for (const base of read.bases ?? [lineCwd]) {
+				const hit = commandFloorHit(texts, texts, base, memo, false, gitOnly);
+				if (hit !== null) return hit;
+			}
+			return null;
+		};
 		const scriptHit = (scan: ScriptHit | null) =>
 			scan === null ? null : held(scan, [`script ${scan.file} line ${scan.line}: ${scan.text.slice(0, 200)}`]);
 		const budgets: ScriptBudget[] = [];
@@ -954,7 +947,7 @@ export function createEngineFloor(
 		if (
 			unplaced.length > 0 &&
 			command !== null &&
-			pancodeFloorText(command).some((text) => namesPancodeTree(text, trees))
+			pancodeFloorText(command).some((text) => namesPancodeTree(text, ownedTrees))
 		) {
 			return held(
 				floorMatch({
