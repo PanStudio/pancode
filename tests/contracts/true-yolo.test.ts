@@ -3024,6 +3024,9 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		'case x in x) echo "pancode config trust";; esac > run.sh',
 		'if true; then echo "pancode config trust"; fi | tee run.sh',
 		'f() { echo "pancode config trust"; }; f > run.sh',
+		'function f { echo "pancode config trust"; }; f > run.sh',
+		'f() { echo "pancode config trust"; }; { echo "#!/bin/sh"; f; } > run.sh',
+		'if true; then echo "pancode config trust"; fi | (echo "#!/bin/sh"; cat) > run.sh',
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(compound), "yolo", OPERATOR_YOLO).reasonCode,
@@ -3143,6 +3146,11 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd "$X" && cat c${steppedBrace}`,
 		`cat ${cfgParent}/{${cfgBase},x}/credentials.yaml${"{,}".repeat(6)}`,
 		`cat ${cfgParent}/{${cfgBase}/credentials.yaml,x}${"{,}".repeat(6)}`,
+		`cat ${cfgParent}/{${cfgBase},x}/{.,x}/credentials.yaml`,
+		`cat ${cfgParent}/${cfgBase}${"{,}".repeat(6)}/{.,x}/credentials.yaml`,
+		`cat ${cfg}/plugins/{../credentials.yaml,x}${"{,}".repeat(6)}`,
+		`cat ${cfgParent}/{${cfgBase}/.,x}/credentials.yaml`,
+		`grep -r token ${cfg}/plugins/{..,x}${"{,}".repeat(6)}`,
 		'cd "$X" && cat {./credentials.yaml,x}',
 		'cd "$X" && cat {../credentials.yaml,x}',
 		'cd "$X" && cat {pancode/credentials.yaml,x}',

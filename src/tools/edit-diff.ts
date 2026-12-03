@@ -508,6 +508,68 @@ export function applyEditsToNormalizedContent(
 	return { baseContent, newContent };
 }
 
+/** Marks arguments whose `edits` could not be read as the expected shape; `run` refuses them. */
+export const UNREADABLE_EDITS = "unreadableEdits";
+
+function parseEditEntry(value: unknown): Edit | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const record = value as Record<string, unknown>;
+	const oldText = typeof record.oldText === "string" ? record.oldText : null;
+	const newText = typeof record.newText === "string" ? record.newText : null;
+	if (oldText === null || newText === null) return null;
+	return { oldText, newText };
+}
+
+export function parseEditsArray(value: unknown): Edit[] | null {
+	if (!Array.isArray(value)) return null;
+	const edits = value.map(parseEditEntry);
+	if (edits.some((entry) => entry === null)) return null;
+	return edits as Edit[];
+}
+
+/** A value that is, or is a string that parses as JSON into, the exact entry shape. */
+function readEditEntry(value: unknown): Edit | null {
+	if (typeof value !== "string") return parseEditEntry(value);
+	try {
+		return parseEditEntry(JSON.parse(value) as unknown);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Normalize the argument shapes edit sees in the wild (`edits`/`cells` as JSON strings, or top-level `{oldText, newText}`).
+ * Pure and idempotent: shared by `editTool` and safety admission (`writeEditTrustGrant`).
+ */
+export function prepareEditArguments(args: Record<string, unknown>): Record<string, unknown> {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+	const next: Record<string, unknown> = { ...args };
+	if (next[UNREADABLE_EDITS] === true) return next;
+	for (const key of ["edits", "cells"] as const) {
+		if (typeof next[key] !== "string") continue;
+		try {
+			next[key] = JSON.parse(next[key]) as unknown;
+		} catch {
+			// Not JSON: refused below with the shape, never repaired.
+		}
+	}
+	if (next.edits !== undefined) {
+		const entries = Array.isArray(next.edits) ? next.edits.map(readEditEntry) : null;
+		if (entries === null || entries.some((entry) => entry === null)) {
+			const { oldText: _oldText, newText: _newText, ...rest } = next;
+			return { ...rest, edits: [], [UNREADABLE_EDITS]: true };
+		}
+		next.edits = entries;
+	}
+	if (typeof next.oldText === "string" && typeof next.newText === "string") {
+		const edits = Array.isArray(next.edits) ? [...next.edits] : [];
+		edits.push({ oldText: next.oldText, newText: next.newText });
+		const { oldText: _oldText, newText: _newText, ...rest } = next;
+		return { ...rest, edits };
+	}
+	return next;
+}
+
 const LARGE_EDIT_EXACT_THRESHOLD_BYTES = 1024 * 1024;
 export const MAX_PROJECTED_EDIT_BYTES = 32 * 1024 * 1024;
 

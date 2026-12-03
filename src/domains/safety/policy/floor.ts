@@ -141,50 +141,27 @@ const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
 	reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
 };
 
-/** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen `{...}` groups (fail-closed, item 224). */
+/** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen at the first `{` (fail-closed, item 224). */
 const MAX_GLOB_BRACE_PRODUCT = 64;
 
 /**
- * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), so neither repeated `{a,b}`
- * nor stepped ranges `{a..z..1}` can hang the synchronous gate (item 224). Over the bound, each top-level `{...}`
- * widens to `*`, or cuts at the preceding `/` with `/**` when any widened group holds `/`.
+ * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), using `optimizationLevel: 2`
+ * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
+ * appends `/**`, or matches everything when the braced tail holds a `.` or `..` segment.
  */
 function compileSafeGlob(pattern: string): Minimatch {
+	const braceAt = pattern.indexOf("{");
 	if (
-		!pattern.includes("{") ||
+		braceAt < 0 ||
 		braceExpand(pattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
 	) {
-		return new Minimatch(pattern, { dot: true });
+		return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
 	}
-	let out = "";
-	for (let i = 0; i < pattern.length; i += 1) {
-		if (pattern[i] === "\\" && i + 1 < pattern.length) {
-			out += pattern.slice(i, i + 2);
-			i += 1;
-			continue;
-		}
-		if (pattern[i] !== "{") {
-			out += pattern[i];
-			continue;
-		}
-		let depth = 1;
-		let j = i + 1;
-		while (j < pattern.length && depth > 0) {
-			if (pattern[j] === "\\") j += 2;
-			else {
-				if (pattern[j] === "{") depth += 1;
-				else if (pattern[j] === "}") depth -= 1;
-				j += 1;
-			}
-		}
-		if (pattern.slice(i + 1, depth === 0 ? j - 1 : pattern.length).includes("/")) {
-			const slash = out.lastIndexOf("/");
-			return new Minimatch(slash < 0 ? "**" : `${out.slice(0, slash)}/**`, { dot: true, nobrace: true });
-		}
-		out += "*";
-		i = j - 1;
+	if (/(?:^|[/{,])\.\.?(?:[/},]|$)/u.test(pattern.slice(braceAt))) {
+		return new Minimatch("**", { dot: true, nobrace: true });
 	}
-	return new Minimatch(out, { dot: true, nobrace: true });
+	const slash = pattern.lastIndexOf("/", braceAt);
+	return new Minimatch(slash < 0 ? "**" : `${pattern.slice(0, slash)}/**`, { dot: true, nobrace: true });
 }
 
 /**
@@ -205,6 +182,11 @@ function findCredentialLinkNames(
 	const visitedDepth = new Map<string, number>();
 	const queue: Array<{ dirPath: string; depth: number }> = [];
 	const deferred: Array<{ dirPath: string; depth: number }> = [];
+	const enqueue = (dirPath: string, name: string, depth: number): void => {
+		if (depth <= 0 || remaining <= 0) return;
+		remaining -= 1;
+		(name === "node_modules" ? deferred : queue).push({ dirPath, depth: depth - 1 });
+	};
 	for (const root of roots) queue.push({ dirPath: root, depth: maxDepth });
 	let at = 0;
 	while (true) {
@@ -228,39 +210,36 @@ function findCredentialLinkNames(
 		}
 		for (const entry of entries) {
 			if (!entry.isSymbolicLink() && !entry.isDirectory()) continue;
+			const full = path.join(dirPath, entry.name);
 			if (entry.isSymbolicLink()) {
-				const real = canonicalizePath(path.join(dirPath, entry.name), memo);
+				const real = canonicalizePath(full, memo);
 				if (real === null) continue;
 				if (files.has(real) || dirs.has(real)) {
 					names.push(entry.name);
 					if (stopAtFirst) return names;
-				} else if (depth > 0 && remaining > 0) {
-					remaining -= 1;
+				} else {
 					try {
-						if (statSync(real).isDirectory()) {
-							(entry.name === "node_modules" ? deferred : queue).push({ dirPath: real, depth: depth - 1 });
-						}
+						if (statSync(real).isDirectory()) enqueue(real, entry.name, depth);
 					} catch {
 						// Dangling symlink; cannot be traversed.
 					}
 				}
-			} else if (depth > 0 && remaining > 0) {
-				remaining -= 1;
-				(entry.name === "node_modules" ? deferred : queue).push({
-					dirPath: path.join(dirPath, entry.name),
-					depth: depth - 1,
-				});
+			} else {
+				enqueue(full, entry.name, depth);
 			}
 		}
 	}
 	return names;
 }
 
-/** Short-lived monotonic cache for unplaced-cd symlink walks, stamped by config/extensions/plugins dir mtimes (item 224). */
-const UNPLACED_LINK_CACHE_TTL_MS = 2_000;
-const unplacedLinkCache = new Map<string, { expiresAt: number; stamp: string; names: ReadonlySet<string> }>();
+/** Stamp-keyed cache for unplaced-cd symlink walks (installs/updates rename into extensions/plugins, moving mtime; item 224). */
+const unplacedLinkCache = new Map<string, ReadonlySet<string>>();
 
-function configDirStamp(dirs: ReadonlySet<string>): string {
+function cachedCredentialLinkNames(
+	dirs: ReadonlySet<string>,
+	files: ReadonlySet<string>,
+	memo: ReturnType<typeof createPathWalkMemo>,
+): ReadonlySet<string> {
 	const parts: string[] = [];
 	for (const dir of [...dirs].sort()) {
 		for (const probe of [dir, path.join(dir, "extensions"), path.join(dir, "plugins")]) {
@@ -272,22 +251,12 @@ function configDirStamp(dirs: ReadonlySet<string>): string {
 			}
 		}
 	}
-	return parts.join("|");
-}
-
-function cachedCredentialLinkNames(
-	dirs: ReadonlySet<string>,
-	files: ReadonlySet<string>,
-	memo: ReturnType<typeof createPathWalkMemo>,
-): ReadonlySet<string> {
-	const key = [...dirs].sort().join("\0");
-	const stamp = configDirStamp(dirs);
-	const now = performance.now();
-	const cached = unplacedLinkCache.get(key);
-	if (cached !== undefined && cached.stamp === stamp && now < cached.expiresAt) return cached.names;
+	const stamp = parts.join("|");
+	const cached = unplacedLinkCache.get(stamp);
+	if (cached !== undefined) return cached;
 	const names = new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8));
 	if (unplacedLinkCache.size >= 16) unplacedLinkCache.clear();
-	unplacedLinkCache.set(key, { expiresAt: now + UNPLACED_LINK_CACHE_TTL_MS, stamp, names });
+	unplacedLinkCache.set(stamp, names);
 	return names;
 }
 
@@ -338,34 +307,6 @@ function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boo
 	return false;
 }
 
-/** Judge one brace-expanded path candidate after an unresolvable `cd` (item 224). */
-function matchesUnplacedSingleToken(
-	token: string,
-	storeNames: ReadonlySet<string>,
-	getLinkNames: () => ReadonlySet<string>,
-	dirs: ReadonlySet<string>,
-): boolean {
-	const clean = token.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
-	const slash = clean.lastIndexOf("/");
-	const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
-	const namePart = slash < 0 ? clean : clean.slice(slash + 1);
-	if (namePart === "") return false;
-	const dirCanReachConfig = (): boolean => {
-		if (rawDirPart === "" || /[*?[{]/u.test(rawDirPart)) return true;
-		const dirPart = path.posix.normalize(rawDirPart);
-		if (dirPart === "." || /^(?:\.\.?)(?:\/\.\.?)*$/u.test(dirPart)) return true;
-		const trimmedDir = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
-		if (trimmedDir === "" || trimmedDir === "pancode") return true;
-		if (!trimmedDir.includes("/")) return false;
-		return [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmedDir}`));
-	};
-	if (!dirCanReachConfig()) return false;
-	if (matchesCredentialName(namePart, storeNames)) return true;
-	if (/[*?[{]/u.test(namePart) && !globHasLiteralStem(namePart)) return false;
-	const linkNames = getLinkNames();
-	return linkNames.size > 0 && matchesCredentialName(namePart, linkNames);
-}
-
 /**
  * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
  * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Brace-expands tokens
@@ -377,10 +318,33 @@ function matchesUnplacedCredentialToken(
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 ): boolean {
-	if (!token.includes("{")) return matchesUnplacedSingleToken(token, storeNames, getLinkNames, dirs);
-	const expanded = braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
-	if (expanded.length > MAX_GLOB_BRACE_PRODUCT) return true;
-	return expanded.some((alt) => matchesUnplacedSingleToken(alt, storeNames, getLinkNames, dirs));
+	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
+	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
+	for (const candidate of candidates) {
+		const clean = candidate.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
+		const slash = clean.lastIndexOf("/");
+		const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
+		const namePart = slash < 0 ? clean : clean.slice(slash + 1);
+		if (namePart === "") continue;
+		if (rawDirPart !== "" && !/[*?[{]/u.test(rawDirPart)) {
+			const dirPart = path.posix.normalize(rawDirPart);
+			if (dirPart !== "." && !/^(?:\.\.?)(?:\/\.\.?)*$/u.test(dirPart)) {
+				const trimmed = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
+				if (
+					trimmed !== "" &&
+					trimmed !== "pancode" &&
+					(!trimmed.includes("/") || ![...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmed}`)))
+				) {
+					continue;
+				}
+			}
+		}
+		if (matchesCredentialName(namePart, storeNames)) return true;
+		if (/[*?[{]/u.test(namePart) && !globHasLiteralStem(namePart)) continue;
+		const linkNames = getLinkNames();
+		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames)) return true;
+	}
+	return false;
 }
 
 /** True when a command cd'd into a config dir itself and runs an interpreter, recursive search, substitution, or dynamic operand. */

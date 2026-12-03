@@ -4,7 +4,12 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { MAX_PROJECTED_EDIT_BYTES, projectEditedFileContent } from "../../tools/edit-diff.js";
+import {
+	MAX_PROJECTED_EDIT_BYTES,
+	parseEditsArray,
+	prepareEditArguments,
+	projectEditedFileContent,
+} from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
@@ -203,6 +208,8 @@ function textGrantsTrust(text: string): boolean {
 	for (const line of joined.split(/\r?\n/u)) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
+		// Fast prefilter avoids running shellCommandSteps on millions of benign lines in large files (item 223).
+		if (!trimmed.includes("\\") && !trimmed.replace(/['"]/gu, "").toLowerCase().includes("rust")) continue;
 		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
 		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
 		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
@@ -223,29 +230,14 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
 	const filePath = typeof call.args?.path === "string" ? call.args.path : null;
 	if (filePath === null) return false;
-	const snippets: string[] = [];
-	const replacements: Array<{ oldText: string; newText: string }> = [];
-	if (call.tool === ToolNames.Write && typeof call.args?.content === "string") {
-		snippets.push(call.args.content);
-	} else if (call.tool === ToolNames.Edit) {
-		if (typeof call.args?.newText === "string") {
-			snippets.push(call.args.newText);
-			if (typeof call.args?.oldText === "string") {
-				replacements.push({ oldText: call.args.oldText, newText: call.args.newText });
-			}
-		}
-		if (Array.isArray(call.args?.edits)) {
-			for (const entry of call.args.edits) {
-				if (entry !== null && typeof entry === "object") {
-					const rec = entry as { oldText?: unknown; newText?: unknown };
-					if (typeof rec.newText === "string") {
-						snippets.push(rec.newText);
-						if (typeof rec.oldText === "string") replacements.push({ oldText: rec.oldText, newText: rec.newText });
-					}
-				}
-			}
-		}
-	}
+	const normalizedArgs = call.tool === ToolNames.Edit && call.args ? prepareEditArguments(call.args) : call.args;
+	const replacements = call.tool === ToolNames.Edit ? (parseEditsArray(normalizedArgs?.edits) ?? []) : [];
+	const snippets =
+		call.tool === ToolNames.Write
+			? typeof call.args?.content === "string"
+				? [call.args.content]
+				: []
+			: replacements.map((entry) => entry.newText);
 	if (snippets.length === 0) return false;
 	const resolved = callCwd !== undefined ? path.resolve(callCwd, filePath) : path.resolve(filePath);
 	const canonical = canonicalizePath(resolved);
@@ -341,11 +333,13 @@ function redirectedPrintGrantsTrust(command: string): boolean {
 			continue;
 		}
 		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
-		// Compound/function redirects (`fi > run.sh`, `done > Makefile`, `f > run.sh`) have no printer inside the closing slice.
+		// Fall back to all printers (including `function f { ... }`) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`).
+		const hasNonPrinter = steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
 		let candidates = printers;
-		if (candidates.length === 0) {
+		if (candidates.length === 0 || hasNonPrinter) {
 			if (allPrinters === null) {
-				allPrinters = shellCommandSteps(command).filter((step) => PRINTING_BUILTINS.has(step.executable));
+				const body = command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "");
+				allPrinters = shellCommandSteps(body).filter((step) => PRINTING_BUILTINS.has(step.executable));
 			}
 			candidates = allPrinters;
 		}

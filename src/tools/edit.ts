@@ -9,11 +9,13 @@ import { StringEnum } from "../engine/ai.js";
 import {
 	applyEditsToNormalizedContent,
 	applyLargeExactEdits,
-	type Edit,
 	generateDiffString,
 	normalizeToLF,
+	parseEditsArray,
+	prepareEditArguments,
 	restoreLineEndings,
 	stripBom,
+	UNREADABLE_EDITS,
 } from "./edit-diff.js";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
@@ -87,15 +89,6 @@ const editEntrySchema = Type.Object({
 	newText: Type.String({ description: "Replacement text." }),
 });
 
-function parseEditEntry(value: unknown): Edit | null {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-	const record = value as Record<string, unknown>;
-	const oldText = typeof record.oldText === "string" ? record.oldText : null;
-	const newText = typeof record.newText === "string" ? record.newText : null;
-	if (oldText === null || newText === null) return null;
-	return { oldText, newText };
-}
-
 const cellOperationSchema = Type.Object({
 	op: StringEnum(CELL_OPERATIONS),
 	cell: Type.Union([Type.Integer(), Type.String()], {
@@ -108,74 +101,9 @@ const cellOperationSchema = Type.Object({
 const CELLS_SHAPE_REFUSAL =
 	'edit: nothing changed. cells must be an array of objects: [{"op":"replace"|"insert"|"delete","cell":<number as read shows it, or the cell id>,"source":"<whole cell source>","type":"code"|"markdown"|"raw"}]. Example: {"path":"lab.ipynb","cells":[{"op":"insert","cell":3,"source":"df.describe()"}]}.';
 
-function parseEditsArray(value: unknown): Edit[] | null {
-	if (!Array.isArray(value)) return null;
-	const edits = value.map(parseEditEntry);
-	if (edits.some((entry) => entry === null)) return null;
-	return edits as Edit[];
-}
-
 /** The one shape `edits` takes, shown in every refusal of another shape. */
 const EDITS_SHAPE_REFUSAL =
 	'edit: nothing changed. edits must be an array of objects, each with exactly two string fields: [{"oldText":"<exact text now in the file>","newText":"<replacement>"}]. Example: {"path":"src/app.py","edits":[{"oldText":"retries = 3","newText":"retries = 5"}]}. Send the array itself, with every oldText and newText inside its own object.';
-
-/** Marks arguments whose `edits` could not be read as the expected shape; `run` refuses them. */
-const UNREADABLE_EDITS = "unreadableEdits";
-
-/** A value that is, or is a string that parses as JSON into, the exact entry shape. */
-function readEditEntry(value: unknown): Edit | null {
-	if (typeof value !== "string") return parseEditEntry(value);
-	try {
-		return parseEditEntry(JSON.parse(value) as unknown);
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Normalize the argument shapes edit still sees in the wild:
- *  - `edits`, or one of its entries, sent as a string that parses as JSON into
- *    the exact expected shape (Opus 4.6, GLM-5.1) -> the parsed value.
- *  - a single top-level `{oldText, newText}` -> appended to `edits[]` instead
- *    of erroring the turn.
- * Any other `edits` is never guessed at: Haiku sends `"[{\"oldText\">text"`
- * with `newText` beside it, which has no lossless reading, and a bare schema
- * error ("edits.0: expected object, got string") names no shape, so the same
- * call came back 7 to 8 times in a 12-task run. Such
- * arguments pass the schema with an empty list and a marker, and `run`
- * refuses them with the shape and an example (maintainer 2026-11-22).
- * Pure and idempotent: already-normalized args pass through unchanged. Wired as
- * the registry `prepareArguments` hook and also called at the top of `run` so
- * direct callers get the same normalization.
- */
-function prepareEditArguments(args: Record<string, unknown>): Record<string, unknown> {
-	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
-	const next: Record<string, unknown> = { ...args };
-	if (next[UNREADABLE_EDITS] === true) return next;
-	for (const key of ["edits", "cells"] as const) {
-		if (typeof next[key] !== "string") continue;
-		try {
-			next[key] = JSON.parse(next[key]) as unknown;
-		} catch {
-			// Not JSON: refused below with the shape, never repaired.
-		}
-	}
-	if (next.edits !== undefined) {
-		const entries = Array.isArray(next.edits) ? next.edits.map(readEditEntry) : null;
-		if (entries === null || entries.some((entry) => entry === null)) {
-			const { oldText: _oldText, newText: _newText, ...rest } = next;
-			return { ...rest, edits: [], [UNREADABLE_EDITS]: true };
-		}
-		next.edits = entries;
-	}
-	if (typeof next.oldText === "string" && typeof next.newText === "string") {
-		const edits = Array.isArray(next.edits) ? [...next.edits] : [];
-		edits.push({ oldText: next.oldText, newText: next.newText });
-		const { oldText: _oldText, newText: _newText, ...rest } = next;
-		return { ...rest, edits };
-	}
-	return next;
-}
 
 export const editTool: ToolSpec = {
 	name: ToolNames.Edit,
