@@ -3,6 +3,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { Type } from "typebox";
+import { isSameOrDescendant } from "../core/path-containment.js";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import { StringEnum } from "../engine/ai.js";
@@ -181,12 +182,16 @@ export const editTool: ToolSpec = {
 					// its remaining calls "validating" with navigation tools (code_nav
 					// deps) until the loop guard aborted the run. Naming the real
 					// validation path on the mutation result is the deterministic channel
-					// every agent sees at exactly the moment it matters.
+					// every agent sees at exactly the moment it matters. A file outside
+					// the workspace has no check to rerun, so it gets no nudge.
+					const validate = isSameOrDescendant(filePath, process.cwd())
+						? ` Validate now: ${
+								notebook ? "run the notebook" : "rerun the failing test or verify"
+							}; navigation tools do not validate edits.`
+						: "";
 					return {
 						kind: "ok",
-						output: `edited ${pathArg}: ${summary}. Validate now: ${
-							notebook ? "run the notebook" : "rerun the failing test or verify"
-						}; navigation tools do not validate edits.${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
+						output: `edited ${pathArg}: ${summary}.${validate}${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
 						details: {
 							file: { before: file.before, after: file.after },
 							diff: diff?.diff,
