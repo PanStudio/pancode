@@ -32,6 +32,7 @@ import {
 	createOverlayPermissionLifecycle,
 	type OverlayPermissionLifecycle,
 } from "../../src/interactive/overlay-permission-lifecycle.js";
+import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import { permissionHintEntries } from "../../src/interactive/permission-hint.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
@@ -47,7 +48,7 @@ import {
 } from "../../src/interactive/theme/primitives.js";
 import type { UnattendedTimers } from "../../src/interactive/unattended-countdown.js";
 import { CALL_TARGET_MAX_CHARS, describeCallTarget } from "../../src/lib/call-target/call-target.js";
-import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
+import { approvalRequestTask, mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../src/session-control/approval-request-view.js";
 import { allowedPermissions } from "../../src/session-control/permission-history.js";
 import { resolvePermission } from "../../src/session-control/permissions.js";
@@ -939,4 +940,94 @@ test("shared primitives fit the status line and mark a pending chip", () => {
 		"W5",
 	]);
 	deepStrictEqual([19, 20, 29, 30, 43, 44].map(heightClass), ["H1", "H2", "H2", "H3", "H3", "H4"]);
+});
+
+test("council same-model warning counts distinct debating seats without synthesis and preserves fleet routing note (62)", () => {
+	const plan = [
+		"dispatch plan: topology=council tasks=7",
+		'  1. agent=architect connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=architect",
+		"    route: fleet profile judge",
+		'  2. agent=oracle connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=oracle",
+		"    route: fleet default",
+		'  3. agent=reviewer connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=reviewer",
+		"    route: fleet profile judge",
+		'  4. agent=architect connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=architect",
+		"    route: fleet profile judge",
+		'  5. agent=oracle connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=oracle",
+		"    route: fleet default",
+		'  6. agent=reviewer connection=copilot model=gpt-6.2-sol task_preview="review auth"',
+		"    council label=reviewer",
+		"    route: fleet profile judge",
+		'  7. agent=reviewer connection=copilot model=claude-opus-5.5 task_preview="synthesize"',
+		"    council label=synthesis",
+		"    route: connection named in the call",
+	].join("\n");
+	const card = islandParts(
+		{
+			requestId: "req-62",
+			tool: ToolNames.Dispatch,
+			actionClass: "read",
+			axis: { kind: "autonomy", level: "default" },
+			origin: { kind: "main" },
+			reason: "dispatch requests read",
+			artifact: { kind: "dispatch-plan", text: plan },
+			exposure: "local",
+			reach: "workspace",
+		},
+		100,
+		"",
+		true,
+		false,
+		false,
+	);
+	const body = stripTerminalSequences(card.body.join(" ")).replace(/\s+/gu, " ");
+	match(body, /all 3 seats resolve to the same model \(copilot · gpt-6\.2-sol\)/u);
+	doesNotMatch(body, /all [467] seats/u);
+	match(body, /workers follow fleet routing, not the session's \/model/u);
+});
+
+test("shared external-read approval card shows every long task without a single-task prefix (134)", () => {
+	const longA = `Inspect API endpoints ${"a".repeat(260)} alpha-end`;
+	const longB = `Inspect CLI handlers ${"b".repeat(260)} beta-end`;
+	const longC = `Inspect test fixtures ${"c".repeat(260)} gamma-end`;
+	const task = approvalRequestTask(
+		{
+			dispatchTask: {
+				text: `(3 tasks read this root) #1: ${longA} | #2: ${longB} | #3: ${longC}`,
+				position: 1,
+				count: 3,
+			},
+		},
+		undefined,
+	);
+	ok(task !== undefined);
+	const card = islandParts(
+		{
+			requestId: "req-134",
+			tool: ToolNames.Dispatch,
+			actionClass: "read",
+			axis: { kind: "net", ruleId: "external-read" },
+			origin: { kind: "main" },
+			reason: "dispatch external read",
+			target: "/external/sibling-repo",
+			task,
+			exposure: "local",
+			reach: "outside-workspace",
+		},
+		100,
+		"",
+		true,
+		false,
+		false,
+	);
+	const body = stripTerminalSequences(card.body.join(" ")).replace(/\s+/gu, " ");
+	match(body, /dispatch: "\(3 tasks read this root\) #1: Inspect API endpoints/u);
+	match(body, /#2: Inspect CLI handlers/u);
+	match(body, /#3: Inspect test fixtures/u);
+	doesNotMatch(body, /dispatch task 1 of 3:/u);
 });

@@ -23,6 +23,7 @@ import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { describeCallTarget } from "../lib/call-target/call-target.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import { COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import { islandButtons, islandVerdict, wordCut } from "./decision-island.js";
 import {
 	type PlanScope,
@@ -44,6 +45,7 @@ import {
 	permissionDecisionPresentation,
 	permissionRiskTone,
 	STOP_VERB,
+	taskRowValue,
 	workerGrantAuthority,
 } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
@@ -304,7 +306,32 @@ export function islandParts(
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (plan !== null) {
-		pushPlanSeries(facts, "route", planRouteSources(plan));
+		const routeSources = planRouteSources(plan);
+		// Council plans include one entry per round plus the synthesis judge; count distinct debating seats only (#62).
+		const councilSeats =
+			plan.topology === "council"
+				? [
+						...new Map(
+							plan.members
+								.filter((member) => member.label !== COUNCIL_SYNTHESIS_LABEL)
+								.map((member) => [member.label ?? member.agent, member]),
+						).values(),
+					]
+				: [];
+		const resolvedRoutes = councilSeats.map(planRoute).filter((route) => route.length > 0);
+		const allSameModel =
+			councilSeats.length > 1 && resolvedRoutes.length === councilSeats.length && new Set(resolvedRoutes).size === 1;
+		if (allSameModel) {
+			const sameModelNote = `all ${councilSeats.length} seats resolve to the same model (${resolvedRoutes[0]})`;
+			facts.push({
+				label: "route",
+				value: routeSources.shared !== null ? `${sameModelNote}; ${routeSources.shared}` : sameModelNote,
+				tone: "warning",
+			});
+		}
+		if (!allSameModel || routeSources.shared === null) {
+			pushPlanSeries(facts, "route", routeSources);
+		}
 		pushPlanSeries(facts, "limits", planLimits(plan));
 		if (plan.cost != null) facts.push({ label: "cost", value: plan.cost });
 		if (plan.deadline != null) facts.push({ label: "deadline", value: plan.deadline });
@@ -313,6 +340,8 @@ export function islandParts(
 				for (const value of member.forecasts) facts.push({ label: `forecast ${index + 1}`, value });
 			}
 		}
+	} else if (view.task?.dispatch !== undefined) {
+		facts.push({ label: "task", value: taskRowValue(view.task) });
 	}
 	// The one line no part of the harness acted on, dimmed and last.
 	if (advisory.length > 0) facts.push({ label: "advisory", value: advisory, tone: "muted" });

@@ -689,3 +689,18 @@ test("Alt+U boxed island deck matches geometry, detailed default/welcome auto-fo
 	strictEqual(compactWsRows.length, 1);
 	match(compactWsRows[0] ?? "", /ws: Ctrl\+G L leave/u);
 });
+
+test("idle docked approval drops ready token while keeping live worker counts (85)", () => {
+	const plain = footerState();
+	plain.dispatchRows = [];
+	plain.approvalDocked = true;
+	const plainRow = stripTerminalSequences(renderStatusLine(plain, 120, 30)[0] ?? "");
+	doesNotMatch(plainRow, /\bready\b/u);
+	doesNotMatch(plainRow, /│\s{2,}/u);
+
+	const withLive = footerState();
+	withLive.approvalDocked = true;
+	const liveRow = stripTerminalSequences(renderStatusLine(withLive, 120, 30)[0] ?? "");
+	doesNotMatch(liveRow, /\bready\b/u);
+	match(liveRow, /1 running/u);
+});
