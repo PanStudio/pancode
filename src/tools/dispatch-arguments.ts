@@ -64,6 +64,24 @@ function declaresWrites(args: Record<string, unknown>): boolean {
 	return nonEmpty(intent.write_roots) || nonEmpty(intent.expected_outputs);
 }
 
+/** Explicit read-only diagnosis intent in task text, without carving out a writable scope exception. */
+const EXPLICIT_READ_ONLY_DIAGNOSIS =
+	/\bread[- ]only\s+(?:diagnosis|debugging|investigation|analysis|inspection|audit|triage)\b|\bwithout\s+(?:editing|modifying|writing|changing|touching)\s+(?:any\s+)?files?(?!\s+(?:outside|except|other|in|under)\b)(?=\s*(?:[.;:!,)]|$))/iu;
+
+/** Standalone dispatch operations that do not take a single top-level `task` lifted into `tasks`. */
+const STANDALONE_DISPATCH_OPERATIONS = ["list", "playbook", "from_scout", "apply_winner", "land", "discard"] as const;
+
+function hasStandaloneOperation(args: Record<string, unknown>): boolean {
+	return STANDALONE_DISPATCH_OPERATIONS.some((key) => (key === "list" ? args.list === true : args[key] !== undefined));
+}
+
+/** True when the caller explicitly requested verification checks via `gate` or non-empty `intent.verification`. */
+function declaresExplicitVerification(args: Record<string, unknown>): boolean {
+	if (Object.hasOwn(args, "gate")) return true;
+	const checks = isRecord(args.intent) ? args.intent.verification : undefined;
+	return checks !== undefined && checks !== null && !(Array.isArray(checks) && checks.length === 0);
+}
+
 /**
  * Typed intent that declares an empty write scope: `write_roots: []` and no
  * expected outputs. The caller said in the schema that the run changes nothing,
@@ -347,9 +365,24 @@ function dispatchRequestFromArgs(
 		}
 		rawIntent = { ...(isRecord(rawIntent) ? rawIntent : {}), verification: [{ check: args.gate.trim() }] };
 	}
-	// External and read-only Scouts run no verification; every other task from
-	// this turn carries the checks the operator named (deduplicated).
-	if (workspace.externalReadRoot === undefined && options.isReadOnlyScout?.(agentId) !== true) {
+	// A verification agent (such as debugger) that explicitly declares no writes or read-only diagnosis intent
+	// without asking for checks, worktree, or store grants runs read-only so parallel read-only debuggers do not
+	// hit writer_set_conflict.
+	const explicitReadOnlyVerification =
+		options.resolveFacts?.(agentId)?.capabilityClass === "verification" &&
+		request.worktree !== true &&
+		request.storeTags === undefined &&
+		!declaresWrites(args) &&
+		!(Array.isArray(args.writeRoots) && args.writeRoots.length > 0) &&
+		!declaresExplicitVerification(args) &&
+		(declaresNoWrites(args) || forbidsFileWrites(task) || EXPLICIT_READ_ONLY_DIAGNOSIS.test(task));
+	// External Scouts, read-only Scouts, and explicitly read-only verification runs carry no operator-named checks;
+	// every other task from this turn carries the checks the operator named (deduplicated).
+	if (
+		workspace.externalReadRoot === undefined &&
+		options.isReadOnlyScout?.(agentId) !== true &&
+		!explicitReadOnlyVerification
+	) {
 		const named = options.operatorNamedChecks?.(cwd) ?? [];
 		if (named.length > 0) rawIntent = mergeOperatorNamedChecks(rawIntent, named);
 	}
@@ -413,7 +446,8 @@ function dispatchRequestFromArgs(
 	}
 	// Council seats always run read-only; marking readOnly here ensures both admission preview
 	// (the plan card's scope line) and execution drop any write/artifact grant.
-	if (args.mode === "council" && !declaresWrites(args)) {
+	// Explicitly read-only verification runs likewise drop write scope before writer_set_conflict runs.
+	if ((args.mode === "council" && !declaresWrites(args)) || explicitReadOnlyVerification) {
 		request.readOnly = true;
 	}
 	return { ok: true, request: withRunRole(request, options.resolveFacts) };
@@ -597,7 +631,7 @@ export function prepareDispatchArguments(args: Record<string, unknown>): Record<
 	if (typeof next.tasks === "string") next.tasks = parseJsonStringArg(next.tasks, true);
 	if (isRecord(next.tasks)) next.tasks = [next.tasks];
 	if (typeof next.tasks === "string") next.tasks = [next.tasks];
-	if (next.tasks === undefined && typeof next.task === "string") {
+	if (next.tasks === undefined && typeof next.task === "string" && !hasStandaloneOperation(next)) {
 		const { task: _task, id, depends_on: dependsOn, ...rest } = next;
 		const lifted: Record<string, unknown> = { task: next.task };
 		if (id !== undefined) lifted.id = id;

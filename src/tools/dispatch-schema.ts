@@ -54,10 +54,9 @@ export function dispatchSchemaCompositionFor(fleet: FleetShape): DispatchSchemaC
 	};
 }
 
-/** The compact schema's required `task` stands for nothing on a list or batch call, or when a model leaves it out. */
+/** The compact schema drops an empty or whitespace-only `task` and decodes off-schema JSON fields. */
 export const COORDINATOR_DISPATCH_ARGUMENTS = {
-	prepare: (args: Record<string, unknown>): Record<string, unknown> =>
-		Object.hasOwn(args, "task") ? args : { ...args, task: "" },
+	prepare: (args: Record<string, unknown>): Record<string, unknown> => args,
 	restore(args: Record<string, unknown>): Record<string, unknown> {
 		// Fields described on demand, not attached, reach a grammar parser untyped, so it sends them as strings (cf1h-D4).
 		const fields = offSchemaFields();
@@ -68,7 +67,7 @@ export const COORDINATOR_DISPATCH_ARGUMENTS = {
 		// A task beside a batch, a label or a copy of its one item, is ignored by the batch (dispatchTaskArgs).
 		return {
 			...rest,
-			...(task !== "" ? { task } : {}),
+			...(task !== undefined && (typeof task !== "string" || task.trim() !== "") ? { task } : {}),
 			// A grammar offers the trailing batch field after any assignment, and models fill it with an empty list.
 			...(tasks !== undefined && !(Array.isArray(tasks) && tasks.length === 0) ? { tasks } : {}),
 		};
@@ -92,13 +91,12 @@ export function coordinatorDispatchParameters() {
 		model: Type.Optional(Type.String()),
 		list: Type.Optional(Type.Boolean({ description: "List worker recipes and their tools." })),
 		agent: Type.Optional(Type.String({ description: "Recipe id from list." })),
-		// Required so it comes first. A local server's grammar fixes the property order, so
-		// a model that opened with an option could never reach an optional task after it:
-		// dynamo sent 5 of 12 dispatches with none, and none recovered from the refusal.
-		task: Type.String({
-			description:
-				"One self-contained assignment with outcome and constraints, never the operator's words; empty with list; tasks wins. A checker runs task lines `check: <command>`.",
-		}),
+		task: Type.Optional(
+			Type.String({
+				description:
+					"One self-contained assignment with outcome and constraints, never the operator's words; omit with list, tasks, or playbook. A checker runs task lines `check: <command>`.",
+			}),
+		),
 		intent: Type.Optional(intent),
 		// No `tags`: store grants are taught on demand (gateway describe dispatch); the canonical schema admits them.
 		// `context` stays off too, but a model cannot ask for a field it never saw, so a fork worker ran isolated (FL-5).
