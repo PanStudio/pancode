@@ -103,8 +103,8 @@ function parseBatchSelect(
 	mode: DispatchMode,
 	review: unknown,
 	requests: ReadonlyArray<DispatchRequest>,
-): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
-	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
+): { ok: true; select?: DispatchSelectRule } | { ok: false; message: string } {
+	if (args.select === undefined || mode === "compete") return { ok: true };
 	const worktreeBatch =
 		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);
 	if (!worktreeBatch) {
@@ -147,9 +147,9 @@ const ENVELOPE_FIELDS = new Map<string, keyof DispatchEnvelopeSettings>([
 
 function envelopeSettingsFromArgs(
 	args: Record<string, unknown>,
-): { ok: true; envelope: DispatchEnvelopeSettings | undefined } | { ok: false; message: string } {
+): { ok: true; envelope?: DispatchEnvelopeSettings } | { ok: false; message: string } {
 	const raw = args.envelope;
-	if (raw === undefined) return { ok: true, envelope: undefined };
+	if (raw === undefined) return { ok: true };
 	if (!isRecord(raw)) return { ok: false, message: "dispatch: envelope must be an options object" };
 	const unknown = Object.keys(raw).filter((key) => !ENVELOPE_FIELDS.has(key));
 	if (unknown.length > 0) {

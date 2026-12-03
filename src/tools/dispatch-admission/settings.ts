@@ -171,9 +171,9 @@ export function reviewSettingsFromArgs(
 export function competeSelectFromArgs(
 	args: Record<string, unknown>,
 	cwd: string | undefined,
-): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
+): { ok: true; select?: DispatchSelectRule } | { ok: false; message: string } {
 	const raw = args.select;
-	if (raw === undefined) return { ok: true, select: undefined };
+	if (raw === undefined) return { ok: true };
 	if (cwd === undefined) return { ok: false, message: "dispatch: select requires a workspace cwd" };
 	if (!isRecord(raw) || Object.keys(raw).some((key) => key !== "check" && key !== "metric" && key !== "direction")) {
 		return { ok: false, message: "dispatch: select must be {check, metric, direction: 'min' | 'max'}" };
