@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
-import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/index.js";
 import { reduceTurnOutcome } from "../../lib/turn-control/index.js";
 import { finalizeAskUserInterviewForHost } from "../../tools/ask-user.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
@@ -189,8 +188,8 @@ export async function settleSubmittedTurn(
 				Object.assign(closing, interrupted.message, noticeMessage(reason));
 				delete (closing as { errorMessage?: string }).errorMessage;
 			}
-			if (state.activeInterruptByAutonomyCap) {
-				Object.assign(closing, { pancodeAbortReason: AUTONOMOUS_CAP_REASON });
+			if (state.activeInterruptAbortReason !== null) {
+				Object.assign(closing, { pancodeAbortReason: state.activeInterruptAbortReason });
 			}
 			persistence.appendAssistantTurn(closing, interrupted?.timing, undefined, {
 				operatorCancel: state.activeInterruptByOperator,

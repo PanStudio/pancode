@@ -14,7 +14,7 @@ import { markHostAuthored } from "../core/message-accounting.js";
 import { compactionCut } from "../domains/context/working-set/visible.js";
 import { captureSkillContext } from "../domains/memory/compaction/skill-context.js";
 import { toContextOverflowError } from "../domains/providers/errors.js";
-import { AUTONOMOUS_CAP_REASON } from "../domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, EXPLORATION_STALLED_REASON } from "../domains/safety/index.js";
 import { foldDecisionBoard } from "../domains/session/decision-board.js";
 import type {
 	BashExecutionEntry,
@@ -291,7 +291,8 @@ export function richMessageFromEntry(entry: MessageEntry, maxTextChars?: number)
 		if (
 			obj?.pancodeAbortReason === "tool_argument_generation" ||
 			obj?.pancodeAbortReason === "repetition" ||
-			obj?.pancodeAbortReason === AUTONOMOUS_CAP_REASON
+			obj?.pancodeAbortReason === AUTONOMOUS_CAP_REASON ||
+			obj?.pancodeAbortReason === EXPLORATION_STALLED_REASON
 		)
 			message.pancodeAbortReason = obj.pancodeAbortReason;
 		if (failure) message.errorMessage = failure.errorMessage;
