@@ -106,9 +106,10 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		restorePeerOverlay,
 		timing,
 	} = attempt;
-	// Asked before the worker exists: an await between the spawn and the run record leaves a live worker that no
-	// cancel or monitor can find.
-	const gitHelpers = await gitRunsConfiguredHelpersAsync(lifecycle.cwd);
+	// Asked now, so it overlaps the waits below, and settled before the spawn: an await between the spawn and the run
+	// record leaves a live worker that no cancel or monitor can find. It never rejects.
+	const gitHelpersAnswer = gitRunsConfiguredHelpersAsync(lifecycle.cwd);
+	let gitHelpers: boolean;
 
 	try {
 		if (attempt.spec.telemetryContext) {
@@ -179,6 +180,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		);
 		if (prefixClaim?.role === "leader") prefixLeader = prefixClaim.group;
 		if (remoteReturn) await prepareFleetChangeReturn(remoteReturn.node, remoteReturn.worktree);
+		gitHelpers = await gitHelpersAnswer;
 		preparation?.signal?.throwIfAborted();
 		// Each live worker of one head takes its own provider session id on its capacity lease, so every process on this
 		// state dir sees it; the lane frees with the lease (FL-17, M-11).
