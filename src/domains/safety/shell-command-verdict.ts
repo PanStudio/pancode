@@ -308,8 +308,10 @@ const NAMED_TARGET_WRITERS: ReadonlySet<string> = new Set(["tee", "mkdir", "touc
 /**
  * Whether a command writes only the targets the write and delete extractors name (x7-1): every step only reads, is
  * a bare redirect, is a non-worktree git step (index/history only), or is a writer whose targets those extractors
- * list in full. A here-document body is data unless a shell or interpreter reads it, and worktree-changing git, a
- * substitution or an inline script stays unenumerable.
+ * list in full. A here-document body is data unless a shell or interpreter reads it, a substitution is allowed only
+ * when its script is read-only inspection inside an argument or assignment of an unconditionally read-only step
+ * (never a redirect target, executable word, writer operand, or flag-gated reader), and worktree-changing git or an
+ * inline script stays unenumerable.
  */
 export function shellWritesOnlyNamedTargets(
 	command: string,
@@ -320,10 +322,28 @@ export function shellWritesOnlyNamedTargets(
 	if (steps.length === 0) return false;
 	const gitCwd = shellGitCwd(steps, recorderCwd);
 	return steps.every((step) => {
-		if (step.tokens.some((token) => token.substitutions?.length || token.hiddenContent || token.unterminated))
-			return false;
+		if (step.tokens.some((token) => token.hiddenContent || token.unterminated)) return false;
 		if (segmentShellScript(step.argv) !== null) return false;
 		const argv = step.index === null ? [] : step.argv.slice(step.index);
+		if (step.tokens.some((token) => (token.substitutions?.length ?? 0) > 0)) {
+			const words = shellCommandWords(step.tokens);
+			const wordSet = new Set(words);
+			if (
+				step.tokens.some(
+					(token) =>
+						(token.substitutions?.length ?? 0) > 0 &&
+						(!wordSet.has(token) ||
+							(token.substitutions ?? []).some(
+								(script) => shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
+							)),
+				)
+			)
+				return false;
+			if (step.index === null) return true;
+			if ((words[step.index]?.substitutions?.length ?? 0) > 0) return false;
+			const executable = argv[0] ?? "";
+			return executable === "export" || READ_ONLY_INSPECTION_REFUSALS.get(executable)?.length === 0;
+		}
 		if (argv.length === 0 || NAMED_TARGET_WRITERS.has(basenameToken(argv[0]))) return true;
 		const stepCwd = stepGitCwd(step, gitCwd);
 		return (
