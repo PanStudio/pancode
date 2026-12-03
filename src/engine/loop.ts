@@ -29,10 +29,10 @@ import {
 	toToolDeclaration,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
-import { ToolNames } from "../core/tool-names.js";
+import { isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
-import { type ActionClass, classify } from "../domains/safety/action-classifier.js";
+import { classify, STEER_CANCEL_REASON } from "../domains/safety/action-classifier.js";
 import { checkCommandShape } from "../domains/safety/check-command-shape.js";
 import { shellCommandVerdict } from "../domains/safety/shell-command-verdict.js";
 import { checkGitFields, isGitInspectOp } from "../tools/git-inspect.js";
@@ -671,12 +671,6 @@ async function failTruncatedToolCalls(
 }
 
 const HELD_AFTER_FAILED_MUTATION = "held: an earlier change in this response failed";
-const MUTATING_ACTION_CLASSES: ReadonlySet<ActionClass> = new Set([
-	"write",
-	"system_modify",
-	"git_destructive",
-	"destructive",
-]);
 
 function bashCommandMutates(command: unknown): boolean {
 	if (typeof command !== "string" || command.trim().length === 0) return false;
@@ -688,8 +682,9 @@ function bashCommandMutates(command: unknown): boolean {
 }
 
 /**
- * Whether one tool call may change state (write, edit, mutating bash/git/panes, gateway chain with a mutating step).
- * Reads and pure checks return false so they still run after an earlier failed change in the same response.
+ * Whether one tool call may change state (write, edit, mutating bash/git/panes, dispatch-class except steer cancel,
+ * unclassified MCP tools, or a gateway chain with a mutating step). Reads, pure checks, ledger/tasks/finish, and steer
+ * cancel return false so they still run after an earlier failed change in the same response.
  */
 function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
 	const { toolName: name, args } = effectiveToolCall(toolName, rawArgs);
@@ -708,11 +703,11 @@ function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
 		return fields.ok && !isGitInspectOp(fields.op);
 	}
 	if (name === ToolNames.Verify) return false;
-	if (name === ToolNames.Panes) {
-		return args?.action === "open" && typeof args.command === "string" ? bashCommandMutates(args.command) : false;
-	}
-	const actionClass = classify({ tool: name, ...(args !== undefined ? { args } : {}) }).actionClass;
-	return MUTATING_ACTION_CLASSES.has(actionClass) || actionClass === "execute";
+	if (name === ToolNames.Panes && args?.action === "open") return bashCommandMutates(args.command);
+	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
+	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
+	// An MCP tool's class is the operator's to set; unclassified, it may change state.
+	return classified.actionClass === "unknown" ? isMcpToolName(name) : classified.actionClass !== "read";
 }
 
 async function executeToolCalls(
@@ -723,15 +718,13 @@ async function executeToolCalls(
 	signal: AbortSignal,
 	emit: Emit,
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
+	const mutatingFlags = toolCalls.map((call) => isMutatingToolCall(call.name, call.arguments));
 	const sequential =
 		config.toolExecution === "sequential" ||
-		toolCalls.some(
-			(call) =>
-				context.tools?.find((tool) => tool.name === call.name)?.executionMode === "sequential" ||
-				isMutatingToolCall(call.name, call.arguments),
-		);
+		mutatingFlags.some(Boolean) ||
+		toolCalls.some((call) => context.tools?.find((tool) => tool.name === call.name)?.executionMode === "sequential");
 	return sequential
-		? executeSequentially(context, message, toolCalls, config, signal, emit)
+		? executeSequentially(context, message, toolCalls, mutatingFlags, config, signal, emit)
 		: executeInParallel(context, message, toolCalls, config, signal, emit);
 }
 
@@ -739,6 +732,7 @@ async function executeSequentially(
 	context: AgentContext,
 	message: AssistantMessage,
 	toolCalls: AgentToolCall[],
+	mutatingFlags: ReadonlyArray<boolean>,
 	config: RunConfig,
 	signal: AbortSignal,
 	emit: Emit,
@@ -746,18 +740,16 @@ async function executeSequentially(
 	const finalized: FinalizedToolCall[] = [];
 	const messages: ToolResultMessage[] = [];
 	let priorMutationFailed = false;
-	for (const toolCall of toolCalls) {
+	for (const [index, toolCall] of toolCalls.entries()) {
 		await emit({
 			type: "tool_execution_start",
 			toolCallId: toolCall.id,
 			toolName: toolCall.name,
 			args: toolCall.arguments,
 		});
-		const mutating = isMutatingToolCall(toolCall.name, toolCall.arguments);
+		const mutating = mutatingFlags[index] === true;
 		let done: FinalizedToolCall;
-		if (signal.aborted) {
-			done = { toolCall, result: errorResult("Operation aborted"), isError: true };
-		} else if (priorMutationFailed && mutating) {
+		if (priorMutationFailed && mutating && !signal.aborted) {
 			done = { toolCall, result: errorResult(HELD_AFTER_FAILED_MUTATION), isError: true };
 		} else {
 			const preparation = await prepareToolCall(context, message, toolCall, config, signal);
