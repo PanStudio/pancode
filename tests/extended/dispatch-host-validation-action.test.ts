@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
-
+import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
 import { formatDispatchOutput, nextHostValidationAction } from "../../src/tools/dispatch-output.js";
+import { applyTaskWorktree, createTaskWorktree, discardTaskWorktree } from "../../src/tools/task-worktree.js";
+import { git } from "../../src/tools/worktree-git.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 
 function ungroundedRun(declaredCheck?: string, contractKind?: string) {
@@ -173,11 +175,11 @@ describe("dispatch host validation action", () => {
 		match(output, /validations=claimed:1 grounded:0/);
 	});
 
-	it("names the continuation dispatch only for a builder that failed with its changes kept in the checkout", () => {
+	it("names the continuation dispatch only for a builder with changes still in the checkout or its kept worktree", async (t) => {
 		const block = (
 			outcomeCode: "worker_partial_work" | "assurance_compromised" | null,
 			changedPaths: string[],
-			placement: "checkout" | "worktree" = "checkout",
+			worktree?: RunResultDraft["worktree"],
 		) => {
 			const failure = outcomeCode === null ? {} : { outcome: "failed" as const, outcomeCode, exitCode: 1 };
 			const envelope = {
@@ -194,27 +196,14 @@ describe("dispatch host validation action", () => {
 					remaining: ["Update tests/a.test.ts", "Run typecheck"],
 				},
 			})}\n\`\`\``;
-			const changes =
-				changedPaths.length === 0
-					? {}
-					: placement === "worktree"
-						? {
-								worktree: {
-									path: "/worktree",
-									branch: "pancode/task/run-partial",
-									diffHash: "hash",
-									changedPaths,
-									apply: "preserve" as const,
-									applied: false,
-								},
-							}
-						: { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" as const } };
 			const receipt = finishRunResult(
 				{
 					...fixtureReceiptDraft(envelope),
 					...failure,
 					output: { state: "final", text, bytes: Buffer.byteLength(text), truncated: false },
-					...changes,
+					...(worktree
+						? { worktree }
+						: { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" } }),
 				},
 				envelope,
 				{
@@ -235,13 +224,43 @@ describe("dispatch host validation action", () => {
 			block("assurance_compromised", ["src/a.ts"]),
 			/its 1 changed path stays.*and the check its detail names, unless/u,
 		);
-		for (const output of [
-			block("worker_partial_work", []),
-			block("worker_partial_work", ["src/a.ts"], "worktree"),
-			block(null, ["src/a.ts"]),
-		]) {
-			doesNotMatch(output, /next step:/u);
+		doesNotMatch(block("worker_partial_work", []), /next step:/u);
+		doesNotMatch(block(null, ["src/a.ts"]), /next step:/u);
+
+		const root = mkdtempSync(join(tmpdir(), "continuation checkout "));
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		git(root, ["init", "-q", "-b", "main"]);
+		git(root, ["-c", "user.name=Test", "-c", "user.email=test@local", "commit", "--allow-empty", "-qm", "base"]);
+		const task = await createTaskWorktree(root, "run-partial");
+		const edited = join(task.path, "a.ts");
+		writeFileSync(edited, "partial edit\n");
+		const kept = {
+			...applyTaskWorktree({ worktree: task, apply: "preserve", authoredPaths: [edited] }),
+			root: task.root,
+			base: task.base,
+		};
+		const show = (worktree = kept) => block("worker_partial_work", ["a.ts"], worktree);
+		for (const code of ["worker_partial_work", "assurance_compromised"] as const) {
+			const output = block(code, ["a.ts"], kept);
+			ok(output.includes(`dispatch a fresh coder with worktree=false, cwd=${JSON.stringify(task.path)},`));
 		}
+		const { commit: _commit, ...snapshot } = kept;
+		doesNotMatch(block("worker_partial_work", ["a.ts"], snapshot), /next step:/u);
+		doesNotMatch(show({ ...kept, applied: true }), /next step:/u);
+		doesNotMatch(show({ ...kept, reason: "operator_discarded" }), /next step:/u);
+		// A later collect reads the same sealed receipt, even if the operator has landed or discarded its work.
+		git(task.path, ["switch", "--detach", "HEAD"]);
+		doesNotMatch(show(), /next step:/u);
+		git(task.path, ["switch", task.branch]);
+		git(root, ["merge", "--squash", task.branch]);
+		git(root, ["-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "squash"]);
+		doesNotMatch(show(), /next step:/u);
+		git(root, ["switch", "--detach", task.base]);
+		git(root, ["merge", "--ff-only", task.branch]);
+		doesNotMatch(show(), /next step:/u);
+		git(root, ["switch", "--detach", task.base]);
+		strictEqual(discardTaskWorktree(task).outcome, "discarded");
+		doesNotMatch(show(), /next step:/u);
 	});
 
 	it("names the declared verifier id instead of guessing a shell command", () => {

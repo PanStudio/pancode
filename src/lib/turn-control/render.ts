@@ -1,33 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export const TURN_CONTROL_BLOCK_MAX_CHARS = 4000;
-
-/** Keep complete lines, including when an individual line exceeds the whole budget. */
-function block(opening: string[], findings: string[]): string {
-	const kept = [...findings];
-	while (kept.length > 0 && [...opening, ...kept].join("\n").length > TURN_CONTROL_BLOCK_MAX_CHARS) kept.pop();
-	const lines = [...opening, ...kept];
-	while (lines.length > 0 && lines.join("\n").length > TURN_CONTROL_BLOCK_MAX_CHARS) lines.pop();
-	return lines.join("\n");
-}
-
+/** Collect already fitted each result, including the pointers needed to recover anything it cut. */
 export function renderCollectedBlock(rendered: string): string {
-	return block(
-		[
-			"[Collected]",
-			"These detached runs finished and PanCode collected them; their sealed run records are the durable record. Use these results for synthesis and do not call monitor to collect them again.",
-			"",
-		],
-		rendered.split(/\r?\n/),
-	);
+	return [
+		"[Collected]",
+		"These detached runs finished and PanCode collected them; their sealed run records are the durable record. Use these results for synthesis and do not call monitor to collect them again.",
+		"",
+		rendered,
+	].join("\n");
 }
 
+/** One short line per batch; complete lines are kept within the cap. */
 export function renderCollectedElsewhereBlock(lines: ReadonlyArray<string>): string {
-	return block(
-		[
-			"[Collected elsewhere]",
-			"A session forked from this one collected these detached batches this session dispatched, so they will not be collected here.",
-		],
-		[...lines],
-	);
+	let block =
+		"[Collected elsewhere]\nA session forked from this one collected these detached batches this session dispatched, so they will not be collected here.";
+	for (const line of lines) {
+		if (block.length + 1 + line.length > 4000) break;
+		block += `\n${line}`;
+	}
+	return block;
 }

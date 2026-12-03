@@ -9,7 +9,7 @@ import type { MonitorToolDeps } from "../../src/tools/monitor.js";
 import { collectDetachedBatch } from "../../src/tools/monitor-collect.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
 
-test("collect names every run of a batch before the per-run detail a bounded block may cut", async () => {
+test("auto-collect carries the fitted batch, including each cut run's recovery pointer", async () => {
 	const ids = ["1jphsp9dq9tp", "2ijsusq71urw", "1pb4m5323cg0"];
 	const record: DetachedBatchRecord = {
 		id: "batch-three",
@@ -18,13 +18,13 @@ test("collect names every run of a batch before the per-run detail a bounded blo
 		createdAt: "fixture",
 		collectedAt: null,
 	};
-	// Long per-run detail, as a capped worker's run carries, fills the bounded collected block.
+	// The combined detail overflows collect's cap, and one run alone exceeds the old turn-block cap.
 	const runs = ids.map((id) => ({
 		...fixtureEnvelope(id),
 		sessionId: "owner",
 		outcome: "failed" as const,
 		exitCode: 1,
-		outcomeDetail: `tool cap reached ${"x".repeat(1800)}`,
+		outcomeDetail: `tool cap reached ${"x".repeat(13_000)}`,
 	}));
 	const dispatch = {
 		owner: () => ({ sessionId: "owner", cwd: "/workspace" }),
@@ -45,6 +45,9 @@ test("collect names every run of a batch before the per-run detail a bounded blo
 	);
 	assert.equal(outcome.kind, "ok");
 	if (outcome.kind !== "ok") return;
+	assert.ok(outcome.output.length > 4000);
+	assert.match(outcome.output, /monitor\(mode="record", run_id=/u);
 	const block = renderCollectedBlock(outcome.output);
 	for (const id of ids) assert.match(block, new RegExp(id, "u"), `collected block omits run ${id}`);
+	assert.ok(block.endsWith(outcome.output), "the collected block cut the result collect had already fitted");
 });

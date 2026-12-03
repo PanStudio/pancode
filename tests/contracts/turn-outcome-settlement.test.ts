@@ -50,6 +50,7 @@ for (const continuation of [false, true])
 			: "a faux tool-free turn writes one outcome after assessment",
 		async () => {
 			const scratch = await isolatePancodeEnv("pancode-turn-outcome-");
+			const block = `[Collected]\n${"result".repeat(2000)}\nlast run's pointer`;
 			const settings = structuredClone(DEFAULT_SETTINGS);
 			settings.chat.prewarm = false;
 			const context = dispatchStubContext({ settings });
@@ -117,7 +118,6 @@ for (const continuation of [false, true])
 					? {
 							turnControl: {
 								async run(input) {
-									const block = "[Collected]\nfinished batch results";
 									return {
 										block,
 										record: {
@@ -150,7 +150,8 @@ for (const continuation of [false, true])
 								return () => {};
 							},
 							abort() {},
-							async prompt() {
+							async prompt(text: string) {
+								if (continuation) ok(text.includes(block), "the agent receives the entire collected block");
 								await listener({ type: "agent_start" });
 								await listener({ type: "turn_start" });
 								const message = {

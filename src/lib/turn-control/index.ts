@@ -6,6 +6,6 @@ export { factsDigest } from "./facts.js";
 export type { TurnOutcomeInput, TurnOutcomeRecord, TurnTokens } from "./outcome.js";
 export { conversationShape, dispatchKeysFromArgs, nextClarificationStreak, reduceTurnOutcome } from "./outcome.js";
 export type { TurnControlRecord } from "./record.js";
-export { renderCollectedBlock, renderCollectedElsewhereBlock, TURN_CONTROL_BLOCK_MAX_CHARS } from "./render.js";
+export { renderCollectedBlock, renderCollectedElsewhereBlock } from "./render.js";
 export type { TurnControlSettings } from "./settings.js";
 export { TURN_CONTROL_HOOKS } from "./settings.js";
