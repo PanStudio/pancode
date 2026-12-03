@@ -1081,7 +1081,13 @@ describe("production compaction controls", () => {
 		} as unknown as AgentRuntime;
 		state.runtime = runtime;
 		const bus = createTelemetryHub();
-		const notices: string[] = [];
+		const notices: Array<{ text: string; key: string | undefined }> = [];
+		const activityConclusions: string[] = [];
+		bus.subscribe("context.activity_changed", (event) => {
+			if (event.operation?.outcome && event.message) {
+				activityConclusions.push(event.message);
+			}
+		});
 		let summaryAttempts = 0;
 		const context = createTurnContext({
 			bus,
@@ -1100,7 +1106,7 @@ describe("production compaction controls", () => {
 				);
 			},
 			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
-			emitNotice: (text) => notices.push(text),
+			emitNotice: (text, _level, key) => notices.push({ text, key }),
 		});
 		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; high protectLastSteps skips pre-summary
 		// eviction so llm_summary runs, then fallback evicts with protectLastSteps: 1.
@@ -1123,25 +1129,45 @@ describe("production compaction controls", () => {
 		const tokensAfter = context.liveBudget().inputTokens ?? 0;
 		strictEqual(summaryAttempts, 1, "deterministic window failure must not retry");
 		ok(tokensAfter < tokensBefore, `expected summary-less eviction to reduce tokens (${tokensBefore} -> ${tokensAfter})`);
+		const windowNotice = notices.find((n) =>
+			/compaction summary skipped:.*context window; compacted without a summary/iu.test(n.text),
+		);
 		ok(
-			notices.some((n) => /compaction summary skipped:.*context window; compacted without a summary/iu.test(n)),
-			`expected one-line notice naming compaction window skip, got: ${notices.join(" | ")}`,
+			windowNotice !== undefined,
+			`expected one-line notice naming compaction window skip, got: ${notices.map((n) => n.text).join(" | ")}`,
 		);
 		strictEqual(
-			notices.some((n) => /automatic compaction paused/u.test(n)),
+			windowNotice.key,
+			"context.status",
+			"window skip notice must be keyed so repeats replace rather than stack",
+		);
+		const opEntry = [...f.entries()]
+			.reverse()
+			.find((entry) => entry.kind === "custom" && entry.customType === CONTEXT_OPERATION_CUSTOM_TYPE);
+		strictEqual(
+			(opEntry?.kind === "custom" ? (opEntry.data as { notice?: string } | undefined)?.notice : undefined) ?? "",
+			windowNotice.text,
+			"window skip notice must persist as the context-operation entry's notice field",
+		);
+		strictEqual(
+			notices.some((n) => /automatic compaction paused/u.test(n.text)),
 			false,
 			"fallback must not emit the automatic compaction paused notice",
 		);
-		// A second automatic pass on the same route does not retry the oversized summary call.
+		// A second automatic pass on the same route does not retry the oversized summary call, and its held conclusion
+		// names the small compaction window rather than repeated failures.
+		f.settings.context.workingSet.rearmFraction = 0;
+		f.settings.context.compaction.threshold = 0.05;
 		await context.runAutoCompact(runtime, false);
 		strictEqual(summaryAttempts, 1, "subsequent automatic passes must not retry the oversized summary call");
+		match(activityConclusions.at(-1) ?? "", /window is too small/iu);
 
 		// Required-fit overflow with eviction disabled throws without emitting a misleading "continuing" notice.
 		notices.length = 0;
 		f.settings.context.workingSet.enabled = false;
 		await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /exceeds model context window/u);
 		strictEqual(
-			notices.some((n) => /continuing without a summary/u.test(n)),
+			notices.some((n) => /continuing without a summary/u.test(n.text)),
 			false,
 			"required-fit throw must not emit a continuing notice",
 		);
