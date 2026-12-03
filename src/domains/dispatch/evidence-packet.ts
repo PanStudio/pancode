@@ -208,7 +208,8 @@ function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunChec
 		}
 	}
 	for (const attempt of input?.receipt.safety?.blockedAttempts ?? []) {
-		if (attempt.ruleId === "hub-confirm" && attempt.tool === "bash" && pkgChecks.length > 0) continue;
+		const captured = attempt.tool === "bash" || attempt.tool === "verify";
+		if (attempt.ruleId === "hub-confirm" && captured && pkgChecks.length > 0) continue;
 		if (attempt.ruleId === "hub-confirm" || attempt.tool === "verify" || attempt.actionClass === "execute") {
 			items.push({
 				tool: attempt.tool,

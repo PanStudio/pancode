@@ -35,6 +35,7 @@ export {
 	type PathPolicyKind,
 	type PathPolicyOperation,
 } from "./path-policy.js";
+export { resolveVerifyJudgment } from "./policy/decisions.js";
 export {
 	parseRigorOverride,
 	type Rigor,

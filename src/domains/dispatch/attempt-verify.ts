@@ -83,43 +83,38 @@ async function runRefusedPackageChecks(
 	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
 	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
 	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
-	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map(() => null);
+	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map((c) =>
+		c.eligible
+			? null
+			: {
+					command: c.command,
+					status: "unattended",
+					reason: c.ineligibleReason ?? "ineligible",
+					...(c.overflowCount !== undefined ? { overflowCount: c.overflowCount } : {}),
+				},
+	);
+	const mark = (idx: number, status: RunRefusedPackageCheck["status"], reason?: string) => {
+		const command = candidates[idx]?.command ?? "";
+		recorded[idx] = { command, status, ...(reason ? { reason } : {}) };
+	};
 	const finish = (hv: RunHostVerification | undefined = existing, ranResolvedChecks: ResolvedCheck[] = []) => ({
 		hostVerification: hv,
 		refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
 		ranResolvedChecks,
 	});
 	const sandbox = input.shellSandbox;
-	const earlyReason = skipHostChecks
-		? "host_checks_skipped"
-		: activeRun.aborted
-			? "aborted"
-			: sandbox
-				? null
-				: "no_sandbox";
-	if (earlyReason !== null || sandbox === undefined) {
-		const why = earlyReason ?? "no_sandbox";
-		for (const [idx, c] of candidates.entries()) {
-			recorded[idx] = {
-				command: c.command,
-				status: "unattended",
-				reason: c.eligible ? why : (c.ineligibleReason ?? "ineligible"),
-			};
-		}
+	if (skipHostChecks || activeRun.aborted || sandbox === undefined) {
+		const why = skipHostChecks ? "host_checks_skipped" : activeRun.aborted ? "aborted" : "no_sandbox";
+		for (let idx = 0; idx < candidates.length; idx += 1) if (recorded[idx] === null) mark(idx, "unattended", why);
 		return finish();
 	}
 	// Re-check confinement before showing the card so any TOCTOU swap during the worker run is never offered.
 	const cardEntries: Array<{ idx: number; command: string; argv: string[]; targetPath: string; rawCwd?: string }> = [];
 	for (const [idx, c] of candidates.entries()) {
-		if (!c.eligible) {
-			recorded[idx] = { command: c.command, status: "unattended", reason: c.ineligibleReason ?? "ineligible" };
-			continue;
-		}
-		if (!confinePackageCheck(baseCwd, c.eligible.rawCwd, c.eligible.targetPath)) {
-			recorded[idx] = { command: c.command, status: "unattended", reason: "outside_worktree" };
-			continue;
-		}
-		cardEntries.push({ idx, command: c.command, ...c.eligible });
+		if (!c.eligible) continue;
+		if (!confinePackageCheck(baseCwd, c.eligible.rawCwd, c.eligible.targetPath))
+			mark(idx, "unattended", "outside_worktree");
+		else cardEntries.push({ idx, command: c.command, ...c.eligible });
 	}
 	if (cardEntries.length === 0) return finish();
 	const ans = await rt.grants.askRefusedCheck(activeRun, {
@@ -131,10 +126,7 @@ async function runRefusedPackageChecks(
 	});
 	if (ans?.choice !== "run") {
 		const status = ans === null ? "unattended" : "skipped";
-		const reason = ans === null ? "card_not_shown" : undefined;
-		for (const entry of cardEntries) {
-			recorded[entry.idx] = { command: entry.command, status, ...(reason ? { reason } : {}) };
-		}
+		for (const entry of cardEntries) mark(entry.idx, status, ans === null ? "card_not_shown" : undefined);
 		return finish();
 	}
 	const canceled = new AbortController();
@@ -148,21 +140,21 @@ async function runRefusedPackageChecks(
 	try {
 		for (const [i, entry] of cardEntries.entries()) {
 			if (canceled.signal.aborted || activeRun.aborted) {
-				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "aborted" };
+				mark(entry.idx, "unattended", "aborted");
 				continue;
 			}
 			// Re-canonicalize cwd and target immediately before spawning to block TOCTOU symlink swaps (79).
 			const confined = confinePackageCheck(baseCwd, entry.rawCwd, entry.targetPath);
 			if (confined === null) {
-				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "outside_worktree" };
+				mark(entry.idx, "unattended", "outside_worktree");
 				continue;
 			}
 			if (!executableAvailableForCheck(entry.argv, confined.cwd, env)) {
-				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "executable_unavailable" };
+				mark(entry.idx, "unattended", "executable_unavailable");
 				continue;
 			}
 			const resolvedCheck: ResolvedCheck = {
-				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${entry.command}`,
+				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${i + 1}`,
 				argv: entry.argv,
 				cwd: confined.cwd,
 				timeoutMs: 120_000,
@@ -179,21 +171,13 @@ async function runRefusedPackageChecks(
 				slot: input.slot,
 				signal: canceled.signal,
 			});
-			const sandboxSetupFailed =
-				check.exitCode !== 0 && /^(?:bwrap:|sandbox:|sandbox-exec:)/u.test(check.outputTail.trimStart());
-			// Aborted, sandbox-setup-failed, or unexecuted checks stay unrun and never reject the run.
-			if (canceled.signal.aborted || activeRun.aborted) {
-				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "aborted" };
-			} else if (check.notRun !== undefined || sandboxSetupFailed) {
-				recorded[entry.idx] = {
-					command: entry.command,
-					status: "unattended",
-					reason: sandboxSetupFailed ? "sandbox_launch_failed" : "not_run",
-				};
-			} else {
+			// Aborted or unexecuted checks stay unrun and never reject the run.
+			if (canceled.signal.aborted || activeRun.aborted) mark(entry.idx, "unattended", "aborted");
+			else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
+			else {
 				ran.push(check);
 				ranResolvedChecks.push(resolvedCheck);
-				recorded[entry.idx] = { command: entry.command, status: "run" };
+				mark(entry.idx, "run");
 			}
 		}
 	} finally {

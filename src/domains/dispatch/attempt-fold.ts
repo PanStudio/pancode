@@ -15,7 +15,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../../core/worker-output.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
-import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv } from "../safety/index.js";
+import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv, resolveVerifyJudgment } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
 import type { SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -83,11 +83,23 @@ export function confinePackageCheck(
 function trackPackageCheckStart(attempt: SpawnedAttempt, callId: string, toolName: string, args: unknown): void {
 	const eff = effectiveToolCall(toolName, args);
 	attempt.pendingCapabilities.set(callId, eff.toolName);
-	if (eff.toolName !== ToolNames.Bash || !isRecord(eff.args) || typeof eff.args.command !== "string") return;
-	attempt.pendingBashCalls.set(callId, {
-		command: eff.args.command,
-		...(typeof eff.args.cwd === "string" && eff.args.cwd.length > 0 ? { cwd: eff.args.cwd } : {}),
-	});
+	if (!isRecord(eff.args)) return;
+	if (eff.toolName === ToolNames.Bash && typeof eff.args.command === "string") {
+		const cwd = typeof eff.args.cwd === "string" && eff.args.cwd ? eff.args.cwd : undefined;
+		attempt.pendingBashCalls.set(callId, { command: eff.args.command, ...(cwd ? { cwd } : {}) });
+	} else if (eff.toolName === ToolNames.Verify) {
+		const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+		const { verifyCommand, callCwd } = resolveVerifyJudgment({ tool: ToolNames.Verify, args: eff.args }, base);
+		const rel = relative(base, callCwd);
+		const cwd =
+			typeof eff.args.cwd === "string" && eff.args.cwd.startsWith("~")
+				? eff.args.cwd
+				: rel && rel !== "."
+					? callCwd
+					: undefined;
+		const check = typeof eff.args.check === "string" && eff.args.check ? `verify ${eff.args.check}` : "verify";
+		attempt.pendingBashCalls.set(callId, { command: verifyCommand ?? check, ...(cwd ? { cwd } : {}) });
+	}
 }
 
 function captureRefusedPackageCheck(
@@ -108,10 +120,8 @@ function captureRefusedPackageCheck(
 	attempt.refusedPackageCheckKeys.add(key);
 	const list = attempt.refusedPackageChecks;
 	if (list.length >= MAX_REFUSED_PACKAGE_CHECKS) {
-		const last = list[MAX_REFUSED_PACKAGE_CHECKS - 1];
-		const count = (last?.overflowCount ?? 1) + 1;
+		const count = (list[MAX_REFUSED_PACKAGE_CHECKS - 1]?.overflowCount ?? 1) + 1;
 		list[MAX_REFUSED_PACKAGE_CHECKS - 1] = {
-			key: "__overflow__",
 			command: `+${count} more refused hub-confirm commands`,
 			eligible: null,
 			ineligibleReason: "cap_exceeded",
@@ -125,11 +135,10 @@ function captureRefusedPackageCheck(
 	list.push(
 		parsed && confined
 			? {
-					key,
 					command,
 					eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(pending.cwd ? { rawCwd: pending.cwd } : {}) },
 				}
-			: { key, command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
+			: { command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
 	);
 }
 

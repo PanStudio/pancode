@@ -64,7 +64,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		if (run.aborted) return null;
 		if (releaseSlotWhenAlone) {
 			// The worker has exited and nothing runs on its lease, but the assignment holds a slot until settlement.
-			// Release it so a lone dispatch is not queued behind an idle slot — NOT when a sibling is queued or still
+			// Release it so a lone dispatch is not queued behind an idle slot. Keep the slot when a sibling is queued or
 			// active: releasing would admit it into this checkout while Merge lands (the writer lease refuses only an
 			// overlapping writer from another dispatch call, never one beside a worktree run, so it would not stop it),
 			// and a batch's members share one checkout.

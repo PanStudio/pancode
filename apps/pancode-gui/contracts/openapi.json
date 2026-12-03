@@ -11581,7 +11581,7 @@
 															"$ref": "#/components/schemas/Union_4dc8870f"
 														},
 														"result": {
-															"$ref": "#/components/schemas/Union_3343e136"
+															"$ref": "#/components/schemas/Union_3139a827"
 														}
 													}
 												},
@@ -28409,7 +28409,7 @@
 															"$ref": "#/components/schemas/Union_4dc8870f"
 														},
 														"result": {
-															"$ref": "#/components/schemas/Union_3343e136"
+															"$ref": "#/components/schemas/Union_3139a827"
 														}
 													}
 												},
@@ -32130,13 +32130,6 @@
 				},
 				"maxItems": 32
 			},
-			"Array_7b210663": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_command_reason_status_9bd8c088"
-				},
-				"maxItems": 8
-			},
 			"Array_7bfc277a": {
 				"type": "array",
 				"items": {
@@ -32319,6 +32312,13 @@
 					"$ref": "#/components/schemas/Object_canStopTurn_decision_escalateAt_6597b04a"
 				},
 				"maxItems": 32
+			},
+			"Array_c194416e": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_command_overflowCount_reason_d3ac217d"
+				},
+				"maxItems": 8
 			},
 			"Array_c4986126": {
 				"type": "array",
@@ -38195,7 +38195,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_checkoutChanges_failureMessage_hostVerification_02ed19f2": {
+			"Object_checkoutChanges_failureMessage_hostVerification_f665b0bd": {
 				"type": "object",
 				"required": [
 					"version",
@@ -38207,7 +38207,7 @@
 					"hostVerification"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_0a61af84"
+					"$ref": "#/components/schemas/Shape_91d6d625"
 				},
 				"additionalProperties": false
 			},
@@ -38353,7 +38353,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_command_reason_status_9bd8c088": {
+			"Object_command_overflowCount_reason_d3ac217d": {
 				"type": "object",
 				"required": ["command", "status"],
 				"properties": {
@@ -38367,6 +38367,10 @@
 					"reason": {
 						"type": "string",
 						"maxLength": 64
+					},
+					"overflowCount": {
+						"type": "integer",
+						"minimum": 2
 					}
 				},
 				"additionalProperties": false
@@ -41312,11 +41316,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_state_value_42046ef2": {
+			"Object_state_value_92b0a0e7": {
 				"type": "object",
 				"required": ["state", "value"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_8e90ba9a"
+					"$ref": "#/components/schemas/Shape_e275c9c1"
 				},
 				"additionalProperties": false
 			},
@@ -41502,7 +41506,7 @@
 						"$ref": "#/components/schemas/Union_4dc8870f"
 					},
 					"result": {
-						"$ref": "#/components/schemas/Union_3343e136"
+						"$ref": "#/components/schemas/Union_3139a827"
 					},
 					"assessment": {
 						"anyOf": [
@@ -42488,50 +42492,6 @@
 				},
 				"incomplete": {
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-				}
-			},
-			"Shape_0a61af84": {
-				"version": {
-					"type": "number",
-					"const": 1
-				},
-				"output": {
-					"$ref": "#/components/schemas/Union_be3be66e"
-				},
-				"failureMessage": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"outcomeDetail": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"worktree": {
-					"$ref": "#/components/schemas/Union_c7a0a864"
-				},
-				"checkoutChanges": {
-					"$ref": "#/components/schemas/Union_6397a89f"
-				},
-				"readPaths": {
-					"$ref": "#/components/schemas/Object_count_paths_d0e3bddd"
-				},
-				"hostVerification": {
-					"$ref": "#/components/schemas/Union_25b441b0"
-				},
-				"refusedPackageChecks": {
-					"$ref": "#/components/schemas/Array_7b210663"
 				}
 			},
 			"Shape_0f2fda0b": {
@@ -44617,15 +44577,6 @@
 					"$ref": "#/components/schemas/Object_catalog_connection-rates_free_7d2fe779"
 				}
 			},
-			"Shape_8e90ba9a": {
-				"state": {
-					"type": "string",
-					"const": "resolved"
-				},
-				"value": {
-					"$ref": "#/components/schemas/Object_checkoutChanges_failureMessage_hostVerification_02ed19f2"
-				}
-			},
 			"Shape_8e977c61": {
 				"v": {
 					"type": "number",
@@ -44729,6 +44680,50 @@
 				},
 				"usd": {
 					"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+				}
+			},
+			"Shape_91d6d625": {
+				"version": {
+					"type": "number",
+					"const": 1
+				},
+				"output": {
+					"$ref": "#/components/schemas/Union_be3be66e"
+				},
+				"failureMessage": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"outcomeDetail": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"worktree": {
+					"$ref": "#/components/schemas/Union_c7a0a864"
+				},
+				"checkoutChanges": {
+					"$ref": "#/components/schemas/Union_6397a89f"
+				},
+				"readPaths": {
+					"$ref": "#/components/schemas/Object_count_paths_d0e3bddd"
+				},
+				"hostVerification": {
+					"$ref": "#/components/schemas/Union_25b441b0"
+				},
+				"refusedPackageChecks": {
+					"$ref": "#/components/schemas/Array_c194416e"
 				}
 			},
 			"Shape_948f483d": {
@@ -46111,6 +46106,15 @@
 				},
 				"periods": {
 					"$ref": "#/components/schemas/Array_ac90af3c"
+				}
+			},
+			"Shape_e275c9c1": {
+				"state": {
+					"type": "string",
+					"const": "resolved"
+				},
+				"value": {
+					"$ref": "#/components/schemas/Object_checkoutChanges_failureMessage_hostVerification_f665b0bd"
 				}
 			},
 			"Shape_e2cced2d": {
@@ -48015,6 +48019,19 @@
 					}
 				]
 			},
+			"Union_3139a827": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_state_value_92b0a0e7"
+					},
+					{
+						"$ref": "#/components/schemas/Object_state_d674a4a9"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_3205c42b": {
 				"anyOf": [
 					{
@@ -48054,19 +48071,6 @@
 					{
 						"type": "string",
 						"const": "terminal"
-					}
-				]
-			},
-			"Union_3343e136": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_state_value_42046ef2"
-					},
-					{
-						"$ref": "#/components/schemas/Object_state_d674a4a9"
-					},
-					{
-						"type": "null"
 					}
 				]
 			},

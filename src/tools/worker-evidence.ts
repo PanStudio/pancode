@@ -336,7 +336,7 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 	const unrunPkg = unrunPackageChecksOf(run.delivered?.refusedPackageChecks);
 	if (unrunPkg.length > 0) {
 		labels.push(
-			`unrun_package_checks=${unrunPackageCheckCount(unrunPkg)} (${unrunPkg.map((e) => formatUnrunPackageCheckEntry(e, true)).join("; ")})`,
+			`unrun_package_checks=${unrunPackageCheckCount(unrunPkg)} (${unrunPkg.map(formatUnrunPackageCheckEntry).join("; ")})`,
 		);
 	}
 	const assessment = run.assessment;

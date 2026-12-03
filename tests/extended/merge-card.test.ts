@@ -348,7 +348,7 @@ exit 1
 		opts: {
 			shouldPass?: boolean;
 			sandbox: "auto" | "off";
-			blockedCalls?: Array<{ command: string; cwd?: string }>;
+			blockedCalls?: Array<{ command?: string; cwd?: string; tool?: "bash" | "verify"; args?: Record<string, unknown> }>;
 			afterStartHook?: () => void;
 			onAsk?: () => Promise<AskUserResult>;
 			abortOnRunningCheck?: boolean;
@@ -398,16 +398,17 @@ exit 1
 						};
 						for (const [i, call] of calls.entries()) {
 							const id = `b${i}`;
+							const tool = call.tool ?? "bash";
 							yield {
 								type: "tool_execution_start",
 								toolCallId: id,
-								toolName: "bash",
-								args: { command: call.command, ...(call.cwd ? { cwd: call.cwd } : {}) },
+								toolName: tool,
+								args: call.args ?? { command: call.command, ...(call.cwd ? { cwd: call.cwd } : {}) },
 							};
 							yield {
 								type: "pancode_tool_finish",
 								payload: {
-									tool: "bash",
+									tool,
 									toolCallId: id,
 									outcome: "blocked",
 									decision: "blocked",
@@ -577,6 +578,54 @@ exit 1
 		strictEqual(longPair.receipt.refusedPackageChecks?.length, 2, "same 245-char target in pa vs pb must not collide");
 		ok(longPair.receipt.refusedPackageChecks?.[0]?.command.endsWith(" (in pa)"));
 		ok(longPair.receipt.refusedPackageChecks?.[1]?.command.endsWith(" (in pb)"));
+
+		// 7. Round-4 Must-fix 2: 200-char target answered Run check uses short id (no ENAMETOOLONG) and keeps command on receipt.
+		const longRunTarget = `${"a".repeat(95)}/${"b".repeat(104)}`;
+		mkdirSync(join(projectDir, longRunTarget), { recursive: true });
+		const longRan = await runCase(pick("Run check"), {
+			shouldPass: true,
+			sandbox: "auto",
+			blockedCalls: [{ command: `pancode extensions test ${longRunTarget}` }],
+		});
+		strictEqual(longRan.receipt.outcome, "succeeded");
+		strictEqual(longRan.receipt.hostVerification?.checks[0]?.check, "package-check-1");
+		deepStrictEqual(longRan.receipt.refusedPackageChecks, [
+			{ command: `pancode extensions test ${longRunTarget}`, status: "run" },
+		]);
+
+		// 8. Round-4 Must-fix 3: verify-call hub-confirm refusal is captured for card, receipt, reviewer unrunChecks, and count.
+		mkdirSync(join(projectDir, ".pancode"), { recursive: true });
+		writeFileSync(
+			join(projectDir, ".pancode", "verifiers.yaml"),
+			JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "ext-test",
+						description: "Test extension",
+						command: ["pancode", "extensions", "test", "pancode/extension"],
+						cwd: ".",
+						timeoutMs: 30_000,
+						tags: [],
+					},
+				],
+			}),
+		);
+		const verifySkipped = await runCase(pick("Skip"), {
+			shouldPass: false,
+			sandbox: "auto",
+			blockedCalls: [{ tool: "verify", args: { check: "ext-test" } }],
+		});
+		strictEqual(verifySkipped.askedQuestions.length, 1);
+		deepStrictEqual(verifySkipped.receipt.refusedPackageChecks, [
+			{ command: "pancode extensions test pancode/extension", status: "skipped" },
+		]);
+		strictEqual(unrunPackageCheckCount(verifySkipped.receipt.refusedPackageChecks), 1);
+		const verifyPacket = buildEvidencePacket(
+			[1],
+			[{ ordinal: 1, receipt: verifySkipped.receipt, resultPath: null, diff: null }],
+		);
+		strictEqual(verifyPacket.subjects[0]?.unrunChecks?.[0]?.command, "pancode extensions test pancode/extension");
 
 		// 6. Must-fix 5: TOCTOU swap (during worker run and while card is open) + `~` cwd rejected at run time.
 		const toctou = await runCase(null, {

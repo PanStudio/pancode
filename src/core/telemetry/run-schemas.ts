@@ -790,6 +790,7 @@ export const RunResultObjectSchema = Type.Object(
 						command: Type.String({ maxLength: REFUSED_PACKAGE_CHECK_MAX_COMMAND_CHARS }),
 						status: vocabulary(["run", "skipped", "unattended"]),
 						reason: Type.Optional(Type.String({ maxLength: 64 })),
+						overflowCount: Type.Optional(Type.Integer({ minimum: 2 })),
 					},
 					closed,
 				),
