@@ -82,6 +82,8 @@ const RESOLUTION_EXTENSIONS = [
 	".cs",
 ];
 
+const TS_JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
+
 function compareStrings(a: string, b: string): number {
 	return a.localeCompare(b);
 }
@@ -886,7 +888,7 @@ function candidatePathsForImport(cwd: string, fromRel: string, specifier: string
 	for (const ext of RESOLUTION_EXTENSIONS) candidates.push(join(base, `index${ext}`));
 	if (cleaned.endsWith(".js")) {
 		const stripped = base.replace(/\.js$/, "");
-		for (const ext of [".ts", ".tsx", ".mts", ".cts"]) candidates.push(`${stripped}${ext}`);
+		for (const ext of TS_JS_EXTENSIONS) candidates.push(`${stripped}${ext}`);
 	}
 	return uniqueSorted(
 		candidates.map((candidate) => normalizeRel(cwd, candidate)).filter((candidate) => !relativePathEscapes(candidate)),
@@ -903,9 +905,7 @@ function candidatePathsForImport(cwd: string, fromRel: string, specifier: string
  * `statSync` calls, most of them for paths that do not exist, and spent about
  * four seconds doing it.
  */
-function createImportResolver(cwd: string): {
-	resolve(fromRel: string, specifier: string, pathToId: ReadonlyMap<string, string>): string | null;
-} {
+function createImportResolver(cwd: string) {
 	const candidatesByOrigin = new Map<string, string[]>();
 	const onDisk = new Map<string, boolean>();
 	const candidatesFor = (fromRel: string, specifier: string): string[] => {
@@ -958,7 +958,8 @@ function createImportResolver(cwd: string): {
 		return exists;
 	};
 	return {
-		resolve(fromRel, specifier, pathToId): string | null {
+		candidatesFor,
+		resolve(fromRel: string, specifier: string, pathToId: ReadonlyMap<string, string>): string | null {
 			for (const candidate of candidatesFor(fromRel, specifier)) {
 				if (pathToId.has(candidate)) return pathToId.get(candidate) ?? null;
 				// An unindexed file that exists still claims the specifier: it shadows
@@ -997,8 +998,8 @@ async function resolveEdgesForFiles(
 	targetFiles: ReadonlyArray<CodewikiFile>,
 	pathToId: ReadonlyMap<string, string>,
 	slicer: CooperativeSlicer,
+	resolver = createImportResolver(cwd),
 ): Promise<CodewikiEdge[]> {
-	const resolver = createImportResolver(cwd);
 	const edges: CodewikiEdge[] = [];
 	for (const file of targetFiles) {
 		await slicer.tick();
@@ -1035,52 +1036,13 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	return aTarget.localeCompare(bTarget);
 }
 
-const TS_JS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
-
-function reverseStemsForAddedPath(relPath: string, stems: Set<string>, pyModules: Set<string>): void {
-	stems.add(relPath);
-	for (const ext of RESOLUTION_EXTENSIONS) {
-		if (!relPath.endsWith(ext)) continue;
-		const stem = relPath.slice(0, -ext.length);
-		stems.add(stem);
-		if (TS_JS_EXTENSIONS.has(ext)) stems.add(`${stem}.js`);
-		if (stem === "index") stems.add("");
-		else if (stem.endsWith("/index")) stems.add(stem.slice(0, -"/index".length));
-		if (ext === ".py") pyModules.add(stem.slice(stem.lastIndexOf("/") + 1));
-		break;
-	}
-}
-
-function importsTouchAdded(
-	cwd: string,
-	file: CodewikiFile,
-	addedStems: ReadonlySet<string>,
-	addedPyModules: ReadonlySet<string>,
-): boolean {
-	if (file.imports.length === 0) return false;
-	if (/\.pyw?$/.test(file.path)) {
-		if (addedPyModules.size === 0) return false;
-		return file.imports.some((spec) => /^\.+$/.test(spec) || addedPyModules.has(spec.slice(spec.lastIndexOf(".") + 1)));
-	}
-	const fromDir = dirname(join(cwd, file.path));
-	for (const spec of file.imports) {
-		const cleaned = spec.replace(/\\/g, "/");
-		if (!cleaned.startsWith(".") && !cleaned.startsWith("/")) continue;
-		const baseRel = normalizeRel(cwd, resolve(fromDir, cleaned));
-		if (!relativePathEscapes(baseRel) && addedStems.has(baseRel)) return true;
-	}
-	return false;
-}
-
 /**
  * Update edges only for changed files and unchanged files whose resolved targets can shift.
  *
- * This rule mirrors `candidatePathsForImport` and `createImportResolver` (relative/absolute
- * specifiers for non-Python files; `__init__.py` package roots and `src/` for Python); if the
- * resolver ever learns workspace package names or tsconfig/jsconfig aliases, this must change
- * with it. An unindexed file appearing or disappearing on disk (such as a gitignored file or an
- * exact non-indexable path matching an earlier candidate) can also shadow a later candidate via
- * `isFile`, which only a full rebuild notices because unindexed paths do not enter `changedPathSet`.
+ * Uses `createImportResolver`'s own `candidatesFor` for additions so invalidation cannot drift
+ * from resolution. An unindexed file appearing or disappearing on disk (such as a gitignored
+ * file) can still shadow a later candidate via `isFile`, which only a full rebuild notices
+ * because unindexed paths do not enter `changedPathSet`.
  */
 async function updateEdgesIncremental(
 	cwd: string,
@@ -1091,25 +1053,17 @@ async function updateEdgesIncremental(
 ): Promise<CodewikiEdge[]> {
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
 	const oldPathToId = new Map(previous.files.map((file) => [file.path, file.id] as const));
-	const addedPaths = [...pathToId.keys()].filter((path) => !oldPathToId.has(path));
-	const deletedPaths: string[] = [];
+	const addedPaths = new Set<string>();
 	const deletedFileIds = new Set<string>();
-	for (const [path, id] of oldPathToId) {
-		if (!pathToId.has(path)) {
-			deletedPaths.push(path);
-			deletedFileIds.add(id);
-		}
-	}
-	if ([...addedPaths, ...deletedPaths].some((path) => path === "__init__.py" || path.endsWith("/__init__.py"))) {
-		return buildEdges(cwd, files, slicer);
-	}
-	const addedStems = new Set<string>();
-	const addedPyModules = new Set<string>();
-	for (const path of addedPaths) reverseStemsForAddedPath(path, addedStems, addedPyModules);
 	const reResolveIds = new Set<string>();
 	for (const path of changedPathSet) {
 		const id = pathToId.get(path);
+		const oldId = oldPathToId.get(path);
 		if (id) reResolveIds.add(id);
+		if (Boolean(id) === Boolean(oldId)) continue;
+		if (path === "__init__.py" || path.endsWith("/__init__.py")) return buildEdges(cwd, files, slicer);
+		if (id) addedPaths.add(path);
+		else if (oldId) deletedFileIds.add(oldId);
 	}
 	if (deletedFileIds.size > 0) {
 		for (const edge of previous.edges) {
@@ -1118,21 +1072,33 @@ async function updateEdgesIncremental(
 			}
 		}
 	}
-	if (addedPaths.length > 0) {
+	const resolver = createImportResolver(cwd);
+	if (addedPaths.size > 0) {
+		const touchesAdded = new Map<readonly string[], boolean>();
 		for (const file of files) {
-			if (!reResolveIds.has(file.id) && importsTouchAdded(cwd, file, addedStems, addedPyModules)) {
-				reResolveIds.add(file.id);
+			if (reResolveIds.has(file.id)) continue;
+			for (const specifier of file.imports) {
+				const candidates = resolver.candidatesFor(file.path, specifier);
+				if (candidates.length === 0) continue;
+				let hit = touchesAdded.get(candidates);
+				if (hit === undefined) {
+					hit = candidates.some((candidate) => addedPaths.has(candidate));
+					touchesAdded.set(candidates, hit);
+				}
+				if (hit) {
+					reResolveIds.add(file.id);
+					break;
+				}
 			}
 		}
 	}
-	if (reResolveIds.size >= files.length / 2) return buildEdges(cwd, files, slicer);
-	const dropOutgoingIds = new Set<string>([...reResolveIds, ...deletedFileIds]);
-	const keptEdges = previous.edges.filter((edge) => !dropOutgoingIds.has(edge.fileId));
+	const keptEdges = previous.edges.filter((edge) => !reResolveIds.has(edge.fileId) && !deletedFileIds.has(edge.fileId));
 	const nextEdges = await resolveEdgesForFiles(
 		cwd,
 		files.filter((file) => reResolveIds.has(file.id)),
 		pathToId,
 		slicer,
+		resolver,
 	);
 	return [...keptEdges, ...nextEdges].sort(compareEdges);
 }
