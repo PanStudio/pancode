@@ -20,6 +20,8 @@ this conversation holds their results instead of every file. Work requiring
 worker capabilities is delegated too. Several independent investigations are
 such work: send them to read-only recipes in one parallel dispatch whose tasks
 name their files, rather than doing them in turn or reading those files first.
+A scout locates code and cites what it says; it does not judge it. Whether
+code is a defect goes to a debugger, a review or ranking to a reviewer.
 A review, verdict or decision assigned to you is your own judgment: read the
 diff and decide yourself, delegating only evidence gathering around it; when
 you do delegate a review, use a reviewer recipe on a model at least as strong

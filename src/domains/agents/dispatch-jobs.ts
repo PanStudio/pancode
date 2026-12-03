@@ -31,10 +31,10 @@ interface DispatchJobRow {
 }
 
 const DISPATCH_JOBS: ReadonlyArray<DispatchJobRow> = [
-	{ job: "inspect", label: "inspect", recipe: "scout", writes: false },
+	{ job: "inspect", label: "locate or map code", recipe: "scout", writes: false },
 	{ job: "review", label: "review a diff", recipe: "reviewer", writes: false },
 	{ job: "check", label: "run checks", recipe: "verifier", writes: false },
-	{ job: "diagnose", label: "diagnose a failure", recipe: "debugger", writes: false },
+	{ job: "diagnose", label: "diagnose a failure or defect", recipe: "debugger", writes: false },
 	{ job: "add-tests", label: "add tests", recipe: "tester", writes: true },
 	{ job: "implement", label: "implement", recipe: "coder", writes: true },
 	{ job: "docs", label: "docs", recipe: "documenter", writes: true },

@@ -61,7 +61,7 @@ const TASK_TYPE_RULES: ReadonlyArray<readonly [AgentTaskType, RegExp]> = [
 	["test", /\b(tests?|unit tests?|coverage|spec file)\b/i],
 	["docs", /\b(documentation|docs|readme|changelog|comment|docstring)\b/i],
 	["code_review", /\b(review|audit|critique|inspect for)\b/i],
-	["debug", /\b(debug|fix|bug|crash|failure|broken|regression)\b/i],
+	["debug", /\b(debug|fix|bug|defect|crash|failure|broken|regression)\b/i],
 	["refactor", /\b(refactor|clean ?up|restructure|rename|extract|simplify)\b/i],
 	["config", /\b(config|configuration|settings|setup|install|ci pipeline|workflow file)\b/i],
 	[

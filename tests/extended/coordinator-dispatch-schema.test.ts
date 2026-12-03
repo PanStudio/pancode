@@ -32,8 +32,8 @@ beforeEach(async () => {
 });
 afterEach(() => env.restore());
 
-describe("parallel review routing", () => {
-	it("marks the read-only recipes a parallel review can use in the session catalog", () => {
+describe("parallel investigation routing", () => {
+	it("marks Scout read-only and no reviewer in the session catalog", () => {
 		const line = (id: string) => {
 			const recipe = loadRecipesFromDir(loadSkills, {
 				source: "builtin",
@@ -42,7 +42,7 @@ describe("parallel review routing", () => {
 			ok(recipe, id);
 			return catalogPurpose(agentCatalogPurpose(normalizeAgentSpec(recipe)));
 		};
-		match(line("scout"), /^\(shadow, read-only\) .*code review/);
+		match(line("scout"), /^\(shadow, read-only\) .*never reviews, ranks or judges defects$/);
 		for (const writer of ["debugger", "verifier", "coder"]) doesNotMatch(line(writer), /read-only/, writer);
 		const coordinator = loadFragments().byId.get("operating.coordinator")?.body ?? "";
 		match(coordinator.replace(/\s+/g, " "), /send them to read-only recipes in one parallel dispatch/);
