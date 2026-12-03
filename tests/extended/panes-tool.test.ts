@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { runPanesCommand } from "../../src/cli/panes.js";
 import { runPaneCommandRunner } from "../../src/cli/panes-run.js";
@@ -64,48 +64,25 @@ import type { ToolResult } from "../../src/tools/tool-spec.js";
  * that records every request, so a refusal can be proven to reach no host.
  */
 
-interface RecordedOpenRequest {
-	argv: ReadonlyArray<string>;
-	cwd: string;
-	env?: Record<string, string>;
-	label: string;
-	name?: string;
-	kind?: "view" | "command" | "peer" | "utility";
-	onRefused?: (reason: string) => void;
+type RecordedOpenRequest = Parameters<MuxContract["openUtilityPane"]>[0];
+type WaitOptions = Parameters<MuxContract["waitForPaneOutput"]>[1];
+type RecordedWaitRequest = WaitOptions & { paneId: string };
+interface MuxOptions {
+	available?: boolean;
+	refuseReason?: string;
+	refuseNull?: boolean;
+	placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
+	exited?: Array<{ name: string; kind: MuxPaneKind; tabName: string }>;
+	waitForPaneOutput?: MuxContract["waitForPaneOutput"];
+	readPane?: MuxContract["readPane"];
 }
 
-interface RecordedWaitRequest {
-	paneId: string;
-	match: string;
-	regex?: boolean;
-	lines?: number;
-	timeoutMs: number;
-	signal?: AbortSignal;
-}
-
-interface RecordedReadRequest {
-	paneId: string;
-	lines: number;
-}
-
-function fakeMux(
-	available = true,
-	options: {
-		refuseReason?: string;
-		refuseNull?: boolean;
-		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
-		exited?: Array<{ name: string; kind: MuxPaneKind; tabName: string }>;
-		waitForPaneOutput?: (
-			paneId: string,
-			request: Omit<RecordedWaitRequest, "paneId">,
-		) => Promise<MuxPaneOutputWaitOutcome>;
-		readPane?: (paneId: string, lines: number) => Promise<{ text: string; truncated: boolean } | null>;
-	} = {},
-) {
+function fakeMux(options: MuxOptions) {
+	const available = options.available ?? true;
 	const calls: string[] = [];
 	const openRequests: RecordedOpenRequest[] = [];
 	const waitRequests: RecordedWaitRequest[] = [];
-	const readRequests: RecordedReadRequest[] = [];
+	const readRequests: Array<{ paneId: string; lines: number }> = [];
 	const records: MuxPaneRecord[] = [];
 	const goneHandlers: Array<(record: MuxPaneRecord) => void> = [];
 	const exitedPanes = [...(options.exited ?? [])];
@@ -131,10 +108,7 @@ function fakeMux(
 			return true;
 		},
 		liveSnapshot: async () => null,
-		async waitForPaneOutput(
-			paneId: string,
-			request: Omit<RecordedWaitRequest, "paneId">,
-		): Promise<MuxPaneOutputWaitOutcome> {
+		async waitForPaneOutput(paneId: string, request: WaitOptions): Promise<MuxPaneOutputWaitOutcome> {
 			waitRequests.push({ paneId, ...request });
 			if (options.waitForPaneOutput) return await options.waitForPaneOutput(paneId, request);
 			return { status: "timed-out" };
@@ -224,36 +198,20 @@ function snapshot(running: Array<{ runId: string; agentId: string }> = []): Disp
 	} as unknown as DispatchSnapshot;
 }
 
-function fixture(
-	options: {
-		available?: boolean;
-		bash?: string | null;
-		running?: Array<{ runId: string; agentId: string }>;
-		stateDir?: () => string;
-		cwd?: string;
-		settings?: PancodeSettings;
-		autonomy?: AutonomyLevel;
-		readOnly?: boolean;
-		sandboxAvailable?: boolean;
-		refuseReason?: string;
-		refuseNull?: boolean;
-		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
-		exited?: Array<{ name: string; kind: MuxPaneKind; tabName: string }>;
-		waitForPaneOutput?: (
-			paneId: string,
-			request: Omit<RecordedWaitRequest, "paneId">,
-		) => Promise<MuxPaneOutputWaitOutcome>;
-		readPane?: (paneId: string, lines: number) => Promise<{ text: string; truncated: boolean } | null>;
-	} = {},
-) {
-	const { mux, calls, openRequests, waitRequests, readRequests, emitPaneGone } = fakeMux(options.available ?? true, {
-		...(options.refuseReason !== undefined ? { refuseReason: options.refuseReason } : {}),
-		...(options.refuseNull !== undefined ? { refuseNull: options.refuseNull } : {}),
-		...(options.placement !== undefined ? { placement: options.placement } : {}),
-		...(options.exited !== undefined ? { exited: options.exited } : {}),
-		...(options.waitForPaneOutput !== undefined ? { waitForPaneOutput: options.waitForPaneOutput } : {}),
-		...(options.readPane !== undefined ? { readPane: options.readPane } : {}),
-	});
+interface FixtureOptions extends MuxOptions {
+	bash?: string | null;
+	running?: Array<{ runId: string; agentId: string }>;
+	stateDir?: string;
+	cwd?: string;
+	settings?: PancodeSettings;
+	autonomy?: AutonomyLevel;
+	readOnly?: boolean;
+	sandboxAvailable?: boolean;
+}
+
+function fixture(options: FixtureOptions = {}) {
+	const { stateDir } = options;
+	const host = fakeMux(options);
 	const settings = options.settings ?? DEFAULT_SETTINGS;
 	const sandboxOk = options.sandboxAvailable ?? true;
 	const sandboxSettings = mainShellSandboxSettings(() => settings);
@@ -274,38 +232,34 @@ function fixture(
 		}),
 	});
 	const panes = createPanesRuntime({
-		mux,
+		mux: host.mux,
 		getSettings: () => settings,
 		getDispatchSnapshot: () => snapshot(options.running),
 		getCwd: () => options.cwd ?? "/workspace",
 		resolveBinaryPath: () => (options.bash === undefined ? "/bin/bash" : options.bash),
-		...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+		...(stateDir !== undefined ? { stateDir: () => stateDir } : {}),
 		resolveCommandSandboxPolicy: (cwd, opts) => registry.paneCommandSandboxPolicy(cwd, opts),
 		newestFeedRunId: () => null,
 	});
 	registerAllTools(registry, { mcpCapabilities: false, panes });
+	const invoke = (args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<RegistryVerdict> =>
+		registry.invoke(
+			{ tool: ToolNames.Panes, args },
+			invokeOptions?.signal ? { signal: invokeOptions.signal } : undefined,
+		);
+	const call = async (args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<ToolResult> => {
+		const verdict = await invoke(args, invokeOptions);
+		if (verdict.kind !== "ok") throw new Error(`panes was not admitted: ${JSON.stringify(verdict)}`);
+		return verdict.result;
+	};
 	return {
 		panes,
 		registry,
-		calls,
-		openRequests,
-		waitRequests,
-		readRequests,
-		emitPaneGone,
-		invoke(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<RegistryVerdict> {
-			return registry.invoke(
-				{ tool: ToolNames.Panes, args },
-				invokeOptions?.signal ? { signal: invokeOptions.signal } : undefined,
-			);
-		},
-		async call(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<ToolResult> {
-			const verdict = await registry.invoke(
-				{ tool: ToolNames.Panes, args },
-				invokeOptions?.signal ? { signal: invokeOptions.signal } : undefined,
-			);
-			if (verdict.kind !== "ok") throw new Error(`panes was not admitted: ${JSON.stringify(verdict)}`);
-			return verdict.result;
-		},
+		...host,
+		invoke,
+		call,
+		text: async (args: Record<string, unknown>) => output(await call(args)),
+		error: async (args: Record<string, unknown>, opts?: { signal?: AbortSignal }) => errorMessage(await call(args, opts)),
 	};
 }
 
@@ -323,21 +277,15 @@ describe("panes tool", () => {
 	it("opens one pane per view, focuses it on a second open, lists it, and closes it by name", async () => {
 		const f = fixture();
 		match(
-			output(await f.call({ action: "list" })),
+			await f.text({ action: "list" }),
 			/^panes available\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
 		);
-		strictEqual(output(await f.call({ action: "open", view: "shell" })), "opened pane 'shell'.");
-		strictEqual(
-			output(await f.call({ action: "open", view: "shell" })),
-			"the shell pane was already open and is now focused.",
-		);
-		match(output(await f.call({ action: "list" })), /\n- shell \(view, tab main, visible, running\)$/);
+		strictEqual(await f.text({ action: "open", view: "shell" }), "opened pane 'shell'.");
+		strictEqual(await f.text({ action: "open", view: "shell" }), "the shell pane was already open and is now focused.");
+		match(await f.text({ action: "list" }), /\n- shell \(view, tab main, visible, running\)$/);
 		const closed = await f.call({ action: "close", target: "shell" });
 		strictEqual(output(closed), "closed 1 pane(s): shell.");
-		match(
-			errorMessage(await f.call({ action: "close", target: "shell" })),
-			/no PanCode-owned pane or tab matches 'shell'/,
-		);
+		match(await f.error({ action: "close", target: "shell" }), /no PanCode-owned pane or tab matches 'shell'/);
 		deepStrictEqual(f.calls, ["open:shell:/bin/bash -l:/workspace", "focus:p1", "close:p1"]);
 	});
 
@@ -355,18 +303,15 @@ describe("panes tool", () => {
 				/action must be list, open, focus, rename, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got 'bogus'/,
 			],
 		];
-		for (const [args, expected] of cases) match(errorMessage(await f.call(args)), expected, JSON.stringify(args));
+		for (const [args, expected] of cases) match(await f.error(args), expected, JSON.stringify(args));
 		deepStrictEqual(f.calls, []);
 	});
 
 	it("names the missing binary and the empty display feed instead of opening a broken pane", async () => {
 		const f = fixture({ bash: null });
+		match(await f.error({ action: "open", view: "shell" }), /bash was not found \(install with `install bash/);
 		match(
-			errorMessage(await f.call({ action: "open", view: "shell" })),
-			/bash was not found \(install with `install bash/,
-		);
-		match(
-			errorMessage(await fixture().call({ action: "open", view: "logs" })),
+			await fixture().error({ action: "open", view: "logs" }),
 			/no dispatched run has written a display feed under .* yet/,
 		);
 		deepStrictEqual(f.calls, []);
@@ -374,13 +319,13 @@ describe("panes tool", () => {
 
 	it("says why the pane layer is missing and what starts it", async () => {
 		const f = fixture({ available: false });
-		match(output(await f.call({ action: "list" })), /^panes unavailable/);
+		match(await f.text({ action: "list" }), /^panes unavailable/);
 		for (const args of [
 			{ action: "open", view: "shell" },
 			{ action: "show", target: "tester" },
 			{ action: "close", target: "all" },
 		]) {
-			const message = errorMessage(await f.call(args));
+			const message = await f.error(args);
 			match(message, /not running inside its pane host/, JSON.stringify(args));
 			match(message, /Start `pancode` in a terminal to open its pane host/, JSON.stringify(args));
 		}
@@ -389,10 +334,7 @@ describe("panes tool", () => {
 
 	it("points the watch pane at a live run by agent id and lists live runs on a miss", async () => {
 		const f = fixture({ running: [{ runId: "run-abc123", agentId: "tester" }] });
-		match(
-			errorMessage(await f.call({ action: "show", target: "tester" })),
-			/the watch pane is not wired in this session/,
-		);
+		match(await f.error({ action: "show", target: "tester" }), /the watch pane is not wired in this session/);
 		const watched: string[] = [];
 		f.panes.attachWatch({
 			ensureOpen: async () => true,
@@ -411,9 +353,9 @@ describe("panes tool", () => {
 		});
 		const shown = await f.call({ action: "show", target: "tester" });
 		strictEqual(output(shown), "the workers dock is now following tester (run run-abc123).");
-		strictEqual(output(await f.call({ action: "show", target: "run-abc" })), output(shown));
+		strictEqual(await f.text({ action: "show", target: "run-abc" }), output(shown));
 		strictEqual(
-			errorMessage(await f.call({ action: "show", target: "reviewer" })),
+			await f.error({ action: "show", target: "reviewer" }),
 			"panes: no live run matches 'reviewer'. Live runs: tester.",
 		);
 		deepStrictEqual(watched, ["run-abc123", "run-abc123"]);
@@ -676,6 +618,46 @@ describe("peer prompt sender id", () => {
 	});
 });
 
+function scratchDir(t: TestContext, prefix: string) {
+	const root = mkdtempSync(join(tmpdir(), prefix));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return root;
+}
+
+function preserveEnv(...keys: string[]) {
+	const previous = keys.map((key) => [key, process.env[key]] as const);
+	return () => {
+		for (const [key, value] of previous) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	};
+}
+
+function companionRecord(runsDir: string) {
+	const spec = readdirSync(runsDir).find((name) => name.endsWith(".json") && !name.endsWith(".record.json"));
+	ok(spec !== undefined, `missing command spec in ${runsDir}`);
+	return join(runsDir, `${spec.slice(0, -".json".length)}.record.json`);
+}
+
+function writeSpec(path: string, value: unknown, mode = 0o600) {
+	writeFileSync(path, JSON.stringify(value), { mode });
+	if (process.platform !== "win32") chmodSync(path, mode);
+}
+
+function commandWorkspace(t: TestContext, prefix: string) {
+	const root = scratchDir(t, prefix);
+	const stateDir = join(root, "state");
+	const workDir = join(root, "work");
+	mkdirSync(workDir, { recursive: true });
+	return {
+		root,
+		stateDir,
+		workDir,
+		panes: (options: FixtureOptions = {}) => fixture({ cwd: workDir, stateDir, ...options }),
+	};
+}
+
 describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 	const samplePolicy = (): MainSandboxPolicy => ({
 		writableRoots: ["/workspace"],
@@ -698,12 +680,9 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 		unixSockets: "block",
 	});
 
-	it("opens a command pane via the panes tool, derives registry sandbox policy, uses single channels, and emits sandbox.launched on exit", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-"));
-		const stateDir = join(root, "state");
-		const workDir = join(root, "work");
+	it("opens a command pane via the panes tool, derives registry sandbox policy, uses single channels, and emits sandbox.launched on exit", async (t) => {
+		const { root, stateDir, workDir, panes } = commandWorkspace(t, "pancode-cmd-pane-");
 		const factsDir = join(root, "facts");
-		mkdirSync(workDir, { recursive: true });
 		mkdirSync(factsDir, { recursive: true });
 		setToolEnvAutonomy(
 			() => "default",
@@ -725,9 +704,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 					},
 				},
 			};
-			const f = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
+			const f = panes({
 				settings,
 				placement: { share: 0.4, shareCapped: true, stacked: false },
 			});
@@ -751,7 +728,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			strictEqual(files.length, 1);
 			const specFile = files[0] as string;
 			const specPath = join(runsDir, specFile);
-			const recordPath = join(runsDir, `${specFile.slice(0, -".json".length)}.record.json`);
+			const recordPath = companionRecord(runsDir);
 			const dirs = { ...resolvePancodeDirs(), state: stateDir };
 			deepStrictEqual(openReq.argv, paneCommandRunnerArgv(specPath, { dirs }));
 			if (process.platform !== "win32") strictEqual(statSync(specPath).mode & 0o777, 0o600);
@@ -774,7 +751,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			ok(parsed.shellSandbox.egress.grants.origins.includes("api.example.com:443"));
 
 			// Simulate runner persisting its companion exit + launch record (with a cut-secret truncated tail & sandbox detail) and exiting.
-			const prevSecret = process.env.PANCODE_EXIT_TEST_API_KEY;
+			const restore = preserveEnv("PANCODE_EXIT_TEST_API_KEY");
 			const exitSecret = "sk-exit-tail-secret-445566778899";
 			const secretSecondHalf = exitSecret.slice(16);
 			process.env.PANCODE_EXIT_TEST_API_KEY = exitSecret;
@@ -812,29 +789,21 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 				const listDetails = listRes.kind === "ok" ? (listRes.details as { panes: Array<Record<string, unknown>> }) : null;
 				ok(listDetails !== null);
 				deepStrictEqual(listDetails.panes[0]?.exit, { outcome: "ran", exitCode: 2 });
-				strictEqual(JSON.stringify(listRes.details).includes(exitSecret), false, "list details must not leak secret");
-				strictEqual(
-					JSON.stringify(listRes.details).includes(secretSecondHalf),
-					false,
-					"list details must not leak cut secret fragment",
-				);
-
-				const waitMsg = errorMessage(await f.call({ action: "wait", target: "server", match: "ready" }));
-				match(waitMsg, /pane 'server' exited \(code 2\)/);
-				ok(waitMsg.includes("sandbox denied network access to example.com:443"));
-				ok(waitMsg.includes(UNTRUSTED_CONTENT_BANNER));
-				strictEqual(waitMsg.includes(exitSecret), false, "full secret must be masked in wait");
-				strictEqual(waitMsg.includes(secretSecondHalf), false, "cut secret fragment must be masked in wait");
-
-				match(errorMessage(await f.call({ action: "wait", target: "server" })), /pane 'server' exited \(code 2\)/);
-
+				const assertMasked = (text: string, surface: string) => {
+					strictEqual(text.includes(exitSecret), false, `${surface}: full secret must be masked`);
+					strictEqual(text.includes(secretSecondHalf), false, `${surface}: cut fragment must be masked`);
+				};
+				assertMasked(JSON.stringify(listRes.details), "list details");
+				const checkExit = (text: string, surface: string) => {
+					match(text, /pane 'server' exited \(code 2\)/, surface);
+					ok(text.includes("sandbox denied network access to example.com:443"), surface);
+					ok(text.includes(UNTRUSTED_CONTENT_BANNER), surface);
+					assertMasked(text, surface);
+				};
+				checkExit(await f.error({ action: "wait", target: "server", match: "ready" }), "wait");
+				match(await f.error({ action: "wait", target: "server" }), /pane 'server' exited \(code 2\)/);
 				const readRes = await f.call({ action: "read", target: "server" });
-				const readOut = output(readRes);
-				match(readOut, /pane 'server' exited \(code 2\)/);
-				ok(readOut.includes("sandbox denied network access to example.com:443"));
-				ok(readOut.includes(UNTRUSTED_CONTENT_BANNER));
-				strictEqual(readOut.includes(exitSecret), false, "full secret must be masked in read");
-				strictEqual(readOut.includes(secretSecondHalf), false, "cut secret fragment must be masked in read");
+				checkExit(output(readRes), "read");
 				deepStrictEqual(readRes.kind === "ok" ? readRes.details : null, {
 					action: "read",
 					name: "server",
@@ -846,7 +815,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 				// Closing the exited pane clears both exitedPanes and its cached summary; read says closed.
 				strictEqual((await f.call({ action: "close", target: "server" })).kind, "ok");
 				match(
-					errorMessage(await f.call({ action: "read", target: "server" })),
+					await f.error({ action: "read", target: "server" }),
 					/no command or handoff pane matches 'server' \(it may have been closed\)/,
 				);
 
@@ -854,10 +823,8 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 				const plainSecret = "plain-exit-9f3a7c21";
 				process.env.PANCODE_EXIT_TEST_API_KEY = plainSecret;
 				strictEqual((await f.call({ action: "open", command: "echo plain", name: "plain-exit" })).kind, "ok");
-				const plainSpec = readdirSync(runsDir).find((name) => name.endsWith(".json") && !name.endsWith(".record.json"));
-				ok(plainSpec !== undefined);
 				writeFileSync(
-					join(runsDir, `${plainSpec.slice(0, -".json".length)}.record.json`),
+					companionRecord(runsDir),
 					JSON.stringify({
 						outcome: "ran",
 						exitCode: 1,
@@ -867,136 +834,116 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 					{ mode: 0o600 },
 				);
 				f.emitPaneGone("p2", { exited: true });
-				const plainWaitMsg = errorMessage(await f.call({ action: "wait", target: "plain-exit", match: "ready" }));
-				ok(plainWaitMsg.includes("exit detail ") && plainWaitMsg.includes("exit tail "));
-				strictEqual(plainWaitMsg.includes(plainSecret), false, "known-value secret must be masked in exited wait");
-				const plainReadOut = output(await f.call({ action: "read", target: "plain-exit" }));
-				ok(plainReadOut.includes("exit detail ") && plainReadOut.includes("exit tail "));
-				strictEqual(plainReadOut.includes(plainSecret), false, "known-value secret must be masked in exited read");
+				for (const [action, text] of [
+					["wait", await f.error({ action: "wait", target: "plain-exit", match: "ready" })],
+					["read", await f.text({ action: "read", target: "plain-exit" })],
+				] as const) {
+					ok(text.includes("exit detail ") && text.includes("exit tail "), action);
+					strictEqual(text.includes(plainSecret), false, `known secret leaked in ${action}`);
+				}
 			} finally {
-				if (prevSecret === undefined) delete process.env.PANCODE_EXIT_TEST_API_KEY;
-				else process.env.PANCODE_EXIT_TEST_API_KEY = prevSecret;
+				restore();
 			}
 		} finally {
 			unsub();
 			setToolEnvAutonomy(null, null);
 			setToolEnvBoardFacts(null);
-			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("routes panes open command through bash admission, honors read-only sessions, and refuses sandbox=off or missing backend", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-admit-"));
-		const stateDir = join(root, "state");
-		const workDir = join(root, "work");
-		mkdirSync(workDir, { recursive: true });
-		try {
-			// 1. Bash yolo-floor hard block stops `rm -rf /` before reaching panes.open, even under yolo.
-			const yoloFix = fixture({ stateDir: () => stateDir, cwd: workDir, autonomy: "yolo" });
-			const hardBlocked = await yoloFix.invoke({ action: "open", name: "danger", command: "rm -rf /" });
-			strictEqual(hardBlocked.kind, "blocked");
-			strictEqual(yoloFix.openRequests.length, 0);
+	it("routes panes open command through bash admission, honors read-only sessions, and refuses sandbox=off or missing backend", async (t) => {
+		const { root, workDir, panes } = commandWorkspace(t, "pancode-cmd-admit-");
+		// 1. Bash yolo-floor hard block stops `rm -rf /` before reaching panes.open, even under yolo.
+		const yoloFix = panes({ autonomy: "yolo" });
+		const hardBlocked = await yoloFix.invoke({ action: "open", name: "danger", command: "rm -rf /" });
+		strictEqual(hardBlocked.kind, "blocked");
+		strictEqual(yoloFix.openRequests.length, 0);
 
-			// 2. Outward bash command (`git push`) parks for operator approval at default autonomy.
-			const defaultFix = fixture({ stateDir: () => stateDir, cwd: workDir, autonomy: "default" });
-			let parked = false;
-			defaultFix.registry.onPermissionRequired((_call, _decision, meta) => {
-				parked = true;
-				defaultFix.registry.cancelParkedCall(meta.requestId, "denied");
-			});
-			const pushVerdict = await defaultFix.invoke({ action: "open", name: "push", command: "git push origin main" });
-			strictEqual(parked, true, "outward pane command must ask like bash");
-			strictEqual(pushVerdict.kind, "blocked");
-			strictEqual(defaultFix.openRequests.length, 0);
+		// 2. Outward bash command (`git push`) parks for operator approval at default autonomy.
+		const defaultFix = panes({ autonomy: "default" });
+		let parked = false;
+		defaultFix.registry.onPermissionRequired((_call, _decision, meta) => {
+			parked = true;
+			defaultFix.registry.cancelParkedCall(meta.requestId, "denied");
+		});
+		const pushVerdict = await defaultFix.invoke({ action: "open", name: "push", command: "git push origin main" });
+		strictEqual(parked, true, "outward pane command must ask like bash");
+		strictEqual(pushVerdict.kind, "blocked");
+		strictEqual(defaultFix.openRequests.length, 0);
 
-			// 3. Read-only session derives readOnlyMainSandboxPolicy (readOnly: true), never a writable workspace.
-			const roState = join(root, "ro-state");
-			const roFix = fixture({ stateDir: () => roState, cwd: workDir, readOnly: true });
-			const roRes = await roFix.call({ action: "open", name: "inspect", command: "echo hi" });
-			strictEqual(roRes.kind, "ok");
-			const roRuns = paneRunSpecsDir(roState);
-			const roSpec = JSON.parse(readFileSync(join(roRuns, readdirSync(roRuns)[0] as string), "utf8")) as {
-				shellSandbox: { readOnly?: boolean; writableRoots: string[] };
-			};
-			strictEqual(roSpec.shellSandbox.readOnly, true);
-			strictEqual(roSpec.shellSandbox.writableRoots.includes(workDir), false);
+		// 3. Read-only session derives readOnlyMainSandboxPolicy (readOnly: true), never a writable workspace.
+		const roState = join(root, "ro-state");
+		const roFix = panes({ stateDir: roState, readOnly: true });
+		const roRes = await roFix.call({ action: "open", name: "inspect", command: "echo hi" });
+		strictEqual(roRes.kind, "ok");
+		const roRuns = paneRunSpecsDir(roState);
+		const roSpec = JSON.parse(readFileSync(join(roRuns, readdirSync(roRuns)[0] as string), "utf8")) as {
+			shellSandbox: { readOnly?: boolean; writableRoots: string[] };
+		};
+		strictEqual(roSpec.shellSandbox.readOnly, true);
+		strictEqual(roSpec.shellSandbox.writableRoots.includes(workDir), false);
 
-			// 4. safety.sandbox: "off" refuses command panes rather than running uncontained.
-			const offSettings: PancodeSettings = {
-				...DEFAULT_SETTINGS,
-				safety: { ...DEFAULT_SETTINGS.safety, sandbox: "off" },
-			};
-			const offFix = fixture({ stateDir: () => stateDir, cwd: workDir, settings: offSettings, autonomy: "yolo" });
-			match(
-				errorMessage(await offFix.call({ action: "open", name: "off", command: "echo hi" })),
-				/safety\.sandbox is off/,
-			);
-			strictEqual(offFix.openRequests.length, 0);
+		// 4. safety.sandbox: "off" refuses command panes rather than running uncontained.
+		const offSettings: PancodeSettings = {
+			...DEFAULT_SETTINGS,
+			safety: { ...DEFAULT_SETTINGS.safety, sandbox: "off" },
+		};
+		const offFix = panes({ settings: offSettings, autonomy: "yolo" });
+		match(await offFix.error({ action: "open", name: "off", command: "echo hi" }), /safety\.sandbox is off/);
+		strictEqual(offFix.openRequests.length, 0);
 
-			// 5. Missing sandbox backend fails closed.
-			const noBackend = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
-				sandboxAvailable: false,
-				autonomy: "yolo",
-			});
-			match(errorMessage(await noBackend.call({ action: "open", name: "nb", command: "echo hi" })), /OS sandbox/);
-			strictEqual(noBackend.openRequests.length, 0);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
+		// 5. Missing sandbox backend fails closed.
+		const noBackend = panes({
+			sandboxAvailable: false,
+			autonomy: "yolo",
+		});
+		match(await noBackend.error({ action: "open", name: "nb", command: "echo hi" }), /OS sandbox/);
+		strictEqual(noBackend.openRequests.length, 0);
 	});
 
-	it("refuses once/empty/unnamed/both, cleans up on host refusal, and sweeps stale specs", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-refuse-"));
-		const stateDir = join(root, "state");
-		const workDir = join(root, "work");
-		mkdirSync(workDir, { recursive: true });
-		try {
-			const f = fixture({ stateDir: () => stateDir, cwd: workDir });
-			strictEqual((await f.panes.open({ command: "   ", name: "runner" })).status, "refused");
-			strictEqual((await f.panes.open({ command: "echo hi" })).status, "refused");
-			const onceRefused = await f.panes.open({ command: "echo hi", name: "runner", once: true });
-			strictEqual(onceRefused.status, "refused");
-			if (onceRefused.status === "refused") match(onceRefused.reason, /once/);
-			const both = await f.panes.open({ command: "echo hi", view: "shell", name: "runner" });
-			strictEqual(both.status, "refused");
-			if (both.status === "refused") match(both.reason, /specify either command or view, not both/);
-			strictEqual(f.openRequests.length, 0);
+	it("refuses once/empty/unnamed/both, cleans up on host refusal, and sweeps stale specs", async (t) => {
+		const { stateDir, panes } = commandWorkspace(t, "pancode-cmd-pane-refuse-");
+		const f = panes();
+		strictEqual((await f.panes.open({ command: "   ", name: "runner" })).status, "refused");
+		strictEqual((await f.panes.open({ command: "echo hi" })).status, "refused");
+		const onceRefused = await f.panes.open({ command: "echo hi", name: "runner", once: true });
+		strictEqual(onceRefused.status, "refused");
+		if (onceRefused.status === "refused") match(onceRefused.reason, /once/);
+		const both = await f.panes.open({ command: "echo hi", view: "shell", name: "runner" });
+		strictEqual(both.status, "refused");
+		if (both.status === "refused") match(both.reason, /specify either command or view, not both/);
+		strictEqual(f.openRequests.length, 0);
 
-			// Clean up spec on host refusal.
-			const refused = fixture({ stateDir: () => stateDir, cwd: workDir, refuseReason: "no room for another pane" });
-			strictEqual((await refused.panes.open({ command: "echo hi", name: "runner" })).status, "refused");
-			const runsDir = paneRunSpecsDir(stateDir);
-			deepStrictEqual(existsSync(runsDir) ? readdirSync(runsDir) : [], []);
+		// Clean up spec on host refusal.
+		const refused = panes({ refuseReason: "no room for another pane" });
+		strictEqual((await refused.panes.open({ command: "echo hi", name: "runner" })).status, "refused");
+		const runsDir = paneRunSpecsDir(stateDir);
+		deepStrictEqual(existsSync(runsDir) ? readdirSync(runsDir) : [], []);
 
-			// Sweep stale specs by age while leaving unrelated files untouched.
-			mkdirSync(runsDir, { recursive: true });
-			const staleSpec = join(runsDir, `${randomUUID()}.json`);
-			const staleRecord = join(runsDir, `${randomUUID()}.record.json`);
-			const freshSpec = join(runsDir, `${randomUUID()}.json`);
-			const unrelated = join(runsDir, "keep.txt");
-			for (const file of [staleSpec, staleRecord, freshSpec, unrelated]) writeFileSync(file, "{}");
-			const past = new Date(Date.now() - 120_000);
-			utimesSync(staleSpec, past, past);
-			utimesSync(staleRecord, past, past);
-			const removed = sweepStalePaneRunSpecs({ stateDir, maxAgeMs: 60_000 });
-			strictEqual(removed, 2);
-			strictEqual(existsSync(staleSpec), false);
-			strictEqual(existsSync(staleRecord), false);
-			strictEqual(existsSync(freshSpec), true);
-			strictEqual(existsSync(unrelated), true);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
+		// Sweep stale specs by age while leaving unrelated files untouched.
+		mkdirSync(runsDir, { recursive: true });
+		const staleSpec = join(runsDir, `${randomUUID()}.json`);
+		const staleRecord = join(runsDir, `${randomUUID()}.record.json`);
+		const freshSpec = join(runsDir, `${randomUUID()}.json`);
+		const unrelated = join(runsDir, "keep.txt");
+		for (const file of [staleSpec, staleRecord, freshSpec, unrelated]) writeFileSync(file, "{}");
+		const past = new Date(Date.now() - 120_000);
+		utimesSync(staleSpec, past, past);
+		utimesSync(staleRecord, past, past);
+		const removed = sweepStalePaneRunSpecs({ stateDir, maxAgeMs: 60_000 });
+		strictEqual(removed, 2);
+		strictEqual(existsSync(staleSpec), false);
+		strictEqual(existsSync(staleRecord), false);
+		strictEqual(existsSync(freshSpec), true);
+		strictEqual(existsSync(unrelated), true);
 	});
 
-	it("validates spec path, mode, and symlink before reading or deleting, and handles --help before _run", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-guard-"));
+	it("validates spec path, mode, and symlink before reading or deleting, and handles --help before _run", async (t) => {
+		const root = scratchDir(t, "pancode-cmd-guard-");
 		const stateDir = join(root, "state");
 		const runsDir = paneRunSpecsDir(stateDir);
 		mkdirSync(runsDir, { recursive: true });
-		const prevStateDir = process.env.PANCODE_STATE_DIR;
+		const restore = preserveEnv("PANCODE_STATE_DIR");
 		try {
 			const serialized = serializeMainSandboxPolicy(samplePolicy());
 			const restored = deserializeMainSandboxPolicy(JSON.parse(JSON.stringify(serialized)));
@@ -1010,72 +957,62 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			strictEqual(restored.egress.upstreamProxy, "http://proxy.local:8080");
 			strictEqual(deserializeMainSandboxPolicy({ network: "nope" }), null);
 
+			const refuses = async (path: string, retained: boolean) => {
+				strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, path]), 1, path);
+				strictEqual(existsSync(path), retained, `after refusal: ${path}`);
+			};
 			// 1. Non-UUID file outside runs dir is never deleted.
 			const outside = join(root, "package.json");
 			writeFileSync(outside, '{"name":"keep"}', { mode: 0o600 });
-			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, outside]), 1);
-			strictEqual(existsSync(outside), true);
+			await refuses(outside, true);
 
 			// 2. UUID file outside runs dir is never deleted.
 			const outsideUuid = join(root, `${randomUUID()}.json`);
-			writeFileSync(
-				outsideUuid,
-				JSON.stringify({ command: "exit 0", cwd: root, shellSandbox: serializeMainSandboxPolicy(samplePolicy()) }),
-				{ mode: 0o600 },
-			);
-			if (process.platform !== "win32") chmodSync(outsideUuid, 0o600);
-			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, outsideUuid]), 1);
-			strictEqual(existsSync(outsideUuid), true);
+			const spec = { command: "exit 0", cwd: root };
+			writeSpec(outsideUuid, { ...spec, shellSandbox: serialized });
+			await refuses(outsideUuid, true);
 
 			// 3. Symlink inside runs dir pointing to a valid 0600 spec is rejected via O_NOFOLLOW without deleting either.
 			//    Removing O_NOFOLLOW would follow the symlink to the valid spec, unlink linkPath, and run `exit 0`.
 			const linkPath = join(runsDir, `${randomUUID()}.json`);
 			symlinkSync(outsideUuid, linkPath);
-			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, linkPath]), 1);
-			strictEqual(existsSync(linkPath), true, "O_NOFOLLOW refusal must not unlink the symlink");
+			await refuses(linkPath, true);
 			strictEqual(existsSync(outsideUuid), true, "O_NOFOLLOW refusal must not unlink the symlink target");
 
 			// 4. Non-0600 file inside runs dir is refused without deleting it (POSIX).
 			if (process.platform !== "win32") {
 				const loose = join(runsDir, `${randomUUID()}.json`);
-				writeFileSync(loose, JSON.stringify({ command: "exit 0", cwd: root }), { mode: 0o644 });
-				chmodSync(loose, 0o644);
-				strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, loose]), 1);
-				strictEqual(existsSync(loose), true);
+				writeSpec(loose, spec, 0o644);
+				await refuses(loose, true);
 			}
 
 			// 5. Missing shellSandbox in spec fails closed without spawning.
 			const noSandboxSpec = join(runsDir, `${randomUUID()}.json`);
-			writeFileSync(noSandboxSpec, JSON.stringify({ command: "exit 0", cwd: root }), { mode: 0o600 });
-			if (process.platform !== "win32") chmodSync(noSandboxSpec, 0o600);
-			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, noSandboxSpec]), 1);
-			strictEqual(existsSync(noSandboxSpec), false);
+			writeSpec(noSandboxSpec, spec);
+			await refuses(noSandboxSpec, false);
 
 			// 6. `pancode panes _run --help` prints help and exits 0 without touching files.
 			strictEqual(await runPanesCommand(["_run", "--help"]), 0);
 		} finally {
-			if (prevStateDir === undefined) delete process.env.PANCODE_STATE_DIR;
-			else process.env.PANCODE_STATE_DIR = prevStateDir;
+			restore();
 			resetXdgCache();
-			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("runs a real sandboxed spec with only-tighten controlEnv, confining writes and deriving <uuid>.record.json", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-sandbox-run-"));
-		const stateDir = join(root, "state");
-		const workDir = join(root, "work");
+	it("runs a real sandboxed spec with only-tighten controlEnv, confining writes and deriving <uuid>.record.json", async (t) => {
+		const { root, stateDir, workDir } = commandWorkspace(t, "pancode-cmd-sandbox-run-");
 		const outsideDir = join(root, "outside");
 		const factsDir = join(root, "facts");
 		const runsDir = paneRunSpecsDir(stateDir);
 		mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-		mkdirSync(workDir, { recursive: true });
 		mkdirSync(outsideDir, { recursive: true });
 		mkdirSync(factsDir, { recursive: true });
-		const prevCeiling = process.env[AUTONOMY_CEILING_ENV];
-		const prevPin = process.env.PANCODE_YOLO_CONFINEMENT;
-		const prevDepth = process.env.PANCODE_EXTENSION_RUN_DEPTH;
-		const prevStateDir = process.env.PANCODE_STATE_DIR;
+		const restore = preserveEnv(
+			AUTONOMY_CEILING_ENV,
+			"PANCODE_YOLO_CONFINEMENT",
+			"PANCODE_EXTENSION_RUN_DEPTH",
+			"PANCODE_STATE_DIR",
+		);
 		process.env[AUTONOMY_CEILING_ENV] = "default";
 		try {
 			const avail = sandboxAvailability();
@@ -1092,23 +1029,18 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 				`touch "${escapedFile}" 2>/dev/null || true`,
 				"exit 7",
 			].join("; ");
-			writeFileSync(
-				specPath,
-				JSON.stringify({
-					command: cmd,
-					cwd: workDir,
-					controlEnv: {
-						// Spec carries yolo, which must NOT weaken inherited default ceiling.
-						PANCODE_AUTONOMY_CEILING: "yolo",
-						PANCODE_YOLO_CONFINEMENT: "contained",
-						PANCODE_EXTENSION_RUN_DEPTH: "1",
-						PANCODE_BOARD_FACTS: factsDir,
-					},
-					shellSandbox: serializeMainSandboxPolicy(policy),
-				}),
-				{ mode: 0o600 },
-			);
-			if (process.platform !== "win32") chmodSync(specPath, 0o600);
+			writeSpec(specPath, {
+				command: cmd,
+				cwd: workDir,
+				controlEnv: {
+					// Spec carries yolo, which must NOT weaken inherited default ceiling.
+					PANCODE_AUTONOMY_CEILING: "yolo",
+					PANCODE_YOLO_CONFINEMENT: "contained",
+					PANCODE_EXTENSION_RUN_DEPTH: "1",
+					PANCODE_BOARD_FACTS: factsDir,
+				},
+				shellSandbox: serializeMainSandboxPolicy(policy),
+			});
 
 			const code = await runPaneCommandRunner(["--state-dir", stateDir, specPath]);
 			strictEqual(code, 7);
@@ -1130,29 +1062,21 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 		} finally {
 			setToolEnvAutonomy(null, null);
 			setToolEnvBoardFacts(null);
-			if (prevCeiling === undefined) delete process.env[AUTONOMY_CEILING_ENV];
-			else process.env[AUTONOMY_CEILING_ENV] = prevCeiling;
-			if (prevPin === undefined) delete process.env.PANCODE_YOLO_CONFINEMENT;
-			else process.env.PANCODE_YOLO_CONFINEMENT = prevPin;
-			if (prevDepth === undefined) delete process.env.PANCODE_EXTENSION_RUN_DEPTH;
-			else process.env.PANCODE_EXTENSION_RUN_DEPTH = prevDepth;
-			if (prevStateDir === undefined) delete process.env.PANCODE_STATE_DIR;
-			else process.env.PANCODE_STATE_DIR = prevStateDir;
+			restore();
 			resetXdgCache();
-			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });
 
 describe("command pane wait and read (S4.2 + S4.3)", () => {
-	it("waits and reads command panes with clamping, secret masking, and UNTRUSTED_CONTENT_BANNER", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-read-"));
-		const prevSecret = process.env.PANCODE_WAIT_TEST_API_KEY;
+	it("waits and reads command panes with clamping, secret masking, and UNTRUSTED_CONTENT_BANNER", async (t) => {
+		const stateDir = scratchDir(t, "pancode-cmd-wait-read-");
+		const restore = preserveEnv("PANCODE_WAIT_TEST_API_KEY");
 		const secretValue = "sk-wait-test-secret-9988776655";
 		process.env.PANCODE_WAIT_TEST_API_KEY = secretValue;
 		try {
 			const f = fixture({
-				stateDir: () => stateDir,
+				stateDir,
 				waitForPaneOutput: async (_paneId, req) => ({
 					status: "matched",
 					matchedLine: `listening on :3000 token=${secretValue}`,
@@ -1205,70 +1129,61 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 				{ paneId: "p1", lines: 400 },
 			]);
 		} finally {
-			if (prevSecret === undefined) delete process.env.PANCODE_WAIT_TEST_API_KEY;
-			else process.env.PANCODE_WAIT_TEST_API_KEY = prevSecret;
-			rmSync(stateDir, { recursive: true, force: true });
+			restore();
 		}
 	});
 
-	it("handles wait/read outcomes, view refusals, exited panes, and missing match/regex", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-outcomes-"));
+	it("handles wait/read outcomes, view refusals, exited panes, and missing match/regex", async (t) => {
+		const stateDir = scratchDir(t, "pancode-cmd-wait-outcomes-");
 		let nextOutcome: MuxPaneOutputWaitOutcome = { status: "timed-out" };
-		try {
-			let seenSignal: AbortSignal | undefined;
-			const f = fixture({
-				stateDir: () => stateDir,
-				exited: [{ name: "done-job", kind: "command", tabName: "main" }],
-				waitForPaneOutput: async (_paneId, req) => {
-					seenSignal = req.signal;
-					return nextOutcome;
-				},
-			});
-			strictEqual((await f.panes.open({ command: "npm run dev", name: "dev" })).status, "opened");
-			strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
+		let seenSignal: AbortSignal | undefined;
+		const f = fixture({
+			stateDir,
+			exited: [{ name: "done-job", kind: "command", tabName: "main" }],
+			waitForPaneOutput: async (_paneId, req) => {
+				seenSignal = req.signal;
+				return nextOutcome;
+			},
+		});
+		strictEqual((await f.panes.open({ command: "npm run dev", name: "dev" })).status, "opened");
+		strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
 
-			nextOutcome = { status: "timed-out" };
-			strictEqual(
-				output(await f.call({ action: "wait", target: "dev", match: "ready" })),
-				"pane 'dev' did not match within the wait budget. Call action=read or action=wait again.",
-			);
+		nextOutcome = { status: "timed-out" };
+		strictEqual(
+			await f.text({ action: "wait", target: "dev", match: "ready" }),
+			"pane 'dev' did not match within the wait budget. Call action=read or action=wait again.",
+		);
 
-			const controller = new AbortController();
-			nextOutcome = { status: "cancelled" };
-			match(
-				errorMessage(await f.call({ action: "wait", target: "dev", match: "ready" }, { signal: controller.signal })),
-				/was cancelled/,
-			);
-			strictEqual(seenSignal, controller.signal);
+		const controller = new AbortController();
+		nextOutcome = { status: "cancelled" };
+		match(
+			await f.error({ action: "wait", target: "dev", match: "ready" }, { signal: controller.signal }),
+			/was cancelled/,
+		);
+		strictEqual(seenSignal, controller.signal);
 
-			match(
-				errorMessage(await f.call({ action: "wait", target: "DONE-JOB", match: "ready" })),
-				/pane 'done-job' has closed or exited/,
-			);
-			match(errorMessage(await f.call({ action: "read", target: "DONE-JOB" })), /pane 'done-job' has closed or exited/);
+		match(await f.error({ action: "wait", target: "DONE-JOB", match: "ready" }), /pane 'done-job' has closed or exited/);
+		match(await f.error({ action: "read", target: "DONE-JOB" }), /pane 'done-job' has closed or exited/);
 
-			nextOutcome = { status: "invalid-pattern", reason: "invalid regular expression" };
-			match(errorMessage(await f.call({ action: "wait", target: "dev", regex: "[" })), /invalid regular expression/);
+		nextOutcome = { status: "invalid-pattern", reason: "invalid regular expression" };
+		match(await f.error({ action: "wait", target: "dev", regex: "[" }), /invalid regular expression/);
 
-			match(
-				errorMessage(await f.call({ action: "wait", target: "notes", match: "hi" })),
-				/pane 'notes' is a view pane; output wait applies only to command panes/,
-			);
-			match(
-				errorMessage(await f.call({ action: "read", target: "notes" })),
-				/pane 'notes' is a view pane; read applies only to command panes/,
-			);
-			match(
-				errorMessage(await f.call({ action: "wait", target: "dev", match: "a", regex: "b" })),
-				/provide exactly one of match or regex \(non-empty\)/,
-			);
-			strictEqual(
-				errorMessage(await f.call({ action: "wait", target: "dev" })),
-				"panes: waiting on command pane 'dev' requires match or regex",
-			);
-		} finally {
-			rmSync(stateDir, { recursive: true, force: true });
-		}
+		match(
+			await f.error({ action: "wait", target: "notes", match: "hi" }),
+			/pane 'notes' is a view pane; output wait applies only to command panes/,
+		);
+		match(
+			await f.error({ action: "read", target: "notes" }),
+			/pane 'notes' is a view pane; read applies only to command panes/,
+		);
+		match(
+			await f.error({ action: "wait", target: "dev", match: "a", regex: "b" }),
+			/provide exactly one of match or regex \(non-empty\)/,
+		);
+		strictEqual(
+			await f.error({ action: "wait", target: "dev" }),
+			"panes: waiting on command pane 'dev' requires match or regex",
+		);
 	});
 
 	it("maps MuxError outcomes in createTabLayoutOps.waitForPaneOutput and rethrows transport errors", async () => {
@@ -1349,73 +1264,52 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 		deepStrictEqual(rethrown, [transportErr]);
 	});
 
-	it("drops the entire first line on truncated read/wait (including lone cut piece + newline) and preserves fast-exit summary before pane.exited", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-trunc-secret-"));
-		const stateDir = join(root, "state");
-		const workDir = join(root, "work");
-		mkdirSync(workDir, { recursive: true });
-		const cutFragment = "CRET_9f8e7d6c5b4a39281706";
-		const loneCut = "abcdefABCDEF1234";
-		let readText = `${cutFragment}\nend1`;
-		let waitOutcome: MuxPaneOutputWaitOutcome = {
-			status: "matched",
-			matchedLine: cutFragment,
-			text: `${cutFragment}\nend1`,
-			truncated: true,
-		};
-		try {
-			const f = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
-				readPane: async () => ({ text: readText, truncated: true }),
-				waitForPaneOutput: async () => waitOutcome,
-			});
-			strictEqual((await f.call({ action: "open", command: "node server.js", name: "srv" })).kind, "ok");
-			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
-
-			// Multi-line truncated output: first line dropped outright, trailing line preserved.
-			const cmdReadOut = output(await f.call({ action: "read", target: "srv" }));
-			strictEqual(cmdReadOut.includes(cutFragment), false);
-			ok(cmdReadOut.includes("end1"));
-
-			const waitOut = output(await f.call({ action: "wait", target: "srv", match: "CRET" }));
-			strictEqual(waitOut.includes(cutFragment), false);
-			ok(waitOut.includes("end1"));
-
-			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff", lines: 50 }));
-			ok(peerReadOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff, truncated ---\n`));
-			strictEqual(peerReadOut.includes(cutFragment), false);
-			ok(peerReadOut.includes("end1"));
-			deepStrictEqual(f.readRequests.at(-1), { paneId: "p2", lines: 50 });
-
-			// Lone cut secret followed only by "\n": zero characters survive across read, wait, and handoff peer read.
-			readText = `${loneCut}\n`;
-			waitOutcome = { status: "matched", matchedLine: loneCut, text: `${loneCut}\n`, truncated: true };
-			strictEqual(output(await f.call({ action: "read", target: "srv" })).includes(loneCut), false);
-			strictEqual(output(await f.call({ action: "wait", target: "srv", match: "1234" })).includes(loneCut), false);
-			strictEqual(output(await f.call({ action: "read", target: "codex handoff" })).includes(loneCut), false);
-
-			// Fast exit then immediate wait while pane is still in mux.list() and exitedPanes() is still empty.
-			const runsDir = paneRunSpecsDir(stateDir);
-			const specFile = readdirSync(runsDir).find((name) => name.endsWith(".json") && !name.endsWith(".record.json"));
-			ok(specFile !== undefined);
-			const recordPath = join(runsDir, `${specFile.slice(0, -".json".length)}.record.json`);
-			writeFileSync(recordPath, JSON.stringify({ outcome: "ran", exitCode: 2, tail: "fast crash detail" }), {
-				mode: 0o600,
-			});
-			waitOutcome = { status: "gone" };
-			const fastWaitMsg = errorMessage(await f.call({ action: "wait", target: "srv", match: "NEVER" }));
-			match(fastWaitMsg, /pane 'srv' exited \(code 2\)/);
-			ok(fastWaitMsg.includes("fast crash detail"));
-
-			// After pane.exited subsequently arrives, list and read still retain the summary.
-			f.emitPaneGone("p1", { exited: true });
-			match(output(await f.call({ action: "list" })), /- srv \(command, tab main, parked, exited \(code 2\)\)/);
-			const afterRead = output(await f.call({ action: "read", target: "srv" }));
-			match(afterRead, /pane 'srv' exited \(code 2\)/);
-			ok(afterRead.includes("fast crash detail"));
-		} finally {
-			rmSync(root, { recursive: true, force: true });
+	it("drops the entire first line on truncated read/wait (including lone cut piece + newline) and preserves fast-exit summary before pane.exited", async (t) => {
+		const { stateDir, panes } = commandWorkspace(t, "pancode-cmd-trunc-secret-");
+		let readText = "";
+		let waitOutcome: MuxPaneOutputWaitOutcome;
+		const f = panes({
+			readPane: async () => ({ text: readText, truncated: true }),
+			waitForPaneOutput: async () => waitOutcome,
+		});
+		strictEqual((await f.call({ action: "open", command: "node server.js", name: "srv" })).kind, "ok");
+		strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
+		for (const [fragment, tail, pattern] of [
+			["CRET_9f8e7d6c5b4a39281706", "end1", "CRET"],
+			["abcdefABCDEF1234", "", "1234"],
+		] as const) {
+			readText = `${fragment}\n${tail}`;
+			waitOutcome = { status: "matched", matchedLine: fragment, text: readText, truncated: true };
+			for (const args of [
+				{ action: "read", target: "srv" },
+				{ action: "wait", target: "srv", match: pattern },
+				{ action: "read", target: "codex handoff", ...(tail ? { lines: 50 } : {}) },
+			]) {
+				const out = await f.text(args);
+				strictEqual(out.includes(fragment), false, JSON.stringify(args));
+				if (tail) ok(out.includes(tail), JSON.stringify(args));
+				if (tail && args.target === "codex handoff") {
+					ok(out.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff, truncated ---\n`));
+					deepStrictEqual(f.readRequests.at(-1), { paneId: "p2", lines: 50 });
+				}
+			}
 		}
+		// Fast exit then immediate wait while pane is still in mux.list() and exitedPanes() is still empty.
+		const runsDir = paneRunSpecsDir(stateDir);
+		const recordPath = companionRecord(runsDir);
+		writeFileSync(recordPath, JSON.stringify({ outcome: "ran", exitCode: 2, tail: "fast crash detail" }), {
+			mode: 0o600,
+		});
+		waitOutcome = { status: "gone" };
+		const fastWaitMsg = await f.error({ action: "wait", target: "srv", match: "NEVER" });
+		match(fastWaitMsg, /pane 'srv' exited \(code 2\)/);
+		ok(fastWaitMsg.includes("fast crash detail"));
+
+		// After pane.exited subsequently arrives, list and read still retain the summary.
+		f.emitPaneGone("p1", { exited: true });
+		match(await f.text({ action: "list" }), /- srv \(command, tab main, parked, exited \(code 2\)\)/);
+		const afterRead = await f.text({ action: "read", target: "srv" });
+		match(afterRead, /pane 'srv' exited \(code 2\)/);
+		ok(afterRead.includes("fast crash detail"));
 	});
 });

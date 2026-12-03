@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { mapExitCode } from "../../src/cli/run.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
@@ -45,6 +45,58 @@ import { clearTaskGates, configureTaskGates } from "../../src/tools/verify/task-
 /** A run with no workspace mutation, where every check ran on the final tree. */
 const unchanged = createRunEffectsRecorder(process.cwd()).checkFreshness();
 
+const mutationContract = { kind: "mutation-report" } as const;
+const completion = { state: "done", limitations: [], unverified: [] };
+const report = (validations: unknown[], mutatedPaths: string[] = []) =>
+	JSON.stringify({ completion, mutatedPaths, validations });
+
+type Grounding = Parameters<typeof groundClaimedValidations>[0];
+function noRun(contractKind: Grounding["contractKind"], output: string) {
+	return { contractKind, output, executedCommands: new Set<string>(), executedCheckingCalls: 0 };
+}
+function builderClaim(name: string, baseline = false) {
+	const validations = [{ name, passed: true, ...(baseline ? { baseline } : {}) }];
+	return groundClaimedValidations(noRun("mutation-report", JSON.stringify({ validations })));
+}
+
+function judge(output: string, options: Partial<Parameters<typeof validateResultContract>[0]> = {}) {
+	return validateResultContract({
+		contract: mutationContract,
+		cwd: process.cwd(),
+		networkAllowed: false,
+		filesystem: { readFile: () => null },
+		output,
+		...options,
+	});
+}
+
+/** A completed call, distinct from a start left pending or a finish without an observed outcome. */
+function record(
+	recorder: ReturnType<typeof createRunEffectsRecorder>,
+	id: string,
+	tool: string,
+	args: Record<string, unknown>,
+	failed = false,
+) {
+	recorder.start(id, tool, args);
+	recorder.checkOutcome(id, failed ? "error" : "ok");
+	recorder.finish(id, failed);
+}
+
+function workspace(t: TestContext, prefix: string) {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+function declareUnittest(root: string) {
+	mkdirSync(join(root, ".pancode"));
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		"version: 2\nchecks:\n  - id: python-unittest\n    description: unittest\n    command: [python3, -m, unittest, discover, -s, tests]\n    cwd: .\n    timeoutMs: 60000\n    tags: [test]\n",
+	);
+}
+
 it("every reader of a verifier report agrees on a closing report, and a second report decides nothing", () => {
 	const report = '{"verdict":"pass","checks":[{"name":"make test","passed":true,"evidence":"exit 0"}]}';
 	const prose = "calc.c has int sub(int a) { return a; } as planned.";
@@ -57,18 +109,13 @@ it("every reader of a verifier report agrees on a closing report, and a second r
 	for (const answer of closingAnswers) {
 		strictEqual(parseVerifierResult(answer)?.verdict, "pass", answer);
 		// Claim grounding reads the same report, so a claim with no command behind it is not measured.
-		strictEqual(
-			groundClaimedValidations({
-				contractKind: "verifier-report",
-				output: answer,
-				executedCommands: new Set<string>(),
-				executedCheckingCalls: 0,
-			})?.grounded,
-			0,
-			answer,
-		);
+		strictEqual(groundClaimedValidations(noRun("verifier-report", answer))?.grounded, 0, answer);
 	}
 	strictEqual(parseVerifierResult(`Example:\n${fenced(report)}\n${report.replace("pass", "fail")}`), null);
+	strictEqual(judge(`${prose}\n\n${report}`, { contract: { kind: "verifier-report" } }).conformance, "pass");
+	strictEqual(parseVerifierResult(`${prose}, so the verdict is **pass**.`), null);
+	strictEqual(parseVerifierResult('{"verdict":"pass","checks":[]}'), null);
+	strictEqual(parseVerifierResult(`${prose} ${report.replace("pass", "fail")} Quoting: ${report}`), null);
 });
 it("blocked-only verify checks seal no typed validation, including unattributed finishes", () => {
 	const stats = [{ tool: "verify", count: 1, ok: 0, errors: 0, blocked: 1 }];
@@ -77,36 +124,12 @@ it("blocked-only verify checks seal no typed validation, including unattributed 
 	deepStrictEqual(typedValidationFactsFromVerifyCalls(stats, [], unchanged), []);
 });
 it("a builder's read claims are inspection prose and need no command evidence, but test claims still do", () => {
-	const input = {
-		contractKind: "mutation-report" as const,
-		executedCommands: new Set<string>(),
-		executedCheckingCalls: 0,
-	};
-	strictEqual(
-		groundClaimedValidations({
-			...input,
-			output: JSON.stringify({ validations: [{ name: "read src/math.ts", passed: true }] }),
-		}),
-		null,
-	);
-	strictEqual(
-		groundClaimedValidations({ ...input, output: JSON.stringify({ validations: [{ name: "npm test", passed: true }] }) })
-			?.grounded,
-		0,
-	);
+	for (const name of ["read src/math.ts", "checked src/math.ts exports add"])
+		strictEqual(builderClaim(name), null, name);
+	strictEqual(builderClaim("npm test")?.grounded, 0);
 	for (const name of ["tests pass", "npm test: 12 passing"])
-		strictEqual(
-			groundClaimedValidations({ ...input, output: JSON.stringify({ validations: [{ name, passed: true }] }) })?.basis,
-			"no-command-executed",
-			name,
-		);
-	strictEqual(
-		groundClaimedValidations({
-			...input,
-			output: JSON.stringify({ validations: [{ name: "npm test", passed: true, baseline: true }] }),
-		}),
-		null,
-	);
+		strictEqual(builderClaim(name)?.basis, "no-command-executed", name);
+	strictEqual(builderClaim("npm test", true), null, "baseline");
 });
 it("a reviewer's inspection claim rests on its reads, gateway git included; a command claim still needs a run", () => {
 	// Wave-58 build-review reviewer: read src/math.js, then git status and git diff through the gateway, then passed.
@@ -169,15 +192,10 @@ it("a reviewer's inspection claim rests on its reads, gateway git included; a co
 			);
 });
 it("mutation reports accept omitted denied checks as an empty array without asserting validation", () => {
-	const contract = { kind: "mutation-report" as const };
-	const result = validateResultContract({
-		contract,
-		output:
-			'{"completion":{"state":"done","limitations":[],"unverified":[]},"mutatedPaths":[],"validations":[],"summary":"Read the source."}',
-		cwd: process.cwd(),
-		networkAllowed: false,
-		filesystem: { readFile: () => null },
-	});
+	const contract = mutationContract;
+	const result = judge(
+		'{"completion":{"state":"done","limitations":[],"unverified":[]},"mutatedPaths":[],"validations":[],"summary":"Read the source."}',
+	);
 	strictEqual(result.conformance, "pass");
 	strictEqual(result.quality, "unmeasured");
 	match(resultContractShape(contract), /Checks that were denied.*declaredChecks/i);
@@ -189,36 +207,16 @@ it("verifier verdicts and executable path claims still require command grounding
 		["mutation-report", "./gradlew"],
 		["mutation-report", "scripts/test.sh"],
 	] as const) {
-		const result = groundClaimedValidations({
-			contractKind,
-			output: JSON.stringify({ checks: [{ name, passed: true }] }),
-			executedCommands: new Set(),
-			executedCheckingCalls: 0,
-		});
+		const result = groundClaimedValidations(noRun(contractKind, JSON.stringify({ checks: [{ name, passed: true }] })));
 		strictEqual(result?.grounded, 0, name);
 		strictEqual(result?.basis, "no-command-executed");
 	}
-	strictEqual(
-		groundClaimedValidations({
-			contractKind: "mutation-report",
-			output: JSON.stringify({ validations: [{ name: "checked src/math.ts exports add", passed: true }] }),
-			executedCommands: new Set(),
-			executedCheckingCalls: 0,
-		}),
-		null,
-	);
 });
 it("a read-only verifier's checks that name no command report its reads: no failure, and a pass seals no check ran", () => {
 	// split-tui and pc-wtfp: a read-only verifier counted lines, a read-only plan-checker checked a plan, neither ran one.
 	const report = (...names: string[]) =>
 		JSON.stringify({ verdict: "pass", checks: names.map((name) => ({ name, passed: true, evidence: "read it" })) });
-	const input = (output: string, readOnly: boolean) => ({
-		contractKind: "verifier-report" as const,
-		output,
-		executedCommands: new Set<string>(),
-		executedCheckingCalls: 0,
-		readOnly,
-	});
+	const input = (output: string, readOnly: boolean) => ({ ...noRun("verifier-report", output), readOnly });
 	const observed = input(report("README.md line count", "claim evidence"), true);
 	strictEqual(groundClaimedValidations(observed), null);
 	strictEqual(
@@ -243,25 +241,10 @@ it("successful writes without executed checks conform without claiming validatio
 		observations: ["Read and edited source; this is not a passed check."],
 		declaredChecks: ["Run npm test on the host; execution tools unavailable."],
 	});
-	const result = validateResultContract({
-		contract: { kind: "mutation-report" },
-		output,
-		cwd: process.cwd(),
-		networkAllowed: false,
-		filesystem: { readFile: () => null },
-		observedRunEffects: recorder.snapshot(),
-	});
+	const result = judge(output, { observedRunEffects: recorder.snapshot() });
 	strictEqual(result.conformance, "pass");
 	strictEqual(result.quality, "unmeasured");
-	strictEqual(
-		groundClaimedValidations({
-			contractKind: "mutation-report",
-			output,
-			executedCommands: new Set(),
-			executedCheckingCalls: 0,
-		}),
-		null,
-	);
+	strictEqual(groundClaimedValidations(noRun("mutation-report", output)), null);
 });
 it("anonymous verify successes are not failed by denied retries", () => {
 	const stats = [{ tool: "verify", count: 2, ok: 1, errors: 0, blocked: 1 }];
@@ -310,118 +293,80 @@ it("editing reports distinguish lack of measured checks from execution success",
 			if (outcome !== null) recorder.checkOutcome(id, outcome);
 			recorder.finish(id, outcome !== "ok");
 		});
-		const result = validateResultContract({
-			contract: { kind: "mutation-report" },
-			output:
-				'{"completion":{"state":"done","limitations":[],"unverified":[]},"mutatedPaths":["src/math.ts"],"validations":[]}',
-			cwd,
-			networkAllowed: false,
-			filesystem: { readFile: () => null },
-			observedRunEffects: recorder.snapshot(),
-		});
+		const result = judge(
+			'{"completion":{"state":"done","limitations":[],"unverified":[]},"mutatedPaths":["src/math.ts"],"validations":[]}',
+			{ cwd, observedRunEffects: recorder.snapshot() },
+		);
 		strictEqual(result.conformance, "pass");
 		// A red verify on the final tree is an observed failure, as a red bash check is (bt-27).
 		strictEqual(result.quality, (outcomes as ReadonlyArray<string | null>).includes("error") ? "fail" : "unmeasured");
 	}
 });
 
-it("a verify that resolved to no check ran nothing, so a later pass under the declared check stands (c16-C)", () => {
-	const root = mkdtempSync(join(tmpdir(), "pancode-verify-unresolved-"));
-	try {
-		mkdirSync(join(root, ".pancode"));
-		writeFileSync(
-			join(root, ".pancode", "verifiers.yaml"),
-			"version: 2\nchecks:\n  - id: python-unittest\n    description: unittest\n    command: [python3, -m, unittest, discover, -s, tests]\n    cwd: .\n    timeoutMs: 60000\n    tags: [test]\n",
-		);
-		const quality = (unresolved: boolean) => {
-			const recorder = createRunEffectsRecorder(root);
-			recorder.start("refused", "verify", { check: "python3 -m unittest" });
-			recorder.checkOutcome("refused", "error", unresolved);
-			recorder.finish("refused", true);
-			recorder.start("passed", "verify", { check: "python-unittest" });
-			recorder.checkOutcome("passed", "ok");
-			recorder.finish("passed", false);
-			return validateResultContract({
-				contract: { kind: "mutation-report" },
-				output: JSON.stringify({
-					completion: { state: "done", limitations: [], unverified: [] },
-					mutatedPaths: [],
-					validations: [{ name: "verify python-unittest", passed: true, evidence: "exit 0" }],
-				}),
-				cwd: root,
-				networkAllowed: false,
-				filesystem: { readFile: () => null },
-				observedRunEffects: recorder.snapshot(),
-			}).quality;
-		};
-		strictEqual(quality(true), "pass");
-		strictEqual(quality(false), "fail");
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+it("a verify that resolved to no check ran nothing, so a later pass under the declared check stands (c16-C)", (t) => {
+	const root = workspace(t, "pancode-verify-unresolved-");
+	declareUnittest(root);
+	const quality = (unresolved: boolean) => {
+		const recorder = createRunEffectsRecorder(root);
+		recorder.start("refused", "verify", { check: "python3 -m unittest" });
+		recorder.checkOutcome("refused", "error", unresolved);
+		recorder.finish("refused", true);
+		record(recorder, "passed", "verify", { check: "python-unittest" });
+		return judge(report([{ name: "verify python-unittest", passed: true, evidence: "exit 0" }]), {
+			cwd: root,
+			observedRunEffects: recorder.snapshot(),
+		}).quality;
+	};
+	strictEqual(quality(true), "pass");
+	strictEqual(quality(false), "fail");
 });
 
-it("a worker's own failure on a verify call refused up front holds nothing; a red one still does (L10)", () => {
-	const root = mkdtempSync(join(tmpdir(), "pancode-verify-usage-"));
-	try {
-		mkdirSync(join(root, ".pancode"));
-		writeFileSync(
-			join(root, ".pancode", "verifiers.yaml"),
-			"version: 2\nchecks:\n  - id: python-unittest\n    description: unittest\n    command: [python3, -m, unittest, discover, -s, tests]\n    cwd: .\n    timeoutMs: 60000\n    tags: [test]\n",
-		);
-		const contract = { kind: "mutation-report" as const };
-		const output = JSON.stringify({
-			completion: { state: "done", limitations: [], unverified: [] },
-			mutatedPaths: [],
-			validations: [
-				{ name: "python-unittest -p test_x.py '| tee log'", passed: false, evidence: "refused -p", baseline: false },
-				{ name: "verify python-unittest", passed: false, evidence: "refused -p", baseline: false },
-			],
-		});
-		const judge = (laterRed: boolean) => {
-			const recorder = createRunEffectsRecorder(root);
-			// The engine drops an error result's details, so only the admission's typed marker says nothing ran.
-			recorder.start("usage", "verify", { check: "python-unittest", args: ["-p", "test_x.py", "| tee log"] });
-			recorder.checkOutcome("usage", "error", true);
-			recorder.finish("usage", true, { details: {} });
-			if (laterRed) {
-				recorder.start("red", "verify", { check: "python-unittest" });
-				recorder.checkOutcome("red", "error");
-				recorder.finish("red", true, { details: { check: "python-unittest" } });
-			}
-			const effects = recorder.snapshot();
-			const branch = "pancode/task/check";
-			return {
-				quality: validateResultContract({
-					contract,
-					output,
-					cwd: root,
-					networkAllowed: false,
-					filesystem: { readFile: () => null },
-					observedRunEffects: effects,
-				}).quality,
-				failures: mutationReportFailures(contract, output, effects.notRunChecks),
-				detail: mergeWithheldDetail({
-					assurance: "compromised",
-					contract,
-					output,
-					branch,
-					notRunChecks: effects.notRunChecks,
-				}),
-			};
+it("a worker's own failure on a verify call refused up front holds nothing; a red one still does (L10)", (t) => {
+	const root = workspace(t, "pancode-verify-usage-");
+	declareUnittest(root);
+	const contract = mutationContract;
+	const output = JSON.stringify({
+		completion: { state: "done", limitations: [], unverified: [] },
+		mutatedPaths: [],
+		validations: [
+			{ name: "python-unittest -p test_x.py '| tee log'", passed: false, evidence: "refused -p", baseline: false },
+			{ name: "verify python-unittest", passed: false, evidence: "refused -p", baseline: false },
+		],
+	});
+	const judgeRefusal = (laterRed: boolean) => {
+		const recorder = createRunEffectsRecorder(root);
+		// The engine drops an error result's details, so only the admission's typed marker says nothing ran.
+		recorder.start("usage", "verify", { check: "python-unittest", args: ["-p", "test_x.py", "| tee log"] });
+		recorder.checkOutcome("usage", "error", true);
+		recorder.finish("usage", true, { details: {} });
+		if (laterRed) {
+			recorder.start("red", "verify", { check: "python-unittest" });
+			recorder.checkOutcome("red", "error");
+			recorder.finish("red", true, { details: { check: "python-unittest" } });
+		}
+		const effects = recorder.snapshot();
+		const branch = "pancode/task/check";
+		return {
+			quality: judge(output, { cwd: root, observedRunEffects: effects }).quality,
+			failures: mutationReportFailures(contract, output, effects.notRunChecks),
+			detail: mergeWithheldDetail({
+				assurance: "compromised",
+				contract,
+				output,
+				branch,
+				notRunChecks: effects.notRunChecks,
+			}),
 		};
-		const usage = judge(false);
-		notStrictEqual(usage.quality, "fail");
-		deepStrictEqual(usage.failures, []);
-		doesNotMatch(usage.detail ?? "", /own report lists a failing validation/u);
-		const red = judge(true);
-		strictEqual(red.quality, "fail");
-		// The settled red retires every identity the refusal left, so both reported failures count again.
-		deepStrictEqual(red.failures, ["python-unittest -p test_x.py '| tee log'", "verify python-unittest"]);
-		match(red.detail ?? "", /own report lists a failing validation/u);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+	};
+	const usage = judgeRefusal(false);
+	notStrictEqual(usage.quality, "fail");
+	deepStrictEqual(usage.failures, []);
+	doesNotMatch(usage.detail ?? "", /own report lists a failing validation/u);
+	const red = judgeRefusal(true);
+	strictEqual(red.quality, "fail");
+	// The settled red retires every identity the refusal left, so both reported failures count again.
+	deepStrictEqual(red.failures, ["python-unittest -p test_x.py '| tee log'", "verify python-unittest"]);
+	match(red.detail ?? "", /own report lists a failing validation/u);
 });
 
 it("the merge gate reads the run's assurance, never the task's words (M9)", () => {
@@ -463,37 +408,29 @@ it("a declared unrun check holds an unverified merge, and a grounded one merges"
 	strictEqual(mergeWithheldDetail({ ...input, assurance: "grounded" }), null);
 });
 
-it("the recorder keeps only cleanly executed commands, a passing verify run resolved to what it ran", () => {
+it("the recorder keeps only cleanly executed commands, a passing verify run resolved to what it ran", (t) => {
 	const shell = createRunEffectsRecorder("/w");
 	shell.start("c1", "bash", { command: "python3 -B -c 'import calc'" });
 	shell.checkOutcome("c1", "error");
 	shell.finish("c1", false);
-	shell.start("c2", "bash", { command: "python3 --version" });
-	shell.checkOutcome("c2", "ok");
-	shell.finish("c2", false);
+	record(shell, "c2", "bash", { command: "python3 --version" });
 	deepStrictEqual(shell.snapshot().executedShellCommands ?? [], ["python3 --version"]);
-	const repo = mkdtempSync(join(tmpdir(), "named-verify-"));
+	const repo = workspace(t, "named-verify-");
+	writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", scripts: { test: "node -e 0" } }));
+	const ran = (args: Record<string, unknown>, outcome: "ok" | "error") => {
+		const recorder = createRunEffectsRecorder(repo);
+		record(recorder, "v1", "verify", args, outcome === "error");
+		return recorder.snapshot().executedShellCommands ?? [];
+	};
+	deepStrictEqual(ran({ check: "test" }, "ok"), ["npm run test"]);
+	strictEqual(ran({ check: "test" }, "error").includes("npm run test"), false);
+	strictEqual(ran({}, "ok").includes("npm run test"), false);
+	const gated = "Verify the change by running: `python3 -m pytest -q tests`";
+	configureTaskGates(gated, { confined: false });
 	try {
-		writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", scripts: { test: "node -e 0" } }));
-		const ran = (args: Record<string, unknown>, outcome: "ok" | "error") => {
-			const recorder = createRunEffectsRecorder(repo);
-			recorder.start("v1", "verify", args);
-			recorder.checkOutcome("v1", outcome);
-			recorder.finish("v1", outcome === "error");
-			return recorder.snapshot().executedShellCommands ?? [];
-		};
-		deepStrictEqual(ran({ check: "test" }, "ok"), ["npm run test"]);
-		strictEqual(ran({ check: "test" }, "error").includes("npm run test"), false);
-		strictEqual(ran({}, "ok").includes("npm run test"), false);
-		const gated = "Verify the change by running: `python3 -m pytest -q tests`";
-		configureTaskGates(gated, { confined: false });
-		try {
-			deepStrictEqual(ran({ check: "gate-1" }, "ok"), ["python3 -m pytest -q tests"]);
-		} finally {
-			clearTaskGates();
-		}
+		deepStrictEqual(ran({ check: "gate-1" }, "ok"), ["python3 -m pytest -q tests"]);
 	} finally {
-		rmSync(repo, { recursive: true, force: true });
+		clearTaskGates();
 	}
 });
 
@@ -573,9 +510,7 @@ it("withholds a verified merge whose diff replaces an existing test, but not an 
 it("observed command outcomes preserve full failures and invalidate passes after edits", () => {
 	const recorder = createRunEffectsRecorder(process.cwd());
 	const run = (id: string, command: string, failed: boolean) => {
-		recorder.start(id, "bash", { command });
-		recorder.checkOutcome(id, failed ? "error" : "ok");
-		recorder.finish(id, failed);
+		record(recorder, id, "bash", { command }, failed);
 	};
 	run("initial", "npm test", true);
 	run("narrow", "npm test -- test/unit.js", false);
@@ -604,21 +539,8 @@ it("requires observed final outcomes to settle mutation-report failures", () => 
 		[failed, passed],
 		[passed, failed],
 	]) {
-		const output = JSON.stringify({
-			completion: { state: "done", limitations: [], unverified: [] },
-			mutatedPaths: [],
-			validations,
-		});
-		strictEqual(
-			validateResultContract({
-				contract: { kind: "mutation-report" },
-				output,
-				cwd: process.cwd(),
-				networkAllowed: false,
-				filesystem: { readFile: () => null },
-			}).quality,
-			"fail",
-		);
+		const output = report(validations);
+		strictEqual(judge(output).quality, "fail");
 		for (const [outcomes, expected] of [
 			[[["npm test", true]], "pass"],
 			[[["npm test", false]], "fail"],
@@ -631,12 +553,7 @@ it("requires observed final outcomes to settle mutation-report failures", () => 
 				"fail",
 			],
 		] as const) {
-			const result = validateResultContract({
-				contract: { kind: "mutation-report" },
-				output,
-				cwd: process.cwd(),
-				networkAllowed: false,
-				filesystem: { readFile: () => null },
+			const result = judge(output, {
 				observedRunEffects: {
 					mutatedPaths: new Set(),
 					failedMutationPaths: new Set(),
@@ -650,170 +567,59 @@ it("requires observed final outcomes to settle mutation-report failures", () => 
 });
 
 it("an observed red judges only the tree it ran on, and respelled runs of one check settle each other (bt-27)", async () => {
-	// The last sealed result-contract fact, so the exit code below reads the assurance the receipt would carry.
-	let sealedFact: ReturnType<typeof validateResultContract> | null = null;
-	const seal = (steps: ReadonlyArray<readonly [string, string, boolean?]>, validations: unknown[]) => {
+	type Step = string | { fails: string };
+	const seal = (steps: Step[], validations: unknown[]) => {
 		const recorder = createRunEffectsRecorder(process.cwd());
-		for (const [id, command, failed] of steps) {
-			if (command === "edit") recorder.start(id, "edit", { path: "src/calc.c" });
-			else recorder.start(id, "bash", { command });
-			recorder.checkOutcome(id, failed === true ? "error" : "ok");
-			recorder.finish(id, failed === true);
+		for (const [index, step] of steps.entries()) {
+			const id = `call-${index}`;
+			if (step === "edit") record(recorder, id, "edit", { path: "src/calc.c" });
+			else
+				record(recorder, id, "bash", { command: typeof step === "string" ? step : step.fails }, typeof step !== "string");
 		}
 		const effects = recorder.snapshot();
-		sealedFact = validateResultContract({
-			contract: { kind: "mutation-report" },
-			output: JSON.stringify({
-				completion: { state: "done", limitations: [], unverified: [] },
-				mutatedPaths: steps.some(([, step]) => step === "edit") ? ["src/calc.c"] : [],
-				validations,
-			}),
-			cwd: process.cwd(),
-			networkAllowed: false,
+		const fact = judge(report(validations, steps.includes("edit") ? ["src/calc.c"] : []), {
 			filesystem: { readFile: () => "" },
 			observedRunEffects: effects,
 		});
-		const quality = sealedFact.quality;
 		const typedValidations = typedValidationFactsFromObservedEffects(effects);
-		return { quality, state: deriveRunVerification({ toolStats: [], typedValidations }).state };
+		return { fact, state: deriveRunVerification({ toolStats: [], typedValidations }).state };
 	};
-	const red = { name: "make test 2>&1 | tail -5", passed: false, evidence: "exit 2", baseline: true };
-	const green = { name: "make test 2>&1", passed: true, evidence: "exit 0" };
-	// S7: red baseline piped through tail, the fix, a green plain run.
-	deepStrictEqual(
-		seal(
-			[
-				["base", "make test 2>&1 | tail -5", true],
-				["fix", "edit"],
-				["final", "make test 2>&1"],
-			],
-			[red, green],
-		),
-		{ quality: "pass", state: "verified" },
-	);
-	// After the last edit, a later pass of the same check settles a red however it was piped.
-	deepStrictEqual(
-		seal(
-			[
-				["fix", "edit"],
-				["piped", "make test | head -20", true],
-				["final", "make test"],
-			],
-			[green],
-		),
-		{ quality: "pass", state: "verified" },
-	);
-	// A red after the last edit with no later pass of that check stays a failure, even when called a baseline.
-	for (const after of [
-		[["final", "make test 2>&1 | tail -5", true]],
-		[
-			["final", "pytest", true],
-			["q", "pytest -q"],
-		],
-	] as const)
-		strictEqual(seal([["fix", "edit"], ...after], [{ ...red, name: after[0][1] }, green]).quality, "fail");
-	// A pass before the last edit never checked the final tree, alone or beside a red the edit cleared (bt-27b).
-	deepStrictEqual(
-		seal(
-			[
-				["pass", "make test"],
-				["fix", "edit"],
-			],
-			[{ ...green, name: "make test" }],
-		),
-		{ quality: "unmeasured", state: "unverified" },
-	);
-	deepStrictEqual(
-		seal(
-			[
-				["lint", "make lint"],
-				["test", "make test", true],
-				["fix", "edit"],
-			],
-			[
-				{ ...green, name: "make lint" },
-				{ ...red, name: "make test" },
-			],
-		),
-		{ quality: "unmeasured", state: "unverified" },
-	);
-	// Read-only inspection after the last check changes no tree, so it neither clears a red nor stales a pass.
-	deepStrictEqual(
-		seal(
-			[
-				["fix", "edit"],
-				["test", "make test", true],
-				["diff", "git diff"],
-			],
-			[{ ...green, name: "make test" }],
-		),
-		{ quality: "fail", state: "unverified" },
-	);
-	deepStrictEqual(
-		seal(
-			[
-				["test", "make test"],
-				["fix", "edit"],
-				["final", "make test", true],
-				["look", "git status"],
-			],
-			[{ ...green, name: "make test" }],
-		),
-		{ quality: "fail", state: "unverified" },
-	);
-	deepStrictEqual(
-		seal(
-			[
-				["fix", "edit"],
-				["test", "make test"],
-				["look", "git status && git diff"],
-			],
-			[{ ...green, name: "make test" }],
-		),
-		{ quality: "pass", state: "verified" },
-	);
-	// A redirect is a write, so the inspection it rides on is a mutation.
-	deepStrictEqual(
-		seal(
-			[
-				["test", "make test"],
-				["patch", "git diff > patch.txt"],
-			],
-			[{ ...green, name: "make test" }],
-		),
-		{
-			quality: "unmeasured",
-			state: "unverified",
-		},
-	);
-	// With no observed edit, a reported baseline excuses only its own observed red.
-	strictEqual(seal([["base", "pytest", true]], [{ ...red, name: "pytest" }, green]).quality, "unmeasured");
-	strictEqual(seal([["base", "pytest -q", true]], [{ ...red, name: "pytest" }, green]).quality, "fail");
-	// x1-5: a sealed fail exits 1, so `run --agent coder ... && git push` stops; a baseline red stays 0.
-	// Called on a seal() result, so the seal it reads ran first.
-	const exitCode = (_sealed: string) =>
+	const piped = "make test 2>&1 | tail -5";
+	const red = (name: string) => ({ name, passed: false, evidence: "exit 2", baseline: true });
+	const green = (name: string) => ({ name, passed: true, evidence: "exit 0" });
+	const cases: Array<[Step[], unknown[], string, string]> = [
+		[[{ fails: piped }, "edit", "make test 2>&1"], [red(piped), green("make test 2>&1")], "pass", "verified"],
+		[["edit", { fails: "make test | head -20" }, "make test"], [green("make test 2>&1")], "pass", "verified"],
+		[["make test", "edit"], [green("make test")], "unmeasured", "unverified"],
+		[["make lint", { fails: "make test" }, "edit"], [green("make lint"), red("make test")], "unmeasured", "unverified"],
+		[["edit", { fails: "make test" }, "git diff"], [green("make test")], "fail", "unverified"],
+		[["make test", "edit", { fails: "make test" }, "git status"], [green("make test")], "fail", "unverified"],
+		[["edit", "make test", "git status && git diff"], [green("make test")], "pass", "verified"],
+		[["make test", "git diff > patch.txt"], [green("make test")], "unmeasured", "unverified"],
+	];
+	for (const [steps, validations, quality, state] of cases) {
+		const sealed = seal(steps, validations);
+		deepStrictEqual([sealed.fact.quality, sealed.state], [quality, state], JSON.stringify(steps));
+	}
+	// A later, narrower check cannot settle a red, and a baseline excuses only its own observed failure.
+	const pytestClaims = [red("pytest"), green("make test 2>&1")];
+	strictEqual(seal(["edit", { fails: piped }], [red(piped), green("make test 2>&1")]).fact.quality, "fail");
+	strictEqual(seal(["edit", { fails: "pytest" }, "pytest -q"], pytestClaims).fact.quality, "fail");
+	strictEqual(seal([{ fails: "pytest -q" }], pytestClaims).fact.quality, "fail");
+	const baseline = seal([{ fails: "pytest" }], pytestClaims);
+	strictEqual(baseline.fact.quality, "unmeasured");
+	const exitCode = ({ fact }: ReturnType<typeof seal>) =>
 		mapExitCode({
 			exitCode: 0,
 			verdict: {
 				assurance: receiptAssurance({
-					quality: { typedValidations: [], resultContract: sealedFact },
+					quality: { typedValidations: [], resultContract: fact },
 					verification: { state: "unverified", basis: "no-validation-tool" },
 				}),
 			},
 		} as unknown as RunResult);
-	strictEqual(
-		await exitCode(
-			seal(
-				[
-					["fix", "edit"],
-					["final", "pytest", true],
-				],
-				[{ ...red, name: "pytest" }],
-			).quality,
-		),
-		1,
-	);
-	strictEqual(await exitCode(seal([["base", "pytest", true]], [{ ...red, name: "pytest" }, green]).quality), 0);
+	strictEqual(await exitCode(seal(["edit", { fails: "pytest" }], [red("pytest")])), 1);
+	strictEqual(await exitCode(baseline), 0);
 });
 
 it("a green claim against a red latest verify on the final tree seals fail, as the bash equivalent does (bt-27)", () => {
@@ -831,15 +637,7 @@ it("a green claim against a red latest verify on the final tree seals fail, as t
 			recorder.checkOutcome(id, step === "red" || step === "shred" ? "error" : "ok");
 			recorder.finish(id, step === "red" || step === "shred");
 		}
-		return validateResultContract({
-			contract: { kind: "mutation-report" },
-			output: JSON.stringify({
-				completion: { state: "done", limitations: [], unverified: [] },
-				mutatedPaths: ["src/calc.c"],
-				validations: [{ name: "test", passed: true, evidence: "exit 0" }],
-			}),
-			cwd: process.cwd(),
-			networkAllowed: false,
+		return judge(report([{ name: "test", passed: true, evidence: "exit 0" }], ["src/calc.c"]), {
 			filesystem: { readFile: () => "" },
 			observedRunEffects: recorder.snapshot(),
 		}).quality;
@@ -866,9 +664,7 @@ it("a check judges only the tree it ran on, sealed per verify call or from a too
 						? ["bash", { command: "git diff" }]
 						: [tool, step === "list" ? {} : { check: "test" }];
 			const outcome = step === "red" ? "error" : "ok";
-			recorder.start(id, name, args);
-			recorder.checkOutcome(id, outcome);
-			recorder.finish(id, outcome === "error");
+			record(recorder, id, name, args, outcome === "error");
 			if (name !== tool) continue;
 			stat.count += 1;
 			stat[outcome === "ok" ? "ok" : "errors"] += 1;
@@ -893,7 +689,7 @@ it("a check judges only the tree it ran on, sealed per verify call or from a too
 	strictEqual(seal("edit pass", "run_tests"), "unverified");
 });
 
-it("a check sharing its bash call with a change judges the final tree only when every change ran first (x1-1, x3)", () => {
+it("a check sharing its bash call with a change judges the final tree only when every change ran first (x1-1, x3)", (t) => {
 	// After an edit, each call runs in order: a string is a bash command (red when it starts with `!`), an object a verify call.
 	const seal = (...calls: Array<string | Record<string, unknown>>) => {
 		const recorder = createRunEffectsRecorder(process.cwd());
@@ -903,9 +699,7 @@ it("a check sharing its bash call with a change judges the final tree only when 
 				typeof call === "string"
 					? ["bash", { command: red ? call.slice(1) : call }]
 					: [index === 0 ? "edit" : "verify", call];
-			recorder.start(`call-${index}`, tool, args);
-			recorder.checkOutcome(`call-${index}`, red ? "error" : "ok");
-			recorder.finish(`call-${index}`, red);
+			record(recorder, `call-${index}`, tool, args, red);
 		}
 		const effects = recorder.snapshot();
 		const typedValidations = typedValidationFactsFromObservedEffects(effects);
@@ -1052,67 +846,53 @@ it("a check sharing its bash call with a change judges the final tree only when 
 	for (const check of ["npm test && cp coverage/lcov.info /tmp/", "mkdir -p /tmp/out && npm test"])
 		deepStrictEqual(seal("npm run lint", check), [["npm run lint", check], "verified", []], check);
 	// A scratch root inside the workspace holds a check's log, but a write there changes the tree (x8-4).
-	const workspace = mkdtempSync(join(tmpdir(), "in-tree-scratch-"));
-	try {
-		mkdirSync(join(workspace, ".scratch"));
-		const recorder = createRunEffectsRecorder(workspace, { scratchRoots: [join(workspace, ".scratch")] });
-		const standing = (index: number, tool: string, args: Record<string, unknown>) => {
-			recorder.start(`call-${index}`, tool, args);
-			recorder.checkOutcome(`call-${index}`, "ok");
-			recorder.finish(`call-${index}`, false);
-			return [...recorder.snapshot().checkOutcomes.keys()];
-		};
-		standing(0, "edit", { path: "src/a.ts" });
-		deepStrictEqual(standing(1, "bash", { command: "npm test > .scratch/out.txt" }), ["npm test"]);
-		deepStrictEqual(standing(2, "bash", { command: "echo x > .scratch/f.txt" }), []);
-	} finally {
-		rmSync(workspace, { recursive: true, force: true });
-	}
+	const scratchRepo = workspace(t, "in-tree-scratch-");
+	mkdirSync(join(scratchRepo, ".scratch"));
+	const recorder = createRunEffectsRecorder(scratchRepo, { scratchRoots: [join(scratchRepo, ".scratch")] });
+	const standing = (index: number, tool: string, args: Record<string, unknown>) => {
+		record(recorder, `call-${index}`, tool, args);
+		return [...recorder.snapshot().checkOutcomes.keys()];
+	};
+	standing(0, "edit", { path: "src/a.ts" });
+	deepStrictEqual(standing(1, "bash", { command: "npm test > .scratch/out.txt" }), ["npm test"]);
+	deepStrictEqual(standing(2, "bash", { command: "echo x > .scratch/f.txt" }), []);
 	// An untracked file there before the run is not the check's log, so clobbering it is a change (bt-verify8b).
-	const repo = mkdtempSync(join(tmpdir(), "clobbered-log-"));
-	try {
-		execFileSync("git", ["init", "-q"], { cwd: repo });
-		writeFileSync(join(repo, "notes.txt"), "mine");
-		const startedAt = Date.now() + 1;
-		const reader = checkOutputReader(repo, process.env, [], new Map(), startedAt);
-		const isOutput = reader(repo, new Set(["notes.txt", "out.txt"]));
-		deepStrictEqual([isOutput("notes.txt"), isOutput("out.txt")], [false, true]);
-		// A log the run made itself, as a replay after the run finds it, stays output.
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-		writeFileSync(join(repo, "out.txt"), "log");
-		strictEqual(isOutput("out.txt"), true);
-	} finally {
-		rmSync(repo, { recursive: true, force: true });
-	}
+	const repo = workspace(t, "clobbered-log-");
+	execFileSync("git", ["init", "-q"], { cwd: repo });
+	writeFileSync(join(repo, "notes.txt"), "mine");
+	const startedAt = Date.now() + 1;
+	const reader = checkOutputReader(repo, process.env, [], new Map(), startedAt);
+	const isOutput = reader(repo, new Set(["notes.txt", "out.txt"]));
+	deepStrictEqual([isOutput("notes.txt"), isOutput("out.txt")], [false, true]);
+	// A log the run made itself, as a replay after the run finds it, stays output.
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+	writeFileSync(join(repo, "out.txt"), "log");
+	strictEqual(isOutput("out.txt"), true);
 	// A check's own report, coverage directory or binary is a write judged as its logs are, and a golden update by
 	// environment rewrites the tree (SF-2): a gitignored or new target is output, a tracked or older one is a change.
-	const reports = mkdtempSync(join(tmpdir(), "check-reports-"));
-	try {
-		execFileSync("git", ["init", "-q"], { cwd: reports });
-		writeFileSync(join(reports, ".gitignore"), "coverage/\n");
-		for (const older of ["report.json", "tool", basename(reports)]) writeFileSync(join(reports, older), "older");
-		const outputTarget = checkOutputReader(reports, process.env, [], new Map(), Date.now() + 1);
-		const changes = (command: string) => classifyCall("bash", { command }, { cwd: reports, outputTarget }).changesTree;
-		for (const [command, expected] of [
-			["npx eslint . -o report.json", true],
-			["npx eslint . --output-file=lint.json", false],
-			["npx vitest run --coverage", false],
-			["npx jest --coverage --coverageDirectory=report.json", true],
-			["pytest --cov=src", false],
-			["UPDATE_GOLDEN=1 go test ./...", true],
-			["INSTA_UPDATE=always cargo test", true],
-			["UPDATE_SNAPSHOTS=1 npm test", true],
-			["NO_UPDATE_NOTIFIER=1 npm test", false],
-			["go build", true],
-			["go build ./cmd/tool", true],
-			["go build ./cmd/fresh", false],
-			["go build ./...", false],
-			["go build -o report.json ./cmd/x", true],
-		] as const)
-			strictEqual(changes(command), expected, command);
-	} finally {
-		rmSync(reports, { recursive: true, force: true });
-	}
+	const reports = workspace(t, "check-reports-");
+	execFileSync("git", ["init", "-q"], { cwd: reports });
+	writeFileSync(join(reports, ".gitignore"), "coverage/\n");
+	for (const older of ["report.json", "tool", basename(reports)]) writeFileSync(join(reports, older), "older");
+	const outputTarget = checkOutputReader(reports, process.env, [], new Map(), Date.now() + 1);
+	const changes = (command: string) => classifyCall("bash", { command }, { cwd: reports, outputTarget }).changesTree;
+	for (const [command, expected] of [
+		["npx eslint . -o report.json", true],
+		["npx eslint . --output-file=lint.json", false],
+		["npx vitest run --coverage", false],
+		["npx jest --coverage --coverageDirectory=report.json", true],
+		["pytest --cov=src", false],
+		["UPDATE_GOLDEN=1 go test ./...", true],
+		["INSTA_UPDATE=always cargo test", true],
+		["UPDATE_SNAPSHOTS=1 npm test", true],
+		["NO_UPDATE_NOTIFIER=1 npm test", false],
+		["go build", true],
+		["go build ./cmd/tool", true],
+		["go build ./cmd/fresh", false],
+		["go build ./...", false],
+		["go build -o report.json ./cmd/x", true],
+	] as const)
+		strictEqual(changes(command), expected, command);
 	// Shell setup changes no tree, so a standing red stands beside a narrower green (x3-1).
 	for (const setup of ["source .venv/bin/activate", "export CI=1"])
 		deepStrictEqual(seal("!npm test", `${setup} && npm test -- unit.js`), [
@@ -1159,9 +939,7 @@ it("a check sharing its bash call with a change judges the final tree only when 
 			["bash", outside, false],
 		] as const;
 		for (const [index, [tool, args, red]] of calls.entries()) {
-			recorder.start(`call-${index}`, tool, args);
-			recorder.checkOutcome(`call-${index}`, red ? "error" : "ok");
-			recorder.finish(`call-${index}`, red);
+			record(recorder, `call-${index}`, tool, args, red);
 		}
 		const effects = recorder.snapshot();
 		deepStrictEqual(
@@ -1173,15 +951,7 @@ it("a check sharing its bash call with a change judges the final tree only when 
 		);
 		const typedValidations = typedValidationFactsFromObservedEffects(effects);
 		strictEqual(deriveRunVerification({ toolStats: [], typedValidations }).state, "unverified");
-		const claim = validateResultContract({
-			contract: { kind: "mutation-report" },
-			output: JSON.stringify({
-				completion: { state: "done", limitations: [], unverified: [] },
-				mutatedPaths: ["src/a.py"],
-				validations: [{ name: "pytest", passed: true, evidence: "exit 0" }],
-			}),
-			cwd: process.cwd(),
-			networkAllowed: false,
+		const claim = judge(report([{ name: "pytest", passed: true, evidence: "exit 0" }], ["src/a.py"]), {
 			filesystem: { readFile: () => "" },
 			observedRunEffects: effects,
 		});
@@ -1189,30 +959,27 @@ it("a check sharing its bash call with a change judges the final tree only when 
 	}
 	// FL-2: a bare interpreter beside uv.lock with no .venv tested the system Python, not the locked environment, so its
 	// pass seals nothing; the locked `uv run` command, and the bare one once the project is provisioned, still verify.
-	const uvProject = mkdtempSync(join(tmpdir(), "uv-unprovisioned-"));
-	try {
-		writeFileSync(join(uvProject, "uv.lock"), "version = 1\n");
-		const sealIn = (command: string) => {
-			const recorder = createRunEffectsRecorder(uvProject);
-			recorder.start("call-0", "bash", { command });
-			recorder.checkOutcome("call-0", "ok");
-			recorder.finish("call-0", false);
-			const typedValidations = typedValidationFactsFromObservedEffects(recorder.snapshot());
-			return deriveRunVerification({ toolStats: [], typedValidations }).state;
-		};
-		const bare = `cd ${uvProject} && python3 -B -m pytest tests/test_add.py -q 2>&1 | tail -30`;
-		deepStrictEqual(
-			[bare, "pytest -q", "python -m unittest", "uv run python -m pytest", "uv run pytest -q"].map(sealIn),
-			["unverified", "unverified", "unverified", "verified", "verified"],
-		);
-		mkdirSync(join(uvProject, ".venv"));
-		strictEqual(sealIn(bare), "verified");
-	} finally {
-		rmSync(uvProject, { recursive: true, force: true });
-	}
+	const uvProject = workspace(t, "uv-unprovisioned-");
+	writeFileSync(join(uvProject, "uv.lock"), "version = 1\n");
+	const sealIn = (command: string) => {
+		const recorder = createRunEffectsRecorder(uvProject);
+		record(recorder, "call-0", "bash", { command });
+		const typedValidations = typedValidationFactsFromObservedEffects(recorder.snapshot());
+		return deriveRunVerification({ toolStats: [], typedValidations }).state;
+	};
+	const bare = `cd ${uvProject} && python3 -B -m pytest tests/test_add.py -q 2>&1 | tail -30`;
+	deepStrictEqual([bare, "pytest -q", "python -m unittest", "uv run python -m pytest", "uv run pytest -q"].map(sealIn), [
+		"unverified",
+		"unverified",
+		"unverified",
+		"verified",
+		"verified",
+	]);
+	mkdirSync(join(uvProject, ".venv"));
+	strictEqual(sealIn(bare), "verified");
 });
 
-it("one classifier reads every call as a check, an inspection, a mutation or unknown (x5-1, x5-2, x1-3)", () => {
+it("one classifier reads every call as a check, an inspection, a mutation or unknown (x5-1, x5-2, x1-3)", (t) => {
 	const cwd = process.cwd();
 	const verdict = (tool: string, args: Record<string, unknown>, gitHelpers = false): CallVerdict =>
 		classifyCall(tool, args, { cwd, gitHelpers, outputTarget: checkOutputReader(cwd) }).verdict;
@@ -1413,30 +1180,22 @@ it("one classifier reads every call as a check, an inspection, a mutation or unk
 		["codemod", "bash", { command: "node codemod.mjs" }],
 		["mcp", "mcp__server__tool", {}],
 	] as const) {
-		recorder.start(id, tool, args);
-		recorder.checkOutcome(id, "ok");
-		recorder.finish(id, false);
+		record(recorder, id, tool, args);
 	}
 	deepStrictEqual([...recorder.snapshot().validationCommands], ["npm test"]);
 	deepStrictEqual(recorder.snapshot().unclassifiedAfterLastCheck, ["node codemod.mjs", "mcp__server__tool"]);
-	recorder.start("again", "bash", { command: "npm test" });
-	recorder.checkOutcome("again", "ok");
-	recorder.finish("again", false);
+	record(recorder, "again", "bash", { command: "npm test" });
 	deepStrictEqual(recorder.snapshot().unclassifiedAfterLastCheck, []);
 	// A later outcome keeps the disclosure while an earlier pass that predates the unknown call still stands (x6-3).
 	for (const [id, command] of [
 		["gen", "python scripts/gen.py"],
 		["lint", "npm run lint"],
 	] as const) {
-		recorder.start(id, "bash", { command });
-		recorder.checkOutcome(id, "ok");
-		recorder.finish(id, false);
+		record(recorder, id, "bash", { command });
 	}
 	deepStrictEqual(recorder.snapshot().unclassifiedAfterLastCheck, ["python scripts/gen.py"]);
 	// A change retires every outcome, so no disclosure is left pointing at a check that no longer stands (x6-6).
-	recorder.start("fix", "edit", { path: "src/a.ts" });
-	recorder.checkOutcome("fix", "ok");
-	recorder.finish("fix", false);
+	record(recorder, "fix", "edit", { path: "src/a.ts" });
 	deepStrictEqual(recorder.snapshot().unclassifiedAfterLastCheck, []);
 	// A red unknown is disclosed with no outcome standing and stays named past a later pass; a green one is not (x8-2).
 	const unknowns = createRunEffectsRecorder(cwd);
@@ -1445,15 +1204,13 @@ it("one classifier reads every call as a check, an inspection, a mutation or unk
 		["e2e", "node e2e.mjs", "error"],
 		["test", "npm test", "ok"],
 	] as const) {
-		unknowns.start(id, "bash", { command });
-		unknowns.checkOutcome(id, outcome);
-		unknowns.finish(id, outcome === "error");
+		record(unknowns, id, "bash", { command }, outcome === "error");
 		if (id === "gen") deepStrictEqual(unknowns.snapshot().unclassifiedAfterLastCheck, []);
 	}
 	deepStrictEqual(unknowns.snapshot().unclassifiedAfterLastCheck, ["node e2e.mjs"]);
 	deepStrictEqual(unknowns.snapshot().unclassifiedFailed, ["node e2e.mjs"]);
 	// The recorder reads the repository's config: a core.fsmonitor hook makes a later git status a mutation.
-	const repo = mkdtempSync(join(tmpdir(), "fsmonitor-"));
+	const repo = workspace(t, "fsmonitor-");
 	const env: NodeJS.ProcessEnv = {
 		...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_CONFIG"))),
 		GIT_CONFIG_GLOBAL: "/dev/null",
@@ -1466,63 +1223,41 @@ it("one classifier reads every call as a check, an inspection, a mutation or unk
 			["test", "bash", { command: "npm test" }],
 			["look", "bash", { command: "git status" }],
 		] as const) {
-			recorder.start(id, tool, args);
-			recorder.checkOutcome(id, "ok");
-			recorder.finish(id, false);
+			record(recorder, id, tool, args);
 		}
 		return [...recorder.snapshot().validationCommands];
 	};
-	try {
-		execFileSync("git", ["init", "-q"], { cwd: repo, env });
-		deepStrictEqual(standing(), ["npm test"]);
-		execFileSync("git", ["config", "core.fsmonitor", "./hook.sh"], { cwd: repo, env });
-		deepStrictEqual(standing(), []);
-	} finally {
-		rmSync(repo, { recursive: true, force: true });
-	}
+	execFileSync("git", ["init", "-q"], { cwd: repo, env });
+	deepStrictEqual(standing(), ["npm test"]);
+	execFileSync("git", ["config", "core.fsmonitor", "./hook.sh"], { cwd: repo, env });
+	deepStrictEqual(standing(), []);
 });
 
+function afterProbe(command: string) {
+	const recorder = createRunEffectsRecorder(process.cwd());
+	record(recorder, "test", "bash", { command: "npm test" });
+	record(recorder, "probe", "bash", { command });
+	const { validationCommands, unclassifiedAfterLastCheck } = recorder.snapshot();
+	return { standing: [...validationCommands], unclassifiedAfterLastCheck };
+}
+
 it("jq and read-only shell keep a pass undisclosed; an inline python script that writes retires it (c17-a, verify3)", () => {
-	const after = (command: string) => {
-		const recorder = createRunEffectsRecorder(process.cwd());
-		for (const [id, line] of [
-			["test", "npm test"],
-			["probe", command],
-		] as const) {
-			recorder.start(id, "bash", { command: line });
-			recorder.checkOutcome(id, "ok");
-			recorder.finish(id, false);
-		}
-		const { validationCommands, unclassifiedAfterLastCheck } = recorder.snapshot();
-		return { standing: [...validationCommands], unclassifiedAfterLastCheck };
-	};
 	for (const command of [
 		"jq .name package.json",
 		"cat package.json 2>&1 | tail -n 3",
 		"cd src && sed -n '1,5p' index.ts",
 	])
-		deepStrictEqual(after(command), { standing: ["npm test"], unclassifiedAfterLastCheck: [] }, command);
+		deepStrictEqual(afterProbe(command), { standing: ["npm test"], unclassifiedAfterLastCheck: [] }, command);
 	for (const command of [
 		`python3 -c 'open("out.txt", "w").write("x")'`,
 		"python3 - <<'EOF'\nopen('out.txt', 'w').write('x')\nEOF",
 		`python3 -c 'import os; os.remove("a")'`,
 	])
-		deepStrictEqual(after(command), { standing: [], unclassifiedAfterLastCheck: [] }, command);
+		deepStrictEqual(afterProbe(command), { standing: [], unclassifiedAfterLastCheck: [] }, command);
 });
 
 it("a probe importing the workspace's module, `exit 0; npm test` and `cd pkg; npm test` leave a standing pass (bt-c17a a, d)", () => {
-	const after = (command: string) => {
-		const recorder = createRunEffectsRecorder(process.cwd());
-		for (const [id, line] of [
-			["test", "npm test"],
-			["probe", command],
-		] as const) {
-			recorder.start(id, "bash", { command: line });
-			recorder.checkOutcome(id, "ok");
-			recorder.finish(id, false);
-		}
-		return [...recorder.snapshot().validationCommands];
-	};
+	const after = (command: string) => afterProbe(command).standing;
 	// An inline script with no write-shaped operation is unknown: it neither settles nor retires the pass.
 	for (const command of [
 		`python3 -c "from textutil import slugify; print(slugify('Hello, World!'))"`,
@@ -1580,9 +1315,7 @@ it("a check that echoes its own status after `;` is judged on that status, in on
 		strictEqual(echoedCheckStatus(command, stdout), null, command);
 	const after = (checkExitCode: number | undefined) => {
 		const recorder = createRunEffectsRecorder(process.cwd());
-		recorder.start("write", "write", { path: "READY.txt", content: "OK" });
-		recorder.checkOutcome("write", "ok");
-		recorder.finish("write", false);
+		record(recorder, "write", "write", { path: "READY.txt", content: "OK" });
 		const command = "python3 -B check.py; echo EXIT=$?";
 		recorder.start("check", "bash", { command });
 		recorder.checkOutcome("check", "ok");
@@ -1757,24 +1490,6 @@ it("wrapped and alternate spellings of a check read as that check, and a green a
 	}
 });
 
-it("the review gate reads a verifier report that closes prose containing braces, and nothing weaker", () => {
-	const report = '{"verdict":"pass","checks":[{"name":"make test","passed":true,"evidence":"exit 0"}]}';
-	const prose = "calc.c has int sub(int a) { return a; } as planned.";
-	strictEqual(parseVerifierResult(`${prose}\n\n${report}`)?.verdict, "pass");
-	strictEqual(
-		validateResultContract({
-			contract: { kind: "verifier-report" },
-			output: `${prose}\n\n${report}`,
-			cwd: process.cwd(),
-			networkAllowed: false,
-			filesystem: { readFile: () => null },
-		}).conformance,
-		"pass",
-	);
-	strictEqual(parseVerifierResult(`${prose}, so the verdict is **pass**.`), null);
-	strictEqual(parseVerifierResult('{"verdict":"pass","checks":[]}'), null);
-	strictEqual(parseVerifierResult(`${prose} ${report.replace("pass", "fail")} Quoting: ${report}`), null);
-});
 it("a run that executed node --check grounds its node --check claim, also behind cd", () => {
 	const grounded = (command: string, claim: string) => {
 		const recorder = createRunEffectsRecorder(process.cwd());
@@ -1783,11 +1498,7 @@ it("a run that executed node --check grounds its node --check claim, also behind
 		const effects = recorder.snapshot();
 		return groundClaimedValidations({
 			contractKind: "mutation-report",
-			output: JSON.stringify({
-				completion: { state: "done", limitations: [], unverified: [] },
-				mutatedPaths: ["src/a.ts"],
-				validations: [{ name: claim, passed: true }],
-			}),
+			output: report([{ name: claim, passed: true }], ["src/a.ts"]),
 			executedCommands: effects.verificationCommands,
 			executedCheckingCalls: 1,
 		})?.grounded;
