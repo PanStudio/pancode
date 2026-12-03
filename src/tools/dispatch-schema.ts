@@ -111,7 +111,7 @@ export function coordinatorDispatchParameters() {
 		mode: Type.Optional(
 			Type.String({
 				description:
-					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council and review: gateway describe dispatch.",
+					"parallel: independent tasks; sequential: ordered tasks; pipeline: tasks consuming the previous result. compete, council, review, select, envelope and team: gateway describe dispatch.",
 			}),
 		),
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
