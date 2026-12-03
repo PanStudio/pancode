@@ -24,7 +24,12 @@ import type {
 import { withRegistryScope } from "./nested-calls.js";
 import { enqueueOperatorAsk } from "./operator-asks.js";
 import type { AdmitOutcome, ParkedCall, RegistryScope } from "./scope.js";
-import { parkAnsweredBlockedVerdict, SAFETY_JUDGE_SKIP } from "./verdicts.js";
+import {
+	CONTAINED_YOLO_ALLOWED_BY,
+	PARK_ABORT_REASON,
+	parkAnsweredBlockedVerdict,
+	SAFETY_JUDGE_SKIP,
+} from "./verdicts.js";
 
 /**
  * Approval rules after which a landed typed write refreshes the git hook drift baseline: git-control-file, which the
@@ -232,40 +237,53 @@ export function createRegistryPark(reg: RegistryScope) {
 		return pending.then(report, () => SAFETY_JUDGE_SKIP);
 	};
 
-	const requestReadRootApproval: ToolRegistry["requestReadRootApproval"] = async (root, options, task) => {
+	const requestReadRootApproval: NonNullable<ToolRegistry["requestReadRootApproval"]> = async (roots, options, task) => {
 		return withRegistryScope(options, async () => {
-			// Contained yolo never waits for a person, so the Scout run reports the approval it needed instead.
-			if (
-				(deps.principal ?? "main") !== "main" ||
-				options?.signal?.aborted ||
-				permissionListeners.size === 0 ||
-				deps.unattendedAsks?.() === true
-			)
-				return null;
-			const call: ClassifierCall = Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ path: root }) });
+			// Contained yolo never waits for a person, so the run reports the approval it needed instead.
+			const unasked =
+				(deps.principal ?? "main") !== "main" || permissionListeners.size === 0
+					? "no operator can be asked in this session; a TUI or an ACP client approves outside read roots"
+					: options?.signal?.aborted
+						? PARK_ABORT_REASON
+						: deps.unattendedAsks?.() === true
+							? CONTAINED_YOLO_ALLOWED_BY
+							: null;
+			if (unasked !== null) return { refused: unasked };
+			// Every root meets safety admission on its own, and the one card names them all (323).
+			const readRoots = roots.map(
+				(root): ClassifierCall => Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ path: root }) }),
+			);
+			const [one, ...more] = readRoots;
+			const call =
+				more.length === 0 && one ? one : Object.freeze({ tool: ToolNames.Read, args: Object.freeze({ paths: roots }) });
+			const named = roots.map((root) => JSON.stringify(root)).join(", ");
+			const what =
+				more.length === 0
+					? `one read-only Scout run to inspect external root ${named}`
+					: `this dispatch's read-only runs to inspect ${roots.length} external roots: ${named}`;
 			const admission = evaluateAdmission({
 				principal: "main",
-				effects: [call],
+				effects: readRoots,
 				safety: deps.safety,
 				autonomy: "default",
 				confirmationRuleId: "dispatch-external-read",
 				confirmationText: {
-					detail: `Allow one read-only Scout run to inspect external root ${JSON.stringify(root)}? This grants no writes, commands, or access to other external roots.`,
-					hints: ["This approval expires with this Scout run."],
+					detail: `Allow ${what}? This grants no writes, commands, or access to other external roots.`,
+					hints: ["This approval expires with the runs it names."],
 				},
 			});
 			if (admission.kind !== "ask") {
 				if (admission.kind === "deny") reg.recordRegistryDisposition(call, admission.decision, "blocked");
-				return null;
+				return { refused: admission.kind === "deny" ? admission.reason : "admission did not ask for it" };
 			}
 			const decision: SafetyDecision = {
 				...admission.decision,
 				kind: "ask",
 				confirmationRuleId: "dispatch-external-read",
 				rejection: {
-					short: `Scout external read root needs approval: ${root}`,
-					detail: `Allow one read-only Scout run to inspect external root ${JSON.stringify(root)}? No writes or commands are granted.`,
-					hints: ["One approval covers only this run and root."],
+					short: `Scout external read root needs approval: ${roots.join(", ")}`,
+					detail: `Allow ${what}? No writes or commands are granted.`,
+					hints: ["One approval covers only the runs and roots it names."],
 				},
 			};
 			const meta: PermissionRequiredMeta = {
@@ -290,7 +308,7 @@ export function createRegistryPark(reg: RegistryScope) {
 					call,
 					decision,
 					meta,
-					readRootApproval: true,
+					readRoots,
 					closePark,
 					...(options !== undefined ? { options } : {}),
 					resolve(verdict) {
@@ -299,7 +317,7 @@ export function createRegistryPark(reg: RegistryScope) {
 						resolve(
 							details && typeof details.requestId === "string" && typeof details.requestedBy === "string"
 								? { requestId: details.requestId, requestedBy: details.requestedBy }
-								: null,
+								: { refused: verdict.kind === "blocked" ? (verdict.denial?.allowedBy ?? verdict.reason) : "no approval" },
 						);
 					},
 				};

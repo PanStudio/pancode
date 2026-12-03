@@ -39,7 +39,7 @@ export function createRegistryResume(reg: RegistryScope) {
 		}
 		for (const { entry, reparkIndex } of pending) {
 			await withRegistryScope(entry.options, async () => {
-				if (entry.readRootApproval === true || entry.approve !== undefined) {
+				if (entry.readRoots !== undefined || entry.approve !== undefined) {
 					if (grant === undefined || grant.actionClass !== "read" || (grant.issuer ?? "operator") !== "operator") {
 						reg.reparkEntry(entry, reparkIndex);
 						return;
@@ -48,7 +48,7 @@ export function createRegistryResume(reg: RegistryScope) {
 					if (entry.approve !== undefined) return entry.approve(grant.requestedBy);
 					const disposition = evaluateAdmission({
 						principal: "main",
-						effects: [entry.call],
+						effects: entry.readRoots ?? [entry.call],
 						safety: deps.safety,
 						autonomy: "default",
 						authorization: { actionClass: "read", issuer: "operator" },
@@ -74,7 +74,7 @@ export function createRegistryResume(reg: RegistryScope) {
 						decision: disposition.decision,
 						result: {
 							kind: "ok",
-							output: "External Scout read approved for one run.",
+							output: "External read approved for this dispatch.",
 							details: { requestId: entry.meta.requestId, requestedBy: grant.requestedBy },
 						},
 					});

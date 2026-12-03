@@ -211,7 +211,8 @@ describe("direct and gateway invocation preserve the same authority", () => {
 			requestId = meta.requestId;
 		});
 		ok(registry.requestReadRootApproval);
-		const pending = registry.requestReadRootApproval(scratch(), {
+		// Two roots ride one card, and its approval admits each of them (323).
+		const pending = registry.requestReadRootApproval([scratch(), scratch()], {
 			sessionId: "parked-session",
 			turnId: "parked-turn",
 			toolCallId: "parked-tool",
@@ -226,7 +227,7 @@ describe("direct and gateway invocation preserve the same authority", () => {
 				requestedBy: "test",
 			}),
 		);
-		strictEqual((await pending)?.requestId, requestId);
+		deepStrictEqual(await pending, { requestId, requestedBy: "test" });
 		strictEqual(
 			auditRows.some((row) => row.decision === "allowed"),
 			true,

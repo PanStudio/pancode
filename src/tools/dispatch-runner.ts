@@ -273,6 +273,11 @@ function withApprovalHeaderLines(result: ToolResult, lines: ReadonlyArray<string
 	};
 }
 
+/**
+ * Asks once for every outside read root the call's tasks name, so a batch raises one approval card instead of one
+ * per root in turn: the pilot's six Scouts raised six, and four lapsed unanswered one after another (323). Each run
+ * is granted only its own roots, and a refusal rejects every task that reads outside, saying why.
+ */
 async function approveExternalReadRoots(
 	requests: ReadonlyArray<DispatchRequest>,
 	positions: ReadonlyArray<number> | undefined,
@@ -283,65 +288,40 @@ async function approveExternalReadRoots(
 	rejectedExternal: Array<{ position: number; reason: string; message: string }>;
 	approvedExternal: ApprovedExternalReadRoot[];
 }> {
-	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
-	const permitted: DispatchRequest[] = [];
-	const approvedExternal: ApprovedExternalReadRoot[] = [];
-	// Ask at most once per distinct external root in one dispatch so a multi-task batch over the same
-	// root raises one approval card covering every task that reads it.
-	const approvalsByRoot = new Map<string, { requestId: string; requestedBy: string } | null>();
-	const approveRoot = async (target: string): Promise<{ requestId: string; requestedBy: string } | null> => {
-		if (approvalsByRoot.has(target)) return approvalsByRoot.get(target) ?? null;
-		const approval = (await approveExternalRead?.(target, options)) ?? null;
-		approvalsByRoot.set(target, approval);
-		if (approval !== null) approvedExternal.push({ root: target, ...approval });
-		return approval;
-	};
-	for (const [index, request] of requests.entries()) {
-		const root = request.externalReadRoot;
-		const extras = request.extraReadRoots ?? [];
-		if (root === undefined && extras.length === 0) {
-			permitted.push(request);
-			continue;
-		}
-		const position = positions?.[index] ?? index + 1;
-		const runId = request.runIdHint ?? newRunId();
-		let nextRequest: DispatchRequest = request;
-		if (root !== undefined) {
-			const approval = await approveRoot(root);
-			if (approval == null) {
-				rejectedExternal.push({
-					position,
-					reason: "external_read_approval_required",
-					message: `external_read_approval_required: Scout root ${root} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
-				});
-				continue;
-			}
-			nextRequest = { ...nextRequest, runIdHint: runId, externalReadApproval: { root, ...approval, runId } };
-		}
-		if (extras.length > 0) {
-			const extraApprovals: Array<{ root: string; requestId: string; requestedBy: string; runId: string }> = [];
-			let deniedRoot: string | null = null;
-			for (const extraRoot of extras) {
-				const approval = await approveRoot(extraRoot);
-				if (approval == null) {
-					deniedRoot = extraRoot;
-					break;
-				}
-				extraApprovals.push({ root: extraRoot, ...approval, runId });
-			}
-			if (deniedRoot !== null) {
-				rejectedExternal.push({
-					position,
-					reason: "external_read_approval_required",
-					message: `external_read_approval_required: external read root ${deniedRoot} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
-				});
-				continue;
-			}
-			nextRequest = { ...nextRequest, runIdHint: runId, extraReadRootApprovals: extraApprovals };
-		}
-		permitted.push(nextRequest);
+	const outside = (request: DispatchRequest) => [
+		...(request.externalReadRoot !== undefined ? [request.externalReadRoot] : []),
+		...(request.extraReadRoots ?? []),
+	];
+	const roots = [...new Set(requests.flatMap(outside))];
+	if (roots.length === 0) return { permitted: [...requests], rejectedExternal: [], approvedExternal: [] };
+	const approval = (await approveExternalRead?.(roots, options)) ?? { refused: "this host cannot ask for it" };
+	if ("refused" in approval) {
+		const message = `external_read_approval_required: ${roots.length === 1 ? "outside read root" : "outside read roots"} ${roots.join(", ")} not approved for this dispatch: ${approval.refused}`;
+		return {
+			permitted: requests.filter((request) => outside(request).length === 0),
+			rejectedExternal: requests.flatMap((request, index) =>
+				outside(request).length === 0
+					? []
+					: [{ position: positions?.[index] ?? index + 1, reason: "external_read_approval_required", message }],
+			),
+			approvedExternal: [],
+		};
 	}
-	return { permitted, rejectedExternal, approvedExternal };
+	return {
+		permitted: requests.map((request) => {
+			if (outside(request).length === 0) return request;
+			const runId = request.runIdHint ?? newRunId();
+			const bound = (root: string) => ({ root, ...approval, runId });
+			return {
+				...request,
+				runIdHint: runId,
+				...(request.externalReadRoot !== undefined ? { externalReadApproval: bound(request.externalReadRoot) } : {}),
+				...(request.extraReadRoots?.length ? { extraReadRootApprovals: request.extraReadRoots.map(bound) } : {}),
+			};
+		}),
+		rejectedExternal: [],
+		approvedExternal: roots.map((root) => ({ root, ...approval })),
+	};
 }
 
 async function runCompeteMode(input: {
@@ -671,7 +651,12 @@ export async function runDispatchTool(
 		options,
 	);
 	requests = permitted;
-	const externalFailures = rejectedExternal.map((task) => `task ${task.position} rejected: ${task.message}`).join("\n");
+	// One refusal covers every task that reads outside, so it is said once with their positions.
+	const [refusedTask] = rejectedExternal;
+	const externalFailures =
+		refusedTask === undefined
+			? ""
+			: `${rejectedExternal.length === 1 ? "task" : "tasks"} ${rejectedExternal.map((task) => task.position).join(", ")} rejected: ${refusedTask.message}`;
 	if (requests.length === 0)
 		return { kind: "error", message: externalFailures, details: { rejectedTasks: rejectedExternal } };
 	// Review and Scout both execute under mode=parallel, so the operator-facing

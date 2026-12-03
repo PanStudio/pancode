@@ -147,38 +147,35 @@ function admissionFailureResult(message: string) {
 }
 
 /**
- * Hands each outside read-root approval the dispatched task that reads the root, matched by root in the
- * order the runner asks, so the card shows that task instead of the operator's last message (CLI-P35).
+ * Hands the call's outside read-root approval the dispatched tasks that read outside, so the card shows them
+ * instead of the operator's last message (CLI-P35).
  */
 function withReadRootTasks(deps: DispatchToolDeps, snapshot: DispatchExecutionSnapshot | undefined): DispatchToolDeps {
 	const approve = deps.approveExternalRead;
 	if (approve === undefined || snapshot?.kind !== "dispatch") return deps;
 	const count = snapshot.requests.length + (snapshot.rejectedTasks?.length ?? 0);
-	const pending = snapshot.requests.flatMap((request, index) => {
-		const position = snapshot.positions?.[index] ?? index + 1;
-		const roots = [
-			...(request.externalReadRoot !== undefined ? [request.externalReadRoot] : []),
-			...(request.extraReadRoots ?? []),
-		];
-		return roots.map((root) => ({ root, text: request.task, position }));
-	});
-	if (pending.length === 0) return deps;
+	const readers = snapshot.requests.flatMap((request, index) =>
+		request.externalReadRoot !== undefined || (request.extraReadRoots?.length ?? 0) > 0
+			? [{ text: request.task, position: snapshot.positions?.[index] ?? index + 1 }]
+			: [],
+	);
+	const [first] = readers;
+	if (first === undefined) return deps;
 	return {
 		...deps,
-		approveExternalRead: (root, options, task) => {
-			const matching = pending.filter((entry) => entry.root === root);
-			const at = pending.findIndex((entry) => entry.root === root);
-			const [entry] = at === -1 ? [] : pending.splice(at, 1);
-			const text =
-				entry === undefined
-					? undefined
-					: matching.length > 1
-						? `(${matching.length} tasks read this root) ${matching.map((item) => `#${item.position}: ${item.text}`).join(" | ")}`
-						: entry.text;
-			const served =
-				task ?? (entry === undefined || text === undefined ? undefined : { text, position: entry.position, count });
-			return approve(root, options, served);
-		},
+		approveExternalRead: (roots, options, task) =>
+			approve(
+				roots,
+				options,
+				task ?? {
+					text:
+						readers.length === 1
+							? first.text
+							: `(${readers.length} tasks read ${roots.length === 1 ? "this root" : "these roots"}) ${readers.map((item) => `#${item.position}: ${item.text}`).join(" | ")}`,
+					position: first.position,
+					count,
+				},
+			),
 	};
 }
 

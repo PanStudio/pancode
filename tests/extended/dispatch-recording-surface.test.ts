@@ -198,14 +198,15 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 	try {
 		const approvals: string[] = [];
 		const approvalTasks: unknown[] = [];
+		let refusal: string | null = null;
 		const tool = createDispatchTool({
 			dispatch: bundle.contract,
 			getAutonomy: () => "yolo",
 			getWorkspaceRoot: () => host,
-			approveExternalRead: async (root, _options, task) => {
-				approvals.push(root);
+			approveExternalRead: async (roots, _options, task) => {
+				approvals.push(...roots);
 				approvalTasks.push(task);
-				return { requestId: "approval-1", requestedBy: "operator" };
+				return refusal === null ? { requestId: "approval-1", requestedBy: "operator" } : { refused: refusal };
 			},
 			getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
 		});
@@ -265,6 +266,14 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		equal(timedDetached.kind, "ok", JSON.stringify(timedDetached));
 		match(timedDetached.kind === "ok" ? timedDetached.output : "", /dispatch \(detached\) batch=/);
 		deepStrictEqual(approvals, [root, root, root]);
+		// A refusal rejects every task that reads outside in one line that says why (323).
+		refusal = "nobody answered in time";
+		const unanswered = tool.prepareAdmissionArguments?.({ ...scout, tasks: ["Inspect it.", "Inspect it again."] });
+		ok(unanswered);
+		match(
+			JSON.stringify(await tool.run(unanswered)),
+			/"tasks 1, 2 rejected: external_read_approval_required: outside read root \S+ not approved for this dispatch: nobody answered in time"/,
+		);
 	} finally {
 		await bundle.extension.stop?.();
 	}

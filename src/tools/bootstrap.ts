@@ -225,10 +225,10 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			dispatch,
 			getWorkspaceRoot: () => deps.session?.current()?.cwd,
 			approveExternalRead: (
-				root: string,
+				roots: ReadonlyArray<string>,
 				options?: import("./registry/contract.js").ToolInvokeOptions,
 				task?: import("./registry/contract.js").DispatchReadRootTask,
-			) => registry.requestReadRootApproval?.(root, options, task) ?? Promise.resolve(null),
+			) => registry.requestReadRootApproval?.(roots, options, task),
 			...(deps.captureWorkerContext ? { captureWorkerContext: deps.captureWorkerContext } : {}),
 			runEvents: dispatchRunEvents,
 			getAgentSpecs: deps.getAgentSpecs ?? (() => []),
