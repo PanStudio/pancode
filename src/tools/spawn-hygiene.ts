@@ -9,6 +9,7 @@ import { settleHostLaunch } from "../core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import type { SandboxLaunchOutcome } from "../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../core/sandbox/worker-process.js";
+import { runInOwnTurn } from "../core/timers.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
 /**
@@ -254,13 +255,21 @@ export interface LineStreamResult {
 /** A search with no sandbox policy runs on the host: admission judged every path it may read before it starts. */
 const HOST_SEARCH_LABEL = uncontainedLabel("search", "read-admitted");
 
-export function spawnLineStream(
+export async function spawnLineStream(
 	file: string,
 	args: ReadonlyArray<string>,
 	options: LineStreamOptions,
 ): Promise<LineStreamResult> {
+	const timeoutMs = options.timeoutMs ?? timeoutContext.getStore() ?? SEARCH_SPAWN_TIMEOUT_MS;
+	const cwd = options.cwd ?? process.cwd();
+	// A worker's search binary runs under the worker's sandbox, like every other child the worker starts,
+	// with no network: its reads then stop at the sandbox's masks too, not only at the tool's path filter.
+	// The plan scans for secret files synchronously, for seconds where the repository has many linked worktrees, and
+	// the searches of one model response all arrive here in one loop phase. Planned inline, their scans ran as a
+	// single block in which the worker's heartbeat timer never fired, and past 15 s the host killed the worker as
+	// stalled. Each plan takes a loop turn of its own, so a beat goes out between two of them (251).
+	const plan = await runInOwnTurn(() => planSandboxedSpawn({ argv: [file, ...args] }, cwd, [], { network: false }));
 	return new Promise((resolve) => {
-		const timeoutMs = options.timeoutMs ?? timeoutContext.getStore() ?? SEARCH_SPAWN_TIMEOUT_MS;
 		let timedOut = false;
 		let aborted = false;
 		let stoppedEarly = false;
@@ -270,16 +279,6 @@ export function spawnLineStream(
 		let stderrBytes = 0;
 		let killGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
-		// spawn can throw synchronously (e.g. an argv entry over MAX_ARG_STRLEN
-		// raises E2BIG). Route that through the documented spawnError channel so
-		// callers see a spawn-level failure instead of a rejected promise; the
-		// search tools validate pattern size up front, so this is a backstop. The
-		// IIFE keeps the child's narrowed stdio typing (non-null stdout) that an
-		// explicit ReturnType<typeof spawn> annotation would widen away.
-		// A worker's search binary runs under the worker's sandbox, like every other child the worker starts,
-		// with no network: its reads then stop at the sandbox's masks too, not only at the tool's path filter.
-		const cwd = options.cwd ?? process.cwd();
-		const plan = planSandboxedSpawn({ argv: [file, ...args] }, cwd, [], { network: false });
 		let released = false;
 		const releaseSandbox = (): void => {
 			if (released || plan.kind !== "sandboxed") return;
@@ -288,6 +287,12 @@ export function spawnLineStream(
 		};
 		const settle = (outcome: SandboxLaunchOutcome, exitCode: number | null = null): SandboxLaunchRecord =>
 			settleHostLaunch(HOST_SEARCH_LABEL, { outcome, exitCode }, plan.launch);
+		// spawn can throw synchronously (e.g. an argv entry over MAX_ARG_STRLEN
+		// raises E2BIG). Route that through the documented spawnError channel so
+		// callers see a spawn-level failure instead of a rejected promise; the
+		// search tools validate pattern size up front, so this is a backstop. The
+		// IIFE keeps the child's narrowed stdio typing (non-null stdout) that an
+		// explicit ReturnType<typeof spawn> annotation would widen away.
 		const spawned = (() => {
 			if (plan.kind === "refused") return { ok: false as const, message: plan.message };
 			try {
