@@ -79,4 +79,20 @@ test("collect combines two finished batches and durably marks both", async () =>
 	assert.deepEqual(result.record.executed.runIds, ["batch-a", "batch-b"]);
 	const next = await h.runner.run(input());
 	assert.deepEqual(next.record.decision, { kind: "none", reason: "nothing-finished" });
+	// Each result arrives whole, so a boundary stops taking batches once it holds one result's worth and says more follow.
+	for (const id of ["big-1", "big-2", "big-3"]) {
+		records.push({
+			id,
+			runs: [{ runId: id, assignmentId: id, agentId: "scout" }],
+			sessionId: "owner",
+			createdAt: "f",
+			collectedAt: null,
+		});
+		runs.push({ ...fixtureEnvelope(id), outcome: "failed", exitCode: 1, outcomeDetail: "d".repeat(13_000) });
+	}
+	const first = await h.runner.run(input());
+	assert.equal((first.block ?? "").split("d".repeat(13_000)).length, 3);
+	assert.ok(first.block?.endsWith("\n\n1 more finished batch(es) follow at the next turn boundary."));
+	assert.deepEqual(marked.slice(2), ["big-1", "big-2"]);
+	assert.match((await h.runner.run(input())).block ?? "", /collect complete for batch big-3/u);
 });

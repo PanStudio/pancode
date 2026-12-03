@@ -47,4 +47,5 @@ test("collect names every run of a batch before the per-run detail a bounded blo
 	if (outcome.kind !== "ok") return;
 	const block = renderCollectedBlock(outcome.output);
 	for (const id of ids) assert.match(block, new RegExp(id, "u"), `collected block omits run ${id}`);
+	assert.ok(block.endsWith(outcome.output), "the collected block cut the result collect had already fitted");
 });

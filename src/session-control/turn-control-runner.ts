@@ -5,6 +5,7 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
+import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { batchesCollectedElsewhere, collectedElsewhereLine } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { TurnControlRecord, TurnFacts } from "../lib/turn-control/index.js";
@@ -94,6 +95,9 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				const failures: string[] = [];
 				for (const batchId of decision.batchIds) {
 					if (input.signal.aborted) throw new Error("canceled");
+					// Each result arrives whole, so one boundary takes about one result's worth; a batch left open is
+					// collected at the next one.
+					if (rendered.join("").length >= BATCH_RESULT_BYTES) break;
 					try {
 						if (isFleetRootId(batchId)) {
 							const outcome = await monitorFleetRoot({
@@ -128,8 +132,13 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				}
 				if (input.signal.aborted) throw new Error("canceled");
 				if (collectedCount === 0) throw new Error(failures.join("; "));
+				const left = decision.batchIds.length - collectedCount - failures.length;
 				const block = renderCollectedBlock(
-					[...rendered, ...failures.map((failure) => `Collection unavailable for ${failure}`)].join("\n\n"),
+					[
+						...rendered,
+						...failures.map((failure) => `Collection unavailable for ${failure}`),
+						...(left > 0 ? [`${left} more finished batch(es) follow at the next turn boundary.`] : []),
+					].join("\n\n"),
 				);
 				deps.emitNotice(`[Collected] ${collectedCount} batch(es)`);
 				return {
