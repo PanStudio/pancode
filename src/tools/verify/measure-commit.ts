@@ -34,18 +34,20 @@ function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
 }
 
-function existsInCommit(root: string, ref: string, relPosix: string): boolean {
+function pathsPresentInCommit(root: string, ref: string, candidates: ReadonlyArray<string>): Set<string> {
+	if (candidates.length === 0) return new Set();
 	try {
-		git(root, ["cat-file", "-e", `${ref}:${relPosix}`]);
-		return true;
+		const out = git(root, ["ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
+		return new Set(out.split("\0").filter((entry) => entry.length > 0));
 	} catch {
-		return false;
+		return new Set();
 	}
 }
 
 /**
  * Every repository path named by `check` (argv entries, numeric reference/inputs, perf baseline, reproduce pins,
- * browser steps, plus a non-root `check.cwd`) that exists in either `baseline` or `commit`.
+ * browser steps) that exists in either `baseline` or `commit`. `check.cwd` is checked for existence in `commit`
+ * rather than protected, so legitimate edits inside a package directory are measured, not ruled out.
  */
 function resolveCheckOwnPaths(
 	canonicalRoot: string,
@@ -56,15 +58,18 @@ function resolveCheckOwnPaths(
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
 	const relCwd = toPosix(relative(canonicalRoot, execCwd));
-	const candidates = new Set(pathsNamedByCheck(check, canonicalRoot));
-	if (relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd)) candidates.add(relCwd);
-	const present = [...candidates]
-		.filter((rel) => existsInCommit(canonicalRoot, baseline, rel) || existsInCommit(canonicalRoot, commit, rel))
-		.sort();
+	const candidates = pathsNamedByCheck(check, canonicalRoot);
+	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
+	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
+	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
+	if (cwdCheck.length > 0 && !inCommit.has(relCwd)) {
+		return { ok: false, reason: `check cwd '${relCwd}' does not exist in commit` };
+	}
+	const present = candidates.filter((rel) => inBaseline.has(rel) || inCommit.has(rel));
 	return {
 		ok: true,
 		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
-		baselinePaths: present.filter((rel) => existsInCommit(canonicalRoot, baseline, rel)),
+		baselinePaths: present.filter((rel) => inBaseline.has(rel)),
 	};
 }
 
@@ -94,16 +99,6 @@ function remapCheckCommand(
 		return arg;
 	});
 	return changed ? remapped : undefined;
-}
-
-function sharedVenvEnv(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined) env[key] = value;
-	}
-	env.UV_OFFLINE = "1";
-	env.UV_NO_SYNC = "1";
-	return env;
 }
 
 function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void {
@@ -163,7 +158,7 @@ export async function withCleanCommitCheckout<T>(
 						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
 						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
 					};
-		const env = sharedDeps.sharedVenv ? sharedVenvEnv() : undefined;
+		const env = sharedDeps.sharedVenv ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : undefined;
 		return await fn({
 			canonicalRoot,
 			path: checkoutPath,

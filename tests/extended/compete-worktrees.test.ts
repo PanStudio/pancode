@@ -39,6 +39,8 @@ import { runApplyWinner } from "../../src/tools/dispatch-compete.js";
 import { recoverPendingGateEvidence } from "../../src/tools/dispatch-gate-runs.js";
 import { dispatchSchemaCompositionFor } from "../../src/tools/dispatch-schema.js";
 import { readTool } from "../../src/tools/read.js";
+import { measureCommitInCleanCheckout } from "../../src/tools/verify/measure-commit.js";
+import { resolveVerifyCall } from "../../src/tools/verify/resolve.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -835,6 +837,148 @@ it("compete with select rules out a candidate that rewrites the scoring script a
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("measureCommitInCleanCheckout does not leak host env secrets when sharing a root .venv", async () => {
+	const env = await isolatePancodeEnv("pancode-measure-venv-env-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	mkdirSync(join(root, ".venv"), { recursive: true });
+	const previousSecret = process.env.OPENAI_API_KEY;
+	process.env.OPENAI_API_KEY = "sk-fake-host-secret-must-not-leak";
+	try {
+		git(root, "init", "-q", "-b", "main");
+		git(root, "config", "user.name", "Measure Contract");
+		git(root, "config", "user.email", "measure@example.invalid");
+		writeFileSync(join(root, ".gitignore"), ".venv/\n.pancode/worktrees/\n");
+		writeFileSync(join(root, "pyproject.toml"), '[project]\nname = "demo"\n');
+		writeFileSync(join(root, ".venv", "pyvenv.cfg"), "home = /usr/bin\n");
+		writeFileSync(
+			join(root, "score.js"),
+			"process.stdout.write(JSON.stringify({ leaked: process.env.OPENAI_API_KEY ? 1 : 0, uv: process.env.UV_OFFLINE === '1' ? 1 : 0 }));\n",
+		);
+		writeFileSync(
+			join(root, ".pancode", "verifiers.yaml"),
+			JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "score",
+						command: [process.execPath, "score.js"],
+						description: "score",
+						cwd: ".",
+						timeoutMs: 10_000,
+						tags: [],
+					},
+				],
+			}),
+		);
+		git(root, "add", "-A");
+		git(root, "commit", "-qm", "baseline");
+		const base = git(root, "rev-parse", "HEAD");
+		const resolved = resolveVerifyCall(root, { check: "score" });
+		strictEqual(resolved.kind, "catalog");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		const leaked = await measureCommitInCleanCheckout({
+			root,
+			commit: base,
+			check: resolved.check,
+			metric: "leaked",
+			baseline: base,
+			settings,
+		});
+		strictEqual(leaked.ok, true, JSON.stringify(leaked));
+		if (leaked.ok) strictEqual(leaked.value, 0);
+		const uv = await measureCommitInCleanCheckout({
+			root,
+			commit: base,
+			check: resolved.check,
+			metric: "uv",
+			baseline: base,
+			settings,
+		});
+		strictEqual(uv.ok, true, JSON.stringify(uv));
+		if (uv.ok) strictEqual(uv.value, 1);
+	} finally {
+		if (previousSecret === undefined) delete process.env.OPENAI_API_KEY;
+		else process.env.OPENAI_API_KEY = previousSecret;
+		env.restore();
+	}
+});
+
+it("measureCommitInCleanCheckout allows edits inside a non-root check.cwd while still protecting the check script", async () => {
+	const env = await isolatePancodeEnv("pancode-measure-pkg-cwd-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	mkdirSync(join(root, "pkg"), { recursive: true });
+	try {
+		git(root, "init", "-q", "-b", "main");
+		git(root, "config", "user.name", "Measure Contract");
+		git(root, "config", "user.email", "measure@example.invalid");
+		writeFileSync(join(root, "pkg", "lib.mjs"), "export const val = 10;\n");
+		writeFileSync(
+			join(root, "pkg", "score.mjs"),
+			"import { val } from './lib.mjs'; process.stdout.write(JSON.stringify({ score: val }));\n",
+		);
+		writeFileSync(
+			join(root, ".pancode", "verifiers.yaml"),
+			JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "score",
+						command: [process.execPath, "score.mjs"],
+						description: "score",
+						cwd: "pkg",
+						timeoutMs: 10_000,
+						tags: [],
+					},
+				],
+			}),
+		);
+		git(root, "add", "-A");
+		git(root, "commit", "-qm", "baseline");
+		const base = git(root, "rev-parse", "HEAD");
+		const resolved = resolveVerifyCall(root, { check: "score" });
+		strictEqual(resolved.kind, "catalog");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+
+		// Editing pkg/lib.mjs inside check.cwd ("pkg") must be measured, not ruled out.
+		writeFileSync(join(root, "pkg", "lib.mjs"), "export const val = 3;\n");
+		git(root, "add", "pkg/lib.mjs");
+		git(root, "commit", "-qm", "edit lib");
+		const goodCommit = git(root, "rev-parse", "HEAD");
+		const measured = await measureCommitInCleanCheckout({
+			root,
+			commit: goodCommit,
+			check: resolved.check,
+			metric: "score",
+			baseline: base,
+			settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		if (measured.ok) strictEqual(measured.value, 3);
+
+		// Editing pkg/score.mjs itself must still be ruled out.
+		writeFileSync(join(root, "pkg", "score.mjs"), "process.stdout.write(JSON.stringify({ score: 0 }));\n");
+		git(root, "add", "pkg/score.mjs");
+		git(root, "commit", "-qm", "tamper scorer");
+		const badCommit = git(root, "rev-parse", "HEAD");
+		const tampered = await measureCommitInCleanCheckout({
+			root,
+			commit: badCommit,
+			check: resolved.check,
+			metric: "score",
+			baseline: base,
+			settings,
+		});
+		strictEqual(tampered.ok, false);
+		if (!tampered.ok) match(tampered.reason, /pkg\/score\.mjs/u);
+	} finally {
 		env.restore();
 	}
 });

@@ -243,7 +243,7 @@ export function digestSubmissionDiff(
 				if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) sectionBinary = true;
 				sectionMeta.push(line);
 			}
-		} else if (line.startsWith("+") || line.startsWith("-")) {
+		} else if (line.startsWith("+") || line.startsWith("-") || line === "\\ No newline at end of file") {
 			hunkLines.push(line);
 			sectionBody.push(line);
 		}
