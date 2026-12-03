@@ -246,10 +246,57 @@ export function admitLandCall(
 	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
+	if (args.discard !== undefined) {
+		return admission.fail(args, "dispatch: land and discard cannot be used in the same call");
+	}
 	if (typeof args.land !== "string" || args.land.trim().length === 0) {
 		return admission.fail(args, "dispatch: land must name a kept task branch: a run id or pancode/task/<run id>");
 	}
 	const { deps } = admission;
 	const cwd = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
 	return admission.trustExecution(admission.markPrepared(args), { kind: "land", ref: args.land.trim(), cwd });
+}
+
+/** `dispatch discard`: Discard removes kept task branches or compete groups on the host under one operator card (#78). */
+export function admitDiscardCall(
+	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
+	args: Record<string, unknown>,
+): Record<string, unknown> {
+	let raw: unknown = args.discard;
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (trimmed.startsWith("[")) {
+			try {
+				const parsed: unknown = JSON.parse(trimmed);
+				if (Array.isArray(parsed)) raw = parsed;
+			} catch {
+				// Not valid JSON; treat as a literal ref string below.
+			}
+		}
+	}
+	const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : null;
+	if (list === null || list.length === 0) {
+		return admission.fail(
+			args,
+			"dispatch: discard must name one or more kept task branches or compete groups (string or non-empty string array)",
+		);
+	}
+	const refs: string[] = [];
+	const seen = new Set<string>();
+	for (const item of list) {
+		if (typeof item !== "string" || item.trim().length === 0) {
+			return admission.fail(
+				args,
+				"dispatch: every discard entry must be a non-empty run id, task branch, or compete group",
+			);
+		}
+		const trimmed = item.trim();
+		if (!seen.has(trimmed)) {
+			seen.add(trimmed);
+			refs.push(trimmed);
+		}
+	}
+	const { deps } = admission;
+	const cwd = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
+	return admission.trustExecution(admission.markPrepared(args), { kind: "discard", refs, cwd });
 }

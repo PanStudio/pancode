@@ -86,6 +86,7 @@ function dispatchHookLanding(
 	if (snapshot.kind === "apply-winner")
 		return { dispatch: { kind: "apply-winner", branch: snapshot.branch, cwd: snapshot.cwd } };
 	if (snapshot.kind === "land") return { dispatch: { kind: "land", ref: snapshot.ref, cwd: snapshot.cwd } };
+	if (snapshot.kind === "discard") return { dispatch: { kind: "discard", refs: [...snapshot.refs], cwd: snapshot.cwd } };
 	if (snapshot.kind === "collective-add") {
 		return {
 			dispatch: {

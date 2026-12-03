@@ -53,10 +53,12 @@ import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-sc
 import type {
 	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
+	DispatchDiscardExecutionSnapshot,
 	DispatchExecutionSnapshot,
 	DispatchLandExecutionSnapshot,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
+
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
@@ -104,6 +106,38 @@ async function runLandSnapshot(
 	return landing.outcome === "refused"
 		? { kind: "error", message: `dispatch: land ${snapshot.ref}: ${landing.detail}`, details }
 		: { kind: "ok", output: `dispatch land ${landing.branch ?? snapshot.ref}: ${landing.detail}.`, details };
+}
+
+/** `dispatch discard`: discard one or more kept task branches or compete groups from one Discard card (#78). */
+async function runDiscardSnapshot(
+	deps: RegisteredDispatchToolDeps,
+	snapshot: DispatchDiscardExecutionSnapshot,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	await deps.dispatch.awaitStartupRecovery?.();
+	if (deps.dispatch.discardKeptTasks === undefined) {
+		return {
+			kind: "error",
+			message: `dispatch: discard is unavailable here; the operator can discard with \`pancode fleet land ${snapshot.refs[0] ?? "<run>"} --discard --yes\``,
+		};
+	}
+	const result = await deps.dispatch.discardKeptTasks({
+		refs: snapshot.refs,
+		cwd: snapshot.cwd,
+		...(options?.signal !== undefined ? { signal: options.signal } : {}),
+	});
+	const details = {
+		mode: "discard",
+		outcome: result.outcome,
+		...(result.targets !== undefined ? { targets: result.targets } : {}),
+	};
+	return result.outcome === "refused"
+		? { kind: "error", message: `dispatch: discard ${snapshot.refs.join(", ")}: ${result.detail}`, details }
+		: {
+				kind: "ok",
+				output: `dispatch discard ${(result.targets ?? snapshot.refs).join(", ")}: ${result.detail}.`,
+				details,
+			};
 }
 
 /** `dispatch({ collective, ... })`: add one or more tasks to an open collective via a live R3 graph edit. */
@@ -356,6 +390,7 @@ function worktreeConstraintRefusal(
 		constraints === undefined ||
 		(snapshot?.kind !== "apply-winner" &&
 			snapshot?.kind !== "land" &&
+			snapshot?.kind !== "discard" &&
 			!(snapshot?.kind === "dispatch" && snapshot.mode === "compete"))
 	) {
 		return null;
@@ -400,6 +435,7 @@ export async function runDispatchTool(
 	}
 	if (snapshot?.kind === "list") return listAgentCatalog(deps);
 	if (snapshot?.kind === "land") return runLandSnapshot(deps, snapshot, options);
+	if (snapshot?.kind === "discard") return runDiscardSnapshot(deps, snapshot, options);
 	if (snapshot?.kind === "playbook") return runPlaybookSnapshot(deps, admissionState, args, snapshot, options);
 	// Gate evidence and compete recovery below must not race the boot's own recovery of the same groups.
 	await deps.dispatch.awaitStartupRecovery?.();

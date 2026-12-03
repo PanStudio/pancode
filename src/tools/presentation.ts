@@ -626,9 +626,11 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 					: typeof args.land === "string"
 						? // Only a Land the operator accepted lands; a kept or refused branch stays where it was.
 							["landing", details?.outcome === "landed" ? "landed" : "kept"]
-						: isRecord(args.from_scout)
-							? ["planning", "planned"]
-							: null,
+						: args.discard !== undefined
+							? ["discarding", details?.outcome === "discarded" ? "discarded" : "kept"]
+							: isRecord(args.from_scout)
+								? ["planning", "planned"]
+								: null,
 		object: shared(ToolNames.Dispatch),
 		consumes: [
 			"agent",
@@ -642,6 +644,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 			"from_scout",
 			"apply_winner",
 			"land",
+			"discard",
 		],
 	},
 	[ToolNames.Monitor]: {

@@ -816,6 +816,8 @@ export interface CompeteDiscardPlan {
 	group: string;
 	branches: string[];
 	archiveRefs: string[];
+	/** Snapshot of group state, owner token, and branch tip SHAs for Discard card drift detection (#78). */
+	pin: string;
 }
 
 /**
@@ -836,7 +838,15 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 		const index = branch.split("/").at(-1) ?? "1";
 		return workspaceCheckpointRef("compete", `${group}:${index}`);
 	});
-	return { ownership, group, branches, archiveRefs };
+	const branchTips = branches.map((branch) => {
+		try {
+			return `${branch}=${git(ownership.root, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`])}`;
+		} catch {
+			return `${branch}=missing`;
+		}
+	});
+	const pin = `${manifest.state}\0${ownership.token}\0${branchTips.join("\0")}`;
+	return { ownership, group, branches, archiveRefs, pin };
 }
 
 const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;

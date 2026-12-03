@@ -106,6 +106,13 @@ export interface DispatchLandExecutionSnapshot {
 	readonly cwd: string;
 }
 
+/** One or more kept task branches or compete groups the operator discards from one Discard card (`dispatch discard`). */
+export interface DispatchDiscardExecutionSnapshot {
+	readonly kind: "discard";
+	readonly refs: ReadonlyArray<string>;
+	readonly cwd: string;
+}
+
 /** Adding one or more tasks to an open collective via a live R3 graph edit. */
 export interface DispatchAddToCollectiveExecutionSnapshot {
 	readonly kind: "collective-add";
@@ -126,6 +133,7 @@ export type DispatchExecutionSnapshot =
 	| DispatchApplyWinnerExecutionSnapshot
 	| DispatchListExecutionSnapshot
 	| DispatchLandExecutionSnapshot
+	| DispatchDiscardExecutionSnapshot
 	| DispatchAddToCollectiveExecutionSnapshot
 	| PlaybookExecutionSnapshot;
 

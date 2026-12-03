@@ -97,6 +97,14 @@ function dispatchSubject(args: SubjectArgs, context: SubjectContext): string | n
 	if (winner !== null) return joinDefined("winner", argText(winner, "branch"));
 	const land = argText(args, "land");
 	if (land !== null) return joinDefined("task branch", land);
+	if (args.discard !== undefined) {
+		const single = argText(args, "discard");
+		if (single !== null) return joinDefined("kept target", single);
+		if (Array.isArray(args.discard) && args.discard.length > 0) {
+			return countNoun(args.discard.length, "kept target");
+		}
+		return "kept targets";
+	}
 	const scout = argRecord(args.from_scout);
 	if (scout !== null) return joinDefined("from scout run", argText(scout, "run_id"));
 	const tasks = Array.isArray(args.tasks) ? args.tasks : null;

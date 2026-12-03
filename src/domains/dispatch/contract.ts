@@ -460,6 +460,13 @@ export interface DispatchLandOutcome {
 	detail: string;
 }
 
+/** What `dispatch discard` did: discarded all targets on the operator's answer, kept them, or refused. */
+export interface DispatchDiscardOutcome {
+	outcome: "discarded" | "kept" | "refused";
+	targets?: ReadonlyArray<string>;
+	detail: string;
+}
+
 /**
  * The money and quota facts `context(scope="budget")` shows its caller (S16), bounded to the caller's own scope and
  * read from held state; only a pool with no fresh reading spends one bounded usage poll, never a model call. A field
@@ -609,6 +616,15 @@ export interface DispatchContract {
 	 * checks outside any agent sandbox. Refuses when no operator can answer a card.
 	 */
 	landKeptTask?(input: { ref: string; cwd: string; signal?: AbortSignal }): Promise<DispatchLandOutcome>;
+	/**
+	 * Discard one or more kept task branches or compete groups on the host under one operator Discard card, outside any
+	 * agent sandbox (#78). Refuses when no operator can answer a card or any target is active/invalid.
+	 */
+	discardKeptTasks?(input: {
+		refs: ReadonlyArray<string>;
+		cwd: string;
+		signal?: AbortSignal;
+	}): Promise<DispatchDiscardOutcome>;
 	/** Validate, admit and spawn a native worker. */
 	dispatch(
 		req: DispatchRequest,
