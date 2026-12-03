@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isPlanOnlyRequest } from "../../core/plan-request.js";
+import { isPlanOnlyRequest, isPlanRequest, operatorPlanRequestText } from "../../core/plan-request.js";
 import { requestProse } from "../../core/request-prose.js";
-import { ToolNames } from "../../core/tool-names.js";
-import { turnCanCallTool } from "../../core/turn-constraints.js";
 import { forbidsFileWrites } from "../../core/write-prohibition.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
-import { parallelPartsCount } from "./turn-plan-cue.js";
-import { type MiddlewareEffect, metadataNumber, metadataString } from "./types.js";
+import { parallelPartsCount, taskBoardPlacement, taskBoardSteps } from "./turn-plan-cue.js";
+import { type MiddlewareEffect, metadataNumber } from "./types.js";
 
 /**
  * Task-board reminder for explicitly enumerated multi-step requests. The
@@ -23,22 +21,9 @@ import { type MiddlewareEffect, metadataNumber, metadataString } from "./types.j
 const TASK_BOARD_REMINDER_REGISTRATION_ID = "observer.task-board-reminder";
 
 export function taskBoardReminderMessage(steps: number, placement: "direct" | "gateway" = "direct"): string {
-	// A gateway-only tasks has no attached schema, and a model told to call
-	// tasks concluded the tool did not exist (bt-22), so name the call it can make.
-	const plan =
-		placement === "gateway"
-			? 'gateway(op="call", capability="tasks", args={action:"plan", title:"<board>", tasks:["<one per authorized step>"]}) ' +
-				"(tasks has no attached schema; every tasks action below goes through gateway this way), then "
-			: 'tasks action="plan" with a title and one task per authorized step, then ';
 	return (
-		`[Tasks] This request enumerates ${steps} steps. Before the first edit, declare the task board: ${plan}` +
-		"work it one task at a time, including parts dispatched together: " +
-		'"start" a task, do it, and close it with "done" and note="<observed work and check results>", disclosing failed or unrun checks, as soon as its check is observed. ' +
-		"A done may share a model response with the next task's start and first work call, never with another done, and never ahead of the work or check it reports. " +
-		"Read each returned board before the next step and add or drop tasks as the work changes the plan. " +
-		"Failed or partial updates are not completion; reconcile actual state before claiming success. A plan or decision does not authorize implementation: " +
-		'for proposed work awaiting an operator go-ahead, use action="block" with a note naming the pending operator decision, ' +
-		'or action="drop", and wait.'
+		`[Tasks] This request enumerates ${steps} steps. ${taskBoardSteps(placement)} ` +
+		"Reconcile partial updates before claiming completion. A plan is not approval: block proposed work with a note naming the pending operator decision, or drop it."
 	);
 }
 
@@ -107,22 +92,15 @@ export function createTaskBoardReminderRegistration(): MiddlewareHookRegistratio
 			if (isPlanOnlyRequest(text) || forbidsFileWrites(text)) return NO_EFFECTS;
 			const steps = countEnumeratedSteps(text);
 			if (steps < 3) return NO_EFFECTS;
-			// The reminder names tasks, through gateway when tasks is not attached; a turn that cannot call
-			// both would spend its steps hunting. The shot is kept for a later
-			// enumerated turn that can.
-			if (!turnCanCallTool(input, ToolNames.Tasks) || !turnCanCallTool(input, ToolNames.Gateway)) return NO_EFFECTS;
+			// A request to write a plan goes to plan-close, not to an implementation board.
+			if (isPlanRequest(operatorPlanRequestText(input.text ?? "", input.metadata?.promptChars))) return NO_EFFECTS;
+			const placement = taskBoardPlacement(input);
+			if (!placement || (metadataNumber(input, "pendingSkillRequests") ?? 0) > 0) return NO_EFFECTS;
 			spentForActiveSession = true;
 			// A turn the turn-plan cue reads as parallel parts gets its board steps inside that one note, so two notes
 			// never compete in one reminder block (lab L7). The shot is spent: the board was taught this session.
 			if (parallelPartsCount(input) > 0) return NO_EFFECTS;
 
-			// A turn already carrying an operator-chosen skill flows through that
-			// skill's own workflow; do not compete with it.
-			const pendingSkillRequests = metadataNumber(input, "pendingSkillRequests");
-			if (pendingSkillRequests !== null && pendingSkillRequests > 0) return NO_EFFECTS;
-			const attached = metadataString(input, "activeToolNames");
-			const placement =
-				attached !== null && !attached.split(",").some((name) => name.trim() === ToolNames.Tasks) ? "gateway" : "direct";
 			return [{ kind: "inject_reminder", severity: "info", message: taskBoardReminderMessage(steps, placement) }];
 		},
 	};

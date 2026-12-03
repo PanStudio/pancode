@@ -79,6 +79,7 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 	let leaf: string | null = null;
 	const session = {
 		current: () => ({ id: "origin-session", cwd: env.dir, cwdHash: "origin-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: leaf }),
 		leafId: () => leaf,
 		append(turn: TurnInput) {

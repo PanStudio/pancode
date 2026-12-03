@@ -61,6 +61,7 @@ for (const continuation of [false, true])
 			let leaf: string | null = null;
 			const session = {
 				current: () => ({ id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" }),
+				pendingCreate: () => null,
 				tree: () => ({ leafId: leaf }),
 				leafId: () => leaf,
 				append(turn: TurnInput) {
@@ -341,6 +342,7 @@ async function cancelBeforeAdmission(sealAfterMs: number, check: (run: Cancelled
 	const entries: SessionEntry[] = [];
 	const session = {
 		current: () => ({ id: "outcome-session", cwd: scratch.dir, cwdHash: "outcome-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: null }),
 		leafId: () => null,
 		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {

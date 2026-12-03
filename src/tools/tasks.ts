@@ -104,11 +104,8 @@ function renderTaskBoardText(
 			}
 		}
 	}
-	if (after === "done" && counts.open > 0) {
-		// The close is where a board gets revisited or goes stale: 23 of 26 overnight boards never changed after plan.
-		lines.push(
-			`next: check this board against what the work taught you: add missing steps, drop moot ones, then action="start" the next task before working it.`,
-		);
+	if (after === "done") {
+		lines.push("next: review this board; add any newly needed authorized step and drop any that no longer apply.");
 	} else if ((after === "plan" || after === "start") && counts.open > 0) {
 		lines.push(
 			`next: carry out only operator-authorized work; use action="start" before working a pending task. ` +
@@ -269,24 +266,19 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 	const spec: ToolSpec = {
 		name: ToolNames.Tasks,
 		description:
-			"Session task board, shown live to the operator: the working structure for multi-step work, kept current as you work, not a report filed at the end. " +
-			"plan declares a titled board of small steps, each one thing you can finish and check (replaces any prior board); " +
-			"add appends steps the work reveals, or with id inserts them after that task, as when one step splits; drop cancels one the work made moot. " +
-			"The operator can add, reorder and drop rows too, and you are told when they do: the board as it stands outranks your plan. start marks the one task you are on. " +
-			"done closes it with note = what you did and what you observed, failed or unrun checks named, as soon as that task's check is observed and before the next start. " +
-			"A done may share a model response with the next task's start and first work call, never with another done: " +
-			"several closed together are a report written after the fact, and a done for work or a check still to run is a prediction. " +
-			"Every successful call returns the whole board and operator-task snapshot, and that state is authoritative: read it before the next step and reshape the board " +
-			"when the work has moved away from the plan; list re-reads it after a long stretch or a dispatch. " +
-			"block parks a task with a required note. Work that did not happen is blocked or dropped, never done; only verification receipts prove observed checks. " +
-			"pick moves one operator task uN onto the board: for operator handoff, pick the intended uN before work and use its linked tN; CLI hand alone does not pick it. Never pick unrelated tasks. " +
-			"Before claiming completion, confirm from the returned state that the linked row is completed and the operator task done on the same session/board link; report IDs and states. " +
-			"Failed mutations, including partial operator-task updates, are not successful completion; inspect and reconcile actual state before claiming success. " +
-			"A self-created plan is not operator authorization. " +
-			"When the operator explicitly asks to start a demo or inspection, perform read-only work within that request's scope without asking again; " +
-			"block only unrequested file changes or individual tasks awaiting a real operator decision, and continue authorized tasks. " +
-			"For proposal-only work, plan/add with initialStatus=blocked and note naming the pending operator decision; " +
-			"wait for an explicit operator go-ahead before start or implementation. A skill-install choice does not grant that go-ahead.",
+			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
+			"use add to extend an existing board, with id to insert after that row, as when a step splits. " +
+			"Each row is one checkable step, including a dispatch and its collection. " +
+			"The operator can add, reorder and drop rows too, and you are told when they do: work the board as it stands. " +
+			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
+			"At most one done per model response. It may share the next known start and work call; never predict a result. " +
+			"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale, e.g. after a dispatch. " +
+			"block unfinished work with a reason or drop it; a done note is a claim, not a verification receipt. " +
+			"For operator handoff, pick the intended uN before work, no others, and use its linked tN; CLI hand alone does not pick it. " +
+			"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
+			"Reconcile failed or partial updates before claiming completion. A self-created plan is not operator authorization. " +
+			"For proposal-only work, plan/add with initialStatus=blocked and a note naming the decision; wait for explicit operator go-ahead. " +
+			"A skill choice is not approval. Continue authorized work, including a requested read-only demo or inspection, without asking again.",
 		parameters: Type.Object({
 			action: StringEnum(TASKS_ACTIONS, { description: "Board action." }),
 			title: Type.Optional(Type.String({ description: "Board title (plan)." })),

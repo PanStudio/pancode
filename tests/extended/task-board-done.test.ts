@@ -77,18 +77,20 @@ describe("task board done", () => {
 		deepStrictEqual(statuses(), ["completed", "completed", "cancelled", "pending"]);
 	});
 
-	it("completes a pending task with evidence and records the implicit start", () => {
-		const store = createTaskBoardStore({ getSessionId: () => "s1", createBoardId: () => "b1" });
-		const planned = store.apply({ op: "plan", title: "issues", tasks: ["fix #12", "fix #15"] });
-		ok(planned.ok);
-		const done = store.apply({ op: "done", id: "t2", evidence: "node --test tests/compaction.test.ts: 4/4 pass" });
-		ok(done.ok, done.ok ? "" : done.message);
-		if (!done.ok) return;
-		strictEqual(done.board.tasks.find((task) => task.id === "t2")?.status, "completed");
-		ok(
-			done.notes.some((note) => note.includes("t2 was closed without a start")),
-			done.notes.join("; "),
-		);
+	it("names a close from pending and revisits the board even on the last close", async () => {
+		const tool = createTasksTool({ board: createTaskBoardStore() });
+		await tool.run({ action: "plan", title: "issues", tasks: ["fix #12", "fix #15"] });
+		const close = (id: string) => tool.run({ action: "done", id, note: "regression test passed" });
+		const pending = await close("t2");
+		ok(pending.kind === "ok");
+		match(pending.output, /t2 was closed from pending, not active/);
+		match(pending.output, /next: review this board/);
+		await tool.run({ action: "start", id: "t1" });
+		const last = await close("t1");
+		ok(last.kind === "ok");
+		match(last.output, /2\/2 done/);
+		match(last.output, /next: review this board/);
+		doesNotMatch(last.output, /was closed from|start the next/i);
 	});
 
 	it("refuses done without a note and an unknown key, naming the key to use (bt-22)", async () => {

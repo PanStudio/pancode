@@ -11,6 +11,8 @@ import {
 	RESULT_CONTRACT_REPAIR_LIMIT,
 	resultContractRepairMessages,
 } from "../../src/domains/agents/result-contract-repair.js";
+import type { AgentMessage } from "../../src/engine/types.js";
+import { terminalContractViolation } from "../../src/engine/worker-result-contract.js";
 import type { Observation } from "../../src/tools/observation.js";
 import { readTool } from "../../src/tools/read.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
@@ -44,6 +46,14 @@ test("retained Scout citation: actual reads exclude the trailing newline and unr
 			strictEqual(read.output, fixture.files[path], "the model sees unnumbered source bytes");
 			observed.set(absolute, [[1, total]]);
 		}
+		const report = (line: number) =>
+			JSON.stringify({
+				findings: fixture.findings.map((finding) =>
+					finding.path === "findiff/interface.py" ? { ...finding, line } : finding,
+				),
+				needsSplit: false,
+				proposedSubtasks: [],
+			});
 		const validate = (line: number) =>
 			validateResultContract({
 				contract: { kind: "scout-report" },
@@ -51,13 +61,7 @@ test("retained Scout citation: actual reads exclude the trailing newline and unr
 				networkAllowed: false,
 				filesystem: nodeResultContractFilesystem(),
 				observedReadRanges: observed,
-				output: JSON.stringify({
-					findings: fixture.findings.map((finding) =>
-						finding.path === "findiff/interface.py" ? { ...finding, line } : finding,
-					),
-					needsSplit: false,
-					proposedSubtasks: [],
-				}),
+				output: report(line),
 			});
 		const failure = validate(64);
 		strictEqual(failure.conformance, "fail");
@@ -74,6 +78,23 @@ test("retained Scout citation: actual reads exclude the trailing newline and unr
 		strictEqual((narrow.details?.observation as Observation | undefined)?.shownCount, 2);
 		observed.set(join(scratch.dir, "findiff/interface.py"), [[59, 60]]);
 		strictEqual(validate(62).conformance, "fail", "existing but unread source remains rejected");
+		// #296: the native worker passes its reads and effects, so omitting them where a runtime cannot see its own
+		// (claude-sdk, subprocess CLIs) loosens no native check; there the parent's sealed validation grounds them.
+		const reply = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] }) as unknown as AgentMessage;
+		const none = new Set<string>();
+		const effects = { mutatedPaths: none, failedMutationPaths: none, validationCommands: none };
+		const scout = { kind: "scout-report" } as const;
+		strictEqual(terminalContractViolation(scout, reply(report(62)), scratch.dir, observed, effects), validate(62).reason);
+		strictEqual(terminalContractViolation(scout, reply(report(62)), scratch.dir), null);
+		const done = { completion: { state: "done", limitations: [], unverified: [] }, validations: [] };
+		const mutation = reply(JSON.stringify({ ...done, mutatedPaths: ["outside.txt"] }));
+		const refused = { ...effects, failedMutationPaths: new Set([join(scratch.dir, "outside.txt")]) };
+		const builder = { kind: "mutation-report" } as const;
+		match(
+			terminalContractViolation(builder, mutation, scratch.dir, observed, refused) ?? "",
+			/only write this run attempted was refused: outside\.txt/u,
+		);
+		strictEqual(terminalContractViolation(builder, mutation, scratch.dir), null);
 		const confirmed = await readTool.run({ path: join(scratch.dir, "findiff/interface.py"), offset: 62, limit: 1 });
 		ok(confirmed.kind === "ok");
 		strictEqual((confirmed.details?.observation as Observation | undefined)?.shownCount, 1);
