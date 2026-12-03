@@ -211,13 +211,16 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		normal: SafetyPolicyDecision,
 		posture: string | undefined,
 	): SafetyPolicyDecision => {
-		if (normal.kind === "block" || (rawCall.tool !== ToolNames.Bash && rawCall.tool !== ToolNames.RunScript))
-			return normal;
+		if (normal.kind === "block") return normal;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		// The scoped floor's own reading, the scripts the call runs included, narrowed to the `.git` rule.
+		// The scoped floor's own reading, narrowed to the `.git` and credential-store rules that hold at every posture.
 		const floor = floorBlock(call, callCwd, judgedCommand, true);
-		if (floor === null || floor.ruleId !== YOLO_FLOOR_RULE_IDS.workspaceGit) return normal;
+		if (
+			floor === null ||
+			(floor.ruleId !== YOLO_FLOOR_RULE_IDS.workspaceGit && floor.ruleId !== YOLO_FLOOR_RULE_IDS.pancodeCredentials)
+		)
+			return normal;
 		return gateDecision("block", baseDecision(call, normal.classification, callCwd, posture, judgedCommand), floor);
 	};
 
