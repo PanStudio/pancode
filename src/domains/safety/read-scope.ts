@@ -4,7 +4,7 @@ import path from "node:path";
 import { INTEROP_AGENT_KINDS, interopUserRoot } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { canonicalizePath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
+import { isSameOrDescendant, isSameOrDescendantResolved } from "../../core/path-containment.js";
 import { storeReadRoots } from "../../core/store-paths.js";
 import { telemetryRunsDirectory } from "../../core/telemetry/paths.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -89,9 +89,9 @@ export function readScopeExemptRoots(cwd: string = process.cwd()): ReadScopeExem
  * does not exist. A fallback can name a link the plain spelling does not, so
  * the path policy and the scope check judge each of them.
  */
-export function readScopeSpellings(rawPath: string, callCwd: string): string[] {
+export function readScopeSpellings(rawPath: string, callCwd: string, memo?: PathWalkMemo): string[] {
 	const expanded = expandPath(rawPath);
-	const resolved = canonicalizeRawPath(expanded, callCwd) ?? path.resolve(callCwd, expanded);
+	const resolved = canonicalizeRawPath(expanded, callCwd, memo) ?? path.resolve(callCwd, expanded);
 	return [expanded, ...readPathVariants(resolved)];
 }
 
@@ -119,8 +119,20 @@ export function readScopeEscape(
 	exemptRoots: ReadonlyArray<ReadScopeExemptRoot>,
 	memo: PathWalkMemo,
 ): string | null {
-	for (const spelling of readScopeSpellings(rawPath, callCwd)) {
-		const escaped = spellingEscape(spelling, callCwd, workspace, exemptRoots, memo);
+	const expanded = expandPath(rawPath);
+	const resolvedWorkspace = path.resolve(workspace);
+	const physical = canonicalizeRawPath(expanded, callCwd, memo);
+	const primary = spellingEscape(expanded, physical, callCwd, resolvedWorkspace, exemptRoots, memo);
+	if (primary !== null) return primary;
+	for (const variant of readPathVariants(physical ?? path.resolve(callCwd, expanded))) {
+		const escaped = spellingEscape(
+			variant,
+			canonicalizeRawPath(variant, callCwd, memo),
+			callCwd,
+			resolvedWorkspace,
+			exemptRoots,
+			memo,
+		);
 		if (escaped !== null) return escaped;
 	}
 	return null;
@@ -128,13 +140,13 @@ export function readScopeEscape(
 
 function spellingEscape(
 	expanded: string,
+	physical: string | null,
 	callCwd: string,
-	workspace: string,
+	resolvedWorkspace: string,
 	exemptRoots: ReadonlyArray<ReadScopeExemptRoot>,
 	memo: PathWalkMemo,
 ): string | null {
-	const physical = canonicalizeRawPath(expanded, callCwd, memo);
-	if (physical !== null && isSameOrDescendant(physical, workspace)) return null;
+	if (physical !== null && isSameOrDescendantResolved(physical, resolvedWorkspace)) return null;
 	const lexical = path.resolve(callCwd, expanded);
 	const lexicalEligible = !hasParentSegment(expanded);
 	for (const root of exemptRoots) {

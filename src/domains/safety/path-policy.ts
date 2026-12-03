@@ -58,6 +58,81 @@ function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): 
 	return operation === "delete";
 }
 
+interface PathPolicyOperationIndex {
+	literalPaths: ReadonlySet<string>;
+	patternPrefilter: RegExp | null;
+}
+
+type PathPolicyIndex = Record<PathPolicyOperation, PathPolicyOperationIndex>;
+
+const policyIndexCache = new WeakMap<CompiledPathPolicy, PathPolicyIndex>();
+
+/** A required literal substring (>= 2 chars) that cannot be altered by canonicalizing a prefix before `*`. */
+function safePrefilterLiteral(source: string): string | null {
+	const normalized = normalizeSeparators(source.trim());
+	const star = normalized.indexOf("*");
+	if (star === -1) return null;
+	// Chunks after the first `*` (or any chunk of a bare basename glob) never undergo prefix canonicalization.
+	const candidates = !normalized.includes("/") ? normalized.split("*") : normalized.slice(star + 1).split("*");
+	let best = "";
+	for (const part of candidates) if (part.length > best.length) best = part;
+	return best.length >= 2 ? best : null;
+}
+
+function buildOperationIndex(
+	entries: ReadonlyArray<PathPolicyEntry>,
+	operation: PathPolicyOperation,
+): PathPolicyOperationIndex {
+	const literalPaths = new Set<string>();
+	const prefilterTerms = new Set<string>();
+	for (const entry of entries) {
+		if (!blocksOperation(entry.kind, operation)) continue;
+		const normalized = entry.path.length > 1 && entry.path.endsWith(path.sep) ? entry.path.slice(0, -1) : entry.path;
+		literalPaths.add(process.platform === "win32" ? normalized.toLowerCase() : normalized);
+		if (entry.pattern !== undefined) {
+			const literal = safePrefilterLiteral(entry.source);
+			prefilterTerms.add(
+				literal !== null ? literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : `(?:${entry.pattern.source})`,
+			);
+		}
+	}
+	return {
+		literalPaths,
+		patternPrefilter: prefilterTerms.size === 0 ? null : new RegExp([...prefilterTerms].join("|")),
+	};
+}
+
+function policyIndex(policy: CompiledPathPolicy): PathPolicyIndex {
+	const cached = policyIndexCache.get(policy);
+	if (cached !== undefined) return cached;
+	const built: PathPolicyIndex = {
+		read: buildOperationIndex(policy.entries, "read"),
+		write: buildOperationIndex(policy.entries, "write"),
+		delete: buildOperationIndex(policy.entries, "delete"),
+	};
+	policyIndexCache.set(policy, built);
+	return built;
+}
+
+function hasBlockingAncestor(resolvedTarget: string, literalPaths: ReadonlySet<string>): boolean {
+	if (literalPaths.size === 0) return false;
+	if (process.platform === "win32") {
+		let cursor = resolvedTarget.toLowerCase();
+		for (;;) {
+			if (literalPaths.has(cursor)) return true;
+			const parent = path.dirname(cursor);
+			if (parent === cursor) return false;
+			cursor = parent;
+		}
+	}
+	if (literalPaths.has(resolvedTarget)) return true;
+	for (let slash = resolvedTarget.lastIndexOf("/"); slash >= 0; slash = resolvedTarget.lastIndexOf("/", slash - 1)) {
+		if (literalPaths.has(slash === 0 ? "/" : resolvedTarget.slice(0, slash))) return true;
+		if (slash === 0) break;
+	}
+	return false;
+}
+
 export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()): CompiledPathPolicy {
 	const resolvedRoot = canonicalizeExistingPath(path.resolve(root));
 	const entries: PathPolicyEntry[] = [];
@@ -75,11 +150,13 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 			entries.push(entry);
 		}
 	}
-	return {
+	const compiled: CompiledPathPolicy = {
 		root: resolvedRoot,
 		entries: entries.sort((a, b) => a.kind.localeCompare(b.kind) || a.path.localeCompare(b.path)),
 		diagnostics,
 	};
+	policyIndex(compiled);
+	return compiled;
 }
 
 export function evaluatePathPolicy(
@@ -95,9 +172,29 @@ export function evaluatePathPolicy(
 	// path policy only adds blocks, and the syscall fails on it anyway.
 	const lexicalTarget = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
 	const resolvedTarget = canonicalizeRawPath(expanded, cwd, memo) ?? canonicalizeExistingPath(lexicalTarget, memo);
+	const index = policyIndex(policy)[operation];
+	const literalHit = hasBlockingAncestor(resolvedTarget, index.literalPaths);
+	if (!literalHit && index.patternPrefilter === null) return { kind: "allow" };
 	const normalizedResolvedTarget = normalizeSeparators(resolvedTarget);
-	const normalizedRelativeTarget = normalizeSeparators(path.relative(policy.root, resolvedTarget));
+	const rootPrefix = policy.root.endsWith(path.sep) ? policy.root : `${policy.root}${path.sep}`;
+	const relativeTarget =
+		process.platform !== "win32" && resolvedTarget === policy.root
+			? ""
+			: process.platform !== "win32" && resolvedTarget.startsWith(rootPrefix)
+				? resolvedTarget.slice(rootPrefix.length)
+				: path.relative(policy.root, resolvedTarget);
+	const normalizedRelativeTarget = normalizeSeparators(relativeTarget);
 	const normalizedRawTarget = normalizeSeparators(targetPath);
+	// The combined RegExp is a prefilter only; any hit falls through to the ordered entry scan below.
+	if (
+		!literalHit &&
+		index.patternPrefilter !== null &&
+		!index.patternPrefilter.test(normalizedResolvedTarget) &&
+		!index.patternPrefilter.test(normalizedRelativeTarget) &&
+		(normalizedRawTarget === normalizedResolvedTarget || !index.patternPrefilter.test(normalizedRawTarget))
+	) {
+		return { kind: "allow" };
+	}
 	for (const entry of policy.entries) {
 		if (!blocksOperation(entry.kind, operation)) continue;
 		if (!matchesEntry(entry, resolvedTarget, normalizedResolvedTarget, normalizedRelativeTarget, normalizedRawTarget))
@@ -132,11 +229,13 @@ function matchesEntry(
 function compilePathPattern(rawPath: string, root: string): RegExp | null {
 	if (!rawPath.includes("*")) return null;
 	const expanded = expandTilde(rawPath.trim());
+	const relative = normalizeSeparators(expanded);
+	const relativePattern = segmentPattern(relative);
+	// A bare basename glob like `*.pem` already matches under `root` as a suffix of any path.
+	if (!relative.includes("/")) return new RegExp(relativePattern);
 	const source = path.isAbsolute(expanded) ? expanded : path.join(root, expanded);
 	const normalized = normalizeSeparators(canonicalizePatternSource(source));
-	const relative = normalizeSeparators(path.isAbsolute(expanded) ? expanded : expanded);
 	const absolutePattern = segmentPattern(normalized);
-	const relativePattern = segmentPattern(relative);
 	return new RegExp(`(?:${absolutePattern})|(?:${relativePattern})`);
 }
 
@@ -160,5 +259,5 @@ function segmentPattern(rawPath: string): string {
 }
 
 function normalizeSeparators(value: string): string {
-	return value.split(path.sep).join("/");
+	return path.sep === "/" ? value : value.split(path.sep).join("/");
 }
