@@ -400,6 +400,12 @@ describe("task board done", () => {
 			getBoard: () => board.snapshot(),
 			takeOperatorEdits: () => board.takeOperatorEdits(),
 		});
+		for (const turnMode of ["answer", "proposal"]) {
+			deepStrictEqual(digest.evaluate({ hook: "turn_start", metadata: { turnMode } }), []);
+			deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read", metadata: { turnMode } }), []);
+		}
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "tasks", metadata: { nested: true } }), []);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read", metadata: { origin: "harness" } }), []);
 		const told = digest.evaluate({ hook: "after_tool", toolName: "read" });
 		strictEqual(told[0]?.kind, "annotate_tool_result");
 		match(
@@ -416,7 +422,10 @@ describe("task board done", () => {
 		const board = createTaskBoardStore({ appendEntry: (entry) => entries.push(ledgerEnvelope(entry, "turn")) });
 		const tool = createTasksTool({ board });
 		await tool.run({ action: "plan", title: "Limiter", tasks: ["Review in parallel", "Docs"] });
+		board.attachRun("ambient", "scout");
+		deepStrictEqual(board.snapshot()?.activeRunIds, []);
 		await tool.run({ action: "start", id: "t1" });
+		board.detachRun("ambient", "succeeded");
 		board.attachRun("r1", "reviewer");
 		board.attachRun("r2", "scout");
 		board.detachRun("r1", "succeeded");
@@ -424,7 +433,15 @@ describe("task board done", () => {
 			taskBoardDigest(board.snapshot() as TaskBoardSnapshot),
 			'[Tasks] Board "Limiter" 0/2 done; on t1 Review in parallel (runs: 1 succeeded, 1 running); next t2 Docs.',
 		);
+		await tool.run({ action: "done", id: "t1", note: "Reviewed" });
+		await tool.run({ action: "plan", title: "Follow-up", tasks: ["Publish docs"] });
+		await tool.run({ action: "start", id: "t2" });
 		board.detachRun("r2", "failed");
+		strictEqual(board.snapshot()?.tasks[0]?.status, "completed");
+		strictEqual(board.snapshot()?.tasks[1]?.runs, undefined);
+		const settled = board.snapshot();
+		ok(settled);
+		match(taskBoardDigest(settled), /t1 runs: 1 succeeded, 1 failed/);
 		const listed = await tool.run({ action: "list" });
 		match(
 			listed.kind === "ok" ? listed.output : "",
@@ -437,9 +454,33 @@ describe("task board done", () => {
 		]);
 	});
 	it("opens a board when add comes before any plan", () => {
-		const board = createTaskBoardStore();
-		strictEqual(board.apply({ op: "add", tasks: ["Clamp"] }).ok, true);
-		deepStrictEqual([board.snapshot()?.title, board.snapshot()?.tasks.map((task) => task.id)], ["Tasks", ["t1"]]);
-		strictEqual(board.apply({ op: "start", id: "t9" }).ok, false);
+		const entries: unknown[] = [];
+		const board = createTaskBoardStore({
+			readEntries: () => entries,
+			appendEntry: (entry) => entries.push(ledgerEnvelope(entry, "turn")),
+		});
+		strictEqual(board.apply({ op: "add", tasks: ["Bad anchor"], after: "t9" }).ok, false);
+		strictEqual(board.snapshot(), null);
+		strictEqual(board.apply({ op: "add", tasks: ["Clamp"], origin: "user" }).ok, true);
+		const digest = createTaskBoardDigestRegistration({
+			getBoard: board.snapshot,
+			takeOperatorEdits: board.takeOperatorEdits,
+		});
+		const told = digest.evaluate({ hook: "turn_start" })[0];
+		ok(told?.kind === "inject_reminder");
+		match(told.message, /operator edited the board: added t1 "Clamp"/);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read" }), []);
+		board.invalidate();
+		strictEqual(board.snapshot()?.title, "Tasks");
+		strictEqual(board.snapshot()?.tasks[0]?.origin, "user");
+		strictEqual(board.apply({ op: "block", id: "t1", reason: "awaiting review" }).ok, true);
+		strictEqual(board.apply({ op: "plan", title: "New", tasks: ["Docs"] }).ok, true);
+		deepStrictEqual(
+			board.snapshot()?.tasks.map((task) => [task.title, task.status]),
+			[
+				["Clamp", "blocked"],
+				["Docs", "pending"],
+			],
+		);
 	});
 });

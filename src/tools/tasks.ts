@@ -269,9 +269,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		name: ToolNames.Tasks,
 		description:
 			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
-			"use add to extend an existing board, with id to insert after that row, as when a step splits. " +
-			"Each row is one checkable step, including a dispatch and its collection: runs dispatched while a row is started are recorded on it with their outcomes. " +
-			"The operator can add, reorder and drop rows too, and you are told when they do: work the board as it stands. " +
+			"add appends or inserts after id. Each row is one checkable step, including a dispatch and its collection. " +
 			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
 			"At most one done per model response. It may share the next known start and work call; never predict a result. " +
 			"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale, e.g. after a dispatch. " +

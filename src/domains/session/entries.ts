@@ -965,11 +965,20 @@ function isTaskLedgerGoal(value: unknown): value is TaskLedgerGoal {
 	if (!isString(value.id) || !isString(value.title)) return false;
 	if (!isOneOf(value.status, TASK_LEDGER_STATUSES)) return false;
 	if (value.parentGoalId !== undefined && !isNullableString(value.parentGoalId)) return false;
-	const hasPairedProvenance =
-		value.origin === "user"
-			? isString(value.userTaskId) && /^u[1-9]\d*$/.test(value.userTaskId)
-			: (value.origin === undefined || value.origin === "agent") && value.userTaskId === undefined;
-	return isOptionalString(value.description) && hasPairedProvenance;
+	if (value.origin !== undefined && value.origin !== "agent" && value.origin !== "user") return false;
+	if (
+		value.userTaskId !== undefined &&
+		!(value.origin === "user" && isString(value.userTaskId) && /^u[1-9]\d*$/.test(value.userTaskId))
+	)
+		return false;
+	return (
+		isOptionalString(value.description) &&
+		(value.runs === undefined ||
+			(Array.isArray(value.runs) &&
+				value.runs.every(
+					(run: unknown) => isRecord(run) && isString(run.id) && isString(run.agent) && isOptionalString(run.outcome),
+				)))
+	);
 }
 
 function isTaskLedgerEvidence(value: unknown): value is TaskLedgerValidationEvidence {

@@ -477,7 +477,7 @@ test("a middleware failure that escapes the runtime is reported and the turn con
 test("an open board is restated at turn start and on the 20th call that leaves it unchanged", () => {
 	let board: TaskBoardSnapshot | null = {
 		boardId: "fixture",
-		title: "Limiter fixes",
+		title: "Limiter\nfixes",
 		tasks: [
 			{ id: "t1", title: "Clamp", status: "completed" },
 			{ id: "t2", title: "Backoff", status: "active" },
@@ -495,10 +495,17 @@ test("an open board is restated at turn start and on the 20th call that leaves i
 	const stale = call();
 	const note = stale[0]?.kind === "annotate_tool_result" ? stale[0].message : "";
 	strictEqual(note.startsWith(`${line} 20 tool calls ran`), true, note);
-	// A tasks call or a changed board restarts the count; a board with nothing open says nothing.
+	// List is a call, not a change. Editing a row hidden in the digest is a change.
+	for (let i = 0; i < 19; i++) deepStrictEqual(call("tasks"), []);
+	deepStrictEqual(call("tasks"), stale);
 	for (let i = 0; i < 19; i++) call();
-	call("tasks");
+	board = {
+		...board,
+		tasks: board.tasks.map((task) => (task.status === "completed" ? { ...task, evidence: "new evidence" } : task)),
+	};
+	deepStrictEqual(call("tasks"), []);
 	for (let i = 0; i < 19; i++) deepStrictEqual(call(), []);
+	deepStrictEqual(call(), stale);
 	board = { ...board, tasks: board.tasks.map((task) => ({ ...task, status: "completed" as const })) };
 	deepStrictEqual(digest.evaluate({ hook: "turn_start" }), []);
 });

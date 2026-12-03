@@ -232,12 +232,9 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	// message of a run lands. Tool-prose first so its hard-block interruption
 	// precedes the finish-contract advisory in effect order.
 	middlewareRegistrar.registerHook(createToolProseRegistration());
-	middlewareRegistrar.registerHook(createTaskNudgeRegistration({ getBoard: () => taskBoard.snapshot() }));
+	middlewareRegistrar.registerHook(createTaskNudgeRegistration({ getBoard: taskBoard.snapshot }));
 	middlewareRegistrar.registerHook(
-		createTaskBoardDigestRegistration({
-			getBoard: () => taskBoard.snapshot(),
-			takeOperatorEdits: () => taskBoard.takeOperatorEdits(),
-		}),
+		createTaskBoardDigestRegistration({ getBoard: taskBoard.snapshot, takeOperatorEdits: taskBoard.takeOperatorEdits }),
 	);
 	const changesTree = sessionChangesTree(getCurrentSettings);
 	for (const registration of createExplorationNudgeRegistrations({

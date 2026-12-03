@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isDeepStrictEqual } from "node:util";
 import { ToolNames } from "../../core/tool-names.js";
 import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts, taskRunsSummary } from "../session/task-board.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
@@ -69,23 +70,21 @@ export function taskBoardDigest(board: TaskBoardSnapshot): string {
 	const pending = board.tasks.filter((task) => task.status === "pending");
 	const next = pending.slice(0, 2).map((task) => `${task.id} ${task.title}`);
 	const more = pending.length > next.length ? `, +${pending.length - next.length} more` : "";
+	const otherRuns = board.tasks
+		.filter((task) => task !== active && task.runs?.length)
+		.map((task) => `${task.id} ${taskRunsSummary(task)}`);
 	return (
 		`[Tasks] Board "${board.title}" ${counts.completed}/${counts.total} done; ` +
 		`${active ? `on ${active.id} ${active.title}${runs ? ` (${runs})` : ""}` : "no task started"}` +
-		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}.`
-	);
+		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}${otherRuns.length ? `; ${otherRuns.join("; ")}` : ""}.`
+	).replace(/\s+/gu, " ");
 }
 
-/**
- * Keeps an open board in the model's view. A board lived only in the result of the call that changed it, so it left
- * the window on eviction and 23 of 26 overnight boards never changed after plan. One line states it at every turn
- * start, and again on a tool result once {@link STALE_BOARD_CALLS} calls have run without the board changing, with a
- * request to reconcile it. An operator's edit of the board is told the same way, at once. All ride the uncached tail.
- */
+/** Reminders ride the uncached tail; nested calls and harness observations have no model result of their own. */
 export function createTaskBoardDigestRegistration(
 	options: CreateTaskNudgeRegistrationOptions,
 ): MiddlewareHookRegistration {
-	let seen = "";
+	let seen: TaskBoardSnapshot | null = null;
 	let calls = 0;
 	return {
 		id: "observer.task-board-digest",
@@ -93,47 +92,35 @@ export function createTaskBoardDigestRegistration(
 		hooks: ["turn_start", "after_tool"],
 		evidence: "count:calls-since-change@task-board",
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
-			const mode = input.metadata?.turnMode;
-			if (mode === "proposal" || mode === "answer") return [];
+			const start = input.hook === "turn_start";
+			const { turnMode, nested, origin } = input.metadata ?? {};
+			if (
+				turnMode === "proposal" ||
+				turnMode === "answer" ||
+				(!start && (!input.toolName || nested || origin === "harness"))
+			)
+				return [];
 			let board: TaskBoardSnapshot | null;
 			try {
 				board = options.getBoard();
 			} catch {
 				return [];
 			}
-			const direct = input.hook === "turn_start" || input.metadata?.nested !== true;
-			// The board is shared: the operator's drop, reorder or added step reaches the model on the next turn start or
-			// tool result, whichever comes first, even when it closed the last open row.
-			const edits = board !== null && direct ? (options.takeOperatorEdits?.() ?? []) : [];
-			if (board === null || (openTasks(board).length === 0 && edits.length === 0)) return [];
-			const digest = taskBoardDigest(board);
-			if (edits.length > 0) {
-				seen = digest;
-				calls = 0;
-				const message = `${digest} The operator edited the board: ${edits.join("; ")}. Work the board as it now stands.`;
-				return input.hook === "turn_start"
-					? [{ kind: "inject_reminder", severity: "info", message }]
-					: [{ kind: "annotate_tool_result", severity: "info", message }];
-			}
-			if (input.hook === "turn_start" || input.toolName === ToolNames.Tasks || digest !== seen) {
-				seen = digest;
-				calls = 0;
-				return input.hook === "turn_start" ? [{ kind: "inject_reminder", severity: "info", message: digest }] : [];
-			}
-			// A nested gateway capability is the same call the outer occurrence reports.
-			if (!direct) return [];
-			calls += 1;
-			if (calls < STALE_BOARD_CALLS) return [];
+			// The store returns the same immutable snapshot on reads; equal-content writes aren't progress either.
+			const changed = board !== seen && !isDeepStrictEqual(board, seen);
+			seen = board;
+			if (start || changed) calls = 0;
+			if (!board) return [];
+			const edits = options.takeOperatorEdits?.() ?? [];
+			if (!edits.length && !start && (changed || ++calls < STALE_BOARD_CALLS)) return [];
 			calls = 0;
-			return [
-				{
-					kind: "annotate_tool_result",
-					severity: "info",
-					message:
-						`${digest} ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, ` +
-						"add steps the work revealed and drop moot ones.",
-				},
-			];
+			if (!edits.length && !openTasks(board).length) return [];
+			let message = taskBoardDigest(board);
+			if (edits.length)
+				message += ` The operator edited the board: ${edits.join("; ").replace(/\s+/gu, " ")}. Work the board as it now stands.`;
+			else if (!start)
+				message += ` ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, add steps the work revealed and drop moot ones.`;
+			return [{ kind: start ? "inject_reminder" : "annotate_tool_result", severity: "info", message }];
 		},
 	};
 }
