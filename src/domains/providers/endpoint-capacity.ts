@@ -35,7 +35,7 @@ const COPILOT_SDK_KEY_PREFIX = `${COPILOT_SDK_RUNTIME}://`;
  * refused every dispatch from a Copilot chat to a Copilot worker: the
  * foreground stream held the only slot (TC-1 QL1).
  */
-const COPILOT_SDK_DEFAULT_CONCURRENCY = 4;
+const COPILOT_SDK_DEFAULT_CONCURRENCY = 16;
 
 export interface EndpointCapacity {
 	key: string;
@@ -168,7 +168,7 @@ export interface EndpointCapacityInput {
  *   2. A probe this process ran.
  *   3. A probe a previous process ran and persisted, still inside its
  *      staleness bound and still describing the same runtime.
- *   4. The runtime default: four requests for a copilot-sdk connection, else
+ *   4. The runtime default: sixteen requests for a copilot-sdk connection, else
  *      the conservative local-native default of one slot.
  *
  * Steps 2 and 3 answer with the same number for the same server, so a dispatch

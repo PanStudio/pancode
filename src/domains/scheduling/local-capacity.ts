@@ -47,7 +47,7 @@ export interface HostCapacityFacts {
  * Upper bound for `auto`, and the global pool under `auto`. Inference is bounded
  * separately by per-endpoint slot limits, so this caps process fan-out only.
  */
-export const AUTO_MAX_WORKERS = 8;
+export const AUTO_MAX_WORKERS = 16;
 
 /**
  * Planning estimate per worker process. Observed worker RSS is 160 to 270 MB,

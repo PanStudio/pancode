@@ -2728,9 +2728,14 @@ test("a default copilot-sdk target admits workers beside the foreground turn, an
 		1,
 	);
 	const capacity = endpointCapacityFor({ connection: { id: "copilot", runtime: "copilot-sdk" }, runtime }, {});
-	ok(capacity !== null && capacity.limit >= 3, "the foreground turn plus two workers fit by default");
+	ok(capacity !== null, "copilot-sdk resolves a default capacity");
+	strictEqual(capacity.limit, 16, "copilot-sdk defaults to sixteen concurrent requests");
 	const controller = createCapacityAdmissionController({
-		limits: () => ({ global: 8, nodes: { local: 8 }, endpoints: { [capacity.key]: capacity.limit } }),
+		limits: () => ({
+			global: capacity.limit,
+			nodes: { local: capacity.limit },
+			endpoints: { [capacity.key]: capacity.limit },
+		}),
 	});
 	const foreground = [registerForegroundStream(capacity.key)];
 	try {
@@ -2738,7 +2743,7 @@ test("a default copilot-sdk target admits workers beside the foreground turn, an
 			controller.admit({ assignmentId, nodeId: "local", endpointKey: capacity.key });
 		const workers = [];
 		for (let index = 1; index < capacity.limit; index += 1) workers.push(await admit(`worker-${index}`));
-		ok(workers.length >= 2);
+		strictEqual(workers.length, 15);
 		// A full endpoint that a worker lease shares frees on its own, so the next worker queues behind it.
 		let settled = false;
 		const queued = admit("one-too-many").finally(() => {
@@ -2754,7 +2759,7 @@ test("a default copilot-sdk target admits workers beside the foreground turn, an
 		while (foreground.length < capacity.limit) foreground.push(registerForegroundStream(capacity.key));
 		await rejects(admit("behind-foreground"), (error: unknown) => {
 			ok(error instanceof Error);
-			match(error.message, /set maxConcurrentRequests on connection 'copilot' above its default of \d+/u);
+			match(error.message, /set maxConcurrentRequests on connection 'copilot' above its default of 16/u);
 			return true;
 		});
 	} finally {
