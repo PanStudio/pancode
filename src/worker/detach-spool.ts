@@ -104,10 +104,17 @@ function writeAll(fd: number, text: string): void {
 	for (let off = 0; off < buf.length; ) off += writeSync(fd, buf, off, buf.length - off);
 }
 
-function touchMtime(path: string, at: Date | number = new Date()): void {
+/** Run a non-fatal spool teardown or signal call whose failure is expected when the spool or process is already gone. */
+function ignoreFailure(fn: () => void): void {
 	try {
-		utimesSync(path, at, at);
-	} catch {}
+		fn();
+	} catch {
+		// Expected during concurrent spool removal, closed fds, or an already-exited process.
+	}
+}
+
+function touchMtime(path: string, at: Date | number = new Date()): void {
+	ignoreFailure(() => utimesSync(path, at, at));
 }
 
 function mtimeAgeMs(path: string): number | null {
@@ -231,21 +238,14 @@ export function openWorkerDetachSpool(opts: {
 	let lastAttachLiveAt = Number.NEGATIVE_INFINITY;
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
 	const closeFds = (): void => {
-		for (const fd of [bulkFd, stderrFd]) {
-			if (fd !== null) {
-				try {
-					closeSync(fd);
-				} catch {}
-			}
-		}
+		for (const fd of [bulkFd, stderrFd]) if (fd !== null) ignoreFailure(() => closeSync(fd));
 		bulkFd = null;
 		stderrFd = null;
 	};
 	const appendStderr = (text: string): void => {
 		if (broken || stderrFd === null || text.length === 0) return;
-		try {
-			writeAll(stderrFd, text);
-		} catch {}
+		const fd = stderrFd;
+		ignoreFailure(() => writeAll(fd, text));
 	};
 
 	return {
@@ -350,7 +350,9 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	try {
 		assertOwnedSpoolDir(paths.dir);
 		meta = readMeta(paths.meta);
-	} catch {}
+	} catch {
+		// Missing, non-directory, or foreign-owned spool falls through to refuse below.
+	}
 	if (meta === null) return refuse(`no spool found for run '${runId}'`);
 	if (!tokensMatch(token, meta.tokenSha256)) return refuse("invalid token");
 
@@ -366,9 +368,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 				ackGate.resolve?.();
 				continue;
 			}
-			try {
-				writeAll(inboxFd, `${line}\n`);
-			} catch {}
+			ignoreFailure(() => writeAll(inboxFd, `${line}\n`));
 		}
 		stdinClosed = true;
 		ackGate.resolve?.();
@@ -440,9 +440,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	} finally {
 		clearInterval(hb);
 		rl.close();
-		try {
-			closeSync(inboxFd);
-		} catch {}
+		ignoreFailure(() => closeSync(inboxFd));
 	}
 }
 
@@ -484,14 +482,10 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 		process.stderr.write(`[worker] reap refused: live attach active for run '${runId}'\n`);
 		return 1;
 	}
-	try {
-		process.kill(target, "SIGTERM");
-	} catch {}
+	ignoreFailure(() => process.kill(target, "SIGTERM"));
 	for (let i = 0; i < 60 && anyAlive(); i += 1) await sleep(50);
 	if (anyAlive()) {
-		try {
-			process.kill(target, "SIGKILL");
-		} catch {}
+		ignoreFailure(() => process.kill(target, "SIGKILL"));
 		await sleep(200);
 	}
 	if (anyAlive()) return 1;

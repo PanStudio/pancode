@@ -986,3 +986,25 @@ it("filters sessionWorkerRows by currentSessionId so /new drops prior-session fa
 		projection.stop();
 	}
 });
+
+it("marks settled in-process fleet plans as earlier after session switch (257)", () => {
+	const bus = createTelemetryHub();
+	const projection = createTelemetryProjection(bus, {});
+	let activeSessionId: string | null = "session-a";
+	const store = createDispatchBoardStore(projection, undefined, undefined, undefined, () => activeSessionId);
+	try {
+		store.plans.start("plan-old", {
+			name: "build-review",
+			waves: [{ wave: 1, steps: [{ stepId: "s1", kind: "code", commandId: "test", argv: ["pnpm", "test"] }] }],
+		} as never);
+		store.plans.fail("plan-old", "failed in session-a");
+		activeSessionId = "session-b";
+		deepStrictEqual(
+			store.rows().map((r) => [r.runId, r.earlier]),
+			[["plan-old", true]],
+		);
+	} finally {
+		store.unsubscribe();
+		projection.stop();
+	}
+});

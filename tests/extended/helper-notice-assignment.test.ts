@@ -183,3 +183,52 @@ test("context reduction status uses the footer while errors retain transcript ev
 	ok(["finish.unverified", "finish.coverage-unverified", "finish.assessed"].every((key) => dismissed.includes(key)));
 	projection.dispose();
 });
+
+test("failover on an adopted live run settles its card across fork/resume (257)", () => {
+	const bus = createTelemetryHub();
+	const noop = (): void => undefined;
+	let sessionId: string | null = "session-a";
+	const subscriptions = createInteractiveSubscriptions({
+		bus,
+		getSessionId: () => sessionId,
+		refreshFooter: noop,
+		renderTaskIsland: noop,
+		renderContextIsland: noop,
+		requestRender: noop,
+		notify: noop,
+	});
+	try {
+		const userWorker = { ...identity, agentAudience: "base" as const, requestOrigin: "user" as const };
+		bus.emit("run.started", {
+			...userWorker,
+			runId: "r1",
+			sessionId: "session-a",
+			pid: null,
+			assignmentId: "r1",
+			attempt: 0,
+		});
+		bus.emit("session.reattached", { sessionId: "session-a2", via: "resume", at: Date.now() });
+		sessionId = "session-a2";
+		subscriptions.workers.reset();
+		const adopted = subscriptions.workers.adopt("r1");
+		ok(adopted);
+		bus.emit("run.started", {
+			...userWorker,
+			runId: "r2",
+			sessionId: "session-a",
+			pid: null,
+			assignmentId: "r1",
+			attempt: 1,
+		});
+		bus.emit("run.completed", {
+			...userWorker,
+			runId: "r2",
+			sessionId: "session-a",
+			outcome: "succeeded",
+			lineage: { rootRunId: "r1", parentRunId: null, attempt: 1, depth: 0 },
+		} as never);
+		ok(adopted.runId === "r2" && adopted.result && !adopted.result.stillRunning);
+	} finally {
+		subscriptions.dispose();
+	}
+});

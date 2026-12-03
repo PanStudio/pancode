@@ -7,6 +7,7 @@ import { isDevVersion, readPancodeVersionLabel } from "../../src/core/build-info
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { JobRecord } from "../../src/core/job-types.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import {
 	resolveModelRuntimeCapabilitiesForProviders,
 	thinkingLevelDisplayWord,
@@ -1328,5 +1329,24 @@ test("the launchpad holds a stable orientation view however long the welcome sta
 	for (const minutes of [1, 5, 60]) {
 		clock += minutes * 60_000;
 		strictEqual(rows(component, 200).join("\n"), first, `after ${minutes} more minutes`);
+	}
+});
+
+test("resetForNewSession clears ended notices and ignores foreign compaction stops (257)", () => {
+	const bus = createTelemetryHub();
+	let activeSession = "session-a";
+	const { presentation: built } = presentation({ bus, getSessionId: () => activeSession });
+	try {
+		bus.emit(
+			"compaction.ended",
+			{ trigger: "auto", at: Date.now(), outcome: "cancelled" },
+			{ sessionId: "session-other", agent: { role: "main", id: "main" } },
+		);
+		strictEqual(built.harnessFacts.activity().lastCompactionStop, null);
+		activeSession = "session-b";
+		built.resetForNewSession();
+		deepStrictEqual(built.notifications.ended(), []);
+	} finally {
+		built.dispose();
 	}
 });
