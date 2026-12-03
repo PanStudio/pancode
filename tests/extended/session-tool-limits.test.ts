@@ -69,7 +69,6 @@ function limitedChatLoop(sessionToolLimits: SessionToolLimits) {
 		flushAppends: () => {},
 		replaceEntries: () => {},
 		tree: () => ({ leafId: null, nodes: [] }),
-		pendingCreate: () => null,
 		leafId: () => null,
 	} as unknown as SessionContract;
 	return createChatLoop({
