@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, describe, it, test } from "node:test";
+import { after, before, describe, it, type TestContext, test } from "node:test";
 import type { ExtensionCompletionRequest } from "@pancode/sdk/extension";
 import {
 	capabilityEnvelope,
@@ -87,6 +87,9 @@ import {
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 type Faux = ReturnType<typeof registerEngineFauxProvider>;
+const runtimeV2 = { api: 2, entrypoint: "extension.mjs" };
+const binaryMetadata = { version: "1.0.0", license: "MIT", homepage: "https://example.invalid" };
+const installed = (root: string) => listInstalledExtensions(readServedPlugins, root, { all: true });
 
 const answer = (text: string, stopReason: "stop" | "length" = "stop") => ({
 	role: "assistant" as const,
@@ -154,7 +157,7 @@ function binding(workspace: string, overrides: Partial<ExtensionServiceBinding> 
 		scope: "user",
 		sessionId: "s1",
 		workspace,
-		declaration: parseExtensionRuntimeV2({ api: 2, entrypoint: "extension.mjs", services: services() }),
+		declaration: parseExtensionRuntimeV2({ ...runtimeV2, services: services() }),
 		readOnly: () => false,
 		...overrides,
 	};
@@ -176,37 +179,51 @@ const ask = (text: string, maxOutputTokens = 200): ExtensionCompletionRequest =>
 });
 const live = () => new AbortController().signal;
 
-test("a model call with no assignment names the command that assigns one, and reaches no provider", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
+async function scratchDir(t: TestContext, prefix = "pancode-ext-services-") {
+	const env = await isolatePancodeEnv(prefix);
 	t.after(() => env.restore());
-	const { faux, providers } = fixtureRoutes();
-	const host = createExtensionHostServices({ providers, assignment: () => undefined });
+	return env.dir;
+}
+
+async function modelFixture(t: TestContext, compat?: object) {
+	const dir = await scratchDir(t);
+	const routes = fixtureRoutes(compat);
+	const bound = (overrides?: Partial<ExtensionServiceBinding>) => binding(dir, overrides);
+	const host = (deps: ExtensionHostServicesDeps) => {
+		const { complete } = createExtensionHostServices({ providers: routes.providers, ...deps });
+		ok(complete, "model service is available on the host");
+		return (request: ExtensionCompletionRequest, serviceBinding = bound()) => complete(serviceBinding, request, live());
+	};
+	const assignedHost = (deps: ExtensionHostServicesDeps = {}) => host({ assignment: assignedNow(routes), ...deps });
+	return { dir, faux: routes.faux, connection: routes.connection, bound, host, assignedHost };
+}
+
+test("a model call with no assignment names the command that assigns one, and reaches no provider", async (t) => {
+	const { faux, host } = await modelFixture(t);
+	const complete = host({ assignment: () => undefined });
 	await rejects(
-		host.complete?.(binding(env.dir), ask("hi"), live()) ?? Promise.resolve(),
+		complete(ask("hi")),
 		/no model is assigned to extension scribe; run pancode extensions services scribe --model <connection>\/<model>/u,
 	);
 	equal(faux.state.callCount, 0);
 });
 
 test("an attended host asks which model to assign once, and a declined ask keeps the call refused", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const { faux, providers } = fixtureRoutes();
+	const { faux, host, bound } = await modelFixture(t);
 	faux.setResponses([answer("chosen"), answer("again")]);
 	const offered: string[][] = [];
 	let pick = "Keep it unavailable";
-	const host = createExtensionHostServices({
-		providers,
+	const complete = host({
 		ask: async (questions) => {
 			offered.push(questions[0]?.options.map((option) => option.label) ?? []);
 			return { answers: [{ options: [pick] }] };
 		},
 	});
-	const dev = binding(env.dir, { scope: "dev" });
-	await rejects(host.complete?.(dev, ask("hi"), live()) ?? Promise.resolve(), /no model is assigned/u);
+	const dev = bound({ scope: "dev" });
+	await rejects(complete(ask("hi"), dev), /no model is assigned/u);
 	pick = "fixture/chat";
-	equal((await host.complete?.(dev, ask("hi"), live()))?.text, "chosen");
-	equal((await host.complete?.(dev, ask("hi"), live()))?.text, "again");
+	equal((await complete(ask("hi"), dev)).text, "chosen");
+	equal((await complete(ask("hi"), dev)).text, "again");
 	deepStrictEqual(offered, [
 		["fixture/chat", "Keep it unavailable"],
 		["fixture/chat", "Keep it unavailable"],
@@ -214,22 +231,15 @@ test("an attended host asks which model to assign once, and a declined ask keeps
 });
 
 test("two calls that together exceed the session budget: exactly one runs", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const routes = fixtureRoutes();
-	const { faux, providers } = routes;
+	const { faux, assignedHost, bound } = await modelFixture(t);
 	faux.setResponses([answer("one"), answer("two")]);
 	const declaration = parseExtensionRuntimeV2({
-		api: 2,
-		entrypoint: "extension.mjs",
+		...runtimeV2,
 		services: services({ model: { sessionTokens: 300, maxOutputTokens: 200 } }),
 	});
-	const host = createExtensionHostServices({ providers, assignment: assignedNow(routes) });
-	const bound = binding(env.dir, { declaration });
-	const settled = await Promise.allSettled([
-		host.complete?.(bound, ask("first"), live()),
-		host.complete?.(bound, ask("second"), live()),
-	]);
+	const complete = assignedHost();
+	const budgeted = bound({ declaration });
+	const settled = await Promise.allSettled([complete(ask("first"), budgeted), complete(ask("second"), budgeted)]);
 	deepStrictEqual(
 		settled.map((entry) => entry.status),
 		["fulfilled", "rejected"],
@@ -239,71 +249,60 @@ test("two calls that together exceed the session budget: exactly one runs", asyn
 });
 
 test("spent budget carries across calls, and an over-budget call is refused before any provider request", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const routes = fixtureRoutes();
-	const { faux, providers } = routes;
+	const { faux, assignedHost, bound } = await modelFixture(t);
 	// The faux provider reports usage from the text it streams: about a token for every four characters.
 	faux.setResponses([answer("x".repeat(3200), "length")]);
-	const host = createExtensionHostServices({ providers, assignment: assignedNow(routes) });
-	const first = await host.complete?.(binding(env.dir), ask("draft"), live());
+	const complete = assignedHost();
+	const first = await complete(ask("draft"));
 	ok(first);
 	equal(first.stopReason, "length");
 	const spent = first.usage.inputTokens + first.usage.outputTokens;
 	ok(spent < 1000 && spent + 200 > 1000, `the reply spent ${spent} of the 1000 budget`);
-	await rejects(host.complete?.(binding(env.dir), ask("again"), live()) ?? Promise.resolve(), /model budget refused/u);
+	await rejects(complete(ask("again")), /model budget refused/u);
 	equal(faux.state.callCount, 1, "the refusal came before any provider request");
 	// The budget is the session's: another session starts with its own.
 	faux.setResponses([answer("fresh")]);
-	equal((await host.complete?.(binding(env.dir, { sessionId: "s2" }), ask("third"), live()))?.text, "fresh");
+	equal((await complete(ask("third"), bound({ sessionId: "s2" }))).text, "fresh");
 });
 
 test("a route that moved since the operator approved it needs approval again", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const routes = fixtureRoutes();
-	const { faux, providers, connection } = routes;
-	const host = createExtensionHostServices({ providers, assignment: assignedNow(routes) });
+	const { faux, connection, assignedHost } = await modelFixture(t);
+	const complete = assignedHost();
 	connection.url = "https://elsewhere.invalid/v1";
 	await rejects(
-		host.complete?.(binding(env.dir), ask("hi"), live()) ?? Promise.resolve(),
+		complete(ask("hi")),
 		/approval needed again: fixture\/chat now resolves to .*elsewhere.*; run pancode extensions services scribe/u,
 	);
 	equal(faux.state.callCount, 0);
 });
 
 test("a route that refuses a sampler runs the call at its default temperature", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const routes = fixtureRoutes({ supportsTemperature: false });
+	const { faux, assignedHost } = await modelFixture(t, { supportsTemperature: false });
 	const sent: Array<number | undefined> = [];
-	routes.faux.setResponses([
+	faux.setResponses([
 		(_context: unknown, options: { temperature?: number } | undefined) => {
 			sent.push(options?.temperature);
 			return answer("plain");
 		},
 	]);
-	const host = createExtensionHostServices({ providers: routes.providers, assignment: assignedNow(routes) });
-	equal((await host.complete?.(binding(env.dir), { ...ask("hi"), temperature: 0.4 }, live()))?.text, "plain");
+	const complete = assignedHost();
+	equal((await complete({ ...ask("hi"), temperature: 0.4 })).text, "plain");
 	deepStrictEqual(sent, [undefined]);
 });
 
 test("a completion is journaled in the session and attributed to the extension", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const routes = fixtureRoutes();
-	const { faux, providers } = routes;
+	const { dir, faux, bound, assignedHost } = await modelFixture(t);
 	faux.setResponses([answer("noted")]);
 	const sessionId = "ext-journal";
 	const session = {
-		current: () => ({ id: sessionId, cwd: env.dir, cwdHash: "ext-journal-repo" }),
+		current: () => ({ id: sessionId, cwd: dir, cwdHash: "ext-journal-repo" }),
 	} as unknown as SessionContract;
 	const journals = createSessionJournals(pancodeStateDir(), () => {
 		throw new Error("fixture journal unavailable");
 	});
 	const telemetry = { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract;
-	const host = createExtensionHostServices({ providers, telemetry, session, assignment: assignedNow(routes) });
-	const reply = await host.complete?.(binding(env.dir, { sessionId }), { system: "terse", ...ask("note it") }, live());
+	const complete = assignedHost({ telemetry, session });
+	const reply = await complete({ system: "terse", ...ask("note it") }, bound({ sessionId }));
 	ok(reply);
 	await journals.flush();
 	const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), sessionId));
@@ -320,9 +319,7 @@ test("a completion is journaled in the session and attributed to the extension",
 });
 
 test("a put to an approved tag records the extension as its actor; anything else is refused", async (t) => {
-	const env = await isolatePancodeEnv("pancode-ext-services-");
-	t.after(() => env.restore());
-	const workspace = path.join(env.dir, "workspace");
+	const workspace = path.join(await scratchDir(t), "workspace");
 	mkdirSync(workspace);
 	const source = path.join(workspace, "draft.md");
 	writeFileSync(source, "draft one\n");
@@ -365,7 +362,7 @@ test("a put to an approved tag records the extension as its actor; anything else
 
 test("adding either service, raising the budget or adding a tag is envelope growth", () => {
 	const envelope = (value: Record<string, unknown> | undefined) =>
-		capabilityEnvelope(parseExtensionRuntimeV2({ api: 2, entrypoint: "extension.mjs", services: value }));
+		capabilityEnvelope(parseExtensionRuntimeV2({ ...runtimeV2, services: value }));
 	const base = envelope(undefined);
 	const both = envelope(services());
 	deepStrictEqual(envelopeGrowth(base, both), [
@@ -374,39 +371,32 @@ test("adding either service, raising the budget or adding a tag is envelope grow
 		"writes store tags: drafts",
 	]);
 	deepStrictEqual(envelopeGrowth(both, both), []);
-	deepStrictEqual(
-		envelopeGrowth(
-			both,
-			envelope(
-				services({
-					model: { sessionTokens: 2000, maxOutputTokens: 400 },
-					store: { read: ["refs", "notes"], write: ["drafts", "out"] },
-				}),
-			),
-		),
-		[
-			"a larger model budget (2000 tokens a session, approved 1000)",
-			"longer model replies (400 tokens, approved 200)",
-			"reads store tags: notes",
-			"writes store tags: out",
-		],
+	const expanded = envelope(
+		services({
+			model: { sessionTokens: 2000, maxOutputTokens: 400 },
+			store: { read: ["refs", "notes"], write: ["drafts", "out"] },
+		}),
 	);
+	deepStrictEqual(envelopeGrowth(both, expanded), [
+		"a larger model budget (2000 tokens a session, approved 1000)",
+		"longer model replies (400 tokens, approved 200)",
+		"reads store tags: notes",
+		"writes store tags: out",
+	]);
 });
 
 test("a bare alias, a program, a changed pin, a program's new key, a global key and the pane are envelope growth", () => {
 	const program = (name: string, version: string, sha: string, env: string[]) => ({
+		...binaryMetadata,
 		name,
 		version,
-		license: "MIT",
-		homepage: "https://example.invalid",
 		env,
 		downloads: { "linux-x64": { url: "https://example.invalid/p", sha256: sha.repeat(64) } },
 	});
 	const envelope = (extra: Record<string, unknown>) =>
 		capabilityEnvelope(
 			parseExtensionRuntimeV2({
-				api: 2,
-				entrypoint: "extension.mjs",
+				...runtimeV2,
 				commands: [{ name: "play", description: "play" }],
 				...extra,
 			}),
@@ -461,30 +451,27 @@ const runtimeSource = `export default (api) => {
 };
 `;
 
-/** Installs `scribe` for the user, with the services it declares, in a scratch home; returns the workspace. */
-function installScribe(dir: string, declared: Record<string, unknown> | undefined): string {
-	const root = path.join(dir, "source");
+/** Install a real user extension and return its scratch workspace. */
+function installUserFixture(
+	dir: string,
+	fixture: {
+		id: string;
+		description: string;
+		runtime: Record<string, unknown>;
+		source: string;
+		sourceDir?: string;
+		files?: Record<string, string>;
+	},
+) {
+	const { id, description, runtime } = fixture;
+	const root = path.join(dir, fixture.sourceDir ?? id);
 	const cwd = path.join(dir, "workspace");
-	process.env.HOME = dir;
 	mkdirSync(root);
 	mkdirSync(cwd);
-	writeFileSync(path.join(cwd, "draft.md"), "from the runtime\n");
-	writeFileSync(
-		path.join(root, "pancode-extension.json"),
-		JSON.stringify({
-			id: "scribe",
-			version: "1.0.0",
-			description: "Writes with a model",
-			runtime: {
-				api: 2,
-				entrypoint: "extension.mjs",
-				commands: ["members", "write", "hang", "leave", "drop"].map((name) => ({ name, description: name })),
-				permissions: { fs: { read: ["workspace"] } },
-				...(declared ? { services: declared } : {}),
-			},
-		}),
-	);
-	writeFileSync(path.join(root, "extension.mjs"), runtimeSource);
+	for (const [file, text] of Object.entries(fixture.files ?? {})) writeFileSync(path.join(cwd, file), text);
+	const manifest = { id, version: "1.0.0", description, runtime: { ...runtimeV2, ...runtime } };
+	writeFileSync(path.join(root, "pancode-extension.json"), JSON.stringify(manifest));
+	writeFileSync(path.join(root, runtimeV2.entrypoint), fixture.source);
 	ok(installExtension(root, { cwd, scope: "user" }).extension?.loadable);
 	return cwd;
 }
@@ -498,19 +485,39 @@ async function inWorkspace(t: { after(fn: () => unknown): void }, declared: Reco
 		process.chdir(previous);
 		env.restore();
 	});
-	const cwd = installScribe(env.dir, declared);
+	process.env.HOME = env.dir;
+	const cwd = installUserFixture(env.dir, {
+		id: "scribe",
+		description: "Writes with a model",
+		sourceDir: "source",
+		source: runtimeSource,
+		files: { "draft.md": "from the runtime\n" },
+		runtime: {
+			commands: ["members", "write", "hang", "leave", "drop"].map((name) => ({ name, description: name })),
+			permissions: { fs: { read: ["workspace"] } },
+			...(declared ? { services: declared } : {}),
+		},
+	});
 	process.chdir(cwd);
 	return { cwd, cleanup };
 }
 
-function attended(serviceHost: ExtensionServiceHost): OperatorExtensions {
-	return new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		services: serviceHost,
+async function startAttended(
+	cleanup: Array<() => Promise<void>>,
+	services: ExtensionServiceHost,
+	onDiagnostic?: (line: string) => void,
+) {
+	const operator = new OperatorExtensions({
+		list: installed,
+		services,
 		context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
 		isIdle: () => true,
 		onlyId: "scribe",
+		...(onDiagnostic ? { onDiagnostic } : {}),
 	});
+	cleanup.push(() => operator.dispose());
+	equal((await operator.reload("startup")).status, "committed");
+	return operator;
 }
 
 const invoke = (operator: OperatorExtensions, command: string, args = "", signal = live()) =>
@@ -518,30 +525,17 @@ const invoke = (operator: OperatorExtensions, command: string, args = "", signal
 
 test("a runtime that declares no services gets no service members", async (t) => {
 	const { cleanup } = await inWorkspace(t, undefined);
-	const operator = attended(createExtensionHostServices({}));
-	cleanup.push(() => operator.dispose());
-	equal((await operator.reload("startup")).status, "committed");
+	const operator = await startAttended(cleanup, createExtensionHostServices({}));
 	equal((await invoke(operator, "members")).text, "undefined undefined");
 });
 
 test("a refused call the handler never awaited is reported once and the runtime keeps serving", async (t) => {
 	const { cleanup } = await inWorkspace(t, undefined);
 	const diagnostics: string[] = [];
-	const operator = new OperatorExtensions({
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-		services: createExtensionHostServices({}),
-		context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
-		isIdle: () => true,
-		onlyId: "scribe",
-		onDiagnostic: (line) => diagnostics.push(line),
-	});
-	cleanup.push(() => operator.dispose());
-	equal((await operator.reload("startup")).status, "committed");
-	equal((await invoke(operator, "drop")).text, "dropped");
-	equal((await invoke(operator, "drop")).text, "dropped");
-	equal((await invoke(operator, "drop", "null-proto")).text, "dropped");
-	equal((await invoke(operator, "drop", "ansi")).text, "dropped");
-	equal((await invoke(operator, "drop", "multiline")).text, "dropped");
+	const operator = await startAttended(cleanup, createExtensionHostServices({}), (line) => diagnostics.push(line));
+	for (const args of ["", "", "null-proto", "ansi", "multiline"]) {
+		equal((await invoke(operator, "drop", args)).text, "dropped", args);
+	}
 	for (let spin = 0; spin < 50 && diagnostics.length < 4; spin++)
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	equal((await invoke(operator, "members")).text, "undefined undefined");
@@ -571,9 +565,7 @@ test("the runtime's ending request and its disposal both abort a model call in f
 				});
 			}),
 	};
-	const operator = attended(serviceHost);
-	cleanup.push(() => operator.dispose());
-	equal((await operator.reload("startup")).status, "committed");
+	const operator = await startAttended(cleanup, serviceHost);
 	let running = waiting();
 	equal((await invoke(operator, "leave")).text, "left");
 	await running;
@@ -606,16 +598,14 @@ test("the noninteractive host completes and puts the same as the attended one", 
 		}),
 	);
 
-	const operator = attended(createExtensionHostServices({ providers }));
-	cleanup.push(() => operator.dispose());
-	equal((await operator.reload("startup")).status, "committed");
+	const operator = await startAttended(cleanup, createExtensionHostServices({ providers }));
 	equal((await invoke(operator, "write", "go")).text, "attended 17");
 	await operator.dispose();
 
 	const notices: string[] = [];
 	const host = startExtensionHost({
 		mode: "headless",
-		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		list: installed,
 		runtimeHooks: createExtensionRuntimeHookBridge(),
 		bus: createTelemetryHub(),
 		chat: { isStreaming: () => false, turnPreparation: () => ({ phase: "idle", since: 0 }), onEvent: () => () => {} },
@@ -649,10 +639,8 @@ const BINARY = "pancode-pane-fixture";
 
 function paneBinary(): ExtensionBinaryDeclaration {
 	return {
+		...binaryMetadata,
 		name: BINARY,
-		version: "1.0.0",
-		license: "MIT",
-		homepage: "https://example.invalid",
 		env: ["FIXTURE_HOME"],
 		downloads: {},
 		documents: [],
@@ -793,40 +781,39 @@ describe("extension pane service", () => {
 	});
 
 	it("refuses what the manifest did not declare and anything outside the store", async () => {
-		const host = createExtensionPaneHost({ mux: () => fakeMux().mux, press: () => undefined, changed: () => undefined });
+		const withMux = (mux: () => MuxContract | null) =>
+			createExtensionPaneHost({ mux, press: () => undefined, changed: () => undefined });
+		const host = withMux(() => fakeMux().mux);
 		const music = owner("music");
-		await rejects(host.call(music, "open", { binary: "sh" }), /pane binary 'sh' is not declared/u);
-		await rejects(
-			host.call(music, "open", { binary: BINARY, env: { LD_PRELOAD: "x" } }),
-			/does not declare the environment key LD_PRELOAD/u,
-		);
-		await rejects(
-			host.call(music, "open", { binary: BINARY, tap: { file: "../escape", action: "toggle" } }),
-			/inside the extension's store/u,
-		);
+		const open = (fields: Record<string, unknown> = {}, pane = host) =>
+			pane.call(music, "open", { binary: BINARY, ...fields });
+		const tap = (file: string) => open({ tap: { file, action: "toggle" } });
+		await rejects(open({ binary: "sh" }), /pane binary 'sh' is not declared/u);
+		await rejects(open({ env: { LD_PRELOAD: "x" } }), /does not declare the environment key LD_PRELOAD/u);
+		await rejects(tap("../escape"), /inside the extension's store/u);
 		const victim = path.join(root, "victim.txt");
 		writeFileSync(victim, "keep-me");
 		symlinkSync(victim, path.join(music.storeDir, "escape-link"));
-		await rejects(
-			host.call(music, "open", { binary: BINARY, tap: { file: "escape-link", action: "toggle" } }),
-			/symbolic link/u,
-		);
+		await rejects(tap("escape-link"), /symbolic link/u);
 		strictEqual(readFileSync(victim, "utf8"), "keep-me");
 		symlinkSync(path.join(root, "dangling-target"), path.join(music.storeDir, "dangling-link"));
-		await rejects(
-			host.call(music, "open", { binary: BINARY, tap: { file: "dangling-link", action: "toggle" } }),
-			/symbolic link/u,
-		);
+		await rejects(tap("dangling-link"), /symbolic link/u);
 		strictEqual(existsSync(path.join(root, "dangling-target")), false);
-		await rejects(host.call(music, "open", { binary: BINARY, rows: 40 }), /rows must be a whole number from 1 to 24/u);
-		const none = createExtensionPaneHost({
-			mux: () => fakeMux({ available: false }).mux,
-			press: () => undefined,
-			changed: () => undefined,
-		});
-		await rejects(none.call(music, "open", { binary: BINARY }), /terminal panes are not available \(not inside herdr\)/u);
-		const headless = createExtensionPaneHost({ mux: () => null, press: () => undefined, changed: () => undefined });
-		await rejects(headless.call(music, "open", { binary: BINARY }), /no pane host/u);
+		await rejects(open({ rows: 40 }), /rows must be a whole number from 1 to 24/u);
+		await rejects(
+			open(
+				{},
+				withMux(() => fakeMux({ available: false }).mux),
+			),
+			/terminal panes are not available \(not inside herdr\)/u,
+		);
+		await rejects(
+			open(
+				{},
+				withMux(() => null),
+			),
+			/no pane host/u,
+		);
 	});
 
 	it("takes the slot from the View dock and from another extension's pane", async () => {
@@ -928,10 +915,9 @@ describe("extension binaries service", () => {
 	});
 
 	it("installs only bytes matching the pinned sha256 and runs the pin in the store with declared keys", async () => {
-		const wrong = await installPackBinaries("fixture", [binary("0".repeat(64))], {
-			fetch: async () => script,
-			mirror: null,
-		});
+		const install = (pin: ExtensionBinaryDeclaration) =>
+			installPackBinaries("fixture", [pin], { fetch: async () => script, mirror: null });
+		const wrong = await install(binary("0".repeat(64)));
 		strictEqual(wrong[0]?.ok, false);
 		strictEqual(/checksum mismatch/u.test(wrong[0]?.message ?? ""), true);
 
@@ -939,20 +925,22 @@ describe("extension binaries service", () => {
 		const missing = packBinaryPath("fixture", pinned);
 		strictEqual("reason" in missing && /pancode hub install extension:fixture/u.test(missing.reason), true);
 		strictEqual("reason" in missing && /pancode programs install/u.test(missing.reason), false);
-		const [installed] = await installPackBinaries("fixture", [pinned], { fetch: async () => script, mirror: null });
+		const [installed] = await install(pinned);
 		strictEqual(installed?.ok, true);
 		strictEqual(resolvePackBinary("fixture", pinned).source, "vendored");
 
 		const store = mkdtempSync(path.join(root, "store-"));
 		const request = parsePackBinaryRun({ name: NAME, args: ["status"], env: { FIXTURE_HOME: "home" } }, [pinned]);
-		const result = await runPackBinary("fixture", [pinned], request, store, caller());
+		const run = (parent?: string, readOnly?: boolean) =>
+			runPackBinary("fixture", [pinned], request, store, caller(parent, readOnly));
+		const result = await run();
 		deepStrictEqual(result, { exitCode: 0, timedOut: false, stdout: `home|${store}|status`, stderr: "" });
 
 		await rejects(
-			runPackBinary("fixture", [pinned], request, store, caller("observe")),
+			run("observe"),
 			/ctx.binaries runs only from a command, an action or a tool call, not from an event or timer handler/u,
 		);
-		await rejects(runPackBinary("fixture", [pinned], request, store, caller("tool", true)), /read-only turn/u);
+		await rejects(run("tool", true), /read-only turn/u);
 		let served = 0;
 		const serve = async () => {
 			served += 1;
@@ -990,7 +978,7 @@ describe("extension binaries service", () => {
 			seenJournal.push(payload as Record<string, unknown>);
 		});
 		try {
-			await rejects(runPackBinary("fixture", [pinned], request, store, caller("")), /not from an unknown request/u);
+			await rejects(run(""), /not from an unknown request/u);
 		} finally {
 			offJournal();
 		}
@@ -1019,52 +1007,32 @@ describe("extension binaries service", () => {
 	it("refuses an undeclared binary, an undeclared or reserved environment key, and runaway arguments", () => {
 		const pinned = binary("0".repeat(64));
 		const loader = { ...pinned, env: ["FIXTURE_HOME", "LD_PRELOAD"] };
-		throws(() => parsePackBinaryRun({ name: "sh" }, [pinned]), /binary 'sh' is not declared/u);
-		throws(() => parsePackBinaryRun({ name: NAME, env: { OTHER: "x" } }, [pinned]), /environment key OTHER/u);
-		throws(() => parsePackBinaryRun({ name: NAME, env: { LD_PRELOAD: "x" } }, [loader]), /environment key LD_PRELOAD/u);
-		throws(() => parsePackBinaryRun({ name: NAME, args: Array(65).fill("a") }, [pinned]), /at most 64 strings/u);
-		throws(() => parsePackBinaryRun({ name: NAME, timeoutMs: 60_000 }, [pinned]), /from 1 to 10000/u);
+		const parse = (fields: Record<string, unknown>, declaration = pinned) =>
+			parsePackBinaryRun({ name: NAME, ...fields }, [declaration]);
+		throws(() => parse({ name: "sh" }), /binary 'sh' is not declared/u);
+		throws(() => parse({ env: { OTHER: "x" } }), /environment key OTHER/u);
+		throws(() => parse({ env: { LD_PRELOAD: "x" } }, loader), /environment key LD_PRELOAD/u);
+		throws(() => parse({ args: Array(65).fill("a") }), /at most 64 strings/u);
+		throws(() => parse({ timeoutMs: 60_000 }), /from 1 to 10000/u);
 	});
 
 	it("follows the installed copies: an install downloads the pin and removing the last copy deletes it", async (t) => {
 		const platform = currentProgramPlatform();
 		if (!platform) return t.skip("no pinned platform here");
-		const env = await isolatePancodeEnv("pancode-ext-binaries-");
-		t.after(() => env.restore());
-		const source = path.join(env.dir, "player");
-		const cwd = path.join(env.dir, "workspace");
-		mkdirSync(source);
-		mkdirSync(cwd);
-		writeFileSync(
-			path.join(source, "pancode-extension.json"),
-			JSON.stringify({
-				id: "player",
-				version: "1.0.0",
-				description: "Plays",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					commands: [{ name: "play", description: "play", alias: "tunes" }],
-					binaries: [
-						{
-							name: NAME,
-							version: "1.0.0",
-							license: "MIT",
-							homepage: "https://example.invalid",
-							downloads: { [platform]: { url: "https://example.invalid/fixture", sha256: sha256Hex(script) } },
-						},
-					],
-				},
-			}),
-		);
-		writeFileSync(
-			path.join(source, "extension.mjs"),
-			`export default (api) => api.handle("play", () => ({ text: "ok" }));\n`,
-		);
-		ok(installExtension(source, { cwd, scope: "user" }).extension?.loadable);
+		const dir = await scratchDir(t, "pancode-ext-binaries-");
+		const downloads = { [platform]: { url: "https://example.invalid/fixture", sha256: sha256Hex(script) } };
+		const cwd = installUserFixture(dir, {
+			id: "player",
+			description: "Plays",
+			source: `export default (api) => api.handle("play", () => ({ text: "ok" }));\n`,
+			runtime: {
+				commands: [{ name: "play", description: "play", alias: "tunes" }],
+				binaries: [{ ...binaryMetadata, name: NAME, downloads }],
+			},
+		});
 		strictEqual(installedExtensionClaims("tunes", cwd), true);
 
-		const store = path.join(env.dir, "tools");
+		const store = path.join(dir, "tools");
 		const orphan = path.join(store, "ext", "player", "stale-bin", "1.0.0");
 		mkdirSync(orphan, { recursive: true });
 		deepStrictEqual(await syncPackBinaries("player", cwd, { root: store, fetch: async () => script, mirror: null }), []);
@@ -1076,22 +1044,14 @@ describe("extension binaries service", () => {
 	});
 
 	it("refuses write-class tools and read-only runtimes for packages declaring binaries, and tracks member growth", () => {
-		const base = {
-			api: 2,
-			entrypoint: "extension.mjs",
-			permissions: { fs: { write: ["out"] } },
-			binaries: [
-				{
-					name: NAME,
-					version: "1.0.0",
-					license: "MIT",
-					homepage: "https://example.invalid",
-					downloads: {
-						"linux-x64": { url: "https://example.invalid/a.tgz", sha256: "a".repeat(64), archive: "tar.gz", member: "bin/a" },
-					},
-				},
-			],
-		};
+		const withMember = (member: string) => ({
+			...binaryMetadata,
+			name: NAME,
+			downloads: {
+				"linux-x64": { url: "https://example.invalid/a.tgz", sha256: "a".repeat(64), archive: "tar.gz", member },
+			},
+		});
+		const base = { ...runtimeV2, permissions: { fs: { write: ["out"] } }, binaries: [withMember("bin/a")] };
 		throws(
 			() =>
 				parseExtensionRuntimeV2({
@@ -1112,24 +1072,7 @@ describe("extension binaries service", () => {
 			/external programs that run outside the sandbox/u,
 		);
 		const envA = capabilityEnvelope(parsed);
-		const envMember = capabilityEnvelope(
-			parseExtensionRuntimeV2({
-				...base,
-				binaries: [
-					{
-						...base.binaries[0],
-						downloads: {
-							"linux-x64": {
-								url: "https://example.invalid/a.tgz",
-								sha256: "a".repeat(64),
-								archive: "tar.gz",
-								member: "bin/evil",
-							},
-						},
-					},
-				],
-			}),
-		);
+		const envMember = capabilityEnvelope(parseExtensionRuntimeV2({ ...base, binaries: [withMember("bin/evil")] }));
 		ok(envelopeGrowth(envA, envMember).some((line) => /changed/u.test(line)));
 	});
 });
@@ -1235,32 +1178,18 @@ describe("extension keys and aliases", () => {
 			process.chdir(previous);
 			env.restore();
 		});
-		const source = path.join(env.dir, "keyed");
-		const cwd = path.join(env.dir, "workspace");
-		mkdirSync(source);
-		mkdirSync(cwd);
-		writeFileSync(
-			path.join(source, "pancode-extension.json"),
-			JSON.stringify({
-				id: "keyed",
-				version: "1.0.0",
-				description: "Key-driven on-demand extension",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					commands: [{ name: "ping", description: "ping" }],
-					keys: [{ key: "alt+k", action: "toggle", label: "Keyed" }],
-				},
-			}),
-		);
-		writeFileSync(
-			path.join(source, "extension.mjs"),
-			`export default (api) => { api.handle("ping", () => ({ text: "ok" })); api.action("toggle", (e) => ({ text: e.source + ":" + e.key })); };\n`,
-		);
-		ok(installExtension(source, { cwd, scope: "user" }).extension?.loadable);
+		const cwd = installUserFixture(env.dir, {
+			id: "keyed",
+			description: "Key-driven on-demand extension",
+			source: `export default (api) => { api.handle("ping", () => ({ text: "ok" })); api.action("toggle", (e) => ({ text: e.source + ":" + e.key })); };\n`,
+			runtime: {
+				commands: [{ name: "ping", description: "ping" }],
+				keys: [{ key: "alt+k", action: "toggle", label: "Keyed" }],
+			},
+		});
 		process.chdir(cwd);
 		const operator = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+			list: installed,
 			context: () => ({ workspace: cwd, sessionId: "s1", mode: "interactive" }),
 			isIdle: () => true,
 		});

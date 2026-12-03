@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { editTool } from "../../src/tools/edit.js";
 import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/file-mutation-queue.js";
+import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { writeTool } from "../../src/tools/write.js";
 import { makeScratchHome, type ScratchHome } from "../harness/scratch-env.js";
 
@@ -31,10 +32,30 @@ describe("atomic file mutations", () => {
 	});
 	afterEach(() => scratch.cleanup());
 
+	const edit = (oldText: string, newText: string, path = target) =>
+		editTool.run({ path, edits: [{ oldText, newText }] });
+	function success(result: ToolResult) {
+		ok(result.kind === "ok", result.kind === "error" ? result.message : "expected a successful mutation");
+		return result;
+	}
+	function failure(result: ToolResult) {
+		ok(result.kind === "error", "expected the mutation to be refused");
+		return result.message;
+	}
+	function identity(path: string) {
+		const { size: bytes, mtimeMs } = statSync(path);
+		return { bytes, mtimeMs };
+	}
+	const failingRename = {
+		rename: async () => {
+			throw new Error("injected rename failure");
+		},
+	};
+
 	it("publishes only at rename with mode and before/after identity preserved", async () => {
 		writeFileSync(target, "original\n");
 		chmodSync(target, 0o751);
-		const before = statSync(target);
+		const before = identity(target);
 		let observed = false;
 		const result = await publishFileAtomically(target, "replacement\n", {
 			rename: async (temp, destination) => {
@@ -48,10 +69,9 @@ describe("atomic file mutations", () => {
 			},
 		});
 		ok(observed);
-		deepStrictEqual(result.before, { bytes: before.size, mtimeMs: before.mtimeMs });
-		const after = statSync(target);
-		deepStrictEqual(result.after, { bytes: after.size, mtimeMs: after.mtimeMs });
-		strictEqual(after.mode & 0o777, 0o751);
+		deepStrictEqual(result.before, before);
+		deepStrictEqual(result.after, identity(target));
+		strictEqual(statSync(target).mode & 0o777, 0o751);
 		deepStrictEqual(readdirSync(scratch.dir), ["file.txt"]);
 	});
 
@@ -60,11 +80,7 @@ describe("atomic file mutations", () => {
 		writeFileSync(target, original);
 		chmodSync(target, 0o640);
 		await rejects(
-			publishFileAtomically(target, "replacement", {
-				rename: async () => {
-					throw new Error("injected rename failure");
-				},
-			}),
+			publishFileAtomically(target, "replacement", failingRename),
 			/Nothing was published:.*injected rename failure/,
 		);
 		deepStrictEqual(readFileSync(target), original);
@@ -73,22 +89,13 @@ describe("atomic file mutations", () => {
 	});
 
 	it("a failed creation leaves no target or temporary file", async () => {
-		await rejects(
-			publishFileAtomically(target, "replacement", {
-				rename: async () => {
-					throw new Error("injected rename failure");
-				},
-			}),
-			/Nothing was published/,
-		);
+		await rejects(publishFileAtomically(target, "replacement", failingRename), /Nothing was published/);
 		deepStrictEqual(readdirSync(scratch.dir), []);
 	});
 
 	it("creates parents and uses the default mode under the current umask", async () => {
 		const path = join(scratch.dir, "nested", "file.txt");
-		const result = await writeTool.run({ path, content: "π\n" });
-		strictEqual(result.kind, "ok");
-		if (result.kind !== "ok") return;
+		const result = success(await writeTool.run({ path, content: "π\n" }));
 		strictEqual(statSync(path).mode & 0o777, 0o666 & ~process.umask());
 		deepStrictEqual(result.details?.file, { before: null, after: { bytes: 3, mtimeMs: statSync(path).mtimeMs } });
 	});
@@ -96,14 +103,10 @@ describe("atomic file mutations", () => {
 	it("refuses directory targets and parents that are files with honest tool errors", async () => {
 		writeFileSync(target, "parent remains intact");
 		for (const path of [scratch.dir, join(target, "child")]) {
-			const result = await writeTool.run({ path, content: "new" });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, /Nothing was published/);
+			match(failure(await writeTool.run({ path, content: "new" })), /Nothing was published/);
 		}
 		strictEqual(readFileSync(target, "utf8"), "parent remains intact");
-		const result = await editTool.run({ path: scratch.dir, edits: [{ oldText: "a", newText: "b" }] });
-		strictEqual(result.kind, "error");
-		if (result.kind === "error") match(result.message, /directory/);
+		match(failure(await edit("a", "b", scratch.dir)), /directory/);
 		deepStrictEqual(readdirSync(scratch.dir), ["file.txt"]);
 	});
 
@@ -114,8 +117,8 @@ describe("atomic file mutations", () => {
 		writeFileSync(realTarget, "old\n");
 		chmodSync(realTarget, 0o640);
 		symlinkSync(realTarget, target);
-		strictEqual((await writeTool.run({ path: target, content: "new\n" })).kind, "ok");
-		strictEqual((await editTool.run({ path: target, edits: [{ oldText: "new", newText: "edited" }] })).kind, "ok");
+		success(await writeTool.run({ path: target, content: "new\n" }));
+		success(await edit("new", "edited"));
 		ok(lstatSync(target).isSymbolicLink());
 		strictEqual(readFileSync(realTarget, "utf8"), "edited\n");
 		strictEqual(statSync(realTarget).mode & 0o777, 0o640);
@@ -145,24 +148,17 @@ describe("atomic file mutations", () => {
 			["short", "b".repeat(1024 * 1024 + 1)],
 		]) {
 			writeFileSync(target, previous ?? "");
-			const before = statSync(target);
-			const result = await writeTool.run({ path: target, content });
-			strictEqual(result.kind, "ok");
-			if (result.kind !== "ok") continue;
+			const before = identity(target);
+			const result = success(await writeTool.run({ path: target, content }));
 			match(result.output, /diff skipped.*1 MiB/);
 			strictEqual(result.details?.diff, undefined);
-			deepStrictEqual(result.details?.file, {
-				before: { bytes: before.size, mtimeMs: before.mtimeMs },
-				after: { bytes: statSync(target).size, mtimeMs: statSync(target).mtimeMs },
-			});
+			deepStrictEqual(result.details?.file, { before, after: identity(target) });
 		}
 	});
 
 	it("small writes still return a diff and the trailing newline notice", async () => {
 		writeFileSync(target, "old\n");
-		const result = await writeTool.run({ path: target, content: "new" });
-		strictEqual(result.kind, "ok");
-		if (result.kind !== "ok") return;
+		const result = success(await writeTool.run({ path: target, content: "new" }));
 		match(result.output, /no longer ends with a newline/);
 		match(String(result.details?.diff), /new/);
 	});
@@ -174,13 +170,9 @@ describe("atomic file mutations", () => {
 		mkdirSync(elsewhere);
 		writeFileSync(target, "old\n");
 		process.chdir(elsewhere);
-		const outside = await editTool.run({ path: target, edits: [{ oldText: "old", newText: "new" }] });
-		strictEqual(outside.kind, "ok");
-		if (outside.kind === "ok") doesNotMatch(outside.output, /Validate now/);
+		doesNotMatch(success(await edit("old", "new")).output, /Validate now/);
 		process.chdir(scratch.dir);
-		const inside = await editTool.run({ path: target, edits: [{ oldText: "new", newText: "newer" }] });
-		strictEqual(inside.kind, "ok");
-		if (inside.kind === "ok") match(inside.output, /Validate now/);
+		match(success(await edit("new", "newer")).output, /Validate now/);
 	});
 
 	it("refuses NUL and invalid UTF-8 at a zero-based byte offset without changing bytes", async () => {
@@ -194,9 +186,7 @@ describe("atomic file mutations", () => {
 			[Buffer.from([65, 0xe2, 66]), 1],
 		] as const) {
 			writeFileSync(target, bytes);
-			const result = await editTool.run({ path: target, edits: [{ oldText: "A", newText: "Z" }] });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, new RegExp(`byte offset ${offset}`));
+			match(failure(await edit("A", "Z")), new RegExp(`byte offset ${offset}`), bytes.toString("hex"));
 			deepStrictEqual(readFileSync(target), bytes);
 		}
 		deepStrictEqual(readdirSync(scratch.dir), ["file.txt"]);
@@ -205,24 +195,17 @@ describe("atomic file mutations", () => {
 	it("preserves CRLF, LF, and BOM while LF replacements adopt the existing endings", async () => {
 		for (const ending of ["\n", "\r\n"]) {
 			writeFileSync(target, `\uFEFFone${ending}two${ending}three${ending}`);
-			const before = statSync(target);
-			const result = await editTool.run({ path: target, edits: [{ oldText: "two\n", newText: "second\nextra\n" }] });
-			strictEqual(result.kind, "ok");
-			if (result.kind !== "ok") continue;
+			const before = identity(target);
+			const result = success(await edit("two\n", "second\nextra\n"));
 			strictEqual(readFileSync(target, "utf8"), `\uFEFFone${ending}second${ending}extra${ending}three${ending}`);
-			deepStrictEqual(result.details?.file, {
-				before: { bytes: before.size, mtimeMs: before.mtimeMs },
-				after: { bytes: statSync(target).size, mtimeMs: statSync(target).mtimeMs },
-			});
+			deepStrictEqual(result.details?.file, { before, after: identity(target) });
 		}
 	});
 
 	it("refuses mixed and bare-CR endings without normalizing untouched content", async () => {
 		for (const original of ["one\r\ntwo\nthree\r\n", "one\rtwo\r"]) {
 			writeFileSync(target, original);
-			const result = await editTool.run({ path: target, edits: [{ oldText: "one", newText: "1" }] });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, /Mixed or bare-CR/);
+			match(failure(await edit("one", "1")), /Mixed or bare-CR/);
 			strictEqual(readFileSync(target, "utf8"), original);
 		}
 	});
@@ -230,10 +213,10 @@ describe("atomic file mutations", () => {
 	it("documents and applies exact matching before fuzzy quote/dash/NFKC matching", async () => {
 		match(editTool.description, /exact text first, then quote\/dash\/NFKC/);
 		writeFileSync(target, '"value"\n“value”\n');
-		strictEqual((await editTool.run({ path: target, edits: [{ oldText: '"value"', newText: "exact" }] })).kind, "ok");
+		success(await edit('"value"', "exact"));
 		strictEqual(readFileSync(target, "utf8"), "exact\n“value”\n");
 		writeFileSync(target, "“Ａ”—value\n");
-		strictEqual((await editTool.run({ path: target, edits: [{ oldText: '"A"-value', newText: "fuzzy" }] })).kind, "ok");
+		success(await edit('"A"-value', "fuzzy"));
 		strictEqual(readFileSync(target, "utf8"), "fuzzy\n");
 	});
 
@@ -242,33 +225,19 @@ describe("atomic file mutations", () => {
 			target,
 			"function alpha() {\n\treturn computeTotal(items, true);\n}\n\nfunction beta() {\n\treturn 2;\n}\n",
 		);
-		const miss = await editTool.run({
-			path: target,
-			edits: [{ oldText: "function alpha() {\n\treturn computeTotal(items, false);\n}", newText: "x" }],
-		});
-		strictEqual(miss.kind, "error");
-		if (miss.kind === "error") {
-			match(miss.message, /First missing line: "return computeTotal\(items, false\);"/u);
-			match(miss.message, /closest: line 2: "return computeTotal\(items, true\);"/u);
-		}
+		const miss = failure(await edit("function alpha() {\n\treturn computeTotal(items, false);\n}", "x"));
+		match(miss, /First missing line: "return computeTotal\(items, false\);"/u);
+		match(miss, /closest: line 2: "return computeTotal\(items, true\);"/u);
 		// Blank lines after the anchor are skipped, and clipping preserves surrogate pairs (277 r1).
 		writeFileSync(target, "function alpha() {\n\n\n\treturn 42;\n}\n");
-		const skippedBlank = await editTool.run({
-			path: target,
-			edits: [{ oldText: `function alpha() {\n${"🎉".repeat(100)}`, newText: "x" }],
-		});
-		strictEqual(skippedBlank.kind, "error");
-		if (skippedBlank.kind === "error") {
-			match(skippedBlank.message, new RegExp(`First missing line: "${"🎉".repeat(77)}\\.\\.\\."`, "u"));
-			match(skippedBlank.message, /closest: line 4: "return 42;"/u);
-		}
+		const skippedBlank = failure(await edit(`function alpha() {\n${"🎉".repeat(100)}`, "x"));
+		match(skippedBlank, new RegExp(`First missing line: "${"🎉".repeat(77)}\\.\\.\\."`, "u"));
+		match(skippedBlank, /closest: line 4: "return 42;"/u);
 	});
 
 	it("names the matching line numbers when duplicate oldText occurrences fail an edit (290)", async () => {
 		writeFileSync(target, "header\nreturn ok;\nmiddle\n\nreturn ok;\nfooter\n");
-		const exact = await editTool.run({ path: target, edits: [{ oldText: "return ok;", newText: "return done;" }] });
-		strictEqual(exact.kind, "error");
-		if (exact.kind === "error") match(exact.message, /Found 2 occurrences of the text in .* at lines 2, 5\./u);
+		match(failure(await edit("return ok;", "return done;")), /Found 2 occurrences of the text in .* at lines 2, 5\./u);
 
 		const multi = await editTool.run({
 			path: target,
@@ -277,26 +246,20 @@ describe("atomic file mutations", () => {
 				{ oldText: "return ok;", newText: "return done;" },
 			],
 		});
-		strictEqual(multi.kind, "error");
-		if (multi.kind === "error") match(multi.message, /Found 2 occurrences of edits\[1\] in .* at lines 2, 5\./u);
+		match(failure(multi), /Found 2 occurrences of edits\[1\] in .* at lines 2, 5\./u);
 
 		// Fuzzy (smart quotes) and indentation-relaxed duplicate matches also name their lines.
 		writeFileSync(target, "a\n“dup”\nb\n“dup”\n");
-		const fuzzy = await editTool.run({ path: target, edits: [{ oldText: '"dup"', newText: '"one"' }] });
-		strictEqual(fuzzy.kind, "error");
-		if (fuzzy.kind === "error") match(fuzzy.message, /Found 2 occurrences of the text in .* at lines 2, 4\./u);
+		match(failure(await edit('"dup"', '"one"')), /Found 2 occurrences of the text in .* at lines 2, 4\./u);
 
 		writeFileSync(target, "fn a() {\n\t\twork();\n}\nfn b() {\n\t\t\twork();\n}\n");
-		const indent = await editTool.run({ path: target, edits: [{ oldText: " work();\n}", newText: " done();\n}" }] });
-		strictEqual(indent.kind, "error");
-		if (indent.kind === "error") match(indent.message, /Found 2 occurrences of the text in .* at lines 2, 5\./u);
+		match(failure(await edit(" work();\n}", " done();\n}")), /Found 2 occurrences of the text in .* at lines 2, 5\./u);
 
 		writeFileSync(target, "dup\n".repeat(12));
-		const capped = await editTool.run({ path: target, edits: [{ oldText: "dup", newText: "one" }] });
-		strictEqual(capped.kind, "error");
-		if (capped.kind === "error") {
-			match(capped.message, /Found 12 occurrences of the text in .* at lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and more\./u);
-		}
+		match(
+			failure(await edit("dup", "one")),
+			/Found 12 occurrences of the text in .* at lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and more\./u,
+		);
 	});
 
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
@@ -322,10 +285,8 @@ describe("atomic file mutations", () => {
 			edits: [{ oldText: "r = run(holdout=6)\nprint('\\nMAE (EUR):')", newText: 'r = run(holdout=3)\nprint("\\nMAE:")' }],
 			cells: [{ op: "insert", cell: "holdout", type: "markdown", source: "## Note" }],
 		});
-		strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");
 		// The feedback names each touched cell's type and id, so a call aimed at the wrong cell shows it.
-		if (result.kind === "ok")
-			match(result.output, /changed cell 2 \(code, id holdout\); inserted cell 3 \(markdown, id /u);
+		match(success(result).output, /changed cell 2 \(code, id holdout\); inserted cell 3 \(markdown, id /u);
 		const written = JSON.parse(readFileSync(notebook, "utf8"));
 		deepStrictEqual(written.cells[0], original.cells[0]);
 		deepStrictEqual(written.cells[1], {
@@ -340,12 +301,8 @@ describe("atomic file mutations", () => {
 		match(written.cells[2].id, /^[0-9a-f]{8}$/);
 		deepStrictEqual(written.cells[2].source, ["## Note"]);
 		// The heading read shows above a cell is not its source; the refusal names the whole-cell alternative.
-		const heading = await editTool.run({
-			path: notebook,
-			edits: [{ oldText: "## [2] code id=holdout\nr = run(holdout=3)", newText: "r = run(holdout=4)" }],
-		});
-		strictEqual(heading.kind, "error");
-		if (heading.kind === "error") match(heading.message, /heading read shows .*"cell":"holdout"/u);
+		const heading = await edit("## [2] code id=holdout\nr = run(holdout=3)", "r = run(holdout=4)", notebook);
+		match(failure(heading), /heading read shows .*"cell":"holdout"/u);
 	});
 
 	it("serializes read/modify/write transactions through real paths and symlinks", async () => {
@@ -468,9 +425,7 @@ describe("atomic file mutations", () => {
 			},
 		);
 		try {
-			const result = await editTool.run({ path: target, edits: [{ oldText: "A", newText: "B" }] });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, new RegExp(`byte offset ${bytes.length - 1}`));
+			match(failure(await edit("A", "B")), new RegExp(`byte offset ${bytes.length - 1}`));
 			ok(chunkCalls >= 190 && chunkCalls <= 193, `chunk calls: ${chunkCalls}`);
 			ok(byteCalls <= 65540, `byte decoder calls: ${byteCalls}`);
 			ok(lastTick - (firstTick ?? lastTick) > 20, "event loop must progress during diagnosis");
@@ -486,9 +441,7 @@ describe("atomic file mutations", () => {
 			const prefix = Buffer.alloc(65535, 65);
 			const bytes = Buffer.concat([prefix, suffix]);
 			writeFileSync(target, bytes);
-			const result = await editTool.run({ path: target, edits: [{ oldText: "A", newText: "B" }] });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, /byte offset 65535/);
+			match(failure(await edit("A", "B")), /byte offset 65535/);
 			deepStrictEqual(readFileSync(target), bytes);
 		}
 	});
@@ -522,9 +475,7 @@ describe("atomic file mutations", () => {
 		});
 		syncBuiltinESMExports();
 		try {
-			const result = await writeTool.run({ path: target, content: "replacement" });
-			strictEqual(result.kind, "ok");
-			if (result.kind !== "ok") return;
+			const result = success(await writeTool.run({ path: target, content: "replacement" }));
 			ok(grown);
 			strictEqual(bytesRead, 1024 * 1024 + 1);
 			strictEqual(result.details?.diff, undefined);
@@ -563,9 +514,7 @@ describe("atomic file mutations", () => {
 			[{ oldText: "unique region", newText: "unique region" }],
 		]) {
 			writeFileSync(target, original);
-			const result = await editTool.run({ path: target, edits });
-			strictEqual(result.kind, "error");
-			if (result.kind === "error") match(result.message, /Nothing was published/);
+			match(failure(await editTool.run({ path: target, edits })), /Nothing was published/);
 			strictEqual(readFileSync(target, "utf8"), original);
 		}
 	});
@@ -573,9 +522,7 @@ describe("atomic file mutations", () => {
 	it("edit skips diff allocation when a small file receives a replacement above 1 MiB", async () => {
 		writeFileSync(target, "small");
 		const replacement = "new\n".repeat(300000);
-		const result = await editTool.run({ path: target, edits: [{ oldText: "small", newText: replacement }] });
-		strictEqual(result.kind, "ok");
-		if (result.kind !== "ok") return;
+		const result = success(await edit("small", replacement));
 		match(result.output, /diff skipped.*1 MiB/);
 		strictEqual(result.details?.diff, undefined);
 		strictEqual(readFileSync(target, "utf8"), replacement);

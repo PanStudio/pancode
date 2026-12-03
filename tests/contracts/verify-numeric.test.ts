@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureWorkerProcessSandbox } from "../../src/core/sandbox/worker-process.js";
+import type { ResolvedVerificationCheck } from "../../src/domains/dispatch/contract.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { loadProjectVerifierCatalog, parseProjectVerifierCatalogText } from "../../src/tools/verify/catalog.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
@@ -70,11 +71,72 @@ function printing(payload: Record<string, unknown>, stderr?: string): string[] {
 	return ["node", "-e", script];
 }
 
-function catalog(check: Record<string, unknown>): string {
-	return JSON.stringify({ version: 2, checks: [check] });
+function catalog(...checks: Record<string, unknown>[]): string {
+	return JSON.stringify({ version: 2, checks });
 }
 
+const checkDefaults = { cwd: ".", timeoutMs: 30_000, tags: [] };
+function numericCheck(id: string, description: string, command: string[], fields: Record<string, unknown> = {}) {
+	return {
+		...checkDefaults,
+		id,
+		description,
+		kind: "numeric-compare",
+		command,
+		reference: "ref.json",
+		tolerance: { absolute: 0 },
+		...fields,
+	};
+}
+
+function enterCatalog(root: string) {
+	process.chdir(root);
+	const loaded = loadProjectVerifierCatalog(root);
+	ok(loaded.ok, loaded.ok ? "" : loaded.reason);
+	ok(loaded.source, "catalog must load");
+	return loaded.source.checks;
+}
+
+function runFirstCheck(root: string) {
+	const [check] = enterCatalog(root);
+	ok(check, "expected a check");
+	return runProjectCheck(check);
+}
+
+type SealedNumeric = NonNullable<ResolvedVerificationCheck["numeric"]>;
+function runHostNumeric(
+	root: string,
+	runId: string,
+	check: string,
+	argv: string[],
+	fields: Partial<SealedNumeric> = {},
+) {
+	// An explicit null digest means the file was missing at admission; do not reseal it.
+	const {
+		reference = join(root, "ref.json"),
+		referenceSha256 = judgedFileSha256(readJudgedFile(reference)),
+		...rest
+	} = fields;
+	const numeric = { reference, referenceSha256, tolerance: { absolute: 0 }, ...rest };
+	const resolved = { check, argv, cwd: root, timeoutMs: 30_000, kind: "numeric-compare" as const, numeric };
+	return runHostVerification({
+		runId,
+		request: { resolvedVerification: [resolved] },
+		workerSuccessful: true,
+		stateDir: join(root, "state"),
+	});
+}
+
+const judgement = (execution: string, validation: string) => ({
+	execution,
+	validation,
+	scientificValidity: "not established by this check",
+});
+
 describe("numeric-compare tolerance math", () => {
+	const relativeReport = (actual: number | number[], expected: number | number[], relative: number) =>
+		compareNumeric({ v: actual }, { v: expected }, { relative });
+
 	it("passes within relative tolerance and fails outside it", () => {
 		const within = compareNumeric({ e: 1.0000005 }, { e: 1 }, { relative: 1e-6 });
 		strictEqual(within.passed, true);
@@ -111,7 +173,7 @@ describe("numeric-compare tolerance math", () => {
 			const bounds = relative === 0 ? [0, step] : [relative, relative - step, relative + step];
 			for (const bound of bounds) {
 				const label = `actual=${a}*MAX_VALUE expected=${e}*MAX_VALUE tolerance=${bound}`;
-				const report = compareNumeric({ v: a * Number.MAX_VALUE }, { v: e * Number.MAX_VALUE }, { relative: bound });
+				const report = relativeReport(a * Number.MAX_VALUE, e * Number.MAX_VALUE, bound);
 				const passed = relative <= bound;
 				strictEqual(report.passed, passed, label);
 				strictEqual(report.keys[0]?.passed, passed, label);
@@ -126,38 +188,36 @@ describe("numeric-compare tolerance math", () => {
 		// The significands differ by one: (2^53 - 1) versus (2^53 - 2).
 		const relative = 1 / (2 ** 53 - 2);
 		for (const sign of [-1, 1]) {
-			const actual = { v: sign * Number.MAX_VALUE };
-			const expected = { v: sign * (Number.MAX_VALUE - 2 ** 971) };
-			const report = compareNumeric(actual, expected, { relative });
+			const actual = sign * Number.MAX_VALUE;
+			const expected = sign * (Number.MAX_VALUE - 2 ** 971);
+			const report = relativeReport(actual, expected, relative);
 			strictEqual(report.passed, true);
 			strictEqual(report.keys[0]?.worst?.relative, relative);
-			strictEqual(compareNumeric(actual, expected, { relative: relative * (1 - Number.EPSILON) }).passed, false);
+			strictEqual(relativeReport(actual, expected, relative * (1 - Number.EPSILON)).passed, false);
 		}
 	});
 
 	it("preserves signed-zero and subnormal relative comparisons", () => {
 		for (const actual of [0, -0]) {
 			for (const expected of [0, -0]) {
-				const report = compareNumeric({ v: actual }, { v: expected }, { relative: 0 });
+				const report = relativeReport(actual, expected, 0);
 				strictEqual(report.passed, true);
 				strictEqual(report.keys[0]?.worst?.relative, 0);
 			}
 			for (const expected of [Number.MIN_VALUE, -Number.MIN_VALUE]) {
-				strictEqual(compareNumeric({ v: actual }, { v: expected }, { relative: 1 }).passed, true);
-				strictEqual(compareNumeric({ v: actual }, { v: expected }, { relative: 1 - Number.EPSILON }).passed, false);
-				const reversed = compareNumeric({ v: expected }, { v: actual }, { relative: Number.MAX_VALUE });
+				strictEqual(relativeReport(actual, expected, 1).passed, true);
+				strictEqual(relativeReport(actual, expected, 1 - Number.EPSILON).passed, false);
+				const reversed = relativeReport(expected, actual, Number.MAX_VALUE);
 				strictEqual(reversed.passed, false);
 				strictEqual(reversed.keys[0]?.worst?.relative, null);
 			}
 		}
-		const actual = { v: -Number.MIN_VALUE };
-		const expected = { v: Number.MIN_VALUE };
-		strictEqual(compareNumeric(actual, expected, { relative: 2 }).passed, true);
-		strictEqual(compareNumeric(actual, expected, { relative: 2 - Number.EPSILON }).passed, false);
+		strictEqual(relativeReport(-Number.MIN_VALUE, Number.MIN_VALUE, 2).passed, true);
+		strictEqual(relativeReport(-Number.MIN_VALUE, Number.MIN_VALUE, 2 - Number.EPSILON).passed, false);
 	});
 
 	it("still rejects unrepresentable relative errors and independent absolute or ulp failures", () => {
-		const unbounded = compareNumeric({ v: Number.MAX_VALUE }, { v: Number.MIN_VALUE }, { relative: Number.MAX_VALUE });
+		const unbounded = relativeReport(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_VALUE);
 		strictEqual(unbounded.passed, false);
 		strictEqual(unbounded.keys[0]?.worst?.relative, "Infinity");
 		deepStrictEqual(unbounded.keys[0]?.failed, ["relative"]);
@@ -173,10 +233,10 @@ describe("numeric-compare tolerance math", () => {
 	});
 
 	it("judges extreme array elements and reports the out-of-tolerance element", () => {
-		const actual = { v: [Number.MAX_VALUE, -Number.MAX_VALUE / 2, -Number.MAX_VALUE] };
-		const expected = { v: [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE] };
-		strictEqual(compareNumeric(actual, expected, { relative: 2 }).passed, true);
-		const report = compareNumeric(actual, expected, { relative: 1.5 });
+		const actual = [Number.MAX_VALUE, -Number.MAX_VALUE / 2, -Number.MAX_VALUE];
+		const expected = [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE];
+		strictEqual(relativeReport(actual, expected, 2).passed, true);
+		const report = relativeReport(actual, expected, 1.5);
 		strictEqual(report.passed, false);
 		deepStrictEqual(report.failedKeys, ["v"]);
 		deepStrictEqual(report.keys[0]?.failed, ["relative"]);
@@ -271,15 +331,14 @@ describe("numeric-compare tolerance math", () => {
 	});
 
 	it("rejects payloads and tolerances that are not the documented shape", () => {
-		ok(parseNumericPayload("[1,2]", "command output") instanceof Error);
-		ok(parseNumericPayload('{"a":"1"}', "command output") instanceof Error);
-		ok(parseNumericPayload('{"a":[1,"x"]}', "command output") instanceof Error);
+		for (const payload of ["[1,2]", '{"a":"1"}', '{"a":[1,"x"]}']) {
+			ok(parseNumericPayload(payload, "command output") instanceof Error, payload);
+		}
 		ok(parseNumericPayload("not json", "reference") instanceof Error);
 		deepStrictEqual(parseNumericPayload('{"a":1,"b":[1,2]}', "x"), { a: 1, b: [1, 2] });
-		ok(normalizeNumericTolerance({}) instanceof Error);
-		ok(normalizeNumericTolerance({ relative: -1 }) instanceof Error);
-		ok(normalizeNumericTolerance({ ulp: 1.5 }) instanceof Error);
-		ok(normalizeNumericTolerance({ epsilon: 1 }) instanceof Error);
+		for (const tolerance of [{}, { relative: -1 }, { ulp: 1.5 }, { epsilon: 1 }]) {
+			ok(normalizeNumericTolerance(tolerance) instanceof Error, JSON.stringify(tolerance));
+		}
 		deepStrictEqual(normalizeNumericTolerance({ relative: 1e-6, ulp: 2 }), { relative: 1e-6, ulp: 2 });
 		strictEqual(extractNumericPayloadText('loading...\n{"a": 1}\n'), '{"a": 1}');
 	});
@@ -304,12 +363,7 @@ describe("numeric-compare tolerance math", () => {
 describe("verifier catalog kinds", () => {
 	it("reads a check without a kind as kind command", () => {
 		const parsed = parseProjectVerifierCatalogText(
-			JSON.stringify({
-				version: 2,
-				checks: [
-					{ id: "unit", description: "Unit tests", command: ["node", "--test"], cwd: ".", timeoutMs: 1000, tags: [] },
-				],
-			}),
+			catalog({ id: "unit", description: "Unit tests", command: ["node", "--test"], cwd: ".", timeoutMs: 1000, tags: [] }),
 			workspace({}),
 		);
 		strictEqual(parsed.ok, true);
@@ -321,88 +375,51 @@ describe("verifier catalog kinds", () => {
 	it("rejects another catalog version, an unknown kind, and incomplete kind parameters", () => {
 		const root = workspace({});
 		const base = { id: "c", description: "Check", command: ["node", "-v"], cwd: ".", timeoutMs: 1000, tags: [] };
-		const cases: Array<[Record<string, unknown>, RegExp]> = [
-			[{ version: 1, checks: [base] }, /: version must be 2$/u],
+		const numeric = { ...base, kind: "numeric-compare", reference: "ref.json" };
+		const perf = { ...base, kind: "perf-budget" };
+		const noBound = /checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u;
+		const noBudget = /requires exactly one of budget or baseline/u;
+		function expectInvalid(text: string, reason: RegExp) {
+			const parsed = parseProjectVerifierCatalogText(text, root);
+			strictEqual(parsed.ok, false, text);
+			if (!parsed.ok) match(parsed.reason, reason, text);
+		}
+		expectInvalid(JSON.stringify({ version: 1, checks: [base] }), /: version must be 2$/u);
+		const invalid: Array<[Record<string, unknown>, RegExp]> = [
+			[{ ...base, kind: "fuzzy" }, /checks\[0\]\.kind must be one of command, numeric-compare, perf-budget/u],
+			[numeric, /checks\[0\]\.tolerance is required for kind numeric-compare/u],
+			[{ ...numeric, tolerance: {} }, noBound],
 			[
-				{ version: 2, checks: [{ ...base, kind: "fuzzy" }] },
-				/checks\[0\]\.kind must be one of command, numeric-compare, perf-budget/u,
-			],
-			[
-				{ version: 2, checks: [{ ...base, kind: "numeric-compare", reference: "ref.json" }] },
-				/checks\[0\]\.tolerance is required for kind numeric-compare/u,
-			],
-			[
-				{ version: 2, checks: [{ ...base, kind: "numeric-compare", reference: "ref.json", tolerance: {} }] },
-				/checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u,
-			],
-			[
-				{ version: 2, checks: [{ ...base, kind: "numeric-compare", reference: "/abs/ref.json", tolerance: { ulp: 1 } }] },
+				{ ...numeric, reference: "/abs/ref.json", tolerance: { ulp: 1 } },
 				/checks\[0\]\.reference must be repository-relative/u,
 			],
 			[
-				{ version: 2, checks: [{ ...base, kind: "numeric-compare", reference: "../ref.json", tolerance: { ulp: 1 } }] },
+				{ ...numeric, reference: "../ref.json", tolerance: { ulp: 1 } },
 				/checks\[0\]\.reference escapes the workspace root/u,
 			],
-			[{ version: 2, checks: [{ ...base, kind: "perf-budget" }] }, /requires exactly one of budget or baseline/u],
+			[perf, noBudget],
+			[{ ...perf, budget: { wallTimeMs: 10 }, baseline: "b.json" }, noBudget],
+			[{ ...perf, budget: { wallTimeMs: 10 }, tolerance: { relative: 0.1 } }, /tolerance belongs inside budget/u],
+			[{ ...base, kind: "command", reference: "ref.json" }, /kind 'command' does not accept reference/u],
 			[
-				{ version: 2, checks: [{ ...base, kind: "perf-budget", budget: { wallTimeMs: 10 }, baseline: "b.json" }] },
-				/requires exactly one of budget or baseline/u,
-			],
-			[
-				{
-					version: 2,
-					checks: [{ ...base, kind: "perf-budget", budget: { wallTimeMs: 10 }, tolerance: { relative: 0.1 } }],
-				},
-				/tolerance belongs inside budget/u,
-			],
-			[
-				{ version: 2, checks: [{ ...base, kind: "command", reference: "ref.json" }] },
-				/kind 'command' does not accept reference/u,
-			],
-			[
-				{
-					version: 2,
-					checks: [{ ...base, kind: "numeric-compare", reference: "ref.json", tolerance: { ulp: 1, combine: "either" } }],
-				},
+				{ ...numeric, tolerance: { ulp: 1, combine: "either" } },
 				/^\.pancode\/verifiers\.yaml: checks\[0\]\.tolerance\.combine must be all or any$/u,
 			],
 			[
-				{
-					version: 2,
-					checks: [{ ...base, kind: "numeric-compare", reference: "ref.json", tolerance: { ulp: 1, nonFinite: "ignore" } }],
-				},
+				{ ...numeric, tolerance: { ulp: 1, nonFinite: "ignore" } },
 				/^\.pancode\/verifiers\.yaml: checks\[0\]\.tolerance\.nonFinite must be fail or match$/u,
 			],
-			[
-				{
-					version: 2,
-					checks: [{ ...base, kind: "numeric-compare", reference: "ref.json", tolerance: { combine: "any" } }],
-				},
-				/checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u,
-			],
-			[{ version: 3, checks: [] }, /: version must be 2$/u],
+			[{ ...numeric, tolerance: { combine: "any" } }, noBound],
 		];
-		for (const [text, expected] of cases) {
-			const parsed = parseProjectVerifierCatalogText(JSON.stringify(text), root);
-			strictEqual(parsed.ok, false, JSON.stringify(text));
-			if (!parsed.ok) match(parsed.reason, expected);
-		}
+		for (const [check, reason] of invalid) expectInvalid(catalog(check), reason);
+		expectInvalid(JSON.stringify({ version: 3, checks: [] }), /: version must be 2$/u);
 		const accepted = parseProjectVerifierCatalogText(
-			JSON.stringify({
-				version: 2,
-				checks: [
-					{ ...base, id: "n", kind: "numeric-compare", reference: "ref.json", tolerance: { relative: 1e-6 } },
-					{
-						...base,
-						id: "o",
-						kind: "numeric-compare",
-						reference: "ref.json",
-						tolerance: { relative: 1e-6, absolute: 1e-9, combine: "any", nonFinite: "match" },
-					},
-					{ ...base, id: "p", kind: "perf-budget", baseline: "b.json", tolerance: { relative: 0.2 } },
-					{ ...base, id: "q", kind: "perf-budget", budget: { wallTimeMs: 50, tolerance: { relative: 0.1 } } },
-				],
-			}),
+			catalog(
+				{ ...numeric, id: "n", tolerance: { relative: 1e-6 } },
+				{ ...numeric, id: "o", tolerance: { relative: 1e-6, absolute: 1e-9, combine: "any", nonFinite: "match" } },
+				{ ...perf, id: "p", baseline: "b.json", tolerance: { relative: 0.2 } },
+				{ ...perf, id: "q", budget: { wallTimeMs: 50, tolerance: { relative: 0.1 } } },
+			),
 			root,
 		);
 		strictEqual(accepted.ok, true, accepted.ok ? "" : accepted.reason);
@@ -429,27 +446,20 @@ describe("verifier catalog kinds", () => {
 
 describe("numeric-compare through the verify runner", () => {
 	it("judges the command's stdout against the reference and records the report", async () => {
+		const reference = "tests/reference/stats.json";
+		const expected = { mean: 1, grid: [1, 2, 3] };
+		const actual = { ...expected, mean: 1.0000001 };
 		const root = workspace({
-			".pancode/verifiers.yaml": catalog({
-				id: "stats",
-				description: "Grid statistics",
-				kind: "numeric-compare",
-				command: printing({ mean: 1.0000001, grid: [1, 2, 3] }, "loading grid\n"),
-				reference: "tests/reference/stats.json",
-				tolerance: { relative: 1e-6 },
-				cwd: ".",
-				timeoutMs: 30_000,
-				tags: ["scientific"],
-			}),
-			"tests/reference/stats.json": JSON.stringify({ mean: 1, grid: [1, 2, 3] }),
+			".pancode/verifiers.yaml": catalog(
+				numericCheck("stats", "Grid statistics", printing(actual, "loading grid\n"), {
+					reference,
+					tolerance: { relative: 1e-6 },
+					tags: ["scientific"],
+				}),
+			),
+			[reference]: JSON.stringify(expected),
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		strictEqual(loaded.ok, true, loaded.ok ? "" : loaded.reason);
-		if (!loaded.ok || loaded.source === null) return;
-		const check = loaded.source.checks[0];
-		if (check === undefined) throw new Error("expected a check");
-		const result = await runProjectCheck(check);
+		const result = await runFirstCheck(root);
 		strictEqual(result.kind, "ok", JSON.stringify(result));
 		if (result.kind !== "ok") return;
 		match(
@@ -471,50 +481,34 @@ describe("numeric-compare through the verify runner", () => {
 		strictEqual(report.passed, true);
 		strictEqual(result.details?.kind, "numeric-compare");
 		strictEqual(result.details?.check, "stats");
-		const referenceText = JSON.stringify({ mean: 1, grid: [1, 2, 3] });
+		const referenceText = JSON.stringify(expected);
 		deepStrictEqual(report.reference, {
 			source: "reference 'tests/reference/stats.json'",
 			path: "tests/reference/stats.json",
 			sha256: createHash("sha256").update(referenceText).digest("hex"),
 			bytes: Buffer.byteLength(referenceText),
 		});
-		const payloadText = JSON.stringify({ mean: 1.0000001, grid: [1, 2, 3] });
+		const payloadText = JSON.stringify(actual);
 		deepStrictEqual(report.actual, {
 			sha256: createHash("sha256").update(payloadText).digest("hex"),
 			bytes: Buffer.byteLength(payloadText),
 		});
-		deepStrictEqual(result.details?.judgement, {
-			execution: "succeeded",
-			validation: "passed",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(result.details?.judgement, judgement("succeeded", "passed"));
 	});
 
 	it("fails before judgement when the command's output overruns the judged-check ceiling", async () => {
+		const command = [
+			"node",
+			"-e",
+			`const chunk="1".repeat(1<<20);for(let i=0;i<${Math.ceil(JUDGED_CHECK_MAX_OUTPUT_BYTES / (1 << 20)) + 2};i+=1)process.stdout.write(chunk);`,
+		];
 		const root = workspace({
-			".pancode/verifiers.yaml": catalog({
-				id: "flood",
-				description: "Prints more than the ceiling",
-				kind: "numeric-compare",
-				command: [
-					"node",
-					"-e",
-					`const chunk="1".repeat(1<<20);for(let i=0;i<${Math.ceil(JUDGED_CHECK_MAX_OUTPUT_BYTES / (1 << 20)) + 2};i+=1)process.stdout.write(chunk);`,
-				],
-				reference: "ref.json",
-				tolerance: { absolute: 0 },
-				cwd: ".",
-				timeoutMs: 120_000,
-				tags: [],
-			}),
+			".pancode/verifiers.yaml": catalog(
+				numericCheck("flood", "Prints more than the ceiling", command, { timeoutMs: 120_000 }),
+			),
 			"ref.json": JSON.stringify({ mean: 1 }),
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		if (!loaded.ok || loaded.source === null) throw new Error("catalog must load");
-		const check = loaded.source.checks[0];
-		if (check === undefined) throw new Error("expected a check");
-		const result = await runProjectCheck(check);
+		const result = await runFirstCheck(root);
 		strictEqual(result.kind, "error");
 		if (result.kind !== "error") return;
 		strictEqual(
@@ -523,61 +517,27 @@ describe("numeric-compare through the verify runner", () => {
 		);
 		strictEqual(result.details?.outputCapped, true);
 		strictEqual("report" in (result.details ?? {}), false);
-		deepStrictEqual(result.details?.judgement, {
-			execution: "output-capped",
-			validation: "not-run",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(result.details?.judgement, judgement("output-capped", "not-run"));
 	});
 
 	it("refuses a reference file over the byte ceiling before reading it and reads one exactly at it", async () => {
 		const cap = JUDGED_CHECK_MAX_OUTPUT_BYTES;
 		const root = workspace({
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "over",
-						description: "Reference past the cap",
-						kind: "numeric-compare",
-						command: printing({ mean: 1 }),
-						reference: "over.json",
-						tolerance: { absolute: 0 },
-						cwd: ".",
-						timeoutMs: 30_000,
-						tags: [],
-					},
-					{
-						id: "at",
-						description: "Reference at the cap",
-						kind: "numeric-compare",
-						command: printing({ mean: 1 }),
-						reference: "at.json",
-						tolerance: { absolute: 0 },
-						cwd: ".",
-						timeoutMs: 30_000,
-						tags: [],
-					},
-				],
-			}),
+			".pancode/verifiers.yaml": catalog(
+				numericCheck("over", "Reference past the cap", printing({ mean: 1 }), { reference: "over.json" }),
+				numericCheck("at", "Reference at the cap", printing({ mean: 1 }), { reference: "at.json" }),
+			),
 			"over.json": `{"mean":1}${" ".repeat(cap - 9)}`,
 			"at.json": `{"mean":1}${" ".repeat(cap - 10)}`,
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		if (!loaded.ok || loaded.source === null) throw new Error("catalog must load");
-		const [at, over] = loaded.source.checks;
-		if (at === undefined || over === undefined) throw new Error("expected two checks");
+		const [at, over] = enterCatalog(root);
+		ok(at && over, "expected two checks");
 		const refused = await runProjectCheck(over);
 		strictEqual(refused.kind, "error");
 		if (refused.kind !== "error") return;
 		strictEqual(refused.message, `verify: reference 'over.json' exceeds the ${cap}-byte cap (${cap + 1} bytes)`);
 		strictEqual("report" in (refused.details ?? {}), false);
-		deepStrictEqual(refused.details?.judgement, {
-			execution: "succeeded",
-			validation: "not-run",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(refused.details?.judgement, judgement("succeeded", "not-run"));
 		const judged = await runProjectCheck(at);
 		strictEqual(judged.kind, "ok", JSON.stringify(judged));
 		const report = judged.details?.report as { reference?: { bytes: number } };
@@ -586,40 +546,14 @@ describe("numeric-compare through the verify runner", () => {
 
 	it("fails with the report when a key is out of tolerance, and before judgement when the command fails", async () => {
 		const root = workspace({
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "drift",
-						description: "Drifted statistics",
-						kind: "numeric-compare",
-						command: printing({ mean: 1.5 }),
-						reference: "ref.json",
-						tolerance: { absolute: 0.1 },
-						cwd: ".",
-						timeoutMs: 30_000,
-						tags: [],
-					},
-					{
-						id: "crash",
-						description: "Crashing validator",
-						kind: "numeric-compare",
-						command: ["node", "-e", "process.exit(3)"],
-						reference: "ref.json",
-						tolerance: { absolute: 0.1 },
-						cwd: ".",
-						timeoutMs: 30_000,
-						tags: [],
-					},
-				],
-			}),
+			".pancode/verifiers.yaml": catalog(
+				numericCheck("drift", "Drifted statistics", printing({ mean: 1.5 }), { tolerance: { absolute: 0.1 } }),
+				numericCheck("crash", "Crashing validator", ["node", "-e", "process.exit(3)"], { tolerance: { absolute: 0.1 } }),
+			),
 			"ref.json": JSON.stringify({ mean: 1 }),
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		if (!loaded.ok || loaded.source === null) throw new Error("catalog must load");
-		const [crash, drift] = loaded.source.checks;
-		if (crash === undefined || drift === undefined) throw new Error("expected two checks");
+		const [crash, drift] = enterCatalog(root);
+		ok(crash && drift, "expected two checks");
 		const drifted = await runProjectCheck(drift);
 		strictEqual(drifted.kind, "error");
 		if (drifted.kind !== "error") return;
@@ -627,59 +561,30 @@ describe("numeric-compare through the verify runner", () => {
 		match(drifted.message, /mean: failed absolute at worst actual=1\.5 expected=1 abs=0\.5/u);
 		const report = drifted.details?.report as { passed: boolean; failedKeys: string[] };
 		deepStrictEqual(report.failedKeys, ["mean"]);
-		deepStrictEqual(drifted.details?.judgement, {
-			execution: "succeeded",
-			validation: "failed",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(drifted.details?.judgement, judgement("succeeded", "failed"));
 		const crashed = await runProjectCheck(crash);
 		strictEqual(crashed.kind, "error");
 		if (crashed.kind !== "error") return;
 		match(crashed.message, /numeric-compare command exited with code 3 before judgement/u);
 		strictEqual("report" in (crashed.details ?? {}), false);
-		deepStrictEqual(crashed.details?.judgement, {
-			execution: "failed",
-			validation: "not-run",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(crashed.details?.judgement, judgement("failed", "not-run"));
 	});
 
 	it("attaches the exit-code judgement to a plain command check", async () => {
 		const root = workspace({
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [
-					{ id: "ok", description: "Exits 0", command: ["node", "-e", "0"], cwd: ".", timeoutMs: 30_000, tags: [] },
-					{
-						id: "bad",
-						description: "Exits 4",
-						command: ["node", "-e", "process.exit(4)"],
-						cwd: ".",
-						timeoutMs: 30_000,
-						tags: [],
-					},
-				],
-			}),
+			".pancode/verifiers.yaml": catalog(
+				{ ...checkDefaults, id: "ok", description: "Exits 0", command: ["node", "-e", "0"] },
+				{ ...checkDefaults, id: "bad", description: "Exits 4", command: ["node", "-e", "process.exit(4)"] },
+			),
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		if (!loaded.ok || loaded.source === null) throw new Error("catalog must load");
-		const [bad, good] = loaded.source.checks;
-		if (bad === undefined || good === undefined) throw new Error("expected two checks");
+		const [bad, good] = enterCatalog(root);
+		ok(bad && good, "expected two checks");
 		const passed = await runProjectCheck(good);
 		strictEqual(passed.kind, "ok");
-		deepStrictEqual(passed.details?.judgement, {
-			execution: "succeeded",
-			validation: "exit-code",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(passed.details?.judgement, judgement("succeeded", "exit-code"));
 		const failed = await runProjectCheck(bad);
 		strictEqual(failed.kind, "error");
-		deepStrictEqual(failed.details?.judgement, {
-			execution: "failed",
-			validation: "exit-code",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(failed.details?.judgement, judgement("failed", "exit-code"));
 	});
 });
 
@@ -750,19 +655,11 @@ describe("package-script checks through the verify tool", () => {
 		strictEqual(passed.details?.exitCode, 0);
 		deepStrictEqual(passed.details?.argv, ["npm", "run", "test"]);
 		deepStrictEqual(passed.details?.source, { kind: "package.json", path: join(root, "package.json") });
-		deepStrictEqual(passed.details?.judgement, {
-			execution: "succeeded",
-			validation: "exit-code",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(passed.details?.judgement, judgement("succeeded", "exit-code"));
 		const failed = await verifyTool.run({ check: "lint" });
 		strictEqual(failed.kind, "error");
 		ok(typeof failed.details?.exitCode === "number" && failed.details.exitCode !== 0);
-		deepStrictEqual(failed.details?.judgement, {
-			execution: "failed",
-			validation: "exit-code",
-			scientificValidity: "not established by this check",
-		});
+		deepStrictEqual(failed.details?.judgement, judgement("failed", "exit-code"));
 		// A script outside the verification family and a missing script are
 		// refused before anything runs, so there is no execution to judge.
 		for (const check of ["start", "test:missing"]) {
@@ -802,46 +699,11 @@ describe("numeric-compare under host verification", () => {
 			const argv = [process.execPath, "-e", `process.stdout.write(${JSON.stringify(output)})`];
 			const root = workspace({
 				"ref.json": JSON.stringify({ ["__proto__"]: 1 }),
-				".pancode/verifiers.yaml": catalog({
-					id: "measurement",
-					description: "Preserve every measurement",
-					kind: "numeric-compare",
-					command: argv,
-					reference: "ref.json",
-					tolerance: { absolute: 0 },
-					cwd: ".",
-					timeoutMs: 30_000,
-					tags: [],
-				}),
+				".pancode/verifiers.yaml": catalog(numericCheck("measurement", "Preserve every measurement", argv)),
 			});
-			process.chdir(root);
-			const loaded = loadProjectVerifierCatalog(root);
-			ok(loaded.ok && loaded.source !== null);
-			const check = loaded.source.checks[0];
-			ok(check);
-			const ordinary = await runProjectCheck(check);
+			const ordinary = await runFirstCheck(root);
 			strictEqual(ordinary.kind, measurement === 1 ? "ok" : "error");
-			const host = await runHostVerification({
-				runId: `measurement-${measurement}`,
-				request: {
-					resolvedVerification: [
-						{
-							check: "measurement",
-							argv,
-							cwd: root,
-							timeoutMs: 30_000,
-							kind: "numeric-compare",
-							numeric: {
-								reference: join(root, "ref.json"),
-								tolerance: { absolute: 0 },
-								referenceSha256: judgedFileSha256(readJudgedFile(join(root, "ref.json"))),
-							},
-						},
-					],
-				},
-				workerSuccessful: true,
-				stateDir: join(root, "state"),
-			});
+			const host = await runHostNumeric(root, `measurement-${measurement}`, "measurement", argv);
 			strictEqual(host?.status, measurement === 1 ? "verified" : "rejected");
 			const report = host?.checks[0]?.report;
 			ok(report?.kind === "numeric-compare");
@@ -867,46 +729,11 @@ describe("numeric-compare under host verification", () => {
 			];
 			const root = workspace({
 				"ref.json": '{"value":1}',
-				".pancode/verifiers.yaml": catalog({
-					id: "value",
-					description: "Measurement with diagnostics",
-					kind: "numeric-compare",
-					command: argv,
-					reference: "ref.json",
-					tolerance: { absolute: 0 },
-					cwd: ".",
-					timeoutMs: 30_000,
-					tags: [],
-				}),
+				".pancode/verifiers.yaml": catalog(numericCheck("value", "Measurement with diagnostics", argv)),
 			});
-			process.chdir(root);
-			const loaded = loadProjectVerifierCatalog(root);
-			if (!loaded.ok || loaded.source === null) throw new Error("catalog must load");
-			const declared = loaded.source.checks[0];
-			ok(declared);
-			const ordinary = await runProjectCheck(declared);
+			const ordinary = await runFirstCheck(root);
 			strictEqual(ordinary.kind, stdout === "" ? "error" : "ok");
-			const host = await runHostVerification({
-				runId: "diagnostic-json",
-				request: {
-					resolvedVerification: [
-						{
-							check: "value",
-							argv,
-							cwd: root,
-							timeoutMs: 30_000,
-							kind: "numeric-compare",
-							numeric: {
-								reference: join(root, "ref.json"),
-								tolerance: { absolute: 0 },
-								referenceSha256: judgedFileSha256(readJudgedFile(join(root, "ref.json"))),
-							},
-						},
-					],
-				},
-				workerSuccessful: true,
-				stateDir: join(root, "state"),
-			});
+			const host = await runHostNumeric(root, "diagnostic-json", "value", argv);
 			strictEqual(host?.status, stdout === "" ? "rejected" : "verified");
 			const result = host?.checks[0];
 			strictEqual(result?.exitCode, stdout === "" ? 1 : 0);
@@ -922,49 +749,26 @@ describe("numeric-compare under host verification", () => {
 		const root = workspace({ "ref.json": JSON.stringify({ energy: [1, 2] }) });
 		const stateDir = join(root, "state");
 		mkdirSync(stateDir, { recursive: true });
-		const base = { cwd: root, timeoutMs: 30_000, kind: "numeric-compare" as const };
-		const numeric = {
-			reference: join(root, "ref.json"),
-			tolerance: { absolute: 0.01 },
-			referenceSha256: judgedFileSha256(readJudgedFile(join(root, "ref.json"))),
-		};
-		const passing = await runHostVerification({
-			runId: "run-pass",
-			request: { resolvedVerification: [{ ...base, check: "energy", argv: printing({ energy: [1, 2.005] }), numeric }] },
-			workerSuccessful: true,
-			stateDir,
-		});
+		const referenceSha256 = judgedFileSha256(readJudgedFile(join(root, "ref.json")));
+		const energy = (runId: string, values: number[], fields: Partial<SealedNumeric> = {}) =>
+			runHostNumeric(root, runId, "energy", printing({ energy: values }), {
+				tolerance: { absolute: 0.01 },
+				referenceSha256,
+				...fields,
+			});
+		const passing = await energy("run-pass", [1, 2.005]);
 		strictEqual(passing?.status, "verified");
 		const passedCheck = passing?.checks[0];
 		strictEqual(passedCheck?.exitCode, 0);
 		strictEqual(passedCheck?.report?.kind, "numeric-compare");
 		strictEqual(passedCheck?.report?.passed, true);
-		const failing = await runHostVerification({
-			runId: "run-fail",
-			request: { resolvedVerification: [{ ...base, check: "energy", argv: printing({ energy: [1, 2.5] }), numeric }] },
-			workerSuccessful: true,
-			stateDir,
-		});
+		const failing = await energy("run-fail", [1, 2.5]);
 		strictEqual(failing?.status, "rejected");
 		const failedCheck = failing?.checks[0];
 		strictEqual(failedCheck?.exitCode, 1);
 		strictEqual(failedCheck?.report?.passed, false);
 		match(failedCheck?.outputTail ?? "", /^numeric-compare failed/u);
-		const missing = await runHostVerification({
-			runId: "run-missing",
-			request: {
-				resolvedVerification: [
-					{
-						...base,
-						check: "energy",
-						argv: printing({ energy: [1, 2] }),
-						numeric: { ...numeric, reference: join(root, "absent.json"), referenceSha256: null },
-					},
-				],
-			},
-			workerSuccessful: true,
-			stateDir,
-		});
+		const missing = await energy("run-missing", [1, 2], { reference: join(root, "absent.json"), referenceSha256: null });
 		strictEqual(missing?.status, "rejected");
 		match(missing?.checks[0]?.outputTail ?? "", /reference .* cannot be read/u);
 	});
@@ -979,36 +783,19 @@ describe("numeric-compare under host verification", () => {
 		];
 		const root = workspace({
 			"ref.json": original,
-			".pancode/verifiers.yaml": catalog({
-				id: "energy",
-				description: "Energy",
-				kind: "numeric-compare",
-				command: rewriting("ref.json"),
-				reference: "ref.json",
-				tolerance: { absolute: 0.01 },
-				cwd: ".",
-				timeoutMs: 30_000,
-				tags: ["scientific"],
-			}),
+			".pancode/verifiers.yaml": catalog(
+				numericCheck("energy", "Energy", rewriting("ref.json"), {
+					tolerance: { absolute: 0.01 },
+					tags: ["scientific"],
+				}),
+			),
 		});
 		const reference = join(root, "ref.json");
 		const sealed = createHash("sha256").update(original).digest("hex");
-		const host = await runHostVerification({
-			runId: "run-forged",
-			request: {
-				resolvedVerification: [
-					{
-						check: "energy",
-						cwd: root,
-						timeoutMs: 30_000,
-						kind: "numeric-compare",
-						argv: rewriting(reference),
-						numeric: { reference, tolerance: { absolute: 0.01 }, referenceSha256: sealed },
-					},
-				],
-			},
-			workerSuccessful: true,
-			stateDir: join(root, "state"),
+		const host = await runHostNumeric(root, "run-forged", "energy", rewriting(reference), {
+			reference,
+			tolerance: { absolute: 0.01 },
+			referenceSha256: sealed,
 		});
 		strictEqual(host?.status, "rejected");
 		strictEqual(host?.checks[0]?.report, undefined);
@@ -1018,11 +805,7 @@ describe("numeric-compare under host verification", () => {
 			`numeric-compare: reference '${reference}' changed since admission (${sealed}→${forgedDigest})`,
 		);
 		writeFileSync(reference, original);
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		const check = loaded.ok ? loaded.source?.checks[0] : undefined;
-		if (check === undefined) throw new Error("expected a check");
-		const ordinary = await runProjectCheck(check);
+		const ordinary = await runFirstCheck(root);
 		strictEqual(ordinary.kind, "error");
 		if (ordinary.kind === "error") {
 			strictEqual(
@@ -1034,36 +817,24 @@ describe("numeric-compare under host verification", () => {
 
 	it("records declared inputs, probes and the untracked count, and fails a run that changes an input, on both paths", async () => {
 		const touching = ["node", "-e", `require("node:fs").appendFileSync("data.csv", "2");process.stdout.write('{"e":1}')`];
-		const declared = (id: string, command: string[]) => ({
-			id,
-			description: "E",
-			kind: "numeric-compare",
-			command,
-			reference: "ref.json",
-			tolerance: { absolute: 0 },
-			inputs: ["data.csv"],
-			provenance: [["node", "--version"]],
-			cwd: ".",
-			timeoutMs: 30_000,
-			tags: ["scientific"],
-		});
+		const declared = (id: string, command: string[]) =>
+			numericCheck(id, "E", command, {
+				inputs: ["data.csv"],
+				provenance: [["node", "--version"]],
+				tags: ["scientific"],
+			});
 		const root = workspace({
 			".gitignore": "state/\n",
 			"ref.json": '{"e":1}',
 			"data.csv": "1\n",
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [declared("e", printing({ e: 1 })), declared("touch", touching)],
-			}),
+			".pancode/verifiers.yaml": catalog(declared("e", printing({ e: 1 })), declared("touch", touching)),
 		});
 		const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
 		git("init", "-q");
 		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
 		const inputRecord = { path: "data.csv", sha256: createHash("sha256").update("1\n").digest("hex"), sizeBytes: 2 };
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		const [plain, touch] = loaded.ok ? (loaded.source?.checks ?? []) : [];
-		if (plain === undefined || touch === undefined) throw new Error("expected two checks");
+		const [plain, touch] = enterCatalog(root);
+		ok(plain && touch, "expected two checks");
 		const ordinary = await runProjectCheck(plain);
 		strictEqual(ordinary.kind, "ok");
 		const details = ordinary.details as { report: { provenance: unknown }; checkout: { untracked: number } };
@@ -1072,26 +843,10 @@ describe("numeric-compare under host verification", () => {
 		deepStrictEqual(provenance.inputs, [inputRecord]);
 		strictEqual(provenance.probes[0]?.exitCode, 0);
 		match(String(provenance.probes[0]?.version), /^v\d+\./u);
-		const sealed = (argv: string[]) => ({
-			check: "e",
-			cwd: root,
-			timeoutMs: 30_000,
-			kind: "numeric-compare" as const,
-			argv,
-			numeric: {
-				reference: join(root, "ref.json"),
-				tolerance: { absolute: 0 },
-				referenceSha256: judgedFileSha256(readJudgedFile(join(root, "ref.json"))),
+		const run = (argv: string[]) =>
+			runHostNumeric(root, "run-inputs", "e", argv, {
 				inputs: [join(root, "data.csv")],
 				provenance: [["node", "--version"]],
-			},
-		});
-		const run = (argv: string[]) =>
-			runHostVerification({
-				runId: "run-inputs",
-				request: { resolvedVerification: [sealed(argv)] },
-				workerSuccessful: true,
-				stateDir: join(root, "state"),
 			});
 		const host = await run(printing({ e: 1 }));
 		strictEqual(host?.status, "verified");
@@ -1121,25 +876,16 @@ describe("numeric-compare under host verification", () => {
 			"-e",
 			`const fs=require("node:fs");const n=fs.existsSync("count.txt")?Number(fs.readFileSync("count.txt","utf8"))+1:1;fs.writeFileSync("count.txt",String(n));process.stdout.write(JSON.stringify({x:Number(process.env.RUN_SEED)+(n-1)*0.1,y:[1,2]}))`,
 		];
-		const declared = (id: string, extra: Record<string, unknown>) => ({
-			id,
-			description: "X",
-			kind: "numeric-compare",
-			command: drifting,
-			reference: "ref.json",
-			tolerance: { absolute: 0.15 },
-			seed: { env: "RUN_SEED", value: 42 },
-			cwd: ".",
-			timeoutMs: 30_000,
-			tags: ["scientific"],
-			...extra,
-		});
+		const declared = (id: string, extra: Record<string, unknown>) =>
+			numericCheck(id, "X", drifting, {
+				tolerance: { absolute: 0.15 },
+				seed: { env: "RUN_SEED", value: 42 },
+				tags: ["scientific"],
+				...extra,
+			});
 		const root = workspace({
 			"ref.json": '{"x":42,"y":[1,2]}',
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [declared("thrice", { repeat: 3 }), declared("once", {})],
-			}),
+			".pancode/verifiers.yaml": catalog(declared("thrice", { repeat: 3 }), declared("once", {})),
 		});
 		const repeatLine = /^repeat: n=3, run\(s\) 3 failed; max spread across runs: x=0\.2, y=0$/mu;
 		const expectRepeat = (repeat: { runs: number; failedRuns: number[]; spread: unknown[] } | undefined) => {
@@ -1150,10 +896,8 @@ describe("numeric-compare under host verification", () => {
 			ok(Math.abs((x?.spread ?? 0) - 0.2) < 1e-9);
 			deepStrictEqual(y, { key: "y", spread: 0 });
 		};
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		const [once, thrice] = loaded.ok ? (loaded.source?.checks ?? []) : [];
-		if (once === undefined || thrice === undefined) throw new Error("expected two checks");
+		const [once, thrice] = enterCatalog(root);
+		ok(once && thrice, "expected two checks");
 		deepStrictEqual([thrice.numeric?.seed, thrice.numeric?.repeat], [{ env: "RUN_SEED", value: "42" }, 3]);
 		const repeated = await runProjectCheck(thrice);
 		strictEqual(repeated.kind, "error");
@@ -1164,28 +908,10 @@ describe("numeric-compare under host verification", () => {
 		strictEqual(single.kind, "ok");
 		match(single.kind === "ok" ? single.output : "", /^repeat: n=1, determinism not checked$/mu);
 		rmSync(join(root, "count.txt"));
-		const host = await runHostVerification({
-			runId: "run-repeat",
-			request: {
-				resolvedVerification: [
-					{
-						check: "thrice",
-						cwd: root,
-						timeoutMs: 30_000,
-						kind: "numeric-compare",
-						argv: drifting,
-						numeric: {
-							reference: join(root, "ref.json"),
-							tolerance: { absolute: 0.15 },
-							referenceSha256: judgedFileSha256(readJudgedFile(join(root, "ref.json"))),
-							seed: { env: "RUN_SEED", value: "42" },
-							repeat: 3,
-						},
-					},
-				],
-			},
-			workerSuccessful: true,
-			stateDir: join(root, "state"),
+		const host = await runHostNumeric(root, "run-repeat", "thrice", drifting, {
+			tolerance: { absolute: 0.15 },
+			seed: { env: "RUN_SEED", value: "42" },
+			repeat: 3,
 		});
 		strictEqual(host?.status, "rejected");
 		match(host?.checks[0]?.outputTail ?? "", repeatLine);
@@ -1197,25 +923,18 @@ describe("numeric-compare under host verification", () => {
 describe("browser verify under a sandboxed worker (item 243)", () => {
 	it("refuses browser-kind verify inside a sandboxed worker", async () => {
 		const root = workspace({
-			".pancode/verifiers.yaml": JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "ui",
-						description: "UI check",
-						kind: "browser",
-						command: [process.execPath, "-e", "0"],
-						url: "http://127.0.0.1:4173/",
-						cwd: ".",
-						timeoutMs: 10_000,
-						tags: ["ui"],
-					},
-				],
+			".pancode/verifiers.yaml": catalog({
+				...checkDefaults,
+				id: "ui",
+				description: "UI check",
+				kind: "browser",
+				command: [process.execPath, "-e", "0"],
+				url: "http://127.0.0.1:4173/",
+				timeoutMs: 10_000,
+				tags: ["ui"],
 			}),
 		});
-		process.chdir(root);
-		const loaded = loadProjectVerifierCatalog(root);
-		const check = loaded.ok ? loaded.source?.checks[0] : undefined;
+		const [check] = enterCatalog(root);
 		ok(check !== undefined && check.kind === "browser");
 		configureWorkerProcessSandbox(
 			{

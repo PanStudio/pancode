@@ -15,13 +15,19 @@ import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import type { ToolDecisionInput } from "../../src/domains/safety/decision-events.js";
 import { createJobController } from "../../src/domains/scheduling/job-controller.js";
 import { jobIsComplete } from "../../src/domains/scheduling/job-model.js";
-import type { JobController, JobRunnerPorts, JobStore } from "../../src/domains/scheduling/job-types.js";
+import type {
+	JobController,
+	JobExecutionContext,
+	JobRunnerPorts,
+	JobRunResult,
+	JobStore,
+} from "../../src/domains/scheduling/job-types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createJobHost } from "../../src/entry/job-host.js";
 import { createJobRuntime } from "../../src/entry/job-runtime.js";
 import type { ChatLoop } from "../../src/session-control/chat-loop.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
-import { createJobTool } from "../../src/tools/job.js";
+import { createJobTool, type JobToolDeps } from "../../src/tools/job.js";
 import { executeJobCommand, prepareJobCommand, prepareJobConditions } from "../../src/tools/job-command.js";
 import { createJobMonitorTool } from "../../src/tools/monitor-jobs.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -101,6 +107,83 @@ describe("job ownership, scheduling and execution settlement", () => {
 		});
 		return controller;
 	}
+
+	async function tick(host: JobController, elapsedMs = 0) {
+		clock += elapsedMs;
+		host.tick();
+		await settle();
+	}
+
+	/** The test releases each started occurrence; teardown releases any still held on failure. */
+	function heldOccurrence(result: JobRunResult = { outcome: "succeeded" }) {
+		let finish: (() => void) | undefined;
+		const held = {
+			signal: undefined as AbortSignal | undefined,
+			running: 0,
+			maximum: 0,
+			starts: 0,
+			finish: () => present(finish)(),
+			async run(context: JobExecutionContext) {
+				strictEqual(context.start(), true);
+				held.signal = context.signal;
+				held.starts++;
+				held.running++;
+				held.maximum = Math.max(held.maximum, held.running);
+				await new Promise<void>((resolve) => {
+					finish = resolve;
+					releaseOnCleanup.push(resolve);
+				});
+				held.running--;
+				return structuredClone(result);
+			},
+		};
+		return held;
+	}
+
+	const completedStatus: JobRunnerPorts["run"] = async (context) => {
+		strictEqual(context.start(), true);
+		return { outcome: "succeeded", json: { status: "completed" } };
+	};
+
+	const scheduleAnalysis = (host: JobController) =>
+		host.create(
+			{
+				...input(),
+				deadlineAt: clock + 5000,
+				until: { path: ["status"], op: "eq", value: "completed" },
+				onMatch: { kind: "main_turn", prompt: "Analyze the observed result" },
+			},
+			owner,
+		);
+
+	function registerJob(
+		controller: JobController,
+		registry: ReturnType<typeof createRegistry>,
+		constraints: JobToolDeps["constraints"] = () => undefined,
+	) {
+		const tool = createJobTool({ controller, registry, owner: () => owner, constraints, hostRefusal: () => null });
+		registry.register(tool.spec);
+		return tool;
+	}
+
+	function runtimeFixture(overrides: Partial<Parameters<typeof createJobRuntime>[0]>) {
+		return createJobRuntime({
+			chat: () => null,
+			isCurrent: () => true,
+			constraints: () => undefined,
+			safety: overrides.safety ?? createWorkerSafety({ cwd: scratch.dir }),
+			autonomy: () => "default",
+			hostRefusal: () => null,
+			trustRefusal: () => null,
+			permissionPending: () => false,
+			runCommand: async () => {
+				throw new Error("unexpected command job");
+			},
+			notice: () => {},
+			...overrides,
+		});
+	}
+
 	it("a resumed conversation whose directory is gone owns no jobs, and attaching the chat does not throw (C199)", async () => {
 		const gone = join(scratch.dir, "removed-project");
 		mkdirSync(gone);
@@ -153,13 +236,11 @@ describe("job ownership, scheduling and execution settlement", () => {
 		});
 		const created = await host.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Check progress" } }, owner);
 		strictEqual(created.spec.count, 5);
-		host.tick();
-		await settle();
+		await tick(host);
 		deepStrictEqual(starts, [created.createdAt]);
 		for (let i = 1; i <= 5; i++) {
 			clock = 100000 + i * 1000;
-			host.tick();
-			await settle();
+			await tick(host);
 		}
 		deepStrictEqual(starts, [100000, 101000, 102000, 103000, 104000]);
 		const final = present(host.get(created.id, owner));
@@ -167,66 +248,33 @@ describe("job ownership, scheduling and execution settlement", () => {
 		strictEqual(final.settled, 5);
 		strictEqual(final.reason, "count");
 		strictEqual(jobIsComplete(final), true);
-		clock += 100000;
-		host.tick();
-		await settle();
+		await tick(host, 100000);
 		strictEqual(starts.length, 5);
 	});
 	it("coalesces missed ticks without overlapping a running occurrence", async () => {
-		let finish: (() => void) | undefined;
-		let running = 0;
-		let maximum = 0;
-		const host = make({
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				running++;
-				maximum = Math.max(maximum, running);
-				await new Promise<void>((resolve) => {
-					finish = resolve;
-					releaseOnCleanup.push(resolve);
-				});
-				running--;
-				return { outcome: "succeeded" };
-			},
-		});
+		const held = heldOccurrence();
+		const host = make({ run: held.run });
 		const created = await host.create({ ...input(), count: 2 }, owner);
-		clock += 1000;
-		host.tick();
-		await settle();
-		strictEqual(running, 1);
-		clock += 10000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
+		strictEqual(held.running, 1);
+		await tick(host, 10000);
 		strictEqual(present(host.get(created.id, owner)).starts, 1);
-		strictEqual(maximum, 1);
-		present(finish)();
+		strictEqual(held.maximum, 1);
+		held.finish();
 		await settle();
-		clock += 1000;
-		host.tick();
-		await settle();
-		strictEqual(maximum, 1);
-		finish?.();
+		await tick(host, 1000);
+		strictEqual(held.maximum, 1);
+		held.finish();
 		await settle();
 		strictEqual(present(host.get(created.id, owner)).starts, 2);
 	});
 	it("finishes the last counted run after navigation without delivering a stale match", async () => {
-		let finish: (() => void) | undefined;
-		const host = make({
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				await new Promise<void>((resolve) => {
-					finish = resolve;
-					releaseOnCleanup.push(resolve);
-				});
-				return { outcome: "succeeded", json: { ready: true } };
-			},
-		});
+		const held = heldOccurrence({ outcome: "succeeded", json: { ready: true } });
+		const host = make({ run: held.run });
 		const created = await host.create({ ...input(), count: 1, until: { path: ["ready"], op: "eq", value: true } }, owner);
-		clock += 1000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
 		await host.retire(owner);
-		present(finish)();
+		held.finish();
 		await settle();
 		const final = present(host.get(created.id, owner));
 		strictEqual(final.reason, "count");
@@ -252,17 +300,14 @@ describe("job ownership, scheduling and execution settlement", () => {
 		const created = await host.create({ ...input(), count: 1 }, owner);
 		clock += 1000;
 		monotonic += 1000;
-		host.tick();
-		await settle();
+		await tick(host);
 		ready = true;
 		clock -= 60000;
 		monotonic += 249;
-		host.tick();
-		await settle();
+		await tick(host);
 		strictEqual(admissions, 1);
 		monotonic++;
-		host.tick();
-		await settle();
+		await tick(host);
 		strictEqual(admissions, 2);
 		strictEqual(jobIsComplete(present(host.get(created.id, owner))), true);
 	});
@@ -274,68 +319,38 @@ describe("job ownership, scheduling and execution settlement", () => {
 		strictEqual(present(host.get(created.id, owner)).cancelRequested, false);
 	});
 	it("keeps cancellation pending until the runner actually settles", async () => {
-		let finish: (() => void) | undefined;
-		let signal: AbortSignal | undefined;
-		const host = make({
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				signal = context.signal;
-				await new Promise<void>((resolve) => {
-					finish = resolve;
-					releaseOnCleanup.push(resolve);
-				});
-				return { outcome: "succeeded" };
-			},
-		});
+		const held = heldOccurrence();
+		const host = make({ run: held.run });
 		const created = await host.create(input(), owner);
-		clock += 1000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
 		let settled = false;
 		const cancel = host.control(created.id, "cancel", owner, { now: true }).then(() => {
 			settled = true;
 		});
 		await settle();
-		strictEqual(present(signal).aborted, true);
+		strictEqual(present(held.signal).aborted, true);
 		strictEqual(settled, true);
 		strictEqual(present(host.get(created.id, owner)).cancelRequested, true);
 		strictEqual(jobIsComplete(present(host.get(created.id, owner))), false);
-		present(finish)();
+		held.finish();
 		await cancel;
 		await settle();
 		strictEqual(jobIsComplete(present(host.get(created.id, owner))), true);
 		strictEqual(present(host.get(created.id, owner)).reason, "canceled");
 	});
 	it("lets an in-flight run finish on cancel without now, and starts no further runs", async () => {
-		let finish: (() => void) | undefined;
-		let signal: AbortSignal | undefined;
-		let runs = 0;
-		const host = make({
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				runs++;
-				signal = context.signal;
-				await new Promise<void>((resolve) => {
-					finish = resolve;
-					releaseOnCleanup.push(resolve);
-				});
-				return { outcome: "succeeded" };
-			},
-		});
+		const held = heldOccurrence();
+		const host = make({ run: held.run });
 		const created = await host.create({ ...input(), count: 3 }, owner);
-		clock += 1000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
 		await host.control(created.id, "cancel", owner);
-		strictEqual(present(signal).aborted, false);
+		strictEqual(present(held.signal).aborted, false);
 		strictEqual(present(host.get(created.id, owner)).cancelRequested, false);
 		strictEqual(present(host.get(created.id, owner)).reason, "canceled");
-		present(finish)();
+		held.finish();
 		await settle();
-		clock += 10_000;
-		host.tick();
-		await settle();
-		strictEqual(runs, 1);
+		await tick(host, 10_000);
+		strictEqual(held.starts, 1);
 		strictEqual(jobIsComplete(present(host.get(created.id, owner))), true);
 	});
 	it("does not execute when intent cannot be persisted", async () => {
@@ -356,9 +371,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 			},
 		);
 		await rejects(host.create(input(), owner), /intent write failed/);
-		clock += 10000;
-		host.tick();
-		await settle();
+		await tick(host, 10000);
 		strictEqual(effects, 0);
 	});
 	it("suspends a failed success-settlement write without replacing the result with an infrastructure failure", async () => {
@@ -375,12 +388,8 @@ describe("job ownership, scheduling and execution settlement", () => {
 			},
 		);
 		const created = await host.create({ ...input(), count: 1 }, owner);
-		clock += 1000;
-		host.tick();
-		await settle();
-		clock += 10000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
+		await tick(host, 10000);
 		strictEqual(settlementAttempts, 1);
 		const stored = present(durable.list(owner)[0]);
 		strictEqual(stored.history.length, 0);
@@ -395,20 +404,9 @@ describe("job ownership, scheduling and execution settlement", () => {
 			const durable = memoryStore();
 			let fail = false;
 			let failedWrites = 0;
-			let finish: (() => void) | undefined;
-			let signal: AbortSignal | undefined;
+			const held = heldOccurrence();
 			const host = make(
-				{
-					run: async (context) => {
-						strictEqual(context.start(), true);
-						signal = context.signal;
-						await new Promise<void>((resolve) => {
-							finish = resolve;
-							releaseOnCleanup.push(resolve);
-						});
-						return { outcome: "succeeded" };
-					},
-				},
+				{ run: held.run },
 				{
 					list: durable.list,
 					write(record, revision) {
@@ -429,9 +427,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 				},
 				owner,
 			);
-			clock += 1000;
-			host.tick();
-			await settle();
+			await tick(host, 1000);
 			fail = true;
 			if (action === "cancel")
 				await rejects(host.control(created.id, "cancel", owner, { now: true }), /control write failed/);
@@ -439,15 +435,13 @@ describe("job ownership, scheduling and execution settlement", () => {
 				clock += 1000;
 				host.tick();
 			}
-			strictEqual(present(signal).aborted, true);
-			for (let tick = 0; tick < 5; tick++) host.tick();
+			strictEqual(present(held.signal).aborted, true);
+			for (let i = 0; i < 5; i++) host.tick();
 			strictEqual(failedWrites, 1);
 			fail = false;
-			present(finish)();
+			held.finish();
 			await settle();
-			clock += 10000;
-			host.tick();
-			await settle();
+			await tick(host, 10000);
 			const suspended = present(host.get(created.id, owner));
 			strictEqual(suspended.starts, 1);
 			strictEqual(suspended.history.length, 0);
@@ -519,13 +513,9 @@ describe("job ownership, scheduling and execution settlement", () => {
 			},
 		});
 		const created = await host.create(input(), owner);
-		clock += 1000;
-		host.tick();
-		await settle();
+		await tick(host, 1000);
 		strictEqual(jobIsComplete(present(host.get(created.id, owner))), false);
-		clock += 10000;
-		host.tick();
-		await settle();
+		await tick(host, 10000);
 		strictEqual(effects, 1);
 		await rejects(host.control(created.id, "resume", owner), /cleanup/i);
 		await host.control(created.id, "cancel", owner);
@@ -536,78 +526,34 @@ describe("job ownership, scheduling and execution settlement", () => {
 		const host = make({
 			admit: async (context) =>
 				context.phase === "delivery" ? { status: "wait", reason: "operator turn active" } : { status: "ready" },
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				return { outcome: "succeeded", json: { status: "completed" } };
-			},
+			run: completedStatus,
 			deliver: async () => {
 				deliveries++;
 				return { outcome: "succeeded" };
 			},
 		});
-		const created = await host.create(
-			{
-				...input(),
-				deadlineAt: clock + 5000,
-				until: { path: ["status"], op: "eq", value: "completed" },
-				onMatch: { kind: "main_turn", prompt: "Analyze the observed result" },
-			},
-			owner,
-		);
-		clock += 1000;
-		host.tick();
-		await settle();
+		const created = await scheduleAnalysis(host);
+		await tick(host, 1000);
 		const pending = present(host.get(created.id, owner));
 		strictEqual(pending.reason, "condition");
 		strictEqual(pending.delivery?.state, "pending");
 		strictEqual(jobIsComplete(pending), false);
-		clock += 5000;
-		host.tick();
-		await settle();
+		await tick(host, 5000);
 		strictEqual(deliveries, 0);
 		const expired = present(host.get(created.id, owner));
 		strictEqual(jobIsComplete(expired), true);
 		strictEqual(expired.delivery?.state, "dropped");
 	});
 	it("lets a follow-up that already started finish past the deadline (#450)", async () => {
-		let followUp: AbortSignal | undefined;
-		let finish: (() => void) | undefined;
-		const host = make({
-			run: async (context) => {
-				strictEqual(context.start(), true);
-				return { outcome: "succeeded", json: { status: "completed" } };
-			},
-			deliver: async (context) => {
-				strictEqual(context.start(), true);
-				followUp = context.signal;
-				await new Promise<void>((resolve) => {
-					finish = resolve;
-					releaseOnCleanup.push(resolve);
-				});
-				return { outcome: "succeeded" };
-			},
-		});
-		const created = await host.create(
-			{
-				...input(),
-				deadlineAt: clock + 5000,
-				until: { path: ["status"], op: "eq", value: "completed" },
-				onMatch: { kind: "main_turn", prompt: "Analyze the observed result" },
-			},
-			owner,
-		);
-		clock += 1000;
-		host.tick();
-		await settle();
-		clock += 1000;
-		host.tick();
-		await settle();
+		const followUp = heldOccurrence();
+		const host = make({ run: completedStatus, deliver: followUp.run });
+		const created = await scheduleAnalysis(host);
+		await tick(host, 1000);
+		await tick(host, 1000);
 		strictEqual(present(host.get(created.id, owner)).delivery?.state, "running");
-		clock += 5000;
-		host.tick();
-		await settle();
-		strictEqual(present(followUp).aborted, false);
-		present(finish)();
+		await tick(host, 5000);
+		strictEqual(present(followUp.signal).aborted, false);
+		followUp.finish();
 		await settle();
 		const done = present(host.get(created.id, owner));
 		strictEqual(done.reason, "condition");
@@ -650,18 +596,18 @@ describe("job ownership, scheduling and execution settlement", () => {
 			},
 			owner,
 		);
-		const id = created.id;
-		clock += 1000;
-		host.tick();
-		for (let i = 0; i < 200 && present(host.get(id, owner)).settled < 1; i++) await new Promise((r) => setTimeout(r, 10));
-		const waiting = present(host.get(id, owner));
+		const poll = async (count: number) => {
+			clock += 1000;
+			host.tick();
+			const job = () => present(host.get(created.id, owner));
+			for (let i = 0; i < 200 && job().settled < count; i++) await new Promise((r) => setTimeout(r, 10));
+			return job();
+		};
+		const waiting = await poll(1);
 		strictEqual(waiting.state, "active");
 		strictEqual(waiting.reason, null);
 		writeFileSync(flag, "");
-		clock += 1000;
-		host.tick();
-		for (let i = 0; i < 200 && present(host.get(id, owner)).settled < 2; i++) await new Promise((r) => setTimeout(r, 10));
-		const matched = present(host.get(id, owner));
+		const matched = await poll(2);
 		strictEqual(matched.reason, "condition");
 		strictEqual(matched.starts, 2);
 		deepStrictEqual(
@@ -678,36 +624,21 @@ describe("job ownership, scheduling and execution settlement", () => {
 	it("admits through the parent registry and refuses model-supplied authority", async () => {
 		const host = make();
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }) });
-		const { spec } = createJobTool({
-			controller: host,
-			registry,
-			owner: () => owner,
-			constraints: () => undefined,
-			hostRefusal: () => null,
-		});
-		registry.register(spec);
-		const admitted = await registry.invoke(
-			{ tool: ToolNames.Job, args: { action: "create", runner: "main", every_ms: 1000, prompt: "Respond yes" } },
-			{ sessionId: owner.sessionId },
-		);
+		registerJob(host, registry);
+		const create = (fields: Record<string, unknown> = {}) =>
+			registry.invoke(
+				{
+					tool: ToolNames.Job,
+					args: { action: "create", runner: "main", every_ms: 1000, prompt: "Respond yes", ...fields },
+				},
+				{ sessionId: owner.sessionId },
+			);
+		const admitted = await create();
 		strictEqual(admitted.kind, "ok");
 		if (admitted.kind !== "ok") throw new Error("job was not admitted");
 		strictEqual(admitted.result.kind, "ok");
 		strictEqual(host.list(owner).length, 1);
-		const refused = await registry.invoke(
-			{
-				tool: ToolNames.Job,
-				args: {
-					action: "create",
-					runner: "main",
-					every_ms: 1000,
-					prompt: "Respond yes",
-					grants: ["all"],
-					sessionId: "foreign",
-				},
-			},
-			{ sessionId: owner.sessionId },
-		);
+		const refused = await create({ grants: ["all"], sessionId: "foreign" });
 		strictEqual(refused.kind, "ok");
 		if (refused.kind !== "ok") throw new Error("malformed arguments never reached their diagnostic");
 		strictEqual(refused.result.kind, "error");
@@ -751,53 +682,32 @@ describe("job ownership, scheduling and execution settlement", () => {
 				occurrences++;
 				deepStrictEqual(request.constraints?.allowedTools, [...allowed].sort());
 				ok(request.constraints);
+				const turn = { turnConstraints: request.constraints, turnId: request.executionId };
+				const delegate = (capability: string) =>
+					registry.invoke({ tool: ToolNames.Gateway, args: { op: "call", capability, args: {} } }, turn);
 				for (const tool of [ToolNames.Bash, ToolNames.Read, "mcp_zulipchat-grc__other"]) {
-					const denied = await registry.invoke(
-						{ tool, args: tool === ToolNames.Bash ? { command: "date -u" } : {} },
-						{ turnConstraints: request.constraints, turnId: request.executionId },
-					);
+					const denied = await registry.invoke({ tool, args: tool === ToolNames.Bash ? { command: "date -u" } : {} }, turn);
 					strictEqual(denied.kind, "blocked");
 				}
-				const wrappedDenial = await registry.invoke(
-					{ tool: ToolNames.Gateway, args: { op: "call", capability: ToolNames.Read, args: {} } },
-					{ turnConstraints: request.constraints, turnId: request.executionId },
-				);
+				const wrappedDenial = await delegate(ToolNames.Read);
 				ok(wrappedDenial.kind === "ok" && wrappedDenial.result.kind === "error");
 				match(wrappedDenial.result.message, /Refused by: this job's allow list\.\n/u);
 				for (const capability of allowed) {
-					const admitted = await registry.invoke(
-						{ tool: ToolNames.Gateway, args: { op: "call", capability, args: {} } },
-						{ turnConstraints: request.constraints, turnId: request.executionId },
-					);
+					const admitted = await delegate(capability);
 					strictEqual(admitted.kind, "ok");
 					if (admitted.kind === "ok") strictEqual(admitted.result.kind, "ok");
 				}
 				return { status: "succeeded" as const, turnId: request.executionId, text: "polled" };
 			},
 		} as unknown as ChatLoop;
-		const runtime = createJobRuntime({
+		const runtime = runtimeFixture({
 			chat: () => chat,
-			isCurrent: () => true,
 			constraints: () => sessionLimits,
 			safety,
 			autonomy: () => "yolo",
-			hostRefusal: () => null,
-			trustRefusal: () => null,
-			permissionPending: () => false,
-			runCommand: async () => {
-				throw new Error("unexpected command job");
-			},
-			notice: () => {},
 		});
 		const host = make(runtime);
-		const jobTool = createJobTool({
-			controller: host,
-			registry,
-			owner: () => owner,
-			constraints: () => sessionLimits,
-			hostRefusal: () => null,
-		});
-		registry.register(jobTool.spec);
+		const jobTool = registerJob(host, registry, () => sessionLimits);
 		const result = await jobTool.invoke({
 			action: "create",
 			runner: "main",
@@ -838,14 +748,10 @@ describe("job ownership, scheduling and execution settlement", () => {
 	it("job allow cannot widen creating or delegated constraints", async () => {
 		const host = make();
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }), autonomy: () => "yolo" });
-		const tool = createJobTool({
-			controller: host,
-			registry,
-			owner: () => owner,
-			constraints: () => ({ allowedTools: [ToolNames.Job, ToolNames.Read], delegatedTools: [] }),
-			hostRefusal: () => null,
-		});
-		registry.register(tool.spec);
+		const tool = registerJob(host, registry, () => ({
+			allowedTools: [ToolNames.Job, ToolNames.Read],
+			delegatedTools: [],
+		}));
 		const result = await tool.invoke({
 			action: "create",
 			runner: "main",
@@ -862,14 +768,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 	it("does not turn job admission into permission for an unknown command", async () => {
 		const host = make();
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }) });
-		const { spec } = createJobTool({
-			controller: host,
-			registry,
-			owner: () => owner,
-			constraints: () => undefined,
-			hostRefusal: () => null,
-		});
-		registry.register(spec);
+		registerJob(host, registry);
 		const verdict = await registry.invoke(
 			{
 				tool: ToolNames.Job,
@@ -896,20 +795,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 				};
 			},
 		} as unknown as ChatLoop;
-		const runtime = createJobRuntime({
-			chat: () => chat,
-			isCurrent: () => true,
-			constraints: () => undefined,
-			safety: createWorkerSafety({ cwd: scratch.dir }),
-			autonomy: () => "default",
-			hostRefusal: () => null,
-			trustRefusal: () => null,
-			permissionPending: () => false,
-			runCommand: async () => {
-				throw new Error("unexpected command job");
-			},
-			notice: () => {},
-		});
+		const runtime = runtimeFixture({ chat: () => chat });
 		const host = make(runtime);
 		const created = await host.create({ intervalMs: 1000, count: 5, runner: { kind: "main", prompt: "Poll" } }, owner);
 		for (let i = 0; i < 4; i++) {
@@ -926,19 +812,11 @@ describe("job ownership, scheduling and execution settlement", () => {
 	it("waits for an operator decision before attestation, then refuses changed or missing executables", async () => {
 		const host = make();
 		let blocked = true;
-		const runtime = createJobRuntime({
-			chat: () => null,
-			isCurrent: () => true,
-			constraints: () => undefined,
-			safety: createWorkerSafety({ cwd: scratch.dir }),
-			autonomy: () => "default",
-			hostRefusal: () => null,
-			trustRefusal: () => null,
+		const runtime = runtimeFixture({
 			permissionPending: () => blocked,
 			runCommand: async () => {
 				throw new Error("unattested command executed");
 			},
-			notice: () => {},
 		});
 		for (const change of ["changed", "missing"] as const) {
 			blocked = true;
