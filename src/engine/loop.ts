@@ -33,7 +33,7 @@ import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../core/tool-
 import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
 import { classify, STEER_CANCEL_REASON } from "../domains/safety/action-classifier.js";
-import { checkCommandShape } from "../domains/safety/check-command-shape.js";
+import { isPureCheckCommand } from "../domains/safety/check-command-shape.js";
 import { shellCommandVerdict } from "../domains/safety/shell-command-verdict.js";
 import { checkGitFields, isGitInspectOp } from "../tools/git-inspect.js";
 import { pancodeClientIdentity } from "./client-identity.js";
@@ -673,7 +673,7 @@ async function failTruncatedToolCalls(
 function bashCommandMutates(command: unknown): boolean {
 	if (typeof command !== "string" || command.trim().length === 0 || shellCommandOnlyReads(command)) return false;
 	const verdict = shellCommandVerdict(command, false);
-	return verdict !== "inspection" && (verdict !== "check" || checkCommandShape(command, false) !== "pure");
+	return verdict !== "inspection" && (verdict !== "check" || !isPureCheckCommand(command));
 }
 
 /**
