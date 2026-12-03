@@ -138,20 +138,10 @@ function shapeOf(value: unknown): string {
 	return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 }
 
-/** A step's args, accepting the JSON-encoded object some model families send in place of the object. */
+/** A step's args; the envelope normalizer has already read a JSON-string one as its object. */
 function stepArgs(value: unknown, at: string): Record<string, unknown> {
 	if (value === undefined) throw new Error(`${at}.args is missing`);
 	if (isRecord(value)) return value;
-	if (typeof value === "string") {
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(value);
-		} catch {
-			/* Reported below. */
-		}
-		if (isRecord(parsed)) return parsed;
-		throw new Error(`${at}.args must be an object (got a string that is not a JSON object)`);
-	}
 	throw new Error(`${at}.args must be an object (got ${shapeOf(value)})`);
 }
 
