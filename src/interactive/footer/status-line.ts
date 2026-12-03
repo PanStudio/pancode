@@ -233,10 +233,12 @@ export function renderPhaseSegment(
 		];
 		if (counts.length > 0) {
 			const countText = counts.join(sep);
+			if (state.approvalDocked === true) return fitRoom(countText, room);
 			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${countText}`;
 			if (visibleWidth(withReady) <= room) return withReady;
 			return fitRoom(countText, room);
 		}
+		if (state.approvalDocked === true) return "";
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
@@ -527,7 +529,7 @@ function renderStatusBar(
 		const identity = formatIdentity(mark, autoText, cwdText, branchText, sep);
 		if (!options.includePhase || cfg.phaseRoom <= 0) return identity;
 		const phase = renderPhaseSegment(theme, state, width, cfg.phaseRoom);
-		return `${identity}${railSep}${phase}`;
+		return phase.length > 0 ? `${identity}${railSep}${phase}` : identity;
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
@@ -1336,7 +1338,7 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: (busy && state.status.phase !== "tool_blocked") || state.approvalDocked !== true,
+				includePhase: state.status.phase !== "tool_blocked" || state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),

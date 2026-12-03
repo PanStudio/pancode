@@ -689,3 +689,44 @@ test("Alt+U boxed island deck matches geometry, detailed default/welcome auto-fo
 	strictEqual(compactWsRows.length, 1);
 	match(compactWsRows[0] ?? "", /ws: Ctrl\+G L leave/u);
 });
+
+test("idle docked approval drops ready token while keeping failure, unavailability, background job, and live counts (85)", () => {
+	const plain = footerState();
+	plain.dispatchRows = [];
+	plain.approvalDocked = true;
+	const plainRow = stripTerminalSequences(renderStatusLine(plain, 120, 30)[0] ?? "");
+	doesNotMatch(plainRow, /\bready\b/u);
+	doesNotMatch(plainRow, /│\s{2,}/u);
+
+	const unavailable = footerState();
+	unavailable.dispatchRows = [];
+	unavailable.approvalDocked = true;
+	unavailable.readiness = {
+		available: false,
+		reason: "no key",
+		health: "healthy",
+		connectionId: "copilot",
+		lastStop: null,
+	};
+	match(stripTerminalSequences(renderStatusLine(unavailable, 120, 30)[0] ?? ""), /route unavailable/u);
+
+	const failed = footerState();
+	failed.dispatchRows = [];
+	failed.approvalDocked = true;
+	failed.readiness = { available: true, reason: "", health: "healthy", connectionId: "copilot", lastStop: "error" };
+	match(stripTerminalSequences(renderStatusLine(failed, 120, 30)[0] ?? ""), /last turn failed/u);
+
+	const withBg = footerState();
+	withBg.dispatchRows = [];
+	withBg.approvalDocked = true;
+	withBg.background = [
+		{ callId: "bg-1", model: "gpt-6.2-sol", purpose: "indexing wiki", startedAt: withBg.now - 5_000, blocksTurn: false },
+	];
+	match(stripTerminalSequences(renderStatusLine(withBg, 120, 30)[0] ?? ""), /indexing wiki/u);
+
+	const withLive = footerState();
+	withLive.approvalDocked = true;
+	const liveRow = stripTerminalSequences(renderStatusLine(withLive, 120, 30)[0] ?? "");
+	doesNotMatch(liveRow, /\bready\b/u);
+	match(liveRow, /1 running/u);
+});

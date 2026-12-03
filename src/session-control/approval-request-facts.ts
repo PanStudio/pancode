@@ -176,11 +176,20 @@ export function redactApprovalText(text: string): string {
 	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
 }
 
-function clipTask(text: string): string {
+const SHARED_READ_ROOT_PREFIX = /^(\(\d+ tasks read this root\) )(#\d+: [\s\S]+)$/u;
+const SHARED_READ_ROOT_ENTRY_MAX_CHARS = 120;
+
+function clipTask(text: string, maxChars = APPROVAL_TASK_MAX_CHARS): string {
 	const chars = Array.from(text);
-	return chars.length > APPROVAL_TASK_MAX_CHARS
-		? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…`
-		: chars.join("");
+	return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join("")}…` : chars.join("");
+}
+
+/** Clip each `#N: ...` entry of a shared external-read task list separately so later tasks are never cut off (#134). */
+function clipDispatchTask(text: string): string {
+	const shared = SHARED_READ_ROOT_PREFIX.exec(text);
+	if (shared?.[1] === undefined || shared[2] === undefined) return clipTask(text);
+	const entries = shared[2].split(/ \| (?=#\d+: )/u).map((entry) => clipTask(entry, SHARED_READ_ROOT_ENTRY_MAX_CHARS));
+	return `${shared[1]}${entries.join(" | ")}`;
 }
 
 /**
@@ -275,7 +284,7 @@ export function approvalRequestTask(
 ): ApprovalRequestView["task"] {
 	const dispatched = meta.dispatchTask;
 	if (dispatched !== undefined) {
-		const text = clipTask(sanitizeCallTargetText(dispatched.text));
+		const text = clipDispatchTask(sanitizeCallTargetText(dispatched.text));
 		if (text.trim().length > 0) return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
 	}
 	if (meta.operatorTask !== undefined) {
@@ -306,6 +315,7 @@ export function mainApprovalRequestView(
 	// gets; this object reaches the transcript row and the approval-state event.
 	const mutation = mutationFacts(call.tool, call.args);
 	const escapeProcessNote = sandboxEscapeLongRunningWarning(call, decision);
+	// netReasonOf keeps only reasons[0], so surface secondary hub-confirm notes (such as project installs waiting for /trust) under the verdict.
 	const hubNotes =
 		decision.kind === "ask" &&
 		(decision.confirmationRuleId === HUB_CONFIRM_RULE_ID || decision.policy?.ruleId === HUB_CONFIRM_RULE_ID) &&
