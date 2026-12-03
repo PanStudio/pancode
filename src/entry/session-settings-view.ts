@@ -200,9 +200,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		cachedSettingsView = view;
 		return view;
 	};
-	const persistCurrentThinkingLevel = (): void => {
-		const meta = session?.current();
-		if (!session || !meta) return;
+	const currentThinkingLevelInput = (): { level: string; effectiveLevel?: string } => {
 		const chat = getCurrentSettings().chat;
 		const level = chat.thinkingLevel ?? "off";
 		const resolved =
@@ -215,12 +213,14 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 						requireTools: false,
 					})
 				: null;
-		appendSessionThinkingLevel(
-			session,
-			level,
-			session.leafId(meta.id),
-			resolved?.ok ? resolved.connection.effectiveThinkingLevel : undefined,
-		);
+		const effectiveLevel = resolved?.ok ? resolved.connection.effectiveThinkingLevel : undefined;
+		return { level, ...(effectiveLevel !== undefined ? { effectiveLevel } : {}) };
+	};
+	const persistCurrentThinkingLevel = (): void => {
+		const meta = session?.current();
+		if (!session || !meta) return;
+		const { level, effectiveLevel } = currentThinkingLevelInput();
+		appendSessionThinkingLevel(session, level, session.leafId(meta.id), effectiveLevel);
 	};
 	// Recomputed on every read from live state, so a compaction summary that
 	// dropped a session-only route cannot change what PanCode says about it (DF-7).
@@ -535,15 +535,22 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			},
 			pinned,
 		);
-	/** Create a session on the current route and record the route's thinking level in it. */
-	const createRoutedSession = (): void => {
+	const routedSessionInput = () => {
 		const settings = getCurrentSettings();
-		session?.create({
+		return {
 			cwd: process.cwd(),
 			...(settings.chat.connection ? { connection: settings.chat.connection } : {}),
 			...(settings.chat.model ? { model: settings.chat.model } : {}),
-		});
-		persistCurrentThinkingLevel();
+			thinkingLevel: currentThinkingLevelInput(),
+		};
+	};
+	/** Create a session on the current route with its initial thinking level folded into the first write. */
+	const createRoutedSession = (): void => {
+		session?.create(routedSessionInput());
+	};
+	const createRoutedSessionAsync = async (): Promise<void> => {
+		if (!session) return;
+		await session.createAsync(routedSessionInput());
 	};
 	return {
 		getCurrentSettings,
@@ -563,5 +570,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		routingGestures,
 		restoreResumedRoute,
 		createRoutedSession,
+		createRoutedSessionAsync,
 	};
 }

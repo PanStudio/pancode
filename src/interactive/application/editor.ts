@@ -115,6 +115,18 @@ export function createAppEditor(scope: ApplicationScope) {
 			tui.requestRender();
 			return;
 		}
+		const pendingNew = scope.appOverlays?.pendingNewSession();
+		if (pendingNew) {
+			void pendingNew.then((ok) => {
+				if (ok) editorSubmit.submitEditorText(text);
+				else {
+					const current = editor.getExpandedText();
+					editor.setLiteralText([text, current].filter((part) => part.trim().length > 0).join("\n\n"));
+					tui.requestRender();
+				}
+			});
+			return;
+		}
 		editorSubmit.submitEditorText(text);
 	};
 	setRestartHost((text) => {

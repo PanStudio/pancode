@@ -246,8 +246,10 @@ export interface InteractiveDeps {
 	settingOrigin?: (path: string) => SettingsOrigin | "session";
 	/** Resume a past session id. Called from the /resume overlay. */
 	onResumeSession?: (sessionId: string) => void;
-	/** Start a fresh session. Called from /new. */
+	/** Start a fresh session synchronously (used by handoff commit). */
 	onNewSession?: () => void;
+	/** Start a fresh session off the event loop (used by `/new`). */
+	onNewSessionAsync?: () => Promise<void>;
 	/**
 	 * Fork from a parent assistant turn picked in /fork. Default wiring
 	 * delegates to session.fork(parentTurnId); the override exists so a
