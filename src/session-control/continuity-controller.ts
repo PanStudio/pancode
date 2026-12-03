@@ -74,6 +74,8 @@ interface ContinuityControllerDeps {
 	id?: () => string;
 }
 
+const ACTIVE_HANDOFF_PHASES: ReadonlySet<string> = new Set(["prepared", "reducing", "ready", "delivered", "resumed"]);
+
 /** True when a validated handoff was cancelled by the operator before reduction ever began. */
 export function isCancelledBeforeReduction(fold: ContinuityFoldResult | null): boolean {
 	return Boolean(
@@ -119,13 +121,42 @@ export class ContinuityController {
 		live.deadlineTimer.unref?.();
 	}
 
-	private fold(live = this.live): ContinuityFoldResult | null {
-		if (!live?.origin.ports.isOriginCurrent() || live.origin.ports.isStateRemoved()) return null;
+	private disarmDeadline(live: LiveHandoff): void {
+		if (!live.deadlineTimer) return;
+		clearTimeout(live.deadlineTimer);
+		delete live.deadlineTimer;
+	}
+
+	private createLive(
+		origin: ContinuityOrigin,
+		identity: HandoffIdentity,
+		accepted: AcceptedNote,
+		policy: HandoffPolicy,
+		deadline: number,
+	): LiveHandoff {
+		return {
+			origin,
+			identity,
+			accepted,
+			policy,
+			deadline,
+			abort: new AbortController(),
+			continuationActive: false,
+			uncertain: false,
+		};
+	}
+
+	private projection(sessionId: string): ContinuityFoldResult | null {
 		return resolveContinuityProjection({
 			entries: this.deps.entries(),
-			sessionId: live.origin.sessionId,
+			sessionId,
 			nowMs: this.now(),
 		}).current;
+	}
+
+	private fold(live = this.live): ContinuityFoldResult | null {
+		if (!live?.origin.ports.isOriginCurrent() || live.origin.ports.isStateRemoved()) return null;
+		return this.projection(live.origin.sessionId);
 	}
 
 	private check(live: LiveHandoff): void {
@@ -197,11 +228,7 @@ export class ContinuityController {
 			throw new Error("The originating session is unavailable.");
 		if (!this.deps.admitNote(validation.accepted))
 			throw new Error("Exact handoff note and protected context exceed the replay budget.");
-		const prior = resolveContinuityProjection({
-			entries: this.deps.entries(),
-			sessionId: origin.sessionId,
-			nowMs: this.now(),
-		}).current;
+		const prior = this.projection(origin.sessionId);
 		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged" && !isCancelledBeforeReduction(prior)) {
 			const id = prior.identity?.handoffId;
 			const action = !prior.validated
@@ -236,16 +263,7 @@ export class ContinuityController {
 			toolCallId,
 			sourceRevision: origin.sourceRevision,
 		};
-		const live: LiveHandoff = {
-			origin,
-			identity,
-			accepted: validation.accepted,
-			policy,
-			deadline: policy.automaticDeadlineAtMs,
-			abort: new AbortController(),
-			continuationActive: false,
-			uncertain: false,
-		};
+		const live = this.createLive(origin, identity, validation.accepted, policy, policy.automaticDeadlineAtMs);
 		this.live = live;
 		this.armDeadline(live);
 		const entry: HandoffTransactionEntry = {
@@ -446,27 +464,15 @@ export class ContinuityController {
 		)
 			return;
 		this.check(live);
-		const entries = this.deps.entries();
 		const evidence = resolveContinuityEvidence({
-			entries,
+			entries: this.deps.entries(),
 			unreadableRecords: 0,
 		}).terminalResponses.find((row) => row.entryId === entryId);
 		if (!evidence) return;
-		if (evidence.status === "empty") {
-			// A correlated tool-use response proves the model received the delivered handoff and is actively
-			// executing tool rounds; disarm the 900 s handoff timer so long tool loops are not aborted.
-			const entry = entries.find((candidate) => candidate.turnId === entryId);
-			const stopReason =
-				entry?.kind === "message" && entry.role === "assistant" && entry.payload && typeof entry.payload === "object"
-					? (entry.payload as { stopReason?: unknown }).stopReason
-					: undefined;
-			if (stopReason === "toolUse") {
-				live.continuationActive = true;
-				if (live.deadlineTimer) {
-					clearTimeout(live.deadlineTimer);
-					delete live.deadlineTimer;
-				}
-			}
+		if (evidence.toolUse) {
+			// Model received the delivered handoff and is running tools; subsequent provider hangs stay bounded by turn-runtime/watchdog.ts.
+			live.continuationActive = true;
+			this.disarmDeadline(live);
 			return;
 		}
 		if (evidence.status !== "success") return;
@@ -475,7 +481,7 @@ export class ContinuityController {
 			{ phase: "acknowledged", deliveryId: correlationId, terminalResponseEntryId: entryId },
 			live.continuationActive,
 		);
-		if (live.deadlineTimer) clearTimeout(live.deadlineTimer);
+		this.disarmDeadline(live);
 		this.live = null;
 	}
 
@@ -513,14 +519,10 @@ export class ContinuityController {
 		const live = this.live;
 		if (!live) return;
 		live.abort.abort();
-		if (live.deadlineTimer) clearTimeout(live.deadlineTimer);
+		this.disarmDeadline(live);
 		try {
 			const fold = this.fold(live);
-			if (
-				!live.uncertain &&
-				fold?.validated &&
-				["prepared", "reducing", "ready", "delivered", "resumed"].includes(fold.phase)
-			) {
+			if (!live.uncertain && fold?.validated && ACTIVE_HANDOFF_PHASES.has(fold.phase)) {
 				let event: HandoffEvent = {
 					phase: "paused",
 					reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled",
@@ -551,26 +553,13 @@ export class ContinuityController {
 	async recover(handoffId: string, action: "reduce" | "deliver"): Promise<void> {
 		if (this.live || this.busy) throw new Error("A handoff is already active.");
 		const origin = this.deps.captureOrigin();
-		let fold = resolveContinuityProjection({
-			entries: this.deps.entries(),
-			sessionId: origin.sessionId,
-			nowMs: this.now(),
-		}).current;
+		let fold = this.projection(origin.sessionId);
 		if (!fold?.validated || fold.identity?.handoffId !== handoffId || !fold.accepted || !fold.policy || !fold.state)
 			throw new Error("No validated handoff matches that identity on this branch.");
-		if (["prepared", "reducing", "ready", "delivered", "resumed"].includes(fold.phase)) {
+		if (ACTIVE_HANDOFF_PHASES.has(fold.phase)) {
 			// A restarted process has no live delivery lease. Record that fact
 			// before accepting this explicit operator request; never auto-redeliver.
-			this.live = {
-				origin,
-				identity: fold.identity,
-				accepted: fold.accepted,
-				policy: fold.policy,
-				deadline: this.now() + HANDOFF_MAX_WINDOW_MS,
-				abort: new AbortController(),
-				continuationActive: false,
-				uncertain: false,
-			};
+			this.live = this.createLive(origin, fold.identity, fold.accepted, fold.policy, this.now() + HANDOFF_MAX_WINDOW_MS);
 			if (fold.missingCommit) {
 				const expected = { ...fold.missingCommit.entry };
 				const readback = origin.ports.readExact(expected);
@@ -581,11 +570,7 @@ export class ContinuityController {
 				await this.persist(this.live, readback.status === "absent" ? [expected] : [], true);
 			}
 			await this.pause();
-			fold = resolveContinuityProjection({
-				entries: this.deps.entries(),
-				sessionId: origin.sessionId,
-				nowMs: this.now(),
-			}).current;
+			fold = this.projection(origin.sessionId);
 			if (!fold?.validated || !fold.identity || !fold.accepted || !fold.policy || !fold.state)
 				throw new Error("Interrupted handoff could not be paused durably.");
 		}
@@ -596,16 +581,7 @@ export class ContinuityController {
 		)
 			throw new Error("That recovery action is unavailable for this handoff.");
 		const now = this.now();
-		const live: LiveHandoff = {
-			origin,
-			identity: fold.identity,
-			accepted: fold.accepted,
-			policy: fold.policy,
-			deadline: now + HANDOFF_MAX_WINDOW_MS,
-			abort: new AbortController(),
-			continuationActive: false,
-			uncertain: false,
-		};
+		const live = this.createLive(origin, fold.identity, fold.accepted, fold.policy, now + HANDOFF_MAX_WINDOW_MS);
 		this.live = live;
 		this.armDeadline(live);
 		const request: HandoffRecoveryRequestEntry = {
