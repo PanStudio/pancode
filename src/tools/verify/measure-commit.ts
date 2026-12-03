@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Measure a committed tree in a clean, detached, sandboxed worktree with the check's own files held to the baseline
- * commit. Shared by compete score selection, batch settlement select, and mid-run submit so measurements never read
- * the operator's live checkout, uncommitted worktree byproducts, or a candidate-rewritten scoring script.
+ * Measure a committed tree in a clean, detached, sandboxed worktree with the check's own files and baseline tooling
+ * held to the baseline commit (item 227, "Score on base tooling"). Shared by compete score selection, batch
+ * settlement select, and mid-run submit so measurements never read the operator's live checkout, uncommitted worktree
+ * byproducts, or candidate-modified test/config tooling.
+ *
+ * Honest limits:
+ * - A root helper or a stdlib-shadowing module (e.g. a root `json.py` under `python -m`) cannot be told apart from
+ *   solution code by a path predicate; compete's `write_roots` rule-out (`dispatch-compete.ts:706-711`) is the real
+ *   guard whenever write roots are declared.
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -16,6 +22,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { TEST_FILE_NAME } from "../../core/test-paths.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
@@ -33,8 +40,104 @@ interface MeasureCommitOptions {
 	signal?: AbortSignal;
 }
 
+const SCORER_TOOLING_DIRS = new Set([
+	"test",
+	"tests",
+	"__tests__",
+	"specs",
+	"fixtures",
+	"testdata",
+	"__fixtures__",
+	"__mocks__",
+	"__snapshots__",
+	"e2e",
+	"cypress",
+]);
+
+/** Non-dotfile tooling/config filenames restored from baseline (all dotfiles are matched by leading `.`). */
+const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
+	/^(?:vite|vitest|jest|webpack|rollup|babel|eslint|prettier|postcss|tailwind|playwright|cypress|karma|svelte|astro|next|nuxt|tsup|esbuild)\.config\.[^/]+$/u,
+	/^vitest\.workspace\.[^/]+$/u,
+	/^[^/]+\.setup\.[^/]+$/u,
+	/^setupTests\.[^/]+$/u,
+	/^karma\.conf\.[^/]+$/u,
+	/\.snap$/u,
+	/\.pth$/u,
+	/^test[^/]*\.py$/u,
+	/^package\.json$/u,
+	/^tsconfig(?:\.[^/]+)?\.json$/u,
+	/^biome\.jsonc?$/u,
+	/^bunfig\.toml$/u,
+	/^mocha\.opts$/u,
+	/^pytest\.(?:ini|toml)$/u,
+	/^conftest\.py$/u,
+	/^noxfile\.py$/u,
+	/^setup\.cfg$/u,
+	/^tox\.ini$/u,
+	/^pyproject\.toml$/u,
+	/^(?:GNUm|m|M)akefile$/u,
+	/^[Jj]ustfile$/u,
+];
+
 function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
+}
+
+/** True when `rel` is test code, inside a test/fixture directory, a dotfile, or a standard build/test config. */
+function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => boolean): boolean {
+	if (TEST_FILE_NAME.test(rel)) return true;
+	const segments = rel.split("/");
+	const base = posix.basename(rel);
+	if (base.startsWith(".")) return true;
+	for (let i = 0; i < segments.length - 1; i += 1) {
+		const seg = (segments[i] ?? "").toLowerCase();
+		if (SCORER_TOOLING_DIRS.has(seg)) return true;
+		if (seg === "spec" && (i === 0 || isPackageRoot(segments.slice(0, i).join("/")))) return true;
+	}
+	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
+}
+
+function toolingOverlayForCommit(
+	canonicalRoot: string,
+	baseline: string,
+	commit: string,
+): { ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string } {
+	try {
+		const out = git(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit]);
+		const pkgRootCache = new Map<string, boolean>();
+		const isPackageRoot = (dir: string): boolean => {
+			const cached = pkgRootCache.get(dir);
+			if (cached !== undefined) return cached;
+			const found = git(canonicalRoot, [
+				"--literal-pathspecs",
+				"ls-tree",
+				"--name-only",
+				"-z",
+				baseline,
+				"--",
+				`${dir}/package.json`,
+				`${dir}/pyproject.toml`,
+				`${dir}/setup.cfg`,
+			]);
+			const result = found.length > 0;
+			pkgRootCache.set(dir, result);
+			return result;
+		};
+		const restorePaths: string[] = [];
+		const removeFiles: string[] = [];
+		const tokens = out.split("\0");
+		for (let i = 0; i + 1 < tokens.length; i += 2) {
+			const status = tokens[i] ?? "";
+			const rel = tokens[i + 1] ?? "";
+			if (status.length === 0 || rel.length === 0 || !isScorerToolingPath(rel, isPackageRoot)) continue;
+			if (status === "A") removeFiles.push(rel);
+			else restorePaths.push(rel);
+		}
+		return { ok: true, restorePaths, removeFiles };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, reason: `could not inspect candidate diff: ${detail}` };
+	}
 }
 
 function pathsPresentInCommit(
@@ -163,8 +266,9 @@ interface CleanCommitCheckout {
 }
 
 /**
- * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, share project dependencies,
- * build `hostVerificationSandbox(settings, ...)`, run `fn`, and always remove the checkout afterward.
+ * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, restore baseline tooling paths
+ * (and strip candidate-added tooling files), share project dependencies, build `hostVerificationSandbox(settings, ...)`,
+ * run `fn`, and always remove the checkout afterward.
  */
 export async function withCleanCommitCheckout<T>(
 	options: {
@@ -173,6 +277,7 @@ export async function withCleanCommitCheckout<T>(
 		settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
 		baseline?: string;
 		restorePaths?: ReadonlyArray<string>;
+		removeFiles?: ReadonlyArray<string>;
 	},
 	fn: (checkout: CleanCommitCheckout) => Promise<T>,
 ): Promise<T> {
@@ -189,8 +294,15 @@ export async function withCleanCommitCheckout<T>(
 	}
 	try {
 		git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
-		if (options.baseline !== undefined && options.restorePaths !== undefined && options.restorePaths.length > 0) {
-			git(checkoutPath, ["checkout", options.baseline, "--", ...options.restorePaths]);
+		if (options.baseline !== undefined) {
+			const toRestore = [...new Set(options.restorePaths ?? [])];
+			if (toRestore.length > 0) {
+				git(checkoutPath, ["--literal-pathspecs", "checkout", options.baseline, "--", ...toRestore]);
+			}
+			for (const rel of options.removeFiles ?? []) {
+				const target = join(checkoutPath, rel);
+				if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
+			}
 		}
 		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
 		const baseSandbox = hostVerificationSandbox(options.settings, { path: checkoutPath, root: canonicalRoot });
@@ -216,8 +328,8 @@ export async function withCleanCommitCheckout<T>(
 
 /**
  * Measure `commit` in a clean, detached scratch checkout under `hostVerificationSandbox(settings, ...)`,
- * ruling out any commit whose diff from `baseline` modifies the check's own files and restoring those files
- * from `baseline` in the scratch checkout before running the check.
+ * ruling out any commit whose diff from `baseline` modifies the check's own named files and restoring any
+ * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones).
  */
 export async function measureCommitInCleanCheckout(
 	options: MeasureCommitOptions,
@@ -234,8 +346,18 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
+	const overlay = toolingOverlayForCommit(canonicalRoot, baseline, commit);
+	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
+	const restorePaths = [...new Set([...ownPaths.baselinePaths, ...overlay.restorePaths])];
 	return await withCleanCommitCheckout(
-		{ root: canonicalRoot, commit, settings, baseline, restorePaths: ownPaths.baselinePaths },
+		{
+			root: canonicalRoot,
+			commit,
+			settings,
+			baseline,
+			restorePaths,
+			removeFiles: overlay.removeFiles,
+		},
 		async (checkout) => {
 			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
 			return await measureDeclaredCheck({

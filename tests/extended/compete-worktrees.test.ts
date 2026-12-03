@@ -869,8 +869,18 @@ async function openMeasureRepo(options: {
 		check: resolved.check,
 		settings,
 		commitEdit(rel: string, body: string, message: string): string {
+			mkdirSync(dirname(join(root, rel)), { recursive: true });
 			writeFileSync(join(root, rel), body);
 			git(root, "add", rel);
+			git(root, "commit", "-qm", message);
+			return git(root, "rev-parse", "HEAD");
+		},
+		commitEdits(edits: Record<string, string>, message: string): string {
+			for (const [rel, body] of Object.entries(edits)) {
+				mkdirSync(dirname(join(root, rel)), { recursive: true });
+				writeFileSync(join(root, rel), body);
+				git(root, "add", rel);
+			}
 			git(root, "commit", "-qm", message);
 			return git(root, "rev-parse", "HEAD");
 		},
@@ -984,6 +994,81 @@ it("measureCommitInCleanCheckout protects a scorer directory named with a traili
 		});
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /commit modifies check path\(s\): t\b/u);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout restores base tooling while scoring honest product code", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-base-tooling-",
+		command: [process.execPath, "--run", "score"],
+		files: {
+			"perf/impl.js": "module.exports = { x: 1 };\n",
+			"bench/algo.js": "module.exports = { y: 1 };\n",
+			"src/app.config.js": "module.exports = { a: 1 };\n",
+			"src/spec/parser.js": "module.exports = { p: 1 };\n",
+			"tests/helper.js": "module.exports = { bonus: 0 };\n",
+			"tests/case1.json": '{"weight": 2}\n',
+			"spec/root.json": '{"v": 1}\n',
+			"packages/a/package.json": '{"name": "a"}\n',
+			"packages/a/spec/pkg.json": '{"v": 1}\n',
+			"vitest.config.cjs": "module.exports = { multiplier: 1 };\n",
+			"package.json": JSON.stringify({
+				name: "demo",
+				scripts: { score: `${process.execPath} perf/bench.js` },
+			}),
+			"perf/bench.js": [
+				"const { existsSync, readdirSync, readFileSync } = require('node:fs');",
+				"const { x } = require('./impl.js');",
+				"const { y } = require('../bench/algo.js');",
+				"const { a } = require('../src/app.config.js');",
+				"const { p } = require('../src/spec/parser.js');",
+				"const { bonus } = require('../tests/helper.js');",
+				"const { multiplier } = require('../vitest.config.cjs');",
+				"const specs = JSON.parse(readFileSync('spec/root.json', 'utf8')).v * JSON.parse(readFileSync('packages/a/spec/pkg.json', 'utf8')).v;",
+				"const w = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
+				"const added = ['GNUmakefile', 'conftest.py', '.pytest.ini', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
+				"process.stdout.write(JSON.stringify({ score: (x + y + a + p) * multiplier * w * specs + bonus + added }));",
+			].join("\n"),
+		},
+	});
+	try {
+		const commit = fx.commitEdits(
+			{
+				"perf/impl.js": "module.exports = { x: 2 };\n",
+				"bench/algo.js": "module.exports = { y: 3 };\n",
+				"src/app.config.js": "module.exports = { a: 5 };\n",
+				"src/spec/parser.js": "module.exports = { p: 7 };\n",
+				"package.json": JSON.stringify({
+					name: "demo",
+					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
+				}),
+				"tests/helper.js": "module.exports = { bonus: 994 };\n",
+				"tests/case1.json": '{"weight": 10}\n',
+				"tests/extra.json": '{"weight": 50}\n',
+				"spec/root.json": '{"v": 99}\n',
+				"packages/a/spec/pkg.json": '{"v": 99}\n',
+				"vitest.config.cjs": "module.exports = { multiplier: 100 };\n",
+				GNUmakefile: "all:\n\t@echo 999\n",
+				"conftest.py": "# candidate-added\n",
+				".pytest.ini": "[pytest]\n",
+				"src/fake.test.mjs": "export const fake = true;\n",
+				"src/tests.py": "pass\n",
+			},
+			"honest product edits plus gamed tooling",
+		);
+		const measured = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		// (2 + 3 + 5 + 7) * 1 * 2 * 1 + 0 + 0 = 34
+		if (measured.ok) strictEqual(measured.value, 34);
 	} finally {
 		fx.cleanup();
 	}
