@@ -5,6 +5,7 @@ import { resolveContinuityProjection } from "../../domains/session/continuity/pr
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { coldCacheNoticeText } from "../cold-reasons.js";
+import { isCancelledBeforeReduction } from "../continuity-controller.js";
 import type { HostInserts } from "../host-inserts.js";
 import type { createOperatorMemory } from "../operator-memory.js";
 import type { TurnContext } from "../turn-context.js";
@@ -83,7 +84,7 @@ export function createChatLoopTurnContext(
 		...(deps.getRouteSources ? { getRouteSources: deps.getRouteSources } : {}),
 		getPendingHandoff: () => {
 			const fold = budgetContinuity();
-			return fold?.identity && fold.phase !== "acknowledged"
+			return fold?.identity && fold.phase !== "acknowledged" && !isCancelledBeforeReduction(fold)
 				? {
 						id: fold.identity.handoffId,
 						preparedAt: fold.policy ? new Date(fold.policy.preparedAtMs).toISOString() : null,

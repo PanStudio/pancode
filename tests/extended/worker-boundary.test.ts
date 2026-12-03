@@ -3,7 +3,7 @@
 
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { createCliWorkerHooks, workerHookStartupFailure } from "../../src/cli/wo
 import { canonicalJson } from "../../src/core/canonical-json.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { processAlive } from "../../src/core/process-identity.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
 import type { EventPayload } from "../../src/core/telemetry/events.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
@@ -584,6 +585,67 @@ describe("worker channel facts", () => {
 		}
 	});
 
+	const DETACH_SPOOL_MOD = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
+	const TSX_LOADER_PATH = fileURLToPath(import.meta.resolve("tsx"));
+
+	const makeNodeShim = (dir: string, name: string, body: string): string => {
+		const script = join(dir, `${name}.mjs`);
+		const bin = join(dir, name);
+		writeFileSync(script, body);
+		writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`);
+		chmodSync(bin, 0o755);
+		return bin;
+	};
+
+	const writeDetachRunner = (
+		dir: string,
+		name: string,
+		fn: "runWorkerAttach" | "runWorkerReap",
+		stateDir: string,
+	): string => {
+		const script = join(dir, `${name}.mts`);
+		writeFileSync(
+			script,
+			`import { ${fn} } from ${JSON.stringify(DETACH_SPOOL_MOD)}; process.exit(await ${fn}(${JSON.stringify(stateDir)}));\n`,
+		);
+		return script;
+	};
+
+	const baseSshAttestation = (spec: WorkerSpec, pid: number) => {
+		const unknown = { known: false };
+		return {
+			...approvedIdentityForSpec(spec),
+			protocolVersion: WORKER_PROTOCOL_VERSION,
+			pid,
+			processGroupId: pid,
+			host: "ws",
+			resources: {
+				labels: [],
+				cpuCount: unknown,
+				totalMemoryBytes: unknown,
+				freeMemoryBytes: unknown,
+				gpuCount: unknown,
+				vramBytes: unknown,
+				residentModels: unknown,
+			},
+		};
+	};
+
+	const relayWorkerBody = (remoteState: string, dropFlag: string, disconnectLine: string): string =>
+		[
+			`const rw = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(WORKER_ENTRY)}], {`,
+			`  detached: true, stdio: ["pipe", "pipe", "pipe"],`,
+			`  env: { ...process.env, PANCODE_STATE_DIR: ${JSON.stringify(remoteState)} },`,
+			`});`,
+			`rw.unref(); process.stdin.pipe(rw.stdin); rw.stdout.pipe(process.stdout); rw.stderr.pipe(process.stderr);`,
+			`const iv = setInterval(() => {`,
+			`  if (!existsSync(${JSON.stringify(dropFlag)})) return;`,
+			`  clearInterval(iv);`,
+			`  process.stderr.write(${JSON.stringify(disconnectLine)}, () => process.exit(255));`,
+			`}, 20);`,
+			`rw.once("exit", (code) => { clearInterval(iv); process.exit(code ?? 1); });`,
+		].join("\n");
+
 	it("separates SSH pre-start failures, link drops and bare exit 255", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
@@ -606,31 +668,8 @@ describe("worker channel facts", () => {
 				...bulkFixtureSpec,
 				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
 			};
-			const unknown = { known: false };
-			const baseAtt = {
-				...approvedIdentityForSpec(sshSpec),
-				protocolVersion: WORKER_PROTOCOL_VERSION,
-				pid: 515151,
-				processGroupId: 515151,
-				host: "ws",
-				resources: {
-					labels: [],
-					cpuCount: unknown,
-					totalMemoryBytes: unknown,
-					freeMemoryBytes: unknown,
-					gpuCount: unknown,
-					vramBytes: unknown,
-					residentModels: unknown,
-				},
-			};
-			const makeShim = (name: string, body: string) => {
-				const script = join(env.dir, `${name}.mjs`);
-				const bin = join(env.dir, name);
-				writeFileSync(script, body);
-				writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`);
-				chmodSync(bin, 0o755);
-				return bin;
-			};
+			const baseAtt = baseSshAttestation(sshSpec, 515151);
+			const makeShim = (name: string, body: string) => makeNodeShim(env.dir, name, body);
 			const announceThen = (after: string, killMarker?: string) => `
 				import { createInterface } from "node:readline";
 				import { writeFileSync } from "node:fs";
@@ -734,22 +773,12 @@ describe("worker channel facts", () => {
 			const detachRunId = "run-detach-219b";
 			const remoteState = join(env.dir, "remote-state");
 			mkdirSync(remoteState, { recursive: true });
-			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
-			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
-			const attachScript = join(env.dir, "remote-attach.mts");
-			writeFileSync(
-				attachScript,
-				[
-					`import { runWorkerAttach } from ${JSON.stringify(detachMod)};`,
-					`process.exit(await runWorkerAttach(${JSON.stringify(remoteState)}));`,
-				].join("\n"),
-			);
+			const attachScript = writeDetachRunner(env.dir, "remote-attach", "runWorkerAttach", remoteState);
 			const dropFlag = join(env.dir, "drop-now");
 			const attachAttemptsFile = join(env.dir, "attach-attempts");
-			const sshShimScript = join(env.dir, "ssh-detach.mjs");
-			const sshShim = join(env.dir, "ssh-detach");
-			writeFileSync(
-				sshShimScript,
+			const sshShim = makeNodeShim(
+				env.dir,
+				"ssh-detach",
 				[
 					`import { spawn } from "node:child_process";`,
 					`import { existsSync, readFileSync, writeFileSync } from "node:fs";`,
@@ -760,29 +789,13 @@ describe("worker channel facts", () => {
 					`  writeFileSync(${JSON.stringify(attachAttemptsFile)}, String(count + 1));`,
 					// First attach fails transiently (Wi-Fi down on wake); subsequent attaches run real runWorkerAttach.
 					`  if (count === 0) { process.stderr.write("ssh: connect to host ws.invalid: Network is unreachable\\n"); process.exit(255); }`,
-					`  const c = spawn(${JSON.stringify(process.execPath)}, ["--import", ${JSON.stringify(tsxUrl)}, ${JSON.stringify(attachScript)}], { stdio: "inherit" });`,
+					`  const c = spawn(${JSON.stringify(process.execPath)}, ["--import", ${JSON.stringify(TSX_LOADER_PATH)}, ${JSON.stringify(attachScript)}], { stdio: "inherit" });`,
 					`  c.once("exit", (code) => process.exit(code ?? 1));`,
 					`} else {`,
-					`  const rw = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(WORKER_ENTRY)}], {`,
-					`    detached: true, stdio: ["pipe", "pipe", "pipe"],`,
-					`    env: { ...process.env, PANCODE_STATE_DIR: ${JSON.stringify(remoteState)} },`,
-					`  });`,
-					`  rw.unref();`,
-					`  process.stdin.pipe(rw.stdin);`,
-					`  rw.stdout.pipe(process.stdout);`,
-					`  rw.stderr.pipe(process.stderr);`,
-					// Poll for drop trigger: abruptly kill the SSH relay (closing all 3 pipes to the real worker).
-					`  const iv = setInterval(() => {`,
-					`    if (!existsSync(${JSON.stringify(dropFlag)})) return;`,
-					`    clearInterval(iv);`,
-					`    process.stderr.write("client_loop: send disconnect: Broken pipe\\n", () => process.exit(255));`,
-					`  }, 20);`,
-					`  rw.once("exit", (code) => { clearInterval(iv); process.exit(code ?? 1); });`,
+					relayWorkerBody(remoteState, dropFlag, "client_loop: send disconnect: Broken pipe\n"),
 					`}`,
 				].join("\n"),
 			);
-			writeFileSync(sshShim, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(sshShimScript)} "$@"\n`);
-			chmodSync(sshShim, 0o755);
 
 			const baseRealSpec = await dispatchedWorkerSpec(modelUrl, env.dir, "external-delegation");
 			const realSpec = {
@@ -848,7 +861,7 @@ describe("worker channel facts", () => {
 				await waitFor(() => !existsSync(join(remoteState, "runs", `remote-${detachRunId}`)), 5_000),
 				"attach_ack removes remote spool in worker state dir",
 			);
-			const badAttach = spawn(process.execPath, ["--import", tsxUrl, attachScript], {
+			const badAttach = spawn(process.execPath, ["--import", TSX_LOADER_PATH, attachScript], {
 				stdio: ["pipe", "pipe", "pipe"],
 			});
 			badAttach.stdin.end(
@@ -859,28 +872,19 @@ describe("worker channel facts", () => {
 			// Host abort during reconnect must settle without channelFailure: "ssh_link".
 			holdAbortReq = true;
 			const abortDropFlag = join(env.dir, "abort-drop");
-			const abortShimScript = join(env.dir, "ssh-abort-reconnect.mjs");
-			const abortShim = join(env.dir, "ssh-abort-reconnect");
-			writeFileSync(
-				abortShimScript,
+			const abortShim = makeNodeShim(
+				env.dir,
+				"ssh-abort-reconnect",
 				[
 					`import { spawn } from "node:child_process";`,
 					`import { existsSync } from "node:fs";`,
 					`const cmd = process.argv.at(-1) ?? "";`,
 					`if (cmd.includes("kill -0")) { const k = spawn("/bin/sh", ["-c", cmd], { stdio: "ignore" }); k.once("exit", (code) => process.exit(code ?? 0)); }`,
 					`else if (cmd.includes("--attach")) { setTimeout(() => process.exit(255), 50); } else {`,
-					`  const rw = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(WORKER_ENTRY)}], {`,
-					`    detached: true, stdio: ["pipe", "pipe", "pipe"],`,
-					`    env: { ...process.env, PANCODE_STATE_DIR: ${JSON.stringify(remoteState)} },`,
-					`  });`,
-					`  rw.unref(); process.stdin.pipe(rw.stdin); rw.stdout.pipe(process.stdout); rw.stderr.pipe(process.stderr);`,
-					`  const iv = setInterval(() => { if (!existsSync(${JSON.stringify(abortDropFlag)})) return; clearInterval(iv); process.stderr.write("Broken pipe\\n", () => process.exit(255)); }, 20);`,
-					`  rw.once("exit", (code) => { clearInterval(iv); process.exit(code ?? 1); });`,
+					relayWorkerBody(remoteState, abortDropFlag, "Broken pipe\n"),
 					`}`,
 				].join("\n"),
 			);
-			writeFileSync(abortShim, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(abortShimScript)} "$@"\n`);
-			chmodSync(abortShim, 0o755);
 			const abortWorker = createSshWorkerTransport(
 				{ id: "ws", host: "ws.invalid" },
 				{ sshBinary: abortShim, reconnectInitialDelayMs: 2_000, reconnectBudgetMs: 10_000 },
@@ -955,14 +959,10 @@ describe("worker channel facts", () => {
 			demux.reopen();
 			spool.startInboxTail((line) => demux.feed(`${line}\n`));
 
-			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
-			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
-			const attachScript = join(env.dir, "attach-perm.mts");
-			writeFileSync(
-				attachScript,
-				`import { runWorkerAttach } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerAttach(${JSON.stringify(remoteState)}));\n`,
-			);
-			const attach = spawn(process.execPath, ["--import", tsxUrl, attachScript], { stdio: ["pipe", "pipe", "pipe"] });
+			const attachScript = writeDetachRunner(env.dir, "attach-perm", "runWorkerAttach", remoteState);
+			const attach = spawn(process.execPath, ["--import", TSX_LOADER_PATH, attachScript], {
+				stdio: ["pipe", "pipe", "pipe"],
+			});
 			try {
 				attach.stdin.write(`${JSON.stringify({ type: "attach", runId, token, fromSeq: 0, fromControlSeq: 0 })}\n`);
 				ok(await waitFor(() => spool.isAttachLive(), 5_000), "attach must mark spool live to pause orphan cap");
@@ -996,23 +996,7 @@ describe("worker channel facts", () => {
 				},
 				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
 			};
-			const unknown = { known: false };
-			const baseAtt = {
-				...approvedIdentityForSpec(sshSpec),
-				protocolVersion: WORKER_PROTOCOL_VERSION,
-				pid: 525252,
-				processGroupId: 525252,
-				host: "ws",
-				resources: {
-					labels: [],
-					cpuCount: unknown,
-					totalMemoryBytes: unknown,
-					freeMemoryBytes: unknown,
-					gpuCount: unknown,
-					vramBytes: unknown,
-					residentModels: unknown,
-				},
-			};
+			const baseAtt = baseSshAttestation(sshSpec, 525252);
 			const killLog = join(env.dir, "kill-log");
 			const reapLog = join(env.dir, "reap-log");
 			const envLog = join(env.dir, "env-log");
@@ -1020,11 +1004,10 @@ describe("worker channel facts", () => {
 			const prevKrb = process.env.KRB5CCNAME;
 			process.env.SSH_AUTH_SOCK = "/tmp/test-agent.sock";
 			process.env.KRB5CCNAME = "FILE:/tmp/krb5cc_test";
-			const makeStaleShim = (name: string, killExit: number) => {
-				const script = join(env.dir, `${name}.mjs`);
-				const bin = join(env.dir, name);
-				writeFileSync(
-					script,
+			const makeStaleShim = (name: string, killExit: number) =>
+				makeNodeShim(
+					env.dir,
+					name,
 					[
 						`import { createHash } from "node:crypto";`,
 						`import { writeFileSync } from "node:fs";`,
@@ -1047,10 +1030,6 @@ describe("worker channel facts", () => {
 						`}`,
 					].join("\n"),
 				);
-				writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`);
-				chmodSync(bin, 0o755);
-				return bin;
-			};
 
 			try {
 				// When killRemote fails, remoteCleanupIncomplete is true, full SSH env (SOCK + KRB5CCNAME) is forwarded, and --reap is NOT called.
@@ -1105,47 +1084,30 @@ describe("worker channel facts", () => {
 			}
 
 			const remoteState = join(env.dir, "remote-state");
-			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
-			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
 			const runId = "reap-stale-pid-reuse";
 			const token = "abcdef0123456789abcdef0123456789";
 			ok(otherWorker.pid !== undefined && otherWorker.pid > 1);
 			await sleep(100);
 			const reusedSpool = openWorkerDetachSpool({ runId, token, pid: otherWorker.pid, stateDir: remoteState });
 			// Backdate meta.json > 5 s to simulate an OOM/SIGKILLed worker whose PID was reused by another pancode-worker.
-			const { utimesSync } = await import("node:fs");
 			const staleAt = new Date(Date.now() - 10_000);
 			utimesSync(join(reusedSpool.dir, "meta.json"), staleAt, staleAt);
 
-			const runReap = (payload: object): Promise<number | null> =>
+			const reapScript = writeDetachRunner(env.dir, "reap-runner", "runWorkerReap", remoteState);
+			const reapPayload = { type: "reap", runId, pid: otherWorker.pid, processGroupId: otherWorker.pid };
+			const runReap = (): Promise<number | null> =>
 				new Promise((resolve) => {
-					const script = join(env.dir, `reap-${Math.random().toString(36).slice(2)}.mts`);
-					writeFileSync(
-						script,
-						`import { runWorkerReap } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerReap(${JSON.stringify(remoteState)}));\n`,
-					);
-					const child = spawn(process.execPath, ["--import", tsxUrl, script], { stdio: ["pipe", "pipe", "pipe"] });
-					child.stdin.end(`${JSON.stringify(payload)}\n`);
+					const child = spawn(process.execPath, ["--import", TSX_LOADER_PATH, reapScript], {
+						stdio: ["pipe", "pipe", "pipe"],
+					});
+					child.stdin.end(`${JSON.stringify(reapPayload)}\n`);
 					child.once("close", resolve);
 				});
 
 			// 1. Stale meta.json + live pancode-worker PID -> incomplete (exit 1), other worker NOT signalled!
-			const staleCode = await runReap({
-				type: "reap",
-				runId,
-				pid: otherWorker.pid,
-				processGroupId: otherWorker.pid,
-			});
-			strictEqual(staleCode, 1);
+			strictEqual(await runReap(), 1);
 			strictEqual(
-				(() => {
-					try {
-						process.kill(otherWorker.pid, 0);
-						return true;
-					} catch {
-						return false;
-					}
-				})(),
+				processAlive(otherWorker.pid),
 				true,
 				"reap must never kill another run's worker when meta.json is stale",
 			);
@@ -1154,39 +1116,16 @@ describe("worker channel facts", () => {
 			reusedSpool.touchHeartbeat();
 			const nowAt = new Date();
 			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), nowAt, nowAt);
-			const attachedCode = await runReap({
-				type: "reap",
-				runId,
-				pid: otherWorker.pid,
-				processGroupId: otherWorker.pid,
-			});
-			strictEqual(attachedCode, 1);
+			strictEqual(await runReap(), 1);
 			strictEqual(existsSync(reusedSpool.dir), true);
 
 			// 3. Fresh meta.json + no live attach (stale inbox.ndjson mtime) -> reaped (exit 0) and spool removed.
 			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), 0, 0);
-			const freshCode = await runReap({
-				type: "reap",
-				runId,
-				pid: otherWorker.pid,
-				processGroupId: otherWorker.pid,
-			});
-			strictEqual(freshCode, 0);
-			strictEqual(
-				(() => {
-					try {
-						process.kill(otherWorker.pid, 0);
-						return true;
-					} catch {
-						return false;
-					}
-				})(),
-				false,
-				"live worker with fresh meta.json must be reaped",
-			);
+			strictEqual(await runReap(), 0);
+			strictEqual(processAlive(otherWorker.pid), false, "live worker with fresh meta.json must be reaped");
 			strictEqual(existsSync(reusedSpool.dir), false);
 
-			// 3. Unattached exited spool expires and removes itself after waitForAttachOrExpire.
+			// 4. Unattached exited spool expires and removes itself after waitForAttachOrExpire.
 			const expiredSpool = openWorkerDetachSpool({ runId: "expire-1", token, pid: process.pid, stateDir: remoteState });
 			expiredSpool.finish(0, true);
 			ok(existsSync(expiredSpool.dir));

@@ -63,19 +63,14 @@ export function guardControlLane(): void {
 }
 
 export function emitControlFrame(frame: WorkerControlFrame): void {
-	if (detachedStderrSink !== null) {
-		// Heartbeats are synthesized by `--attach` from meta.json mtime; carry all other control frames over stderr.log.
-		if (frame.kind === "heartbeat") return;
-		const encoded = encodeControlFrame(frame);
-		detachedStderrSink(stderrAtLineStart ? encoded : `\n${encoded}`);
-		stderrAtLineStart = true;
-		return;
-	}
+	// Heartbeats are synthesized by `--attach` from meta.json mtime; carry all other control frames over stderr.log.
+	if (detachedStderrSink !== null && frame.kind === "heartbeat") return;
 	try {
 		const encoded = encodeControlFrame(frame);
-		if (rawStderrWrite === null) process.stderr.write(encoded);
+		const sink = detachedStderrSink ?? rawStderrWrite;
+		if (sink === null) process.stderr.write(encoded);
 		else {
-			rawStderrWrite(stderrAtLineStart ? encoded : `\n${encoded}`);
+			sink(stderrAtLineStart ? encoded : `\n${encoded}`);
 			stderrAtLineStart = true;
 		}
 	} catch {

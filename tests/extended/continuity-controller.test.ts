@@ -4,7 +4,10 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/st
 import { test } from "node:test";
 import { type AssistantMessage, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { ToolNames } from "../../src/core/tool-names.js";
-import type { ContinuityPersistencePorts } from "../../src/domains/session/continuity/contract.js";
+import {
+	type ContinuityPersistencePorts,
+	HANDOFF_MAX_WINDOW_MS,
+} from "../../src/domains/session/continuity/contract.js";
 import { resolveContinuityProjection } from "../../src/domains/session/continuity/projection.js";
 import { isSessionEntry, type SessionEntry } from "../../src/domains/session/entries.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
@@ -13,6 +16,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import {
 	ContinuityController,
 	type ContinuityReductionHooks,
+	isCancelledBeforeReduction,
 	selfCompactSiblingRefusal,
 } from "../../src/session-control/continuity-controller.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
@@ -121,6 +125,9 @@ function fixture() {
 		},
 		failFlush: () => {
 			flushFails = true;
+		},
+		advanceClock: (deltaMs: number) => {
+			clock += deltaMs;
 		},
 	};
 }
@@ -478,7 +485,6 @@ test("a self_compact beside a read is refused alone while the read runs, so the 
 		await registration.close();
 	}
 });
-
 test("terminal-tool completion and in-run queued steering acknowledge a delivered handoff while recovery refusals name id and command (252)", async () => {
 	// 1. A turn ended via a terminal tool (e.g. finish: empty text, terminalToolResult: true) acknowledges on response()
 	//    and on pause() at agent_end, unblocking subsequent self_compact calls.
@@ -544,7 +550,8 @@ test("terminal-tool completion and in-run queued steering acknowledge a delivere
 	await f3.controller.response(unrelated, adm3.correlationId);
 	strictEqual(f3.fold()?.phase, "delivered");
 
-	// 3. Genuine recovery refusal names the handoff id and exact /context recover <id> reduce|deliver command.
+	// 3. Genuine recovery refusal names the handoff id and exact /context recover <id> reduce|deliver command;
+	//    pre-delivery operator cancellation (0 attempts) does not block later handoffs (254).
 	const idDelivered = f3.fold()?.identity?.handoffId;
 	ok(idDelivered);
 	await f3.controller.pause();
@@ -555,29 +562,66 @@ test("terminal-tool completion and in-run queued steering acknowledge a delivere
 	);
 
 	const f4 = fixture();
-	await f4.controller.request("Paused before reduce.", "call-r1");
-	const idPrepared = f4.fold()?.identity?.handoffId;
-	ok(idPrepared);
+	await f4.controller.request("Cancelled before reduce.", "call-r1");
 	await f4.controller.pause();
-	strictEqual(f4.fold()?.phase, "paused");
-	await rejects(
-		f4.controller.request("Blocked after prepare pause.", "call-r2"),
-		new RegExp(`${idPrepared}.*/context recover ${idPrepared} reduce`),
-	);
+	strictEqual(isCancelledBeforeReduction(f4.fold()), true);
+	await f4.controller.request("Fresh handoff after pre-delivery cancel.", "call-r2");
+	strictEqual(f4.fold()?.phase, "prepared");
 
-	// Exhausted reduction attempts must not suggest `/context recover ... reduce` (which would fail).
+	// Failed reduction (attemptsSpent >= 1) still blocks naming `reduce`, and exhausted attempts name no command.
 	const f5 = fixture();
 	f5.setReduction(async () => {
 		throw new Error("summary failed");
 	});
-	await f5.controller.request("Exhaust attempts.", "call-e1");
+	await f5.controller.request("Fail reduction.", "call-e1");
 	f5.receipt("call-e1");
 	await rejects(f5.controller.settle(), /summary failed/);
-	const idExhausted = f5.fold()?.identity?.handoffId;
-	ok(idExhausted);
-	await rejects(f5.controller.recover(idExhausted, "reduce"), /summary failed/);
-	await rejects(f5.controller.request("Blocked after attempts exhausted.", "call-e2"), (err: unknown) => {
+	const idFailed = f5.fold()?.identity?.handoffId;
+	ok(idFailed);
+	strictEqual(isCancelledBeforeReduction(f5.fold()), false);
+	await rejects(
+		f5.controller.request("Blocked after 1st reduction failure.", "call-e2"),
+		new RegExp(`${idFailed}.*/context recover ${idFailed} reduce`),
+	);
+	await rejects(f5.controller.recover(idFailed, "reduce"), /summary failed/);
+	await rejects(f5.controller.request("Blocked after attempts exhausted.", "call-e3"), (err: unknown) => {
 		const msg = err instanceof Error ? err.message : String(err);
-		return msg.includes(idExhausted) && !msg.includes("/context recover") && /no recovery action remains/i.test(msg);
+		return msg.includes(idFailed) && !msg.includes("/context recover") && /no recovery action remains/i.test(msg);
 	});
+});
+
+test("tool-only continuation survives past 900 s while unanswered delivery still expires (254)", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const f = fixture();
+	await f.controller.request("Long tool continuation.", "call-long-1");
+	f.receipt("call-long-1");
+	await f.controller.settle();
+	const adm = f.controller.admission();
+	ok(!adm.block && adm.correlationId);
+	const toolTurn = f.append("assistant", {
+		text: "Building",
+		stopReason: "toolUse",
+		continuityDeliveryId: adm.correlationId,
+	});
+	await f.controller.response(toolTurn, adm.correlationId);
+	f.advanceClock(HANDOFF_MAX_WINDOW_MS + 60_000);
+	t.mock.timers.tick(HANDOFF_MAX_WINDOW_MS + 60_000);
+	deepStrictEqual(f.controller.admission(), { block: false, correlationId: adm.correlationId });
+	const finalLate = f.append("assistant", {
+		text: "Done.",
+		stopReason: "stop",
+		continuityDeliveryId: adm.correlationId,
+	});
+	await f.controller.response(finalLate, adm.correlationId);
+	strictEqual(f.fold()?.phase, "acknowledged");
+
+	const hung = fixture();
+	await hung.controller.request("Hung delivery.", "call-hung-1");
+	hung.receipt("call-hung-1");
+	await hung.controller.settle();
+	hung.advanceClock(HANDOFF_MAX_WINDOW_MS + 1_000);
+	t.mock.timers.tick(HANDOFF_MAX_WINDOW_MS + 1_000);
+	const hungAdm = hung.controller.admission();
+	strictEqual(hungAdm.block, true);
+	match(hungAdm.block ? hungAdm.reason : "", /deadline expired/i);
 });

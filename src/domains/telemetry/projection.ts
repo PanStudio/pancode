@@ -243,7 +243,7 @@ function applyRunIdentity(summary: RunEntry, id: Partial<DispatchRunIdentity>, c
 	if (typeof id.runtimeId === "string" && id.runtimeId.length > 0) summary.runtimeId = id.runtimeId;
 	summary.runtimeKind = parseRuntimeKind(id.runtimeKind ?? summary.runtimeKind);
 	const additions = {
-		sessionId: parseNonEmptyString(id.sessionId) ?? parseNonEmptyString(context?.sessionId) ?? summary.sessionId,
+		sessionId: parseNonEmptyString(id.sessionId) ?? summary.sessionId ?? parseNonEmptyString(context?.sessionId),
 		agentAudience: parseAgentAudience(id.agentAudience, summary.agentAudience),
 		requestOrigin: parseRequestOrigin(id.requestOrigin, summary.requestOrigin),
 		rootRequestOrigin: parseRequestOrigin(id.rootRequestOrigin, summary.rootRequestOrigin),

@@ -258,6 +258,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	} catch (error) {
 		// A capture started above would otherwise keep its manifest at "recording".
 		if (envelope !== undefined) recordingJournal.terminal(envelope.id, "failed");
+		abortSubmit();
 		try {
 			worker.abort();
 		} catch (abortError) {
@@ -310,8 +311,12 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		...(resolvePermission ? { resolvePermission } : {}),
 		...(holdPermission ? { holdPermission } : {}),
 		promise: workerDone.then(
-			() => undefined,
-			() => undefined,
+			() => {
+				abortSubmit();
+			},
+			() => {
+				abortSubmit();
+			},
 		),
 		recipe: lifecycle.recipe,
 		permit: lifecycle.permit,
