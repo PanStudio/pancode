@@ -49,7 +49,7 @@ import { hashJudgedInputs, judgedInputDrift, runProvenanceProbes } from "./prove
 import { type ReproduceReport, renderReproduceReport } from "./reproduce.js";
 import { checkoutState, type ReproduceOutcome, runReproduce } from "./reproduce-run.js";
 import { availableToolchainChecks } from "./resolve.js";
-import { taskGateBounds, taskGateFallbackHint, taskGates } from "./task-gates.js";
+import { TASK_GATE_MAX_TIMEOUT_MS, taskGateBounds, taskGateFallbackHint, taskGates } from "./task-gates.js";
 import { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, readRegularFileText } from "./toolchain.js";
 import {
 	NO_CHECKS_DECLARED_NOTE,
@@ -240,6 +240,17 @@ function sandboxHint(output: string, options: VerifyRunOptions | undefined, reso
 		.join("");
 }
 
+function resolveVerifyTimeout(
+	args: Record<string, unknown>,
+	defaultTimeoutMs: number,
+	capMs?: number,
+): { timeoutMs: number; verifyTimeoutMode: "default" | "explicit" | "capped" } {
+	const raw = typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? Math.floor(args.timeout_ms) : null;
+	if (raw === null) return { timeoutMs: defaultTimeoutMs, verifyTimeoutMode: "default" };
+	if (capMs !== undefined && raw >= capMs) return { timeoutMs: capMs, verifyTimeoutMode: "capped" };
+	return { timeoutMs: raw, verifyTimeoutMode: "explicit" };
+}
+
 /**
  * Run a check derived from the repository's toolchain or CI files. The argv
  * was resolved by resolveVerifyCall, the same resolution the safety policy
@@ -260,18 +271,13 @@ export async function runToolchainCheck(
 		return { kind: "error", message: `verify: ${refused}`, details: { check: check.id, unresolved: true } };
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, process.cwd());
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
-	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
-		{ ...args, cwd, timeout_ms: explicitTimeout ? args.timeout_ms : check.timeoutMs },
-		{
-			...options,
-			env: verifyCheckEnv(),
-			truncateOutputOnly: true,
-			verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
-		},
+		{ ...args, cwd, timeout_ms: timeoutMs },
+		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, argv, cwd, options), {
 		...check,
@@ -291,19 +297,14 @@ export async function runTaskGateCheck(
 ): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
-	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
 	const bounds = taskGateBounds(args, check.timeoutMs);
+	const { verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
 		{ cwd: process.cwd(), ...bounds },
-		{
-			...options,
-			env: verifyCheckEnv(),
-			truncateOutputOnly: true,
-			verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
-		},
+		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, process.cwd(), options), {
 		...check,
@@ -1207,8 +1208,7 @@ export async function runScriptCheck(
 		: [];
 	const vector = ["run", check];
 	if (extraArgs.length > 0) vector.push("--", ...extraArgs);
-	const explicitTimeout = typeof args.timeout_ms === "number" && args.timeout_ms > 0;
-	const timeoutMs = explicitTimeout ? (args.timeout_ms as number) : defaultVerifyTimeoutMs(check);
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check));
 	return withCommandJudgement(
 		classifyUnavailable(
 			await runVectorTool(
@@ -1216,12 +1216,7 @@ export async function runScriptCheck(
 				"npm",
 				vector,
 				{ ...args, cwd, timeout_ms: timeoutMs },
-				{
-					...options,
-					env: verifyCheckEnv(),
-					truncateOutputOnly: true,
-					verifyTimeoutMode: explicitTimeout ? "explicit" : "default",
-				},
+				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 			),
 			check,
 			["npm", ...vector],

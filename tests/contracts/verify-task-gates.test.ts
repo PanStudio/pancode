@@ -20,6 +20,7 @@ import { renderToolPreview } from "../../src/interactive/renderers/tool-executio
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import { runVectorTool } from "../../src/tools/safe-exec.js";
 import { discoverDeclaredChecks } from "../../src/tools/verify/discovery.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { runProjectCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
@@ -29,6 +30,7 @@ import {
 	configureWorkerTaskGates,
 	contractDeclaresTaskGates,
 	extractTaskGates,
+	TASK_GATE_MAX_TIMEOUT_MS,
 	taskGateBounds,
 	taskGateCheck,
 } from "../../src/tools/verify/task-gates.js";
@@ -432,6 +434,20 @@ describe("verifier task gates", () => {
 		strictEqual(declaredTimedOut.kind, "error");
 		if (declaredTimedOut.kind === "error") {
 			match(declaredTimedOut.message, /^verify: timed out after 0\.3 s \(declared timeout_ms=300\)/u);
+		}
+		// Task gates clamp explicit timeout_ms past TASK_GATE_MAX_TIMEOUT_MS and report the cap instead of advising larger.
+		strictEqual(taskGateBounds({ timeout_ms: 900_000 }, 120_000).timeout_ms, TASK_GATE_MAX_TIMEOUT_MS);
+		const cappedTimedOut = await runVectorTool(
+			"verify",
+			process.execPath,
+			["-e", "setTimeout(() => {}, 10_000)"],
+			{ cwd: process.cwd(), timeout_ms: 200 },
+			{ verifyTimeoutMode: "capped" },
+		);
+		strictEqual(cappedTimedOut.kind, "error");
+		if (cappedTimedOut.kind === "error") {
+			match(cappedTimedOut.message, /^verify: timed out after 0\.2 s \(timeout_ms capped at 200\)/u);
+			ok(!/pass a larger timeout_ms/u.test(cappedTimedOut.message));
 		}
 	});
 });
