@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { DISPATCH_READ_ROOTS_RULE_ID } from "../../src/core/views/approval-words.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import type { MutationPreview } from "../../src/interactive/mutation-preview.js";
 import { PancodeOverlayFrame } from "../../src/interactive/overlay-frame.js";
 import { routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
+import { describeReadRoots } from "../../src/lib/call-target/call-target.js";
+import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../src/session-control/approval-request-view.js";
 
 // BT-005: at 60x40 the safety-net card had 17 rows above the composer, and
@@ -81,6 +84,41 @@ test("open terms that overflow the frame scroll inside it and every row is reach
 	const unbudgeted = plain(unpinned.render(CONTENT)).slice(0, -1);
 	for (const row of unbudgeted.filter((row) => !/\[(?:Enter|Esc|Alt\+X)\]/u.test(row)))
 		ok(reached.has(row), `unreachable: ${row}`);
+});
+
+test("a dispatch root grant waits for every root, including those off the first page", () => {
+	const paths = Array.from({ length: 16 }, (_, i) => `/outside/directory-${String(i).padStart(2, "0")}`);
+	const view = mainApprovalRequestView(
+		{ tool: "read", args: { paths } },
+		{
+			kind: "ask",
+			classification: { actionClass: "read", reasons: [] },
+			confirmationRuleId: DISPATCH_READ_ROOTS_RULE_ID,
+			rejection: {
+				short: describeReadRoots(paths),
+				detail: "Each run may read only the outside roots it requested.",
+				hints: [],
+			},
+		},
+		{ requestId: "many", axis: `net:${DISPATCH_READ_ROOTS_RULE_ID}`, approvalAuthority: "operator" },
+		"default",
+		1,
+	);
+	strictEqual(view.netReason, "Each run may read only the outside roots it requested.");
+	const body = createPermissionOverlayBody(view, undefined, () => ({ paths }));
+	body.setBodyRows(8);
+	let screen = plain(body.render(44)).join("\n");
+	ok(body.choicesOutOfView());
+	body.toggleInspect();
+	body.render(44);
+	ok(body.choicesOutOfView(), "raw arguments cannot release an unread scope");
+	body.toggleInspect();
+	for (let i = 0; i < 80 && body.choicesOutOfView(); i++) {
+		body.scrollCard(1);
+		screen += plain(body.render(44)).join("\n");
+	}
+	strictEqual(body.choicesOutOfView(), false);
+	for (const path of paths) ok(screen.includes(path), `never displayed ${path}`);
 });
 
 test("a card that fits does not scroll and folding the terms resets the window", () => {

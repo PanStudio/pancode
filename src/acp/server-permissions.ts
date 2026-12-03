@@ -10,7 +10,7 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { PermissionRequestedPayload, PermissionResolvedPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
-import { SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
+import { DISPATCH_READ_ROOTS_RULE_ID, SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE } from "../domains/safety/command-consequence.js";
 import type { DecisionPresentation, TrustedDecisionFacts } from "../domains/safety/decision-presentation.js";
@@ -703,6 +703,19 @@ export function installPermissionBridge(input: {
 				queuedRequestDetails.delete(meta.requestId);
 				return;
 			}
+			const readScope =
+				decision.kind === "ask" && decision.confirmationRuleId === DISPATCH_READ_ROOTS_RULE_ID
+					? decision.rejection.short
+					: undefined;
+			// A title-only client cannot approve a list that does not fit its wire title. Never offer a clipped grant.
+			if (readScope !== undefined && Buffer.byteLength(readScope) > ACP_MAX_TOOL_TITLE_BYTES) {
+				const reason =
+					"the outside read roots exceed the ACP approval title limit; use the TUI for one card or split the dispatch";
+				void resolve({ status: "denied", decidedBy: "error", reason });
+				queuedRequestIds.delete(meta.requestId);
+				queuedRequestDetails.delete(meta.requestId);
+				return;
+			}
 			const askKind = toolKind(call.tool, decision.classification.actionClass);
 			if (snapshot.kind !== askKind) {
 				snapshot.kind = askKind;
@@ -758,11 +771,10 @@ export function installPermissionBridge(input: {
 									// shell call as refusals word it, a dispatch plan's headline, the tool and its target otherwise.
 									title: boundString(
 										redactUrlCredentials(
-											decision.kind === "ask" && decision.confirmationRuleId === "dispatch-external-read"
-												? `Scout read-only root: ${describeCallTarget(call.tool, call.args)}`
-												: decision.kind === "ask" && decision.confirmationRuleId === SHELL_EGRESS_RULE_ID
+											readScope ??
+												(decision.kind === "ask" && decision.confirmationRuleId === SHELL_EGRESS_RULE_ID
 													? decision.rejection.short
-													: (planTitle ?? permissionTitle(call.tool, clippedCallCommand(call, decision))),
+													: (planTitle ?? permissionTitle(call.tool, clippedCallCommand(call, decision)))),
 										),
 										ACP_MAX_TOOL_TITLE_BYTES,
 									),
@@ -810,7 +822,7 @@ export function installPermissionBridge(input: {
 									...decisionMeta(
 										facts,
 										presentation,
-										planTitle ?? describeCallTarget(call.tool, call.args),
+										readScope ?? planTitle ?? describeCallTarget(call.tool, call.args),
 										[
 											...describeMainCallConsequences(call),
 											...(meta.consequence ?? []),

@@ -5,6 +5,9 @@
  * browser-safe: the GUI client imports this module directly, so it imports nothing.
  */
 
+/** One operator card for the outside read roots of one dispatch. */
+export const DISPATCH_READ_ROOTS_RULE_ID = "dispatch-external-read";
+
 /** The rail id the session test-runner consent ask carries, so the card, the audit row and the approval note name it. */
 export const SESSION_CODE_CONSENT_RULE_ID = "session-code-consent";
 

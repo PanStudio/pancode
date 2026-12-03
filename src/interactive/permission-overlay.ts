@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { tierRevision } from "../core/presentation-tier.js";
+import { DISPATCH_READ_ROOTS_RULE_ID } from "../core/views/approval-words.js";
 import type { Component } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
@@ -105,6 +106,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	/** Terms rows shown since terms opened: Enter answers from terms only once every row of the command was among them. */
 	private readonly termsSeen = new Set<string>();
 	private termsCallSeen = true;
+	/** A grant covers the whole list; moving to terms or raw arguments must not skip unread roots. */
+	private readonly rootRowsSeen = new Set<string>();
+	private rootsShown: boolean;
 	private inspectVerdictVisible = true;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
@@ -122,7 +126,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly workerWindow?: WorkerWindowReader,
 		private readonly settling?: PermissionSettlingReader,
 		private readonly window?: PermissionWindowReader,
-	) {}
+	) {
+		this.rootsShown = view.axis.kind !== "net" || view.axis.ruleId !== DISPATCH_READ_ROOTS_RULE_ID;
+	}
 
 	canInspect(): boolean {
 		return this.inspect !== undefined || this.invocation !== undefined;
@@ -185,6 +191,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	choicesOutOfView(): boolean {
+		if (!this.rootsShown) return true;
 		if (this.isInspecting()) return !this.inspectVerdictVisible;
 		return this.terms ? !this.termsCallSeen : !this.face.buttonsShown;
 	}
@@ -250,6 +257,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return this.bodyRows > 0 ? Math.max(1, this.bodyRows - 2) : 0;
 	}
 
+	private noteRootRows(target: ReadonlyArray<string>, shown: ReadonlyArray<string>): void {
+		if (this.rootsShown) return;
+		for (const row of shown) this.rootRowsSeen.add(row);
+		this.rootsShown = target.length > 0 && target.every((row) => this.rootRowsSeen.has(row));
+	}
+
 	private syncInspect(windowed: ReturnType<typeof windowReadingRows>): string[] {
 		this.lastLineCount = windowed.lineCount;
 		this.lastVisibleRows = windowed.visibleRows;
@@ -308,7 +321,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.preview === null) {
 			const parts = islandParts(this.view, width, advisory, mainTurn, this.canInspect(), settling, this.invocation);
 			this.readingOnCard = parts.readingOnCard;
-			return islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
+			const rows = islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
+			if (!this.rootsShown) this.noteRootRows(parts.callRows, rows);
+			return rows;
 		}
 		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows()));
 	}
@@ -334,6 +349,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		this.termsMaxScroll = windowed.maxScroll;
 		for (const row of windowed.shown) this.termsSeen.add(row);
 		this.termsCallSeen = target.every((row) => this.termsSeen.has(row));
+		this.noteRootRows(target, windowed.shown);
 		return windowed.lines;
 	}
 

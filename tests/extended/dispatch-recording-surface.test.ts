@@ -198,17 +198,17 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 	});
 	await bundle.extension.start();
 	try {
-		const approvals: string[] = [];
+		const approvals: (readonly string[])[] = [];
 		const approvalTasks: unknown[] = [];
-		let denied: string | null = null;
+		let refusal: string | null = null;
 		const tool = createDispatchTool({
 			dispatch: bundle.contract,
 			getAutonomy: () => "yolo",
 			getWorkspaceRoot: () => host,
-			approveExternalRead: async (root, _options, task) => {
-				approvals.push(root);
+			approveExternalRead: async (roots, _options, task) => {
+				approvals.push(roots);
 				approvalTasks.push(task);
-				return root === denied ? null : { requestId: "approval-1", requestedBy: "operator" };
+				return refusal === null ? { requestId: "approval-1", requestedBy: "operator" } : { refused: refusal };
 			},
 			getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
 		});
@@ -230,8 +230,8 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const result = await tool.run(prepared);
 		equal(result.kind, "ok", JSON.stringify(result));
 		const root = realpathSync(sibling);
-		deepStrictEqual(approvals, [root]);
-		// One approval card per distinct external root covers every task in the dispatch that reads it.
+		deepStrictEqual(approvals, [[root]]);
+		// One approval card covers every outside reader in this dispatch.
 		deepStrictEqual(approvalTasks, [
 			{
 				text: "(2 tasks read this root) #1: Inspect the sibling checkout. | #2: Inspect the sibling checkout again.",
@@ -256,7 +256,7 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const text = detached.kind === "ok" ? detached.output : "";
 		match(text, /approved before the batch detaches/);
 		match(text, /dispatch \(detached\) batch=/);
-		deepStrictEqual(approvals, [root, root]);
+		deepStrictEqual(approvals, [[root], [root]]);
 		// Each run's own deadline enforces timeout_ms, so a detached call keeps it (DESIGN 4.5, M8).
 		const timed = tool.prepareAdmissionArguments?.({
 			...scout,
@@ -268,7 +268,15 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		const timedDetached = await tool.run(timed);
 		equal(timedDetached.kind, "ok", JSON.stringify(timedDetached));
 		match(timedDetached.kind === "ok" ? timedDetached.output : "", /dispatch \(detached\) batch=/);
-		deepStrictEqual(approvals, [root, root, root]);
+		deepStrictEqual(approvals, [[root], [root], [root]]);
+		// A refusal rejects every task that reads outside in one line that says why (323).
+		refusal = "nobody answered in time";
+		const unanswered = tool.prepareAdmissionArguments?.({ ...scout, tasks: ["Inspect it.", "Inspect it again."] });
+		ok(unanswered);
+		match(
+			JSON.stringify(await tool.run(unanswered)),
+			/"tasks 1, 2 rejected: external_read_approval_required: outside read root \S+ not approved for this dispatch: nobody answered in time"/,
+		);
 
 		const second = join(env.dir, "second");
 		mkdirSync(second);
@@ -287,20 +295,49 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		});
 		equal(wider.kind, "error", JSON.stringify(wider));
 		match(JSON.stringify(wider), /intent_scope_widening/);
-		denied = realpathSync(second);
-		const expected = [root, denied];
+		const expected = [root, realpathSync(second)];
 		approvals.length = 0;
 		const rejected = await tool.run(beside);
 		equal(rejected.kind, "error", JSON.stringify(rejected));
 		match(JSON.stringify(rejected), /external_read_approval_required/);
-		deepStrictEqual(approvals, expected);
+		deepStrictEqual(approvals, [expected]);
 		deepStrictEqual(workspaceRuns, []);
-		denied = null;
+		refusal = null;
 		approvals.length = 0;
 		const accepted = await tool.run(beside);
 		equal(accepted.kind, "ok", JSON.stringify(accepted));
-		deepStrictEqual(approvals, expected);
+		deepStrictEqual(approvals, [expected]);
 		deepStrictEqual(workspaceRuns, [[...expected].sort()]);
+		approvals.length = 0;
+		workspaceRuns.length = 0;
+		const split = await tool.run({
+			...scout,
+			cwd: host,
+			intent: beside.intent,
+			tasks: [link, second].map((path) => ({ task: beside.task, intent: { read_roots: [path] } })),
+		});
+		equal(split.kind, "ok", JSON.stringify(split));
+		deepStrictEqual(approvals, [expected]);
+		deepStrictEqual(workspaceRuns.sort(), expected.map((path) => [path]).sort());
+
+		// The workspace-only task still runs; the model gets one refusal for the original positions.
+		refusal = "the operator denied the request";
+		workspaceRuns.length = approvals.length = 0;
+		const mixed = await tool.run({
+			...scout,
+			cwd: host,
+			intent: { read_roots: [".", link, second] },
+			tasks: [link, ".", second].map((path) => ({ task: beside.task, intent: { read_roots: [path] } })),
+		});
+		ok(mixed.kind === "error");
+		deepStrictEqual(
+			mixed.message.split("\n").filter((line) => line.includes("external_read_approval_required")),
+			[
+				`tasks 1, 3 rejected: external_read_approval_required: outside read roots ${expected.map((path) => JSON.stringify(path)).join(", ")} not approved for this dispatch: ${refusal}`,
+			],
+		);
+		deepStrictEqual(approvals, [expected]);
+		deepStrictEqual(workspaceRuns, [[]]);
 	} finally {
 		await bundle.extension.stop?.();
 	}

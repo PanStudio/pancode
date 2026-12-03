@@ -211,7 +211,8 @@ describe("direct and gateway invocation preserve the same authority", () => {
 			requestId = meta.requestId;
 		});
 		ok(registry.requestReadRootApproval);
-		const pending = registry.requestReadRootApproval(scratch(), {
+		// Two roots ride one card, and its approval admits each of them (323).
+		const pending = registry.requestReadRootApproval([scratch(), scratch()], {
 			sessionId: "parked-session",
 			turnId: "parked-turn",
 			toolCallId: "parked-tool",
@@ -226,7 +227,7 @@ describe("direct and gateway invocation preserve the same authority", () => {
 				requestedBy: "test",
 			}),
 		);
-		strictEqual((await pending)?.requestId, requestId);
+		deepStrictEqual(await pending, { requestId, requestedBy: "test" });
 		strictEqual(
 			auditRows.some((row) => row.decision === "allowed"),
 			true,
@@ -236,6 +237,61 @@ describe("direct and gateway invocation preserve the same authority", () => {
 			strictEqual(row.turnId, "parked-turn");
 			strictEqual(row.toolCallId, "parked-tool");
 		}
+	});
+
+	it("checks every outside read on raise and grant, and a timed-out dispatch can ask again", async () => {
+		const paths = [scratch(), scratch()];
+		let block = true;
+		const checked: unknown[] = [];
+		const safety = createWorkerSafety({ cwd: scratch() });
+		const registry = createRegistry({
+			safety: {
+				...safety,
+				evaluate(call, ...rest) {
+					checked.push(call.args?.path);
+					if (block && call.args?.path === paths[1])
+						return {
+							kind: "block",
+							classification: { actionClass: "read", reasons: [] },
+							rejection: { short: "second root blocked", detail: "", hints: [] },
+						};
+					return safety.evaluate(call, ...rest);
+				},
+			},
+		});
+		const cards: string[] = [];
+		registry.onPermissionRequired((call, _decision, meta) => {
+			deepStrictEqual(call.args?.paths, paths);
+			cards.push(meta.requestId);
+		});
+		const ask = registry.requestReadRootApproval;
+		ok(ask);
+		deepStrictEqual(await ask(paths), { refused: "second root blocked" });
+		deepStrictEqual(checked, paths);
+		deepStrictEqual(cards, []);
+		block = false;
+		const pending = ask(paths);
+		block = true;
+		const requestId = cards.at(-1);
+		ok(requestId);
+		await registry.resumeParkedCalls({ actionClass: "read", requestId, requestedBy: "operator" });
+		deepStrictEqual(await pending, { refused: "second root blocked" });
+		deepStrictEqual(checked, [...paths, ...paths, ...paths]);
+		block = false;
+		const expired = ask(paths);
+		const id = cards.at(-1);
+		ok(id);
+		registry.cancelParkedCall(id, "timer expired", { denied: true, unattended: true });
+		const outcome = await expired;
+		ok(
+			"refused" in outcome &&
+				/nobody answered in time.*dispatching the rejected tasks again raises a new approval card/u.test(outcome.refused),
+		);
+		ok(!outcome.refused.includes("continue without"));
+		const retried = ask(paths);
+		strictEqual(new Set(cards).size, 3);
+		await registry.resumeParkedCalls({ actionClass: "read", requestedBy: "operator" });
+		deepStrictEqual(await retried, { requestId: cards.at(-1), requestedBy: "operator" });
 	});
 
 	it("denies a write-class capability in a read-only run identically, with the capability's own audit row", async () => {
