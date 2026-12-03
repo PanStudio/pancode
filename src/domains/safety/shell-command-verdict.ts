@@ -328,7 +328,7 @@ export function shellWritesOnlyNamedTargets(
 		const stepCwd = stepGitCwd(step, gitCwd);
 		return (
 			stepVerdict(argv, gitHelpersConfigured, stepCwd) === "inspection" ||
-			nonWorktreeGitStep(argv, gitHelpersConfigured, stepCwd)
+			nonWorktreeGitStep(step.argv, gitHelpersConfigured, stepCwd)
 		);
 	});
 }

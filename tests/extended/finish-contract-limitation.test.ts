@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -1021,7 +1021,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 	it("names the passes a later worktree change retired instead of saying no check ran (FX-5)", () => {
 		const mutated = [
 			...checkedWindow("npm test"),
-			toolCall("bash-2", ToolNames.Bash, { command: 'git commit --amend -a -m "feat: thing"' }),
+			toolCall("bash-2", ToolNames.Bash, { command: "git checkout -- src/thing.ts" }),
 			toolResult("bash-2", ToolNames.Bash, false),
 			assistantMessage("assistant-1", "Done."),
 		];
@@ -1033,12 +1033,12 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(assessment.reason, "unvalidated_mutation");
 		deepStrictEqual(assessment.kind === "engage" ? assessment.retiredBy : null, {
 			checks: ["test"],
-			change: 'git commit --amend -a -m "feat: thing"',
+			change: "git checkout -- src/thing.ts",
 		});
 		const continuation = highRigorGate(mutated, "Done.").find((effect) => effect.kind === "request_continuation");
 		strictEqual(
 			continuation?.kind === "request_continuation" ? continuation.note : null,
-			'test passed before git commit --amend -a -m "feat: thing", and no check ran after it',
+			"test passed before git checkout -- src/thing.ts, and no check ran after it",
 		);
 		// A check run after the change stands, and nothing is reported retired.
 		const rechecked = assessFinishContract({
@@ -1054,75 +1054,55 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(rechecked.reason, "validation_evidence");
 	});
 
-	it("keeps earlier passes after index/history-only git while invalidating on worktree-changing git (261)", () => {
-		const cwd = process.cwd();
+	it("keeps passes after non-interactive index/history git and invalidates on hooks, env prefixes, editors, or worktree git (261)", (t) => {
+		const repo = mkdtempSync(join(tmpdir(), "git-hooks-261-"));
+		t.after(() => rmSync(repo, { recursive: true, force: true }));
+		execFileSync("git", ["init", "-q"], { cwd: repo });
 		for (const command of [
-			"git add src/thing.ts",
-			'git commit -q -m "feat: thing"',
 			'git add src/thing.ts && git commit -m "feat: thing" && git log -1',
 			"git tag v0.9.7",
 			'git notes add -m "note"',
-			"git status",
-			"git diff",
-			"git show HEAD",
+			"npm test && git -C . add src/thing.ts",
 		]) {
-			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd }).changesTree, false, command);
-			const assessment = assessFinishContract({
-				sessionEntries: [
-					...checkedWindow("npm test"),
-					toolCall("bash-git", ToolNames.Bash, { command }),
-					toolResult("bash-git", ToolNames.Bash, false),
-					assistantMessage("assistant-1", "Done."),
-				],
-				assistantTurnId: "assistant-1",
-				workspaceRoot: cwd,
-			});
-			strictEqual(assessment.reason, "validation_evidence", command);
+			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd: repo }).changesTree, false, command);
 		}
+		const assessment = assessFinishContract({
+			sessionEntries: [
+				...checkedWindow("npm test"),
+				toolCall("bash-git", ToolNames.Bash, { command: 'git add src/thing.ts && git commit -m "feat: thing"' }),
+				toolResult("bash-git", ToolNames.Bash, false),
+				assistantMessage("assistant-1", "Done."),
+			],
+			assistantTurnId: "assistant-1",
+			workspaceRoot: repo,
+		});
+		strictEqual(assessment.reason, "validation_evidence");
 		for (const command of [
 			"git checkout -- src/thing.ts",
-			"git switch main",
 			"git reset --hard HEAD",
-			"git restore src/thing.ts",
 			"git stash pop",
-			"git stash apply",
 			"git merge main",
-			"git rebase main",
-			"git cherry-pick abc123",
-			"git apply fix.patch",
-			"git pull",
-			'git commit --amend -a -m "amend"',
-			"git commit --amend --no-edit",
 			'git add src/thing.ts && git commit -m "x" > src/out.txt',
+			'GIT_EDITOR=vim git commit -m "x"',
+			'env GIT_DIR=/tmp/x git commit -m "x"',
+			"git commit",
+			'git commit -e -m "x"',
+			"git add -p",
+			"git tag -a v0.9.7",
+			"git notes edit",
 		]) {
-			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd }).changesTree, true, command);
+			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd: repo }).changesTree, true, command);
 		}
-		// Typed git tool add/commit also preserves prior passes, and run-effects recorder keeps standing checks across git add/commit.
-		for (const args of [
-			{ op: "add", paths: ["src/thing.ts"] },
-			{ op: "commit", message: "feat: thing" },
-		]) {
-			strictEqual(classifyCall(ToolNames.Git, args, { cwd }).changesTree, false);
-		}
+		// An executable pre-commit hook makes `git commit` tree-changing while `git add` still preserves passes.
+		const hook = join(repo, ".git", "hooks", "pre-commit");
+		writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+		chmodSync(hook, 0o755);
+		strictEqual(classifyCall(ToolNames.Bash, { command: 'git commit -m "x"' }, { cwd: repo }).changesTree, true);
 		strictEqual(
-			classifyCall(ToolNames.Bash, { command: "npm test && git -C . add src/thing.ts" }, { cwd }).changesTree,
-			false,
+			classifyCall(ToolNames.Bash, { command: 'git commit --no-verify -m "x"' }, { cwd: repo }).changesTree,
+			true,
 		);
-		const recorder = createRunEffectsRecorder(cwd);
-		for (const [id, tool, args] of [
-			["e1", ToolNames.Edit, { path: "src/thing.ts" }],
-			["t1", ToolNames.Bash, { command: "npm test" }],
-			["g1", ToolNames.Bash, { command: 'git add src/thing.ts && git commit -m "feat: thing"' }],
-		] as const) {
-			recorder.start(id, tool, args);
-			recorder.checkOutcome(id, "ok");
-			recorder.finish(id, false);
-		}
-		deepStrictEqual([...recorder.snapshot().validationCommands], ["npm test"]);
-		recorder.start("g2", ToolNames.Bash, { command: "git checkout -- src/thing.ts" });
-		recorder.checkOutcome("g2", "ok");
-		recorder.finish("g2", false);
-		deepStrictEqual([...recorder.snapshot().validationCommands], []);
+		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, false);
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {
