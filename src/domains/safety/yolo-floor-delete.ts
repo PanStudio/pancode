@@ -41,11 +41,8 @@ const SYSTEM_TREE_EXEMPT: ReadonlyArray<string> = [
 
 function inSystemTree(abs: string): boolean {
 	if (SYSTEM_TREE_EXEMPT.some((exempt) => isSameOrDescendantResolved(abs, exempt))) return false;
-	if (SYSTEM_TREES.some((tree) => isSameOrDescendantResolved(abs, tree))) return true;
 	// `/lib*`: /lib, /lib32, /lib64, /libx32 and their kin.
-	const secondSlash = abs.indexOf("/", 1);
-	const top = secondSlash === -1 ? abs.slice(1) : abs.slice(1, secondSlash);
-	return abs.startsWith("/") && top.startsWith("lib");
+	return SYSTEM_TREES.some((tree) => isSameOrDescendantResolved(abs, tree)) || abs.startsWith("/lib");
 }
 
 /** The operator's account name and passwd home, which `~name` expands to; null when the host has none. */
