@@ -99,6 +99,8 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		terms: false,
 		detail: false,
 		armed: false,
+		canConfirmSession: false,
+		settling: false,
 	};
 	const editor = new PancodeEditor(tui, {});
 	let state: OverlayState = "closed";
@@ -109,6 +111,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		submit: 0,
 		status: 0,
 		allow: 0,
+		allowSession: 0,
 		stop: 0,
 		dismiss: 0,
 		shutdown: 0,
@@ -179,6 +182,11 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			confirmPermission: () => {
 				counts.allow++;
 			},
+			canConfirmPermissionForSession: () => active.canConfirmSession,
+			confirmPermissionForSession: () => {
+				counts.allowSession++;
+			},
+			isPermissionSettling: () => active.settling,
 			stopTurnFromPermission: () => {
 				counts.stop++;
 			},
@@ -1091,6 +1099,24 @@ it("Ctrl+C is Esc in Fleet Runs: it folds an open run detail before it closes th
 	assert.equal(f.state(), "dispatch-board", "the first Ctrl+C folds the detail");
 	f.terminal.input("\x03");
 	assert.equal(f.state(), "closed");
+});
+
+it("leader menu p Allow for this session respects the permission settle and choicesOutOfView gate (225)", () => {
+	const f = fixture();
+	f.active.canConfirmSession = true;
+	f.active.settling = true;
+	f.open("permission-confirm");
+	f.terminal.input("\x07");
+	f.terminal.input("p");
+	assert.equal(f.counts.allowSession, 0, "leader p is blocked while the card is settling or choices are out of view");
+	// Dismiss the leader menu's disabled notice before testing Alt+P and reopening leader p.
+	f.terminal.input("\x1b");
+	f.terminal.input("\x1bp");
+	assert.equal(f.counts.allowSession, 0, "Alt+P shares the same gate");
+	f.active.settling = false;
+	f.terminal.input("\x07");
+	f.terminal.input("p");
+	assert.equal(f.counts.allowSession, 1, "leader p confirms once the gate clears");
 });
 it("Tab opens and folds a fleet run detail like Enter (E-13)", () => {
 	const f = fixture();

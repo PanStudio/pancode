@@ -5,8 +5,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { PANCODE_COMMIT_IDENTITY } from "../../src/core/commit-attribution.js";
-import { setGitCommitAttributionEnabled, setGitCommitAuthorSetting } from "../../src/core/git-commit-attribution.js";
+import { PANCODE_COMMIT_IDENTITY, PANCODE_COMMIT_TRAILERS } from "../../src/core/commit-attribution.js";
+import {
+	enterAutonomousCommitScope,
+	setGitCommitAttributionEnabled,
+	setGitCommitAuthorSetting,
+} from "../../src/core/git-commit-attribution.js";
 import {
 	cleanupFleetChangeReturn,
 	importFleetChanges,
@@ -100,7 +104,7 @@ process.exit(result.status??1);
 		const { commit } = imported;
 		strictEqual(
 			git(worktree.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%(trailers:only)", commit),
-			`${PANCODE_COMMIT_IDENTITY}|${HUMAN}|Co-authored-by: ${HUMAN}`,
+			`${HUMAN}|${HUMAN}|${PANCODE_COMMIT_TRAILERS.assisted}\n${PANCODE_COMMIT_TRAILERS.coAuthored}`,
 		);
 		strictEqual(git(worktree.path, "show", "--name-only", "--format=", commit), "math.js\nsum.js");
 		deepStrictEqual(imported.leftUncommitted, { count: 2, paths: ["__pycache__/x.pyc", "late.txt"] });
@@ -134,12 +138,24 @@ process.exit(result.status??1);
 			return git(worktree.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%(trailers:only)", commit);
 		};
 		setGitCommitAuthorSetting("auto");
-		strictEqual(await importOne("auto"), `${PANCODE_COMMIT_IDENTITY}|${committer}|Co-authored-by: ${committer}`);
+		strictEqual(
+			await importOne("auto"),
+			`${HUMAN}|${committer}|${PANCODE_COMMIT_TRAILERS.assisted}\n${PANCODE_COMMIT_TRAILERS.coAuthored}`,
+		);
+		const releaseAutonomous = enterAutonomousCommitScope();
+		try {
+			strictEqual(await importOne("autonomous"), `${PANCODE_COMMIT_IDENTITY}|${committer}|Co-authored-by: ${committer}`);
+		} finally {
+			releaseAutonomous();
+		}
 		setGitCommitAuthorSetting("human");
 		process.env.GIT_AUTHOR_NAME = "Env Author";
 		process.env.GIT_AUTHOR_EMAIL = "env@example.invalid";
 		try {
-			strictEqual(await importOne("human"), `Env Author <env@example.invalid>|${committer}|`);
+			strictEqual(
+				await importOne("human"),
+				`Env Author <env@example.invalid>|${committer}|${PANCODE_COMMIT_TRAILERS.assisted}\n${PANCODE_COMMIT_TRAILERS.coAuthored}`,
+			);
 		} finally {
 			delete process.env.GIT_AUTHOR_NAME;
 			delete process.env.GIT_AUTHOR_EMAIL;

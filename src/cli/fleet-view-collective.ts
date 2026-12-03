@@ -281,7 +281,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 		}
 	}
 
-	const submissions = collective.board.submissions ?? [];
+	const submissions = collective.board.submissions;
 	if (submissions.length > 0) {
 		lines.push(`submissions (${submissions.length}):`);
 		for (const sub of submissions) {

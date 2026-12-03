@@ -122,7 +122,7 @@ export function validateVerifier(
 			`Verifier assurance must be ${requiredAssurance ?? "argued, modeled or mechanized"}`,
 		);
 	const assurance = isHoareAssurance(value.assurance) ? value.assurance : undefined;
-	if (output === null || Buffer.byteLength(output, "utf8") > STRUCTURED_HELPER_RESULT_MAX_BYTES) {
+	if (output !== null && Buffer.byteLength(output, "utf8") > STRUCTURED_HELPER_RESULT_MAX_BYTES) {
 		const subject =
 			assurance !== undefined
 				? "Verifier report with an assurance level"

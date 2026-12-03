@@ -633,8 +633,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		toggleDispatchBoardOverlay: overlayGeneralOpeners.toggleDispatchBoard,
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
-		// The router holds Enter and the session grant while the card settles and while its choices are scrolled out of
-		// view (7.4); the card's own dimmed-allow row reads only the settle window.
+		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
+		// while its choices are scrolled out of view (7.4, 225); the card's own dimmed-allow row reads only the settle window.
 		isPermissionSettling: () => isPermissionSettling() || permissionBody?.choicesOutOfView() === true,
 		isSteeringApproval: () => overlayTransitions.state === "permission-confirm" && approvalSteerFocused,
 		setApprovalSteerFocused: (focused) => {

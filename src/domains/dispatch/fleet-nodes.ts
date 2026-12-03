@@ -3,9 +3,12 @@
 import { resolve } from "node:path";
 import { readSettings, updateSettings } from "../../core/config.js";
 import type { FleetNodeSettings } from "../../core/defaults.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
+import { type HostNodeStateRecord, loadHostNodeStateRecords } from "../telemetry/index.js";
+import { capacityLeaseUsage } from "./capacity-lease.js";
 import {
 	type FleetPreflightConnection,
 	type FleetPreflightRecord,
@@ -25,22 +28,82 @@ export interface FleetNodeInspection {
 	reason: string | null;
 	checkedAt: string | null;
 	ageMs: number | null;
+	/** Active workers currently holding durable capacity leases on this node. */
+	activeWorkers: number;
+	/** Most recent passing preflight or online transition timestamp for this node. */
+	lastSeenAt: string | null;
 	record: FleetPreflightRecord | null;
 }
 
-export function inspectFleetNodes(projectRoot = process.cwd()): FleetNodeInspection[] {
+function laterIso(a: string | null, b: string | null): string | null {
+	if (!a) return b;
+	if (!b) return a;
+	return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+function readNodeStateEvents(): ReadonlyArray<HostNodeStateRecord> {
+	try {
+		return loadHostNodeStateRecords(pancodeStateDir());
+	} catch {
+		// Unreadable or absent process telemetry journals degrade cleanly to preflight-only readiness.
+		return [];
+	}
+}
+
+export function readActiveLeaseNodes(): Readonly<Record<string, number>> {
+	try {
+		return capacityLeaseUsage().nodes;
+	} catch {
+		// Unreadable capacity-lease store falls back to zero active workers.
+		return {};
+	}
+}
+
+export function inspectFleetNodes(
+	projectRoot = process.cwd(),
+	leaseNodes: Readonly<Record<string, number>> = readActiveLeaseNodes(),
+): FleetNodeInspection[] {
 	const records = readFleetPreflightRecords();
+	const stateEvents = readNodeStateEvents();
+	const resolvedProject = resolve(projectRoot);
 	return readSettings().fleet.nodes.map((node) => {
-		const record = records.find((item) => item.nodeId === node.id && item.projectRoot === resolve(projectRoot)) ?? null;
-		const verdict = fleetPreflightVerdict(node, resolve(projectRoot), records);
+		const record = records.find((item) => item.nodeId === node.id && item.projectRoot === resolvedProject) ?? null;
+		const verdict = fleetPreflightVerdict(node, resolvedProject, records);
 		const age = record ? Date.now() - Date.parse(record.checkedAt) : null;
+		const activeWorkers = leaseNodes[node.id] ?? 0;
+		let latestState: HostNodeStateRecord | null = null;
+		let latestOnlineAt: string | null = null;
+		for (const entry of stateEvents) {
+			if (entry.data.nodeId !== node.id) continue;
+			latestState = entry;
+			if (entry.data.state === "online") latestOnlineAt = entry.t;
+		}
+		const checkedMs = record?.ok ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
+		const offlineState =
+			latestState !== null && latestState.data.state === "offline" && Date.parse(latestState.t) > checkedMs
+				? latestState
+				: null;
+		const readiness: FleetNodeReadiness =
+			offlineState !== null
+				? "offline"
+				: verdict.ok
+					? "ready for this project"
+					: record === null
+						? "not checked"
+						: "needs attention";
+		const reason =
+			offlineState !== null
+				? (offlineState.data.reason ?? `classified offline; run 'pancode fleet nodes test ${node.id} --record'`)
+				: verdict.reason;
 		return {
 			node,
 			record,
-			reason: verdict.reason,
+			reason,
 			checkedAt: record?.checkedAt ?? null,
 			ageMs: age !== null && Number.isFinite(age) ? Math.max(0, age) : null,
-			readiness: verdict.ok ? "ready for this project" : record === null ? "not checked" : "needs attention",
+			activeWorkers,
+			lastSeenAt: laterIso(record?.ok ? record.checkedAt : null, latestOnlineAt),
+			readiness,
 		};
 	});
 }

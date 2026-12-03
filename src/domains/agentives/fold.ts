@@ -13,6 +13,7 @@ import type {
 	LedgerKind,
 	LedgerTaskDef,
 } from "../../lib/worker-wire/agentives.js";
+import type { SubmissionRecord } from "./derivation.js";
 
 export type CollectiveStatus = "open" | "settling" | "closed" | "collected" | "told";
 export type TaskState =
@@ -91,12 +92,7 @@ export interface GraphProposalView extends Posted {
 	resolvedBy?: string;
 	reason?: string;
 }
-export interface SubmissionView extends Omit<BodyOf<"submission">, "kind"> {
-	id: string;
-	seq: number;
-	at: string;
-	task?: string;
-}
+export type SubmissionView = SubmissionRecord & { at: string; task?: string };
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
@@ -141,7 +137,7 @@ export interface CollectiveView {
 		reviews: ReviewView[];
 		messages: MessageView[];
 		proposals: GraphProposalView[];
-		submissions?: SubmissionView[];
+		submissions: SubmissionView[];
 	};
 	/** The round in progress, one past the last barrier. */
 	round: number;
@@ -287,7 +283,6 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	},
 	submit: () => undefined,
 	submission: (acc, { id, seq, at, task, body: { kind: _, ...submission } }) => {
-		acc.view.board.submissions ??= [];
 		acc.view.board.submissions.push({
 			id,
 			seq,

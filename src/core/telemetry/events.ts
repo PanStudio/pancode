@@ -105,6 +105,7 @@ import { checkRecordSchema } from "./record-check.js";
 import {
 	CodeStepSettledSchema,
 	GateDecidedSchema,
+	NodeStateChangedSchema,
 	RouteDecidedSchema,
 	RunAbortedSchema,
 	RunEnqueuedSchema,
@@ -393,6 +394,7 @@ export const EVENTS = {
 		project: projectRunEnqueued,
 	}),
 	"run.started": journal(RunStartedSchema, { tier: "accountability", cc: "content-free", project: projectRunStarted }),
+	"node.state_changed": journal(NodeStateChangedSchema, { tier: "operational", cc: "content-free", scope: "process" }),
 	"route.decided": journal(RouteDecidedSchema, { tier: "operational", cc: "content-free", version: 2 }),
 	"gate.decided": journal(GateDecidedSchema, { tier: "accountability", cc: "content-free" }),
 	"code_step.settled": journal(CodeStepSettledSchema, { tier: "accountability", cc: "content-free" }),

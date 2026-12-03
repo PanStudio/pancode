@@ -9,11 +9,11 @@
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
-import { extractPatchHunks } from "./derivation.js";
+import { digestSubmissionDiff, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
@@ -227,56 +227,42 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 	return readCollective(ledgerId, collective)?.grants ?? [];
 }
 
-export type SubmissionFact = Omit<BodyOf<"submission">, "kind" | "member">;
+export type SubmissionFact = Omit<SubmissionRecord, "id" | "seq" | "member">;
+export type SubmissionGitFacts = Pick<SubmissionRecord, "tree" | "patch" | "hunks">;
 
-export interface SubmissionGitFacts {
-	tree: string;
-	patch: string;
-	hunks: string[];
-}
+const SUBMISSION_DIFF_MAX_BYTES = 256 * 1024 * 1024;
+const SUBMISSION_DIFF_ARGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
 
-function runSubmissionGit(cwd: string, args: string[]): string {
-	return gitExecFileSync(["-C", cwd, ...args], {
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "pipe"],
+function submissionGitOptions() {
+	return {
+		encoding: "utf8" as const,
 		timeout: 30_000,
+		maxBuffer: SUBMISSION_DIFF_MAX_BYTES,
 		...TOOL_SESSION_SPAWN,
 		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	});
+	};
 }
 
-function stableSubmissionPatchId(diffText: string): string {
-	if (diffText.trim().length === 0) return "";
-	const out = gitExecFileSync(["patch-id", "--stable"], {
-		input: diffText,
-		encoding: "utf8",
-		stdio: ["pipe", "pipe", "pipe"],
-		timeout: 30_000,
-		...TOOL_SESSION_SPAWN,
-		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	}).trim();
-	const id = out.split(/\s+/u)[0] ?? "";
-	return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(id) ? id : "";
+async function runSubmissionGit(cwd: string, args: string[]): Promise<string> {
+	return (await gitExecFileAsync(["-C", cwd, ...args], submissionGitOptions())).stdout;
 }
 
 /**
- * Compute tree, stable patch id and bounded hunk digests for `base..commit`.
+ * Compute tree, whitespace-preserving patch id and bounded hunk digests for `base..commit`.
  * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
  */
-export function submissionGitFacts(gitCwd: string, base: string, commit: string): SubmissionGitFacts | null {
-	const tree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).trim();
-	const baseTree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).trim();
-	if (tree === baseTree) return null;
-	const diffText = runSubmissionGit(gitCwd, [
-		"diff",
-		"-U0",
-		"--no-color",
-		"--no-ext-diff",
-		"--src-prefix=a/",
-		"--dst-prefix=b/",
-		`${base}..${commit}`,
+export async function submissionGitFacts(
+	gitCwd: string,
+	base: string,
+	commit: string,
+): Promise<SubmissionGitFacts | null> {
+	const [tree, baseTree] = await Promise.all([
+		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).then((out) => out.trim()),
+		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).then((out) => out.trim()),
 	]);
-	return { tree, patch: stableSubmissionPatchId(diffText), hunks: extractPatchHunks(diffText) };
+	if (tree === baseTree) return null;
+	const diffText = await runSubmissionGit(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
+	return { tree, ...digestSubmissionDiff(diffText) };
 }
 
 /** Summarize declared host verification checks as submission check `{ id, status }`. */

@@ -182,8 +182,10 @@ function draftFromArgs(args: Record<string, unknown>): ProposalDraft | { error: 
 			return { body: { kind: "graph.propose", tasks } as ProposedBody };
 		}
 		case "submit": {
-			const builtOn = normalizeBuiltOn(args.builtOn);
-			return { body: { kind: "submit", ...(builtOn === undefined ? {} : { builtOn }) } };
+			const builtOn = Array.isArray(args.builtOn)
+				? args.builtOn.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
+				: [];
+			return { body: { kind: "submit", ...(builtOn.length === 0 ? {} : { builtOn }) } };
 		}
 		default:
 			return { error: `ledger: kind must be one of ${LEDGER_KINDS.join(", ")}; got '${String(kind)}'` };

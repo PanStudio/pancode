@@ -18,7 +18,6 @@ import {
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
-	WORKER_HOOK_DRIFT_FACE_TEXT,
 } from "../core/views/approval-words.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -141,6 +140,9 @@ function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: bool
 		return visibleWidth(row) <= width ? row : truncateToWidth(row, width, GLYPH.ellipsis, false);
 	});
 }
+
+/** Card-face warning when changed git hooks kept the safety judge from deciding a worker's git call. */
+const WORKER_HOOK_DRIFT_FACE_TEXT = "git hooks changed; only you decide this call; allowing accepts them";
 
 /** The island face: who asks for what at what risk, the exact call, the agent's reason, and the answer buttons. */
 export interface IslandParts {

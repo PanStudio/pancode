@@ -9,7 +9,7 @@ import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import type { RunningAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { LOCAL_RUN_NODE, runProvenanceFields } from "./bundle-support.js";
+import { runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import {
@@ -153,7 +153,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			identity,
-			node: placement?.node ?? LOCAL_RUN_NODE,
+			node: attempt.node,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle, steering),
 			projectContext: lifecycle.projectContext,

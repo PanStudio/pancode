@@ -93,26 +93,18 @@ function runOf(entry: BoardEntry): string | undefined {
 
 function corroboration(entries: ReadonlyArray<BoardEntry>): Map<string, CorroborationState> {
 	const seenByRun = new Map<string, number>();
-	const seenByMember = new Map<string, number>();
-	for (const { collective, body } of entries) {
+	for (const { body } of entries) {
 		if ((body.kind !== "submission" && body.kind !== "attempt.end") || body.seen === undefined) continue;
-		const member = `${collective}/${body.member}`;
 		if (body.run !== undefined) seenByRun.set(body.run, Math.max(seenByRun.get(body.run) ?? 0, body.seen));
-		seenByMember.set(member, Math.max(seenByMember.get(member) ?? 0, body.seen));
 	}
-	const runsByPath = new Map<string, Map<string, { seq: number; member?: string }>>();
+	const runsByPath = new Map<string, Map<string, number>>();
 	for (const entry of entries) {
 		if (entry.body.kind !== "finding" || entry.body.path === undefined) continue;
 		const key = citedPathKey(entry.body.path);
-		const runs = runsByPath.get(key) ?? new Map<string, { seq: number; member?: string }>();
+		const runs = runsByPath.get(key) ?? new Map<string, number>();
 		const runKey = runOf(entry) ?? authorKey(entry);
 		const existing = runs.get(runKey);
-		if (existing === undefined || entry.seq < existing.seq) {
-			runs.set(runKey, {
-				seq: entry.seq,
-				...(entry.author.member === undefined ? {} : { member: `${entry.collective}/${entry.author.member}` }),
-			});
-		}
+		if (existing === undefined || entry.seq < existing) runs.set(runKey, entry.seq);
 		runsByPath.set(key, runs);
 	}
 	const pathState = new Map<string, CorroborationState>();
@@ -121,15 +113,15 @@ function corroboration(entries: ReadonlyArray<BoardEntry>): Map<string, Corrobor
 			pathState.set(key, "uncorroborated");
 			continue;
 		}
-		const ordered = [...runs.entries()].sort((left, right) => left[1].seq - right[1].seq);
+		const ordered = [...runs.entries()].sort((left, right) => left[1] - right[1]);
 		const first = ordered[0];
 		let observedCursor = false;
 		let independent = false;
-		for (const [runKey, info] of ordered.slice(1)) {
-			const seen = seenByRun.get(runKey) ?? (info.member === undefined ? undefined : seenByMember.get(info.member));
+		for (const [runKey] of ordered.slice(1)) {
+			const seen = seenByRun.get(runKey);
 			if (seen === undefined) continue;
 			observedCursor = true;
-			if (first !== undefined && first[1].seq > seen) {
+			if (first !== undefined && first[1] > seen) {
 				independent = true;
 				break;
 			}
@@ -163,38 +155,29 @@ function classifyBoardSubmissions(entries: ReadonlyArray<BoardEntry>): {
 	return { summary, byId: new Map(summary.items.map((item) => [item.submission.id, item])) };
 }
 
-function submissionDerivationLabel(item: ClassifiedSubmission, form: "summary" | "line"): string | null {
+function submissionDerivationLabel(item: ClassifiedSubmission): string | null {
 	if (item.classification === undefined) return null;
 	if (item.source === undefined || item.classification === "distinct") return "distinct";
 	const ref = `${item.source.member}#${item.source.id}`;
-	if (form === "summary") {
-		const verb =
-			item.classification === "reuse"
-				? "reused after exposure"
-				: item.classification === "derived"
-					? "derived after exposure"
-					: "independently reproduced without exposure";
-		return `${ref} ${verb} by`;
+	if (item.classification === "reuse") return `reuse of ${ref} (after cursor exposure)`;
+	if (item.classification === "derived") {
+		return `derived from ${ref} (${item.basis ?? "measured shared hunk"}, after cursor exposure)`;
 	}
-	return item.classification === "reuse"
-		? `reuse of ${ref} (after cursor exposure)`
-		: item.classification === "derived"
-			? `derived from ${ref} (after cursor exposure)`
-			: `independent reproduction of ${ref} (without cursor exposure)`;
+	return `independent reproduction of ${ref} (without cursor exposure)`;
 }
 
 function submissionSummaryLine(summary: DerivationSummary): string | null {
 	if (summary.total === 0) return null;
-	const grouped = new Map<string, { label: string; members: string[] }>();
+	const grouped = new Map<string, string[]>();
 	for (const item of summary.items) {
 		if (item.source === undefined) continue;
-		const label = submissionDerivationLabel(item, "summary");
+		const label = submissionDerivationLabel(item);
 		if (label === null) continue;
-		const group = grouped.get(label) ?? { label, members: [] };
-		group.members.push(item.submission.member);
-		grouped.set(label, group);
+		const members = grouped.get(label) ?? [];
+		members.push(item.submission.member);
+		grouped.set(label, members);
 	}
-	const clauses = [...grouped.values()].map((group) => `${group.label} ${group.members.join(", ")}`);
+	const clauses = [...grouped.entries()].map(([label, members]) => `${members.join(", ")}: ${label}`);
 	const note =
 		clauses.length > 0 ? ` (${clauses.join("; ")}; exposure reflects cursor delivery, not proof of reading)` : "";
 	const subs = `${summary.total} ${summary.total === 1 ? "submission" : "submissions"}`;
@@ -327,7 +310,7 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 				body.check === undefined
 					? "check none"
 					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : ` ${body.check.metric ?? "value"}=${body.check.value}`}`;
-			const tag = classified === undefined ? null : submissionDerivationLabel(classified, "line");
+			const tag = classified === undefined ? null : submissionDerivationLabel(classified);
 			const prefix = body.midRun === true ? "mid-run submission" : "submission";
 			const retention = body.retention === undefined ? "" : ` (${body.retention})`;
 			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check}${tag === null ? "" : ` [${tag}]`}`;

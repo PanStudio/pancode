@@ -91,30 +91,36 @@ export function permissionInspectionLines(
 		...(view.netReason ? [{ label: "why", value: view.netReason }] : []),
 		{ label: "mutation", value: mutationFactsLine(preview.facts) },
 	];
-	const fullHead = [
-		...verdict,
-		...target,
-		...factRows(theme, facts, content, CARD_FACT_ROWS),
-		rule,
-		...previewReason(theme, preview.heading, content),
-	];
+	const factsRows = factRows(theme, facts, content, CARD_FACT_ROWS);
+	const reasonRows = previewReason(theme, preview.heading, content);
+	const fullHead = [...verdict, ...target, ...factsRows, rule, ...reasonRows];
 	const tail =
 		notes.length > 0 ? [fitRow(theme.fg("annotation", `Rendered safely: ${notes.join(", ")}.`), content)] : [];
-	const [v0, t0] = [verdict.slice(0, 1), target.slice(0, 1)];
+	const [v0, vRest] = [verdict.slice(0, 1), verdict.slice(1)];
+	const [t0, tRest] = [target.slice(0, 1), target.slice(1)];
 	const compact = [...v0, ...t0, rule];
+	const detailOverflow = [...vRest, ...tRest, ...factsRows, ...reasonRows];
 	const fullNeed = Math.min(wrapped.length, MIN_INSPECTION_ROWS) + (wrapped.length > MIN_INSPECTION_ROWS ? 1 : 0);
 	const extra: PinRung[] = [
 		{ head: fullHead, tail, minRoom: fullNeed },
-		{ head: compact, tail },
-		{ head: compact },
-		{ head: [...v0, rule], overflow: t0 },
+		{ head: compact, overflow: detailOverflow, tail },
+		{ head: compact, overflow: detailOverflow },
+		{ head: [...v0, rule], overflow: [...vRest, ...target, ...factsRows, ...reasonRows] },
 	];
-	return windowReadingRows(v0, [...t0, rule], wrapped, scroll, bodyRows, content, {
-		unit: "lines",
-		unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
-		tail,
-		extra,
-	});
+	return windowReadingRows(
+		v0,
+		[...vRest, ...target, ...factsRows, rule, ...reasonRows],
+		wrapped,
+		scroll,
+		bodyRows,
+		content,
+		{
+			unit: "lines",
+			unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
+			tail,
+			extra,
+		},
+	);
 }
 
 /**
