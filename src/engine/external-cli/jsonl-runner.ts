@@ -63,6 +63,8 @@ export interface JsonlCliDependencies {
 const MAX_LINE_BYTES = 1024 * 1024;
 const MAX_STREAM_BYTES = 8 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** Per process, so a #296 repair rerun's id-less usage parts never replace the earlier run's. */
+let usageParts = 0;
 
 /** The work order an external CLI reads on stdin: system prompt, dynamic messages, then the task. */
 export function cliWorkOrderPrompt(input: WorkerRunInput): string {
@@ -119,7 +121,6 @@ export function startJsonlCliRun(
 	let aborted = false;
 	let settled = false;
 	let transportError = "";
-	let usageParts = 0;
 	const observeUsage = (observation: ExternalUsageObservation, partId?: string) => {
 		usageParts += 1;
 		recordExternalUsagePart(input, partId === undefined ? `ordinal:${usageParts}` : `peer:${partId}`, observation);
