@@ -14,6 +14,7 @@ import { parseProviderQuotaExhaustion } from "../../core/quota-exhaustion.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
+import type { TurnAbortSource } from "../../core/telemetry/live-events.js";
 import { unreportedUsageNotice } from "../../core/telemetry/pricing.js";
 import { beginCall } from "../../core/telemetry/producer.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
@@ -179,26 +180,24 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		if (turnId) scope.rt.turnCalls.set(turnId, [...(scope.rt.turnCalls.get(turnId) ?? []), facts]);
 		if (!scope.currentRun()) return;
 	};
+	const INTERRUPT_ABORT_CAUSE: Readonly<Record<TurnAbortSource, FailureCause>> = {
+		stream_cancel: "operator_cancel",
+		triage: "triage_stop",
+		autonomy: "autonomy_stop",
+		job_clock: "job_clock",
+		loop_guard: "loop_guard",
+	};
 	// Who stopped an aborted reply when the route did not: its message and its call settlement name the same cause.
-	// An actor flag counts only while its reason is live, so a later harness stop never inherits an earlier Esc (x7-3).
+	// Source counts only while `activeInterruptReason` is live, so a later harness stop never inherits an earlier Esc (x7-3).
+	const interruptCause = (): FailureCause | undefined =>
+		state.activeInterruptReason !== null && state.activeInterruptSource !== null
+			? INTERRUPT_ABORT_CAUSE[state.activeInterruptSource]
+			: undefined;
 	const harnessAbortCause = (): FailureCause | undefined =>
 		state.routeMove !== null
 			? "route_moved"
-			: state.activeInterruptReason !== null && state.activeInterruptByOperator
-				? "operator_cancel"
-				: state.activeInterruptReason !== null && state.activeInterruptByTriage
-					? "triage_stop"
-					: state.activeInterruptReason !== null && state.activeInterruptByAutonomy
-						? "autonomy_stop"
-						: state.activeInterruptReason !== null && state.activeInterruptByJobClock
-							? "job_clock"
-							: state.activeInterruptReason !== null && state.activeInterruptByLoopGuard
-								? "loop_guard"
-								: state.repetitionAbortReason !== null
-									? "repetition"
-									: scope.rt.disposed
-										? "shutdown"
-										: undefined;
+			: (interruptCause() ??
+				(state.repetitionAbortReason !== null ? "repetition" : scope.rt.disposed ? "shutdown" : undefined));
 	const settleModelCall = async (
 		message: AgentMessage,
 		unreported: InterruptedUsageEstimate | null = null,
@@ -265,22 +264,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		scope.journalLease = undefined;
 		scope.attemptRequest = undefined;
 		if (call) {
-			recordSettledCall(
-				call.abandon(
-					state.activeInterruptReason !== null && state.activeInterruptByOperator
-						? "operator_cancel"
-						: state.activeInterruptReason !== null && state.activeInterruptByTriage
-							? "triage_stop"
-							: state.activeInterruptReason !== null && state.activeInterruptByAutonomy
-								? "autonomy_stop"
-								: state.activeInterruptReason !== null && state.activeInterruptByJobClock
-									? "job_clock"
-									: state.activeInterruptReason !== null && state.activeInterruptByLoopGuard
-										? "loop_guard"
-										: "internal",
-				),
-				lease?.context,
-			);
+			recordSettledCall(call.abandon(interruptCause() ?? "internal"), lease?.context);
 		}
 		await lease?.release();
 	};
