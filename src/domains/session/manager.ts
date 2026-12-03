@@ -3,11 +3,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
+import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import {
 	atomicWrite,
-	atomicWriteAsync,
 	createSession as engineCreateSession,
 	createSessionAsync as engineCreateSessionAsync,
 	resumeSession as engineResumeSession,
@@ -125,11 +125,43 @@ export function persistSessionMeta(state: SessionManagerState): void {
 	atomicWrite(sessionPaths(state.meta).meta, JSON.stringify(state.meta, null, 2), SESSION_FILE_MODE);
 }
 
+const inFlightMetaPersists = new WeakMap<PancodeSessionWriter, Promise<void>>();
+
 export async function persistSessionMetaAsync(state: SessionManagerState): Promise<void> {
-	if (stateRootRemoved() || state.writer.fenced) return;
-	const paths = await sessionPathsAsync(state.meta);
-	if (stateRootRemoved() || state.writer.fenced) return;
-	await atomicWriteAsync(paths.meta, JSON.stringify(state.meta, null, 2), SESSION_FILE_MODE);
+	if (stateRootRemoved() || state.writer.fenced || state.writer.closing) return;
+	const previous = inFlightMetaPersists.get(state.writer);
+	const run = (async () => {
+		if (previous) await previous.catch(() => undefined);
+		if (stateRootRemoved() || state.writer.fenced || state.writer.closing) return;
+		const paths = await sessionPathsAsync(state.meta);
+		if (stateRootRemoved() || state.writer.fenced || state.writer.closing) return;
+		let aborted = false;
+		try {
+			await safeResourceWriteAsync(paths.meta, JSON.stringify(state.meta, null, 2), {
+				mode: SESSION_FILE_MODE,
+				withRename: (commit) => {
+					if (stateRootRemoved() || state.writer.fenced || state.writer.closing) {
+						aborted = true;
+						return;
+					}
+					commit();
+				},
+			});
+		} catch (error) {
+			if (!aborted) throw error;
+		}
+	})();
+	inFlightMetaPersists.set(state.writer, run);
+	try {
+		await run;
+	} finally {
+		if (inFlightMetaPersists.get(state.writer) === run) inFlightMetaPersists.delete(state.writer);
+	}
+}
+
+export async function drainSessionMetaPersist(state: SessionManagerState): Promise<void> {
+	const pending = inFlightMetaPersists.get(state.writer);
+	if (pending) await pending.catch(() => undefined);
 }
 
 export function resumeSessionState(sessionId: string): {

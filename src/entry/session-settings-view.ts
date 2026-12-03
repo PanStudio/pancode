@@ -550,9 +550,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	const createRoutedSessionAsync = async (): Promise<void> => {
 		if (!session) return;
-		const input = routedSessionInput();
-		if (session.createAsync) await session.createAsync(input);
-		else session.create(input);
+		await session.createAsync(routedSessionInput());
 	};
 	return {
 		getCurrentSettings,

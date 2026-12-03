@@ -13,6 +13,8 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -137,8 +139,9 @@ describe("session durability boundary", () => {
 		strictEqual(tree.length, 1);
 	});
 
-	it("createAsync seals the prior session first, folds initial thinkingLevel, and seeds workspace without blocking", async () => {
+	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, folds thinkingLevel, and guards late meta writes", async () => {
 		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const { persistSessionMetaAsync } = await import("../../src/domains/session/manager.js");
 		const bundle = createSessionBundle({
 			bus: {
 				emit: () => {},
@@ -146,40 +149,68 @@ describe("session durability boundary", () => {
 			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
 			getContract: () => undefined,
 		});
-		const createAsync = bundle.contract.createAsync;
-		ok(createAsync !== undefined);
-		const first = await createAsync({
+		const first = await bundle.contract.createAsync({
 			cwd: scratch.dir,
 			connection: "copilot",
 			model: "gemini-4-neon",
 			thinkingLevel: { level: "high", effectiveLevel: "medium" },
 		});
 		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
-		const second = await createAsync({
-			cwd: scratch.dir,
-			connection: "copilot",
-			model: "gemini-4-neon",
-			thinkingLevel: { level: "low", effectiveLevel: "low" },
-		});
-		const firstMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
-		strictEqual(typeof firstMeta.endedAt, "string");
-		const firstTree = JSON.parse(readFileSync(sessionPaths(first).tree, "utf8")) as Array<{ id?: string }>;
-		strictEqual(firstTree.length, 1);
-		strictEqual(second.workspace?.cwd, scratch.dir);
-		const secondMeta = JSON.parse(readFileSync(sessionPaths(second).meta, "utf8")) as Record<string, unknown>;
-		strictEqual(secondMeta.id, second.id);
-		const entries = bundle.contract.readEntries();
-		strictEqual(entries.length, 1);
-		strictEqual(entries[0]?.kind, "thinkingLevelChange");
-		if (entries[0]?.kind === "thinkingLevelChange") {
-			strictEqual(entries[0].thinkingLevel, "low");
-			strictEqual(entries[0].configurationInitial, true);
+
+		// Prove ordering: at the moment the successor's meta.json is published, the prior meta already carries endedAt.
+		const origRename = fsPromises.rename;
+		let firstEndedBeforeSecondMeta = false;
+		fsPromises.rename = async (oldPath, newPath) => {
+			const dst = String(newPath);
+			if (dst.endsWith("/meta.json") && !dst.includes(first.id)) {
+				const priorMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
+				firstEndedBeforeSecondMeta = typeof priorMeta.endedAt === "string";
+			}
+			return origRename(oldPath, newPath);
+		};
+		syncBuiltinESMExports();
+		let second: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
+		let third: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
+		try {
+			const p2 = bundle.contract.createAsync({
+				cwd: scratch.dir,
+				connection: "copilot",
+				model: "gemini-4-neon",
+				thinkingLevel: { level: "low", effectiveLevel: "low" },
+			});
+			const p3 = bundle.contract.createAsync({
+				cwd: scratch.dir,
+				connection: "copilot",
+				model: "gemini-4-neon",
+				thinkingLevel: { level: "low", effectiveLevel: "low" },
+			});
+			// Synchronous create() must not mint an orphan session while createAsync is in flight.
+			throws(() => bundle.contract.create({ cwd: scratch.dir }), /already being created/u);
+			[second, third] = await Promise.all([p2, p3]);
+		} finally {
+			fsPromises.rename = origRename;
+			syncBuiltinESMExports();
 		}
+		strictEqual(firstEndedBeforeSecondMeta, true);
+		strictEqual(
+			typeof (JSON.parse(readFileSync(sessionPaths(second).meta, "utf8")) as Record<string, unknown>).endedAt,
+			"string",
+		);
+		strictEqual(bundle.contract.current()?.id, third.id);
 		const firstEntries = readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>;
 		const firstThinking = firstEntries.find((entry) => entry.kind === "thinkingLevelChange");
 		strictEqual(firstThinking?.thinkingLevel, "medium");
 		strictEqual(firstThinking?.requestedThinkingLevel, "high");
 		strictEqual(firstThinking?.configurationInitial, true);
+
+		// Late persistSessionMetaAsync racing with close() must never overwrite endedAt.
+		const standalone = createSession({ cwd: scratch.dir });
+		await Promise.all([
+			persistSessionMetaAsync({ meta: standalone.meta, writer: standalone.writer }),
+			standalone.writer.close(),
+		]);
+		const sealed = JSON.parse(readFileSync(sessionPaths(standalone.meta).meta, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof sealed.endedAt, "string");
 		await bundle.extension.stop?.();
 	});
 

@@ -53,8 +53,8 @@ export interface ForkInput {
 	 * stays in the parent.
 	 */
 	beforeClose?: () => void;
-	/** Optional closer override so the session domain can track/await the parent's async close. */
-	closeParent?: (parent: SessionManagerState) => void;
+	/** Tracks and closes the parent writer off-loop once the child is committed. */
+	closeParent: (parent: SessionManagerState) => void;
 }
 
 export interface ForkResult {
@@ -267,13 +267,7 @@ export function forkFromState(input: ForkInput): ForkResult {
 	// parent pointers. Close (and stamp endedAt on) the parent last, after the
 	// caller's hook, which is the parent's final chance to append.
 	input.beforeClose?.();
-	if (input.closeParent) {
-		input.closeParent(input.from);
-	} else {
-		void input.from.writer.close().catch(() => {
-			// Best-effort parent close when invoked outside SessionContract.
-		});
-	}
+	input.closeParent(input.from);
 	return { next, parentMeta, nodes: branch.tree };
 }
 

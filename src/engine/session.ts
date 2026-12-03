@@ -186,6 +186,8 @@ export interface PancodeSessionWriter {
 	 */
 	fence(): void;
 	readonly fenced: boolean;
+	/** True once `close()` has started or completed, so late background meta writes never overwrite `endedAt`. */
+	readonly closing: boolean;
 	/**
 	 * Fence as soon as `probe` answers true, checked before every append,
 	 * rewrite, checkpoint and close, so a write queued behind a stopped or
@@ -249,14 +251,6 @@ export async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<Panco
 // safe here (unlike current.jsonl, which promotes a deterministic `.tmp`).
 export function atomicWrite(targetPath: string, contents: string | Uint8Array, mode?: number): void {
 	safeResourceWrite(targetPath, contents, mode === undefined ? {} : { mode });
-}
-
-export async function atomicWriteAsync(
-	targetPath: string,
-	contents: string | Uint8Array,
-	mode?: number,
-): Promise<void> {
-	await safeResourceWriteAsync(targetPath, contents, mode === undefined ? {} : { mode });
 }
 
 export interface SessionJsonlWarning {
@@ -1124,14 +1118,20 @@ function createWriter(
 		);
 	}
 
+	function treeNeedsWrite(observed: BigIntStats | null): boolean {
+		return treeDirty || treeStat === null || observed === null || !sameFileSnapshot(treeStat, observed);
+	}
+
 	function persistPendingTree(): void {
+		let observed: BigIntStats | null = null;
 		if (!treeDirty && treeStat !== null) {
 			try {
-				if (sameFileSnapshot(treeStat, statSync(paths.tree, { bigint: true }))) return;
+				observed = statSync(paths.tree, { bigint: true });
 			} catch {
 				// Restore the canonical tree if its persisted artifact disappeared.
 			}
 		}
+		if (!treeNeedsWrite(observed)) return;
 		atomicWrite(paths.tree, JSON.stringify(tree, null, 2), SESSION_FILE_MODE);
 		treeStat = statSync(paths.tree, { bigint: true });
 		treeDirty = false;
@@ -1339,21 +1339,21 @@ function createWriter(
 				}
 				closed = true;
 				if (fencedAtClose || fenced || stateRootRemoved()) return;
-				let needTreeWrite = treeDirty || treeStat === null;
-				if (!needTreeWrite && treeStat !== null) {
+				let observedTree: BigIntStats | null = null;
+				if (!treeDirty && treeStat !== null) {
 					try {
-						needTreeWrite = !sameFileSnapshot(treeStat, await fsStat(paths.tree, { bigint: true }));
+						observedTree = await fsStat(paths.tree, { bigint: true });
 					} catch {
-						needTreeWrite = true;
+						// Missing or unreadable tree triggers a fresh write.
 					}
 				}
-				if (needTreeWrite) {
-					await atomicWriteAsync(paths.tree, treeJson, SESSION_FILE_MODE);
+				if (treeNeedsWrite(observedTree)) {
+					await safeResourceWriteAsync(paths.tree, treeJson, { mode: SESSION_FILE_MODE });
 					treeStat = await fsStat(paths.tree, { bigint: true });
 					treeDirty = false;
 				}
 				if (fenced || stateRootRemoved()) return;
-				await atomicWriteAsync(paths.meta, JSON.stringify(ended, null, 2), SESSION_FILE_MODE);
+				await safeResourceWriteAsync(paths.meta, JSON.stringify(ended, null, 2), { mode: SESSION_FILE_MODE });
 				Object.assign(meta, ended);
 			})();
 			closing = run;
@@ -1368,6 +1368,9 @@ function createWriter(
 		},
 		get fenced(): boolean {
 			return isFenced();
+		},
+		get closing(): boolean {
+			return closed || closing !== null;
 		},
 		fenceWhen(probe: () => boolean): void {
 			fenceProbe = probe;
@@ -1426,10 +1429,10 @@ export async function createSessionAsync(input: CreateSessionInput): Promise<{
 	const paths = await sessionPathsAsync(meta);
 	await Promise.all([
 		writeJsonlFileAtomicAsync(paths.current, initialEntries),
-		atomicWriteAsync(paths.tree, JSON.stringify(initialTree, null, 2), SESSION_FILE_MODE),
+		safeResourceWriteAsync(paths.tree, JSON.stringify(initialTree, null, 2), { mode: SESSION_FILE_MODE }),
 	]);
 	const treeStat = await fsStat(paths.tree, { bigint: true });
-	await atomicWriteAsync(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+	await safeResourceWriteAsync(paths.meta, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
 	return { meta, writer: createWriter(meta, initialTree, initialEntries, { paths, treeStat }) };
 }
 

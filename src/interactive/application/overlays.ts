@@ -143,32 +143,42 @@ export function createAppOverlays(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 
+	let newSessionInFlight: Promise<void> | null = null;
 	const startNewSession = async (): Promise<void> => {
-		const createNew = deps.onNewSessionAsync ?? deps.onNewSession;
-		if (!createNew) {
+		if (!deps.onNewSessionAsync) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
 			return;
 		}
-		// A busy /new cancels the run first. Say so, and give back any message typed
-		// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-		const wasBusy = deps.chat.isStreaming();
-		if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
-		const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
-		const settlement = settleChatBeforeSessionSwitch(deps.chat);
-		if (settlement) await settlement;
-		unsent.push(...deps.chat.clearQueuedFollowUps());
-		await createNew();
-		presentation.resetForNewSession();
-		exitSummary.sessionChanged();
-		resetTranscript();
-		deps.chat.resetForSession(null);
-		if (unsent.length > 0) {
-			const current = editor.getExpandedText();
-			editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
-			notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+		if (newSessionInFlight !== null) return newSessionInFlight;
+		const createNew = deps.onNewSessionAsync;
+		const run = (async () => {
+			// A busy /new cancels the run first. Say so, and give back any message typed
+			// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
+			const wasBusy = deps.chat.isStreaming();
+			if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
+			const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
+			const settlement = settleChatBeforeSessionSwitch(deps.chat);
+			if (settlement) await settlement;
+			unsent.push(...deps.chat.clearQueuedFollowUps());
+			await createNew();
+			presentation.resetForNewSession();
+			exitSummary.sessionChanged();
+			resetTranscript();
+			deps.chat.resetForSession(null);
+			if (unsent.length > 0) {
+				const current = editor.getExpandedText();
+				editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
+				notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+			}
+			footer.refresh();
+			tui.requestRender();
+		})();
+		newSessionInFlight = run;
+		try {
+			await run;
+		} finally {
+			if (newSessionInFlight === run) newSessionInFlight = null;
 		}
-		footer.refresh();
-		tui.requestRender();
 	};
 	/**
 	 * Explicit model-cycle bindings with nothing to step to. The help center documents both

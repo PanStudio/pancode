@@ -16,6 +16,7 @@ import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
 	DeleteSessionOptions,
 	SessionContract,
+	SessionCreateInput,
 	SessionEntryInput,
 	SessionListing,
 	SessionMeta,
@@ -27,6 +28,7 @@ import {
 	appendEntry,
 	appendTurn,
 	buildInitialThinkingEntries,
+	drainSessionMetaPersist,
 	newTurnId,
 	persistSessionMeta,
 	persistSessionMetaAsync,
@@ -45,6 +47,7 @@ import {
 	emptyWorkspaceSnapshot,
 	probeWorkspace,
 	probeWorkspaceAsync,
+	recentWorkspaceProbe,
 	WORKSPACE_PROBE_REUSE_MS,
 	type WorkspaceSnapshot,
 } from "./workspace/index.js";
@@ -185,6 +188,49 @@ function snapshotForSession(
  * session is replaced or closed; resume fires when an existing session is
  * reopened via resume() or switchBranch().
  */
+function buildStartSessionInput(input: SessionCreateInput | undefined) {
+	const cwd = input?.cwd ?? process.cwd();
+	const cachedWorkspace = recentWorkspaceProbe(cwd, WORKSPACE_PROBE_REUSE_MS);
+	const initialEntries = buildInitialThinkingEntries(input?.thinkingLevel);
+	return {
+		cwd,
+		needsProbe: cachedWorkspace === null,
+		startInput: {
+			cwd,
+			...(input?.model !== undefined ? { model: input.model } : {}),
+			...(input?.connection !== undefined ? { connection: input.connection } : {}),
+			workspace: cachedWorkspace ?? emptyWorkspaceSnapshot(cwd),
+			...(initialEntries !== undefined ? { initialEntries } : {}),
+		},
+	};
+}
+
+function createBackgroundClosers(clearMetaPersistTimer: () => void) {
+	const closingWriters = new Map<string, { writer: PancodeSessionWriter; done: Promise<void> }>();
+	return {
+		closeInBackground(prior: SessionManagerState): Promise<void> {
+			clearMetaPersistTimer();
+			const id = prior.meta.id;
+			const done = drainSessionMetaPersist(prior)
+				.then(() => prior.writer.close())
+				.catch(() => {
+					// Best-effort background close; stop() awaits every pending close.
+				})
+				.finally(() => {
+					if (closingWriters.get(id)?.done === done) closingWriters.delete(id);
+				});
+			closingWriters.set(id, { writer: prior.writer, done });
+			return done;
+		},
+		fence(sessionId: string): void {
+			closingWriters.get(sessionId)?.writer.fence();
+		},
+		async drainAll(): Promise<void> {
+			if (closingWriters.size > 0) await Promise.all([...closingWriters.values()].map((entry) => entry.done));
+		},
+	};
+}
+
 export function createSessionBundle(context: DomainContext): DomainBundle<SessionContract> {
 	let state: SessionManagerState | null = null;
 	let currentTurnId: string | null = null;
@@ -217,29 +263,26 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
 	}
 
-	const closingWriters = new Map<string, { writer: PancodeSessionWriter; done: Promise<void> }>();
-
-	function closeInBackground(prior: SessionManagerState): void {
-		const id = prior.meta.id;
-		const done = prior.writer
-			.close()
-			.catch(() => {
-				// Best-effort background close; stop() awaits every pending close.
-			})
-			.finally(() => {
-				if (closingWriters.get(id)?.done === done) closingWriters.delete(id);
-			});
-		closingWriters.set(id, { writer: prior.writer, done });
+	let createChain: Promise<unknown> = Promise.resolve();
+	let activeCreate: Promise<SessionMeta> | null = null;
+	// A skill activation's copy in meta.json is written on a debounce, as the JSONL append fsync is: the activation's
+	// own entry is already in current.jsonl and the writer persists this meta object on close. One fsync'd meta.json
+	// rewrite per activation ran inside the after_tool observer and crossed its 25 ms budget on NTFS when a turn
+	// loaded several skills; a turn now pays one rewrite, after the tool returns.
+	let metaPersistTimer: ReturnType<typeof setTimeout> | null = null;
+	function clearMetaPersistTimer(): void {
+		if (metaPersistTimer === null) return;
+		clearTimeout(metaPersistTimer);
+		metaPersistTimer = null;
 	}
-
-	function fenceBackgroundClose(sessionId: string): void {
-		closingWriters.get(sessionId)?.writer.fence();
-	}
+	const closers = createBackgroundClosers(clearMetaPersistTimer);
+	const closeInBackground = closers.closeInBackground;
+	const fenceBackgroundClose = closers.fence;
 
 	function scheduleWorkspaceProbe(target: SessionManagerState, cwd: string): void {
 		void probeWorkspaceAsync(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS })
 			.then((snapshot) => {
-				if (state !== target || target.writer.fenced) return;
+				if (state !== target || target.writer.fenced || target.writer.closing) return;
 				target.meta.workspace = snapshot;
 				persistMetaSoon();
 			})
@@ -248,17 +291,13 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			});
 	}
 
-	// A skill activation's copy in meta.json is written on a debounce, as the JSONL append fsync is: the activation's
-	// own entry is already in current.jsonl and the writer persists this meta object on close. One fsync'd meta.json
-	// rewrite per activation ran inside the after_tool observer and crossed its 25 ms budget on NTFS when a turn
-	// loaded several skills; a turn now pays one rewrite, after the tool returns.
-	let metaPersistTimer: ReturnType<typeof setTimeout> | null = null;
 	function persistMetaSoon(): void {
 		if (metaPersistTimer !== null) return;
+		const target = state;
 		metaPersistTimer = setTimeout(() => {
 			metaPersistTimer = null;
-			if (!state) return;
-			void persistSessionMetaAsync(state).catch(() => {
+			if (!target || state !== target || target.writer.fenced || target.writer.closing) return;
+			void persistSessionMetaAsync(target).catch(() => {
 				// The writer persists the same meta object on close and on the next metadata write.
 			});
 		}, SKILL_META_PERSIST_DEBOUNCE_MS);
@@ -266,15 +305,18 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	}
 
 	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
+		clearMetaPersistTimer();
+		await createChain;
 		if (state) {
 			const s = state;
 			emitPark(s.meta.id, reason, s.meta);
 			state = null;
 			binding = null;
 			currentTurnId = null;
+			await drainSessionMetaPersist(s);
 			await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
 		}
-		if (closingWriters.size > 0) await Promise.all([...closingWriters.values()].map((entry) => entry.done));
+		await closers.drainAll();
 	}
 
 	async function flushIfCurrent(sessionId: string): Promise<void> {
@@ -286,7 +328,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		}
 	}
 
-	function finishCreate(next: SessionManagerState, cwd: string): SessionMeta {
+	function finishCreate(next: SessionManagerState, cwd: string, needsProbe: boolean): SessionMeta {
 		state = next;
 		binding = null;
 		currentTurnId = null;
@@ -299,53 +341,53 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		const opened = hashOf(next.meta).cwdHash;
 		if (opened !== undefined)
 			context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
-		scheduleWorkspaceProbe(next, cwd);
+		if (needsProbe) scheduleWorkspaceProbe(next, cwd);
 		return next.meta;
 	}
 
 	const contract: SessionContract = {
 		current: () => (state ? presented(state.meta) : null),
 		readEntries: () => (state ? readCurrentEntries(state) : []),
+		pendingCreate: () => activeCreate,
 		create(input) {
-			const cwd = input?.cwd ?? process.cwd();
-			const initialEntries = buildInitialThinkingEntries(input?.thinkingLevel);
+			if (activeCreate !== null) throw new Error("session.create: a new session is already being created");
+			const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
 			if (state) {
 				const prior = state;
 				emitPark(prior.meta.id, "create_new", prior.meta);
 				state = null;
 				binding = null;
-				closeInBackground(prior);
+				void closeInBackground(prior);
 			}
-			const next = startSession({
-				cwd,
-				...(input?.model !== undefined ? { model: input.model } : {}),
-				...(input?.connection !== undefined ? { connection: input.connection } : {}),
-				workspace: emptyWorkspaceSnapshot(cwd),
-				...(initialEntries !== undefined ? { initialEntries } : {}),
-			});
-			return finishCreate(next, cwd);
+			return finishCreate(startSession(startInput), cwd, needsProbe);
 		},
-		async createAsync(input) {
-			const cwd = input?.cwd ?? process.cwd();
-			const initialEntries = buildInitialThinkingEntries(input?.thinkingLevel);
-			// Close and seal the prior session before creating the successor so a crash mid-/new
-			// leaves the old session sealed and the new meta either complete or absent.
-			if (state) {
-				const prior = state;
-				emitPark(prior.meta.id, "create_new", prior.meta);
-				state = null;
-				binding = null;
-				currentTurnId = null;
-				await prior.writer.close();
-			}
-			const next = await startSessionAsync({
-				cwd,
-				...(input?.model !== undefined ? { model: input.model } : {}),
-				...(input?.connection !== undefined ? { connection: input.connection } : {}),
-				workspace: emptyWorkspaceSnapshot(cwd),
-				...(initialEntries !== undefined ? { initialEntries } : {}),
+		createAsync(input) {
+			// Serialize concurrent /new calls on one chain so two creates never overlap or leak a live session.
+			const run = createChain.then(async () => {
+				const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
+				// Close and seal the prior session via closeInBackground before creating the successor so a crash
+				// mid-/new leaves the old session sealed, a prior flush failure never drops the successor, and stop()
+				// always tracks and awaits the close.
+				if (state) {
+					const prior = state;
+					emitPark(prior.meta.id, "create_new", prior.meta);
+					state = null;
+					binding = null;
+					currentTurnId = null;
+					await closeInBackground(prior);
+				}
+				const next = await startSessionAsync(startInput);
+				return finishCreate(next, cwd, needsProbe);
 			});
-			return finishCreate(next, cwd);
+			createChain = run.then(
+				() => undefined,
+				() => undefined,
+			);
+			const tracked = run.finally(() => {
+				if (activeCreate === tracked) activeCreate = null;
+			});
+			activeCreate = tracked;
+			return tracked;
 		},
 		append(turn: TurnInput) {
 			if (!state) throw new Error("session.append: no current session");
@@ -664,14 +706,16 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		async stop() {
 			unsubscribeScopeNotices?.();
 			unsubscribeScopeNotices = null;
-			if (!state) return;
+			await createChain;
 			let checkpointUpdates: CheckpointMetaUpdates | undefined;
-			try {
-				checkpointUpdates = await prepareCheckpoint(state, "shutdown");
-			} catch (err) {
-				process.stderr.write(
-					`[pancode:session] shutdown checkpoint failed: ${err instanceof Error ? err.message : String(err)}\n`,
-				);
+			if (state) {
+				try {
+					checkpointUpdates = await prepareCheckpoint(state, "shutdown");
+				} catch (err) {
+					process.stderr.write(
+						`[pancode:session] shutdown checkpoint failed: ${err instanceof Error ? err.message : String(err)}\n`,
+					);
+				}
 			}
 			await closeCurrent("shutdown", checkpointUpdates);
 		},

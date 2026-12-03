@@ -50,6 +50,7 @@ const entry = (id: string) => ({
 // already held when fault injection starts. Closing removes reused fd numbers.
 const descriptorPaths = new Map<number, string>();
 const syncedPaths: Array<string | undefined> = [];
+let onAsyncSync: ((path: string) => void) | null = null;
 function trackFixtureDescriptors(): () => void {
 	const open = fs.openSync;
 	const close = fs.closeSync;
@@ -70,11 +71,12 @@ function trackFixtureDescriptors(): () => void {
 	};
 	fsPromises.open = async (path, flags, mode) => {
 		const handle = await openAsync(path, flags, mode);
-		const resolvedPath = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
-		const origSync = handle.sync.bind(handle);
+		const resolved = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
+		const sync = handle.sync.bind(handle);
 		handle.sync = async () => {
-			await origSync();
-			syncedPaths.push(resolvedPath);
+			onAsyncSync?.(resolved);
+			await sync();
+			syncedPaths.push(resolved);
 		};
 		return handle;
 	};
@@ -84,6 +86,7 @@ function trackFixtureDescriptors(): () => void {
 		fs.closeSync = close;
 		fs.fsyncSync = fsync;
 		fsPromises.open = openAsync;
+		onAsyncSync = null;
 		descriptorPaths.clear();
 		syncedPaths.length = 0;
 		syncBuiltinESMExports();
@@ -616,35 +619,27 @@ describe("session integrity", () => {
 				deepStrictEqual(fs.readFileSync(paths.current), before);
 				syncedPaths.length = 0;
 				const fsync = fs.fsyncSync;
-				const openAsync = fsPromises.open;
 				let hits = 0;
 				try {
 					if (failFlush) {
-						fs.fsyncSync = (fd) => {
-							if (descriptorPaths.get(fd) === paths.current) {
+						const failOnCurrent = (target: string | undefined) => {
+							if (target === paths.current) {
 								hits += 1;
 								throw new Error("injected flush failure");
 							}
+						};
+						fs.fsyncSync = (fd) => {
+							failOnCurrent(descriptorPaths.get(fd));
 							fsync(fd);
 						};
-						fsPromises.open = async (path, flags, mode) => {
-							const handle = await openAsync(path, flags, mode);
-							const resolvedPath = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
-							if (resolvedPath === paths.current) {
-								handle.sync = async () => {
-									hits += 1;
-									throw new Error("injected flush failure");
-								};
-							}
-							return handle;
-						};
+						if (boundary === "close") onAsyncSync = failOnCurrent;
 						syncBuiltinESMExports();
 						if (boundary === "flushAppends") throws(() => live.writer.flushAppends(), /injected flush failure/u);
 						else await rejects(live.writer[boundary](), /injected flush failure/u);
 						strictEqual(hits, 1);
 						strictEqual(readSessionMeta(live.meta.id).endedAt, null);
 						fs.fsyncSync = fsync;
-						fsPromises.open = openAsync;
+						onAsyncSync = null;
 						syncBuiltinESMExports();
 					}
 					const completion = live.writer[boundary]();
@@ -662,7 +657,7 @@ describe("session integrity", () => {
 					deepStrictEqual(fs.readFileSync(paths.current), before);
 				} finally {
 					fs.fsyncSync = fsync;
-					fsPromises.open = openAsync;
+					onAsyncSync = null;
 					syncBuiltinESMExports();
 					await live.writer.close();
 				}

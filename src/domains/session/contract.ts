@@ -119,7 +119,9 @@ export interface SessionContract {
 	readEntries(): ReadonlyArray<SessionEntry>;
 	create(input?: SessionCreateInput): SessionMeta;
 	/** Off-loop session creation: awaits prior writer close before writing the new session asynchronously. */
-	createAsync?(input?: SessionCreateInput): Promise<SessionMeta>;
+	createAsync(input?: SessionCreateInput): Promise<SessionMeta>;
+	/** Active off-loop `createAsync()` promise while `/new` is in flight, or null when settled. */
+	pendingCreate?(): Promise<SessionMeta> | null;
 	append(turn: TurnInput): PancodeTurnRecord;
 	/**
 	 * Append a structured entry (compactionSummary, branchSummary,
