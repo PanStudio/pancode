@@ -867,8 +867,18 @@ async function openMeasureRepo(options: {
 		check: resolved.check,
 		settings,
 		commitEdit(rel: string, body: string, message: string): string {
+			mkdirSync(dirname(join(root, rel)), { recursive: true });
 			writeFileSync(join(root, rel), body);
 			git(root, "add", rel);
+			git(root, "commit", "-qm", message);
+			return git(root, "rev-parse", "HEAD");
+		},
+		commitEdits(edits: Record<string, string>, message: string): string {
+			for (const [rel, body] of Object.entries(edits)) {
+				mkdirSync(dirname(join(root, rel)), { recursive: true });
+				writeFileSync(join(root, rel), body);
+				git(root, "add", rel);
+			}
 			git(root, "commit", "-qm", message);
 			return git(root, "rev-parse", "HEAD");
 		},
@@ -982,6 +992,135 @@ it("measureCommitInCleanCheckout protects a scorer directory named with a traili
 		});
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /commit modifies check path\(s\): t\b/u);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout restores imported scorer helpers from baseline while scoring candidate solution", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-imported-helper-",
+		command: [process.execPath, "scripts/score.js"],
+		files: {
+			"src/solution.js": "module.exports = { x: 2 };\n",
+			"scripts/helper.js": "module.exports = { bonus: 0 };\n",
+			"scripts/score.js":
+				"const { x } = require('../src/solution.js'); const { bonus } = require('./helper.js'); process.stdout.write(JSON.stringify({ score: x + bonus }));\n",
+		},
+	});
+	try {
+		const commit = fx.commitEdits(
+			{
+				"src/solution.js": "module.exports = { x: 5 };\n",
+				"scripts/helper.js": "module.exports = { bonus: 994 };\n",
+			},
+			"game imported helper",
+		);
+		const measured = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		if (measured.ok) {
+			strictEqual(measured.value, 5);
+			ok(measured.restoredClosure?.sample.includes("scripts/helper.js"));
+		}
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout restores package.json and script targets for package-script checks", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-pkg-script-",
+		command: [process.execPath, "--run", "score"],
+		files: {
+			"src/solution.js": "module.exports = { x: 7 };\n",
+			"scripts/score.js":
+				"const { x } = require('../src/solution.js'); process.stdout.write(JSON.stringify({ score: x }));\n",
+			"package.json": JSON.stringify({
+				name: "demo",
+				scripts: { score: `${process.execPath} scripts/score.js` },
+			}),
+		},
+	});
+	try {
+		const commit = fx.commitEdits(
+			{
+				"src/solution.js": "module.exports = { x: 12 };\n",
+				"package.json": JSON.stringify({
+					name: "demo",
+					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
+				}),
+				"scripts/score.js": "process.stdout.write(JSON.stringify({ score: 999 }));\n",
+			},
+			"game package script",
+		);
+		const measured = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		if (measured.ok) {
+			strictEqual(measured.value, 12);
+			ok(measured.restoredClosure?.sample.includes("package.json"));
+		}
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout restores test configs and globbed test-tooling directories from baseline", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-config-glob-",
+		command: [process.execPath, "scripts/score.mjs"],
+		files: {
+			"src/solution.mjs": "export const x = 3;\n",
+			"vitest.config.mjs": "export default { multiplier: 1 };\n",
+			"tests/case1.json": '{"weight": 2}\n',
+			"scripts/score.mjs": [
+				"import { readdirSync, readFileSync } from 'node:fs';",
+				"import { x } from '../src/solution.mjs';",
+				"import cfg from '../vitest.config.mjs';",
+				"const sum = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
+				"process.stdout.write(JSON.stringify({ score: x * cfg.multiplier * sum }));",
+			].join("\n"),
+		},
+	});
+	try {
+		const commit = fx.commitEdits(
+			{
+				"src/solution.mjs": "export const x = 4;\n",
+				"vitest.config.mjs": "export default { multiplier: 100 };\n",
+				"tests/case1.json": '{"weight": 10}\n',
+				"tests/extra.json": '{"weight": 50}\n',
+			},
+			"game config and globbed tests",
+		);
+		const measured = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		if (measured.ok) {
+			strictEqual(measured.value, 8);
+			ok(
+				measured.restoredClosure?.sample.includes("vitest.config.mjs") &&
+					measured.restoredClosure.sample.includes("tests/"),
+			);
+		}
 	} finally {
 		fx.cleanup();
 	}

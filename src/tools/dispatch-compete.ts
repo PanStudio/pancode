@@ -89,7 +89,7 @@ import {
 	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import type { measureDeclaredCheck } from "./verify/measure.js";
+import type { measureDeclaredCheck, RestoredScorerClosureSummary } from "./verify/measure.js";
 import { measureCommitInCleanCheckout } from "./verify/measure-commit.js";
 import { runResultPath } from "./worker-evidence.js";
 import { leftUncommittedReport } from "./worktree-branch-diff.js";
@@ -160,11 +160,21 @@ interface CompeteOutcome {
 	isolation: ContestIsolation;
 	board?: string | null;
 	scoreboard?: CompeteScoreboard;
+	restoredClosure?: RestoredScorerClosureSummary;
 	needsDecision?: string;
 	preservedDiffs?: PreservedCandidateDiff[];
 }
 
-function formatScoreboard({ check, metric, direction, funnel, entries }: CompeteScoreboard): string {
+function formatScoreboard(
+	{ check, metric, direction, funnel, entries }: CompeteScoreboard,
+	restoredClosure?: RestoredScorerClosureSummary,
+): string {
+	const closureLine =
+		restoredClosure !== undefined && restoredClosure.count > 0
+			? [
+					`  base tooling restored: ${restoredClosure.count} path(s) (${restoredClosure.sample.join(", ")}${restoredClosure.count > restoredClosure.sample.length ? `, +${restoredClosure.count - restoredClosure.sample.length} more` : ""})`,
+				]
+			: [];
 	return [
 		`scoreboard (${check}.${metric}, direction=${direction}; produced=${funnel.produced}, verified=${funnel.verified}, tied=${funnel.tied}):`,
 		...entries.map((entry) => {
@@ -174,6 +184,7 @@ function formatScoreboard({ check, metric, direction, funnel, entries }: Compete
 			const receipt = entry.receipt !== undefined ? ` [receipt ${entry.receipt.slice(0, 12)}]` : "";
 			return `- candidate ${label} (${entry.runId}): ${entry.value}${receipt}${flags.length > 0 ? ` (${flags.join(", ")})` : ""}`;
 		}),
+		...closureLine,
 	].join("\n");
 }
 
@@ -224,6 +235,7 @@ async function scoreCompeteCandidates(
 ) {
 	const { check, metric, direction, resolved } = select;
 	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
+	let restoredClosure: RestoredScorerClosureSummary | undefined;
 	const baselineTree = git(gate.root, ["rev-parse", `${gate.baseline}^{tree}`]);
 	const records: Array<{
 		position: number;
@@ -292,6 +304,9 @@ async function scoreCompeteCandidates(
 			continue;
 		}
 		if (isStopped()) return null;
+		if (measured.ran && measured.restoredClosure !== undefined && restoredClosure === undefined) {
+			restoredClosure = measured.restoredClosure;
+		}
 		if (!measured.ok) {
 			records.push({
 				position,
@@ -326,6 +341,7 @@ async function scoreCompeteCandidates(
 		bestValue,
 		bestPositions: best.map((r) => r.position),
 		scoreboard: { check, metric, direction, funnel, entries: records.map((r) => r.entry) },
+		...(restoredClosure !== undefined ? { restoredClosure } : {}),
 	};
 }
 
@@ -1011,6 +1027,7 @@ export async function runCompete(
 					isolation: effectiveIsolation,
 					board: board?.renderBoard(effectiveIsolation) ?? null,
 					...(scoreboard !== undefined ? { scoreboard } : {}),
+					...(scoreEval?.restoredClosure !== undefined ? { restoredClosure: scoreEval.restoredClosure } : {}),
 					...(needsDecision !== undefined ? { needsDecision } : {}),
 					...(nextWinner === null && preservedDiffs.length > 0 ? { preservedDiffs } : {}),
 				};
@@ -1449,7 +1466,8 @@ export function competeResult(
 	};
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
-	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
+	const scoreboardNote =
+		outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard, outcome.restoredClosure)}` : "";
 	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string =>
 		`candidate ${competeCandidateTag(w.index, w.member)}${w.member !== undefined ? ` (team ${w.index}, member ${w.member})` : ""}`;
 	if (outcome.winner?.applied === true) {
@@ -1464,7 +1482,7 @@ export function competeResult(
 			`compete winner: ${winnerLabel(outcome.winner)} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}`,
 			`Apply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.`,
 			...(outcome.isolation === "unenforced" ? ["isolation: unenforced (sandbox off or unavailable)"] : []),
-			...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard)] : []),
+			...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard, outcome.restoredClosure)] : []),
 		];
 		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
 	}

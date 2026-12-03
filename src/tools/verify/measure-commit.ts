@@ -21,7 +21,13 @@ import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
-import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
+import {
+	type MeasureDeclaredCheckOutcome,
+	measureDeclaredCheck,
+	type RestoredScorerClosureSummary,
+	validateMeasureMetric,
+} from "./measure.js";
+import { resolveScorerClosure } from "./scorer-closure.js";
 
 interface MeasureCommitOptions {
 	root: string;
@@ -62,25 +68,43 @@ function resolveCheckOwnPaths(
 	check: DeclaredCheck,
 	baseline: string,
 	commit: string,
-): { ok: true; allAbsPaths: string[]; baselinePaths: string[] } | { ok: false; reason: string } {
+): { ok: true; allAbsPaths: string[]; baselinePaths: string[]; relCwd: string } | { ok: false; reason: string } {
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
 	const relCwd = toPosix(relative(canonicalRoot, execCwd));
+	const normalizedCwd = relCwd === "." ? "" : relCwd;
 	const candidates = pathsNamedByCheck(check, canonicalRoot);
-	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
+	const cwdCheck = normalizedCwd.length > 0 && !relativePathEscapes(normalizedCwd) ? [normalizedCwd] : [];
 	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
 	if (!inBaseline.ok) return inBaseline;
 	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
 	if (!inCommit.ok) return inCommit;
-	if (cwdCheck.length > 0 && !inCommit.paths.has(relCwd)) {
-		return { ok: false, reason: `check cwd '${relCwd}' does not exist in commit` };
+	if (cwdCheck.length > 0 && !inCommit.paths.has(normalizedCwd)) {
+		return { ok: false, reason: `check cwd '${normalizedCwd}' does not exist in commit` };
 	}
 	const present = candidates.filter((rel) => inBaseline.paths.has(rel) || inCommit.paths.has(rel));
 	return {
 		ok: true,
 		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
 		baselinePaths: present.filter((rel) => inBaseline.paths.has(rel)),
+		relCwd: normalizedCwd,
 	};
+}
+
+/** Disable repository-configured git filter drivers so candidate .gitattributes cannot run filters during checkout. */
+function disabledFilterConfigArgs(canonicalRoot: string): string[] {
+	try {
+		const out = git(canonicalRoot, ["config", "--null", "--name-only", "--list"]);
+		const args: string[] = [];
+		for (const key of out.split("\0")) {
+			if (/^filter\..*\.(?:smudge|clean|process|required)$/u.test(key)) {
+				args.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
+			}
+		}
+		return args;
+	} catch {
+		return [];
+	}
 }
 
 /** Remap absolute repository paths in `command` into `checkoutPath`, leaving installed dependency dirs intact. */
@@ -173,6 +197,7 @@ export async function withCleanCommitCheckout<T>(
 		settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
 		baseline?: string;
 		restorePaths?: ReadonlyArray<string>;
+		restoreDirs?: ReadonlyArray<string>;
 	},
 	fn: (checkout: CleanCommitCheckout) => Promise<T>,
 ): Promise<T> {
@@ -187,10 +212,34 @@ export async function withCleanCommitCheckout<T>(
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
+	const filterDisable = disabledFilterConfigArgs(canonicalRoot);
 	try {
-		git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
-		if (options.baseline !== undefined && options.restorePaths !== undefined && options.restorePaths.length > 0) {
-			git(checkoutPath, ["checkout", options.baseline, "--", ...options.restorePaths]);
+		git(canonicalRoot, [...filterDisable, "worktree", "add", "--detach", checkoutPath, options.commit]);
+		if (options.baseline !== undefined) {
+			const toRestore = [...new Set([...(options.restorePaths ?? []), ...(options.restoreDirs ?? [])])];
+			if (toRestore.length > 0) {
+				git(checkoutPath, [...filterDisable, "--literal-pathspecs", "checkout", options.baseline, "--", ...toRestore]);
+			}
+			const dirs = options.restoreDirs ?? [];
+			if (dirs.length > 0) {
+				const added = git(canonicalRoot, [
+					"--literal-pathspecs",
+					"diff",
+					"--no-renames",
+					"--name-only",
+					"-z",
+					"--diff-filter=A",
+					options.baseline,
+					options.commit,
+					"--",
+					...dirs,
+				]);
+				for (const rel of added.split("\0")) {
+					if (rel.length === 0) continue;
+					const target = join(checkoutPath, rel);
+					if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
+				}
+			}
 		}
 		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
 		const baseSandbox = hostVerificationSandbox(options.settings, { path: checkoutPath, root: canonicalRoot });
@@ -234,8 +283,26 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
-	return await withCleanCommitCheckout(
-		{ root: canonicalRoot, commit, settings, baseline, restorePaths: ownPaths.baselinePaths },
+	const closure = resolveScorerClosure({
+		root: canonicalRoot,
+		baseline,
+		check,
+		ownBaselinePaths: ownPaths.baselinePaths,
+		relCwd: ownPaths.relCwd,
+	});
+	const restoreFiles = [...new Set([...ownPaths.baselinePaths, ...closure.files])].sort();
+	const allRestored = [...new Set([...restoreFiles, ...closure.dirs.map((d) => `${d}/`)])].sort();
+	const restoredClosure: RestoredScorerClosureSummary | undefined =
+		allRestored.length > 0 ? { count: allRestored.length, sample: allRestored.slice(0, 5) } : undefined;
+	const outcome = await withCleanCommitCheckout(
+		{
+			root: canonicalRoot,
+			commit,
+			settings,
+			baseline,
+			restorePaths: restoreFiles,
+			restoreDirs: closure.dirs,
+		},
 		async (checkout) => {
 			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
 			return await measureDeclaredCheck({
@@ -250,4 +317,5 @@ export async function measureCommitInCleanCheckout(
 			});
 		},
 	);
+	return outcome.ran && restoredClosure !== undefined ? { ...outcome, restoredClosure } : outcome;
 }

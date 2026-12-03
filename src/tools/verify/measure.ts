@@ -27,8 +27,21 @@ export interface MeasureDeclaredCheckOptions {
 	env?: Record<string, string>;
 }
 
+export interface RestoredScorerClosureSummary {
+	count: number;
+	sample: string[];
+}
+
 export type MeasureDeclaredCheckOutcome =
-	| { ok: true; ran: true; value: number; receipt: string; checkKind: DeclaredCheck["kind"]; execution: "succeeded" }
+	| {
+			ok: true;
+			ran: true;
+			value: number;
+			receipt: string;
+			checkKind: DeclaredCheck["kind"];
+			execution: "succeeded";
+			restoredClosure?: RestoredScorerClosureSummary;
+	  }
 	| { ok: false; ran: false; reason: string }
 	| {
 			ok: false;
@@ -37,6 +50,7 @@ export type MeasureDeclaredCheckOutcome =
 			receipt: string;
 			checkKind: DeclaredCheck["kind"];
 			execution: "aborted" | "timed-out" | "failed";
+			restoredClosure?: RestoredScorerClosureSummary;
 	  };
 
 /** Read `metric` from a check's stdout; a perf-budget check's `wall_ms` falls back to the measured duration. */
