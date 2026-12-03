@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ownerTelemetryContext } from "../../core/telemetry/context.js";
-import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/index.js";
 import type { ChatCancelOptions, ChatLoop } from "../chat-loop.js";
 import type { ChatLoopCancelState } from "../turn-state.js";
 import { isOperatorCancelReason, OPERATOR_CANCEL_REASON } from "./messages.js";
@@ -91,8 +90,7 @@ export function createChatLoopCancel(
 				state.activeInterruptByOperator = (options?.source ?? "stream_cancel") === "stream_cancel";
 				state.activeInterruptByTriage = options?.source === "triage";
 				state.activeInterruptByAutonomy = options?.source === "autonomy";
-				state.activeInterruptByAutonomyCap =
-					options?.source === "autonomy" && options.auditReason?.startsWith(AUTONOMOUS_CAP_REASON) === true;
+				state.activeInterruptAbortReason = options?.abortReason ?? null;
 				state.activeInterruptByJobClock = options?.source === "job_clock";
 				state.activeInterruptByLoopGuard = options?.source === "loop_guard";
 				// An Esc is reported once, by the turn's Cancelled outcome. The footer

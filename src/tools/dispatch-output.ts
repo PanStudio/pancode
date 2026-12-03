@@ -12,6 +12,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
 import { explainRouteDecision } from "../domains/dispatch/routing-intent.js";
+import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { extractRunProvenance, provenanceCompactSuffix } from "../domains/evidence/provenance.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
@@ -805,7 +806,17 @@ export function dispatchDetails(
 			const view = finishedRun(receipt);
 			const trustStatus = finishedRunTrustStatus(view, PRODUCER_INTEGRITY);
 			const helperResult = runHelperResult(view, PRODUCER_INTEGRITY);
-			const found = reviewFindingCount(trustStatus, view);
+			const checkerVerdict = isSucceededCheckerVerdict({
+				outcome: receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"),
+				executionRole: view.facts.executionRole,
+				contract: receipt.quality?.resultContract?.conformance,
+				contractSourceId: receipt.quality?.resultContract?.sourceId,
+				grounding: trustStatus.validationGrounding,
+				hostStatus: receipt.hostVerification?.status,
+				text: receipt.output?.state === "final" ? receipt.output.text : null,
+				refusedCalls: (view.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0),
+			});
+			const found = reviewFindingCount(trustStatus, view, checkerVerdict);
 			return {
 				...(helperResult !== null ? { helperResult } : {}),
 				runId: receipt.runId,
@@ -825,6 +836,7 @@ export function dispatchDetails(
 				// canonical status's nested references fall off the end.
 				trust: summarizeTrustStatus(trustStatus),
 				...(found !== undefined ? { reviewFindings: found } : {}),
+				...(checkerVerdict ? { checkerVerdict: true as const } : {}),
 				...(receipt.outcome !== undefined && receipt.outcome !== "succeeded"
 					? { outcome: receipt.outcome, outcomeDetail: receipt.outcomeDetail ?? null }
 					: {}),

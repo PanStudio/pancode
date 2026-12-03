@@ -6,6 +6,7 @@ import { delimiter, join, resolve as resolvePath } from "node:path";
 import {
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
+	type RunRefusedPackageCheck,
 	type VerificationSlotState,
 } from "../../core/host-verification.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
@@ -47,7 +48,7 @@ import {
 } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
 import { snapshotToolStats } from "./tool-stats.js";
-import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode, RunRefusedPackageCheck } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
@@ -69,12 +70,7 @@ async function runRefusedPackageChecks(
 	attempt: FinalizingAttempt,
 	existing: RunHostVerification | undefined,
 	skipHostChecks: boolean,
-	input: {
-		slot: VerificationSlotEvents;
-		env?: NodeJS.ProcessEnv;
-		shellSandbox?: ReturnType<typeof hostVerificationSandbox>;
-		onDiagnostic: (e: unknown) => void;
-	},
+	input: Partial<Pick<Parameters<typeof runResolvedCheck>[0], "slot" | "env" | "shellSandbox" | "onDiagnostic">>,
 ): Promise<{
 	hostVerification: RunHostVerification | undefined;
 	refusedPackageChecks: RunRefusedPackageCheck[];
@@ -94,18 +90,17 @@ async function runRefusedPackageChecks(
 				},
 	);
 	const mark = (idx: number, status: RunRefusedPackageCheck["status"], reason?: string) => {
-		const command = candidates[idx]?.command ?? "";
-		recorded[idx] = { command, status, ...(reason ? { reason } : {}) };
+		recorded[idx] = { command: candidates[idx]?.command ?? "", status, ...(reason ? { reason } : {}) };
 	};
 	const finish = (hv: RunHostVerification | undefined = existing, ranResolvedChecks: ResolvedCheck[] = []) => ({
 		hostVerification: hv,
-		refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
+		refusedPackageChecks: recorded.filter((e): e is RunRefusedPackageCheck => e !== null),
 		ranResolvedChecks,
 	});
 	const sandbox = input.shellSandbox;
 	if (skipHostChecks || activeRun.aborted || sandbox === undefined) {
 		const why = skipHostChecks ? "host_checks_skipped" : activeRun.aborted ? "aborted" : "no_sandbox";
-		for (let idx = 0; idx < candidates.length; idx += 1) if (recorded[idx] === null) mark(idx, "unattended", why);
+		for (let i = 0; i < candidates.length; i += 1) if (recorded[i] === null) mark(i, "unattended", why);
 		return finish();
 	}
 	// Re-check confinement before showing the card so any TOCTOU swap during the worker run is never offered.
@@ -120,13 +115,13 @@ async function runRefusedPackageChecks(
 	const ans = await rt.grants.askRefusedCheck(activeRun, {
 		agentId: req.agentId,
 		runId: envelope.id,
-		commands: cardEntries.map((entry) => entry.command),
+		commands: cardEntries.map((e) => e.command),
 		cwd: baseCwd,
 		...(req.taskWorktree ? { branch: req.taskWorktree.branch } : {}),
 	});
 	if (ans?.choice !== "run") {
 		const status = ans === null ? "unattended" : "skipped";
-		for (const entry of cardEntries) mark(entry.idx, status, ans === null ? "card_not_shown" : undefined);
+		for (const e of cardEntries) mark(e.idx, status, ans === null ? "card_not_shown" : undefined);
 		return finish();
 	}
 	const canceled = new AbortController();
@@ -145,7 +140,7 @@ async function runRefusedPackageChecks(
 			}
 			// Re-canonicalize cwd and target immediately before spawning to block TOCTOU symlink swaps (79).
 			const confined = confinePackageCheck(baseCwd, entry.rawCwd, entry.targetPath);
-			if (confined === null) {
+			if (!confined) {
 				mark(entry.idx, "unattended", "outside_worktree");
 				continue;
 			}
@@ -161,14 +156,13 @@ async function runRefusedPackageChecks(
 				kind: "command",
 			};
 			const { check } = await runResolvedCheck({
+				...input,
 				runId: envelope.id,
 				index: (req.resolvedVerification?.length ?? 0) + i,
 				resolvedCheck,
 				stateDir: pancodeStateDir(),
 				env,
 				shellSandbox: sandbox,
-				onDiagnostic: input.onDiagnostic,
-				slot: input.slot,
 				signal: canceled.signal,
 			});
 			// Aborted or unexecuted checks stay unrun and never reject the run.

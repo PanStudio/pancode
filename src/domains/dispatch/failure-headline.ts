@@ -248,13 +248,31 @@ export function reviewFindingsWords(found: number): string {
 	return `review found ${found} ${found === 1 ? "issue" : "issues"}`;
 }
 
-/** A run's trust record less a review's failing verdict, which is what the review found and no fault of the run. */
+const isCheckerExempt = (result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">): boolean =>
+	result.checkerVerdict !== undefined || result.reviewFindings !== undefined;
+
+/** A run's trust record less a succeeded checker's failed validationGrounding, which is a finding or caveat, never a failed run. */
 export function trustBesideReviewVerdict(
-	result: Pick<RunResultSummary, "trust" | "reviewFindings">,
+	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "checkerVerdict">,
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (result.trust === undefined || result.reviewFindings === undefined) return result.trust;
+	if (result.trust === undefined || !isCheckerExempt(result) || result.trust.validationGrounding.state !== "failed") {
+		return result.trust;
+	}
 	const { validationGrounding: _verdict, ...rest } = result.trust;
 	return rest;
+}
+
+/** Projected `TrustSummaryProjection` equivalent of `trustBesideReviewVerdict`, graded via `trustVerdictOf`. */
+export function trustSummaryBesideReviewVerdict<T extends Pick<TrustSummaryProjection, "verdict" | "axes">>(
+	trust: T,
+	result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">,
+): T {
+	if (!isCheckerExempt(result) || trust.axes.validationGrounding !== "failed") return trust;
+	const axes = { ...trust.axes, validationGrounding: "absent" };
+	const partial = Object.fromEntries(
+		Object.entries(axes).map(([axis, state]) => [axis, { state }]),
+	) as Partial<CanonicalTrustStatus>;
+	return { ...trust, axes, verdict: trustVerdictOf(partial).verdict };
 }
 
 /**
@@ -265,7 +283,7 @@ export function trustBesideReviewVerdict(
 export function settledRunCaveat(
 	result: Pick<
 		RunResultSummary,
-		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings"
+		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings" | "checkerVerdict"
 	>,
 	synthesizes = false,
 ): CompletedRunCaveat | null {

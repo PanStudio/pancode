@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { type RunRefusedPackageCheck, unrunPackageChecksOf } from "../../core/host-verification.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { createHarnessHold } from "../../tools/registry/contract.js";
 import type { DecisionPresentation } from "../safety/decision-presentation.js";
@@ -45,8 +46,8 @@ export function mergeCardCauseNote(cause: MergeCardCause): string {
 export interface MergeCardInput {
 	hostVerification?: RunHostVerification;
 	workerFailedChecks?: ReadonlyArray<string>;
-	/** Refused `hub-confirm` package checks that were not run on the host (unattended, contained yolo, or skipped). */
-	unrunPackageChecks?: ReadonlyArray<string>;
+	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card. */
+	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 	branch: string;
 	/** The branch Land would land on, as the source checkout has it checked out now. */
 	destination?: string;
@@ -134,9 +135,14 @@ function offersLand(input: MergeCardInput): boolean {
 	return (input.protectedPaths?.length ?? 0) === 0;
 }
 
-function unrunPackageCheckLines(checks: ReadonlyArray<string> | undefined): string[] {
-	return (checks ?? []).map(
-		(cmd) => `Unrun package check '${boundedCheck(cmd)}': refused in worker and not run on host.`,
+function clipMiddleCommand(text: string): string {
+	const flat = text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+	return flat.length <= 120 ? flat : `${flat.slice(0, 76)}…${flat.slice(-43)}`;
+}
+
+function unrunPackageCheckLines(checks: ReadonlyArray<RunRefusedPackageCheck> | undefined): string[] {
+	return unrunPackageChecksOf(checks).map(
+		(entry) => `Unrun package check '${clipMiddleCommand(entry.command)}': refused in worker and not run on host.`,
 	);
 }
 
@@ -285,8 +291,8 @@ export interface LandCardInput {
 	changed: string;
 	/** Paths in the kept worktree that Land commits onto the branch first. */
 	uncommitted: number;
-	/** Refused `hub-confirm` package checks from the run that were never run on the host (79). */
-	unrunPackageChecks?: ReadonlyArray<string>;
+	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card (79). */
+	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 }
 
 /**
@@ -373,7 +379,7 @@ export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCard
 			defaultOption: 1,
 			question: [
 				`Worker ${input.agentId} (${input.runId}) tried operator-only package ${many ? "checks" : "check"}, which workers cannot run:`,
-				...input.commands.map((cmd) => `  ${boundedCheck(cmd)}`),
+				...input.commands.map((cmd) => `  ${clipMiddleCommand(cmd)}`),
 				`Worktree root: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
 			].join("\n"),
 			options: [

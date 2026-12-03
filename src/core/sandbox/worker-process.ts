@@ -485,8 +485,8 @@ export function composeWorkerSandboxInvocation(
 			: masks;
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
-	const corepackHome = !policy.network && !egressBridge ? hostCorepackHome(writableRoots, cwd) : undefined;
-	const corepack = corepackHome !== undefined ? [corepackHome] : [];
+	const corepackHome =
+		!policy.network && !egressBridge ? hostCorepackHome([...writableRoots, ...policy.gitWritablePaths], cwd) : undefined;
 	const homeReads =
 		policy.homeReads === undefined
 			? undefined
@@ -498,7 +498,7 @@ export function composeWorkerSandboxInvocation(
 							...policy.readableRoots.map(physicalSandboxPath),
 							...writableRoots,
 							...policy.gitWritablePaths.map(physicalSandboxPath),
-							...corepack,
+							...(corepackHome !== undefined ? [corepackHome] : []),
 						]),
 					],
 					cwd: physicalSandboxPath(cwd),
@@ -515,7 +515,7 @@ export function composeWorkerSandboxInvocation(
 		availability.backend === "bwrap"
 			? privateHomeCacheMask(writableRoots, cwd, {
 					homeHidden: homeReads !== undefined,
-					...(corepack.length > 0 ? { revealReadOnly: corepack } : {}),
+					...(corepackHome !== undefined ? { revealReadOnly: [corepackHome] } : {}),
 				})
 			: null;
 	const spec: SandboxInvocationSpec = {
@@ -555,7 +555,7 @@ export function composeWorkerSandboxInvocation(
 						TMP: "/tmp",
 						TEMP: "/tmp",
 						XDG_CACHE_HOME: "/tmp/cache",
-						...(corepackHome !== undefined ? { COREPACK_HOME: corepackHome } : {}),
+						COREPACK_HOME: corepackHome ?? "/tmp/cache/node/corepack",
 						UV_CACHE_DIR: "/tmp/uv-cache",
 						PIP_CACHE_DIR: "/tmp/pip-cache",
 						npm_config_cache: "/tmp/npm-cache",
