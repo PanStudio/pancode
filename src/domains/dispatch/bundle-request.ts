@@ -208,6 +208,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 						deadlineAt: wallClock.deadlineAt,
 						...(preparation?.signal !== undefined ? { signal: preparation.signal } : {}),
 						onQueued: (waitingOn) => {
+							// Release early so later dispatches may overtake a writer queued behind a live set (intended).
 							admissionTicket.release();
 							reportDispatchDiagnostic(
 								`writer set for ${req.agentId}`,

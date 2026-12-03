@@ -13,6 +13,7 @@ import type { TelemetrySessionLease } from "../telemetry/session-journals.js";
 import type { AcpDelegationState } from "./acp-attempt-state.js";
 import { resolveAcpContinuation } from "./acp-continuation.js";
 import { resolveAcpDelegationLifecycle } from "./acp-delegation-lifecycle.js";
+import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	operatorContainedYolo,
@@ -41,6 +42,7 @@ export async function admitAcpDelegation(
 	observer?: DispatchAdmissionObserver,
 	hostRun?: DispatchPreparationOptions["hostRun"],
 	signal?: AbortSignal,
+	admissionTicket?: AdmissionOrderTicket,
 ) {
 	const { agents, assertConnectionNotCoolingDown, getEffectiveSettings, projectContext, safety, withLiveAutonomy } =
 		rt.core;
@@ -104,7 +106,15 @@ export async function admitAcpDelegation(
 	// a slot can be canceled like a native one. The ledger resolves before
 	// the ACP process starts: an external agent must never outlive a failure
 	// to create its tracking row.
-	const launch = await rt.capacity.acquireDispatchLaunch(req, queuedIdentity, null, timing, null, signal);
+	const launch = await rt.capacity.acquireDispatchLaunch(
+		req,
+		queuedIdentity,
+		null,
+		timing,
+		null,
+		signal,
+		admissionTicket,
+	);
 	const runRegistryRef = launch.ledger;
 	const telemetryContext = req.runIdHint
 		? {

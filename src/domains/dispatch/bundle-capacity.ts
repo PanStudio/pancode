@@ -33,7 +33,7 @@ import {
 import type { DispatchRequestOrigin, RunLineage, RunNodeIdentity, RunOutcome, RunPhaseMarks } from "./types.js";
 
 export interface AdmissionOrderTicket {
-	waitTurn(): Promise<void>;
+	waitTurn(signal?: AbortSignal): Promise<void>;
 	release(): void;
 }
 
@@ -300,14 +300,37 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		admissionOrderTail = new Promise<void>((resolve) => {
 			resolveTurn = resolve;
 		});
+		const release = (): void => {
+			if (released) return;
+			released = true;
+			preAdmissionActive = Math.max(0, preAdmissionActive - 1);
+			resolveTurn();
+		};
 		return {
-			waitTurn: () => prev,
-			release() {
-				if (released) return;
-				released = true;
-				preAdmissionActive = Math.max(0, preAdmissionActive - 1);
-				resolveTurn();
+			waitTurn(signal) {
+				if (signal === undefined) return prev;
+				if (signal.aborted) {
+					release();
+					return Promise.reject(new AdmissionCanceledError());
+				}
+				return new Promise<void>((resolve, reject) => {
+					const onAbort = (): void => {
+						release();
+						reject(new AdmissionCanceledError());
+					};
+					signal.addEventListener("abort", onAbort, { once: true });
+					void prev.then(() => {
+						signal.removeEventListener("abort", onAbort);
+						if (signal.aborted) {
+							release();
+							reject(new AdmissionCanceledError());
+							return;
+						}
+						resolve();
+					});
+				});
 			},
+			release,
 		};
 	}
 
@@ -321,7 +344,14 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		signal: AbortSignal | undefined,
 		ticket?: AdmissionOrderTicket,
 	): Promise<LaunchAcquisition> {
-		if (ticket !== undefined) await ticket.waitTurn();
+		if (ticket !== undefined) {
+			try {
+				await ticket.waitTurn(signal);
+			} catch (error) {
+				ticket.release();
+				throw error;
+			}
+		}
 		let launchPromise: Promise<LaunchAcquisition>;
 		try {
 			launchPromise = acquireLaunch({

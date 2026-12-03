@@ -210,18 +210,6 @@ export function checkoutRootLookup(seed?: ReadonlyMap<string, string | null>): C
 	};
 }
 
-const pendingCheckoutRoots = new Map<string, Promise<string | null>>();
-
-function gitCheckoutRootAsyncSingleFlight(dir: string): Promise<string | null> {
-	const inflight = pendingCheckoutRoots.get(dir);
-	if (inflight !== undefined) return inflight;
-	const pending = gitCheckoutRootAsync(dir).finally(() => {
-		if (pendingCheckoutRoots.get(dir) === pending) pendingCheckoutRoots.delete(dir);
-	});
-	pendingCheckoutRoots.set(dir, pending);
-	return pending;
-}
-
 /** Pre-populate a {@link CheckoutRootLookup} asynchronously so downstream sync stages never fork `git` (265c). */
 export async function createAsyncCheckoutRootLookup(
 	cwds: ReadonlyArray<string>,
@@ -231,7 +219,7 @@ export async function createAsyncCheckoutRootLookup(
 	const unique = [...new Set(cwds.map((cwd) => resolvePath(cwd)))].filter((dir) => !seed.has(dir));
 	await Promise.all(
 		unique.map(async (dir) => {
-			seed.set(dir, await gitCheckoutRootAsyncSingleFlight(dir));
+			seed.set(dir, await gitCheckoutRootAsync(dir));
 		}),
 	);
 	return checkoutRootLookup(seed);
