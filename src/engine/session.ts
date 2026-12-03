@@ -30,7 +30,10 @@ import type { BigIntStats } from "node:fs";
 import {
 	closeSync,
 	existsSync,
+	close as fsClose,
 	constants as fsConstants,
+	fstat as fsFstat,
+	fsync as fsFsync,
 	fstatSync,
 	fsyncSync,
 	ftruncateSync,
@@ -43,17 +46,34 @@ import {
 	unlinkSync,
 	writeSync,
 } from "node:fs";
+import { open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { promisify } from "node:util";
 import { type BuildStamp, readBuildStamp } from "../core/build-info.js";
 import { cwdHash } from "../core/cwd-hash.js";
-import { makeDirectorySync } from "../core/make-directory.js";
+import { makeDirectory, makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import { assertSafeId, isSafeId } from "../core/safe-id.js";
-import { fsyncDirectory, safeResourceWrite } from "../core/safe-resource-write.js";
+import {
+	fsyncDirectory,
+	fsyncDirectoryAsync,
+	safeResourceWrite,
+	safeResourceWriteAsync,
+} from "../core/safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "../core/xdg.js";
+
+const closeFdAsync = promisify(fsClose);
+const fsyncFdAsync = promisify(fsFsync);
+const fstatBigIntAsync = (fd: number): Promise<BigIntStats> =>
+	new Promise((resolveStat, rejectStat) => {
+		fsFstat(fd, { bigint: true }, (error, stats) => {
+			if (error) rejectStat(error);
+			else resolveStat(stats);
+		});
+	});
 
 export interface PancodeSessionMeta {
 	id: string;
@@ -203,15 +223,25 @@ export function noteSessionDeleted(id: string): void {
 
 export const SESSION_FILE_MODE = 0o600;
 
-export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
-	// Transcripts hold every prompt and tool result: owner-only, like credentials.
-	makeDirectorySync(dir, 0o700);
+function sessionFiles(dir: string): PancodeSessionFile {
 	return {
 		current: join(dir, "current.jsonl"),
 		tree: join(dir, "tree.json"),
 		meta: join(dir, "meta.json"),
 	};
+}
+
+export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
+	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
+	// Transcripts hold every prompt and tool result: owner-only, like credentials.
+	makeDirectorySync(dir, 0o700);
+	return sessionFiles(dir);
+}
+
+async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<PancodeSessionFile> {
+	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
+	await makeDirectory(dir, 0o700);
+	return sessionFiles(dir);
 }
 
 // meta.json and tree.json rewrites delegate to the canonical writer. Neither
@@ -329,6 +359,36 @@ function writeJsonlFileAtomic(
 	options.beforeRename?.(tmp, targetPath);
 	renameSync(tmp, targetPath);
 	fsyncDirectory(dir);
+}
+
+async function writeJsonlFileAtomicAsync(
+	targetPath: string,
+	entries: ReadonlyArray<unknown>,
+	options: SessionJsonlWriteOptions = {},
+): Promise<void> {
+	const dir = dirname(targetPath);
+	await makeDirectory(dir, 0o700);
+	const body = serializeJsonl(entries);
+	const tmp = `${targetPath}.tmp`;
+	const handle = await fsOpen(tmp, "w", SESSION_FILE_MODE);
+	try {
+		try {
+			await handle.writeFile(Buffer.from(body, "utf8"));
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		try {
+			await fsUnlink(tmp);
+		} catch (cleanupError) {
+			throw new AggregateError([error, cleanupError], "session JSONL write and temporary cleanup failed");
+		}
+		throw error;
+	}
+	options.beforeRename?.(tmp, targetPath);
+	await fsRename(tmp, targetPath);
+	await fsyncDirectoryAsync(dir);
 }
 
 function recoverJsonlTargetIfMissing(targetPath: string): string | null {
@@ -994,13 +1054,15 @@ function createWriter(
 	meta: PancodeSessionMeta,
 	initialTree: SessionTreeNode[],
 	initialFileEntries: ReadonlyArray<unknown>,
+	initial?: { paths: PancodeSessionFile; treeStat: BigIntStats },
 ): PancodeSessionWriter {
-	const paths = sessionPaths(meta);
+	const paths = initial?.paths ?? sessionPaths(meta);
 	const tree: SessionTreeNode[] = initialTree.map((node) => ({ ...node }));
 	// replaceEntries needs only the header; retaining every appended payload
 	// would grow the writer with the whole transcript.
 	const header = currentSessionHeader(initialFileEntries, paths.current, meta.id);
 	let closed = false;
+	let closing: Promise<void> | null = null;
 	let fenced = false;
 	let fenceProbe: (() => boolean) | null = null;
 	let fenceProbedAt = Number.NEGATIVE_INFINITY;
@@ -1022,23 +1084,25 @@ function createWriter(
 	// still owed to the next debounce, checkpoint, flush, or close.
 	let pendingFsync = false;
 	let lastFsyncStat: BigIntStats | null = null;
-	let treeDirty = true;
-	let treeStat: BigIntStats | null = null;
+	let treeDirty = initial === undefined;
+	let treeStat: BigIntStats | null = initial?.treeStat ?? null;
 	// A resumed tree can lag the ledger; only the canonical recovered bytes
 	// justify treating it as already persisted (PanCode-UPGRADES-PERF).
-	try {
-		const fd = openSync(paths.tree, "r");
+	if (initial === undefined) {
 		try {
-			const observed = fstatSync(fd, { bigint: true });
-			if (readFileSync(fd, "utf8") === JSON.stringify(tree, null, 2)) {
-				treeDirty = false;
-				treeStat = observed;
+			const fd = openSync(paths.tree, "r");
+			try {
+				const observed = fstatSync(fd, { bigint: true });
+				if (readFileSync(fd, "utf8") === JSON.stringify(tree, null, 2)) {
+					treeDirty = false;
+					treeStat = observed;
+				}
+			} finally {
+				closeSync(fd);
 			}
-		} finally {
-			closeSync(fd);
+		} catch {
+			// Missing or unreadable tree state remains pending; persistence retries it.
 		}
-	} catch {
-		// Missing or unreadable tree state remains pending; persistence retries it.
 	}
 
 	function sameFileSnapshot(a: BigIntStats | null, b: BigIntStats): boolean {
@@ -1052,14 +1116,20 @@ function createWriter(
 		);
 	}
 
+	function treeNeedsWrite(observed: BigIntStats | null): boolean {
+		return treeDirty || treeStat === null || observed === null || !sameFileSnapshot(treeStat, observed);
+	}
+
 	function persistPendingTree(): void {
+		let observed: BigIntStats | null = null;
 		if (!treeDirty && treeStat !== null) {
 			try {
-				if (sameFileSnapshot(treeStat, statSync(paths.tree, { bigint: true }))) return;
+				observed = statSync(paths.tree, { bigint: true });
 			} catch {
 				// Restore the canonical tree if its persisted artifact disappeared.
 			}
 		}
+		if (!treeNeedsWrite(observed)) return;
 		atomicWrite(paths.tree, JSON.stringify(tree, null, 2), SESSION_FILE_MODE);
 		treeStat = statSync(paths.tree, { bigint: true });
 		treeDirty = false;
@@ -1169,7 +1239,7 @@ function createWriter(
 
 	return {
 		append(turn: PancodeTurnRecord): void {
-			if (closed) throw new Error("session writer closed");
+			if (closed || closing !== null) throw new Error("session writer closed");
 			if (isFenced()) return;
 			const record = recordFromTurn(turn);
 			appendLine(record);
@@ -1185,7 +1255,7 @@ function createWriter(
 			entry: unknown,
 			opts?: { treeNode?: SessionTreeNode; onAppend?: (observation: SessionAppendObservation) => void },
 		): void {
-			if (closed) throw new Error("session writer closed");
+			if (closed || closing !== null) throw new Error("session writer closed");
 			if (isFenced()) return;
 			const observation = appendLine(entry);
 			if (opts?.treeNode) {
@@ -1195,7 +1265,7 @@ function createWriter(
 			opts?.onAppend?.(observation);
 		},
 		replaceEntries(entries: ReadonlyArray<unknown>): void {
-			if (closed) throw new Error("session writer closed");
+			if (closed || closing !== null) throw new Error("session writer closed");
 			if (isFenced()) return;
 			// The rename below replaces the inode; the held fd would keep
 			// appending to the orphaned old file. Drop it, reopen lazily.
@@ -1227,20 +1297,69 @@ function createWriter(
 		},
 		async close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void> {
 			if (closed) return;
+			if (closing !== null) return closing;
 			const fencedAtClose = isFenced();
-			closeAppendFd({ flush: !fencedAtClose });
-			// Closed regardless: the writer is done either way, and a removed state
-			// root must not get tree.json and meta.json written back into it.
-			closed = true;
-			if (fencedAtClose || stateRootRemoved()) return;
-			persistPendingTree();
+			if (fsyncTimer !== null) {
+				clearTimeout(fsyncTimer);
+				fsyncTimer = null;
+			}
+			const fd = appendFd;
+			appendFd = null;
+			const flushOnClose = !fencedAtClose;
+			const treeJson = JSON.stringify(tree, null, 2);
 			const ended: PancodeSessionMeta = {
 				...meta,
 				...(options?.metaUpdates ?? {}),
 				endedAt: new Date().toISOString(),
 			};
-			atomicWrite(paths.meta, JSON.stringify(ended, null, 2), SESSION_FILE_MODE);
-			Object.assign(meta, ended);
+			const run = (async () => {
+				if (fd !== null) {
+					try {
+						if (flushOnClose) {
+							const observed = await fstatBigIntAsync(fd);
+							if (pendingFsync || !sameFileSnapshot(lastFsyncStat, observed)) {
+								await fsyncFdAsync(fd);
+								lastFsyncStat = observed;
+								pendingFsync = false;
+							}
+						}
+					} finally {
+						await closeFdAsync(fd);
+					}
+				} else if (flushOnClose && pendingFsync && !stateRootRemoved()) {
+					const handle = await fsOpen(paths.current, fsConstants.O_WRONLY | fsConstants.O_APPEND);
+					try {
+						await handle.sync();
+					} finally {
+						await handle.close();
+					}
+					pendingFsync = false;
+				}
+				closed = true;
+				if (fencedAtClose || fenced || stateRootRemoved()) return;
+				let observedTree: BigIntStats | null = null;
+				if (!treeDirty && treeStat !== null) {
+					try {
+						observedTree = await fsStat(paths.tree, { bigint: true });
+					} catch {
+						// Missing or unreadable tree triggers a fresh write.
+					}
+				}
+				if (treeNeedsWrite(observedTree)) {
+					await safeResourceWriteAsync(paths.tree, treeJson, { mode: SESSION_FILE_MODE });
+					treeStat = await fsStat(paths.tree, { bigint: true });
+					treeDirty = false;
+				}
+				if (fenced || stateRootRemoved()) return;
+				await safeResourceWriteAsync(paths.meta, JSON.stringify(ended, null, 2), { mode: SESSION_FILE_MODE });
+				Object.assign(meta, ended);
+			})();
+			closing = run;
+			try {
+				await run;
+			} finally {
+				if (closing === run) closing = null;
+			}
 		},
 		fence(): void {
 			fenced = true;
@@ -1254,7 +1373,7 @@ function createWriter(
 	};
 }
 
-export function createSession(input: {
+interface CreateSessionInput {
 	cwd: string;
 	model?: string | null;
 	connection?: string | null;
@@ -1264,23 +1383,52 @@ export function createSession(input: {
 	parentTurnId?: string;
 	/** Domain-level metadata (e.g. initial workspace snapshot) persisted in the initial meta.json write. */
 	metaExtras?: Record<string, unknown>;
-}): {
+}
+
+function prepareNewSession(input: CreateSessionInput) {
+	const coreMeta = buildMeta(input);
+	const meta: PancodeSessionMeta = input.metaExtras ? { ...input.metaExtras, ...coreMeta } : coreMeta;
+	const headerOptions = {
+		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
+		...(input.parentTurnId !== undefined ? { parentTurnId: input.parentTurnId } : {}),
+	};
+	return {
+		meta,
+		initialEntries: ensureSessionHeader(meta, input.initialEntries ?? [], headerOptions),
+		initialTree: [...(input.initialTree ?? [])],
+	};
+}
+
+export function createSession(input: CreateSessionInput): {
 	meta: PancodeSessionMeta;
 	writer: PancodeSessionWriter;
 } {
-	const coreMeta = buildMeta(input);
-	const meta: PancodeSessionMeta = input.metaExtras ? { ...input.metaExtras, ...coreMeta } : coreMeta;
+	const { meta, initialEntries, initialTree } = prepareNewSession(input);
 	const paths = sessionPaths(meta);
 	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
-	const headerOptions: { parentSession?: string; parentTurnId?: string } = {};
-	if (input.parentSession !== undefined) headerOptions.parentSession = input.parentSession;
-	if (input.parentTurnId !== undefined) headerOptions.parentTurnId = input.parentTurnId;
-	const initialEntries = ensureSessionHeader(meta, input.initialEntries ?? [], headerOptions);
-	const initialTree = [...(input.initialTree ?? [])];
 	writeJsonlFileAtomic(paths.current, initialEntries);
 	atomicWrite(paths.tree, JSON.stringify(initialTree, null, 2), SESSION_FILE_MODE);
-	const writer = createWriter(meta, initialTree, initialEntries);
-	return { meta, writer };
+	return { meta, writer: createWriter(meta, initialTree, initialEntries) };
+}
+
+/**
+ * Off-loop counterpart to {@link createSession}. Writes `current.jsonl` and `tree.json`
+ * durably before publishing `meta.json` via atomic rename+fsync, so a crash mid-create
+ * leaves `meta.json` either absent or complete with its ledger and tree already on disk.
+ */
+export async function createSessionAsync(input: CreateSessionInput): Promise<{
+	meta: PancodeSessionMeta;
+	writer: PancodeSessionWriter;
+}> {
+	const { meta, initialEntries, initialTree } = prepareNewSession(input);
+	const paths = await sessionPathsAsync(meta);
+	await Promise.all([
+		writeJsonlFileAtomicAsync(paths.current, initialEntries),
+		safeResourceWriteAsync(paths.tree, JSON.stringify(initialTree, null, 2), { mode: SESSION_FILE_MODE }),
+	]);
+	const treeStat = await fsStat(paths.tree, { bigint: true });
+	await safeResourceWriteAsync(paths.meta, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
+	return { meta, writer: createWriter(meta, initialTree, initialEntries, { paths, treeStat }) };
 }
 
 export function openSession(id: string): PancodeSessionReader {

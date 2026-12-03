@@ -845,6 +845,18 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					label: reading.shell === null ? effects.tool : (reading.shellCommand ?? effects.tool),
 					failed,
 				});
+			// An opaque call that actually ran (not blocked by safety policy) may have written paths on disk
+			// even when it exited non-zero (e.g. a build or `sed -i ... && false`), so it opens the write record (263f).
+			if (reading.opaque && effects.outcome !== "blocked") {
+				const downgrade: WriteRecordDowngrade = {
+					reason: "opaque_tool_succeeded",
+					tool: effects.tool,
+					toolCallId: effects.toolCallId,
+				};
+				const recordWasComplete = writeRecordDowngrades.size === 0;
+				writeRecordDowngrades.set(effects.toolCallId, downgrade);
+				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
+			}
 			if (failed) {
 				// Keep every failed write target refused unless an allowed opaque shell call
 				// actually changed the file on disk (stat fingerprint moved across the call).
@@ -871,19 +883,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				})
 			)
 				options.onWorkspaceChange(toolCallId);
-			// Success-gated on purpose. A shell command the safety policy blocked,
-			// or one that came back an error, never reached the filesystem, so it
-			// leaves the record closed.
-			if (reading.opaque) {
-				const downgrade: WriteRecordDowngrade = {
-					reason: "opaque_tool_succeeded",
-					tool: effects.tool,
-					toolCallId: effects.toolCallId,
-				};
-				const recordWasComplete = writeRecordDowngrades.size === 0;
-				writeRecordDowngrades.set(effects.toolCallId, downgrade);
-				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
-			}
 			for (const target of reading.paths) mutatedPaths.add(target);
 			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
