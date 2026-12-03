@@ -173,16 +173,19 @@ describe("dispatch host validation action", () => {
 		match(output, /validations=claimed:1 grounded:0/);
 	});
 
-	it("names the continuation dispatch for a builder that failed with its changes kept in the checkout", () => {
-		const partial = (outcomeCode: "worker_partial_work" | "assurance_compromised", changedPaths: string[]) => {
+	it("names the continuation dispatch only for a builder that failed with its changes kept in the checkout", () => {
+		const block = (
+			outcomeCode: "worker_partial_work" | "assurance_compromised" | null,
+			changedPaths: string[],
+			placement: "checkout" | "worktree" = "checkout",
+		) => {
+			const failure = outcomeCode === null ? {} : { outcome: "failed" as const, outcomeCode, exitCode: 1 };
 			const envelope = {
 				...fixtureEnvelope("run-partial"),
-				status: "failed" as const,
-				outcome: "failed" as const,
-				outcomeCode,
-				exitCode: 1,
+				...(outcomeCode === null ? {} : { status: "failed" as const, ...failure }),
 			};
-			const text = JSON.stringify({
+			// Fenced, as the grader accepts it: the remaining list must survive the fence.
+			const text = `\`\`\`json\n${JSON.stringify({
 				mutatedPaths: changedPaths,
 				completion: {
 					state: "partly_done",
@@ -190,30 +193,55 @@ describe("dispatch host validation action", () => {
 					unverified: [],
 					remaining: ["Update tests/a.test.ts", "Run typecheck"],
 				},
-			});
+			})}\n\`\`\``;
+			const changes =
+				changedPaths.length === 0
+					? {}
+					: placement === "worktree"
+						? {
+								worktree: {
+									path: "/worktree",
+									branch: "pancode/task/run-partial",
+									diffHash: "hash",
+									changedPaths,
+									apply: "preserve" as const,
+									applied: false,
+								},
+							}
+						: { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" as const } };
 			const receipt = finishRunResult(
 				{
 					...fixtureReceiptDraft(envelope),
-					outcome: "failed",
-					outcomeCode,
-					exitCode: 1,
+					...failure,
 					output: { state: "final", text, bytes: Buffer.byteLength(text), truncated: false },
-					...(changedPaths.length > 0
-						? { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" as const } }
-						: {}),
+					...changes,
 				},
 				envelope,
-				{ terminal: { terminalReason: "completed" }, processExitCode: 1, frameType: null, usage: undefined },
+				{
+					terminal: { terminalReason: "completed" },
+					processExitCode: envelope.exitCode,
+					frameType: null,
+					usage: undefined,
+				},
 			).result;
 			const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
 			return formatDispatchOutput("parallel", [{ receipt, summary }], 16_384);
 		};
 		match(
-			partial("worker_partial_work", ["src/a.ts", "src/b.ts"]),
-			/next step: its 2 changed paths are kept in the checkout.*Continue it with one more dispatch: a fresh coder given the original assignment, those paths as already edited, and what remains: Update tests\/a\.test\.ts; Run typecheck\./u,
+			block("worker_partial_work", ["src/a.ts", "src/b.ts"]),
+			/next step: its 2 changed paths stay in the checkout and the host will not rerun it; dispatch a fresh coder with the original assignment, those paths as already edited, and what remains: Update tests\/a\.test\.ts; Run typecheck, unless/u,
 		);
-		match(partial("assurance_compromised", ["src/a.ts"]), /its 1 changed path is kept.*and the failing check to fix\./u);
-		doesNotMatch(partial("worker_partial_work", []), /next step:/u);
+		match(
+			block("assurance_compromised", ["src/a.ts"]),
+			/its 1 changed path stays.*and the check its detail names, unless/u,
+		);
+		for (const output of [
+			block("worker_partial_work", []),
+			block("worker_partial_work", ["src/a.ts"], "worktree"),
+			block(null, ["src/a.ts"]),
+		]) {
+			doesNotMatch(output, /next step:/u);
+		}
 	});
 
 	it("names the declared verifier id instead of guessing a shell command", () => {

@@ -8,6 +8,7 @@ import {
 	unrunPackageCheckCount,
 	unrunPackageChecksOf,
 } from "../core/host-verification.js";
+import { parseJsonObjectPayload } from "../core/json-payload.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -579,27 +580,24 @@ export function checksAreReviewJudgments(readOnly: boolean, resultContractSource
  * The next step after a builder failed with its changes kept in the checkout. The host reruns no attempt that changed
  * files, so the step is the parent's, and with no line naming it the parent finished each such run by hand: six of
  * fourteen coder runs in one night, none dispatched again. What remains is the worker's own list when its report
- * carries one, because the answer excerpt above can end before it.
+ * carries one, because the answer excerpt above can end before it; the report is read the way the grader read it, so a
+ * fenced report keeps its list. An assurance failure is a failed or unobserved validation, which the run's detail names.
  */
 function keptChangeContinuation(run: FinishedRun, answerText: string): string | null {
 	const code = run.facts.outcomeCode;
 	if (code !== "worker_partial_work" && code !== "assurance_compromised") return null;
 	const changed = run.delivered?.checkoutChanges?.changedPaths.length ?? 0;
 	if (changed === 0 || run.delivered?.worktree) return null;
-	let remaining: string[] = [];
-	try {
-		const declared = parseCompletionDeclaration((JSON.parse(answerText) as { completion?: unknown }).completion);
-		if (declared.ok) remaining = declared.completion.remaining ?? [];
-	} catch {
-		// A report that is not JSON declares nothing; the line then points at the report itself.
-	}
+	const report = parseJsonObjectPayload(answerText);
+	const declared = report.ok ? parseCompletionDeclaration(report.value.completion) : null;
+	const remaining = declared?.ok === true ? (declared.completion.remaining ?? []) : [];
 	const rest =
 		code === "assurance_compromised"
-			? "the failing check to fix"
+			? "the check its detail names"
 			: remaining.length > 0
 				? `what remains: ${truncateUtf8(remaining.join("; "), 600, "…")}`
 				: "what its report says remains";
-	return `next step: its ${changed} changed ${changed === 1 ? "path is" : "paths are"} kept in the checkout, and the host reruns no run that changed files. Continue it with one more dispatch: a fresh ${run.facts.agentId} given the original assignment, those paths as already edited, and ${rest}. Finish it yourself only when what is left is a check or an edit of a call or two.`;
+	return `next step: its ${changed} changed ${changed === 1 ? "path stays" : "paths stay"} in the checkout and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
 }
 
 /**
@@ -628,8 +626,6 @@ export function workerTextNonEvidenceNotices(
 			"non-evidence: this run did not succeed; treat the text above as an unsubstantiated report, not results.",
 		);
 	}
-	const continuation = keptChangeContinuation(run, answerText);
-	if (continuation !== null) notices.push(continuation);
 	if (facts.toolActivity !== null && facts.toolActivity.succeeded === 0) {
 		notices.push("non-evidence: no tool call succeeded in this run; the text above was written without observed work.");
 	} else if (facts.toolActivity?.mutatingSucceeded === false && isMutationClassRun(run, status)) {
@@ -679,7 +675,9 @@ export function workerTextNonEvidenceNotices(
 			"non-evidence: this reconnaissance answer cites no file:line locations; treat its leads as unconfirmed.",
 		);
 	}
-	return notices;
+	// The block ends on the step, after every notice that qualifies the text it continues.
+	const continuation = keptChangeContinuation(run, answerText);
+	return continuation === null ? notices : [...notices, continuation];
 }
 
 /** The producing process's view of a run it just settled: the same facts and result object its run.settled holds. */
