@@ -48,10 +48,7 @@ export function startExternalCliWorkerRun(input: WorkerRunInput, emit: WorkerEve
 	);
 }
 
-/**
- * #296: a single-shot CLI gets the native final-only repair as fresh runs on its prior output, read-only where the CLI
- * enforces it (opencode run cannot). Only the final run's agent_end reaches the parent.
- */
+/** #296: the final-only repair as fresh runs on the prior output, read-only where the CLI enforces it (not opencode). */
 export function withResultContractRepair(
 	input: WorkerRunInput,
 	emit: WorkerEventEmit,
@@ -59,6 +56,7 @@ export function withResultContractRepair(
 ): WorkerRunHandle {
 	const repairs = input.resultContract && finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
 	if (!repairs) return start(input, emit);
+	const { sessionId: _sessionId, ...fresh } = input;
 	let ended: Parameters<WorkerEventEmit>[0] | undefined;
 	const held: WorkerEventEmit = (event) => {
 		if (event.type === "agent_end") ended = event;
@@ -73,13 +71,12 @@ export function withResultContractRepair(
 			messages.push(...result.messages);
 			const text = result.exitCode === 0 && !aborted ? assistantMessageText(result.messages.at(-1)) : null;
 			const verdict = text === null ? null : repairs(text);
-			if (verdict === null || !("repair" in verdict)) {
-				if (ended) emit(ended);
+			if (!verdict || "exhausted" in verdict) {
+				if (ended) emit(ended); // only the final run's end reaches the parent
 				return { ...result, messages };
 			}
-			const { sessionId: _sessionId, ...rest } = input;
 			const task = `Your previous run ended with this result:\n${text}\n\n${verdict.repair}`;
-			handle = start({ ...rest, ...(input.runtime.id === "opencode-cli" ? {} : { readOnly: true }), task }, held);
+			handle = start({ ...fresh, ...(input.runtime.id === "opencode-cli" ? {} : { readOnly: true }), task }, held);
 		}
 	})();
 	return {

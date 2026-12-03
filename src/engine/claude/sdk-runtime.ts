@@ -364,7 +364,7 @@ interface PermissionGateInput {
 	telemetryContext?: WorkerTelemetryContext;
 	workerExecuteAutonomy?: "yolo";
 	readOnly?: boolean;
-	repairLocked?: boolean;
+	repairLocked?: boolean; // a result-contract repair round is final-only, as on the native worker
 	safety: ReturnType<typeof createWorkerSafety>;
 	cwd: string;
 	onPermission: "deny" | "fail";
@@ -595,7 +595,6 @@ function buildPreToolUseHook(input: PermissionGateInput): HookCallback {
 	return async (hookInput, toolUseID) => {
 		if (hookInput.hook_event_name !== "PreToolUse") return { continue: true };
 		const id = hookInput.tool_use_id || toolUseID;
-		// A result-contract repair round is final-only, as on the native worker.
 		const reason = "Tool use is over. Answer from the evidence you already gathered.";
 		if (input.repairLocked === true)
 			return {

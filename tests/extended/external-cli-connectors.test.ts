@@ -102,25 +102,39 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const drive = async (runtime: WorkerRunInput["runtime"], replies: string[]) => {
 			const runs: WorkerRunInput[] = [];
 			const events: string[] = [];
+			const frames: WorkerTelemetryFrame[] = [];
 			const first = input(scratch([]).root, runtime, { resultContract: { kind: "review-verdict" }, sessionId: "s-1" });
-			const { messages } = await withResultContractRepair(
+			first.telemetryContext = { sessionId: null, runId: "repair-296", agent: { role: "worker", id: "repair-296" } };
+			const { messages } = await observeExternalWorkerRun(
 				first,
-				(event) => events.push(event.type),
-				(run, emit) => {
-					const text = replies[runs.push(run) - 1] ?? "";
-					const message = { role: "assistant", content: [{ type: "text", text }] } as AgentMessage;
-					emit({ type: "agent_end", messages: [message] } as AgentEvent);
-					return { promise: Promise.resolve({ messages: [message], exitCode: 0 }), abort() {} };
-				},
+				(event) => (event.type === "pancode_telemetry" ? frames.push(event) : events.push(event.type)),
+				(observed) =>
+					withResultContractRepair(first, observed, (run, emit) => {
+						const text = replies[runs.push(run) - 1] ?? "";
+						const usage = { input: 10, output: 1, totalTokens: 11 };
+						const message = bindExternalUsage(
+							{ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage } as unknown as AgentMessage,
+							{ usage, coverage: "complete" },
+						);
+						emit({ type: "message_end", message } as AgentEvent);
+						emit({ type: "agent_end", messages: [message] } as AgentEvent);
+						return { promise: Promise.resolve({ messages: [message], exitCode: 0 }), abort() {} };
+					}),
 			).promise;
-			return { runs, events, texts: messages.map((message) => assistantMessageText(message)) };
+			const usage = runUsageFromCallRecords(frames.map(({ record }) => record));
+			return { runs, events, tokens: factKnownValue(usage.sums.totalTokens), texts: messages.map(assistantMessageText) };
 		};
 		const verdict = JSON.stringify({ verdict: "pass", checks: [{ name: "diff", passed: true, evidence: "read it" }] });
 		const repaired = await drive(piCliRuntime, ["Looks right.", verdict]);
 		deepStrictEqual(repaired.texts, ["Looks right.", verdict]);
 		match(repaired.runs[1]?.task ?? "", /Looks right\.\n\nYour previous response[\s\S]*Validator reason: /u);
 		deepStrictEqual([repaired.runs[1]?.readOnly, repaired.runs[1]?.sessionId], [true, undefined]);
-		deepStrictEqual(repaired.events, ["agent_end"], "only the final run's end reaches the parent");
+		deepStrictEqual(
+			repaired.events.filter((type) => type === "agent_end"),
+			["agent_end"],
+			"only the final run's end reaches the parent",
+		);
+		equal(repaired.tokens, 22, "the rerun's usage adds to the first run's, never replaces it");
 		const exhausted = await drive(opencodeCliRuntime, ["a", "b", "c", "d"]);
 		equal(exhausted.runs.length, 1 + RESULT_CONTRACT_REPAIR_LIMIT);
 		equal(exhausted.runs[1]?.readOnly, undefined, "opencode run cannot enforce read-only");

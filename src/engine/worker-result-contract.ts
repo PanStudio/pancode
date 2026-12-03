@@ -29,10 +29,9 @@ import { assistantMessageText, isAssistantMessage } from "./worker-assistant-rep
 import type { WorkerRunInput } from "./worker-run-types.js";
 
 /**
- * Why this run's terminal message misses its contract, or null when it holds.
- * A message that announces further work fails even when it parses, because the
- * synthesis lock means no further work will happen. A runtime that cannot see its
- * reads and effects omits them; the parent's sealed validation still holds those.
+ * Why this run's terminal message misses its contract, or null when it holds. A message that announces further work
+ * fails even when it parses, because the synthesis lock means no further work will happen. A runtime that cannot see
+ * its reads and effects omits them; the parent's sealed validation still holds those.
  */
 export function terminalContractViolation(
 	contract: ResultContract,
