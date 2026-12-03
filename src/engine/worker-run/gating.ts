@@ -21,6 +21,7 @@ import { createWorkerGitContext } from "../../tools/git-exec.js";
 import type { RegistryDeps } from "../../tools/registry/contract.js";
 import { clearTaskGates, configureWorkerTaskGates, contractDeclaresTaskGates } from "../../tools/verify/task-gates.js";
 import {
+	callReadWidth,
 	callRepeatsAsRead,
 	createLoopGuardRegistration,
 	resolveDeliveryTools,
@@ -70,7 +71,11 @@ export function createWorkerGating(scope: WorkerRunScope) {
 		deliveryTools.length > 0 && workerCanWrite
 			? createReadStreakRegistration({
 					// The worker's configured scratch roots count as scratch, as its run-effects recorder reads them.
-					classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: sessionChangesTree(() => workerSettings) },
+					classifiers: {
+						repeatsAsRead: callRepeatsAsRead,
+						readWidth: callReadWidth,
+						changesTree: sessionChangesTree(() => workerSettings),
+					},
 					workspaceRoot: () => input.cwd ?? process.cwd(),
 					surface: {
 						canWrite: true,

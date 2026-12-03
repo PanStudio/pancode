@@ -29,7 +29,7 @@ import { type MiddlewareEffect, type MiddlewareHookInput, metadataNumber } from 
  * turn origin and the turn's tools and mode. The steps of one gateway chain
  * are one round as wide as the chain. The streak is kept
  * per session, so a continuation or a budget roll neither resets nor double
- * counts it; an operator's own turn and a session change reset it. Both
+ * counts it; an operator's own turn and a session change reset it. The
  * classifiers are passed in, so this domain imports no engine module.
  *
  * Channels (X6). The first note rides the read that crossed the line, as a
@@ -85,7 +85,7 @@ const PROGRESS_TOOLS: ReadonlySet<string> = new Set([
 ]);
 const NONE: ReadonlyArray<MiddlewareEffect> = [];
 
-/** The two classifiers the rule reads, supplied by the composition that owns them. */
+/** The classifiers the rule reads, supplied by the composition that owns them. */
 export interface ReadStreakClassifiers {
 	/** The loop guard's read class (`callRepeatsAsRead`): builtin reads, typed git inspection, read-only bash. */
 	repeatsAsRead(
@@ -93,6 +93,8 @@ export interface ReadStreakClassifiers {
 		args: unknown,
 		declared: (tool: string) => { readOnly?: boolean; idempotent?: boolean } | undefined,
 	): boolean;
+	/** How many reads a read-class call makes (`callReadWidth`): one per pipeline of a bash chain, otherwise one. */
+	readWidth(toolName: string, args: unknown): number;
 	/**
 	 * Whether a call changed the workspace (`callChangesTree` in run-effects): the finish gate's reading, with a named
 	 * write outside the workspace or in a scratch root changing nothing.
@@ -315,6 +317,9 @@ export function createReadStreakRegistration(deps: {
 		// Only a declared read-only extension tool is a read here; an idempotent one may still write.
 		const readOnly = input.metadata?.toolReadOnly;
 		const declared = typeof readOnly === "boolean" ? { readOnly } : {};
+		// A skill load reads no part of the task: neither a read nor progress.
+		if (call.toolName === ToolNames.Context && call.args?.scope === "skills" && typeof call.args.name === "string")
+			return "other";
 		if (deps.classifiers.repeatsAsRead(name, input.toolArgs, () => declared)) return "read";
 		// Typed git reads as a read only for its inspection ops, so any other op that succeeded (add, commit) is progress.
 		if (call.toolName === ToolNames.Git) return "progress";
@@ -331,9 +336,12 @@ export function createReadStreakRegistration(deps: {
 		context?: MiddlewareHookEvaluationContext,
 	): ReadonlyArray<MiddlewareEffect> => {
 		state.reads += 1;
-		// A chain step carries the outer call's batch size; the chain is one round as wide as its steps.
+		// A chain step carries the outer call's batch size; the chain is one round as wide as its steps, and a bash
+		// chain of reads one as wide as its reads.
 		const reported = metadataNumber(input, "batchSize");
-		const batch = state.chain === null ? reported : Math.max(reported ?? 0, state.chain.steps);
+		const chained = state.chain === null ? reported : Math.max(reported ?? 0, state.chain.steps);
+		const batch =
+			chained === null ? null : Math.max(chained, deps.classifiers.readWidth(input.toolName ?? "", input.toolArgs));
 		if (batch === 1) state.serial += 1;
 		else if (batch !== null && batch > 1) state.serial = 0;
 		const surface = state.surface;

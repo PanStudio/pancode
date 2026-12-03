@@ -47,7 +47,7 @@ import type { TaskBoardStore } from "../../domains/session/task-board.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import { activeUserTaskAcceptance } from "../../domains/user-tasks/active-acceptance.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
-import type { callRepeatsAsRead } from "../../engine/loop-guard.js";
+import type { callReadWidth, callRepeatsAsRead } from "../../engine/loop-guard.js";
 import type { actionKeyLabel } from "../../interactive/keybinding-manager.js";
 import type { createToolProseRegistration } from "../../interactive/tool-prose-registration.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
@@ -79,6 +79,7 @@ export interface BootTurnHooksInput {
 	autonomyWindow: AutonomyWindow;
 	bootStderr: (text: string) => void;
 	bus: TelemetryHub;
+	callReadWidth: typeof callReadWidth;
 	callRepeatsAsRead: typeof callRepeatsAsRead;
 	createToolProseRegistration: typeof createToolProseRegistration;
 	createTurnControlRunner: typeof createTurnControlRunner;
@@ -121,6 +122,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		autonomyWindow,
 		bootStderr,
 		bus,
+		callReadWidth,
 		callRepeatsAsRead,
 		createToolProseRegistration,
 		createTurnControlRunner,
@@ -239,7 +241,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	const changesTree = sessionChangesTree(getCurrentSettings);
 	for (const registration of createExplorationNudgeRegistrations({
 		workspaceRoot: memoryWorkspaceRoot,
-		readStreak: { repeatsAsRead: callRepeatsAsRead, changesTree },
+		readStreak: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree },
 		readStreakObserver: turnOutcomeCollector,
 		readStreakStall: (detail) => autonomyWindow.haltFor("exploration", detail),
 	}))

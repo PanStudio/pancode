@@ -41,6 +41,7 @@ import type {
 	setProtectedModelsProvider,
 } from "../../engine/apis/residency.js";
 import type {
+	callReadWidth,
 	callRepeatsAsRead,
 	createLoopGuardRegistration,
 	INTERACTIVE_LOOP_BLOCK_BUDGET,
@@ -103,6 +104,7 @@ export interface BootPipelineSeams {
 	buildBanner: () => string;
 	BUILTIN_SLASH_COMMANDS: typeof BUILTIN_SLASH_COMMANDS;
 	BUILTIN_SLASH_NAMES: typeof BUILTIN_SLASH_NAMES;
+	callReadWidth: typeof callReadWidth;
 	callRepeatsAsRead: typeof callRepeatsAsRead;
 	clampThinkingLevel: typeof clampThinkingLevel;
 	createAcpElicitationChannel: typeof createAcpElicitationChannel;
@@ -844,6 +846,7 @@ async function runBootRuntime(
 		autonomyWindow: autonomy.autonomyWindow,
 		bootStderr,
 		bus,
+		callReadWidth: seams.callReadWidth,
 		callRepeatsAsRead: seams.callRepeatsAsRead,
 		createToolProseRegistration: seams.createToolProseRegistration,
 		createTurnControlRunner: seams.createTurnControlRunner,
