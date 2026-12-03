@@ -19,7 +19,6 @@ import {
 	type WorkerEgressSpec,
 	type WorkerSandboxSpec,
 } from "./types.js";
-import { workerSiblingSecretMasks } from "./worker-process.js";
 import { readTaskWorktreeGitLayout } from "./worktree-git.js";
 
 export interface WorkerSandboxPolicyInput {
@@ -101,8 +100,6 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 						? writableRoots
 						: []),
 			];
-	const dedupedReadableRoots = [...new Set(readableRoots)];
-	const siblingSecretMasks = workerSiblingSecretMasks({ writableRoots, readableRoots: dedupedReadableRoots });
 	return {
 		version: WORKER_SANDBOX_SPEC_VERSION,
 		mode: input.mode,
@@ -112,7 +109,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		// every sandboxed command in a run with file write roots failed.
 		readOnlyPaths: [...new Set([...protectedRoots.flatMap(protectedInside), ...(input.dependencyRoots ?? [])])],
 		gitWritablePaths: [],
-		readableRoots: dedupedReadableRoots,
+		readableRoots: [...new Set(readableRoots)],
 		network: input.network,
 		...(input.network && input.egress !== undefined
 			? {
@@ -130,7 +127,6 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 			? { homeReads: { roots: [...input.homeReads.roots], toolchains: [...input.homeReads.toolchains] } }
 			: {}),
 		...(input.sharedVenv === true ? { sharedVenv: true as const } : {}),
-		siblingSecretMasks,
 	};
 }
 

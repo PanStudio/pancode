@@ -601,7 +601,7 @@ export type SandboxedSpawnPlan =
  * spending its budget on them.
  */
 /** The worker's own writable and readable directory roots, without sibling linked worktrees. */
-function workerOwnSecretRoots(policy: Pick<WorkerSandboxSpec, "writableRoots" | "readableRoots">): string[] {
+function workerOwnSecretRoots(policy: WorkerSandboxSpec): string[] {
 	const roots = [
 		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
 		...policy.readableRoots,
@@ -609,50 +609,24 @@ function workerOwnSecretRoots(policy: Pick<WorkerSandboxSpec, "writableRoots" | 
 	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
 }
 
-/** Git common dir of either a linked task worktree (`.git` file) or a main checkout (`.git` dir). */
-function repositoryCommonDir(root: string): string | null {
-	const linked = readTaskWorktreeGitLayout(root);
-	if (linked !== null) return linked.commonDir;
-	const dotGit = path.join(root, ".git");
-	try {
-		return statSync(dotGit).isDirectory() ? dotGit : null;
-	} catch {
-		return null;
-	}
+/** The active worker's own directory roots (excluding siblings), or undefined outside a configured worker sandbox. */
+export function workerSandboxOwnSecretRoots(): string[] | undefined {
+	return active === null ? undefined : workerOwnSecretRoots(active);
 }
 
-/**
- * Secret masks for sibling and main checkouts linked to the worker's repository.
- * Computed once per dispatch on the host and carried on `WorkerSandboxSpec.siblingSecretMasks`
- * so the worker never rescans every sibling worktree before each tool spawn (item 251).
- */
-export function workerSiblingSecretMasks(
-	policy: Pick<WorkerSandboxSpec, "writableRoots" | "readableRoots">,
-): ReadonlyArray<Pick<SandboxMaskedPath, "path" | "kind">> {
-	const ownPhysical = new Set(workerOwnSecretRoots(policy).map(physicalSandboxPath));
+function workerSecretRoots(policy: WorkerSandboxSpec): string[] {
 	const commonDirs = new Set(
 		policy.readableRoots.flatMap((root) => {
-			const commonDir = repositoryCommonDir(root);
-			return commonDir === null ? [] : [commonDir];
+			const layout = readTaskWorktreeGitLayout(root);
+			return layout === null ? [] : [layout.commonDir];
 		}),
 	);
-	if (commonDirs.size === 0) return [];
-	const siblingRoots = [
-		...new Set(
-			[...commonDirs]
-				.flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)])
-				.filter((root) => !root.split(path.sep).includes(".git"))
-				.map(physicalSandboxPath)
-				.filter((root) => !ownPhysical.has(root)),
-		),
+	const roots = [
+		...workerOwnSecretRoots(policy),
+		...[...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)]),
 	];
-	if (siblingRoots.length === 0) return [];
-	return discoverSecretMasks({ workspaceRoots: siblingRoots }, workerSandboxMasks(), Date.now(), {
-		includeNestedWorktrees: false,
-	}).masks.map(({ path: p, kind }) => ({ path: p, kind }));
+	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
 }
-
-const fallbackSiblingMasks = new WeakMap<WorkerSandboxSpec, ReadonlyArray<Pick<SandboxMaskedPath, "path" | "kind">>>();
 
 /**
  * The main work tree of a repository directory, read without spawning Git:
@@ -736,22 +710,11 @@ export function workerSpawnMasks(
 		...workerSandboxMasks(),
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
 	];
-	const siblingMasks =
-		policy.siblingSecretMasks ??
-		fallbackSiblingMasks.get(policy) ??
-		(() => {
-			const computed = workerSiblingSecretMasks(policy);
-			fallbackSiblingMasks.set(policy, computed);
-			return computed;
-		})();
-	const baseWithSiblings: SandboxMaskedPath[] = [...base, ...siblingMasks];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
 	return [
-		...baseWithSiblings,
+		...base,
 		...(config !== null ? [config] : []),
-		...discoverSecretMasks({ workspaceRoots: workerOwnSecretRoots(policy) }, baseWithSiblings, Date.now(), {
-			includeNestedWorktrees: false,
-		}).masks,
+		...discoverSecretMasks({ workspaceRoots: workerSecretRoots(policy) }, base).masks,
 	];
 }
 

@@ -28,7 +28,11 @@ import {
 } from "../../src/core/sandbox/env-scrub.js";
 import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
 import { withMountAliases } from "../../src/core/sandbox/mount-aliases.js";
-import { discoverSecretMasks, isSecretPath } from "../../src/core/sandbox/secret-files.js";
+import {
+	discoverSecretMasks,
+	invalidateWorkspaceSecretScans,
+	isSecretPath,
+} from "../../src/core/sandbox/secret-files.js";
 import { signalSandboxPayload } from "../../src/core/sandbox/signal.js";
 import { workerSandboxMasks } from "../../src/core/sandbox/worker-process.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
@@ -507,6 +511,37 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	// Past the stable-index ceiling the scan is redone anyway.
 	writeFileSync(join(root, "sub", "y.pem"), FAKE_PRIVATE_KEY);
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
+});
+
+test("scoped secret scan invalidation clears only the worker's own root while sibling roots keep TTL and live top-level checks", () => {
+	const own = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-own-")));
+	const sibling = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-sib-")));
+	for (const dir of [own, sibling]) {
+		execFileSync("git", ["init", "-q"], { cwd: dir });
+		mkdirSync(join(dir, "sub"));
+		writeFileSync(join(dir, "sub", "a.txt"), "a\n");
+		execFileSync("git", ["add", "sub/a.txt"], { cwd: dir });
+	}
+	const t0 = 1_500_000;
+	strictEqual(discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0).masks.length, 0);
+
+	// Plant deep secrets in both roots (root mtime and index stay unchanged), then invalidate only `own`.
+	writeFileSync(join(own, "sub", "own.pem"), FAKE_PRIVATE_KEY);
+	writeFileSync(join(sibling, "sub", "sib.pem"), FAKE_PRIVATE_KEY);
+	invalidateWorkspaceSecretScans([own]);
+
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 1_000).masks.map((m) => m.path),
+		[join(own, "sub", "own.pem")],
+	);
+	// A top-level secret in the sibling still invalidates immediately; deep sibling secrets surface once TTL expires.
+	writeFileSync(join(sibling, ".env.local"), "SECRET=1\n");
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 2_000)
+			.masks.map((m) => m.path)
+			.sort(),
+		[join(own, "sub", "own.pem"), join(sibling, ".env.local"), join(sibling, "sub", "sib.pem")].sort(),
+	);
 });
 
 test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {

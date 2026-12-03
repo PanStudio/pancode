@@ -248,11 +248,6 @@ export interface WorkerSandboxSpec {
 	homeReads?: HomeReadList;
 	/** Set only when the host shared a read-only `.venv` into an isolated worktree, so uv runs offline without syncing. */
 	sharedVenv?: true;
-	/**
-	 * Pre-scanned secret masks for sibling/main worktrees of the worker's repository, computed once on the host at
-	 * dispatch time so the worker never rescans every linked worktree synchronously before each tool spawn (item 251).
-	 */
-	siblingSecretMasks?: ReadonlyArray<Pick<SandboxMaskedPath, "path" | "kind">>;
 }
 
 /**
