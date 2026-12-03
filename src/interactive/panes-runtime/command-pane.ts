@@ -10,11 +10,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
 import { parseSandboxLaunchRecord, recordSandboxLaunch } from "../../core/sandbox/launch-record.js";
 import { type MainSandboxPolicy, serializeMainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
@@ -28,11 +29,11 @@ import type {
 	MuxOpenUtilityPaneRequest,
 	MuxPanePlacement,
 } from "../../domains/panes/index.js";
-import type { PanesOpenResult, PanesOperations } from "../../domains/panes/operations.js";
+import type { PanesCommandExitSummary, PanesOpenResult, PanesOperations } from "../../domains/panes/operations.js";
 import { paneCommandRunnerArgv, paneRunSpecsDir } from "../../domains/panes/viewer-command.js";
 import { checkOpenNames } from "./layout.js";
 
-export interface CommandPaneOpContext {
+interface CommandPaneOpContext {
 	mux: MuxContract;
 	getSettings: () => Readonly<PancodeSettings>;
 	getCwd: () => string;
@@ -50,13 +51,34 @@ export interface CommandPaneOpContext {
 }
 
 interface PendingLaunchRecord {
+	name: string;
 	specPath: string;
 	recordPath: string;
 	telemetryCtx: TelemetryContext | undefined;
 }
 
+function parsePaneCommandRecord(
+	raw: unknown,
+): { summary: PanesCommandExitSummary; sandbox: SandboxLaunchRecord | null } | null {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+	const rec = raw as Record<string, unknown>;
+	if (rec.outcome !== "ran" && rec.outcome !== "refused" && rec.outcome !== "launch-failed") return null;
+	if (rec.exitCode !== null && (typeof rec.exitCode !== "number" || !Number.isFinite(rec.exitCode))) return null;
+	if (rec.detail !== undefined && typeof rec.detail !== "string") return null;
+	if (rec.tail !== undefined && typeof rec.tail !== "string") return null;
+	const summary: PanesCommandExitSummary = {
+		outcome: rec.outcome,
+		exitCode: rec.exitCode,
+		...(typeof rec.detail === "string" ? { detail: rec.detail } : {}),
+		...(typeof rec.tail === "string" ? { tail: rec.tail } : {}),
+	};
+	const sandbox = rec.sandbox !== undefined ? parseSandboxLaunchRecord(rec.sandbox) : null;
+	return { summary, sandbox };
+}
+
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 	const pendingRecords = new Map<string, PendingLaunchRecord>();
+	const exitedSummaries = new Map<string, PanesCommandExitSummary>();
 	let unsubPaneGone: (() => void) | null = null;
 
 	const collectLaunchRecord = (paneId: string): void => {
@@ -86,8 +108,11 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			}
 		}
 		try {
-			const parsed = parseSandboxLaunchRecord(JSON.parse(raw));
-			if (parsed !== null) recordSandboxLaunch(parsed, pending.telemetryCtx);
+			const parsed = parsePaneCommandRecord(JSON.parse(raw));
+			if (parsed !== null) {
+				if (parsed.sandbox !== null) recordSandboxLaunch(parsed.sandbox, pending.telemetryCtx);
+				exitedSummaries.set(pending.name.toLowerCase(), parsed.summary);
+			}
 		} catch {
 			// Ignore malformed launch record files.
 		}
@@ -100,7 +125,22 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		}
 	};
 
-	return async function openCommandPane(
+	const getExitedSummary = (name: string): PanesCommandExitSummary | undefined => {
+		const needle = name.trim().toLowerCase();
+		for (const [paneId, pending] of pendingRecords) {
+			if (pending.name.toLowerCase() === needle && existsSync(pending.recordPath)) {
+				collectLaunchRecord(paneId);
+				break;
+			}
+		}
+		return exitedSummaries.get(needle);
+	};
+
+	const forgetExitedSummary = (name: string): void => {
+		exitedSummaries.delete(name.trim().toLowerCase());
+	};
+
+	async function openCommandPane(
 		request: Parameters<PanesOperations["open"]>[0] & { command: string },
 		resolved: {
 			cwd: string;
@@ -174,7 +214,8 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${resolved.name}` };
 			if ("refused" in ref) return { status: "refused", reason: ref.refused };
 			opened = true;
-			trackPendingRecord(ref.paneId, { specPath, recordPath, telemetryCtx: capturedCtx });
+			exitedSummaries.delete(resolved.name.toLowerCase());
+			trackPendingRecord(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: capturedCtx });
 			if (!ctx.mux.list().some((pane) => pane.ref.paneId === ref.paneId)) {
 				collectLaunchRecord(ref.paneId);
 			}
@@ -197,5 +238,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				}
 			}
 		}
-	};
+	}
+
+	return { openCommandPane, getExitedSummary, forgetExitedSummary };
 }

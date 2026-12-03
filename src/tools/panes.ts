@@ -3,7 +3,7 @@
 import { bashSecretValues } from "../core/bash-exec.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { PanesOperations, PanesViewId } from "../domains/panes/operations.js";
+import type { PanesCommandExitSummary, PanesOperations, PanesViewId } from "../domains/panes/operations.js";
 import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PaneInterruptKey } from "../domains/panes/operations.js";
 import {
 	type MuxPanePlacement,
@@ -38,10 +38,15 @@ async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
 	const tabLine = inv.tabs
 		.map((tab) => `${tab.name}${tab.focused ? " [focused]" : ""} (${tab.paneCount} panes)`)
 		.join("; ");
-	const rows = inv.panes.map(
-		(pane) =>
-			`- ${pane.name} (${pane.kind}, tab ${pane.tab}, ${pane.visibility}, ${pane.status}${pane.focused ? ", focused" : ""})`,
-	);
+	const rows = inv.panes.map((pane) => {
+		const statusText =
+			pane.status === "exited" && pane.exit !== undefined
+				? pane.exit.outcome === "ran" && pane.exit.exitCode !== null
+					? `exited (code ${pane.exit.exitCode})`
+					: `exited (${pane.exit.outcome}${pane.exit.exitCode !== null ? `, code ${pane.exit.exitCode}` : ""})`
+				: pane.status;
+		return `- ${pane.name} (${pane.kind}, tab ${pane.tab}, ${pane.visibility}, ${statusText}${pane.focused ? ", focused" : ""})`;
+	});
 	return {
 		kind: "ok",
 		output: [
@@ -79,6 +84,26 @@ function shareCapNote(
 	return placement.stacked ? `${prefix} (stacked under the dock)` : prefix;
 }
 
+function formatExitedCommandOutput(
+	name: string,
+	exit: PanesCommandExitSummary | undefined,
+	secrets: ReadonlyArray<string>,
+): string {
+	if (exit === undefined) return `pane '${name}' has closed or exited`;
+	const header =
+		exit.outcome === "ran"
+			? `pane '${name}' exited (code ${exit.exitCode ?? "?"})`
+			: `pane '${name}' did not run (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
+	const parts = [header];
+	if (exit.detail !== undefined && exit.detail.length > 0) {
+		parts.push(maskCommandOutput(exit.detail, secrets));
+	}
+	if (exit.tail !== undefined && exit.tail.length > 0) {
+		parts.push(`${UNTRUSTED_CONTENT_BANNER}\n--- ${name} last output ---\n${maskCommandOutput(exit.tail, secrets)}`);
+	}
+	return parts.join("\n");
+}
+
 async function handleWaitCommandOutput(
 	deps: PanesToolDeps,
 	target: string,
@@ -100,7 +125,7 @@ async function handleWaitCommandOutput(
 		...(options?.signal ? { signal: options.signal } : {}),
 	});
 	if (waited.status === "matched") {
-		const secrets = await bashSecretValues(options?.shellSandbox?.env.secretNames);
+		const secrets = await bashSecretValues();
 		const text = maskCommandOutput(waited.text, secrets);
 		const matchedLine = waited.matchedLine !== null ? maskCommandOutput(waited.matchedLine, secrets) : null;
 		const output = `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`;
@@ -121,7 +146,10 @@ async function handleWaitCommandOutput(
 		return { kind: "error", message: `panes: the wait on '${waited.name}' was cancelled` };
 	}
 	if (waited.status === "gone") {
-		return { kind: "error", message: `panes: pane '${waited.target}' has closed or exited` };
+		return {
+			kind: "error",
+			message: `panes: ${formatExitedCommandOutput(waited.target, waited.exit, await bashSecretValues())}`,
+		};
 	}
 	if (waited.status === "not-found") {
 		return { kind: "error", message: `panes: no pane matches '${waited.target}'` };
@@ -164,21 +192,11 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "open") {
-				if (args.command !== undefined && typeof args.command !== "string") {
+				const hasCommand = args.command !== undefined;
+				if (hasCommand && typeof args.command !== "string") {
 					return { kind: "error", message: "panes: command must be text" };
 				}
-				if (args.command !== undefined && args.view !== undefined) {
-					return { kind: "error", message: "panes: specify either command or view, not both" };
-				}
-				const hasCommand = typeof args.command === "string";
-				if (hasCommand) {
-					if ((args.command as string).trim().length === 0) {
-						return { kind: "error", message: "panes: command cannot be empty" };
-					}
-					if (typeof args.name !== "string" || args.name.trim().length === 0) {
-						return { kind: "error", message: "panes: action=open with command requires name" };
-					}
-				} else {
+				if (!hasCommand) {
 					const view = typeof args.view === "string" ? args.view : "";
 					if (!(PANES_VIEWS as ReadonlyArray<string>).includes(view)) {
 						return {
@@ -186,6 +204,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							message: `panes: action=open requires view, one of ${PANES_VIEWS.join(", ")}`,
 						};
 					}
+				}
+				if (args.view !== undefined && typeof args.view !== "string") {
+					return { kind: "error", message: "panes: view must be text" };
 				}
 				if (args.name !== undefined && typeof args.name !== "string") {
 					return { kind: "error", message: "panes: name must be text" };
@@ -206,7 +227,8 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: share must be a number" };
 				}
 				const result = await deps.panes.open({
-					...(hasCommand ? { command: args.command as string } : { view: args.view as PanesViewId }),
+					...(hasCommand ? { command: args.command as string } : {}),
+					...(typeof args.view === "string" ? { view: args.view as PanesViewId } : {}),
 					...(typeof args.name === "string" ? { name: args.name } : {}),
 					...(typeof args.where === "string" ? { where: args.where as MuxPanePlacement } : {}),
 					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
@@ -481,20 +503,14 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "wait", name: result.label, state: result.state, timedOut: true },
 					};
 				}
-				if (result.status === "gone") return { kind: "error", message: `panes: ${result.target} has closed` };
-				if (result.status === "not-found") {
-					const inv = await deps.panes.inventory();
-					const lower = target.toLowerCase();
-					const cmdPane = inv.panes.find((pane) => pane.kind === "command" && pane.name.toLowerCase() === lower);
-					if (cmdPane !== undefined) {
-						return {
-							kind: "error",
-							message:
-								cmdPane.status === "exited"
-									? `panes: pane '${cmdPane.name}' has closed or exited`
-									: `panes: waiting on command pane '${cmdPane.name}' requires match or regex`,
-						};
-					}
+				if (result.status === "gone") {
+					return {
+						kind: "error",
+						message:
+							result.exit !== undefined
+								? `panes: ${formatExitedCommandOutput(result.target, result.exit, await bashSecretValues())}`
+								: `panes: ${result.target} has closed`,
+					};
 				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
 			}
@@ -503,7 +519,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const lines = typeof args.lines === "number" ? args.lines : undefined;
 				const cmdRead = await deps.panes.readCommand(target, lines);
 				if (cmdRead.status === "read") {
-					const text = maskCommandOutput(cmdRead.text, await bashSecretValues(options?.shellSandbox?.env.secretNames));
+					const text = maskCommandOutput(cmdRead.text, await bashSecretValues());
 					return {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${cmdRead.name}${cmdRead.truncated ? ", truncated" : ""} ---\n${text}`,
@@ -511,6 +527,19 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					};
 				}
 				if (cmdRead.status === "gone") {
+					if (cmdRead.exit !== undefined) {
+						return {
+							kind: "ok",
+							output: formatExitedCommandOutput(cmdRead.target, cmdRead.exit, await bashSecretValues()),
+							details: {
+								action: "read",
+								name: cmdRead.target,
+								exited: true,
+								outcome: cmdRead.exit.outcome,
+								exitCode: cmdRead.exit.exitCode,
+							},
+						};
+					}
 					return { kind: "error", message: `panes: pane '${cmdRead.target}' has closed or exited` };
 				}
 				if (cmdRead.status === "refused" || cmdRead.status === "unavailable") {

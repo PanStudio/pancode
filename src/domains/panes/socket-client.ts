@@ -146,7 +146,7 @@ interface MuxPaneWaitRequest {
 	signal?: AbortSignal;
 }
 
-export interface MuxPaneWaitResult {
+interface MuxPaneWaitResult {
 	matchedLine: string | null;
 	read: MuxPaneRead;
 }

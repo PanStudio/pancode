@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resetXdgCache } from "../core/xdg.js";
 
-export type CliDirRole = "config" | "data" | "state" | "cache";
+type CliDirRole = "config" | "data" | "state" | "cache";
 export type CliDirs = Partial<Record<CliDirRole, string>>;
 
 const CLI_DIR_FLAGS: Record<string, CliDirRole> = {
@@ -32,24 +32,15 @@ export function parseCliDirFlag(
 	return { role, value: next };
 }
 
-/** Pin resolved parent PanCode directories into `process.env` and return a restore callback. */
-export function applyCliDirs(dirs: CliDirs | undefined): () => void {
-	if (dirs === undefined) return () => {};
-	const saved: Array<[string, string | undefined]> = [];
+/** Pin resolved parent PanCode directories into `process.env`. */
+export function applyCliDirs(dirs: CliDirs | undefined): void {
+	if (dirs === undefined) return;
+	let changed = false;
 	for (const role of ["config", "data", "state", "cache"] as const) {
 		const value = dirs[role];
 		if (value === undefined) continue;
-		const envKey = CLI_DIR_ENV[role];
-		saved.push([envKey, process.env[envKey]]);
-		process.env[envKey] = value;
+		process.env[CLI_DIR_ENV[role]] = value;
+		changed = true;
 	}
-	if (saved.length === 0) return () => {};
-	resetXdgCache();
-	return () => {
-		for (const [envKey, prev] of saved) {
-			if (prev === undefined) Reflect.deleteProperty(process.env, envKey);
-			else process.env[envKey] = prev;
-		}
-		resetXdgCache();
-	};
+	if (changed) resetXdgCache();
 }

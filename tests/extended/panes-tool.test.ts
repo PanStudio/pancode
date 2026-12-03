@@ -35,7 +35,7 @@ import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { AUTONOMY_CEILING_ENV, setToolEnvAutonomy, setToolEnvBoardFacts } from "../../src/core/tool-env-controls.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../src/core/untrusted-content.js";
-import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { resetXdgCache, resolvePancodeDirs } from "../../src/core/xdg.js";
 import type { DispatchSnapshot } from "../../src/domains/dispatch/contract.js";
 import type { MuxContract } from "../../src/domains/panes/contract.js";
 import { createPaneRegistry } from "../../src/domains/panes/pane-registry.js";
@@ -124,7 +124,12 @@ function fakeMux(
 		parkedTabNames: () => [],
 		parkedPaneIdsForTab: () => [],
 		exitedPanes: () => exitedPanes,
-		forgetExited: () => false,
+		forgetExited: (name: string) => {
+			const idx = exitedPanes.findIndex((entry) => entry.name.toLowerCase() === name.trim().toLowerCase());
+			if (idx < 0) return false;
+			exitedPanes.splice(idx, 1);
+			return true;
+		},
 		liveSnapshot: async () => null,
 		async waitForPaneOutput(
 			paneId: string,
@@ -192,9 +197,19 @@ function fakeMux(
 		openRequests,
 		waitRequests,
 		readRequests,
-		emitPaneGone(paneId: string) {
-			const record = records.find((entry) => entry.ref.paneId === paneId);
+		emitPaneGone(paneId: string, opts?: { exited?: boolean }) {
+			const idx = records.findIndex((entry) => entry.ref.paneId === paneId);
+			if (idx < 0) return;
+			const record = records[idx];
 			if (!record) return;
+			if (opts?.exited) {
+				records.splice(idx, 1);
+				exitedPanes.push({
+					name: record.name ?? record.label,
+					kind: record.kind ?? (record.purpose === "utility" ? "utility" : "view"),
+					tabName: "main",
+				});
+			}
 			for (const handler of [...goneHandlers]) handler(record);
 		},
 	};
@@ -758,26 +773,70 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			ok(parsed.shellSandbox.egress.grants.origins.includes("registry.npmjs.org:443"));
 			ok(parsed.shellSandbox.egress.grants.origins.includes("api.example.com:443"));
 
-			// Simulate runner persisting its companion launch record and exiting.
-			writeFileSync(
-				recordPath,
-				JSON.stringify({
-					caller: "main",
-					launcher: "shell",
-					confinement: "sandboxed",
-					why: "main-policy",
-					backend: "bwrap",
+			// Simulate runner persisting its companion exit + launch record and exiting.
+			const prevSecret = process.env.PANCODE_EXIT_TEST_API_KEY;
+			const exitSecret = "sk-exit-tail-secret-4455667788";
+			process.env.PANCODE_EXIT_TEST_API_KEY = exitSecret;
+			try {
+				writeFileSync(
+					recordPath,
+					JSON.stringify({
+						outcome: "ran",
+						exitCode: 2,
+						tail: `starting server\nerror: bad port token=${exitSecret}`,
+						sandbox: {
+							caller: "main",
+							launcher: "shell",
+							confinement: "sandboxed",
+							why: "main-policy",
+							backend: "bwrap",
+							outcome: "ran",
+							exitCode: 2,
+							network: { mode: "proxied", observed: true },
+						},
+					}),
+					{ mode: 0o600 },
+				);
+				f.emitPaneGone("p1", { exited: true });
+				strictEqual(existsSync(recordPath), false);
+				strictEqual(events.length, 1);
+				strictEqual(events[0]?.confinement, "sandboxed");
+				strictEqual(events[0]?.exitCode, 2);
+
+				// Exited command pane reports exit code in list, wait (with and without match), and read (masked under banner).
+				const listed = output(await f.call({ action: "list" }));
+				match(listed, /- server \(command, tab main, parked, exited \(code 2\)\)/);
+
+				const waitMsg = errorMessage(await f.call({ action: "wait", target: "server", match: "ready" }));
+				match(waitMsg, /pane 'server' exited \(code 2\)/);
+				ok(waitMsg.includes(UNTRUSTED_CONTENT_BANNER));
+				ok(waitMsg.includes("error: bad port token="));
+				strictEqual(waitMsg.includes(exitSecret), false, "secret in exited tail must be masked in wait");
+
+				const waitNoMatchMsg = errorMessage(await f.call({ action: "wait", target: "server" }));
+				match(waitNoMatchMsg, /pane 'server' exited \(code 2\)/);
+
+				const readRes = await f.call({ action: "read", target: "server" });
+				const readOut = output(readRes);
+				match(readOut, /pane 'server' exited \(code 2\)/);
+				ok(readOut.includes(UNTRUSTED_CONTENT_BANNER));
+				ok(readOut.includes("error: bad port token="));
+				strictEqual(readOut.includes(exitSecret), false, "secret in exited tail must be masked in read");
+				deepStrictEqual(readRes.kind === "ok" ? readRes.details : null, {
+					action: "read",
+					name: "server",
+					exited: true,
 					outcome: "ran",
-					exitCode: 0,
-					network: { mode: "proxied", observed: true },
-				}),
-				{ mode: 0o600 },
-			);
-			f.emitPaneGone("p1");
-			strictEqual(existsSync(recordPath), false);
-			strictEqual(events.length, 1);
-			strictEqual(events[0]?.confinement, "sandboxed");
-			strictEqual(events[0]?.exitCode, 0);
+					exitCode: 2,
+				});
+
+				// Closing the exited pane clears both exitedPanes and its cached summary.
+				strictEqual((await f.call({ action: "close", target: "server" })).kind, "ok");
+				match(errorMessage(await f.call({ action: "read", target: "server" })), /no handoff pane matches 'server'/);
+			} finally {
+				if (prevSecret === undefined) delete process.env.PANCODE_EXIT_TEST_API_KEY;
+				else process.env.PANCODE_EXIT_TEST_API_KEY = prevSecret;
+			}
 		} finally {
 			unsub();
 			setToolEnvAutonomy(null, null);
@@ -897,6 +956,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 		const stateDir = join(root, "state");
 		const runsDir = paneRunSpecsDir(stateDir);
 		mkdirSync(runsDir, { recursive: true });
+		const prevStateDir = process.env.PANCODE_STATE_DIR;
 		try {
 			const serialized = serializeMainSandboxPolicy(samplePolicy());
 			const restored = deserializeMainSandboxPolicy(JSON.parse(JSON.stringify(serialized)));
@@ -918,15 +978,22 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 
 			// 2. UUID file outside runs dir is never deleted.
 			const outsideUuid = join(root, `${randomUUID()}.json`);
-			writeFileSync(outsideUuid, '{"command":"echo hi","cwd":"/"}', { mode: 0o600 });
+			writeFileSync(
+				outsideUuid,
+				JSON.stringify({ command: "exit 0", cwd: root, shellSandbox: serializeMainSandboxPolicy(samplePolicy()) }),
+				{ mode: 0o600 },
+			);
+			if (process.platform !== "win32") chmodSync(outsideUuid, 0o600);
 			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, outsideUuid]), 1);
 			strictEqual(existsSync(outsideUuid), true);
 
-			// 3. Symlink inside runs dir is refused without deleting target or link.
+			// 3. Symlink inside runs dir pointing to a valid 0600 spec is rejected via O_NOFOLLOW without deleting either.
+			//    Removing O_NOFOLLOW would follow the symlink to the valid spec, unlink linkPath, and run `exit 0`.
 			const linkPath = join(runsDir, `${randomUUID()}.json`);
 			symlinkSync(outsideUuid, linkPath);
 			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, linkPath]), 1);
-			strictEqual(existsSync(outsideUuid), true);
+			strictEqual(existsSync(linkPath), true, "O_NOFOLLOW refusal must not unlink the symlink");
+			strictEqual(existsSync(outsideUuid), true, "O_NOFOLLOW refusal must not unlink the symlink target");
 
 			// 4. Non-0600 file inside runs dir is refused without deleting it (POSIX).
 			if (process.platform !== "win32") {
@@ -947,6 +1014,9 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			// 6. `pancode panes _run --help` prints help and exits 0 without touching files.
 			strictEqual(await runPanesCommand(["_run", "--help"]), 0);
 		} finally {
+			if (prevStateDir === undefined) delete process.env.PANCODE_STATE_DIR;
+			else process.env.PANCODE_STATE_DIR = prevStateDir;
+			resetXdgCache();
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
@@ -963,6 +1033,9 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 		mkdirSync(outsideDir, { recursive: true });
 		mkdirSync(factsDir, { recursive: true });
 		const prevCeiling = process.env[AUTONOMY_CEILING_ENV];
+		const prevPin = process.env.PANCODE_YOLO_CONFINEMENT;
+		const prevDepth = process.env.PANCODE_EXTENSION_RUN_DEPTH;
+		const prevStateDir = process.env.PANCODE_STATE_DIR;
 		process.env[AUTONOMY_CEILING_ENV] = "default";
 		try {
 			const avail = sandboxAvailability();
@@ -975,6 +1048,7 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			const policy = mainSandboxPolicy({ workspace: workDir, scratchRoots: [] });
 			const cmd = [
 				`printf '%s|%s|%s|%s|%s\\n' "$PANCODE_AUTONOMY_CEILING" "$PANCODE_YOLO_CONFINEMENT" "$PANCODE_EXTENSION_RUN_DEPTH" "$PANCODE_BOARD_FACTS" "$PANCODE_STATE_DIR" > "${outFile}"`,
+				`echo "LAST_OUTPUT_LINE"`,
 				`touch "${escapedFile}" 2>/dev/null || true`,
 				"exit 7",
 			].join("; ");
@@ -1003,16 +1077,29 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			strictEqual(existsSync(escapedFile), false);
 			strictEqual(existsSync(recordPath), true);
 			const rec = JSON.parse(readFileSync(recordPath, "utf8")) as {
-				confinement: string;
 				outcome: string;
 				exitCode: number;
+				tail?: string;
+				sandbox?: { confinement: string; outcome: string; exitCode: number };
 			};
-			strictEqual(rec.confinement, "sandboxed");
 			strictEqual(rec.outcome, "ran");
 			strictEqual(rec.exitCode, 7);
+			ok(rec.tail?.includes("LAST_OUTPUT_LINE"), `expected LAST_OUTPUT_LINE in tail: ${rec.tail}`);
+			strictEqual(rec.sandbox?.confinement, "sandboxed");
+			strictEqual(rec.sandbox?.outcome, "ran");
+			strictEqual(rec.sandbox?.exitCode, 7);
 		} finally {
+			setToolEnvAutonomy(null, null);
+			setToolEnvBoardFacts(null);
 			if (prevCeiling === undefined) delete process.env[AUTONOMY_CEILING_ENV];
 			else process.env[AUTONOMY_CEILING_ENV] = prevCeiling;
+			if (prevPin === undefined) delete process.env.PANCODE_YOLO_CONFINEMENT;
+			else process.env.PANCODE_YOLO_CONFINEMENT = prevPin;
+			if (prevDepth === undefined) delete process.env.PANCODE_EXTENSION_RUN_DEPTH;
+			else process.env.PANCODE_EXTENSION_RUN_DEPTH = prevDepth;
+			if (prevStateDir === undefined) delete process.env.PANCODE_STATE_DIR;
+			else process.env.PANCODE_STATE_DIR = prevStateDir;
+			resetXdgCache();
 			rmSync(root, { recursive: true, force: true });
 		}
 	});

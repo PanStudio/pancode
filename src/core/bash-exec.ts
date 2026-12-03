@@ -747,15 +747,34 @@ export function killLiveCommandGroups(): void {
 
 type ReadyContainedLaunch = Extract<ReturnType<typeof planContainedLaunch>, { kind: "ready" }>;
 
+const INHERIT_TAIL_MAX_CHARS = 8192;
+
 function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | undefined): Promise<BashCommandResult> {
 	return new Promise<BashCommandResult>((deliver) => {
 		let settled = false;
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(cwd === undefined ? {} : { cwd }),
 			env: contained.spawnEnv,
-			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
+			stdio: contained.stdio(["inherit", "pipe", "pipe"]),
 		});
 		contained.attach(child);
+
+		let tail = "";
+		const appendTail = (text: string): void => {
+			if (text.length === 0) return;
+			tail += text;
+			if (tail.length > INHERIT_TAIL_MAX_CHARS) tail = tail.slice(-INHERIT_TAIL_MAX_CHARS);
+		};
+		const stdoutDecoder = new StringDecoder("utf8");
+		const stderrDecoder = new StringDecoder("utf8");
+		child.stdout?.on("data", (chunk: Buffer) => {
+			process.stdout.write(chunk);
+			appendTail(stdoutDecoder.write(chunk));
+		});
+		child.stderr?.on("data", (chunk: Buffer) => {
+			process.stderr.write(chunk);
+			appendTail(stderrDecoder.write(chunk));
+		});
 
 		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
 		for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -775,11 +794,6 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
 			contained.closeEgress();
 		};
-		const deliverPrinted = (final: BashCommandResult): void => {
-			if (final.stderr !== "") process.stderr.write(`${final.stderr}\n`);
-			else if (final.resourceNote !== undefined) process.stderr.write(`${final.resourceNote}\n`);
-			deliver(final);
-		};
 
 		child.once("error", (error) => {
 			if (settled) return;
@@ -787,7 +801,7 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 			cleanup();
 			const scopedFailure = contained.scopedSpawnError(error.message, notSpawnedResult);
 			if (scopedFailure !== null) {
-				deliverPrinted(scopedFailure);
+				deliver(scopedFailure);
 				return;
 			}
 			contained.settleAndDeliver(
@@ -804,14 +818,16 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 				},
 				{ outcome: "launch-failed", exitCode: null },
 				notSpawnedResult,
-				deliverPrinted,
+				deliver,
 			);
 		});
 
-		child.once("exit", (code, signalName) => {
+		child.once("close", (code, signalName) => {
 			if (settled) return;
 			settled = true;
 			cleanup();
+			appendTail(stdoutDecoder.end());
+			appendTail(stderrDecoder.end());
 			const error =
 				code === 0 && signalName === null
 					? null
@@ -824,18 +840,18 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 			contained.settleAndDeliver(
 				{
 					error,
-					stdout: "",
+					stdout: tail,
 					stderr: "",
 					exitCode: code,
 					signal: signalName,
 					aborted: false,
 					timedOut: false,
 					outputCapped: false,
-					outputBytes: 0,
+					outputBytes: Buffer.byteLength(tail, "utf8"),
 				},
 				{ outcome: "ran", exitCode: code },
 				notSpawnedResult,
-				deliverPrinted,
+				deliver,
 			);
 		});
 	});
@@ -846,7 +862,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	if (shell === null) {
 		const message =
 			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)";
-		if (options.stdio === "inherit") process.stderr.write(`${message}\n`);
 		return notSpawnedResult(message);
 	}
 	const plan = await bashSpawnPlan();
@@ -880,7 +895,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		},
 	});
 	if (contained.kind === "refused") {
-		if (options.stdio === "inherit") process.stderr.write(`${contained.message}\n`);
 		return {
 			...notSpawnedResult(contained.message),
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),

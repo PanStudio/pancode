@@ -298,21 +298,14 @@ export function captureToolControlEnv(): Record<string, string> {
 
 /**
  * Apply captured tool-control environment variables using the same only-tighten rule as
- * {@link applyToolEnvControls}, returning a cleanup function that restores `process.env`
- * and the registered live-state callbacks.
+ * {@link applyToolEnvControls}.
  */
-export function applyInheritedToolControlEnv(controlEnv: Readonly<Record<string, string>>): () => void {
-	const prevCeiling = process.env[AUTONOMY_CEILING_ENV];
-	const prevPin = process.env[YOLO_CONFINEMENT_PIN_ENV];
-	const prevDepth = process.env[EXTENSION_RUN_DEPTH_ENV];
-	const prevAutonomy = toolEnvAutonomy;
-	const prevContainedYolo = toolEnvContainedYolo;
-	const prevBoardFacts = toolEnvBoardFacts;
-
-	const inheritedCeiling = prevCeiling !== undefined && prevCeiling !== "" ? prevCeiling : undefined;
+export function applyInheritedToolControlEnv(controlEnv: Readonly<Record<string, string>>): void {
+	const currentCeiling = process.env[AUTONOMY_CEILING_ENV];
+	const inheritedCeiling = currentCeiling !== undefined && currentCeiling !== "" ? currentCeiling : undefined;
 	const effectiveCeiling = stricterCeiling(inheritedCeiling, controlEnv[AUTONOMY_CEILING_ENV]);
 	const effectivePin = yoloConfinementPinned(process.env) || yoloConfinementPinned(controlEnv);
-	const effectiveDepth = stricterRunDepth(prevDepth, controlEnv[EXTENSION_RUN_DEPTH_ENV]);
+	const effectiveDepth = stricterRunDepth(process.env[EXTENSION_RUN_DEPTH_ENV], controlEnv[EXTENSION_RUN_DEPTH_ENV]);
 
 	if (effectiveCeiling !== undefined) process.env[AUTONOMY_CEILING_ENV] = effectiveCeiling;
 	if (effectivePin) process.env[YOLO_CONFINEMENT_PIN_ENV] = "contained";
@@ -324,18 +317,4 @@ export function applyInheritedToolControlEnv(controlEnv: Readonly<Record<string,
 	if (boardFacts !== undefined && boardFacts.length > 0) {
 		setToolEnvBoardFacts(() => boardFacts);
 	}
-
-	return () => {
-		toolEnvAutonomy = prevAutonomy;
-		toolEnvContainedYolo = prevContainedYolo;
-		toolEnvBoardFacts = prevBoardFacts;
-		for (const [key, value] of [
-			[AUTONOMY_CEILING_ENV, prevCeiling],
-			[YOLO_CONFINEMENT_PIN_ENV, prevPin],
-			[EXTENSION_RUN_DEPTH_ENV, prevDepth],
-		] as const) {
-			if (value === undefined) Reflect.deleteProperty(process.env, key);
-			else process.env[key] = value;
-		}
-	};
 }

@@ -187,7 +187,7 @@ export function createOperatorScopes(reg: RegistryScope) {
 		if (!hasSandbox) {
 			return { refused: "command panes require the OS sandbox, which is not available on this host" };
 		}
-		const policy = shellSandboxPolicy(
+		return shellSandboxPolicy(
 			{
 				workspace,
 				scratchRoots: effectiveScratchRoots(deps.scratchRoots?.() ?? [], workspace),
@@ -195,9 +195,6 @@ export function createOperatorScopes(reg: RegistryScope) {
 			},
 			undefined,
 		);
-		if (policy.egress === undefined) return policy;
-		const { ask: _ask, ...rest } = policy.egress;
-		return { ...policy, egress: rest };
 	};
 	/**
 	 * True yolo for this registry's calls (#407): the operator's session at

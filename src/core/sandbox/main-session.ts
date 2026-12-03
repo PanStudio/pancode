@@ -299,7 +299,7 @@ interface SerializedMainEgressPlan extends Omit<EgressBridgePlan, "ask" | "grant
  * the session's already-granted origins at pane-open time. Any ungranted origin fails closed with `denyHint`
  * rather than parking an interactive approval card.
  */
-export type SerializedMainSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
+type SerializedMainSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
 	egress?: SerializedMainEgressPlan;
 };
 

@@ -146,6 +146,13 @@ export interface PanesInventoryTab {
 	paneCount: number;
 }
 
+export interface PanesCommandExitSummary {
+	outcome: "ran" | "refused" | "launch-failed";
+	exitCode: number | null;
+	detail?: string;
+	tail?: string;
+}
+
 export interface PanesInventoryPane {
 	name: string;
 	kind: MuxPaneKind;
@@ -153,6 +160,7 @@ export interface PanesInventoryPane {
 	visibility: "visible" | "parked";
 	status: "running" | "exited";
 	focused: boolean;
+	exit?: PanesCommandExitSummary;
 }
 
 export interface PanesFullInventory {
@@ -362,22 +370,23 @@ export type PanesWaitResult =
 	/** `state` is the last reading, which may be `unknown` or `unrecognized`; nothing is known to have finished. */
 	| { status: "timed-out"; paneId: string; label: string; state: string }
 	| { status: "cancelled"; paneId: string; label: string }
-	| { status: "gone"; target: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
 	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type PanesOutputWaitResult =
 	| { status: "matched"; name: string; matchedLine: string | null; text: string; truncated: boolean }
 	| { status: "timed-out"; name: string }
 	| { status: "cancelled"; name: string }
-	| { status: "gone"; target: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 export type PanesCommandReadResult =
 	| { status: "read"; name: string; text: string; truncated: boolean }
-	| { status: "gone"; target: string }
+	| { status: "gone"; target: string; exit?: PanesCommandExitSummary }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };

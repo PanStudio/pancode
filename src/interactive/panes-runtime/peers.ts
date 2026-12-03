@@ -14,6 +14,7 @@ import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef 
 import {
 	PANE_HANDOFF_LABEL_SUFFIX,
 	PANE_INTERRUPT_KEYS,
+	type PanesCommandExitSummary,
 	type PanesOpenResult,
 	type PanesOperations,
 	type PanesReadResult,
@@ -22,6 +23,7 @@ import {
 	panePeerBinary,
 } from "../../domains/panes/operations.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
+import { paneDisplayName } from "./layout.js";
 
 const DEFAULT_READ_LINES = 120;
 const MAX_READ_LINES = 400;
@@ -64,6 +66,7 @@ export interface PanesPeerOperationsContext {
 	openUtility: (
 		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
 	) => Promise<MuxPaneRef | { refused: string } | null>;
+	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
 }
 
 export function createPanesPeerOperations(
@@ -257,7 +260,28 @@ export function createPanesPeerOperations(
 		async wait(target: string, options = {}): Promise<PanesWaitResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), target);
-			if (!match) return { status: "not-found", target };
+			if (!match) {
+				const needle = target.trim().toLowerCase();
+				if (needle.length > 0) {
+					const cmdPane = ctx.mux
+						.list()
+						.find((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === needle);
+					if (cmdPane) {
+						return {
+							status: "refused",
+							reason: `waiting on command pane '${paneDisplayName(cmdPane)}' requires match or regex`,
+						};
+					}
+					const exited = ctx.mux
+						.exitedPanes()
+						.find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
+					if (exited) {
+						const exit = ctx.getExitedCommandSummary?.(exited.name);
+						return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
+					}
+				}
+				return { status: "not-found", target };
+			}
 			const paneId = match.ref.paneId;
 			const signal = options.signal;
 			const budget = Math.max(1_000, Math.min(MAX_WAIT_MS, Math.trunc(options.timeoutMs ?? DEFAULT_WAIT_MS)));

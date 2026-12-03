@@ -386,6 +386,20 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		return run;
 	};
 
+	const commandPane = createCommandPaneOp({
+		mux: deps.mux,
+		getSettings: deps.getSettings,
+		getCwd: deps.getCwd,
+		...(deps.resolveCommandSandboxPolicy ? { resolveCommandSandboxPolicy: deps.resolveCommandSandboxPolicy } : {}),
+		stateDir,
+		unavailableReason: () => unavailableReason(deps.mux),
+		beginPendingOpen,
+		endPendingOpen: (id) => {
+			pendingOpens.delete(id);
+		},
+		openUtility,
+	});
+
 	const peerOps = createPanesPeerOperations({
 		mux: deps.mux,
 		getSettings: deps.getSettings,
@@ -399,6 +413,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			pendingOpens.delete(id);
 		},
 		openUtility,
+		getExitedCommandSummary: commandPane.getExitedSummary,
 	});
 
 	const docks = async (): Promise<ReadonlyArray<PanesDockReport>> => {
@@ -415,20 +430,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		return reports;
 	};
 
-	const openCommandPane = createCommandPaneOp({
-		mux: deps.mux,
-		getSettings: deps.getSettings,
-		getCwd: deps.getCwd,
-		...(deps.resolveCommandSandboxPolicy ? { resolveCommandSandboxPolicy: deps.resolveCommandSandboxPolicy } : {}),
-		stateDir,
-		unavailableReason: () => unavailableReason(deps.mux),
-		beginPendingOpen,
-		endPendingOpen: (id) => {
-			pendingOpens.delete(id);
-		},
-		openUtility,
-	});
-
 	const layoutOps = createPanesLayoutOperations({
 		mux: deps.mux,
 		unavailableReason: () => unavailableReason(deps.mux),
@@ -437,6 +438,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		getYazi: () => yaziController,
 		getWatch: () => watchController,
 		getBoard: () => boardController,
+		getExitedCommandSummary: commandPane.getExitedSummary,
+		forgetExitedCommandSummary: commandPane.forgetExitedSummary,
 	});
 
 	return {
@@ -536,7 +539,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				}
 				const appliedShare = request.share !== undefined ? clampPaneShare(request.share) : undefined;
 				if (request.command !== undefined) {
-					return await openCommandPane(
+					return await commandPane.openCommandPane(
 						{ ...request, command: request.command },
 						{
 							cwd,
