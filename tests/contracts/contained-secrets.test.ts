@@ -634,6 +634,39 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 		for (const wt of manySiblings) {
 			strictEqual(covers(wideScan.masks, join(wt, "g24", "d2", "d3", "d4", "d5", "d6", "d7", ".env")), true);
 		}
+
+		// 4. Own root or writable scratch root with 600 .env files under exit-1 git never collapses to a
+		// whole-directory mask; enforces masks <= 512 and reports maskLimitHit.
+		const manySecrets = join(root, "many-secrets");
+		mkdirSync(join(manySecrets, "work"), { recursive: true });
+		writeFileSync(join(manySecrets, "work", "out.txt"), "keep\n");
+		for (let i = 0; i < 600; i += 1) {
+			mkdirSync(join(manySecrets, `p${i}`), { recursive: true });
+			writeFileSync(join(manySecrets, `p${i}`, ".env"), `K=${i}\n`);
+		}
+		invalidateWorkspaceSecretScans();
+		const ownOverflow = discoverSecretMasks({ workspaceRoots: [manySecrets], ownRoots: [manySecrets] });
+		strictEqual(ownOverflow.maskLimitHit, true);
+		ok(ownOverflow.masks.length <= 512);
+		strictEqual(
+			ownOverflow.masks.some((m) => m.path === manySecrets),
+			false,
+		);
+		strictEqual(covers(ownOverflow.masks, join(manySecrets, "work", "out.txt")), false);
+
+		invalidateWorkspaceSecretScans();
+		const scratchOverflow = discoverSecretMasks({
+			workspaceRoots: [javaOwn],
+			ownRoots: [javaOwn],
+			scratchRoots: [manySecrets],
+		});
+		strictEqual(scratchOverflow.maskLimitHit, true);
+		ok(scratchOverflow.masks.length <= 512);
+		strictEqual(
+			scratchOverflow.masks.some((m) => m.path === manySecrets),
+			false,
+		);
+		strictEqual(covers(scratchOverflow.masks, join(manySecrets, "work", "out.txt")), false);
 	} finally {
 		process.env.PATH = prevPath;
 	}

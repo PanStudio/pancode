@@ -81,6 +81,12 @@ export function planIsolatedWorkerLaunch(input: IsolatedWorkerLaunchInput): Isol
 			layout === null || taskWorktree === undefined ? [] : taskWorktreeGitWritablePaths(layout, taskWorktree.branch),
 		readableRoots: [...readable, ...input.exposed],
 	};
+	let masks: ReturnType<typeof workerSpawnMasks>;
+	try {
+		masks = workerSpawnMasks(masked, "bwrap", input.cwd);
+	} catch (error) {
+		return { kind: "refused", message: message(error) };
+	}
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;
 	try {
 		invocation = composeWorkerSandboxInvocation(
@@ -88,7 +94,7 @@ export function planIsolatedWorkerLaunch(input: IsolatedWorkerLaunchInput): Isol
 			{ argv: input.command },
 			input.cwd,
 			availability,
-			workerSpawnMasks(masked, "bwrap", input.cwd),
+			masks,
 			true,
 			null,
 			{ extraPorts: [MODEL_ROUTE_PORT, WEB_FETCH_PROXY_PORT] },

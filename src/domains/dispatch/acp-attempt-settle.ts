@@ -298,7 +298,6 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				reportDispatchDiagnostic(`run ${envelope.id}`, new Error("event stream did not drain before run finalization"));
 			}
 			const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
-			const unfinishedTools = snapshotUnfinishedTools(inFlightTools);
 			const evidence: RunTerminationEvidence = {
 				exitCode: result.exitCode,
 				abortedByOperator: activeRun.aborted,
@@ -309,7 +308,6 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				permissionFailure: false,
 				policyDenied: null,
 				stopReason: result.stopReason ?? null,
-				...(unfinishedTools.length > 0 ? { inFlightTools: unfinishedTools } : {}),
 			};
 			const { outcome, detail } = resolveRunOutcome(evidence);
 			// A failure the adapter typed (sign-in, an unoffered model or thinking level, a broken channel) settles

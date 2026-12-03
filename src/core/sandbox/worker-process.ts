@@ -584,36 +584,33 @@ export type SandboxedSpawnPlan =
 
 /** The active worker's own directory roots (excluding siblings), or undefined outside a configured worker sandbox. */
 export function workerSandboxOwnSecretRoots(): string[] | undefined {
-	return active === null ? undefined : workerSecretRoots(active, false);
+	return active === null ? undefined : workerOwnSecretRoots(active);
 }
 
-/**
- * The trees a worker's command can see that hold the run's own files: its
- * directory write roots and its readable roots (cwd, task worktree, parent
- * checkouts), minus Git metadata, which holds no secret file and is large.
- * A task worktree's repository stands for the checkout it was cut from and
- * every worktree linked to it, whatever the repository directory is named (a
- * bare `repo.git`, a submodule's `.git/modules/<name>`): none is bound, but the
- * sandbox reads the whole filesystem, so their untracked secrets are scanned
- * like the worktree's own. Each linked worktree is its own root, so the
- * checkout's walk skips the ones under `.pancode/worktrees` instead of
- * spending its budget on them.
- */
-function workerSecretRoots(policy: WorkerSandboxSpec, includeSiblings = true): string[] {
-	const commonDirs = includeSiblings
-		? new Set(
-				policy.readableRoots.flatMap((root) => {
-					const layout = readTaskWorktreeGitLayout(root);
-					return layout === null ? [] : [layout.commonDir];
-				}),
-			)
-		: [];
+/** The worker's own directory write roots and readable roots, minus Git metadata. */
+function workerOwnSecretRoots(policy: WorkerSandboxSpec): string[] {
 	const roots = [
 		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
 		...policy.readableRoots,
-		...[...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)]),
 	];
 	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
+}
+
+/**
+ * The repository checkouts linked to a worker's task worktree (main checkout and
+ * every sibling worktree): none is bound, but the sandbox reads the whole
+ * filesystem, so their untracked secrets are scanned beside the worker's own.
+ */
+function workerSiblingSecretRoots(policy: WorkerSandboxSpec): string[] {
+	const commonDirs = new Set(
+		policy.readableRoots.flatMap((root) => {
+			const layout = readTaskWorktreeGitLayout(root);
+			return layout === null ? [] : [layout.commonDir];
+		}),
+	);
+	return [
+		...new Set([...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)])),
+	].filter((root) => !root.split(path.sep).includes(".git"));
 }
 
 /**
@@ -699,13 +696,15 @@ export function workerSpawnMasks(
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
+	const ownRoots = workerOwnSecretRoots(policy);
 	const scan = discoverSecretMasks(
-		{ workspaceRoots: workerSecretRoots(policy), ownRoots: workerSecretRoots(policy, false) },
+		{ workspaceRoots: [...ownRoots, ...workerSiblingSecretRoots(policy)], ownRoots },
 		base,
 	);
 	if (scan.maskLimitHit) {
+		const target = scan.overflowRoot ?? cwd;
 		throw new Error(
-			`sandbox: secret mask limit exceeded (${scan.totalMasksRequired ?? scan.masks.length} > ${SECRET_MASK_LIMIT}); refusing to spawn without masking the worker's workspace`,
+			`sandbox: secret mask limit exceeded in ${target} (${scan.totalMasksRequired ?? scan.masks.length} > ${SECRET_MASK_LIMIT}); refusing to spawn without masking the worker's workspace`,
 		);
 	}
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];

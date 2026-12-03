@@ -428,8 +428,10 @@ export function createRegistryRun(reg: RegistryScope) {
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
 					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
-				)
+				) {
+					// Invalidate only own roots so sibling caches survive; a sibling .env created by another process refreshes within 60 s.
 					invalidateWorkspaceSecretScans(workerSandboxOwnSecretRoots());
+				}
 				// A body that delegated to a nested invocation the registry refused
 				// (the gateway calling a denied capability) hands the refusal back
 				// whole, and this call settles as that same blocked verdict: the
