@@ -65,18 +65,80 @@ function readStableRegularFile(filePath: string, inspected: Stats): Buffer {
 	}
 }
 
-function readStableContainedLink(linkPath: string, inspected: Stats, canonicalRoot: string): Buffer {
-	const canonicalTarget = realpathSync(linkPath);
-	if (!isSameOrDescendant(canonicalTarget, canonicalRoot)) {
+const MAX_LINK_HOPS = 40;
+const LINK_SEP = process.platform === "win32" ? /[\\/]/u : /\//u;
+
+function refuseAbsoluteLink(linkPath: string, target: string, canonicalRoot: string): never {
+	if (!isSameOrDescendant(path.resolve(target), canonicalRoot)) {
 		throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
 	}
+	throw new Error(`symbolic link target must be relative: ${linkPath}`);
+}
+
+/**
+ * Walk a symlink step by step from `linkDirCanonical`, checking every intermediate directory and symlink hop against
+ * `canonicalRoot` (item 228). Matches kernel path resolution without mixing `realpathSync` implementations: splits on
+ * `/` only on POSIX (both on win32), requires every middle step to be a directory, bounds symlink hops at 40, and
+ * rejects every absolute link target. Returns the canonical endpoint inside `canonicalRoot`.
+ */
+function walkContainedLink(linkPath: string, linkDirCanonical: string, target: string, canonicalRoot: string): string {
+	if (path.isAbsolute(target)) refuseAbsoluteLink(linkPath, target, canonicalRoot);
+	let current = linkDirCanonical;
+	const stack = target.split(LINK_SEP).reverse();
+	let hops = 0;
+	while (stack.length > 0) {
+		const segment = stack.pop();
+		if (segment === undefined || segment === "" || segment === ".") continue;
+		if (segment === "..") {
+			current = path.dirname(current);
+			if (!isSameOrDescendant(current, canonicalRoot)) {
+				throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+			}
+			continue;
+		}
+		const next = path.join(current, segment);
+		if (!isSameOrDescendant(next, canonicalRoot)) {
+			throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+		}
+		let info: Stats;
+		try {
+			info = lstatSync(next);
+		} catch {
+			throw new Error(`symbolic link is dangling or escapes the extension root: ${linkPath}`);
+		}
+		if (info.isSymbolicLink()) {
+			hops += 1;
+			if (hops > MAX_LINK_HOPS) {
+				throw new Error(`symbolic link escapes the extension root: ${linkPath}`);
+			}
+			const hopTarget = readlinkSync(next);
+			if (path.isAbsolute(hopTarget)) refuseAbsoluteLink(linkPath, hopTarget, canonicalRoot);
+			const hopParts = hopTarget.split(LINK_SEP);
+			for (let i = hopParts.length - 1; i >= 0; i -= 1) stack.push(hopParts[i] as string);
+			continue;
+		}
+		if (stack.length > 0 && !info.isDirectory()) {
+			throw new Error(`symbolic link is dangling or escapes the extension root: ${linkPath}`);
+		}
+		current = next;
+	}
+	return current;
+}
+
+function readStableContainedLink(
+	linkPath: string,
+	linkDirCanonical: string,
+	inspected: Stats,
+	canonicalRoot: string,
+): Buffer {
 	const target = readlinkSync(linkPath);
+	const endpoint = walkContainedLink(linkPath, linkDirCanonical, target, canonicalRoot);
 	const after = lstatSync(linkPath);
 	if (!after.isSymbolicLink() || !sameFileState(inspected, after)) {
 		throw new Error(`symbolic link changed while being hashed: ${linkPath}`);
 	}
-	const canonicalAfter = realpathSync(linkPath);
-	if (canonicalAfter !== canonicalTarget || !isSameOrDescendant(canonicalAfter, canonicalRoot)) {
+	const targetAfter = readlinkSync(linkPath);
+	if (targetAfter !== target || walkContainedLink(linkPath, linkDirCanonical, targetAfter, canonicalRoot) !== endpoint) {
 		throw new Error(`symbolic link changed or escapes the extension root: ${linkPath}`);
 	}
 	return Buffer.from(target, "utf8");
@@ -161,20 +223,25 @@ export function extensionContentDigestWithCapture(
 	const hash = createHash("sha256");
 	const requested = new Set((options.capture ?? []).map((entry) => entry.replaceAll(path.sep, "/")));
 	const captured = new Map<string, Buffer>();
-	const visit = (absolutePath: string, relativePath: string): void => {
+	const visit = (absolutePath: string, relativePath: string, parentCanonicalDir: string): void => {
 		const stat = lstatSync(absolutePath);
 		if (stat.isSymbolicLink()) {
 			if (relativePath === "") {
 				throw new Error(`extension root changed to a symbolic link while being hashed: ${absolutePath}`);
 			}
-			digestFrame(hash, "link", relativePath, readStableContainedLink(absolutePath, stat, canonicalRoot));
+			digestFrame(
+				hash,
+				"link",
+				relativePath,
+				readStableContainedLink(absolutePath, parentCanonicalDir, stat, canonicalRoot),
+			);
 			return;
 		}
 		if (stat.isDirectory()) {
 			digestFrame(hash, "directory", relativePath);
 			const { canonicalDirectory, entries } = readStableDirectory(absolutePath, stat, canonicalRoot);
 			for (const entry of entries) {
-				visit(path.join(absolutePath, entry), relativePath ? path.join(relativePath, entry) : entry);
+				visit(path.join(absolutePath, entry), relativePath ? path.join(relativePath, entry) : entry, canonicalDirectory);
 			}
 			assertStableDirectory(absolutePath, stat, canonicalDirectory, canonicalRoot, entries);
 			return;
@@ -191,7 +258,7 @@ export function extensionContentDigestWithCapture(
 		}
 		throw new Error(`unsupported filesystem entry in extension: ${absolutePath}`);
 	};
-	visit(resolvedRoot, "");
+	visit(resolvedRoot, "", canonicalRoot);
 	return { digest: hash.digest("hex"), captured };
 }
 

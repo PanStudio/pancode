@@ -177,6 +177,18 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	const scope = options.scope ?? "user";
 	const cwd = options.cwd ?? process.cwd();
 	const source = path.resolve(sourcePath);
+	if (!lexists(source)) return refusal("extension manifest not found", source);
+	// Hash and verify portable symlink containment BEFORE reading the manifest or staging, so an escaping
+	// manifest symlink is never read and no absolute or escaping link ever reaches `cpSync` (item 228).
+	let sourceDigest: string;
+	try {
+		sourceDigest = extensionContentDigest(source);
+	} catch (error) {
+		return refusal(
+			`extension source cannot be verified: ${error instanceof Error ? error.message : String(error)}`,
+			source,
+		);
+	}
 	const candidate = loadManifestFromRoot(source);
 	if (!candidate.manifest || !candidate.valid) return { diagnostics: candidate.diagnostics };
 	const manifest = candidate.manifest;
@@ -187,17 +199,6 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		return refusal("extension source does not match the pinned identity or version");
 	const redirected = managedBaseError(scope, cwd);
 	if (redirected) return refusal(redirected);
-	// The source is hashed before anything is staged, so a hard link, a special file or an
-	// escaping link stops here and the managed directory never sees it.
-	let sourceDigest: string;
-	try {
-		sourceDigest = extensionContentDigest(source);
-	} catch (error) {
-		return refusal(
-			`extension source cannot be verified: ${error instanceof Error ? error.message : String(error)}`,
-			source,
-		);
-	}
 	if (options.expectedDigest !== undefined && sourceDigest !== options.expectedDigest)
 		return refusal("extension source does not match the pinned full-tree digest");
 	if (lexists(path.join(source, "state.json")))
@@ -268,6 +269,9 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		if (scope === "user") pancodeConfigDir();
 		makeDirectorySync(parent);
 		cpSync(source, stagingRoot, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+		// Verify staged symlink containment and digest BEFORE parsing the staged manifest (item 228).
+		if (extensionContentDigest(stagingRoot) !== sourceDigest)
+			throw new Error("staged extension differs from the verified source tree");
 		const stagedCandidate = loadManifestFromRoot(stagingRoot);
 		if (!stagedCandidate.valid || !stagedCandidate.manifest) {
 			const reasons = stagedCandidate.diagnostics.map((diagnostic) => diagnostic.message).join("; ");
@@ -280,11 +284,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		const stagedEnvelope = stagedManifest.runtimeV2
 			? envelopeDigestOf(capabilityEnvelope(stagedManifest.runtimeV2, stagedManifest.plugin))
 			: undefined;
-		if (
-			extensionContentDigest(stagingRoot) !== sourceDigest ||
-			stagedManifest.version !== manifest.version ||
-			stagedEnvelope !== envelope
-		)
+		if (stagedManifest.version !== manifest.version || stagedEnvelope !== envelope)
 			throw new Error("staged extension differs from the verified source tree");
 		if (extensionContentDigest(source) !== sourceDigest) throw new Error("extension source changed while staging");
 		assertUnchangedInstallState(EXTENSION_STATE, scope, cwd, stateResult.bytes);
