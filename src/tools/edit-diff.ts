@@ -419,14 +419,62 @@ function resolveMatch(content: string, oldText: string, newText: string, cache: 
 	return findIndentationRelaxedMatch(content, oldText, newText, cache);
 }
 
-function notFoundError(path: string, editIndex: number, totalEdits: number): Error {
+function clipCodePoints(text: string, max = 80): string {
+	if (text.length <= max) return text;
+	const points = Array.from(text.slice(0, max * 2 + 2));
+	return points.length > max ? `${points.slice(0, max - 3).join("")}...` : text;
+}
+
+function notFoundHint(content: string, oldText: string): string {
+	const oldLines = oldText
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	const wanted = new Set(oldLines);
+	if (wanted.size === 0) return "";
+	let minLen = Number.POSITIVE_INFINITY;
+	for (const line of wanted) if (line.length < minLen) minLen = line.length;
+	const found = new Map<string, { end: number; lineNo: number }>();
+	for (let start = 0, lineNo = 1; start <= content.length; lineNo += 1) {
+		const nl = content.indexOf("\n", start);
+		const end = nl === -1 ? content.length : nl;
+		if (end - start >= minLen) {
+			const trimmed = content.slice(start, end).trim();
+			if (wanted.has(trimmed) && !found.has(trimmed)) {
+				found.set(trimmed, { end, lineNo });
+				if (found.size === wanted.size) break;
+			}
+		}
+		if (nl === -1) break;
+		start = nl + 1;
+	}
+	const missIdx = oldLines.findIndex((line) => !found.has(line));
+	if (missIdx === -1) return "";
+	let closest = "";
+	const prev = missIdx > 0 ? found.get(oldLines[missIdx - 1] ?? "") : undefined;
+	for (let nl = prev?.end ?? content.length, lineNo = prev?.lineNo ?? 0; nl < content.length; ) {
+		const start = nl + 1;
+		lineNo += 1;
+		nl = content.indexOf("\n", start);
+		const trimmed = content.slice(start, nl === -1 ? content.length : nl).trim();
+		if (trimmed.length > 0) {
+			closest = ` (closest: line ${lineNo}: ${JSON.stringify(clipCodePoints(trimmed))})`;
+			break;
+		}
+		if (nl === -1) break;
+	}
+	return ` First missing line: ${JSON.stringify(clipCodePoints(oldLines[missIdx] ?? ""))}${closest}.`;
+}
+
+function notFoundError(path: string, editIndex: number, totalEdits: number, content: string, oldText: string): Error {
+	const hint = notFoundHint(content, oldText);
 	if (totalEdits === 1) {
 		return new Error(
-			`Could not find the exact text in ${path}. The old text must match exactly including all whitespace and newlines.`,
+			`Could not find the exact text in ${path}. The old text must match exactly including all whitespace and newlines.${hint}`,
 		);
 	}
 	return new Error(
-		`Could not find edits[${editIndex}] in ${path}. The oldText must match exactly including all whitespace and newlines.`,
+		`Could not find edits[${editIndex}] in ${path}. The oldText must match exactly including all whitespace and newlines.${hint}`,
 	);
 }
 
@@ -468,7 +516,7 @@ export function applyEditsToNormalizedContent(
 		const edit = normalizedEdits[i];
 		if (!edit) continue;
 		const match = resolveMatch(baseContent, edit.oldText, edit.newText, matchCache);
-		if (!match.found) throw notFoundError(path, i, normalizedEdits.length);
+		if (!match.found) throw notFoundError(path, i, normalizedEdits.length, baseContent, edit.oldText);
 		if (match.occurrences > 1) throw duplicateError(path, i, normalizedEdits.length, match.occurrences);
 		matchedEdits.push({
 			editIndex: i,

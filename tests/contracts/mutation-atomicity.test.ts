@@ -221,6 +221,33 @@ describe("atomic file mutations", () => {
 		strictEqual(readFileSync(target, "utf8"), "fuzzy\n");
 	});
 
+	it("names the first missing oldText line and closest file line when edit fails to match (277)", async () => {
+		writeFileSync(
+			target,
+			"function alpha() {\n\treturn computeTotal(items, true);\n}\n\nfunction beta() {\n\treturn 2;\n}\n",
+		);
+		const miss = await editTool.run({
+			path: target,
+			edits: [{ oldText: "function alpha() {\n\treturn computeTotal(items, false);\n}", newText: "x" }],
+		});
+		strictEqual(miss.kind, "error");
+		if (miss.kind === "error") {
+			match(miss.message, /First missing line: "return computeTotal\(items, false\);"/u);
+			match(miss.message, /closest: line 2: "return computeTotal\(items, true\);"/u);
+		}
+		// Blank lines after the anchor are skipped, and clipping preserves surrogate pairs (277 r1).
+		writeFileSync(target, "function alpha() {\n\n\n\treturn 42;\n}\n");
+		const skippedBlank = await editTool.run({
+			path: target,
+			edits: [{ oldText: `function alpha() {\n${"🎉".repeat(100)}`, newText: "x" }],
+		});
+		strictEqual(skippedBlank.kind, "error");
+		if (skippedBlank.kind === "error") {
+			match(skippedBlank.message, new RegExp(`First missing line: "${"🎉".repeat(77)}\\.\\.\\."`, "u"));
+			match(skippedBlank.message, /closest: line 4: "return 42;"/u);
+		}
+	});
+
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
 		const notebook = join(scratch.dir, "eda.ipynb");
 		const output = { output_type: "stream", name: "stdout", text: ["MAE 35.67\n"] };
