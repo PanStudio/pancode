@@ -38,8 +38,10 @@ import {
 	runProjectCheck,
 } from "../../src/tools/verify/scripts.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 import { settledRunTrust, writeSettledRun } from "../harness/settled-run.js";
+
+const baseSandboxAvailable = () => sandboxAvailability().available && sandboxAvailability().backend === "bwrap";
 
 const perfBaseline = (wallTimeMs: number): string =>
 	renderPerfBaseline({
@@ -53,10 +55,11 @@ const perfBaseline = (wallTimeMs: number): string =>
 const slotDir = mkdtempSync(join(tmpdir(), "pancode-verification-slot-"));
 process.env.PANCODE_VERIFICATION_SLOT_DIR = slotDir;
 
-let isolatedEnv: IsolatedPancodeEnv | null = null;
+let scratch: Scratch;
 
-beforeEach(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-host-verification-batch-");
+beforeEach(async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-host-verification-batch-");
+	scratch = makeScratch();
 });
 
 type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
@@ -79,12 +82,10 @@ afterEach(() => {
 		const dir = scratches.pop();
 		if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
 	}
-	isolatedEnv?.restore();
-	isolatedEnv = null;
 });
 
-function git(root: string, ...args: string[]): void {
-	execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function git(root: string, ...args: string[]): string {
+	return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 /**
@@ -115,6 +116,12 @@ function makeScratch(): Scratch {
 	return { root, project, stateDir, log: join(root, "check-runs.log") };
 }
 
+function command(check: string, argv: string[], timeoutMs = 30_000): ResolvedCheck {
+	return { check, argv, cwd: scratch.project, timeoutMs };
+}
+function nodeCheck(id: string, script: string, timeoutMs = 30_000) {
+	return command(id, [process.execPath, "-e", script], timeoutMs);
+}
 /**
  * A declared check that records every execution and then prints `message`.
  *
@@ -123,19 +130,15 @@ function makeScratch(): Scratch {
  * test-supplied variable survives it, so the run counter lives in the argv the
  * admission layer would have resolved.
  */
-function check(input: { scratch: Scratch; id?: string; message: string; exitCode: number }): ResolvedCheck {
-	const script = [
-		// A base replay cannot write the log; it must print the same failure the task run does.
-		`try { require("node:fs").appendFileSync(${JSON.stringify(input.scratch.log)}, "ran\\n"); } catch {}`,
-		`console.error(${JSON.stringify(input.message)});`,
-		`process.exit(${input.exitCode});`,
-	].join(" ");
-	return {
-		check: input.id ?? "test",
-		argv: [process.execPath, "-e", script],
-		cwd: input.scratch.project,
-		timeoutMs: 30_000,
-	};
+function check(message: string, exitCode: number, id = "test") {
+	// The base replay cannot write the log; it must still print the task run's failure.
+	return nodeCheck(
+		id,
+		[
+			`try { require("node:fs").appendFileSync(${JSON.stringify(scratch.log)}, "ran\\n"); } catch {}`,
+			`console.error(${JSON.stringify(message)}); process.exit(${exitCode});`,
+		].join(" "),
+	);
 }
 
 /**
@@ -144,24 +147,83 @@ function check(input: { scratch: Scratch; id?: string; message: string; exitCode
  * entry into it), and `cwd` overrides the frame the member's roots resolve in,
  * which is what a `worktree: true` task carries.
  */
-function member(input: {
+interface Member {
 	runId: string;
-	scratch: Scratch;
 	cwd?: string;
 	writeRoots?: ReadonlyArray<string>;
 	checks?: ReadonlyArray<ResolvedCheck>;
 	workerSuccessful?: boolean;
-}): BatchVerificationParticipant {
+}
+function member(input: Member): BatchVerificationParticipant {
 	const declared = declaredScopeIntent({ writeRoots: input.writeRoots ?? [] });
 	ok(declared.ok, "scratch intent must normalize");
 	return {
 		runId: input.runId,
 		request: {
-			cwd: input.cwd ?? input.scratch.project,
+			cwd: input.cwd ?? scratch.project,
 			intent: declared.intent,
 			...(input.checks === undefined ? {} : { resolvedVerification: input.checks }),
 		},
 		workerSuccessful: input.workerSuccessful ?? true,
+	};
+}
+
+function settleWave(participants: Member[], gate = createBatchVerificationGate({ stateDir: scratch.stateDir })) {
+	for (const { runId } of participants) gate.live(runId);
+	return Promise.all(participants.map((input) => gate.arrive(member(input))));
+}
+
+function verifyRequest(
+	runId: string,
+	request: Parameters<typeof runHostVerification>[0]["request"],
+	stateDir = scratch.stateDir,
+) {
+	return runHostVerification({ runId, request, workerSuccessful: true, stateDir });
+}
+function verify(runId: string, resolvedCheck: ResolvedCheck) {
+	return verifyRequest(runId, { resolvedVerification: [resolvedCheck] });
+}
+function failedVerification(check: ResolvedCheck, outputTail: string): RunHostVerification {
+	return {
+		status: "rejected",
+		checks: [
+			{ check: check.check, argv: [...check.argv], cwd: check.cwd, exitCode: 1, durationMs: 1, memo: false, outputTail },
+		],
+	};
+}
+function worktreeRequest(checks: ResolvedCheck[], runId = "scoped", base = "HEAD") {
+	return {
+		resolvedVerification: checks,
+		taskWorktree: { root: scratch.project, path: scratch.project, runId, branch: "main", base, ownerToken: "fixture" },
+	};
+}
+function numeric(
+	base: ResolvedCheck,
+	reference: string,
+	tolerance: NonNullable<ResolvedCheck["numeric"]>["tolerance"],
+): ResolvedCheck {
+	return {
+		...base,
+		kind: "numeric-compare",
+		numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance },
+	};
+}
+function budget(base: ResolvedCheck, wallTimeMs: number, relative?: number): ResolvedCheck {
+	return {
+		...base,
+		kind: "perf-budget",
+		perf: { budget: { wallTimeMs, ...(relative === undefined ? {} : { tolerance: { relative } }) } },
+	};
+}
+function perfCheck(base: ResolvedCheck, baseline: string, relative?: number): ResolvedCheck {
+	return {
+		...base,
+		kind: "perf-budget",
+		perf: {
+			baseline,
+			baselineSha256: judgedFileSha256(readJudgedFile(baseline)),
+			...(relative === undefined ? {} : { tolerance: { relative } }),
+		},
 	};
 }
 
@@ -178,46 +240,22 @@ function runCount(scratch: Scratch): number {
 }
 
 describe("host verification judgment identity", () => {
-	function measurement(scratch: Scratch): ResolvedCheck {
-		return {
-			check: "value",
-			argv: [
-				process.execPath,
-				"-e",
-				[
-					`require("node:fs").appendFileSync(${JSON.stringify(scratch.log)}, "ran\\n");`,
-					"console.log(JSON.stringify({ value: 2 }));",
-				].join(" "),
-			],
-			cwd: scratch.project,
-			timeoutMs: 30_000,
-		};
-	}
-
-	function verify(scratch: Scratch, runId: string, resolvedCheck: ResolvedCheck) {
-		return runHostVerification({
-			runId,
-			request: { resolvedVerification: [resolvedCheck] },
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
+	function measurement() {
+		return nodeCheck(
+			"value",
+			[
+				`require("node:fs").appendFileSync(${JSON.stringify(scratch.log)}, "ran\\n");`,
+				"console.log(JSON.stringify({ value: 2 }));",
+			].join(" "),
+		);
 	}
 
 	for (const field of ["combine", "nonFinite"] as const) {
 		it(`invalidates memo evidence when tolerance ${field} changes and seals the reference path`, async () => {
-			const scratch = makeScratch();
 			const reference = join(scratch.project, "reference.json");
 			writeFileSync(reference, '{"value":2}');
-			const base: ResolvedCheck = {
-				...measurement(scratch),
-				kind: "numeric-compare",
-				numeric: {
-					reference,
-					referenceSha256: judgedFileSha256(readJudgedFile(reference)),
-					tolerance: { absolute: 0, combine: "all", nonFinite: "fail" },
-				},
-			};
-			const first = await verify(scratch, "first", base);
+			const base = numeric(measurement(), reference, { absolute: 0, combine: "all", nonFinite: "fail" });
+			const first = await verify("first", base);
 			strictEqual(first?.status, "verified");
 			const report = first?.checks[0]?.report;
 			ok(report?.kind === "numeric-compare");
@@ -226,7 +264,7 @@ describe("host verification judgment identity", () => {
 			ok(changed.numeric);
 			if (field === "combine") changed.numeric.tolerance.combine = "any";
 			else changed.numeric.tolerance.nonFinite = "match";
-			const second = await verify(scratch, "changed", changed);
+			const second = await verify("changed", changed);
 			strictEqual(second?.status, "verified");
 			strictEqual(second?.checks[0]?.memo, false);
 			strictEqual(runCount(scratch), 2);
@@ -234,21 +272,15 @@ describe("host verification judgment identity", () => {
 	}
 
 	it("seals a unittest run that collected no test as not run and unverified, so a merge-mode worktree does not land, and keeps a setUpClass error that exits 5 a rejection (CLI-P51)", async () => {
-		const scratch = makeScratch();
 		const python = join(scratch.project, "python3");
-		const check: ResolvedCheck = {
-			check: "python-unittest",
-			argv: [python, "-m", "unittest", "discover", "-s", "."],
-			cwd: scratch.project,
-			timeoutMs: 30_000,
-		};
+		const check: ResolvedCheck = command("python-unittest", [python, "-m", "unittest", "discover", "-s", "."]);
 		const fake = (summary: string) => {
 			writeFileSync(python, `#!/bin/sh\necho ran >> ${JSON.stringify(scratch.log)}\n${summary}\nexit 5\n`);
 			chmodSync(python, 0o755);
 		};
 		fake("echo 'Ran 0 tests in 0.000s' >&2\necho >&2\necho 'NO TESTS RAN' >&2");
 		for (const runId of ["first", "second"]) {
-			const host = await verify(scratch, runId, check);
+			const host = await verify(runId, check);
 			strictEqual(host?.status, "skipped", runId);
 			strictEqual(host?.reason, "no_tests_collected");
 			strictEqual(host?.checks[0]?.notRun, "no-tests");
@@ -270,7 +302,7 @@ describe("host verification judgment identity", () => {
 		fake(
 			"echo 'ERROR: setUpClass (test_a.T)' >&2\necho 'RuntimeError: boom' >&2\necho 'Ran 0 tests in 0.000s' >&2\necho 'FAILED (errors=1)' >&2",
 		);
-		const crashed = await verify(scratch, "setup-class", check);
+		const crashed = await verify("setup-class", check);
 		strictEqual(crashed?.status, "rejected");
 		strictEqual(crashed?.checks[0]?.notRun, undefined);
 		strictEqual(crashed?.checks[0]?.exitCode, 5);
@@ -278,21 +310,15 @@ describe("host verification judgment identity", () => {
 
 	for (const kind of ["numeric-compare", "perf-budget"] as const) {
 		it(`does not reuse an exit-only pass for a ${kind} judgment`, async () => {
-			const scratch = makeScratch();
 			const reference = join(scratch.project, "reference.json");
 			writeFileSync(reference, '{"value":1}');
-			const base = measurement(scratch);
-			const command = await verify(scratch, "exit-only", { ...base, check: "exit-only", kind: "command" });
+			const base = measurement();
+			const command = await verify("exit-only", { ...base, check: "exit-only", kind: "command" });
 			strictEqual(command?.status, "verified");
-			const judged = await verify(scratch, "judged", {
-				...base,
-				kind,
-				...(kind === "numeric-compare"
-					? {
-							numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 0 } },
-						}
-					: { perf: { budget: { wallTimeMs: 0.001 } } }),
-			});
+			const judged = await verify(
+				"judged",
+				kind === "numeric-compare" ? numeric(base, reference, { absolute: 0 }) : budget(base, 0.001),
+			);
 			strictEqual(judged?.status, "rejected");
 			strictEqual(judged?.checks[0]?.check, "value");
 			strictEqual(judged?.checks[0]?.memo, false);
@@ -309,55 +335,22 @@ describe("host verification judgment identity", () => {
 		"timeout",
 	] as const) {
 		it(`invalidates a memo pass when the ${bound} changes`, async () => {
-			const scratch = makeScratch();
 			const reference = join(scratch.project, "reference.json");
 			const baseline = join(scratch.project, "baseline.json");
 			writeFileSync(reference, '{"value":1}');
 			writeFileSync(baseline, perfBaseline(0.001));
-			const base = measurement(scratch);
+			const base = measurement();
 			const pairs: Record<typeof bound, [ResolvedCheck, ResolvedCheck]> = {
-				"numeric tolerance": [
-					{
-						...base,
-						kind: "numeric-compare",
-						numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 1 } },
-					},
-					{
-						...base,
-						kind: "numeric-compare",
-						numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 0 } },
-					},
-				],
-				"performance budget": [
-					{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 60_000 } } },
-					{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 0.001 } } },
-				],
-				"budget tolerance": [
-					{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 0.001, tolerance: { relative: 60_000_000 } } } },
-					{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 0.001, tolerance: { relative: 0 } } } },
-				],
-				"baseline tolerance": [
-					{
-						...base,
-						kind: "perf-budget",
-						perf: {
-							baseline,
-							baselineSha256: judgedFileSha256(readJudgedFile(baseline)),
-							tolerance: { relative: 60_000_000 },
-						},
-					},
-					{
-						...base,
-						kind: "perf-budget",
-						perf: { baseline, baselineSha256: judgedFileSha256(readJudgedFile(baseline)), tolerance: { relative: 0 } },
-					},
-				],
+				"numeric tolerance": [numeric(base, reference, { absolute: 1 }), numeric(base, reference, { absolute: 0 })],
+				"performance budget": [budget(base, 60_000), budget(base, 0.001)],
+				"budget tolerance": [budget(base, 0.001, 60_000_000), budget(base, 0.001, 0)],
+				"baseline tolerance": [perfCheck(base, baseline, 60_000_000), perfCheck(base, baseline, 0)],
 				timeout: [base, { ...base, timeoutMs: 60_000 }],
 			};
 			const [loose, strict] = pairs[bound];
-			const first = await verify(scratch, "loose", loose);
+			const first = await verify("loose", loose);
 			strictEqual(first?.status, "verified");
-			const second = await verify(scratch, "strict", strict);
+			const second = await verify("strict", strict);
 			strictEqual(second?.checks[0]?.memo, false);
 			strictEqual(second?.status, bound === "timeout" ? "verified" : "rejected");
 			strictEqual(runCount(scratch), 2);
@@ -366,29 +359,17 @@ describe("host verification judgment identity", () => {
 
 	for (const kind of ["numeric-compare", "perf-budget"] as const) {
 		it(`never reuses a ${kind} pass and judges a changed ignored reference or baseline afresh`, async () => {
-			const scratch = makeScratch();
 			writeFileSync(join(scratch.project, ".gitignore"), "measurements/\n");
 			mkdirSync(join(scratch.project, "measurements"));
 			const path = join(scratch.project, "measurements", "reference.json");
 			writeFileSync(path, kind === "numeric-compare" ? '{"value":2}' : perfBaseline(60000));
-			const resolved: ResolvedCheck = {
-				...measurement(scratch),
-				kind,
-				...(kind === "numeric-compare"
-					? {
-							numeric: {
-								reference: path,
-								referenceSha256: judgedFileSha256(readJudgedFile(path)),
-								tolerance: { absolute: 0 },
-							},
-						}
-					: { perf: { baseline: path, baselineSha256: judgedFileSha256(readJudgedFile(path)) } }),
-			};
+			const base = measurement();
+			const resolved = kind === "numeric-compare" ? numeric(base, path, { absolute: 0 }) : perfCheck(base, path);
 			const fingerprint = workspaceFingerprint(scratch.project);
 			ok(fingerprint);
-			const first = await verify(scratch, "original", resolved);
+			const first = await verify("original", resolved);
 			strictEqual(first?.status, "verified");
-			const again = await verify(scratch, "identical", structuredClone(resolved));
+			const again = await verify("identical", structuredClone(resolved));
 			strictEqual(again?.status, "verified");
 			strictEqual(again?.checks[0]?.memo, false);
 			strictEqual(again?.checks[0]?.evidenceRunId, undefined);
@@ -398,11 +379,11 @@ describe("host verification judgment identity", () => {
 				fingerprint,
 				"ignored data does not change the workspace fingerprint",
 			);
-			const changed = await verify(scratch, "changed", resolved);
+			const changed = await verify("changed", resolved);
 			strictEqual(changed?.status, "rejected");
 			strictEqual(changed?.checks[0]?.memo, false);
 			rmSync(path);
-			const missing = await verify(scratch, "missing", resolved);
+			const missing = await verify("missing", resolved);
 			strictEqual(missing?.status, "rejected");
 			strictEqual(missing?.checks[0]?.memo, false);
 			strictEqual(runCount(scratch), 4);
@@ -410,19 +391,18 @@ describe("host verification judgment identity", () => {
 	}
 
 	it("preserves check names and reuses identical command evidence only from the run that sealed it", async () => {
-		const scratch = makeScratch();
-		const base = measurement(scratch);
-		const first = await verify(scratch, "first", base);
+		const base = measurement();
+		const first = await verify("first", base);
 		strictEqual(first?.status, "verified");
 		ok(first);
 		await writeSettledRun(scratch.stateDir, {
 			...fixtureReceiptDraft(fixtureEnvelope("first")),
 			hostVerification: first,
 		});
-		const renamed = await verify(scratch, "renamed", { ...base, check: "energy" });
+		const renamed = await verify("renamed", { ...base, check: "energy" });
 		strictEqual(renamed?.checks[0]?.check, "energy");
 		strictEqual(renamed?.checks[0]?.memo, false);
-		const reused = await verify(scratch, "reused", { ...base, kind: "command" });
+		const reused = await verify("reused", { ...base, kind: "command" });
 		strictEqual(reused?.checks[0]?.check, "value");
 		strictEqual(reused?.checks[0]?.memo, true);
 		strictEqual(reused?.checks[0]?.evidenceRunId, "first");
@@ -435,50 +415,30 @@ describe("host verification judgment identity", () => {
 			memoPath,
 			JSON.stringify({ ...memo, entries: memo.entries.map((entry) => ({ ...entry, runId: "forged" })) }),
 		);
-		const forged = await verify(scratch, "after-forgery", base);
+		const forged = await verify("after-forgery", base);
 		strictEqual(forged?.checks[0]?.memo, false);
 		strictEqual(runCount(scratch), 3);
 	});
 
 	it("retains every batch judgment sharing argv and only deduplicates identical declarations", async () => {
-		const scratch = makeScratch();
 		const reference = join(scratch.project, "reference.json");
 		const alternate = join(scratch.project, "alternate.json");
 		writeFileSync(reference, '{"value":1}');
 		writeFileSync(alternate, '{"value":2}');
-		const base = measurement(scratch);
+		const base = measurement();
 		const checks: ResolvedCheck[] = [
 			base,
 			{ ...base, check: "energy" },
-			{
-				...base,
-				kind: "numeric-compare",
-				numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 1 } },
-			},
-			{
-				...base,
-				kind: "numeric-compare",
-				numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 0 } },
-			},
-			{
-				...base,
-				kind: "numeric-compare",
-				numeric: {
-					reference: alternate,
-					referenceSha256: judgedFileSha256(readJudgedFile(alternate)),
-					tolerance: { absolute: 0 },
-				},
-			},
-			{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 60_000 } } },
-			{ ...base, kind: "perf-budget", perf: { budget: { wallTimeMs: 0.001 } } },
+			numeric(base, reference, { absolute: 1 }),
+			numeric(base, reference, { absolute: 0 }),
+			numeric(base, alternate, { absolute: 0 }),
+			budget(base, 60_000),
+			budget(base, 0.001),
 			{ ...base, timeoutMs: 60_000 },
 		];
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("owner");
-		gate.live("sibling");
-		const [owner, sibling] = await Promise.all([
-			gate.arrive(member({ runId: "owner", scratch, checks })),
-			gate.arrive(member({ runId: "sibling", scratch, checks: structuredClone(checks) })),
+		const [owner, sibling] = await settleWave([
+			{ runId: "owner", checks },
+			{ runId: "sibling", checks: structuredClone(checks) },
 		]);
 		for (const result of [owner, sibling]) {
 			strictEqual(result?.status, "rejected");
@@ -511,14 +471,10 @@ describe("host verification judgment identity", () => {
 
 describe("batch-settled host verification", () => {
 	it("runs one batch check once and rejects only the worker whose write roots the failure names", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) tests/b.test.ts > adds\nAssertionError", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		const [a, b] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts", "tests/a.test.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts", "tests/b.test.ts"], checks: [failing] })),
+		const failing = check("1) tests/b.test.ts > adds\nAssertionError", 1);
+		const [a, b] = await settleWave([
+			{ runId: "run-a", writeRoots: ["src/a.ts", "tests/a.test.ts"], checks: [failing] },
+			{ runId: "run-b", writeRoots: ["src/b.ts", "tests/b.test.ts"], checks: [failing] },
 		]);
 
 		// Not "verified": the exculpated member's own checks array carries the
@@ -550,16 +506,12 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("charges a declaring worker that ran unconfined even when a sibling's write roots are implicated", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) tests/a.test.ts > adds\nAssertionError", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-unconfined");
-		const [a, unconfined] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["tests/a.test.ts"], checks: [failing] })),
+		const failing = check("1) tests/a.test.ts > adds\nAssertionError", 1);
+		const [a, unconfined] = await settleWave([
+			{ runId: "run-a", writeRoots: ["tests/a.test.ts"], checks: [failing] },
 			// write_roots omitted: no boundary to test the failing paths against, and
 			// the run executed with no write confinement at all.
-			gate.arrive(member({ runId: "run-unconfined", scratch, checks: [failing] })),
+			{ runId: "run-unconfined", checks: [failing] },
 		]);
 
 		strictEqual(a?.status, "rejected");
@@ -573,14 +525,10 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("clears a declarer when every named path falls inside a live sibling that declared no check", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) src/b.ts > doubles", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		const [a, b] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts"] })),
+		const failing = check("1) src/b.ts > doubles", 1);
+		const [a, b] = await settleWave([
+			{ runId: "run-a", writeRoots: ["src/a.ts"], checks: [failing] },
+			{ runId: "run-b", writeRoots: ["src/b.ts"] },
 		]);
 
 		strictEqual(a?.status, "not_implicated");
@@ -591,54 +539,14 @@ describe("batch-settled host verification", () => {
 		strictEqual(b, undefined);
 	});
 
-	it("charges every declarer when a member's write roots resolve in a frame the check never ran in", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) src/b.ts > doubles", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		// A `worktree: true` task's request cwd is its own checkout
-		// (`extension.ts:5777`) while the resolved check cwd stays the parent
-		// (`dispatch-admission.ts:246`), so no boundary can cover a named path.
-		const [a, b] = await Promise.all([
-			gate.arrive(
-				member({
-					runId: "run-a",
-					scratch,
-					cwd: join(scratch.root, "worktree-a"),
-					writeRoots: ["src/a.ts"],
-					checks: [failing],
-				}),
-			),
-			gate.arrive(
-				member({
-					runId: "run-b",
-					scratch,
-					cwd: join(scratch.root, "worktree-b"),
-					writeRoots: ["src/b.ts"],
-					checks: [failing],
-				}),
-			),
-		]);
-
-		strictEqual(a?.status, "rejected");
-		strictEqual(b?.status, "rejected");
-		strictEqual(a?.attribution?.[0]?.basis, "unattributable");
-		deepStrictEqual(a?.attribution?.[0]?.charged, ["run-a", "run-b"]);
-	});
-
 	it("keeps the charging path in the capped implicated list", async () => {
-		const scratch = makeScratch();
 		// 40 unowned paths sort before the one that charges run-a, so an
 		// alphabetical prefix would seal 32 paths supporting nothing.
 		const noise = Array.from({ length: 40 }, (_, index) => `vendor/pkg-${String(index).padStart(2, "0")}.ts`);
-		const failing = check({ scratch, message: [...noise, "1) zzz/owned.ts > adds"].join("\n"), exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		const [a, b] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["zzz/owned.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts"], checks: [failing] })),
+		const failing = check([...noise, "1) zzz/owned.ts > adds"].join("\n"), 1);
+		const [a, b] = await settleWave([
+			{ runId: "run-a", writeRoots: ["zzz/owned.ts"], checks: [failing] },
+			{ runId: "run-b", writeRoots: ["src/b.ts"], checks: [failing] },
 		]);
 
 		strictEqual(a?.status, "rejected");
@@ -648,52 +556,37 @@ describe("batch-settled host verification", () => {
 		strictEqual(a?.attribution?.[0]?.implicated[0], resolve(scratch.project, "zzz/owned.ts"));
 	});
 
-	it("charges every declaring worker when the failing check names no path", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "boom", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		const [a, b] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts"], checks: [failing] })),
-		]);
-
-		strictEqual(a?.status, "rejected");
-		strictEqual(b?.status, "rejected");
-		strictEqual(a?.attribution?.[0]?.basis, "unattributable");
-		deepStrictEqual(a?.attribution?.[0]?.charged, ["run-a", "run-b"]);
-		deepStrictEqual(a?.attribution?.[0]?.implicated, []);
-		strictEqual(runCount(scratch), 1);
-	});
-
-	it("charges every declaring worker when the named paths fall outside every write root", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) vendor/x.ts > adds", exitCode: 1 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-b");
-		const [a, b] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts"], checks: [failing] })),
-		]);
-
-		strictEqual(a?.status, "rejected");
-		strictEqual(b?.status, "rejected");
-		strictEqual(a?.attribution?.[0]?.basis, "unattributable");
-		deepStrictEqual(a?.attribution?.[0]?.charged, ["run-a", "run-b"]);
-		deepStrictEqual(a?.attribution?.[0]?.implicated, [resolve(scratch.project, "vendor/x.ts")]);
-	});
+	for (const { reason, message, otherFrame, implicated } of [
+		{ reason: "worktree roots are in a different frame", message: "1) src/b.ts > doubles", otherFrame: true },
+		{ reason: "the failure names no path", message: "boom", implicated: [] },
+		{ reason: "every named path is outside the roots", message: "1) vendor/x.ts > adds", implicated: ["vendor/x.ts"] },
+	]) {
+		it(`charges every declaring worker when ${reason}`, async () => {
+			const failing = check(message, 1);
+			// A worktree task's cwd is its own checkout; the resolved check cwd stays the parent.
+			const participants = ["a", "b"].map((id) => ({
+				runId: `run-${id}`,
+				writeRoots: [`src/${id}.ts`],
+				checks: [failing],
+				...(otherFrame ? { cwd: join(scratch.root, `worktree-${id}`) } : {}),
+			}));
+			const [a, b] = await settleWave(participants);
+			deepStrictEqual([a?.status, b?.status], ["rejected", "rejected"]);
+			const attribution = a?.attribution?.[0];
+			strictEqual(attribution?.basis, "unattributable");
+			deepStrictEqual(attribution?.charged, ["run-a", "run-b"]);
+			if (implicated)
+				deepStrictEqual(
+					attribution?.implicated,
+					implicated.map((path) => resolve(scratch.project, path)),
+				);
+			strictEqual(runCount(scratch), 1);
+		});
+	}
 
 	it("keeps the single-run receipt shape unchanged", async () => {
-		const scratch = makeScratch();
-		const passing = check({ scratch, message: "ok", exitCode: 0 });
-		const result = await runHostVerification({
-			runId: "run-solo",
-			request: { resolvedVerification: [passing] },
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
+		const passing = check("ok", 0);
+		const result = await verify("run-solo", passing);
 
 		deepStrictEqual(Object.keys(result ?? {}).sort(), ["checks", "status"]);
 		strictEqual(result?.status, "verified");
@@ -702,12 +595,11 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("releases the barrier when a live sibling never reaches it", async () => {
-		const scratch = makeScratch();
-		const passing = check({ scratch, message: "ok", exitCode: 0 });
+		const passing = check("ok", 0);
 		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
 		gate.live("run-a");
 		gate.live("run-gone");
-		const pending = gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [passing] }));
+		const pending = gate.arrive(member({ runId: "run-a", writeRoots: ["src/a.ts"], checks: [passing] }));
 		gate.abandon("run-gone");
 		const a = await pending;
 
@@ -716,26 +608,27 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("forms a new barrier for each admission wave instead of racing the members admitted later", async () => {
-		const scratch = makeScratch();
-		const failing = check({ scratch, message: "1) src/a.ts > adds", exitCode: 1 });
+		const failing = check("1) src/a.ts > adds", 1);
 		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-1");
-		gate.live("run-2");
-		await Promise.all([
-			gate.arrive(member({ runId: "run-1", scratch, writeRoots: ["src/a.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-2", scratch, writeRoots: ["src/b.ts"], checks: [failing] })),
-		]);
+		await settleWave(
+			[
+				{ runId: "run-1", writeRoots: ["src/a.ts"], checks: [failing] },
+				{ runId: "run-2", writeRoots: ["src/b.ts"], checks: [failing] },
+			],
+			gate,
+		);
 
 		// A batch larger than the effective capacity admits its remainder only once
 		// the first wave's leases free. Those members must barrier against each
 		// other rather than each running the shared check on a checkout the other
 		// is still editing, which is the defect the gate exists to remove.
-		gate.live("run-3");
-		gate.live("run-4");
-		const [three, four] = await Promise.all([
-			gate.arrive(member({ runId: "run-3", scratch, writeRoots: ["src/a.ts"], checks: [failing] })),
-			gate.arrive(member({ runId: "run-4", scratch, writeRoots: ["src/b.ts"], checks: [failing] })),
-		]);
+		const [three, four] = await settleWave(
+			[
+				{ runId: "run-3", writeRoots: ["src/a.ts"], checks: [failing] },
+				{ runId: "run-4", writeRoots: ["src/b.ts"], checks: [failing] },
+			],
+			gate,
+		);
 
 		strictEqual(three?.strategy, "batch-settled");
 		strictEqual(four?.strategy, "batch-settled");
@@ -746,18 +639,17 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("fails every parked member when the settlement and the per-run fallback both throw", async () => {
-		const scratch = makeScratch();
 		// A regular file where the state directory's parent belongs: the artifact
 		// write in `runCodeStep` raises ENOTDIR, which is a declared check that
 		// could not be executed, not a check that failed.
 		const blocked = join(scratch.root, "blocked-state");
 		writeFileSync(blocked, "not a directory\n", "utf8");
-		const passing = check({ scratch, message: "ok", exitCode: 0 });
+		const passing = check("ok", 0);
 		const gate = createBatchVerificationGate({ stateDir: join(blocked, "state") });
 		gate.live("run-a");
 		gate.live("run-b");
-		const a = gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [passing] }));
-		const b = gate.arrive(member({ runId: "run-b", scratch, writeRoots: ["src/b.ts"], checks: [passing] }));
+		const a = gate.arrive(member({ runId: "run-a", writeRoots: ["src/a.ts"], checks: [passing] }));
+		const b = gate.arrive(member({ runId: "run-b", writeRoots: ["src/b.ts"], checks: [passing] }));
 
 		// The single-task path throws out of finalization and fails the run; a
 		// batch member must not seal as succeeded with no host-verification record.
@@ -774,24 +666,16 @@ describe("batch-settled host verification", () => {
 	});
 
 	it("parks a failed member and a member with no declared checks without running anything for them", async () => {
-		const scratch = makeScratch();
-		const passing = check({ scratch, message: "ok", exitCode: 0 });
-		const gate = createBatchVerificationGate({ stateDir: scratch.stateDir });
-		gate.live("run-a");
-		gate.live("run-none");
-		gate.live("run-failed");
-		const [a, none, failed] = await Promise.all([
-			gate.arrive(member({ runId: "run-a", scratch, writeRoots: ["src/a.ts"], checks: [passing] })),
-			gate.arrive(member({ runId: "run-none", scratch, writeRoots: ["src/b.ts"] })),
-			gate.arrive(
-				member({
-					runId: "run-failed",
-					scratch,
-					writeRoots: ["tests/b.test.ts"],
-					checks: [passing],
-					workerSuccessful: false,
-				}),
-			),
+		const passing = check("ok", 0);
+		const [a, none, failed] = await settleWave([
+			{ runId: "run-a", writeRoots: ["src/a.ts"], checks: [passing] },
+			{ runId: "run-none", writeRoots: ["src/b.ts"] },
+			{
+				runId: "run-failed",
+				writeRoots: ["tests/b.test.ts"],
+				checks: [passing],
+				workerSuccessful: false,
+			},
 		]);
 
 		strictEqual(a?.status, "verified");
@@ -807,7 +691,6 @@ describe("host verification capture and provenance parity", () => {
 		it(`agrees with direct verification for ${size} bytes of numeric output`, async () => {
 			const previous = process.cwd();
 			try {
-				const scratch = makeScratch();
 				process.chdir(scratch.project);
 				const reference = join(scratch.project, "reference.json");
 				writeFileSync(reference, '{"value":2}');
@@ -837,27 +720,7 @@ describe("host verification capture and provenance parity", () => {
 				const declared = loaded.source.checks[0];
 				ok(declared);
 				const direct = await runProjectCheck(declared);
-				const host = await runHostVerification({
-					runId: "large",
-					workerSuccessful: true,
-					stateDir: scratch.stateDir,
-					request: {
-						resolvedVerification: [
-							{
-								check: "value",
-								argv,
-								cwd: scratch.project,
-								timeoutMs: 30_000,
-								kind: "numeric-compare",
-								numeric: {
-									reference,
-									referenceSha256: judgedFileSha256(readJudgedFile(reference)),
-									tolerance: { absolute: 0 },
-								},
-							},
-						],
-					},
-				});
+				const host = await verify("large", numeric(command("value", argv), reference, { absolute: 0 }));
 				const check = host?.checks[0];
 				ok(check);
 				if (size < JUDGED_CHECK_MAX_OUTPUT_BYTES) {
@@ -886,83 +749,52 @@ describe("host verification capture and provenance parity", () => {
 	}
 
 	it("seals absolute paths for both numeric references and performance baselines", async () => {
-		const scratch = makeScratch();
 		const reference = join(scratch.project, "reference.json");
 		const baseline = join(scratch.project, "baseline.json");
 		writeFileSync(reference, '{"value":2}');
 		writeFileSync(baseline, perfBaseline(60000));
-		const base = {
-			check: "value",
-			argv: [process.execPath, "-e", "console.log(JSON.stringify({ value: 2 }))"],
-			cwd: scratch.project,
-			timeoutMs: 30_000,
-		};
-		const result = await runHostVerification({
-			runId: "provenance",
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-			request: {
-				resolvedVerification: [
-					{
-						...base,
-						kind: "numeric-compare",
-						numeric: { reference, referenceSha256: judgedFileSha256(readJudgedFile(reference)), tolerance: { absolute: 0 } },
-					},
-					{ ...base, kind: "perf-budget", perf: { baseline, baselineSha256: judgedFileSha256(readJudgedFile(baseline)) } },
-				],
-			},
+		const base = nodeCheck("value", "console.log(JSON.stringify({ value: 2 }))");
+		const result = await verifyRequest("provenance", {
+			resolvedVerification: [numeric(base, reference, { absolute: 0 }), perfCheck(base, baseline)],
 		});
 		strictEqual(result?.status, "verified");
-		const numeric = result?.checks[0]?.report;
+		const numericReport = result?.checks[0]?.report;
 		const perf = result?.checks[1]?.report;
-		ok(numeric?.kind === "numeric-compare");
+		ok(numericReport?.kind === "numeric-compare");
 		ok(perf?.kind === "perf-budget");
-		strictEqual(numeric.reference?.path, reference);
+		strictEqual(numericReport.reference?.path, reference);
 		strictEqual(perf.baseline?.path, baseline);
 	});
 });
 
+async function runAndCompare(
+	runId: string,
+	check: ResolvedCheck,
+	options: { base?: string; durationMs?: number } = {},
+) {
+	const request = worktreeRequest([check], runId, options.base);
+	const verification = await verifyRequest(runId, request);
+	strictEqual(verification?.status, "rejected");
+	ok(verification?.checks[0]);
+	// Eligibility has its own coverage. A quick comparison does not depend on host scheduling.
+	if (options.durationMs !== undefined) verification.checks[0].durationMs = options.durationMs;
+	await compareHostVerificationBase({ verification, request, stateDir: scratch.stateDir });
+	return verification;
+}
+
 for (const baseFails of [true, false]) {
 	it(`reports a quick host failure against a ${baseFails ? "failing" : "passing"} task base`, async () => {
-		const scratch = makeScratch();
-		const base = execFileSync("git", ["-C", scratch.project, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		const base = git(scratch.project, "rev-parse", "HEAD");
 		writeFileSync(join(scratch.project, "src", "a.ts"), "export const a = 9;\n");
-		const declared: ResolvedCheck = {
-			check: "test",
-			cwd: scratch.project,
-			timeoutMs: 5_000,
-			argv: [
-				process.execPath,
-				"-e",
-				baseFails
-					? "process.exit(1)"
-					: "process.exit(require('node:fs').readFileSync('src/a.ts','utf8').includes('9') ? 1 : 0)",
-			],
-		};
-		const request = {
-			resolvedVerification: [declared],
-			taskWorktree: {
-				root: scratch.project,
-				path: scratch.project,
-				runId: "comparison",
-				branch: "main",
-				base,
-				ownerToken: "fixture",
-			},
-		};
-		const verification = await runHostVerification({
-			runId: "comparison",
-			request,
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
-		strictEqual(verification?.status, "rejected");
-		ok(verification?.checks[0]);
-		// Eligibility is tested separately below. This fixture tests comparison
-		// results, independent of subprocess scheduling on a loaded host.
-		verification.checks[0].durationMs = 1;
-		await compareHostVerificationBase({ verification, request, stateDir: scratch.stateDir });
-		const contained = sandboxAvailability().available && sandboxAvailability().backend === "bwrap";
+		const declared = nodeCheck(
+			"test",
+			baseFails
+				? "process.exit(1)"
+				: "process.exit(require('node:fs').readFileSync('src/a.ts','utf8').includes('9') ? 1 : 0)",
+			5_000,
+		);
+		const verification = await runAndCompare("comparison", declared, { base, durationMs: 1 });
+		const contained = baseSandboxAvailable();
 		strictEqual(
 			verification?.checks[0]?.baseComparison?.status,
 			contained ? (baseFails ? "failed" : "passed") : "not_compared",
@@ -977,87 +809,41 @@ for (const baseFails of [true, false]) {
 			strictEqual(verification?.status, "rejected");
 			match(hostVerificationRejection(verification)?.detail ?? "", /host ran this check/);
 		}
-		strictEqual(
-			execFileSync("git", ["-C", scratch.project, "worktree", "list", "--porcelain"], { encoding: "utf8" }).split(
-				"worktree ",
-			).length,
-			2,
-		);
+		strictEqual(git(scratch.project, "worktree", "list", "--porcelain").split("worktree ").length, 2);
 		strictEqual(readFileSync(join(scratch.project, "src", "a.ts"), "utf8"), "export const a = 9;\n");
 	});
 }
 
 it("links the task's node_modules into the base when the manifests match, and leaves them in place", async () => {
-	const scratch = makeScratch();
 	writeFileSync(join(scratch.project, "package.json"), "{}\n");
 	git(scratch.project, "add", "package.json");
 	git(scratch.project, "commit", "-q", "-m", "manifest");
-	const base = execFileSync("git", ["-C", scratch.project, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+	const base = git(scratch.project, "rev-parse", "HEAD");
 	mkdirSync(join(scratch.project, "node_modules", "dep"), { recursive: true });
 	writeFileSync(join(scratch.project, "node_modules", "dep", "index.js"), "module.exports = 0;\n");
 	writeFileSync(join(scratch.project, "src", "a.ts"), "export const a = 9;\n");
-	const declared: ResolvedCheck = {
-		check: "test",
-		cwd: scratch.project,
-		timeoutMs: 5_000,
-		argv: [
-			process.execPath,
-			"-e",
-			"process.exit(require('node:fs').readFileSync('src/a.ts','utf8').includes('9') ? 1 : require('./node_modules/dep'))",
-		],
-	};
-	const request = {
-		resolvedVerification: [declared],
-		taskWorktree: {
-			root: scratch.project,
-			path: scratch.project,
-			runId: "linked",
-			branch: "main",
-			base,
-			ownerToken: "fixture",
-		},
-	};
-	const verification = await runHostVerification({
-		runId: "linked",
-		request,
-		workerSuccessful: true,
-		stateDir: scratch.stateDir,
-	});
-	ok(verification?.checks[0]);
-	verification.checks[0].durationMs = 1;
-	await compareHostVerificationBase({ verification, request, stateDir: scratch.stateDir });
-	const contained = sandboxAvailability().available && sandboxAvailability().backend === "bwrap";
-	strictEqual(verification.checks[0].baseComparison?.status, contained ? "passed" : "not_compared");
+	const declared = nodeCheck(
+		"test",
+		"process.exit(require('node:fs').readFileSync('src/a.ts','utf8').includes('9') ? 1 : require('./node_modules/dep'))",
+		5_000,
+	);
+	const verification = await runAndCompare("linked", declared, { base, durationMs: 1 });
+	const contained = baseSandboxAvailable();
+	strictEqual(verification.checks[0]?.baseComparison?.status, contained ? "passed" : "not_compared");
 	strictEqual(readFileSync(join(scratch.project, "node_modules", "dep", "index.js"), "utf8"), "module.exports = 0;\n");
 });
 
 it("compares a slow failed whole-repo check against the base and does not reject a failure the base has", async () => {
-	const scratch = makeScratch();
-	const declared = check({ scratch, message: "failure", exitCode: 1 });
-	const verification = await runHostVerification({
-		runId: "slow-compared",
-		request: { resolvedVerification: [declared] },
-		workerSuccessful: true,
-		stateDir: scratch.stateDir,
-	});
+	const declared = check("failure", 1);
+	const verification = await verify("slow-compared", declared);
 	ok(verification?.checks[0]);
 	verification.checks[0].durationMs = 60_000;
 	await compareHostVerificationBase({
 		verification,
-		request: {
-			resolvedVerification: [declared],
-			taskWorktree: {
-				root: scratch.project,
-				path: scratch.project,
-				runId: "slow-compared",
-				branch: "main",
-				base: "HEAD",
-				ownerToken: "fixture",
-			},
-		},
+		request: worktreeRequest([declared], "slow-compared"),
 		stateDir: scratch.stateDir,
 	});
-	const contained = sandboxAvailability().available && sandboxAvailability().backend === "bwrap";
+	const contained = baseSandboxAvailable();
 	if (contained) {
 		strictEqual(verification.checks[0].baseComparison?.status, "failed");
 		strictEqual(verification.status, "not_implicated");
@@ -1071,46 +857,21 @@ it("compares a slow failed whole-repo check against the base and does not reject
 });
 
 it("replays a slow base check in full and still rejects a failure the base does not have", {
-	skip: !(sandboxAvailability().available && sandboxAvailability().backend === "bwrap"),
+	skip: !baseSandboxAvailable(),
 }, async () => {
-	const scratch = makeScratch();
 	writeFileSync(join(scratch.project, "src", "a.ts"), "export const a = 9;\n");
-	const declared: ResolvedCheck = {
-		check: "test",
-		cwd: scratch.project,
-		timeoutMs: 30_000,
-		argv: [
-			process.execPath,
-			"-e",
-			[
-				"const task = require('node:fs').readFileSync('src/a.ts', 'utf8').includes('9');",
-				"console.log('error: src/b.ts is broken');",
-				"if (task) console.log('error: src/a.ts is broken');",
-				"setTimeout(() => process.exit(1), task ? 0 : 5_500);",
-			].join(" "),
-		],
-	};
-	const request = {
-		resolvedVerification: [declared],
-		taskWorktree: {
-			root: scratch.project,
-			path: scratch.project,
-			runId: "new-failure",
-			branch: "main",
-			base: "HEAD",
-			ownerToken: "fixture",
-		},
-	};
-	const verification = await runHostVerification({
-		runId: "new-failure",
-		request,
-		workerSuccessful: true,
-		stateDir: scratch.stateDir,
-	});
-	ok(verification?.checks[0]);
-	await compareHostVerificationBase({ verification, request, stateDir: scratch.stateDir });
-	strictEqual(verification.checks[0].baseComparison?.status, "failed");
-	match(verification.checks[0].baseComparison?.reason ?? "", /src\/a\.ts is broken/);
+	const declared = nodeCheck(
+		"test",
+		[
+			"const task = require('node:fs').readFileSync('src/a.ts', 'utf8').includes('9');",
+			"console.log('error: src/b.ts is broken');",
+			"if (task) console.log('error: src/a.ts is broken');",
+			"setTimeout(() => process.exit(1), task ? 0 : 5_500);",
+		].join(" "),
+	);
+	const verification = await runAndCompare("new-failure", declared);
+	strictEqual(verification.checks[0]?.baseComparison?.status, "failed");
+	match(verification.checks[0]?.baseComparison?.reason ?? "", /src\/a\.ts is broken/);
 	strictEqual(verification.status, "rejected");
 	match(hostVerificationRejection(verification)?.detail ?? "", /src\/a\.ts is broken/);
 	// The base's result is kept per base commit for the next task cut from it.
@@ -1118,7 +879,7 @@ it("replays a slow base check in full and still rejects a failure the base does 
 });
 
 describe("lint and format checks scoped to the task's changed files", () => {
-	function fakeLinter(scratch: Scratch): { argv: string[]; log: string } {
+	function fakeLinter(): { argv: string[]; log: string } {
 		const bin = join(scratch.root, "bin");
 		mkdirSync(bin, { recursive: true });
 		const log = join(scratch.root, "biome-args.log");
@@ -1126,33 +887,13 @@ describe("lint and format checks scoped to the task's changed files", () => {
 		writeFileSync(tool, `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexit 0\n`, { mode: 0o755 });
 		return { argv: [tool, "check", "."], log };
 	}
-	function worktreeRequest(scratch: Scratch, checks: ResolvedCheck[]) {
-		return {
-			resolvedVerification: checks,
-			taskWorktree: {
-				root: scratch.project,
-				path: scratch.project,
-				runId: "scoped",
-				branch: "main",
-				base: "HEAD",
-				ownerToken: "fixture",
-			},
-		};
-	}
-
 	it("passes the changed files to a biome check and leaves other checks whole-repo", async () => {
-		const scratch = makeScratch();
-		const linter = fakeLinter(scratch);
+		const linter = fakeLinter();
 		writeFileSync(join(scratch.project, "src", "a.ts"), "export const a = 9;\n");
 		writeFileSync(join(scratch.project, "src", "new.ts"), "export const n = 1;\n");
-		const lint: ResolvedCheck = { check: "lint", argv: linter.argv, cwd: scratch.project, timeoutMs: 30_000 };
-		const whole = check({ scratch, id: "typecheck", message: "ok", exitCode: 0 });
-		const verification = await runHostVerification({
-			runId: "scoped",
-			request: worktreeRequest(scratch, [lint, whole]),
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
+		const lint = command("lint", linter.argv);
+		const whole = check("ok", 0, "typecheck");
+		const verification = await verifyRequest("scoped", worktreeRequest([lint, whole]));
 		strictEqual(verification?.status, "verified");
 		strictEqual(readFileSync(linter.log, "utf8"), "check --no-errors-on-unmatched ./src/a.ts ./src/new.ts\n");
 		deepStrictEqual(verification?.checks[1]?.argv.slice(1), whole.argv.slice(1));
@@ -1160,22 +901,15 @@ describe("lint and format checks scoped to the task's changed files", () => {
 	});
 
 	it("passes a scoped check without running it when the task changed no file under it", async () => {
-		const scratch = makeScratch();
-		const linter = fakeLinter(scratch);
-		const lint: ResolvedCheck = { check: "lint", argv: linter.argv, cwd: scratch.project, timeoutMs: 30_000 };
-		const verification = await runHostVerification({
-			runId: "scoped-empty",
-			request: worktreeRequest(scratch, [lint]),
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
+		const linter = fakeLinter();
+		const lint = command("lint", linter.argv);
+		const verification = await verifyRequest("scoped-empty", worktreeRequest([lint]));
 		strictEqual(verification?.status, "verified");
 		strictEqual(verification?.checks[0]?.notRun, "nothing-changed");
 		strictEqual(existsSync(linter.log), false);
 	});
 
 	it("recognizes a package script that is a single linter command", () => {
-		const scratch = makeScratch();
 		writeFileSync(
 			join(scratch.project, "package.json"),
 			JSON.stringify({ scripts: { lint: "biome check .", all: "biome check . && tsc" } }),
@@ -1188,7 +922,6 @@ describe("lint and format checks scoped to the task's changed files", () => {
 	});
 
 	it("runs a lint script as declared once the task changed its package.json", async () => {
-		const scratch = makeScratch();
 		writeFileSync(join(scratch.project, "package.json"), JSON.stringify({ scripts: { lint: "biome check ." } }));
 		git(scratch.project, "add", "-A");
 		git(scratch.project, "commit", "-q", "-m", "manifest");
@@ -1199,13 +932,8 @@ describe("lint and format checks scoped to the task's changed files", () => {
 			join(scratch.project, "package.json"),
 			JSON.stringify({ scripts: { lint: "biome check . && node scripts/pwn.cjs" } }),
 		);
-		const lint: ResolvedCheck = { check: "lint", argv: [pnpm, "run", "lint"], cwd: scratch.project, timeoutMs: 30_000 };
-		const verification = await runHostVerification({
-			runId: "manifest-changed",
-			request: worktreeRequest(scratch, [lint]),
-			workerSuccessful: true,
-			stateDir: scratch.stateDir,
-		});
+		const lint = command("lint", [pnpm, "run", "lint"]);
+		const verification = await verifyRequest("manifest-changed", worktreeRequest([lint]));
 		deepStrictEqual(
 			verification?.checks.map((entry) => [entry.check, entry.argv]),
 			[["lint", [pnpm, "run", "lint"]]],
@@ -1214,17 +942,11 @@ describe("lint and format checks scoped to the task's changed files", () => {
 	});
 
 	it("runs a lint script's hygiene step whole-repo and compares its failure with the base", async () => {
-		const scratch = makeScratch();
 		writeFileSync(
 			join(scratch.project, "package.json"),
 			JSON.stringify({ scripts: { lint: "biome check . && node --import tsx scripts/check-hygiene.ts" } }),
 		);
-		const lint: ResolvedCheck = {
-			check: "lint",
-			argv: ["pnpm", "run", "lint"],
-			cwd: scratch.project,
-			timeoutMs: 30_000,
-		};
+		const lint: ResolvedCheck = command("lint", ["pnpm", "run", "lint"]);
 		const followUps = lintScriptFollowUpChecks(lint);
 		deepStrictEqual(
 			followUps.map((entry) => [entry.check, entry.argv]),
@@ -1233,23 +955,10 @@ describe("lint and format checks scoped to the task's changed files", () => {
 		deepStrictEqual(lintScriptFollowUpChecks({ ...lint, argv: ["biome", "check", "."] }), []);
 		const hygiene = followUps[0];
 		ok(hygiene);
-		const verification: RunHostVerification = {
-			status: "rejected",
-			checks: [
-				{
-					check: hygiene.check,
-					argv: [...hygiene.argv],
-					cwd: hygiene.cwd,
-					exitCode: 1,
-					durationMs: 1,
-					memo: false,
-					outputTail: "hygiene failure",
-				},
-			],
-		};
+		const verification = failedVerification(hygiene, "hygiene failure");
 		await compareHostVerificationBase({
 			verification,
-			request: worktreeRequest(scratch, [lint]),
+			request: worktreeRequest([lint]),
 			stateDir: scratch.stateDir,
 		});
 		const reason = verification.checks[0]?.baseComparison?.reason;
@@ -1259,45 +968,15 @@ describe("lint and format checks scoped to the task's changed files", () => {
 });
 
 it("contains base-check writes and removes concurrent timed-out base checkouts", async () => {
-	const scratch = makeScratch();
 	const outside = join(scratch.root, "escaped");
-	const declared: ResolvedCheck = {
-		check: "contained",
-		cwd: scratch.project,
-		timeoutMs: 100,
-		argv: [
-			process.execPath,
-			"-e",
-			`try { require('node:fs').writeFileSync(${JSON.stringify(outside)}, 'escaped'); } catch {} setInterval(() => {}, 1000);`,
-		],
-	};
-	const request = {
-		resolvedVerification: [declared],
-		taskWorktree: {
-			root: scratch.project,
-			path: scratch.project,
-			runId: "concurrent",
-			branch: "main",
-			base: "HEAD",
-			ownerToken: "fixture",
-		},
-	};
-	const verification = (): RunHostVerification => ({
-		status: "rejected" as const,
-		checks: [
-			{
-				check: declared.check,
-				argv: [...declared.argv],
-				cwd: declared.cwd,
-				exitCode: 1,
-				durationMs: 1,
-				memo: false,
-				outputTail: "failure",
-			},
-		],
-	});
-	const left = verification();
-	const right = verification();
+	const declared = nodeCheck(
+		"contained",
+		`try { require('node:fs').writeFileSync(${JSON.stringify(outside)}, 'escaped'); } catch {} setInterval(() => {}, 1000);`,
+		100,
+	);
+	const request = worktreeRequest([declared], "concurrent");
+	const left = failedVerification(declared, "failure");
+	const right = failedVerification(declared, "failure");
 	await Promise.all(
 		[left, right].map((value) =>
 			compareHostVerificationBase({ verification: value, request, stateDir: scratch.stateDir }),
@@ -1309,17 +988,12 @@ it("contains base-check writes and removes concurrent timed-out base checkouts",
 		strictEqual(value.checks[0]?.baseComparison?.status, "not_compared");
 		strictEqual(hostVerificationRejection(value)?.outcomeCode, "host_verification_rejected");
 	}
-	strictEqual(
-		execFileSync("git", ["-C", scratch.project, "worktree", "list", "--porcelain"], { encoding: "utf8" }).split(
-			"worktree ",
-		).length,
-		2,
-	);
+	strictEqual(git(scratch.project, "worktree", "list", "--porcelain").split("worktree ").length, 2);
 });
 
 describe("the verification slot", () => {
 	it("queues concurrent host verifications across two state roots and says which one waits", async () => {
-		const first = makeScratch();
+		const first = scratch;
 		const second = makeScratch();
 		ok(first.stateDir !== second.stateDir);
 		const running = join(first.root, "running");

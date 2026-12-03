@@ -15,7 +15,6 @@ import {
 } from "../../src/core/telemetry/forwarder.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import type { ContextFoldPayload } from "../../src/core/telemetry/live-events.js";
-import type { ToolName } from "../../src/core/tool-names.js";
 import { resultContractRepairMessages } from "../../src/domains/agents/result-contract-repair.js";
 import { parseWorkerContextPolicy } from "../../src/domains/context/worker/contract.js";
 import { createWorkerContextGuard } from "../../src/domains/context/worker/pressure.js";
@@ -25,14 +24,13 @@ import { captureWorkerContext, completeHistoryLength, contextHash } from "../../
 import { persistWorkerContextSeed } from "../../src/domains/context/worker/store.js";
 import { renderMarker } from "../../src/domains/context/working-set/marker.js";
 import { createWorkerOutputCapture } from "../../src/domains/dispatch/event-pump.js";
-import type { RunRole } from "../../src/domains/dispatch/obligation.js";
 import { finishRunResult } from "../../src/domains/dispatch/run-settlement.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../../src/engine/apis/output-budget.js";
 import type { AgentMessage } from "../../src/engine/types.js";
 import { boundWorkerResponse } from "../../src/engine/worker-response-stream.js";
-import type { WorkerRunHandle } from "../../src/engine/worker-run-types.js";
+import type { WorkerRunHandle, WorkerRunInput } from "../../src/engine/worker-run-types.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import {
@@ -46,14 +44,14 @@ import { createDispatchAdmissionController } from "../../src/tools/dispatch-admi
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 import { settledRunTrust } from "../harness/settled-run.js";
 
 const source = { sessionId: "parent", leafTurnId: "leaf", cwd: "/repo" };
 function user(text: string): AgentMessage {
 	return { role: "user", content: text, timestamp: 1 };
 }
-function assistant(id?: string, path = "src/a.ts", name = "read"): AgentMessage {
+function assistant(id?: string, path = "src/a.ts", name = "read"): Extract<AgentMessage, { role: "assistant" }> {
 	return {
 		role: "assistant",
 		content: id ? [{ type: "toolCall", id, name, arguments: { path } }] : [{ type: "text", text: "Done." }],
@@ -72,21 +70,28 @@ function assistant(id?: string, path = "src/a.ts", name = "read"): AgentMessage 
 		},
 	};
 }
-function result(id: string, text: string, isError = false): AgentMessage {
+function result(
+	id: string,
+	text: string,
+	isError = false,
+	toolName = "read",
+): Extract<AgentMessage, { role: "toolResult" }> {
 	return {
 		role: "toolResult",
 		toolCallId: id,
-		toolName: "read",
+		toolName,
 		content: [{ type: "text", text }],
 		isError,
 		timestamp: 3,
 	};
 }
+function readPair(id: string, text: string, path = "src/a.ts", isError = false): AgentMessage[] {
+	return [assistant(id, path), result(id, text, isError)];
+}
 function history(): AgentMessage[] {
 	return [
 		user("Preserve compatibility."),
-		assistant("read-a"),
-		result("read-a", "EXACT A\nline 2"),
+		...readPair("read-a", "EXACT A\nline 2"),
 		assistant("dispatch", "", "dispatch"),
 	];
 }
@@ -109,7 +114,7 @@ test("capture drops the complete pending dispatch batch and copies nested state"
 
 test("a partial final multi-tool batch is dropped atomically and malformed historical pairs fail", () => {
 	const batch = assistant("one");
-	if (batch.role === "assistant") batch.content.push({ type: "toolCall", id: "two", name: "read", arguments: {} });
+	batch.content.push({ type: "toolCall", id: "two", name: "read", arguments: {} });
 	equal(completeHistoryLength([user("task"), batch, result("one", "done")], true), 1);
 	throws(() => captureWorkerContext(source, [batch, user("interrupt")]), /incomplete historical/);
 	throws(() => completeHistoryLength([result("orphan", "bad")]), /orphaned/);
@@ -118,14 +123,13 @@ test("a partial final multi-tool batch is dropped atomically and malformed histo
 
 test("a resumed conversation follows Pi's interrupted-response filter and records the exclusion", () => {
 	const interrupted = assistant("interrupted");
-	if (interrupted.role === "assistant") interrupted.stopReason = "aborted";
+	interrupted.stopReason = "aborted";
 	const snapshot = captureWorkerContext(source, [
 		user("Keep this constraint."),
 		interrupted,
 		result("interrupted", "INCOMPLETE_DATA", true),
 		user("Continue the task."),
-		assistant("complete"),
-		result("complete", "COMPLETE_DATA"),
+		...readPair("complete", "COMPLETE_DATA"),
 	]);
 	equal(snapshot.excludedInterruptedMessages, 2);
 	equal(snapshot.excludedTailMessages, 0);
@@ -140,12 +144,9 @@ test("a resumed conversation follows Pi's interrupted-response filter and record
 test("splice selects exact path evidence without unrelated assistant conclusions or stale duplicate reads", () => {
 	const messages = [
 		user("Keep the public API."),
-		assistant("old"),
-		result("old", "STALE"),
-		assistant("new"),
-		result("new", "CURRENT"),
-		assistant("other", "src/b.ts"),
-		result("other", "UNRELATED"),
+		...readPair("old", "STALE"),
+		...readPair("new", "CURRENT"),
+		...readPair("other", "UNRELATED", "src/b.ts"),
 		assistant(),
 	];
 	const seed = selectWorkerContext(captureWorkerContext(source, messages), { mode: "splice", paths: ["src/a.ts"] });
@@ -161,10 +162,8 @@ test("splice selects exact path evidence without unrelated assistant conclusions
 test("explicit refs override selection but cannot escape the frozen snapshot or silently exceed the budget", () => {
 	const snapshot = captureWorkerContext(source, [
 		user("task"),
-		assistant("a"),
-		result("a", "A"),
-		assistant("b", "src/b.ts"),
-		result("b", "B"),
+		...readPair("a", "A"),
+		...readPair("b", "B", "src/b.ts"),
 	]);
 	const seed = selectWorkerContext(snapshot, { mode: "splice", paths: ["src/a.ts"], refs: ["tool:b"] });
 	match(JSON.stringify(seed.messages), /parent observation.*?B/);
@@ -187,23 +186,19 @@ test("strict policies reject hidden history, misspellings, invalid bounds and is
 	deepStrictEqual(parseWorkerContextPolicy({ mode: "splice", paths: [" a ", "a"] }), { mode: "splice", paths: ["a"] });
 });
 
-test("wire validation and stored evidence bind both source metadata and exact transferred messages", async () => {
-	const env = await isolatePancodeEnv("pancode-context-seed-");
-	try {
-		const seed = selectWorkerContext(captureWorkerContext(source, history()), { mode: "fork" });
-		deepStrictEqual(parseWorkerContextSeed(JSON.parse(JSON.stringify(seed))), seed);
-		const stored = persistWorkerContextSeed(seed);
-		deepStrictEqual(parseWorkerContextSeed(JSON.parse(readFileSync(stored, "utf8"))), seed);
-		const tampered = structuredClone(seed);
-		tampered.provenance.source.sessionId = "other";
-		throws(() => parseWorkerContextSeed(tampered), /digest-mismatched/);
-		const second = selectWorkerContext(captureWorkerContext({ ...source, leafTurnId: "other" }, history()), {
-			mode: "fork",
-		});
-		notEqual(second.provenance.contentHash, seed.provenance.contentHash);
-	} finally {
-		env.restore();
-	}
+test("wire validation and stored evidence bind both source metadata and exact transferred messages", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-context-seed-");
+	const seed = selectWorkerContext(captureWorkerContext(source, history()), { mode: "fork" });
+	deepStrictEqual(parseWorkerContextSeed(JSON.parse(JSON.stringify(seed))), seed);
+	const stored = persistWorkerContextSeed(seed);
+	deepStrictEqual(parseWorkerContextSeed(JSON.parse(readFileSync(stored, "utf8"))), seed);
+	const tampered = structuredClone(seed);
+	tampered.provenance.source.sessionId = "other";
+	throws(() => parseWorkerContextSeed(tampered), /digest-mismatched/);
+	const second = selectWorkerContext(captureWorkerContext({ ...source, leafTurnId: "other" }, history()), {
+		mode: "fork",
+	});
+	notEqual(second.provenance.contentHash, seed.provenance.contentHash);
 });
 
 test("admission reads the operator turn once, captures the seed once and preserves it while parent and arguments change", () => {
@@ -240,42 +235,47 @@ test("admission reads the operator turn once, captures the seed once and preserv
 type ToolCallBlock = Extract<(AgentMessage & { role: "assistant" })["content"][number], { type: "toolCall" }>;
 function call(id: string, calls: ReadonlyArray<[string, string, ToolCallBlock["arguments"]]>): AgentMessage {
 	const message = assistant(id);
-	if (message.role === "assistant")
-		message.content = calls.map(([callId, name, args]) => ({ type: "toolCall", id: callId, name, arguments: args }));
+	message.content = calls.map(([callId, name, args]) => ({ type: "toolCall", id: callId, name, arguments: args }));
 	return message;
 }
-function refusal(id: string, text: string): AgentMessage {
-	return {
-		role: "toolResult",
-		toolCallId: id,
-		toolName: "gateway",
-		content: [{ type: "text", text }],
-		isError: true,
-		timestamp: 3,
-	};
-}
+const refusal = (id: string, text: string) => result(id, text, true, "gateway");
 const gatewayFetch = { op: "call", capability: "web_fetch", args: { url: "https://example.test/spec" } };
 const refuseArchive = () => {
 	throw new Error("must not archive");
 };
 
+function evictionReasons(guard: ReturnType<typeof createWorkerContextGuard>) {
+	return guard.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]);
+}
+function windowInput(contextWindow: number, reserve: number, systemPrompt = "worker") {
+	return { systemPrompt, tools: [], contextWindow, outputReserve: () => reserve };
+}
+function tracedGuard(
+	archive: Parameters<typeof createWorkerContextGuard>[0],
+	options: Parameters<typeof createWorkerContextGuard>[1] = {},
+) {
+	const decisions: ContextFoldPayload[] = [];
+	const guard = createWorkerContextGuard(archive, {
+		...options,
+		onDecision: (decision) => void decisions.push(decision),
+	});
+	return { decisions, guard };
+}
+
 test("worker fold leaves the first request untrimmed and keeps exhaustion an error", () => {
 	const decisions: ContextFoldPayload[] = [];
 	const onDecision = (decision: ContextFoldPayload) => void decisions.push(decision);
-	const input = { systemPrompt: "worker", tools: [], contextWindow: 5000, outputReserve: () => 500 };
+	const input = windowInput(5000, 500);
 	// Parent usage never anchors the child's first request.
 	const inherited = assistant();
-	if (inherited.role === "assistant") inherited.usage.input = 1_000_000;
+	inherited.usage.input = 1_000_000;
 	const small = [user("task"), inherited];
 	deepStrictEqual(createWorkerContextGuard(refuseArchive)({ ...input, messages: small }), small);
 	const evictable = [
 		user("task"),
-		assistant("large"),
-		result("large", "data ".repeat(4000)),
-		assistant("small"),
-		result("small", "small"),
-		assistant("last"),
-		result("last", "last"),
+		...readPair("large", "data ".repeat(4000)),
+		...readPair("small", "small"),
+		...readPair("last", "last"),
 	];
 	const raw = JSON.stringify(evictable);
 	throws(
@@ -296,28 +296,24 @@ test("worker fold leaves the first request untrimmed and keeps exhaustion an err
 });
 
 test("an old thinking block leaves without a marker while refusals and opaque tools stay protected", () => {
-	const decisions: ContextFoldPayload[] = [];
-	const guard = createWorkerContextGuard(refuseArchive, { onDecision: (decision) => void decisions.push(decision) });
-	const input = { systemPrompt: "worker", tools: [], contextWindow: 5000, outputReserve: () => 500 };
+	const { decisions, guard } = tracedGuard(refuseArchive);
+	const input = windowInput(5000, 500);
 	guard({ ...input, messages: [user("task")] });
 	const thinking = assistant();
-	if (thinking.role === "assistant")
-		thinking.content = [
-			{ type: "thinking", thinking: "deliberation ".repeat(923) },
-			{ type: "text", text: "RETAINED_ANSWER" },
-		];
+	thinking.content = [
+		{ type: "thinking", thinking: "deliberation ".repeat(923) },
+		{ type: "text", text: "RETAINED_ANSWER" },
+	];
 	const messages = [
 		user("task"),
 		call("gw", [["gw", "gateway", gatewayFetch]]),
 		refusal("gw", "GATEWAY_REFUSAL ".repeat(200)),
 		call("probe", [["probe", "mcp_probe", { target: "svc" }]]),
-		{ ...(result("probe", "OPAQUE_PROBE ".repeat(230)) as AgentMessage & { role: "toolResult" }), toolName: "mcp_probe" },
+		result("probe", "OPAQUE_PROBE ".repeat(230), false, "mcp_probe"),
 		thinking,
 		user("continue"),
-		assistant("next"),
-		result("next", "next"),
-		assistant("last"),
-		result("last", "last"),
+		...readPair("next", "next"),
+		...readPair("last", "last"),
 	];
 	const raw = JSON.stringify(messages);
 	const projected = guard({ ...input, messages });
@@ -340,13 +336,10 @@ test("an old thinking block leaves without a marker while refusals and opaque to
 
 test("the bypass rows: a step short of output room and a rejected later send each commit one record", () => {
 	const archived: string[] = [];
-	const decisions: ContextFoldPayload[] = [];
-	const guard = createWorkerContextGuard((alias) => void archived.push(alias), {
-		onDecision: (decision) => void decisions.push(decision),
-	});
+	const { decisions, guard } = tracedGuard((alias) => void archived.push(alias));
 	// Under the trigger and the window, but the reserve does not fit: the protected step's read leaves, the refusal stays.
 	// The closing answer means the model has seen the read, so it leaves as step_overflow with the advice.
-	const tight = { systemPrompt: "worker", tools: [], contextWindow: 10_000, outputReserve: () => 4000 };
+	const tight = windowInput(10_000, 4000);
 	guard({ ...tight, messages: [user("task")] });
 	const step = [
 		user("task"),
@@ -372,18 +365,15 @@ test("the bypass rows: a step short of output room and a rejected later send eac
 	});
 
 	// An unreported window admits every send; only the server's rejection acts, once, to 0.7 of the failed request.
-	const unknown = { systemPrompt: "worker", tools: [], contextWindow: 0, outputReserve: () => 4000 };
+	const unknown = windowInput(0, 4000);
 	const later = createWorkerContextGuard((alias) => void archived.push(alias));
 	later({ ...unknown, messages: [user("task")] });
 	equal(later.recover({ ...unknown, messages: [user("task")] }), null, "the first request is never trimmed");
 	const messages = [
 		user("task"),
-		assistant("old"),
-		result("old", "alpha ".repeat(2000)),
-		assistant("mid"),
-		result("mid", "beta ".repeat(2000)),
-		assistant("last"),
-		result("last", "gamma ".repeat(400)),
+		...readPair("old", "alpha ".repeat(2000)),
+		...readPair("mid", "beta ".repeat(2000)),
+		...readPair("last", "gamma ".repeat(400)),
 	];
 	deepStrictEqual(later({ ...unknown, messages }), messages);
 	const recovered = later.recover({ ...unknown, messages });
@@ -409,26 +399,20 @@ function pump(n: number, lines: number): AgentMessage[] {
 }
 
 test("drv-cf1h: short of headroom under the trigger, older reads leave before the read the model has not seen (A2a)", () => {
-	const decisions: ContextFoldPayload[] = [];
 	const archived: string[] = [];
-	const guard = createWorkerContextGuard((alias) => void archived.push(alias), {
-		onDecision: (decision) => void decisions.push(decision),
-	});
+	const { decisions, guard } = tracedGuard((alias) => void archived.push(alias));
 	// 26,030 tokens under a 26,214 trigger (0.8 of 32,768); the 8,192 reserve leaves room for 24,576.
-	const input = { systemPrompt: "w".repeat(81_088), tools: [], contextWindow: 32_768, outputReserve: () => 8192 };
+	const input = windowInput(32_768, 8192, "w".repeat(81_088));
 	guard({ ...input, messages: [user("task")] });
 	// pump-1..3 sit before the last two steps, pump-4 was seen by the last answer, pump-5 just landed.
 	const messages = [user("task"), ...[1, 2, 3, 4].flatMap((n) => pump(n, 200)), ...pump(5, 300)];
 	const projected = guard({ ...input, messages });
 	equal(decisions.at(-1)?.tokensBefore, 26_030);
 	ok((decisions.at(-1)?.tokensAfter ?? Number.POSITIVE_INFINITY) + 8192 <= 32_768, JSON.stringify(decisions.at(-1)));
-	deepStrictEqual(
-		guard.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]),
-		[
-			["2", "age_horizon"],
-			["4", "age_horizon"],
-		],
-	);
+	deepStrictEqual(evictionReasons(guard), [
+		["2", "age_horizon"],
+		["4", "age_horizon"],
+	]);
 	equal(decisions.at(-1)?.stages.at(-1)?.reason, "evicted");
 	deepStrictEqual(archived, ["r1", "r2"]);
 	const text = JSON.stringify(projected);
@@ -443,9 +427,8 @@ test("drv-cf1h: short of headroom under the trigger, older reads leave before th
 });
 
 test("only unseen reads can make room: the largest leaves first as unseen_overflow, after every seen read (A2b)", () => {
-	const decisions: ContextFoldPayload[] = [];
-	const guard = createWorkerContextGuard(() => {}, { onDecision: (decision) => void decisions.push(decision) });
-	const tight = { systemPrompt: "worker", tools: [], contextWindow: 10_000, outputReserve: () => 4000 };
+	const { decisions, guard } = tracedGuard(() => {});
+	const tight = windowInput(10_000, 4000);
 	guard({ ...tight, messages: [user("task")] });
 	const batch = call("batch", [
 		["small", "read", { path: "src/small.ts" }],
@@ -459,10 +442,7 @@ test("only unseen reads can make room: the largest leaves first as unseen_overfl
 		result("mid", "MID ".repeat(2000)),
 	];
 	const text = JSON.stringify(guard({ ...tight, messages: [user("task"), ...unseen] }));
-	deepStrictEqual(
-		guard.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]),
-		[["3", "unseen_overflow"]],
-	);
+	deepStrictEqual(evictionReasons(guard), [["3", "unseen_overflow"]]);
 	match(text, /\[evicted ref=r1 reason=unseen_overflow tool=read path=src\/large\.ts /);
 	ok(!/Read only the part you need/.test(text), "the model never saw the body; it needs the recall pointer only");
 	ok(text.includes("SMALL") && text.includes("MID "));
@@ -499,19 +479,13 @@ test("only unseen reads can make room: the largest leaves first as unseen_overfl
 		call("old", [["old", "read", { path: "src/old.ts" }]]),
 		result("old", "OLD ".repeat(3000)),
 	];
-	const orderedDecisions: ContextFoldPayload[] = [];
-	const ordered = createWorkerContextGuard(() => {}, {
-		onDecision: (decision) => void orderedDecisions.push(decision),
-	});
+	const { decisions: orderedDecisions, guard: ordered } = tracedGuard(() => {});
 	ordered({ ...tight, messages: [user("task")] });
 	const fitted = JSON.stringify(ordered({ ...tight, messages: [...seen, ...unseen] }));
-	deepStrictEqual(
-		ordered.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]),
-		[
-			["2", "step_overflow"],
-			["5", "unseen_overflow"],
-		],
-	);
+	deepStrictEqual(evictionReasons(ordered), [
+		["2", "step_overflow"],
+		["5", "unseen_overflow"],
+	]);
 	ok(fitted.includes("SMALL") && fitted.includes("MID "));
 	// A commit that also took an unseen read is journaled as unseen_overflow.
 	equal(orderedDecisions.at(-1)?.stages.at(-1)?.reason, "unseen_overflow");
@@ -520,122 +494,144 @@ test("only unseen reads can make room: the largest leaves first as unseen_overfl
 	rejected({ ...unknown, messages: [user("task")] });
 	rejected({ ...unknown, messages: [...seen, ...unseen] });
 	ok(rejected.recover({ ...unknown, messages: [...seen, ...unseen] }));
-	deepStrictEqual(
-		rejected.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]),
-		[
-			["2", "step_overflow"],
-			["5", "unseen_overflow"],
-		],
-	);
+	deepStrictEqual(evictionReasons(rejected), [
+		["2", "step_overflow"],
+		["5", "unseen_overflow"],
+	]);
 });
+
+type FixtureWorker = Pick<WorkerRunInput, "agentId" | "systemPrompt" | "task" | "allowedTools" | "budget"> &
+	Partial<WorkerRunInput>;
+
+function startFixtureWorker(cwd: string, url: string, input: FixtureWorker, events: unknown[]) {
+	return startWorkerRun(
+		{
+			connection: { id: "fixture", runtime: "litellm", url },
+			runtime: litellm,
+			wireModelId: "fixture",
+			apiKey: "fixture",
+			modelCapabilities: { contextWindow: 32_768, maxTokens: 4096, tools: true },
+			noSkills: true,
+			cwd,
+			...input,
+		},
+		(event) => void events.push(event),
+	);
+}
+const advisory = (toolCalls: number, hardCap: number): WorkerRunInput["budget"] => ({
+	mode: "advisory",
+	synthesis: true,
+	toolCalls,
+	hardCap,
+});
+function toolCall(id: string, name: string, args: Record<string, unknown>, index = 0) {
+	return { index, id, type: "function", function: { name, arguments: JSON.stringify(args) } };
+}
+const hasHostNote = (raw: string) => raw.includes("Host note:");
+function toolResults(raw: string) {
+	return ((JSON.parse(raw) as { messages?: Array<{ role?: string }> }).messages ?? []).filter((m) => m.role === "tool")
+		.length;
+}
+type Reply = { delta: Record<string, unknown>; promptTokens?: number };
+async function scriptedRun(
+	dir: string,
+	input: FixtureWorker,
+	reply: (done: number, sent: number, worker?: WorkerRunHandle) => Reply | Promise<Reply>,
+) {
+	const requests: string[] = [];
+	const events: unknown[] = [];
+	let worker: WorkerRunHandle | undefined;
+	const server = createServer(async (req, res) => {
+		const raw = await readRequestBody(req);
+		requests.push(raw);
+		const { delta, promptTokens } = await reply(toolResults(raw), requests.length, worker);
+		const frame = {
+			model: input.wireModelId ?? "fixture",
+			choices: [{ index: 0, delta, finish_reason: "tool_calls" in delta ? "tool_calls" : "stop" }],
+			...(promptTokens !== undefined ? { usage: { prompt_tokens: promptTokens, completion_tokens: 20 } } : {}),
+		};
+		res.setHeader("content-type", "text/event-stream");
+		res.end(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`);
+	});
+	const previous = process.cwd();
+	try {
+		// These in-process tools resolve paths as a spawned worker would in its own cwd.
+		process.chdir(dir);
+		await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+		worker = startFixtureWorker(dir, `http://127.0.0.1:${(server.address() as AddressInfo).port}`, input, events);
+		const outcome = await worker.promise;
+		return { requests, events, outcome, exitCode: outcome.exitCode };
+	} finally {
+		worker?.abort();
+		await worker?.promise;
+		await closeServer(server);
+		process.chdir(previous);
+	}
+}
+function writePumpFiles(dir: string, lines: number) {
+	for (const name of ["a.txt", "b.txt", "c.txt"])
+		writeFileSync(join(dir, name), `${name} ${"pump output line of forty characters.\n".repeat(lines)}`);
+}
 
 test("drv-cf1h: a request the guard fitted after an eviction reaches the provider without an admission refusal (A2c)", {
 	timeout: 20_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-guard-admission-");
-	const requests: Array<Record<string, unknown>> = [];
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-guard-admission-");
 	// The third answer reports the provider's own count, well above PanCode's: that usage anchors the next request.
 	const script = [
 		{ read: "a.txt", promptTokens: 1000 },
 		{ read: "b.txt", promptTokens: 6000 },
 		{ read: "c.txt", promptTokens: 21_000 },
 	];
-	const server = createServer(async (req, res) => {
-		const body = JSON.parse(await readRequestBody(req)) as { messages?: Array<{ role?: string }> };
-		requests.push(body);
-		const step = script[(body.messages ?? []).filter((message) => message.role === "tool").length];
-		const frame = (data: unknown) => `data: ${JSON.stringify({ model: "dynamo/qwen3.8-27b", ...(data as object) })}\n\n`;
-		const usage = { prompt_tokens: step?.promptTokens ?? 21_000, completion_tokens: 20 };
-		res.setHeader("content-type", "text/event-stream");
-		res.end(
-			(step
-				? frame({
-						choices: [
-							{
-								index: 0,
-								delta: {
-									tool_calls: [
-										{
-											index: 0,
-											id: `call-${step.read}`,
-											type: "function",
-											function: { name: "read", arguments: JSON.stringify({ path: step.read }) },
-										},
-									],
-								},
-								finish_reason: "tool_calls",
-							},
-						],
-						usage,
-					})
-				: frame({ choices: [{ index: 0, delta: { content: "Complete." }, finish_reason: "stop" }], usage })) +
-				"data: [DONE]\n\n",
-		);
-	});
-	let worker: WorkerRunHandle | undefined;
-	const previousCwd = process.cwd();
-	try {
-		// Worker tools resolve paths against the process, as a spawned worker's would against its cwd.
-		process.chdir(env.dir);
-		for (const name of ["a.txt", "b.txt", "c.txt"])
-			writeFileSync(join(env.dir, name), `${name} ${"pump output line of forty characters.\n".repeat(400)}`);
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const events: unknown[] = [];
-		worker = startWorkerRun(
-			{
-				agentId: "guard-admission-fixture",
-				systemPrompt: "Read the files, then reply Complete.",
-				task: "Read a.txt, b.txt and c.txt.",
-				connection: {
-					id: "fixture",
-					runtime: "litellm",
-					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-				},
-				runtime: litellm,
-				wireModelId: "dynamo/qwen3.8-27b",
-				apiKey: "fixture",
-				modelCapabilities: { contextWindow: 32_768, maxTokens: 32_768, tools: true },
-				allowedTools: ["read"],
-				budget: { mode: "advisory", toolCalls: 40, synthesis: true, hardCap: 60 },
-				product: "orientation",
-				noSkills: true,
-				cwd: env.dir,
-			},
-			(event) => void events.push(event),
-		);
-		const outcome = await worker.promise;
-		const text = JSON.stringify(events);
-		ok(!text.includes(LOCAL_CONTEXT_OVERFLOW_PREFIX), "no admission refusal after the guard's eviction");
-		equal(outcome.exitCode, 0);
-		equal(requests.length, 4);
-		const last = JSON.stringify(requests[3]);
-		match(last, /\[evicted ref=r1 reason=age_horizon tool=read path=a\.txt /);
-		ok(last.includes("c.txt pump output"), "the fresh read reached the provider");
-		ok(Number(requests[3]?.max_tokens) >= 4096, `max_tokens ${requests[3]?.max_tokens}`);
-		// A pinned request cut off by its window names the remaining context, read from the same pin (cf-q11).
-		const truncated = { role: "assistant", content: [], stopReason: "length", timestamp: 1, usage: {} };
-		const limits: string[] = [];
-		await boundWorkerResponse(
-			{ id: "pinned", api: "openai-completions", contextWindow: 32_768, maxTokens: 32_768 } as never,
-			{ messages: [] },
-			{ pancodeInputTokens: 20_000 } as never,
-			{ locked: true, responseSeconds: 600, round: 1, onLimit: (_code, detail) => void limits.push(detail) },
-			() => ({ async *[Symbol.asyncIterator]() {}, result: async () => truncated }) as never,
-		).result();
-		match(limits.join(), /output limit \(remaining context\)$/);
-	} finally {
-		worker?.abort();
-		await worker?.promise;
-		await closeServer(server);
-		process.chdir(previousCwd);
-		env.restore();
-	}
+	writePumpFiles(env.dir, 400);
+	const { outcome, events, requests } = await scriptedRun(
+		env.dir,
+		{
+			agentId: "guard-admission-fixture",
+			systemPrompt: "Read the files, then reply Complete.",
+			task: "Read a.txt, b.txt and c.txt.",
+			wireModelId: "dynamo/qwen3.8-27b",
+			modelCapabilities: { contextWindow: 32_768, maxTokens: 32_768, tools: true },
+			allowedTools: ["read"],
+			budget: advisory(40, 60),
+			product: "orientation",
+		},
+		(done) => {
+			const step = script[done];
+			return {
+				delta: step
+					? { tool_calls: [toolCall(`call-${step.read}`, "read", { path: step.read })] }
+					: { content: "Complete." },
+				promptTokens: step?.promptTokens ?? 21_000,
+			};
+		},
+	);
+	const text = JSON.stringify(events);
+	ok(!text.includes(LOCAL_CONTEXT_OVERFLOW_PREFIX), "no admission refusal after the guard's eviction");
+	equal(outcome.exitCode, 0);
+	equal(requests.length, 4);
+	const last = requests[3] ?? "";
+	match(last, /\[evicted ref=r1 reason=age_horizon tool=read path=a\.txt /);
+	ok(last.includes("c.txt pump output"), "the fresh read reached the provider");
+	const maxTokens = JSON.parse(last).max_tokens;
+	ok(Number(maxTokens) >= 4096, `max_tokens ${maxTokens}`);
+	// A pinned request cut off by its window names the remaining context, read from the same pin (cf-q11).
+	const truncated = { role: "assistant", content: [], stopReason: "length", timestamp: 1, usage: {} };
+	const limits: string[] = [];
+	await boundWorkerResponse(
+		{ id: "pinned", api: "openai-completions", contextWindow: 32_768, maxTokens: 32_768 } as never,
+		{ messages: [] },
+		{ pancodeInputTokens: 20_000 } as never,
+		{ locked: true, responseSeconds: 600, round: 1, onLimit: (_code, detail) => void limits.push(detail) },
+		() => ({ async *[Symbol.asyncIterator]() {}, result: async () => truncated }) as never,
+	).result();
+	match(limits.join(), /output limit \(remaining context\)$/);
 });
 
 test("a first splice with no usage anchor is fitted at the transport's own count (Astra #4)", {
 	timeout: 20_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-unanchored-splice-");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-unanchored-splice-");
 	// Within the guard's trigger and fit at chars/4, but over the window at Pi's chars/3.5.
 	const seed = selectWorkerContext(captureWorkerContext(source, [user("evidence ".repeat(21_000))]), {
 		mode: "splice",
@@ -649,26 +645,22 @@ test("a first splice with no usage anchor is fitted at the transport's own count
 	const events: unknown[] = [];
 	let worker: WorkerRunHandle | undefined;
 	try {
-		worker = startWorkerRun(
+		worker = startFixtureWorker(
+			env.dir,
+			"http://127.0.0.1:9",
 			{
 				// The splice rides as the dispatch packet's prompt message, as `buildDynamicPromptMessages` sends it.
 				dynamicPromptMessages: [{ id: "dispatch-worker-context", body, contentHash: "fixture" }],
 				agentId: "unanchored-splice-fixture",
 				systemPrompt: "Answer from the inherited evidence.",
 				task: "Summarize the evidence.",
-				connection: { id: "fixture", runtime: "litellm", url: "http://127.0.0.1:9" },
-				runtime: litellm,
-				wireModelId: "fixture",
-				apiKey: "fixture",
 				modelCapabilities: { contextWindow: 65_536, maxTokens: 32_768, tools: true },
 				allowedTools: [],
-				budget: { mode: "advisory", toolCalls: 4, synthesis: true, hardCap: 8 },
+				budget: advisory(4, 8),
 				product: "orientation",
-				noSkills: true,
-				cwd: env.dir,
 				contextSeed: seed,
 			},
-			(event) => void events.push(event),
+			events,
 		);
 		const outcome = await worker.promise;
 		const text = JSON.stringify(events);
@@ -678,7 +670,6 @@ test("a first splice with no usage anchor is fitted at the transport's own count
 	} finally {
 		worker?.abort();
 		await worker?.promise;
-		env.restore();
 	}
 });
 
@@ -692,328 +683,253 @@ type FauxStep = {
 async function runFauxWorker(
 	dir: string,
 	step: (done: number, requests: number) => FauxStep,
-	options: {
-		agentId: string;
-		task: string;
-		allowedTools: ToolName[];
-		readOnly?: boolean;
+	options: Pick<WorkerRunInput, "agentId" | "task" | "allowedTools" | "readOnly" | "product" | "role"> & {
 		contextWindow?: number;
-		role?: RunRole;
+		steerAt?: number;
 		runId?: string;
 		mutationReport?: true;
-		product?: "orientation";
-		/** An operator steer sent while the request with this many tool results is answered. */
-		steerAt?: number;
 	},
-): Promise<{ requests: string[]; events: unknown[]; exitCode: number }> {
-	const requests: string[] = [];
-	const server = createServer(async (req, res) => {
-		const raw = await readRequestBody(req);
-		requests.push(raw);
-		const body = JSON.parse(raw) as { messages?: Array<{ role?: string }> };
-		const done = (body.messages ?? []).filter((message) => message.role === "tool").length;
-		if (options.steerAt === done) worker?.steer?.("Keep going.");
-		const { call, content, promptTokens } = step(done, requests.length);
-		const frame = (data: unknown) => `data: ${JSON.stringify({ model: "fixture", ...(data as object) })}\n\n`;
-		const delta = call
-			? {
-					...(content !== undefined ? { content } : {}),
-					tool_calls: [
-						{
-							index: 0,
-							id: `call-${done}`,
-							type: "function",
-							function: { ...call, arguments: JSON.stringify(call.arguments) },
-						},
-					],
-				}
-			: { content: content ?? "Complete." };
-		const usage = { prompt_tokens: promptTokens, completion_tokens: 20 };
-		res.setHeader("content-type", "text/event-stream");
-		res.end(
-			`${frame({ choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }], usage })}data: [DONE]\n\n`,
-		);
-	});
-	let worker: WorkerRunHandle | undefined;
-	const previousCwd = process.cwd();
-	try {
-		process.chdir(dir);
-		for (const name of ["a.txt", "b.txt", "c.txt"])
-			writeFileSync(join(dir, name), `${name} ${"pump output line of forty characters.\n".repeat(200)}`);
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const events: unknown[] = [];
-		worker = startWorkerRun(
-			{
-				agentId: options.agentId,
-				systemPrompt: "Do the assignment.",
-				task: options.task,
-				connection: {
-					id: "fixture",
-					runtime: "litellm",
-					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-				},
-				runtime: litellm,
-				wireModelId: "fixture",
-				apiKey: "fixture",
-				modelCapabilities: { contextWindow: options.contextWindow ?? 32_768, maxTokens: 4096, tools: true },
-				allowedTools: options.allowedTools,
-				...(options.readOnly === true ? { readOnly: true } : { writeRoots: [dir] }),
-				budget: { mode: "advisory", toolCalls: 60, synthesis: true, hardCap: 80 },
-				noSkills: true,
-				cwd: dir,
-				...(options.product !== undefined ? { product: options.product } : {}),
-				...(options.role !== undefined ? { role: options.role } : {}),
-				...(options.mutationReport === true
-					? { helperResult: true as const, resultContract: { kind: "mutation-report" as const } }
-					: {}),
-				...(options.runId !== undefined
-					? { telemetryContext: { sessionId: null, runId: options.runId, agent: workerAgent(options.runId) } }
-					: {}),
-			},
-			(event) => void events.push(event),
-		);
-		const outcome = await worker.promise;
-		return { requests, events, exitCode: outcome.exitCode };
-	} finally {
-		worker?.abort();
-		await worker?.promise;
-		await closeServer(server);
-		process.chdir(previousCwd);
-	}
+) {
+	const { contextWindow = 32_768, steerAt, runId, mutationReport, ...input } = options;
+	writePumpFiles(dir, 200);
+	return scriptedRun(
+		dir,
+		{
+			...input,
+			systemPrompt: "Do the assignment.",
+			budget: advisory(60, 80),
+			modelCapabilities: { contextWindow, maxTokens: 4096, tools: true },
+			...(input.readOnly === true ? {} : { writeRoots: [dir] }),
+			...(mutationReport ? { helperResult: true, resultContract: { kind: "mutation-report" } } : {}),
+			...(runId ? { telemetryContext: { sessionId: null, runId, agent: workerAgent(runId) } } : {}),
+		},
+		(done, sent, worker) => {
+			if (steerAt === done) worker?.steer?.("Keep going.");
+			const { call, content, promptTokens } = step(done, sent);
+			const delta = call
+				? {
+						...(content !== undefined ? { content } : {}),
+						tool_calls: [toolCall(`call-${done}`, call.name, call.arguments)],
+					}
+				: { content: content ?? "Complete." };
+			return { delta, promptTokens };
+		},
+	);
 }
 
 test("a worker re-recalling its evictions is told once to write or report, and exhaustion seals its narration and changes (CLI-H3)", {
 	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-thrash-");
-	try {
-		// One write, three reads, then recalls in rotation, as run 3oja1uegz9ti did. After the third read the provider counts
-		// a near-full request, so the reads leave; past the fifth recall it counts one larger than the window, so the next
-		// request cannot fit.
-		const { requests, events, exitCode } = await runFauxWorker(
-			env.dir,
-			(done, sent) => {
-				const call =
-					done === 0
-						? { name: "write", arguments: { path: "out.txt", content: "first half\n" } }
-						: done <= 3
-							? { name: "read", arguments: { path: `${"abc"[done - 1]}.txt` } }
-							: sent < 40
-								? { name: "context", arguments: { scope: "recall", ref: `r${(done % 3) + 1}` } }
-								: null;
-				return {
-					call,
-					...(call && done >= 4 ? { content: `Checking r1 again (${done}).` } : {}),
-					promptTokens: done >= 10 ? 60_000 : done === 3 ? 27_500 : 1000,
-				};
-			},
-			{
-				agentId: "coder",
-				task: "Finish out.txt from a.txt, b.txt and c.txt.",
-				allowedTools: ["write", "read", "context"],
-			},
-		);
-		notEqual(exitCode, 0);
-		const nudged = requests.filter((request) => request.includes("Host note:"));
-		ok(nudged.length > 0, "a request after the fifth recall carries the host turn");
-		equal(nudged.at(-1)?.split("Host note:").length, 2, "the host turn is injected once");
-		const exhausted = events.find(
-			(event) => (event as { payload?: { outcomeCode?: string } }).payload?.outcomeCode === "worker_context_exhausted",
-		) as { payload: { detail?: string } } | undefined;
-		match(exhausted?.payload.detail ?? "", /changed before stopping: out\.txt/);
-		const capture = createWorkerOutputCapture();
-		for (const event of events) capture.observe(event);
-		const sealed = capture.snapshot();
-		equal(sealed?.state, "partial");
-		match(sealed?.text ?? "", /^Checking r\d again \(\d+\)\.$/);
-	} finally {
-		env.restore();
-	}
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-thrash-");
+	// One write, three reads, then recalls in rotation, as run 3oja1uegz9ti did. After the third read the provider counts
+	// a near-full request, so the reads leave; past the fifth recall it counts one larger than the window, so the next
+	// request cannot fit.
+	const { requests, events, exitCode } = await runFauxWorker(
+		env.dir,
+		(done, sent) => {
+			const call =
+				done === 0
+					? { name: "write", arguments: { path: "out.txt", content: "first half\n" } }
+					: done <= 3
+						? { name: "read", arguments: { path: `${"abc"[done - 1]}.txt` } }
+						: sent < 40
+							? { name: "context", arguments: { scope: "recall", ref: `r${(done % 3) + 1}` } }
+							: null;
+			return {
+				call,
+				...(call && done >= 4 ? { content: `Checking r1 again (${done}).` } : {}),
+				promptTokens: done >= 10 ? 60_000 : done === 3 ? 27_500 : 1000,
+			};
+		},
+		{
+			agentId: "coder",
+			task: "Finish out.txt from a.txt, b.txt and c.txt.",
+			allowedTools: ["write", "read", "context"],
+		},
+	);
+	notEqual(exitCode, 0);
+	const nudged = requests.filter(hasHostNote);
+	ok(nudged.length > 0, "a request after the fifth recall carries the host turn");
+	equal(nudged.at(-1)?.split("Host note:").length, 2, "the host turn is injected once");
+	const exhausted = events.find(
+		(event) => (event as { payload?: { outcomeCode?: string } }).payload?.outcomeCode === "worker_context_exhausted",
+	) as { payload: { detail?: string } } | undefined;
+	match(exhausted?.payload.detail ?? "", /changed before stopping: out\.txt/);
+	const capture = createWorkerOutputCapture();
+	for (const event of events) capture.observe(event);
+	const sealed = capture.snapshot();
+	equal(sealed?.state, "partial");
+	match(sealed?.text ?? "", /^Checking r\d again \(\d+\)\.$/);
 });
+
+function setHighFoldTrigger(dir: string, scratchRoot?: string) {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.context.compaction.threshold = 0.95;
+	if (scratchRoot) {
+		settings.safety.scratchRoots = [scratchRoot];
+		mkdirSync(scratchRoot, { recursive: true });
+	}
+	mkdirSync(join(dir, "config"), { recursive: true });
+	writeFileSync(join(dir, "config/settings.yaml"), JSON.stringify(settings));
+}
 
 test("a worker past 80% of its window with no change is told once to report, unless it already wrote (CLI-H3)", {
 	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-headroom-");
-	try {
-		// The fold trigger sits above 80%, so an 82% request is admitted without a fold and reports no fold decision.
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.context.compaction.threshold = 0.95;
-		mkdirSync(join(env.dir, "config"), { recursive: true });
-		writeFileSync(join(env.dir, "config/settings.yaml"), JSON.stringify(settings));
-		// The output reserve holds 8,192 tokens, so on a 65,536 window the answer to the first read counts 53,000 and the
-		// request carrying that read passes 80% yet fits; later answers count 40,000.
-		const reads = (first: number) => (done: number) => ({
-			call: done < first + 3 ? { name: "read", arguments: { path: `${"abc"[done - first]}.txt` } } : null,
-			promptTokens: done === first ? 53_000 : 40_000,
-		});
-		const reviewer = await runFauxWorker(env.dir, reads(0), {
-			agentId: "reviewer",
-			task: "Review a.txt, b.txt and c.txt.",
-			allowedTools: ["read"],
-			readOnly: true,
-			contextWindow: 65_536,
-		});
-		const nudged = reviewer.requests.filter((request) => request.includes("Host note:"));
-		ok(nudged.length > 0, "a request after the 80% one carries the host turn");
-		equal(nudged.at(-1)?.split("Host note:").length, 2, "the host turn is injected once");
-		match(nudged.at(-1) ?? "", /passed 80% of the model window without a workspace change/);
-		match(nudged.at(-1) ?? "", /Stop gathering and return your report now/);
-		ok(!(nudged.at(-1) ?? "").includes("Write the change now"), "a read-only worker is not told to write");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-headroom-");
+	// The fold trigger sits above 80%, so an 82% request is admitted without a fold and reports no fold decision.
+	setHighFoldTrigger(env.dir);
+	// The output reserve holds 8,192 tokens, so on a 65,536 window the answer to the first read counts 53,000 and the
+	// request carrying that read passes 80% yet fits; later answers count 40,000.
+	const reads = (first: number) => (done: number) => ({
+		call: done < first + 3 ? { name: "read", arguments: { path: `${"abc"[done - first]}.txt` } } : null,
+		promptTokens: done === first ? 53_000 : 40_000,
+	});
+	const reviewer = await runFauxWorker(env.dir, reads(0), {
+		agentId: "reviewer",
+		task: "Review a.txt, b.txt and c.txt.",
+		allowedTools: ["read"],
+		readOnly: true,
+		contextWindow: 65_536,
+	});
+	const nudged = reviewer.requests.filter(hasHostNote);
+	ok(nudged.length > 0, "a request after the 80% one carries the host turn");
+	equal(nudged.at(-1)?.split("Host note:").length, 2, "the host turn is injected once");
+	match(nudged.at(-1) ?? "", /passed 80% of the model window without a workspace change/);
+	match(nudged.at(-1) ?? "", /Stop gathering and return your report now/);
+	ok(!(nudged.at(-1) ?? "").includes("Write the change now"), "a read-only worker is not told to write");
 
-		const writer = await runFauxWorker(
-			env.dir,
-			(done) =>
-				done === 0
-					? { call: { name: "write", arguments: { path: "out.txt", content: "done\n" } }, promptTokens: 40_000 }
-					: reads(1)(done),
-			{
-				agentId: "coder",
-				task: "Write out.txt, then check a.txt, b.txt and c.txt.",
-				allowedTools: ["write", "read"],
-				contextWindow: 65_536,
-			},
-		);
-		ok(writer.requests.length > 2, "the writer reached requests past 80%");
-		ok(!writer.requests.some((request) => request.includes("Host note:")), "a worker that wrote gets no host turn");
-	} finally {
-		env.restore();
-	}
+	const writer = await runFauxWorker(
+		env.dir,
+		(done) =>
+			done === 0
+				? { call: { name: "write", arguments: { path: "out.txt", content: "done\n" } }, promptTokens: 40_000 }
+				: reads(1)(done),
+		{
+			agentId: "coder",
+			task: "Write out.txt, then check a.txt, b.txt and c.txt.",
+			allowedTools: ["write", "read"],
+			contextWindow: 65_536,
+		},
+	);
+	ok(writer.requests.length > 2, "the writer reached requests past 80%");
+	ok(!writer.requests.some(hasHostNote), "a worker that wrote gets no host turn");
 });
 
 test("a writer worker reading 40 times with no write is told once, naming the streak, and a later cause adds nothing (X3)", {
 	timeout: 90_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-streak-");
-	try {
-		// Admit an 82% request without a fold, so the context cause holds after read 46 as in the CLI-H3 row above.
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.context.compaction.threshold = 0.95;
-		// A write into this configured scratch root inside the worker's cwd is no edit, so it never resets the streak.
-		settings.safety.scratchRoots = [join(env.dir, "scratch")];
-		mkdirSync(join(env.dir, "scratch"), { recursive: true });
-		mkdirSync(join(env.dir, "config"), { recursive: true });
-		writeFileSync(join(env.dir, "config/settings.yaml"), JSON.stringify(settings));
-		// Fifty reads of one new line each: no repeat for the loop guard, nothing already shown.
-		const { requests } = await runFauxWorker(
-			env.dir,
-			(done) => ({
-				call: done < 50 ? { name: "read", arguments: { path: "a.txt", offset: done + 1, limit: 1 } } : null,
-				promptTokens: done < 45 ? 1000 : done === 45 ? 53_000 : 40_000,
-			}),
-			{
-				agentId: "coder",
-				task: "Fix a.txt.",
-				allowedTools: ["write", "read", "context"],
-				contextWindow: 65_536,
-			},
-		);
-		const toolResults = (raw: string) =>
-			((JSON.parse(raw) as { messages?: Array<{ role?: string }> }).messages ?? []).filter((m) => m.role === "tool")
-				.length;
-		const first = requests.find((request) => request.includes("[PanCode] 25 read-only calls"));
-		equal(first !== undefined ? toolResults(first) : -1, 25, "the first note rides the 25th read's result");
-		match(first ?? "", /25 read-only calls in a row with no edit\. .*Then act on it: make the edit\./);
-		ok(!(first ?? "").includes("ask the one question"), "a worker without ask_user is not told to ask");
-		ok(!requests.some((request) => /\[PanCode\] (40|60) read-only/.test(request)), "the second step is no tool note");
-		const nudged = requests.filter((request) => request.includes("Host note:"));
-		equal(nudged[0] !== undefined ? toolResults(nudged[0]) : -1, 40, "the host turn follows the 40th read");
-		// The worker holds no tasks tool, so the note does not name a plan update.
-		match(nudged[0] ?? "", /Host note: this run has made 40 read-only calls in a row without an edit\. Another read/);
-		match(nudged[0] ?? "", /Write the change now/);
-		equal(nudged.at(-1)?.split("Host note:").length, 2, "the context cause after read 46 sends no second host turn");
-		ok(requests.length > 47, "the run reached the requests past 80%");
-
-		const lines = (until: number) => (done: number) => ({
-			call: done < until ? { name: "read", arguments: { path: "a.txt", offset: done + 1, limit: 1 } } : null,
-			promptTokens: 1000,
-		});
-		// Read 40 rides a chain whose next step edits: the streak resets inside the call, so no host turn follows it.
-		const chained = await runFauxWorker(
-			env.dir,
-			(done) =>
-				done === 39
-					? {
-							call: {
-								name: "gateway",
-								arguments: {
-									op: "chain",
-									steps: [
-										{ id: "r", capability: "read", args: { path: "a.txt", offset: 40, limit: 1 } },
-										{
-											id: "e",
-											capability: "edit",
-											args: { path: "a.txt", edits: [{ oldText: "a.txt pump", newText: "a.txt pumped" }] },
-											after: ["r"],
-										},
-									],
-								},
-							},
-							promptTokens: 1000,
-						}
-					: lines(44)(done),
-			{ agentId: "coder", task: "Fix a.txt.", allowedTools: ["edit", "read", "gateway"] },
-		);
-		match(readFileSync(join(env.dir, "a.txt"), "utf8"), /^a\.txt pumped/, "the chained edit landed");
-		ok(
-			!chained.requests.some((request) => request.includes("Host note:")),
-			"a streak reset by the chain sends no host turn",
-		);
-
-		// A write into the configured scratch root at call 21 leaves the streak running: the host turn follows read 40.
-		const scratched = await runFauxWorker(
-			env.dir,
-			(done) =>
-				done === 20
-					? { call: { name: "write", arguments: { path: "scratch/notes.txt", content: "n\n" } }, promptTokens: 1000 }
-					: lines(44)(done),
-			{ agentId: "coder", task: "Fix a.txt.", allowedTools: ["write", "read"] },
-		);
-		match(readFileSync(join(env.dir, "scratch/notes.txt"), "utf8"), /^n/, "the scratch write landed");
-		const scratchNudged = scratched.requests.find((request) => request.includes("Host note:"));
-		equal(scratchNudged !== undefined ? toolResults(scratchNudged) : -1, 41, "a scratch-root write is no edit");
-
-		// An operator steer starts the streak over, so 50 reads with a steer at 30 never reach the second step.
-		const steered = await runFauxWorker(env.dir, lines(50), {
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-streak-");
+	// Admit an 82% request without a fold, so the context cause holds after read 46 as in the CLI-H3 row above.
+	setHighFoldTrigger(env.dir, join(env.dir, "scratch"));
+	// Fifty reads of one new line each: no repeat for the loop guard, nothing already shown.
+	const { requests } = await runFauxWorker(
+		env.dir,
+		(done) => ({
+			call: done < 50 ? { name: "read", arguments: { path: "a.txt", offset: done + 1, limit: 1 } } : null,
+			promptTokens: done < 45 ? 1000 : done === 45 ? 53_000 : 40_000,
+		}),
+		{
 			agentId: "coder",
 			task: "Fix a.txt.",
-			allowedTools: ["write", "read"],
-			steerAt: 30,
-		});
-		ok(steered.requests.length > 50, "the steered run read 50 times");
-		ok(!steered.requests.some((request) => request.includes("Host note:")), "a steer resets the streak");
+			allowedTools: ["write", "read", "context"],
+			contextWindow: 65_536,
+		},
+	);
+	const first = requests.find((request) => request.includes("[PanCode] 25 read-only calls"));
+	equal(first !== undefined ? toolResults(first) : -1, 25, "the first note rides the 25th read's result");
+	match(first ?? "", /25 read-only calls in a row with no edit\. .*Then act on it: make the edit\./);
+	ok(!(first ?? "").includes("ask the one question"), "a worker without ask_user is not told to ask");
+	ok(!requests.some((request) => /\[PanCode\] (40|60) read-only/.test(request)), "the second step is no tool note");
+	const nudged = requests.filter(hasHostNote);
+	equal(nudged[0] !== undefined ? toolResults(nudged[0]) : -1, 40, "the host turn follows the 40th read");
+	// The worker holds no tasks tool, so the note does not name a plan update.
+	match(nudged[0] ?? "", /Host note: this run has made 40 read-only calls in a row without an edit\. Another read/);
+	match(nudged[0] ?? "", /Write the change now/);
+	equal(nudged.at(-1)?.split("Host note:").length, 2, "the context cause after read 46 sends no second host turn");
+	ok(requests.length > 47, "the run reached the requests past 80%");
 
-		// An orientation worker that is not read-only but holds no edit or write tool gets no writer streak.
-		const orienting = await runFauxWorker(env.dir, lines(42), {
-			agentId: "scout",
-			task: "Map a.txt.",
-			allowedTools: ["read", "code_nav"],
-			product: "orientation",
-		});
-		ok(orienting.requests.length > 42, "the orientation run read 42 times");
-		ok(
-			!orienting.requests.some((request) => /\[PanCode\] 25 read-only|Host note:/.test(request)),
-			"no writer streak note for a worker that cannot write",
-		);
-	} finally {
-		env.restore();
-	}
+	const lines = (until: number) => (done: number) => ({
+		call: done < until ? { name: "read", arguments: { path: "a.txt", offset: done + 1, limit: 1 } } : null,
+		promptTokens: 1000,
+	});
+	// Read 40 rides a chain whose next step edits: the streak resets inside the call, so no host turn follows it.
+	const chained = await runFauxWorker(
+		env.dir,
+		(done) =>
+			done === 39
+				? {
+						call: {
+							name: "gateway",
+							arguments: {
+								op: "chain",
+								steps: [
+									{ id: "r", capability: "read", args: { path: "a.txt", offset: 40, limit: 1 } },
+									{
+										id: "e",
+										capability: "edit",
+										args: { path: "a.txt", edits: [{ oldText: "a.txt pump", newText: "a.txt pumped" }] },
+										after: ["r"],
+									},
+								],
+							},
+						},
+						promptTokens: 1000,
+					}
+				: lines(44)(done),
+		{ agentId: "coder", task: "Fix a.txt.", allowedTools: ["edit", "read", "gateway"] },
+	);
+	match(readFileSync(join(env.dir, "a.txt"), "utf8"), /^a\.txt pumped/, "the chained edit landed");
+	ok(!chained.requests.some(hasHostNote), "a streak reset by the chain sends no host turn");
+
+	// A write into the configured scratch root at call 21 leaves the streak running: the host turn follows read 40.
+	const scratched = await runFauxWorker(
+		env.dir,
+		(done) =>
+			done === 20
+				? { call: { name: "write", arguments: { path: "scratch/notes.txt", content: "n\n" } }, promptTokens: 1000 }
+				: lines(44)(done),
+		{ agentId: "coder", task: "Fix a.txt.", allowedTools: ["write", "read"] },
+	);
+	match(readFileSync(join(env.dir, "scratch/notes.txt"), "utf8"), /^n/, "the scratch write landed");
+	const scratchNudged = scratched.requests.find(hasHostNote);
+	equal(scratchNudged !== undefined ? toolResults(scratchNudged) : -1, 41, "a scratch-root write is no edit");
+
+	// An operator steer starts the streak over, so 50 reads with a steer at 30 never reach the second step.
+	const steered = await runFauxWorker(env.dir, lines(50), {
+		agentId: "coder",
+		task: "Fix a.txt.",
+		allowedTools: ["write", "read"],
+		steerAt: 30,
+	});
+	ok(steered.requests.length > 50, "the steered run read 50 times");
+	ok(!steered.requests.some(hasHostNote), "a steer resets the streak");
+
+	// An orientation worker that is not read-only but holds no edit or write tool gets no writer streak.
+	const orienting = await runFauxWorker(env.dir, lines(42), {
+		agentId: "scout",
+		task: "Map a.txt.",
+		allowedTools: ["read", "code_nav"],
+		product: "orientation",
+	});
+	ok(orienting.requests.length > 42, "the orientation run read 42 times");
+	ok(
+		!orienting.requests.some((request) => /\[PanCode\] 25 read-only|Host note:/.test(request)),
+		"no writer streak note for a worker that cannot write",
+	);
 });
 
 test("every role with a result hands back at its context share, whatever tools it holds (M3)", {
 	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-handback-");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-handback-");
 	const fired: Array<{ runId: string; ruleId: string; evidence?: string }> = [];
 	const unsubscribe = telemetryHub().subscribe("middleware.fired", (payload, context) => {
 		const runId = (context as { runId?: string } | undefined)?.runId ?? "";
 		fired.push({ runId, ruleId: payload.ruleId, ...(payload.evidence ? { evidence: payload.evidence } : {}) });
 	});
 	try {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.context.compaction.threshold = 0.95;
-		mkdirSync(join(env.dir, "config"), { recursive: true });
-		writeFileSync(join(env.dir, "config/settings.yaml"), JSON.stringify(settings));
+		setHighFoldTrigger(env.dir);
 		// 65,536 less the 8,192 output reserve leaves 57,344 usable: 42,000 is past 0.70 of it, 50,000 past 0.85.
 		const tools = (requests: string[]) =>
 			requests.map((raw) => (JSON.parse(raw) as { tools?: unknown[] }).tools?.length ?? 0);
@@ -1067,7 +983,7 @@ test("every role with a result hands back at its context share, whatever tools i
 		equal(builder.exitCode, 0);
 		const builderTools = tools(builder.requests);
 		ok(builderTools.slice(0, 3).every((count) => count > 0) && builderTools.at(-1) === 0, JSON.stringify(builderTools));
-		const noted = builder.requests.filter((request) => request.includes("Host note:"));
+		const noted = builder.requests.filter(hasHostNote);
 		ok(noted.length > 0, "the builder is told at 0.70");
 		match(noted[0] ?? "", /passed 70% of its usable context without a workspace change/);
 		ok(fired.some((entry) => entry.runId === "run-handback-builder" && entry.evidence === "bound:context@worker"));
@@ -1112,14 +1028,13 @@ test("every role with a result hands back at its context share, whatever tools i
 		equal(accepted[0]?.payload.kind, "mutation-report");
 	} finally {
 		unsubscribe();
-		env.restore();
 	}
 });
 
 test("a worker stopped by its own lost stdout lane names cause=internal, not parent_cancel (FL-9)", {
 	timeout: 20_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-internal-stop-");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-internal-stop-");
 	let requested!: () => void;
 	const request = new Promise<void>((resolve) => {
 		requested = resolve;
@@ -1130,27 +1045,19 @@ test("a worker stopped by its own lost stdout lane names cause=internal, not par
 	try {
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const events: unknown[] = [];
-		worker = startWorkerRun(
+		worker = startFixtureWorker(
+			env.dir,
+			`http://127.0.0.1:${(server.address() as AddressInfo).port}`,
 			{
 				agentId: "internal-stop-fixture",
 				systemPrompt: "Reply Complete.",
 				task: "Reply Complete.",
-				connection: {
-					id: "fixture",
-					runtime: "litellm",
-					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-				},
-				runtime: litellm,
-				wireModelId: "fixture",
 				apiKey: "[redacted:assignment]",
-				modelCapabilities: { contextWindow: 32_768, maxTokens: 4096, tools: true },
 				allowedTools: [],
-				budget: { mode: "advisory", toolCalls: 4, synthesis: true, hardCap: 8 },
+				budget: advisory(4, 8),
 				product: "orientation",
-				noSkills: true,
-				cwd: env.dir,
 			},
-			(event) => void events.push(event),
+			events,
 		);
 		await request;
 		worker.abort("internal");
@@ -1164,179 +1071,97 @@ test("a worker stopped by its own lost stdout lane names cause=internal, not par
 		await worker?.promise;
 		server.closeAllConnections();
 		await closeServer(server);
-		env.restore();
 	}
 });
 
-test("a worker citation grounds on a line its own bash grep -n printed (FL-12)", { timeout: 20_000 }, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-bash-grep-");
+const scoutReport: FixtureWorker = {
+	agentId: "scout",
+	systemPrompt: "Inspect and return a Scout report.",
+	task: "Find the marker.",
+	thinkingLevel: "off",
+	modelCapabilities: { contextWindow: 131072, maxTokens: 8192, tools: true },
+	allowedTools: [],
+	budget: advisory(18, 150),
+	product: "orientation",
+	resultContract: { kind: "scout-report" },
+};
+
+test("a worker citation grounds on a line its own bash grep -n printed (FL-12)", { timeout: 20_000 }, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-bash-grep-");
 	writeFileSync(join(env.dir, "notes.txt"), "intro\nalpha marker\noutro\n");
 	const findings = (line: number) => ({
 		findings: [{ claim: "The marker is on this line.", path: "notes.txt", line }],
 		needsSplit: false,
 		proposedSubtasks: [],
 	});
-	const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) });
-	const rounds = [
-		[call("bash", { command: "grep -n alpha notes.txt" })],
-		[call("pancode_submit_result", findings(2))],
-		[call("pancode_submit_result", { ...findings(2), findings: [{ claim: "No grounded evidence." }] })],
+	const rounds: Array<[string, Record<string, unknown>]> = [
+		["bash", { command: "grep -n alpha notes.txt" }],
+		["pancode_submit_result", findings(2)],
+		["pancode_submit_result", { ...findings(2), findings: [{ claim: "No grounded evidence." }] }],
 	];
-	let requests = 0;
-	const server = createServer(async (req, res) => {
-		await readRequestBody(req);
-		const round = rounds[Math.min(requests, rounds.length - 1)] ?? [];
-		requests += 1;
-		const tool_calls = round.map((entry, index) => ({
-			index,
-			id: `call_${requests}_${index}`,
-			type: "function",
-			function: entry,
-		}));
-		res.setHeader("content-type", "text/event-stream");
-		res.end(
-			`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta: { role: "assistant", tool_calls }, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`,
-		);
-	});
-	let worker: WorkerRunHandle | undefined;
-	const events: unknown[] = [];
-	const previousCwd = process.cwd();
-	process.chdir(env.dir);
-	try {
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		worker = startWorkerRun(
-			{
-				agentId: "scout",
-				systemPrompt: "Inspect and return a Scout report.",
-				task: "Find the marker.",
-				connection: {
-					id: "fixture",
-					runtime: "litellm",
-					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-				},
-				runtime: litellm,
-				wireModelId: "fixture",
-				apiKey: "fixture",
-				thinkingLevel: "off",
-				modelCapabilities: { contextWindow: 131072, maxTokens: 8192, tools: true },
-				allowedTools: ["bash"],
-				budget: { mode: "advisory", toolCalls: 18, synthesis: true, hardCap: 150 },
-				product: "orientation",
-				noSkills: true,
-				cwd: env.dir,
-				helperResult: true,
-				resultContract: { kind: "scout-report" },
-			},
-			(event) => void events.push(event),
-		);
-		const outcome = await worker.promise;
-		equal(outcome.exitCode, 0, JSON.stringify(outcome).slice(0, 2000));
-		// The cited line was printed by the worker's own shell search, so no citation repair round follows.
-		equal(requests, 2, JSON.stringify(events).slice(-3000));
-	} finally {
-		process.chdir(previousCwd);
-		worker?.abort();
-		await worker?.promise;
-		server.closeAllConnections();
-		await closeServer(server);
-		env.restore();
-	}
+	const { outcome, requests, events } = await scriptedRun(
+		env.dir,
+		{ ...scoutReport, allowedTools: ["bash"], helperResult: true },
+		(_done, sent) => {
+			const round = rounds[Math.min(sent, rounds.length) - 1];
+			ok(round);
+			return { delta: { role: "assistant", tool_calls: [toolCall(`call_${sent}_0`, ...round)] } };
+		},
+	);
+	equal(outcome.exitCode, 0, JSON.stringify(outcome).slice(0, 2000));
+	// The cited line was printed by the worker's own shell search, so no citation repair round follows.
+	equal(requests.length, 2, JSON.stringify(events).slice(-3000));
 });
 
 test("a host-written repair exchange journals no call attempt of its own (C-28)", {
 	timeout: 20_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-repair-telemetry-");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-repair-telemetry-");
 	// The first answer is prose the scout-report contract refuses, so the worker queues its host-written repair
 	// exchange; the second answer conforms.
 	const answers = [
 		"The marker is somewhere in notes.txt.",
 		JSON.stringify({ findings: [{ claim: "No grounded evidence." }], needsSplit: false, proposedSubtasks: [] }),
 	];
-	let requests = 0;
-	const server = createServer(async (req, res) => {
-		await readRequestBody(req);
-		const content = answers[Math.min(requests, answers.length - 1)] ?? "";
-		requests += 1;
-		res.setHeader("content-type", "text/event-stream");
-		res.end(
-			`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-		);
+	// With a read tool admitted, a zero-tool scout report would be refused as unobserved (M-31).
+	const { outcome, requests, events } = await scriptedRun(
+		env.dir,
+		{ ...scoutReport, telemetryContext: { sessionId: null, runId: "repairrun", agent: workerAgent("repairrun") } },
+		(_done, sent) => ({ delta: { role: "assistant", content: answers[Math.min(sent, answers.length) - 1] ?? "" } }),
+	);
+	equal(outcome.exitCode, 0, JSON.stringify(outcome).slice(0, 2000));
+	equal(requests.length, 2, "one repair round followed the prose answer");
+	const records = events.flatMap((event) => {
+		const frame = event as Partial<WorkerTelemetryFrame>;
+		return frame.type === "pancode_telemetry" && frame.record !== undefined
+			? [frame.record as unknown as { k: string; data: Record<string, unknown> }]
+			: [];
 	});
-	let worker: WorkerRunHandle | undefined;
-	const events: unknown[] = [];
-	const previousCwd = process.cwd();
-	process.chdir(env.dir);
-	try {
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		worker = startWorkerRun(
-			{
-				agentId: "scout",
-				systemPrompt: "Inspect and return a Scout report.",
-				task: "Find the marker.",
-				connection: {
-					id: "fixture",
-					runtime: "litellm",
-					url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-				},
-				runtime: litellm,
-				wireModelId: "fixture",
-				apiKey: "fixture",
-				thinkingLevel: "off",
-				modelCapabilities: { contextWindow: 131072, maxTokens: 8192, tools: true },
-				// No read tool: a zero-tool scout report with one admitted is refused as unobserved (M-31), not this row's subject.
-				allowedTools: [],
-				budget: { mode: "advisory", toolCalls: 18, synthesis: true, hardCap: 150 },
-				product: "orientation",
-				noSkills: true,
-				cwd: env.dir,
-				resultContract: { kind: "scout-report" },
-				telemetryContext: { sessionId: null, runId: "repairrun", agent: workerAgent("repairrun") },
-			},
-			(event) => void events.push(event),
-		);
-		const outcome = await worker.promise;
-		equal(outcome.exitCode, 0, JSON.stringify(outcome).slice(0, 2000));
-		equal(requests, 2, "one repair round followed the prose answer");
-		const records = events.flatMap((event) => {
-			const frame = event as Partial<WorkerTelemetryFrame>;
-			return frame.type === "pancode_telemetry" && frame.record !== undefined
-				? [frame.record as unknown as { k: string; data: Record<string, unknown> }]
-				: [];
-		});
-		const settled = records.filter((record) => record.k === "call.settled");
-		deepStrictEqual(
-			settled.map((record) => [record.data.attempt, record.data.disposition]),
-			settled.map((record) => [0, record.data.disposition === "never_sent" ? "sent" : record.data.disposition]),
-			"each sent request is its call's first attempt, with no phantom attempt for the repair exchange",
-		);
-		equal(settled.length, 2);
-		// The worker reports its own repair count: 0 as it starts, then the one round it started (C-28).
-		const reported = events.filter(
-			(event) => (event as { type?: unknown }).type === "pancode_repair_rounds_started",
-		) as Array<{ payload: { started: number } }>;
-		deepStrictEqual(
-			reported.map((event) => event.payload.started),
-			[0, 1],
-		);
-	} finally {
-		process.chdir(previousCwd);
-		worker?.abort();
-		await worker?.promise;
-		server.closeAllConnections();
-		await closeServer(server);
-		env.restore();
-	}
+	const settled = records.filter((record) => record.k === "call.settled");
+	deepStrictEqual(
+		settled.map((record) => [record.data.attempt, record.data.disposition]),
+		settled.map((record) => [0, record.data.disposition === "never_sent" ? "sent" : record.data.disposition]),
+		"each sent request is its call's first attempt, with no phantom attempt for the repair exchange",
+	);
+	equal(settled.length, 2);
+	// The worker reports its own repair count: 0 as it starts, then the one round it started (C-28).
+	const reported = events.filter(
+		(event) => (event as { type?: unknown }).type === "pancode_repair_rounds_started",
+	) as Array<{ payload: { started: number } }>;
+	deepStrictEqual(
+		reported.map((event) => event.payload.started),
+		[0, 1],
+	);
 });
 
 test("drv-cf3a D-B: a result-contract repair round stays anchored on the provider's last count", () => {
 	const guard = createWorkerContextGuard(refuseArchive);
-	const input = { systemPrompt: "worker", tools: [], contextWindow: 32_768, outputReserve: () => 4096 };
+	const input = windowInput(32_768, 4096);
 	const task = user(`task ${"x".repeat(4000)}`);
 	guard({ ...input, messages: [task] });
 	// The provider counted the request well above chars/4, as qwen did in b2 request 10.
 	const answer = assistant();
-	if (answer.role === "assistant") answer.usage.input = 20_000;
+	answer.usage.input = 20_000;
 	guard({ ...input, messages: [task, answer] });
 	const answered = guard.inputTokens;
 	equal(answered, 20_000);
@@ -1350,73 +1175,87 @@ test("drv-cf3a D-B: a result-contract repair round stays anchored on the provide
 });
 
 test("an uncached worker route short of headroom ages the older read of a re-read path and never runs S0 (A2a, D1)", () => {
-	const decisions: ContextFoldPayload[] = [];
-	const guard = createWorkerContextGuard(() => {}, {
-		route: { modelTier: "small", promptCaching: false },
-		onDecision: (decision) => void decisions.push(decision),
-	});
-	const tight = { systemPrompt: "worker", tools: [], contextWindow: 10_000, outputReserve: () => 4000 };
+	const { decisions, guard } = tracedGuard(() => {}, { route: { modelTier: "small", promptCaching: false } });
+	const tight = windowInput(10_000, 4000);
 	guard({ ...tight, messages: [user("task")] });
 	// The newer read of src/a.ts supersedes the older one, which sits before the protected last two steps.
 	const messages = [
 		user("task"),
-		assistant("old", "src/a.ts"),
-		result("old", "AOLD ".repeat(4000)),
-		assistant("other", "src/b.ts"),
-		result("other", "B"),
-		assistant("new", "src/a.ts"),
-		result("new", "ANEW ".repeat(1000)),
+		...readPair("old", "AOLD ".repeat(4000), "src/a.ts"),
+		...readPair("other", "B", "src/b.ts"),
+		...readPair("new", "ANEW ".repeat(1000), "src/a.ts"),
 		assistant(),
 	];
 	const text = JSON.stringify(guard({ ...tight, messages }));
 	const decision = decisions.at(-1);
 	equal(decision?.route.promptCaching, false);
 	ok((decision?.tokensBefore ?? 0) < 8000, "under the trigger: only the headroom check acts");
-	deepStrictEqual(
-		guard.records[0]?.evicted.map(({ ref, reason }) => [ref.entry, reason]),
-		[["2", "age_horizon"]],
-	);
+	deepStrictEqual(evictionReasons(guard), [["2", "age_horizon"]]);
 	ok(guard.records.every((record) => record.evicted.every((item) => (item.reason as string) !== "superseded")));
 	ok(decisions.every((fold) => fold.stages.every((stage) => stage.stage !== "superseded")));
 	match(text, /\[evicted ref=r1 reason=age_horizon tool=read path=src\/a\.ts /);
 	ok(text.includes("ANEW ".repeat(1000)) && !text.includes("AOLD ".repeat(100)), "the newer read keeps its body");
 });
 
-test("capture follows the active branch and preserves existing eviction projection", () => {
-	const entry = (
-		turnId: string,
-		parentTurnId: string | null,
-		role: MessageEntry["role"],
-		payload: unknown,
-	): MessageEntry => ({ kind: "message", turnId, parentTurnId, role, payload, timestamp: "2026-09-09T00:00:00Z" });
-	const entries: SessionEntry[] = [
-		entry("u", null, "user", { text: "SHARED_CONSTRAINT" }),
-		entry("a", "u", "assistant", {
-			content: [{ type: "toolCall", id: "read", name: "read", arguments: { path: "a.ts" } }],
+const entryAt = "2026-09-09T00:00:00Z";
+function message(
+	turnId: string,
+	parentTurnId: string | null,
+	role: MessageEntry["role"],
+	payload: unknown,
+): MessageEntry {
+	return { kind: "message", turnId, parentTurnId, role, payload, timestamp: entryAt };
+}
+function readEntries(callTurn: string, resultTurn: string, parent: string, id: string, text: string) {
+	return [
+		message(callTurn, parent, "assistant", {
+			content: [{ type: "toolCall", id, name: "read", arguments: { path: "a.ts" } }],
 		}),
-		entry("r", "a", "tool_result", {
-			toolCallId: "read",
+		message(resultTurn, callTurn, "tool_result", {
+			toolCallId: id,
 			toolName: "read",
-			result: { content: [{ type: "text", text: "RAW_EVICTED_BODY" }] },
+			result: { content: [{ type: "text", text }] },
 		}),
-		{
-			kind: "contextEviction",
-			basis: "request-context",
-			turnId: "eviction",
-			parentTurnId: "r",
-			timestamp: "2026-09-09T00:00:00Z",
-			policyId: "age-horizon",
-			trigger: "pressure",
-			tokensBefore: 1000,
-			tokensAfter: 50,
-			pressureBefore: 0.9,
-			snapshotIdBefore: null,
-			evicted: [
-				{ ref: { entry: "r" }, reason: "age_horizon", tokensFreed: 50, marker: "[evicted ref=r reason=age_horizon]" },
-			],
-		},
-		entry("active", "r", "user", { text: "ACTIVE_BRANCH" }),
-		entry("sibling", "u", "user", { text: "SIBLING_SECRET" }),
+	];
+}
+function eviction(turnId: string, entry: string, marker: string, alias?: string): SessionEntry {
+	return {
+		kind: "contextEviction",
+		basis: "request-context",
+		turnId,
+		parentTurnId: entry,
+		timestamp: entryAt,
+		policyId: "age-horizon",
+		trigger: "pressure",
+		tokensBefore: 1000,
+		tokensAfter: 50,
+		pressureBefore: 0.9,
+		snapshotIdBefore: null,
+		evicted: [
+			{ ...(alias === undefined ? {} : { alias }), ref: { entry }, reason: "age_horizon", tokensFreed: 50, marker },
+		],
+	};
+}
+function markedRead(
+	callTurn: string,
+	resultTurn: string,
+	parent: string,
+	id: string,
+	text: string,
+	turnId: string,
+	alias: string,
+) {
+	const marker = renderMarker({ alias, ref: { entry: resultTurn }, reason: "age_horizon", toolName: "read", text });
+	return [...readEntries(callTurn, resultTurn, parent, id, text), eviction(turnId, resultTurn, marker, alias)];
+}
+
+test("capture follows the active branch and preserves existing eviction projection", () => {
+	const entries: SessionEntry[] = [
+		message("u", null, "user", { text: "SHARED_CONSTRAINT" }),
+		...readEntries("a", "r", "u", "read", "RAW_EVICTED_BODY"),
+		eviction("eviction", "r", "[evicted ref=r reason=age_horizon]"),
+		message("active", "r", "user", { text: "ACTIVE_BRANCH" }),
+		message("sibling", "u", "user", { text: "SIBLING_SECRET" }),
 	];
 	const visible = buildModelReplayAgentMessagesFromTurns(entries, { activeLeafTurnId: "active" });
 	const fork = selectWorkerContext(captureWorkerContext({ ...source, leafTurnId: "active" }, visible), { mode: "fork" });
@@ -1430,8 +1269,7 @@ test("capture follows the active branch and preserves existing eviction projecti
 test("splice preserves failures and refuses to discard required images", () => {
 	const snapshot = captureWorkerContext(source, [
 		user("task"),
-		assistant("error", "outside.ts"),
-		result("error", "UNRESOLVED_ERROR", true),
+		...readPair("error", "UNRESOLVED_ERROR", "outside.ts", true),
 	]);
 	match(JSON.stringify(selectWorkerContext(snapshot, { mode: "splice", paths: ["src"] }).messages), /UNRESOLVED_ERROR/);
 	const withImage = captureWorkerContext(source, [
@@ -1458,146 +1296,87 @@ test("receipt integrity binds inherited context and reports it as context proven
 	);
 });
 
-test("worker recall keeps its own aliases above every parent alias and recalls the exact archive", async () => {
-	const env = await isolatePancodeEnv("pancode-worker-recall-");
-	try {
-		const at = "2026-09-09T00:00:00Z";
-		const message = (turnId: string, parentTurnId: string | null, role: MessageEntry["role"], payload: unknown) =>
-			({ kind: "message", turnId, parentTurnId, role, payload, timestamp: at }) as MessageEntry;
-		const read = (turnId: string, parentTurnId: string, id: string) =>
-			message(turnId, parentTurnId, "assistant", {
-				content: [{ type: "toolCall", id, name: "read", arguments: { path: "a.ts" } }],
-			});
-		const body = (turnId: string, parentTurnId: string, id: string, text: string) =>
-			message(turnId, parentTurnId, "tool_result", {
-				toolCallId: id,
-				toolName: "read",
-				result: { content: [{ type: "text", text }] },
-			});
-		const eviction = (
-			turnId: string,
-			parentTurnId: string,
-			alias: string,
-			entry: string,
-			text: string,
-		): SessionEntry => ({
-			kind: "contextEviction",
-			basis: "request-context",
-			turnId,
-			parentTurnId,
-			timestamp: at,
-			policyId: "age-horizon",
-			trigger: "pressure",
-			tokensBefore: 1000,
-			tokensAfter: 50,
-			pressureBefore: 0.9,
-			snapshotIdBefore: null,
-			evicted: [
-				{
-					alias,
-					ref: { entry },
-					reason: "age_horizon",
-					tokensFreed: 50,
-					marker: renderMarker({ alias, ref: { entry }, reason: "age_horizon", toolName: "read", text }),
-				},
-			],
-		});
-		// The parent's largest alias, r2, lives only on a sibling branch; the active path renders r1.
-		const entries: SessionEntry[] = [
-			message("u", null, "user", { text: "task" }),
-			read("a", "u", "read"),
-			body("res", "a", "read", "PARENT_BODY"),
-			eviction("e1", "res", "r1", "res", "PARENT_BODY"),
-			read("sa", "u", "sibling-read"),
-			body("sres", "sa", "sibling-read", "SIBLING_BODY"),
-			eviction("e2", "sres", "r2", "sres", "SIBLING_BODY"),
-			message("active", "res", "user", { text: "ACTIVE" }),
-		];
-		const visible = buildModelReplayAgentMessagesFromTurns(entries, { activeLeafTurnId: "active" });
-		const fork = selectWorkerContext(captureWorkerContext({ ...source, leafTurnId: "active" }, visible, entries), {
-			mode: "fork",
-		});
-		const lineage = seedRecallLineage(fork);
-		deepStrictEqual(lineage, { aliasFloor: 2, inheritedMarkers: [{ alias: "r1", ref: "res" }] });
-		// A seed from before the provenance fields still validates; its floor is the largest marker alias it carries.
-		const { recallAliasFloor: _floor, inheritedMarkers: _markers, contentHash: _hash, ...identity } = fork.provenance;
-		const legacy = {
-			provenance: { ...identity, contentHash: contextHash({ ...identity, messages: fork.messages }) },
-			messages: fork.messages,
-		};
-		deepStrictEqual(seedRecallLineage(legacy), { aliasFloor: 1, inheritedMarkers: [{ alias: "r1" }] });
+test("worker recall keeps its own aliases above every parent alias and recalls the exact archive", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-worker-recall-");
+	// The parent's largest alias, r2, lives only on a sibling branch; the active path renders r1.
+	const entries: SessionEntry[] = [
+		message("u", null, "user", { text: "task" }),
+		...markedRead("a", "res", "u", "read", "PARENT_BODY", "e1", "r1"),
+		...markedRead("sa", "sres", "u", "sibling-read", "SIBLING_BODY", "e2", "r2"),
+		message("active", "res", "user", { text: "ACTIVE" }),
+	];
+	const visible = buildModelReplayAgentMessagesFromTurns(entries, { activeLeafTurnId: "active" });
+	const fork = selectWorkerContext(captureWorkerContext({ ...source, leafTurnId: "active" }, visible, entries), {
+		mode: "fork",
+	});
+	const lineage = seedRecallLineage(fork);
+	deepStrictEqual(lineage, { aliasFloor: 2, inheritedMarkers: [{ alias: "r1", ref: "res" }] });
+	// A seed from before the provenance fields still validates; its floor is the largest marker alias it carries.
+	const { recallAliasFloor: _floor, inheritedMarkers: _markers, contentHash: _hash, ...identity } = fork.provenance;
+	const legacy = {
+		provenance: { ...identity, contentHash: contextHash({ ...identity, messages: fork.messages }) },
+		messages: fork.messages,
+	};
+	deepStrictEqual(seedRecallLineage(legacy), { aliasFloor: 1, inheritedMarkers: [{ alias: "r1" }] });
 
-		const store = createWorkerObservationStore("run-1", lineage);
-		const files: string[] = [];
-		const guard = createWorkerContextGuard((alias, observation) => void files.push(store.archive(alias, observation)), {
-			aliasFloor: lineage.aliasFloor,
-			archivePath: store.archivePath,
-		});
-		const input = { systemPrompt: "worker", tools: [], contextWindow: 5000, outputReserve: () => 500 };
-		const seeded = [...seededWorkerMessages(fork), user("task")];
-		guard({ ...input, messages: seeded });
-		const messages = [
-			...seeded,
-			assistant("large"),
-			result("large", `EXACT_WORKER_OBSERVATION ${"data ".repeat(3500)}`),
-			assistant("small"),
-			result("small", "small"),
-			assistant("last"),
-			result("last", "last"),
-		];
-		const raw = JSON.stringify(messages);
-		const projected = JSON.stringify(guard({ ...input, messages }));
-		match(
-			projected,
-			/\[evicted ref=r3 reason=age_horizon tool=read path=src\/a\.ts .*recall=context\(scope=\\"recall\\", ref=\\"r3\\"\)/,
-		);
-		ok(projected.includes(`offload=${files[0]} recall=`), "a worker without the context tool can read the archive");
-		equal(JSON.stringify(messages), raw);
-		const tool = createContextTool({ workerRecall: store.recall });
-		match(JSON.stringify(await tool.run({ scope: "recall", ref: "r3" }, {})), /EXACT_WORKER_OBSERVATION/);
-		match(JSON.stringify(await tool.run({ scope: "recall" }, {})), /r3/);
-		match(
-			JSON.stringify(await tool.run({ scope: "recall", ref: "r1" }, {})),
-			/not_in_stream: r1 names parent history \(parent entry res\)/,
-		);
-		match(JSON.stringify(store.recall({ ref: "r2" })), /not_in_stream: r2/);
-		match(
-			JSON.stringify(createWorkerObservationStore("run-2", seedRecallLineage(legacy)).recall({ ref: "r1" })),
-			/not_in_stream/,
-		);
-		ok("error" in createWorkerObservationStore("run-3").recall({ ref: "r3" }));
-		ok("error" in store.recall({ ref: "../../parent/session" }));
-		writeFileSync(files[0] as string, "{}");
-		match(JSON.stringify(store.recall({ ref: "r3" })), /digest mismatch/);
-		ok(
-			renderMarker({ ref: { entry: "r4" }, reason: "age_horizon", toolName: "read", text: 'C:\\dir\\"x\\' }).includes(
-				'preview="C:\\\\dir\\\\\\"x\\\\"',
-			),
-		);
-		ok(
-			renderMarker({ ref: { entry: "r5" }, reason: "failure_resolved", toolName: "bash", text: 'err "a"\\' }).includes(
-				'first_line="err \\"a\\"\\\\"',
-			),
-		);
-	} finally {
-		env.restore();
-	}
+	const store = createWorkerObservationStore("run-1", lineage);
+	const files: string[] = [];
+	const guard = createWorkerContextGuard((alias, observation) => void files.push(store.archive(alias, observation)), {
+		aliasFloor: lineage.aliasFloor,
+		archivePath: store.archivePath,
+	});
+	const input = windowInput(5000, 500);
+	const seeded = [...seededWorkerMessages(fork), user("task")];
+	guard({ ...input, messages: seeded });
+	const messages = [
+		...seeded,
+		...readPair("large", `EXACT_WORKER_OBSERVATION ${"data ".repeat(3500)}`),
+		...readPair("small", "small"),
+		...readPair("last", "last"),
+	];
+	const raw = JSON.stringify(messages);
+	const projected = JSON.stringify(guard({ ...input, messages }));
+	match(
+		projected,
+		/\[evicted ref=r3 reason=age_horizon tool=read path=src\/a\.ts .*recall=context\(scope=\\"recall\\", ref=\\"r3\\"\)/,
+	);
+	ok(projected.includes(`offload=${files[0]} recall=`), "a worker without the context tool can read the archive");
+	equal(JSON.stringify(messages), raw);
+	const tool = createContextTool({ workerRecall: store.recall });
+	match(JSON.stringify(await tool.run({ scope: "recall", ref: "r3" }, {})), /EXACT_WORKER_OBSERVATION/);
+	match(JSON.stringify(await tool.run({ scope: "recall" }, {})), /r3/);
+	match(
+		JSON.stringify(await tool.run({ scope: "recall", ref: "r1" }, {})),
+		/not_in_stream: r1 names parent history \(parent entry res\)/,
+	);
+	match(JSON.stringify(store.recall({ ref: "r2" })), /not_in_stream: r2/);
+	match(
+		JSON.stringify(createWorkerObservationStore("run-2", seedRecallLineage(legacy)).recall({ ref: "r1" })),
+		/not_in_stream/,
+	);
+	ok("error" in createWorkerObservationStore("run-3").recall({ ref: "r3" }));
+	ok("error" in store.recall({ ref: "../../parent/session" }));
+	writeFileSync(files[0] as string, "{}");
+	match(JSON.stringify(store.recall({ ref: "r3" })), /digest mismatch/);
+	ok(
+		renderMarker({ ref: { entry: "r4" }, reason: "age_horizon", toolName: "read", text: 'C:\\dir\\"x\\' }).includes(
+			'preview="C:\\\\dir\\\\\\"x\\\\"',
+		),
+	);
+	ok(
+		renderMarker({ ref: { entry: "r5" }, reason: "failure_resolved", toolName: "bash", text: 'err "a"\\' }).includes(
+			'first_line="err \\"a\\"\\\\"',
+		),
+	);
 });
 
-test("a worker's context(scope=workspace) probes its own cwd instead of requiring a parent session (bt-45 G)", async () => {
-	const env = await isolatePancodeEnv("pancode-worker-workspace-");
-	try {
-		const worker = createWorkerToolRegistry(undefined, createWorkerSafety({ cwd: env.dir }));
-		const verdict = await worker.invoke({ tool: "context", args: { scope: "workspace" } });
-		ok(verdict.kind === "ok" && verdict.result.kind === "ok", JSON.stringify(verdict));
-		equal(JSON.parse(verdict.result.output).cwd, process.cwd());
-		match(
-			JSON.stringify(await createContextTool({}).run({ scope: "workspace" }, {})),
-			/scope=\\"skills\\" still answers/,
-		);
-	} finally {
-		env.restore();
-	}
+test("a worker's context(scope=workspace) probes its own cwd instead of requiring a parent session (bt-45 G)", async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-workspace-");
+	const worker = createWorkerToolRegistry(undefined, createWorkerSafety({ cwd: env.dir }));
+	const verdict = await worker.invoke({ tool: "context", args: { scope: "workspace" } });
+	ok(verdict.kind === "ok" && verdict.result.kind === "ok", JSON.stringify(verdict));
+	equal(JSON.parse(verdict.result.output).cwd, process.cwd());
+	match(JSON.stringify(await createContextTool({}).run({ scope: "workspace" }, {})), /scope=\\"skills\\" still answers/);
 });
 
 test("worker snapshots exclude parent system prompts and declarations without charging interruption counts", () => {
@@ -1623,95 +1402,53 @@ test("worker snapshots exclude parent system prompts and declarations without ch
 
 test("a worker the wall clock reaches hands back a report and reports worker_run_timeout (fleet M8)", {
 	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-worker-wall-");
+}, async (t) => {
+	const env = await isolatePancodeEnvForTest(t, "pancode-worker-wall-");
 	const startedAt = Date.now();
 	const handbackAt = startedAt + 1_200;
 	let writes = 0;
-	const server = createServer(async (req, res) => {
-		await readRequestBody(req);
-		await new Promise((resolve) => setTimeout(resolve, 80));
-		const frame = (data: unknown) => `data: ${JSON.stringify({ model: "fixture", ...(data as object) })}\n\n`;
-		const usage = { prompt_tokens: 1000, completion_tokens: 20 };
-		// A task that cannot finish: the model keeps porting modules until the run hands back.
-		const port = Date.now() < handbackAt;
-		if (port) writes += 1;
-		res.setHeader("content-type", "text/event-stream");
-		const reply = port
-			? frame({
-					choices: [
-						{
-							index: 0,
-							delta: {
-								tool_calls: [
-									{
-										index: 0,
-										id: `call-write-${writes}`,
-										type: "function",
-										function: {
-											name: "write",
-											arguments: JSON.stringify({ path: `src/m${writes}.ts`, content: `export const m${writes} = 1;\n` }),
-										},
-									},
-								],
-							},
-							finish_reason: "tool_calls",
-						},
-					],
-					usage,
-				})
-			: frame({
-					choices: [
-						{ index: 0, delta: { content: "PARTIAL REPORT: ported the modules written so far." }, finish_reason: "stop" },
-					],
-					usage,
-				});
-		res.end(`${reply}data: [DONE]\n\n`);
-	});
-	const events: unknown[] = [];
-	let worker: WorkerRunHandle | undefined;
-	const previousCwd = process.cwd();
-	try {
-		process.chdir(env.dir);
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const { port } = server.address() as AddressInfo;
-		worker = startWorkerRun(
-			{
-				agentId: "coder",
-				systemPrompt: "Port every module.",
-				task: "Port every module in src/ to the new API.",
-				connection: { id: "fixture", runtime: "litellm", url: `http://127.0.0.1:${port}` },
-				runtime: litellm,
-				wireModelId: "fixture",
-				apiKey: "[redacted:assignment]",
-				modelCapabilities: { contextWindow: 65_536, maxTokens: 4096, tools: true },
-				allowedTools: ["write" as ToolName],
-				budget: { mode: "advisory", toolCalls: 200, synthesis: true, hardCap: 400 },
-				noSkills: true,
-				cwd: env.dir,
-				limits: {
-					version: 1,
-					context: { workShare: 0.85, noteShare: 0.6 },
-					time: { wallMs: 2_000, deadlineAt: startedAt + 2_000, handbackAt, responseMs: 30_000 },
-					tools: { ceiling: 400 },
-					retries: { max: 0 },
-					refusals: 3,
-					depth: 1,
-				},
+	const { events } = await scriptedRun(
+		env.dir,
+		{
+			agentId: "coder",
+			systemPrompt: "Port every module.",
+			task: "Port every module in src/ to the new API.",
+			allowedTools: ["write"],
+			budget: advisory(200, 400),
+			modelCapabilities: { contextWindow: 65_536, maxTokens: 4096, tools: true },
+			apiKey: "[redacted:assignment]",
+			limits: {
+				version: 1,
+				context: { workShare: 0.85, noteShare: 0.6 },
+				time: { wallMs: 2_000, deadlineAt: startedAt + 2_000, handbackAt, responseMs: 30_000 },
+				tools: { ceiling: 400 },
+				retries: { max: 0 },
+				refusals: 3,
+				depth: 1,
 			},
-			(event) => void events.push(event),
-		);
-		await worker.promise;
-		const text = JSON.stringify(events);
-		match(text, /"outcomeCode":"worker_run_timeout"/);
-		match(text, /PARTIAL REPORT: ported the modules written so far\./);
-		ok(writes > 0, "the run did work before the wall clock moved it to handback");
-		equal(readFileSync(join(env.dir, "src", "m1.ts"), "utf8"), "export const m1 = 1;\n");
-	} finally {
-		worker?.abort();
-		await worker?.promise;
-		await closeServer(server);
-		process.chdir(previousCwd);
-		env.restore();
-	}
+		},
+		async () => {
+			await new Promise((resolve) => setTimeout(resolve, 80));
+			// Keep porting modules until the run hands back.
+			if (Date.now() >= handbackAt)
+				return { delta: { content: "PARTIAL REPORT: ported the modules written so far." }, promptTokens: 1000 };
+			writes++;
+			return {
+				delta: {
+					tool_calls: [
+						toolCall(`call-write-${writes}`, "write", {
+							path: `src/m${writes}.ts`,
+							content: `export const m${writes} = 1;\n`,
+						}),
+					],
+				},
+				promptTokens: 1000,
+			};
+		},
+	);
+	const text = JSON.stringify(events);
+	match(text, /"outcomeCode":"worker_run_timeout"/);
+	match(text, /PARTIAL REPORT: ported the modules written so far\./);
+	ok(writes > 0, "the run did work before the wall clock moved it to handback");
+	equal(readFileSync(join(env.dir, "src", "m1.ts"), "utf8"), "export const m1 = 1;\n");
 });
