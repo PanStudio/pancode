@@ -250,32 +250,36 @@ export function workerSandboxMasks(): ReadonlyArray<SandboxMaskedPath> {
 	return workerSandboxMaskedPaths();
 }
 
-/**
- * Resolve the host's existing Corepack cache directory (`COREPACK_HOME`, else
- * platform default), or undefined when none exists on this host. Sandbox paths
- * that redirect `XDG_CACHE_HOME` expose this directory read-only and set
- * `COREPACK_HOME` so pinned package managers (such as `pnpm`) run offline.
- */
-export function hostCorepackHome(
-	env: NodeJS.ProcessEnv = process.env,
-	home: string = homedir(),
-	platform: NodeJS.Platform = process.platform,
-): string | undefined {
-	const explicit = env.COREPACK_HOME?.trim();
+/** Resolve the host's existing Corepack cache directory when it is safe to expose read-only in a no-network sandbox. */
+export function hostCorepackHome(writableRoots: ReadonlyArray<string>, cwd: string): string | undefined {
 	const candidate =
-		explicit !== undefined && explicit.length > 0
-			? explicit
-			: platform === "darwin"
-				? path.join(home, "Library", "Caches", "node", "corepack")
-				: platform === "win32"
-					? path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "node", "corepack")
-					: path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "node", "corepack");
+		process.env.COREPACK_HOME?.trim() ||
+		path.join(
+			process.env.XDG_CACHE_HOME || process.env.LOCALAPPDATA || path.join(homedir(), ".cache"),
+			"node",
+			"corepack",
+		);
+	let resolved: string;
 	try {
 		const stat = statSync(candidate, { throwIfNoEntry: false });
-		return stat?.isDirectory() ? realpathSync(candidate) : undefined;
+		if (!stat?.isDirectory()) return undefined;
+		resolved = realpathSync(candidate);
 	} catch {
 		return undefined;
 	}
+	if (resolved === path.parse(resolved).root) return undefined;
+	const home = physicalSandboxPath(homedir());
+	const physCwd = physicalSandboxPath(cwd);
+	const roots = writableRoots.map(physicalSandboxPath);
+	if (
+		isSameOrDescendant(home, resolved) ||
+		isSameOrDescendant(physCwd, resolved) ||
+		isSameOrDescendant(resolved, physCwd) ||
+		roots.some((root) => isSameOrDescendant(root, resolved) || isSameOrDescendant(resolved, root))
+	) {
+		return undefined;
+	}
+	return resolved;
 }
 
 /**
@@ -480,7 +484,8 @@ export function composeWorkerSandboxInvocation(
 			: masks;
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
-	const corepackHome = hostCorepackHome();
+	const corepackHome = !policy.network ? hostCorepackHome(writableRoots, cwd) : undefined;
+	const corepack = corepackHome !== undefined ? [corepackHome] : [];
 	const homeReads =
 		policy.homeReads === undefined
 			? undefined
@@ -492,7 +497,7 @@ export function composeWorkerSandboxInvocation(
 							...policy.readableRoots.map(physicalSandboxPath),
 							...writableRoots,
 							...policy.gitWritablePaths.map(physicalSandboxPath),
-							...(corepackHome !== undefined ? [corepackHome] : []),
+							...corepack,
 						]),
 					],
 					cwd: physicalSandboxPath(cwd),
@@ -509,18 +514,14 @@ export function composeWorkerSandboxInvocation(
 		availability.backend === "bwrap"
 			? privateHomeCacheMask(writableRoots, cwd, {
 					homeHidden: homeReads !== undefined,
-					...(corepackHome !== undefined ? { revealReadOnly: [corepackHome] } : {}),
+					...(corepack.length > 0 ? { revealReadOnly: corepack } : {}),
 				})
 			: null;
 	const spec: SandboxInvocationSpec = {
 		command,
 		cwd: physicalSandboxPath(cwd),
 		writableRoots,
-		readOnlyPaths: [
-			...policy.readOnlyPaths.map(physicalSandboxPath),
-			...protectedStartup.readOnlyPaths,
-			...(corepackHome !== undefined ? [corepackHome] : []),
-		],
+		readOnlyPaths: [...policy.readOnlyPaths.map(physicalSandboxPath), ...protectedStartup.readOnlyPaths],
 		gitWritablePaths: policy.gitWritablePaths.map(physicalSandboxPath),
 		readableRoots: policy.readableRoots.map(physicalSandboxPath),
 		network: policy.network,
