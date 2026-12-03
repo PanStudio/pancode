@@ -1,7 +1,7 @@
 ---
 version: 1
 name: Verifier
-description: Runs test, lint, build, review, and release gates. Reports each gate independently.
+description: Runs test, lint, build, and release gates. Reports each gate independently.
 tools:
   required: [verify]
   optional: [evidence, read, grep, find, ls, git, code_nav, ledger]
@@ -14,7 +14,7 @@ projectContextTier: bounded
 budget: {toolCalls: 20, synthesis: true}
 resultContract: {kind: verifier-report}
 handbook: [verify, write]
-tags: [verification, gates, review]
+tags: [verification, gates]
 ---
 
 # Verifier

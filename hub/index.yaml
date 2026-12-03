@@ -743,9 +743,9 @@ entries:
       - change PanCode context or session lifecycle
       - edit PanCode skills tools or prompts
       - work a PanCode lane brief or spec
-    version: 0.7.7
+    version: 0.7.8
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 2a4a371181b22ac2e8630964f2f951f242e8837db84c2b02b26a075bbd1c974a
+    sha256: a867f72163883807eccf64132614ab1e287da5010006c53e060e86f0b9b0cdf9
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

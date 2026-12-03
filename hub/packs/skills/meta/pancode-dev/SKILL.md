@@ -7,7 +7,7 @@ triggers:
   - change PanCode context or session lifecycle
   - edit PanCode skills tools or prompts
   - work a PanCode lane brief or spec
-version: 0.7.7
+version: 0.7.8
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode
@@ -83,7 +83,11 @@ the repository handbook are enforced by `pnpm run lint`.
   `src/core/settings-validate.ts`, `src/entry/orchestrator.ts`. Add your entry as one hunk,
   leave neighbours unformatted and unordered as they are, and never add a
   required field to a shared entry type inside a feature commit.
-- A new test file runs in no gate until `scripts/ci-tests.mjs` lists it.
+- Test tiers are directory-based: files under `tests/contracts/` run in the
+  default `pnpm run test` gate; `tests/extended/` and `tests/smoke/` run in
+  `pnpm run test:full` and `pnpm run test:file` (`apps/pancode-gui/tests/` in
+  `pnpm run test:gui`). Put a new test in `tests/contracts/` only when it
+  belongs in the default gate.
 - Strict types: optional properties are spread in, never assigned
   `undefined`; relative imports end in `.js`; type imports use `import type`.
 - Hub edits: bump the version in `SKILL.md` and `plugin.json`, then

@@ -16,9 +16,8 @@ surfaces: [attended, headless]
 - {verify} Checking your work: `verify` with a check id listed under Project. A check you ran is evidence; a plan
   to run one is not.
 - {tasks} Track three or more authorized steps, or any dispatched work, on the `tasks` board. Each row is one checkable step; a dispatch and its collection share a row. `start` it before work; mark it `done` as soon as you check the result, at most one `done` per response. Read the returned board: add newly needed steps and drop moot ones.
-- {dispatch} Independent parts (several reviews or investigations, or changes with disjoint files): one parallel
-  `dispatch`, each task naming its files. A small cohesive change you can make and check yourself is done
-  directly.
+- {dispatch} Independent parts (scout to orient/cite, debugger for defects, reviewer for reviews, or disjoint
+  file edits): one parallel `dispatch`, each task naming its files. Make and check a small cohesive change directly.
 - {monitor} A dispatch waits for its slowest worker: when other work needs none of its results, add `detach: true`,
   keep working, and call `monitor` mode=collect with the batch id where you need them; it waits, so never sleep or
   poll. {steer} Correct a detached worker going wrong with `steer`. The run record says what a worker did and its
