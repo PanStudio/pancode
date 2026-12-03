@@ -35,6 +35,23 @@ export function neutralizeControlPrefix(text: string, atLineStart: boolean): str
 
 let rawStderrWrite: ((chunk: string) => boolean) | null = null;
 let stderrAtLineStart = true;
+let stderrErrorGuarded = false;
+let detachedStderrSink: ((text: string) => void) | null = null;
+
+/** Guard process.stderr against EPIPE crashes on a detachable worker whose SSH link can vanish at any moment. */
+export function installStderrErrorGuard(): void {
+	if (stderrErrorGuarded) return;
+	stderrErrorGuarded = true;
+	process.stderr.on("error", () => {
+		// Detachable worker routes diagnostics to its spool once the channel drops.
+	});
+}
+
+/** Route subsequent stderr writes to `sink` and stop emitting control frames to the dead stderr pipe. */
+export function detachControlLane(sink: (text: string) => void): void {
+	installStderrErrorGuard();
+	detachedStderrSink = sink;
+}
 
 /** Route every non-frame stderr write in this worker through neutralizeControlPrefix. */
 export function guardControlLane(): void {
@@ -43,6 +60,10 @@ export function guardControlLane(): void {
 	rawStderrWrite = (chunk) => raw(chunk);
 	process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
 		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+		if (detachedStderrSink !== null) {
+			detachedStderrSink(text);
+			return true;
+		}
 		const safe = neutralizeControlPrefix(text, stderrAtLineStart);
 		if (text.length > 0) stderrAtLineStart = text.endsWith("\n");
 		return raw(safe, ...rest);
@@ -50,6 +71,7 @@ export function guardControlLane(): void {
 }
 
 export function emitControlFrame(frame: WorkerControlFrame): void {
+	if (detachedStderrSink !== null) return;
 	try {
 		const encoded = encodeControlFrame(frame);
 		if (rawStderrWrite === null) process.stderr.write(encoded);

@@ -29,16 +29,47 @@ let failureHandler: ((reason: string) => void) | null = null;
 let errorListenerInstalled = false;
 let stdoutSpoolSink: ((line: string) => void) | null = null;
 let stdoutDetached = false;
+let stdoutBroken = false;
+let spoolOnlyFrames = false;
+let pendingEpipeTimer: ReturnType<typeof setTimeout> | null = null;
+
+const EPIPE_DETACH_RACE_MS = 250;
 
 /** Mirror every emitted NDJSON line to a durable detach spool before writing to stdout. */
-export function setStdoutSpool(sink: ((line: string) => void) | null): void {
+export function setStdoutSpool(sink: (line: string) => void): void {
 	stdoutSpoolSink = sink;
-	if (sink === null) stdoutDetached = false;
 }
 
-/** Switch stdout emission to spool-only mode after a detachable channel closes. */
-export function setStdoutDetached(detached: boolean): void {
-	stdoutDetached = detached;
+/** Switch stdout emission to spool-only mode after stdin EOF closes a detachable channel. */
+export function setStdoutDetached(): void {
+	stdoutDetached = true;
+	if (pendingEpipeTimer !== null) {
+		clearTimeout(pendingEpipeTimer);
+		pendingEpipeTimer = null;
+	}
+}
+
+/** True when any frame went only to the detach spool (never delete that spool on exit). */
+export function hasSpoolOnlyFrames(): boolean {
+	return spoolOnlyFrames;
+}
+
+function handleDetachableWriteError(reason: string, error: unknown, event?: unknown): void {
+	if (stdoutDetached) return;
+	if (stdoutSpoolSink === null) {
+		failOutput(reason, "write-failed", error, event);
+		return;
+	}
+	// On an SSH drop, stdout EPIPE can fire a tick before stdin EOF. Hold briefly for setStdoutDetached(),
+	// then fail loud if stdin stayed open so an attached run never loses frames silently.
+	stdoutBroken = true;
+	spoolOnlyFrames = true;
+	if (pendingEpipeTimer !== null) return;
+	pendingEpipeTimer = setTimeout(() => {
+		pendingEpipeTimer = null;
+		if (!stdoutDetached) failOutput(reason, "write-failed", error, event);
+	}, EPIPE_DETACH_RACE_MS);
+	pendingEpipeTimer.unref?.();
 }
 
 function failOutput(reason: string, kind: WorkerStdoutFailure, error?: unknown, event?: unknown): void {
@@ -72,14 +103,7 @@ export function emitEvent(event: unknown): void {
 	if (failure !== null) return;
 	if (!errorListenerInstalled) {
 		errorListenerInstalled = true;
-		// An EPIPE from a vanished reader is a lost trail, unless a detach spool owns durability.
-		process.stdout.on("error", (err) => {
-			if (stdoutSpoolSink !== null) {
-				stdoutDetached = true;
-				return;
-			}
-			failOutput(`stdout write failed: ${err.message}`, "write-failed", err);
-		});
+		process.stdout.on("error", (err) => handleDetachableWriteError(`stdout write failed: ${err.message}`, err));
 	}
 	let json: string | undefined;
 	try {
@@ -110,13 +134,12 @@ export function emitEvent(event: unknown): void {
 	}
 	if (stdoutSpoolSink !== null) {
 		stdoutSpoolSink(line);
-		if (stdoutDetached) return;
-	}
-	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
-		if (stdoutSpoolSink !== null) {
-			stdoutDetached = true;
+		if (stdoutDetached || stdoutBroken) {
+			spoolOnlyFrames = true;
 			return;
 		}
+	}
+	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
 		failOutput(
 			`the unwritten stdout backlog would pass ${WORKER_STDOUT_BACKLOG_MAX_BYTES} bytes (${process.stdout.writableLength} pending)`,
 			"backlog-full",
@@ -127,19 +150,10 @@ export function emitEvent(event: unknown): void {
 	}
 	try {
 		process.stdout.write(line, (err) => {
-			if (!err) return;
-			if (stdoutSpoolSink !== null) {
-				stdoutDetached = true;
-				return;
-			}
-			failOutput(`stdout write failed: ${err.message}`, "write-failed", err, event);
+			if (err) handleDetachableWriteError(`stdout write failed: ${err.message}`, err, event);
 		});
 	} catch (err) {
-		if (stdoutSpoolSink !== null) {
-			stdoutDetached = true;
-			return;
-		}
-		failOutput(`stdout write failed: ${err instanceof Error ? err.message : String(err)}`, "write-failed", err, event);
+		handleDetachableWriteError(`stdout write failed: ${err instanceof Error ? err.message : String(err)}`, err, event);
 	}
 }
 

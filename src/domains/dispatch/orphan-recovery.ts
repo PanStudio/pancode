@@ -21,6 +21,13 @@ import { settleUnfinishedRun } from "./run-settlement.js";
 import type { RunRegistry } from "./state.js";
 import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
 
+export interface RemoteOrphanTarget {
+	runId: string;
+	nodeId: string;
+	pid: number | null;
+	processGroupId: number | null;
+}
+
 export interface RunRecoverySummary {
 	/** Non-terminal rows whose worker process no longer exists and whose run never settled, closed as stalled. */
 	abandoned: number;
@@ -35,6 +42,8 @@ export interface RunRecoverySummary {
 	 * seals them (#434).
 	 */
 	unsealed: Array<{ runId: string; settlement: RunSettlement | null }>;
+	/** Abandoned SSH rows that recorded a remote worker pid/pgid for startup recovery to reap over SSH. */
+	remoteOrphans: RemoteOrphanTarget[];
 }
 
 export interface RunRecoveryOptions {
@@ -123,6 +132,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	let abandoned = 0;
 	let sealed = 0;
 	const unsettled: RunRecoverySummary["unsettled"] = [];
+	const remoteOrphans: RemoteOrphanTarget[] = [];
 	const localHost = hostname();
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
 	for (const row of ledger.list({ where: isOpenRunRow })) {
@@ -140,8 +150,16 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		}
 		const detail =
 			row.node?.kind === "ssh"
-				? `abandoned: orchestrator exited while remote worker on node '${row.node.id}' was running; remote worker is bounded by its run timeout`
+				? `abandoned: orchestrator exited while remote worker on node '${row.node.id}' was running`
 				: "abandoned: orchestrator exited before the run finalized";
+		if (row.node?.kind === "ssh" && (row.remoteProcessGroupId != null || row.remotePid != null)) {
+			remoteOrphans.push({
+				runId: row.id,
+				nodeId: row.node.id,
+				pid: row.remotePid ?? null,
+				processGroupId: row.remoteProcessGroupId ?? null,
+			});
+		}
 		let records: readonly TelemetryRecord[] = [];
 		try {
 			records = readRunJournalRecords(stateDir, row.id);
@@ -183,7 +201,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const settling = new Set(unsettled.map(({ runId }) => runId));
 	const unsealed: RunRecoverySummary["unsealed"] = [];
 	const journalUnsealed = options.journalUnsealed;
-	if (journalUnsealed === undefined) return { abandoned, sealed, unsettled, unsealed };
+	if (journalUnsealed === undefined) return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
 	const terminalUnsealed = (row: RunEnvelope): boolean =>
 		!isOpenRunRow(row) &&
 		!settling.has(row.id) &&
@@ -202,7 +220,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		}
 		unsealed.push({ runId: row.id, settlement: terminalRowSettlement(row, stateDir) });
 	}
-	return { abandoned, sealed, unsettled, unsealed };
+	return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
 }
 
 const ROW_OUTCOMES: Partial<Record<RunStatus, RunOutcome>> = {

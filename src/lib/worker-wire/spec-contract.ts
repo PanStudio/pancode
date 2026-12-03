@@ -76,6 +76,9 @@ import {
  * shares, response bound, tool ceiling and refusal limit from it, so an older worker refuses the document.
  * 12 carries extension hooks, 11 does not.
  */
+export const DETACH_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/u;
+export const DETACH_TOKEN_RE = /^[0-9a-f]{32,128}$/u;
+
 export const WORKER_SPEC_VERSION = 12;
 /** The version of a spec without extension hooks. */
 export const WORKER_SPEC_HOOKLESS_VERSION = 11;
@@ -1600,8 +1603,8 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 		exactKeys(detach, ["runId", "token"], "WorkerSpec.detach");
 		const runId = readString(detach.runId, "WorkerSpec.detach.runId");
 		const token = readString(detach.token, "WorkerSpec.detach.token");
-		if (!/^[a-zA-Z0-9_-]{4,64}$/.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
-		if (!/^[0-9a-f]{32,128}$/.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
+		if (!DETACH_RUN_ID_RE.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
+		if (!DETACH_TOKEN_RE.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
 	}
 	return spec as unknown as WorkerSpec;
 }

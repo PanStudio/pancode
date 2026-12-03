@@ -63,6 +63,7 @@ import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker
 import {
 	emitEvent,
 	exitAfterDrain,
+	hasSpoolOnlyFrames,
 	onStdoutFailure,
 	setStdoutDetached,
 	setStdoutSpool,
@@ -87,7 +88,7 @@ import {
 	workerSpecToolNames,
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
-import { emitControlFrame, guardControlLane } from "./control-lane.js";
+import { detachControlLane, emitControlFrame, guardControlLane, installStderrErrorGuard } from "./control-lane.js";
 import { openWorkerDetachSpool, sweepStaleSpools, type WorkerDetachSpool } from "./detach-spool.js";
 import { projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
@@ -98,8 +99,8 @@ import { createOrderedSteerHandler, createWorkerStdinDemux } from "./stdin-demux
 
 /** Bound between channel-close abort and forced exit for a hung run. */
 const CHANNEL_CLOSE_EXIT_GRACE_MS = 5000;
-/** Fallback wall-clock bound for a detached worker whose spec declared no runTimeoutMs. */
-const DETACHED_FALLBACK_TIMEOUT_MS = 30 * 60_000;
+/** Cap on autonomous detached execution after SSH link loss (5 m reconnect window + 1 m slack). */
+const DETACHED_ORPHAN_CAP_MS = 6 * 60_000;
 
 /**
  * The process group an abort must escalate against. A remote launch exports
@@ -336,7 +337,12 @@ async function main(): Promise<number> {
 		// An unresolvable root is sent as given; only the mapping of a landing under it is lost.
 	}
 	const requestHook: WorkerHookTransport = (request, timeoutMs) => {
-		if (channelDetached) return Promise.reject(new Error("the control channel is detached"));
+		if (channelDetached) {
+			// Control frames cannot reach the orchestrator after SSH detach; fail closed visibly.
+			const msg = "extension hook failed closed: SSH channel detached";
+			detachSpool?.appendStderr(`[worker] ${msg}\n`);
+			return Promise.reject(new Error(msg));
+		}
 		return new Promise((resolve, reject) => {
 			const requestId = randomUUID();
 			const timer = setTimeout(() => {
@@ -471,13 +477,13 @@ async function main(): Promise<number> {
 	}
 	let detachedCapTimer: ReturnType<typeof setTimeout> | null = null;
 	if (spec.detach !== undefined) {
+		installStderrErrorGuard();
 		sweepStaleSpools();
 		try {
 			detachSpool = openWorkerDetachSpool({
 				runId: spec.detach.runId,
 				token: spec.detach.token,
 				pid: process.pid,
-				pgid: announcedProcessGroupId(),
 			});
 			setStdoutSpool((line) => detachSpool?.appendBulk(line));
 		} catch (err) {
@@ -543,19 +549,22 @@ async function main(): Promise<number> {
 		if (runSettled) return;
 		if (detachSpool !== null) {
 			// Keep running autonomously in spool-only mode; orchestrator reconnects via `pancode worker --attach`.
+			// Guard stderr first so heartbeat or diagnostic writes never hit EPIPE after the SSH pipe closes.
 			channelDetached = true;
-			setStdoutDetached(true);
+			detachControlLane((text) => detachSpool?.appendStderr(text));
+			setStdoutDetached();
 			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
 			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
 			if (detachedCapTimer === null) {
-				const remainingMs =
+				const specRemaining =
 					typeof spec.limits.time?.deadlineAt === "number"
 						? Math.max(1_000, spec.limits.time.deadlineAt - Date.now())
-						: DETACHED_FALLBACK_TIMEOUT_MS;
+						: DETACHED_ORPHAN_CAP_MS;
+				const capMs = Math.min(specRemaining, DETACHED_ORPHAN_CAP_MS);
 				detachedCapTimer = setTimeout(() => {
-					detachSpool?.appendStderr("[worker] detached wall-clock cap reached; aborting run\n");
+					detachSpool?.appendStderr("[worker] detached orphan cap reached; aborting run\n");
 					abortOnce("internal");
-				}, remainingMs);
+				}, capMs);
 				detachedCapTimer.unref?.();
 			}
 			return;
@@ -602,7 +611,7 @@ async function main(): Promise<number> {
 			if (channelDetached) detachSpool?.appendStderr(msg);
 			else process.stderr.write(msg);
 		}
-		detachSpool?.finish(finalExitCode, channelDetached);
+		detachSpool?.finish(finalExitCode, channelDetached || hasSpoolOnlyFrames());
 	}
 }
 

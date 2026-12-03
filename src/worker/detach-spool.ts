@@ -3,22 +3,25 @@
 /**
  * File-backed spool and reattach runner for detached SSH workers (item 219b).
  *
- * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700) with regular
- * files only (no Unix socket path-length limits). While the initial SSH pipe is
- * open, the worker writes every bulk NDJSON frame to both stdout and
- * `bulk.ndjson`. After a post-admit SSH drop, the worker switches to spool-only
- * output, tails `inbox.ndjson` for reattached control frames, and persists its
- * final `exitCode` in `meta.json`. `pancode worker --attach` authenticates via
- * a stdin handshake (keeping the token off argv/ps), replays lines > `fromSeq`,
- * forwards stdin into `inbox.ndjson`, emits control heartbeats, and removes the
- * spool once the exited run has been drained.
+ * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700, regular files
+ * only — no Unix socket path-length limits). While attached, the worker mirrors
+ * every bulk NDJSON frame to `bulk.ndjson`. After a post-admit SSH drop, the
+ * worker switches to spool-only stdout and stderr (`stderr.log`), tails
+ * `inbox.ndjson` for reattached stdin frames, updates `meta.json` mtime on each
+ * heartbeat tick, and records its final `exitCode` in `meta.json`.
+ * `pancode worker --attach` authenticates via a stdin handshake (keeping the
+ * token off argv/ps), replays lines > `fromSeq`, forwards stdin into
+ * `inbox.ndjson`, emits heartbeats only while `meta.json` mtime is fresh, and
+ * leaves spool deletion to the 24 h sweep so concurrent attaches cannot race.
  */
 
 import { timingSafeEqual } from "node:crypto";
 import {
-	appendFileSync,
+	chmodSync,
 	closeSync,
-	existsSync,
+	constants as fsConstants,
+	fstatSync,
+	lstatSync,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -26,35 +29,34 @@ import {
 	renameSync,
 	rmSync,
 	statSync,
-	writeFileSync,
+	utimesSync,
+	writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { flushStdout } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { DETACH_RUN_ID_RE, DETACH_TOKEN_RE } from "../lib/worker-wire/spec-contract.js";
 import { emitControlFrame } from "./control-lane.js";
 
-const DETACH_RUN_ID = /^[a-zA-Z0-9_-]{4,64}$/u;
-const DETACH_TOKEN = /^[0-9a-f]{32,128}$/u;
 const REMOTE_SPOOL_PREFIX = "remote-";
 const STALE_SPOOL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const TAIL_POLL_MS = 50;
 const ATTACH_HEARTBEAT_MS = 1_000;
+const WORKER_HEARTBEAT_FRESH_MS = 5_000;
+const WORKER_HEARTBEAT_DEAD_MS = 15_000;
+const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 
 interface SpoolMeta {
-	version: 1;
 	runId: string;
 	tokenSha256: string;
 	pid: number;
-	pgid: number | null;
 	state: "running" | "exited";
 	exitCode: number | null;
-	lastSeq: number;
-	startedAt: string;
-	endedAt: string | null;
 }
 
 export interface WorkerDetachSpool {
@@ -67,14 +69,37 @@ export interface WorkerDetachSpool {
 }
 
 function spoolDirFor(runId: string, stateDir: string = pancodeStateDir()): string {
-	if (!DETACH_RUN_ID.test(runId)) throw new Error(`invalid detach runId '${runId}'`);
+	if (!DETACH_RUN_ID_RE.test(runId)) throw new Error(`invalid detach runId '${runId}'`);
 	return join(stateDir, "runs", `${REMOTE_SPOOL_PREFIX}${runId}`);
+}
+
+/** Verify an existing spool directory is a real directory owned by us with 0700 mode. */
+function assertOwnedSpoolDir(dir: string): void {
+	const stat = lstatSync(dir);
+	if (!stat.isDirectory()) throw new Error("detach spool path is not a directory");
+	if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+		throw new Error("detach spool directory is owned by another user");
+	}
+	if ((stat.mode & 0o077) !== 0) chmodSync(dir, 0o700);
+}
+
+function writeNoFollow(path: string, content: string, append: boolean): void {
+	const flags =
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | (append ? fsConstants.O_APPEND : fsConstants.O_TRUNC) | O_NOFOLLOW;
+	const fd = openSync(path, flags, 0o600);
+	try {
+		const buf = Buffer.from(content, "utf8");
+		let written = 0;
+		while (written < buf.length) written += writeSync(fd, buf, written, buf.length - written);
+	} finally {
+		closeSync(fd);
+	}
 }
 
 function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
 	const tmp = `${metaPath}.${process.pid}.tmp`;
 	try {
-		writeFileSync(tmp, `${JSON.stringify(meta)}\n`, { mode: 0o600 });
+		writeNoFollow(tmp, `${JSON.stringify(meta)}\n`, false);
 		renameSync(tmp, metaPath);
 	} catch {
 		rmSync(tmp, { force: true });
@@ -82,10 +107,11 @@ function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
 }
 
 function readMeta(metaPath: string): SpoolMeta | null {
+	let fd: number | null = null;
 	try {
-		const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as Partial<SpoolMeta>;
+		fd = openSync(metaPath, fsConstants.O_RDONLY | O_NOFOLLOW);
+		const parsed = JSON.parse(readFileSync(fd, "utf8")) as Partial<SpoolMeta>;
 		if (
-			parsed.version !== 1 ||
 			typeof parsed.runId !== "string" ||
 			typeof parsed.tokenSha256 !== "string" ||
 			typeof parsed.pid !== "number" ||
@@ -96,6 +122,14 @@ function readMeta(metaPath: string): SpoolMeta | null {
 		return parsed as SpoolMeta;
 	} catch {
 		return null;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Ignore close error on read handle.
+			}
+		}
 	}
 }
 
@@ -128,7 +162,7 @@ export function sweepStaleSpools(stateDir: string = pancodeStateDir(), nowMs: nu
 		if (!name.startsWith(REMOTE_SPOOL_PREFIX)) continue;
 		const dir = join(runsDir, name);
 		try {
-			const stat = statSync(dir);
+			const stat = lstatSync(dir);
 			if (!stat.isDirectory() || nowMs - stat.mtimeMs < STALE_SPOOL_MAX_AGE_MS) continue;
 			const meta = readMeta(join(dir, "meta.json"));
 			if (meta !== null && meta.state === "running" && pidAlive(meta.pid)) continue;
@@ -144,45 +178,38 @@ export function openWorkerDetachSpool(opts: {
 	runId: string;
 	token: string;
 	pid: number;
-	pgid: number | null;
 	stateDir?: string;
 }): WorkerDetachSpool {
 	const dir = spoolDirFor(opts.runId, opts.stateDir);
 	makeDirectorySync(dir, 0o700);
+	assertOwnedSpoolDir(dir);
 	const bulkPath = join(dir, "bulk.ndjson");
 	const stderrPath = join(dir, "stderr.log");
 	const inboxPath = join(dir, "inbox.ndjson");
-	const hbPath = join(dir, "hb");
 	const metaPath = join(dir, "meta.json");
-	writeFileSync(bulkPath, "", { mode: 0o600 });
-	writeFileSync(stderrPath, "", { mode: 0o600 });
-	writeFileSync(inboxPath, "", { mode: 0o600 });
-	writeFileSync(hbPath, "", { mode: 0o600 });
+	writeNoFollow(bulkPath, "", false);
+	writeNoFollow(stderrPath, "", false);
+	writeNoFollow(inboxPath, "", false);
 
 	const meta: SpoolMeta = {
-		version: 1,
 		runId: opts.runId,
 		tokenSha256: sha256Hex(opts.token),
 		pid: opts.pid,
-		pgid: opts.pgid,
 		state: "running",
 		exitCode: null,
-		lastSeq: 0,
-		startedAt: new Date().toISOString(),
-		endedAt: null,
 	};
 	writeMetaAtomic(metaPath, meta);
 
 	let inboxOffset = 0;
 	let inboxRemainder = "";
+	const inboxDecoder = new StringDecoder("utf8");
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
 
 	const pollInbox = (onLine: (line: string) => void): void => {
-		const chunk = readNewBytes(inboxPath, inboxOffset);
-		if (chunk === null || chunk.bytesRead === 0) return;
-		inboxOffset += chunk.bytesRead;
-		const combined = inboxRemainder + chunk.text;
-		const lines = combined.split("\n");
+		const chunk = readNewBuffer(inboxPath, inboxOffset);
+		if (chunk === null || chunk.length === 0) return;
+		inboxOffset += chunk.length;
+		const lines = (inboxRemainder + inboxDecoder.write(chunk)).split("\n");
 		inboxRemainder = lines.pop() ?? "";
 		for (const line of lines) {
 			if (line.length > 0) onLine(line);
@@ -193,8 +220,7 @@ export function openWorkerDetachSpool(opts: {
 		dir,
 		appendBulk(line: string): void {
 			try {
-				appendFileSync(bulkPath, line, { mode: 0o600 });
-				meta.lastSeq += 1;
+				writeNoFollow(bulkPath, line, true);
 			} catch {
 				// Best-effort spool append; stdout remains authoritative while attached.
 			}
@@ -202,16 +228,17 @@ export function openWorkerDetachSpool(opts: {
 		appendStderr(text: string): void {
 			if (text.length === 0) return;
 			try {
-				appendFileSync(stderrPath, text, { mode: 0o600 });
+				writeNoFollow(stderrPath, text, true);
 			} catch {
 				// Best-effort diagnostic spool.
 			}
 		},
 		touchHeartbeat(): void {
 			try {
-				writeFileSync(hbPath, "", { mode: 0o600 });
+				const now = new Date();
+				utimesSync(metaPath, now, now);
 			} catch {
-				// Best-effort liveness stamp; attach stops heartbeating if this goes stale.
+				// Best-effort liveness stamp; attach stops heartbeating if meta.json goes stale.
 			}
 		},
 		startInboxTail(onLine: (line: string) => void): void {
@@ -230,22 +257,21 @@ export function openWorkerDetachSpool(opts: {
 			}
 			meta.state = "exited";
 			meta.exitCode = exitCode;
-			meta.endedAt = new Date().toISOString();
 			writeMetaAtomic(metaPath, meta);
 		},
 	};
 }
 
-function readNewBytes(path: string, offset: number): { text: string; bytesRead: number } | null {
+function readNewBuffer(path: string, offset: number): Buffer | null {
 	let fd: number | null = null;
 	try {
-		const stat = statSync(path);
-		if (stat.size <= offset) return { text: "", bytesRead: 0 };
+		fd = openSync(path, fsConstants.O_RDONLY | O_NOFOLLOW);
+		const stat = fstatSync(fd);
+		if (stat.size <= offset) return Buffer.alloc(0);
 		const toRead = stat.size - offset;
 		const buf = Buffer.allocUnsafe(toRead);
-		fd = openSync(path, "r");
 		const bytesRead = readSync(fd, buf, 0, toRead, offset);
-		return { text: buf.subarray(0, bytesRead).toString("utf8"), bytesRead };
+		return buf.subarray(0, bytesRead);
 	} catch {
 		return null;
 	} finally {
@@ -253,7 +279,7 @@ function readNewBytes(path: string, offset: number): { text: string; bytesRead: 
 			try {
 				closeSync(fd);
 			} catch {
-				// Ignore close errors on read handle.
+				// Ignore close error on read handle.
 			}
 		}
 	}
@@ -263,23 +289,17 @@ interface AttachRequest {
 	runId: string;
 	token: string;
 	fromSeq: number;
-	cleanupOnly?: boolean;
 }
 
 function parseAttachRequest(line: string): AttachRequest | null {
 	try {
 		const parsed = JSON.parse(line) as Record<string, unknown>;
 		if (parsed.type !== "attach") return null;
-		if (typeof parsed.runId !== "string" || !DETACH_RUN_ID.test(parsed.runId)) return null;
-		if (typeof parsed.token !== "string" || !DETACH_TOKEN.test(parsed.token)) return null;
+		if (typeof parsed.runId !== "string" || !DETACH_RUN_ID_RE.test(parsed.runId)) return null;
+		if (typeof parsed.token !== "string" || !DETACH_TOKEN_RE.test(parsed.token)) return null;
 		const fromSeq = typeof parsed.fromSeq === "number" ? parsed.fromSeq : 0;
 		if (!Number.isSafeInteger(fromSeq) || fromSeq < 0) return null;
-		return {
-			runId: parsed.runId,
-			token: parsed.token,
-			fromSeq,
-			...(parsed.cleanupOnly === true ? { cleanupOnly: true } : {}),
-		};
+		return { runId: parsed.runId, token: parsed.token, fromSeq };
 	} catch {
 		return null;
 	}
@@ -288,6 +308,7 @@ function parseAttachRequest(line: string): AttachRequest | null {
 /**
  * Reattach to a detached worker spool (`pancode worker --attach`).
  * Reads `{type:"attach", runId, token, fromSeq}` on stdin so the token never appears in argv/ps.
+ * Never removes the spool dir (reaped by 24 h sweep) so a stale attach cannot race a newer attach.
  */
 export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Promise<number> {
 	const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
@@ -305,7 +326,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			}
 			if (inboxPathForForward !== null) {
 				try {
-					appendFileSync(inboxPathForForward, `${line}\n`, { mode: 0o600 });
+					writeNoFollow(inboxPathForForward, `${line}\n`, true);
 				} catch {
 					// Worker spool gone or read-only.
 				}
@@ -330,6 +351,12 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		return 2;
 	}
 	const dir = spoolDirFor(req.runId, stateDir);
+	try {
+		assertOwnedSpoolDir(dir);
+	} catch {
+		process.stderr.write(`[worker] detach attach refused: no spool found for run '${req.runId}'\n`);
+		return 2;
+	}
 	const metaPath = join(dir, "meta.json");
 	const meta = readMeta(metaPath);
 	if (meta === null) {
@@ -340,19 +367,14 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		process.stderr.write("[worker] detach attach refused: invalid token\n");
 		return 2;
 	}
-	if (req.cleanupOnly === true) {
-		rmSync(dir, { recursive: true, force: true });
-		return 0;
-	}
 
 	const bulkPath = join(dir, "bulk.ndjson");
 	const stderrPath = join(dir, "stderr.log");
 	const inboxPath = join(dir, "inbox.ndjson");
-	const hbPath = join(dir, "hb");
 	inboxPathForForward = inboxPath;
 	for (const line of queuedStdin.splice(0)) {
 		try {
-			appendFileSync(inboxPath, `${line}\n`, { mode: 0o600 });
+			writeNoFollow(inboxPath, `${line}\n`, true);
 		} catch {
 			// Ignore if spool was removed.
 		}
@@ -360,35 +382,53 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 
 	let bulkOffset = 0;
 	let bulkRemainder = "";
+	const bulkDecoder = new StringDecoder("utf8");
 	let seenSeq = 0;
 	let stderrOffset = 0;
+	const stderrDecoder = new StringDecoder("utf8");
 	let stdoutBroken = false;
 	process.stdout.on("error", () => {
 		stdoutBroken = true;
 	});
 
-	const drainFiles = (): void => {
-		const bulk = readNewBytes(bulkPath, bulkOffset);
-		if (bulk !== null && bulk.bytesRead > 0) {
-			bulkOffset += bulk.bytesRead;
-			const combined = bulkRemainder + bulk.text;
-			const lines = combined.split("\n");
+	const drainFiles = (flushEnd = false): void => {
+		const bulk = readNewBuffer(bulkPath, bulkOffset);
+		if (bulk !== null && bulk.length > 0) {
+			bulkOffset += bulk.length;
+			const lines = (bulkRemainder + bulkDecoder.write(bulk)).split("\n");
 			bulkRemainder = lines.pop() ?? "";
 			for (const line of lines) {
 				if (line.length === 0) continue;
 				seenSeq += 1;
-				if (seenSeq > req.fromSeq && !stdoutBroken) {
-					process.stdout.write(`${line}\n`);
-				}
+				if (seenSeq > req.fromSeq && !stdoutBroken) process.stdout.write(`${line}\n`);
 			}
 		}
-		const diag = readNewBytes(stderrPath, stderrOffset);
-		if (diag !== null && diag.bytesRead > 0) {
-			stderrOffset += diag.bytesRead;
-			process.stderr.write(diag.text);
+		if (flushEnd) {
+			const tail = (bulkRemainder + bulkDecoder.end()).trim();
+			bulkRemainder = "";
+			if (tail.length > 0) {
+				seenSeq += 1;
+				if (seenSeq > req.fromSeq && !stdoutBroken) process.stdout.write(`${tail}\n`);
+			}
+		}
+		const diag = readNewBuffer(stderrPath, stderrOffset);
+		if (diag !== null && diag.length > 0) {
+			stderrOffset += diag.length;
+			process.stderr.write(stderrDecoder.write(diag));
+		}
+		if (flushEnd) {
+			const errTail = stderrDecoder.end();
+			if (errTail.length > 0) process.stderr.write(errTail);
 		}
 	};
 
+	const metaAgeMs = (): number | null => {
+		try {
+			return Math.max(0, Date.now() - statSync(metaPath).mtimeMs);
+		} catch {
+			return null;
+		}
+	};
 	const emitIfWorkerFresh = (): void => {
 		const latest = readMeta(metaPath);
 		if (latest === null) return;
@@ -396,11 +436,8 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			emitControlFrame({ kind: "heartbeat" });
 			return;
 		}
-		try {
-			if (Date.now() - statSync(hbPath).mtimeMs <= 5_000) emitControlFrame({ kind: "heartbeat" });
-		} catch {
-			// Missing heartbeat file leaves the orchestrator watchdog in charge.
-		}
+		const age = metaAgeMs();
+		if (age !== null && age <= WORKER_HEARTBEAT_FRESH_MS) emitControlFrame({ kind: "heartbeat" });
 	};
 	emitIfWorkerFresh();
 	const hb = setInterval(emitIfWorkerFresh, ATTACH_HEARTBEAT_MS);
@@ -415,20 +452,23 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 				return 1;
 			}
 			if (latest.state === "exited") {
-				// Final drain catches any frame written right before meta.json flipped to exited.
-				drainFiles();
+				drainFiles(true);
 				await flushStdout(process.stdout, 2_000);
-				if (!stdoutBroken && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 				return latest.exitCode ?? 1;
 			}
 			if (!pidAlive(latest.pid)) {
-				drainFiles();
+				drainFiles(true);
 				process.stderr.write(`[worker] detached worker pid ${latest.pid} exited unexpectedly\n`);
 				await flushStdout(process.stdout, 2_000);
-				if (!stdoutBroken && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 				return 1;
 			}
-			// Another SSH drop on the attach channel itself: exit without touching the running worker or spool.
+			const age = metaAgeMs();
+			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
+				drainFiles(true);
+				process.stderr.write(`[worker] detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)\n`);
+				await flushStdout(process.stdout, 2_000);
+				return 1;
+			}
 			if (stdinClosed) return 255;
 			await sleep(TAIL_POLL_MS);
 		}
