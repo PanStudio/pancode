@@ -27,6 +27,19 @@ export const WORKER_STDOUT_UNDRAINED_REASON = "stdout did not drain within";
 let failure: string | null = null;
 let failureHandler: ((reason: string) => void) | null = null;
 let errorListenerInstalled = false;
+let stdoutSpoolSink: ((line: string) => void) | null = null;
+let stdoutDetached = false;
+
+/** Mirror every emitted NDJSON line to a durable detach spool before writing to stdout. */
+export function setStdoutSpool(sink: ((line: string) => void) | null): void {
+	stdoutSpoolSink = sink;
+	if (sink === null) stdoutDetached = false;
+}
+
+/** Switch stdout emission to spool-only mode after a detachable channel closes. */
+export function setStdoutDetached(detached: boolean): void {
+	stdoutDetached = detached;
+}
 
 function failOutput(reason: string, kind: WorkerStdoutFailure, error?: unknown, event?: unknown): void {
 	if (failure !== null) return;
@@ -59,8 +72,14 @@ export function emitEvent(event: unknown): void {
 	if (failure !== null) return;
 	if (!errorListenerInstalled) {
 		errorListenerInstalled = true;
-		// An EPIPE from a vanished reader is a lost trail, not an uncaught exception.
-		process.stdout.on("error", (err) => failOutput(`stdout write failed: ${err.message}`, "write-failed", err));
+		// An EPIPE from a vanished reader is a lost trail, unless a detach spool owns durability.
+		process.stdout.on("error", (err) => {
+			if (stdoutSpoolSink !== null) {
+				stdoutDetached = true;
+				return;
+			}
+			failOutput(`stdout write failed: ${err.message}`, "write-failed", err);
+		});
 	}
 	let json: string | undefined;
 	try {
@@ -89,7 +108,15 @@ export function emitEvent(event: unknown): void {
 		);
 		return;
 	}
+	if (stdoutSpoolSink !== null) {
+		stdoutSpoolSink(line);
+		if (stdoutDetached) return;
+	}
 	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return;
+		}
 		failOutput(
 			`the unwritten stdout backlog would pass ${WORKER_STDOUT_BACKLOG_MAX_BYTES} bytes (${process.stdout.writableLength} pending)`,
 			"backlog-full",
@@ -100,9 +127,18 @@ export function emitEvent(event: unknown): void {
 	}
 	try {
 		process.stdout.write(line, (err) => {
-			if (err) failOutput(`stdout write failed: ${err.message}`, "write-failed", err, event);
+			if (!err) return;
+			if (stdoutSpoolSink !== null) {
+				stdoutDetached = true;
+				return;
+			}
+			failOutput(`stdout write failed: ${err.message}`, "write-failed", err, event);
 		});
 	} catch (err) {
+		if (stdoutSpoolSink !== null) {
+			stdoutDetached = true;
+			return;
+		}
 		failOutput(`stdout write failed: ${err instanceof Error ? err.message : String(err)}`, "write-failed", err, event);
 	}
 }
@@ -125,6 +161,7 @@ async function drainStdout(timeoutMs = 2000): Promise<boolean> {
 
 /** Exit after draining stdout; an incomplete trail turns a clean code into 1. */
 export async function exitAfterDrain(code: number): Promise<never> {
+	if (stdoutDetached && stdoutSpoolSink !== null) process.exit(code);
 	const complete = await drainStdout();
 	process.exit(complete || code !== 0 ? code : 1);
 }

@@ -663,6 +663,121 @@ describe("worker channel facts", () => {
 		}
 	});
 
+	it("survives an SSH link drop via remote detach spool and replays missed frames on reattach (219b)", {
+		timeout: 20_000,
+		skip: process.platform === "win32",
+	}, async () => {
+		const env = await isolatePancodeEnv("pancode-ssh-detach-reattach-");
+		try {
+			const detachRunId = "run-detach-219b";
+			const detachToken = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+			const remoteState = join(env.dir, "remote-state");
+			mkdirSync(remoteState, { recursive: true });
+			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
+			const sshSpec = {
+				...bulkFixtureSpec,
+				detach: { runId: detachRunId, token: detachToken },
+				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
+			};
+			const approved = JSON.stringify(approvedIdentityForSpec(sshSpec));
+			const remoteWorkerScript = join(env.dir, "remote-worker.mts");
+			writeFileSync(
+				remoteWorkerScript,
+				[
+					`import { openWorkerDetachSpool } from ${JSON.stringify(detachMod)};`,
+					`const spool = openWorkerDetachSpool({ runId: ${JSON.stringify(detachRunId)}, token: ${JSON.stringify(detachToken)}, pid: process.pid, pgid: process.pid, stateDir: ${JSON.stringify(remoteState)} });`,
+					`const f1 = JSON.stringify({ type: "tool_execution_end", toolCallId: "c1" }) + "\\n";`,
+					`spool.appendBulk(f1);`,
+					`process.stdout.write(f1);`,
+					// Continue autonomously after SSH link drops: append frames 2 and 3, then exit 0 cleanly.
+					`setTimeout(() => {`,
+					`  spool.appendBulk(JSON.stringify({ type: "tool_execution_end", toolCallId: "c2" }) + "\\n");`,
+					`  spool.appendBulk(JSON.stringify({ type: "tool_execution_end", toolCallId: "c3" }) + "\\n");`,
+					`  spool.finish(0, true);`,
+					`  process.exit(0);`,
+					`}, 250);`,
+				].join("\n"),
+			);
+			const attachScript = join(env.dir, "remote-attach.mts");
+			writeFileSync(
+				attachScript,
+				[
+					`import { runWorkerAttach } from ${JSON.stringify(detachMod)};`,
+					`const code = await runWorkerAttach(${JSON.stringify(remoteState)});`,
+					`process.exit(code);`,
+				].join("\n"),
+			);
+			const sshShimScript = join(env.dir, "ssh-detach.mjs");
+			const sshShim = join(env.dir, "ssh-detach");
+			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
+			writeFileSync(
+				sshShimScript,
+				[
+					`import { spawn } from "node:child_process";`,
+					`import { createInterface } from "node:readline";`,
+					`const cmd = process.argv.at(-1) ?? "";`,
+					`if (cmd.includes("--attach")) {`,
+					`  const c = spawn(${JSON.stringify(process.execPath)}, ["--import", ${JSON.stringify(tsxUrl)}, ${JSON.stringify(attachScript)}], { stdio: "inherit" });`,
+					`  c.once("exit", (code) => process.exit(code ?? 1));`,
+					`} else {`,
+					`  const rl = createInterface({ input: process.stdin });`,
+					`  let announced = false;`,
+					`  rl.on("line", (line) => {`,
+					`    if (!announced) {`,
+					`      announced = true;`,
+					`      const unknown = { known: false };`,
+					`      const att = { ...${approved}, protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: process.pid, processGroupId: process.pid, host: "ws", resources: { labels: [], cpuCount: unknown, totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };`,
+					`      process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)} + JSON.stringify({ kind: "announce", attestation: att }) + "\\n");`,
+					`      return;`,
+					`    }`,
+					// Spawn detached worker, relay its first frame, then drop SSH with Broken pipe (exit 255).
+					`    const rw = spawn(${JSON.stringify(process.execPath)}, ["--import", ${JSON.stringify(tsxUrl)}, ${JSON.stringify(remoteWorkerScript)}], { detached: true, stdio: ["ignore", "pipe", "ignore"] });`,
+					`    rw.unref();`,
+					`    rw.stdout.once("data", (chunk) => {`,
+					`      process.stdout.write(chunk, () => {`,
+					`        process.stderr.write("client_loop: send disconnect: Broken pipe\\n");`,
+					`        process.exit(255);`,
+					`      });`,
+					`    });`,
+					`  });`,
+					`}`,
+				].join("\n"),
+			);
+			writeFileSync(sshShim, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(sshShimScript)} "$@"\n`);
+			chmodSync(sshShim, 0o755);
+
+			const spawned = createSshWorkerTransport(
+				{ id: "ws", host: "ws.invalid" },
+				{ sshBinary: sshShim, detach: true, reconnectInitialDelayMs: 60, reconnectBudgetMs: 10_000 },
+			).spawn(sshSpec);
+			const received: string[] = [];
+			const drainEvents = (async () => {
+				for await (const frame of spawned.events) {
+					const callId = (frame as { toolCallId?: string }).toolCallId;
+					if (callId) received.push(callId);
+				}
+			})();
+			const result = await spawned.promise;
+			await drainEvents;
+			strictEqual(result.exitCode, 0, result.stderrTail);
+			strictEqual(result.channelFailure, undefined);
+			deepStrictEqual(received, ["c1", "c2", "c3"]);
+			strictEqual(existsSync(join(remoteState, "runs", `remote-${detachRunId}`)), false, "spool cleaned after drain");
+
+			// Wrong token on --attach is refused with exit 2.
+			const badAttach = spawn(process.execPath, ["--import", tsxUrl, attachScript], {
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+			badAttach.stdin.end(
+				`${JSON.stringify({ type: "attach", runId: detachRunId, token: "0".repeat(32), fromSeq: 0 })}\n`,
+			);
+			const badCode = await new Promise<number | null>((resolve) => badAttach.once("close", resolve));
+			strictEqual(badCode, 2);
+		} finally {
+			env.restore();
+		}
+	});
+
 	it("retains final ordinary stderr without accepting partial control frames", async () => {
 		for (const text of ["fatal: final diagnostic", `${CONTROL_FRAME_PREFIX}{"kind":"heartbeat"}`]) {
 			let controls = 0;

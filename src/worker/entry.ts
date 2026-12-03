@@ -60,7 +60,13 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
-import { emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
+import {
+	emitEvent,
+	exitAfterDrain,
+	onStdoutFailure,
+	setStdoutDetached,
+	setStdoutSpool,
+} from "../lib/worker-wire/ndjson.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
@@ -82,6 +88,7 @@ import {
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
 import { emitControlFrame, guardControlLane } from "./control-lane.js";
+import { openWorkerDetachSpool, sweepStaleSpools, type WorkerDetachSpool } from "./detach-spool.js";
 import { projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
@@ -91,6 +98,8 @@ import { createOrderedSteerHandler, createWorkerStdinDemux } from "./stdin-demux
 
 /** Bound between channel-close abort and forced exit for a hung run. */
 const CHANNEL_CLOSE_EXIT_GRACE_MS = 5000;
+/** Fallback wall-clock bound for a detached worker whose spec declared no runTimeoutMs. */
+const DETACHED_FALLBACK_TIMEOUT_MS = 30 * 60_000;
 
 /**
  * The process group an abort must escalate against. A remote launch exports
@@ -456,6 +465,23 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
+	let detachSpool: WorkerDetachSpool | null = null;
+	let channelDetached = false;
+	let detachedCapTimer: ReturnType<typeof setTimeout> | null = null;
+	if (spec.detach !== undefined) {
+		sweepStaleSpools();
+		try {
+			detachSpool = openWorkerDetachSpool({
+				runId: spec.detach.runId,
+				token: spec.detach.token,
+				pid: process.pid,
+				pgid: announcedProcessGroupId(),
+			});
+			setStdoutSpool((line) => detachSpool?.appendBulk(line));
+		} catch (err) {
+			process.stderr.write(`[worker] detach spool unavailable: ${err instanceof Error ? err.message : String(err)}\n`);
+		}
+	}
 	// The worker's bash commands carry its own level as the ceiling for any pancode they start.
 	setToolEnvAutonomy(() => spec.envelope.approval.autonomy);
 	void startLoginEnvCapture();
@@ -513,6 +539,25 @@ async function main(): Promise<number> {
 		pendingHooks.clear();
 		ledgerPort.channelClosed();
 		if (runSettled) return;
+		if (detachSpool !== null) {
+			// Keep running autonomously in spool-only mode; orchestrator reconnects via `pancode worker --attach`.
+			channelDetached = true;
+			setStdoutDetached(true);
+			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
+			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
+			if (detachedCapTimer === null) {
+				const remainingMs =
+					typeof spec.limits.time?.deadlineAt === "number"
+						? Math.max(1_000, spec.limits.time.deadlineAt - Date.now())
+						: DETACHED_FALLBACK_TIMEOUT_MS;
+				detachedCapTimer = setTimeout(() => {
+					detachSpool?.appendStderr("[worker] detached wall-clock cap reached; aborting run\n");
+					abortOnce("internal");
+				}, remainingMs);
+				detachedCapTimer.unref?.();
+			}
+			return;
+		}
 		process.stderr.write("[worker] control channel closed; aborting run\n");
 		abortOnce("owner_channel_closed");
 		if (forceExit !== null) return;
@@ -537,22 +582,25 @@ async function main(): Promise<number> {
 	};
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
+	let finalExitCode = 1;
 	try {
 		const result = await handle.promise;
-		return result.exitCode;
+		finalExitCode = result.exitCode;
+		return finalExitCode;
 	} finally {
 		runSettled = true;
 		if (forceExit !== null) clearTimeout(forceExit);
+		if (detachedCapTimer !== null) clearTimeout(detachedCapTimer);
 		stopHeartbeat();
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) {
-			process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
+			const msg = `[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`;
+			if (channelDetached) detachSpool?.appendStderr(msg);
+			else process.stderr.write(msg);
 		}
-		// Best-effort dispose of any LMStudioClient instances cached by the
-		// engine so we close their WebSocket sessions cleanly before the worker
-		// process exits.
+		detachSpool?.finish(finalExitCode, channelDetached);
 	}
 }
 

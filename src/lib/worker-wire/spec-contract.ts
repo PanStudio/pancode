@@ -305,6 +305,11 @@ interface WorkerSpecFields {
 	 * execute). The worker applies it through the shared exec seams.
 	 */
 	sandbox?: WorkerSandboxSpec;
+	/**
+	 * Remote-worker detach spool identity, set by the SSH transport so a remote worker survives
+	 * a dropped SSH link after admission and can be reattached with `pancode worker --attach`.
+	 */
+	detach?: { runId: string; token: string };
 }
 
 /** The host's task worktree identity, the same facts its ownership claim records. */
@@ -1589,6 +1594,14 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 		const unreadable = envelope.read.outside.filter((root) => !(sandbox.readableRoots ?? []).includes(root));
 		if (unreadable.length > 0)
 			throw new Error(`WorkerSpec.sandbox cannot read the envelope's outside roots: ${unreadable.join(", ")}`);
+	}
+	if (spec.detach !== undefined) {
+		const detach = readRecord(spec.detach, "WorkerSpec.detach");
+		exactKeys(detach, ["runId", "token"], "WorkerSpec.detach");
+		const runId = readString(detach.runId, "WorkerSpec.detach.runId");
+		const token = readString(detach.token, "WorkerSpec.detach.token");
+		if (!/^[a-zA-Z0-9_-]{4,64}$/.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
+		if (!/^[0-9a-f]{32,128}$/.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
 	}
 	return spec as unknown as WorkerSpec;
 }
