@@ -313,7 +313,12 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 						? null
 						: await invokeSingle(
 								{ tool: ToolNames.Read, args: { ...fanOut.shared, path } },
-								{ ...options, readCapBytes: Math.max(room, READ_PATHS_MIN_SLICE_BYTES) },
+								// The paths are one model call: the hooks see a round at least as wide as the fan-out.
+								{
+									...options,
+									readCapBytes: Math.max(room, READ_PATHS_MIN_SLICE_BYTES),
+									batchSize: Math.max(options?.batchSize ?? 1, fanOut.paths.length),
+								},
 							);
 				reads.push({ path, verdict, text: budget.settle(readFanOutText(verdict)) });
 			}
