@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -34,7 +34,8 @@ import {
 	isSecretPath,
 } from "../../src/core/sandbox/secret-files.js";
 import { signalSandboxPayload } from "../../src/core/sandbox/signal.js";
-import { workerSandboxMasks } from "../../src/core/sandbox/worker-process.js";
+import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
+import { workerSandboxMasks, workerSpawnMasks } from "../../src/core/sandbox/worker-process.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -577,7 +578,7 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 	try {
 		// 1. Slow git (0.3 s/call) exhausts the 2 s shared budget: own root keeps git, all 14 siblings fail closed on depth-7 and late siblings fail closed on count-cap (>2,000 dirs).
 		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`);
-		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings], ownRoots: [own] });
+		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings], bounds: { siblingRoots: siblings } });
 		strictEqual(covers(slow.masks, join(own, deepRel, ".env")), true);
 		strictEqual(covers(slow.masks, join(own, deepRel, "tracked.txt")), false);
 		for (const [i, wt] of siblings.entries()) {
@@ -586,13 +587,14 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 				strictEqual(covers(slow.masks, join(wt, countRel, ".env")), true, `${wt} count-cap .env must be masked`);
 		}
 
-		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside a sibling work tree fails closed,
-		// while a slow-git own root with 40 depth-6 tracked dirs keeps its own source readable.
+		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside an explicit worker sibling fails closed,
+		// while non-worker callers (no bounds) and worker own roots keep depth-6 tracked source readable.
 		invalidateWorkspaceSecretScans();
 		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) exit 1 ;; esac\nexec "${realGit}" "$@"\n`);
-		const failedSib = discoverSecretMasks({ workspaceRoots: [siblings[10] as string] });
-		strictEqual(covers(failedSib.masks, join(siblings[10] as string, deepRel, ".env")), true);
-		strictEqual(covers(failedSib.masks, join(siblings[10] as string, countRel, ".env")), true);
+		const sib10 = siblings[10] as string;
+		const failedSib = discoverSecretMasks({ workspaceRoots: [sib10], bounds: { siblingRoots: [sib10] } });
+		strictEqual(covers(failedSib.masks, join(sib10, deepRel, ".env")), true);
+		strictEqual(covers(failedSib.masks, join(sib10, countRel, ".env")), true);
 
 		const javaOwn = join(root, "java-own");
 		execFileSync("git", ["worktree", "add", "-q", "-b", "java-own", javaOwn], { cwd: repo });
@@ -603,12 +605,14 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 		}
 		writeFileSync(join(javaOwn, ".env"), "JAVA_OWN=1\n");
 		invalidateWorkspaceSecretScans();
-		const ownJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn], ownRoots: [javaOwn] });
-		strictEqual(covers(ownJavaScan.masks, join(javaOwn, ".env")), true);
-		strictEqual(covers(ownJavaScan.masks, join(javaOwn, "src", "main", "java", "com", "acme", "m39", "App.java")), false);
+		const plainJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn] });
+		deepStrictEqual(plainJavaScan.masks, [{ path: join(javaOwn, ".env"), kind: "file" }]);
+		invalidateWorkspaceSecretScans();
+		const ownJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn], bounds: { siblingRoots: [] } });
+		deepStrictEqual(ownJavaScan.masks, [{ path: join(javaOwn, ".env"), kind: "file" }]);
 
 		// 3. Over-cap roots (>512 masks) never collapse whole (preserving external main/.git, own cwd, and
-		// writable scratch roots); discoverSecretMasks caps masks at 512 and sets maskLimitHit + overflowRoot.
+		// writable scratch roots); discoverSecretMasks caps masks at 512 and sets maskLimitHit + overflow.
 		const manySecrets = join(root, "many-secrets");
 		mkdirSync(join(manySecrets, "work"), { recursive: true });
 		writeFileSync(join(manySecrets, "work", "out.txt"), "keep\n");
@@ -617,14 +621,17 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 			writeFileSync(join(manySecrets, `p${i}`, ".env"), `K=${i}\n`);
 		}
 		for (const roots of [
-			{ workspaceRoots: [manySecrets], ownRoots: [manySecrets] },
-			{ workspaceRoots: [javaOwn, manySecrets], ownRoots: [javaOwn] },
-			{ workspaceRoots: [javaOwn], ownRoots: [javaOwn], scratchRoots: [manySecrets] },
+			{ workspaceRoots: [manySecrets], bounds: { siblingRoots: [] } },
+			{ workspaceRoots: [javaOwn, manySecrets], bounds: { siblingRoots: [manySecrets] } },
+			{ workspaceRoots: [javaOwn], scratchRoots: [manySecrets], bounds: { siblingRoots: [] } },
 		]) {
 			invalidateWorkspaceSecretScans();
 			const overflow = discoverSecretMasks(roots);
 			strictEqual(overflow.maskLimitHit, true);
-			strictEqual(overflow.overflowRoot, manySecrets);
+			deepStrictEqual(overflow.overflow, {
+				root: manySecrets,
+				total: 600 + (roots.workspaceRoots.includes(javaOwn) ? 1 : 0),
+			});
 			strictEqual(overflow.masks.length, 512);
 			strictEqual(
 				overflow.masks.some((m) => m.path === manySecrets),
@@ -635,6 +642,43 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 	} finally {
 		process.env.PATH = prevPath;
 	}
+});
+
+test("workerSpawnMasks refuses when a sibling main checkout exceeds the secret mask limit, naming that root", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worker-refuse-")));
+	const mainRepo = join(root, "main");
+	mkdirSync(mainRepo, { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.email", "t@t"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.name", "t"], { cwd: mainRepo });
+	writeFileSync(join(mainRepo, "README.md"), "ok\n");
+	execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+	for (let i = 0; i < 600; i += 1) {
+		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
+		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
+	}
+	const wt = join(root, "wt-outside");
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wt], { cwd: mainRepo });
+	const spec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: wt,
+		taskWorktree: { path: wt, branch: "wt" },
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
+	});
+	ok(spec !== undefined);
+	invalidateWorkspaceSecretScans();
+	throws(
+		() => workerSpawnMasks(spec, "bwrap", wt),
+		(error: unknown) => {
+			ok(error instanceof Error);
+			ok(error.message.includes(mainRepo), error.message);
+			match(error.message, /sibling checkout .*600 > 512.*remove that linked worktree/u);
+			return true;
+		},
+	);
 });
 
 test("expired git and walk deadlines skip git ls-files and fail closed without masking the root", () => {
@@ -651,16 +695,22 @@ test("expired git and walk deadlines skip git ls-files and fail closed without m
 
 	// Expired git budget skips git ls-files (depth-6 frontier directory masked instead of exact depth-7 file).
 	invalidateWorkspaceSecretScans();
-	const gitExpired = discoverSecretMasks({ workspaceRoots: [root] }, [], Date.now(), { gitMs: 0, totalMs: 4_000 });
+	const gitExpired = discoverSecretMasks({
+		workspaceRoots: [root],
+		bounds: { gitMs: 0, totalMs: 4_000, siblingRoots: [root] },
+	});
 	strictEqual(gitExpired.capped, true);
-	strictEqual(gitExpired.timedOutRoot, undefined);
+	strictEqual(gitExpired.incomplete, undefined);
 	deepStrictEqual(gitExpired.masks, [{ path: join(root, "d1", "d2", "d3", "d4", "d5", "d6"), kind: "directory" }]);
 
-	// Expired walk budget stops immediately and reports timedOutRoot without masking the root directory.
+	// Expired walk budget stops immediately and reports incomplete timeout without masking the root directory.
 	invalidateWorkspaceSecretScans();
-	const walkExpired = discoverSecretMasks({ workspaceRoots: [root] }, [], Date.now(), { gitMs: 0, totalMs: 0 });
+	const walkExpired = discoverSecretMasks({
+		workspaceRoots: [root],
+		bounds: { gitMs: 0, totalMs: 0, siblingRoots: [root] },
+	});
 	strictEqual(walkExpired.capped, true);
-	strictEqual(walkExpired.timedOutRoot, root);
+	deepStrictEqual(walkExpired.incomplete, { reason: "timeout", root });
 	deepStrictEqual(walkExpired.masks, []);
 });
 

@@ -693,19 +693,23 @@ export function workerSpawnMasks(
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
 	const ownRoots = workerOwnSecretRoots(policy) ?? [];
-	const scan = discoverSecretMasks(
-		{ workspaceRoots: [...ownRoots, ...workerSiblingSecretRoots(policy)], ownRoots },
-		base,
-	);
-	if (scan.maskLimitHit) {
-		const target = scan.overflowRoot ?? cwd;
+	const ownPhysical = new Set(ownRoots.map(physicalSandboxPath));
+	const siblingRoots = workerSiblingSecretRoots(policy).filter((root) => !ownPhysical.has(physicalSandboxPath(root)));
+	const siblingPhysical = new Set(siblingRoots.map(physicalSandboxPath));
+	const scan = discoverSecretMasks({ workspaceRoots: [...ownRoots, ...siblingRoots], bounds: { siblingRoots } }, base);
+	if (scan.overflow !== undefined) {
+		const { root, total } = scan.overflow;
+		const isSibling = siblingPhysical.has(root);
 		throw new Error(
-			`sandbox: secret mask limit exceeded in ${target} (${scan.totalMasksRequired ?? scan.masks.length} > ${SECRET_MASK_LIMIT}); refusing to spawn without masking the worker's workspace`,
+			`sandbox: ${isSibling ? "sibling checkout" : "workspace"} ${root} exceeded the secret mask limit (${total} > ${SECRET_MASK_LIMIT}); reduce secret files under ${root}${isSibling ? " or remove that linked worktree" : ""}`,
 		);
 	}
-	if (scan.timedOutRoot !== undefined) {
+	if (scan.incomplete !== undefined) {
+		const { reason, root } = scan.incomplete;
 		throw new Error(
-			`sandbox: secret scan timed out in ${scan.timedOutRoot}; refusing to spawn without masking the worker's workspace`,
+			reason === "timeout"
+				? `sandbox: the secret scan of ${root} exceeded 4 s; retry or move the workspace off the slow filesystem`
+				: `sandbox: the secret scan of ${root} hit its walk limit above an excluded nested worktree; prune generated directories under ${root} or remove that linked worktree`,
 		);
 	}
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];
