@@ -2,7 +2,7 @@
 
 Focus radio in a dock pane below PanCode, played by [cliamp](https://cliamp.stream), a terminal music player. `/music` and `Alt+A` show or hide the pane, and the player keeps running while the pane is hidden. The model never touches the player unless you turn that on with `/music agent on`.
 
-Music is a first-party hub extension that ships with PanCode: the installer and `pancode upgrade` install it once, and it is updated and removed on its own like any other pack:
+Music is a first-party hub extension bundled with PanCode. Install it once with `pancode hub install extension:music`; after that it is updated and removed on its own like any other pack:
 
 ```sh
 pancode hub remove extension:music     # stays removed across upgrades

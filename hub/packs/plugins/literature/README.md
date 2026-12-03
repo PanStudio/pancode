@@ -9,7 +9,7 @@ declares no MCP server and does not duplicate the scholarly workflows PanCite
 ships over MCP.
 
 ```bash
-pancode hub install plugin:literature --project --with-requirements
+pancode hub install plugin:literature --project
 pancode hub install plugin:pancite --project
 pancode mcp list                 # shows pancite from the pancite pack
 pancode mcp trust pancite        # launch and tool-surface trust
