@@ -26,7 +26,24 @@ export function readFanOutCapBytes(): number {
 
 const NOT_SHARED = new Set(["path", "paths", "pages", "member"]);
 
-/** Why a `paths` value cannot be expanded, or null when it can. Shared by the registry and the tool body. */
+/**
+ * Why a `limit` or `tail` below 1 is refused, or null when neither is. Read used to take 0 as no limit, so one path
+ * of a multi-path call could spend the whole per-call cap (336). Shared by the `paths` check and the one-path body.
+ */
+export function readWindowArgError(args: Readonly<Record<string, unknown>> | undefined): string | null {
+	for (const key of ["limit", "tail"] as const) {
+		const value = args?.[key];
+		if (typeof value === "number" && value < 1) {
+			return `read: limit and tail must be at least 1 (got ${key}=${value}); omit ${key} for the default window`;
+		}
+	}
+	return null;
+}
+
+/**
+ * Why a `paths` call cannot be expanded, or null when it can: a malformed `paths`, or a window argument every path
+ * would share and refuse. Shared by the registry and the tool body.
+ */
 export function readPathsShapeError(args: Readonly<Record<string, unknown>> | undefined): string | null {
 	const paths = args?.paths;
 	if (!Array.isArray(paths) || paths.length === 0) return null;
@@ -39,7 +56,7 @@ export function readPathsShapeError(args: Readonly<Record<string, unknown>> | un
 	if (args?.pages !== undefined || args?.member !== undefined) {
 		return "read: pages and member apply to one document; read it with path, not paths";
 	}
-	return null;
+	return readWindowArgError(args);
 }
 
 /** Carries a malformed `paths` refusal through single-call admission in place of the array (review-sol-1 point 4). */

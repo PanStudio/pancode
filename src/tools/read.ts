@@ -31,7 +31,7 @@ import {
 } from "./observation.js";
 import { resolveReadPath } from "./path-utils.js";
 import type { DocumentKind } from "./read-documents/index.js";
-import { MALFORMED_READ_PATHS, READ_PATHS_MAX, readPathsShapeError } from "./read-fan-out.js";
+import { MALFORMED_READ_PATHS, READ_PATHS_MAX, readPathsShapeError, readWindowArgError } from "./read-fan-out.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import { toolResultContextText } from "./result-disposition.js";
 import { isSessionOffloadPath } from "./result-shaping.js";
@@ -931,8 +931,8 @@ export const readTool: ToolSpec = {
 			}),
 		),
 		offset: Type.Optional(Type.Number({ description: "1-indexed start line." })),
-		limit: Type.Optional(Type.Number({ description: "Max lines to read." })),
-		tail: Type.Optional(Type.Number({ description: "Read the last N lines; overrides offset/limit." })),
+		limit: Type.Optional(Type.Number({ description: "Max lines to read, at least 1." })),
+		tail: Type.Optional(Type.Number({ description: "Read the last N lines, N at least 1; overrides offset/limit." })),
 		pages: Type.Optional(Type.String({ description: 'PDF page range, e.g. "3-7".' })),
 		member: Type.Optional(Type.String({ description: "Archive member to read." })),
 	}),
@@ -951,6 +951,9 @@ export const readTool: ToolSpec = {
 		}
 		const pathArg = typeof args.path === "string" ? args.path : null;
 		if (!pathArg) return { kind: "error", message: "read: missing path argument" };
+		// A window below 1 is refused, never taken as no limit (336).
+		const badWindow = readWindowArgError(args);
+		if (badWindow !== null) return { kind: "error", message: badWindow };
 		// One slice of a multi-path call holds only what the call's shared cap has left.
 		const callCap = Math.min(readMaxBytes(), options?.readCapBytes ?? Number.POSITIVE_INFINITY);
 		const filePath = resolveReadPath(pathArg);
