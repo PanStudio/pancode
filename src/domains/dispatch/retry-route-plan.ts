@@ -8,14 +8,17 @@
 
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
 import type { AgentsContract } from "../agents/contract.js";
-import type { ProvidersContract } from "../providers/index.js";
+import { canonicalizeWireModelId, type ProvidersContract } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { ConnectionBreaker } from "./connection-breaker.js";
 import {
 	capabilityInfoForModel,
 	connectionUsabilityProblem,
+	readWorkerConnections,
 	requiredCapabilityFailureDetail,
 	resolveDispatchConnection,
+	resolveExplicitProfileBinding,
+	sideRoleConnectionIds,
 } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -151,18 +154,28 @@ export function eligibleAlternateRoute(
 	otherModel = false,
 ): (DispatchFailoverCandidate & { contextWindow: number }) | null {
 	const settings = getEffectiveSettings();
+	const workerConnections = readWorkerConnections(settings);
+	const profileBinding = resolveExplicitProfileBinding(req, settings, workerConnections);
+	const inApprovedEnvelope = allowed !== undefined && recovery.effectiveFailoverMode(req) === "approved";
+	const excludedSideRoles = inApprovedEnvelope
+		? null
+		: sideRoleConnectionIds(settings, profileBinding, workerConnections);
+	const pinnedProfileModel =
+		!inApprovedEnvelope && profileBinding !== null && profileBinding.model !== null ? profileBinding.model : null;
 	const failed = {
 		connectionId: run.connectionId,
 		modelId: run.wireModelId,
 		runtimeId: run.runtimeId,
 		endpointIdentityHash: "",
 	};
-	const routes = configuredJointConnections(settings?.connections ?? [], failed, endpointIdentityHash).filter((route) =>
-		otherModel
-			? route.modelId !== run.wireModelId
-			: minContextWindow === undefined
-				? route.connectionId !== run.connectionId
-				: route.connectionId !== run.connectionId || route.modelId !== run.wireModelId,
+	const routes = configuredJointConnections(settings?.connections ?? [], failed, endpointIdentityHash).filter(
+		(route) =>
+			!excludedSideRoles?.has(route.connectionId) &&
+			(otherModel
+				? route.modelId !== run.wireModelId
+				: minContextWindow === undefined
+					? route.connectionId !== run.connectionId
+					: route.connectionId !== run.connectionId || route.modelId !== run.wireModelId),
 	);
 	const windows = new Map<string, number>();
 	const probes: RouteAvailability[] = routes.map((route) => {
@@ -189,6 +202,16 @@ export function eligibleAlternateRoute(
 			}
 			if (otherModel && identity.wireModelId === run.wireModelId) {
 				return { candidate, unavailable: "route resolved to the failed model" };
+			}
+			if (pinnedProfileModel !== null) {
+				const status = providers.list().find((entry) => entry.connection.id === identity.connectionId);
+				const expectedWireModel = status ? canonicalizeWireModelId(status, pinnedProfileModel) : pinnedProfileModel;
+				if (identity.wireModelId !== expectedWireModel && identity.wireModelId !== run.wireModelId) {
+					return {
+						candidate,
+						unavailable: `profile '${profileBinding?.profileName}' binds model '${pinnedProfileModel}', not '${identity.wireModelId}'`,
+					};
+				}
 			}
 			// Admission refuses a connection that is down or unusable, so choosing one spent the retry on a refusal
 			// while a healthy alternate sat later in the configured order.
@@ -232,7 +255,8 @@ export function eligibleAlternateRoute(
  * connection. A model the caller named is a pin too, though only a connection or
  * node pin turns the request's failover to none; a route the domain moved
  * around a cooling connection is not. An approved plan moves only inside its
- * envelope, in envelope order.
+ * envelope, in envelope order. Requests bound via `workerProfile` or
+ * `fleet.agentProfiles` stay on their bound profile rather than switching models.
  */
 export function planObligationRetry(
 	{
@@ -254,12 +278,14 @@ export function planObligationRetry(
 	run: ActiveRun,
 	obligation: Obligation,
 	decision: RetryDecision,
-): { routes: DispatchFailoverCandidate[] } | { settlementDetail: string } {
+): { routes: DispatchFailoverCandidate[]; otherModelFallThrough: boolean } | { settlementDetail: string } {
 	const unmet = (because: string) => ({
 		settlementDetail: `obligation ${obligation} unmet, not retried because ${because}`,
 	});
 	const failedRoute = `${run.connectionId}/${run.wireModelId}`;
 	const mode = failoverModeFor(run.req);
+	const settings = getEffectiveSettings();
+	const profileBinding = resolveExplicitProfileBinding(run.req, settings);
 	const callerPin = mode === "automatic" && run.req.routeMove === undefined && run.req.model !== undefined;
 	if ((mode === "none" && run.req.routeFree !== true) || callerPin) {
 		return unmet(`the route is explicitly pinned to ${failedRoute}`);
@@ -274,8 +300,14 @@ export function planObligationRetry(
 		}
 		const routes = candidates.filter((candidate) => candidate.model !== run.wireModelId);
 		return routes.length > 0
-			? { routes }
+			? { routes, otherModelFallThrough: true }
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
+	}
+	if (profileBinding !== null) {
+		return {
+			routes: [{ agentId: run.agentId, connection: run.connectionId, model: run.wireModelId, node }],
+			otherModelFallThrough: false,
+		};
 	}
 	const route = eligibleAlternateRoute(
 		{ agents, getEffectiveSettings, providers, connectionCooldownReason },
@@ -286,7 +318,10 @@ export function planObligationRetry(
 		true,
 	);
 	return route !== null
-		? { routes: [{ agentId: route.agentId, connection: route.connection, model: route.model, node }] }
+		? {
+				routes: [{ agentId: route.agentId, connection: route.connection, model: route.model, node }],
+				otherModelFallThrough: true,
+			}
 		: unmet(`there is no other eligible model (${failedRoute} left it unmet)`);
 }
 

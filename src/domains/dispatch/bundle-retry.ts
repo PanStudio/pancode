@@ -158,7 +158,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 				return { scheduled: false, settlementDetail: plan.settlementDetail };
 			}
 			plannedRoutes = plan.routes;
-			otherModelFallThrough = true;
+			otherModelFallThrough = plan.otherModelFallThrough;
 		}
 		// An exact manual route may be retried, but no route component may drift.
 		let decision = recovery.retryDecisionWithinFailover(baseDecision, failoverModeFor(run.req));

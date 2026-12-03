@@ -221,11 +221,13 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					delete retryReq.node;
 					delete retryReq.plannedNode;
 				}
-				if (decision.excludedRouteParts.includes("connection")) {
+				if (plannedRoute === undefined && decision.excludedRouteParts.includes("connection")) {
 					const alternate = eligibleAlternateRoute(
 						{ agents, getEffectiveSettings, providers, connectionCooldownReason },
 						run,
 						retryReq,
+						undefined,
+						undefined,
 					);
 					if (alternate !== null) {
 						retryReq.connection = alternate.connection;

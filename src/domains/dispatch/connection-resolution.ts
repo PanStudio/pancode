@@ -83,6 +83,12 @@ export interface WorkerConnections {
 	connectionOrder: string[];
 }
 
+export interface ExplicitProfileBinding {
+	profileName: string;
+	connection: string | null;
+	model: string | null;
+}
+
 interface ConnectionResolutionSuccess {
 	ok: true;
 	connection: ResolvedConnection;
@@ -259,6 +265,77 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 	return { workerDefault, workerProfiles, agentBindings, connectionOrder };
 }
 
+/**
+ * Resolve an explicit configured fleet profile binding for a dispatch request:
+ * `req.workerProfile` takes precedence over `settings.fleet.agentProfiles[req.agentId]`.
+ * Returns null when the request has no profile binding or the named profile is not defined.
+ */
+export function resolveExplicitProfileBinding(
+	req: Pick<DispatchRequest, "agentId" | "workerProfile">,
+	settings: ReturnType<ConfigContract["get"]> | undefined,
+	workerConnections: WorkerConnections = readWorkerConnections(settings),
+): ExplicitProfileBinding | null {
+	const fromRequest = req.workerProfile?.trim();
+	const hasRequestProfile = fromRequest !== undefined && fromRequest.length > 0;
+	const profileName = hasRequestProfile ? fromRequest : workerConnections.agentBindings[req.agentId];
+	if (!profileName) return null;
+	const profile = workerConnections.workerProfiles[profileName];
+	if (!profile) return null;
+	return {
+		profileName,
+		connection: profile.connection,
+		model: profile.model,
+	};
+}
+
+/**
+ * Identify side-role/utility connections that general dispatch failover and best-available fallback must not pick:
+ * connections wired to `context.memory`, `context.semantic`, `context.compaction`, `chat.steering.triage`,
+ * `safety.judge`, `safety.review`, or `systemOne.engines`, as well as connections exclusively bound to another
+ * fleet profile. `fleet.default.connection` and the request's own bound profile connection are never excluded.
+ */
+export function sideRoleConnectionIds(
+	settings: ReturnType<ConfigContract["get"]> | undefined,
+	ownProfile?: ExplicitProfileBinding | null,
+	workerConnections: WorkerConnections = readWorkerConnections(settings),
+): ReadonlySet<string> {
+	const excluded = new Set<string>();
+	const add = (id: string | null | undefined): void => {
+		const trimmed = id?.trim();
+		if (trimmed) excluded.add(trimmed);
+	};
+
+	if (settings) {
+		add(settings.context?.memory?.connection);
+		add(settings.context?.semantic?.connection);
+		const compactionModel = settings.context?.compaction?.model?.trim();
+		if (compactionModel) {
+			const slash = compactionModel.indexOf("/");
+			if (slash > 0) add(compactionModel.slice(0, slash));
+			else if (workerConnections.connectionOrder.includes(compactionModel)) add(compactionModel);
+		}
+		add(settings.chat?.steering?.triage?.connection);
+		add(settings.safety?.judge?.connection);
+		add(settings.safety?.review?.connection);
+		for (const engine of Object.values(settings.systemOne?.engines ?? {})) {
+			add(engine?.connection);
+		}
+	}
+
+	const ownProfileName = ownProfile?.profileName ?? null;
+	for (const [profileName, profile] of Object.entries(workerConnections.workerProfiles)) {
+		if (profileName === ownProfileName) continue;
+		add(profile.connection);
+	}
+
+	const defaultConn = workerConnections.workerDefault?.connection?.trim();
+	if (defaultConn) excluded.delete(defaultConn);
+	const ownConn = ownProfile?.connection?.trim();
+	if (ownConn) excluded.delete(ownConn);
+
+	return excluded;
+}
+
 function pickCapabilityMatchedWorker(
 	required: ReadonlyArray<string> | undefined,
 	runtimeId: string | undefined,
@@ -331,11 +408,14 @@ function pickBestAvailableWorker(
 	runtimeId: string | undefined,
 	selectedModel: string | null,
 	selectedThinkingLevel: ThinkingLevel,
+	selectedThinkingLevelExplicit = false,
+	excludedConnections?: ReadonlySet<string>,
 ): BestAvailableWorker | null {
 	const orderById = new Map(connectionOrder.map((id, index) => [id, index]));
 	const statuses = providers.list();
 	const candidates: BestAvailableWorker[] = [];
 	for (const [index, status] of statuses.entries()) {
+		if (excludedConnections?.has(status.connection.id)) continue;
 		if (connectionUsabilityProblem(status) !== null) continue;
 		if (!status.runtime || status.runtime.kind === "acp") continue;
 		if (runtimeId && status.runtime.id !== runtimeId && status.connection.runtime !== runtimeId) continue;
@@ -350,6 +430,7 @@ function pickBestAvailableWorker(
 				connection: status.connection.id,
 				model: wireModelId,
 				thinkingLevel: selectedThinkingLevel,
+				...(selectedThinkingLevelExplicit ? { thinkingLevelExplicit: true } : {}),
 			},
 			status,
 			order: orderById.get(status.connection.id) ?? connectionOrder.length + index,
@@ -505,17 +586,28 @@ export function resolveDispatchConnection(
 	workerConnections: WorkerConnections = readWorkerConnections(settings),
 ): ResolvedConnection {
 	const { workerDefault, workerProfiles, agentBindings, connectionOrder } = workerConnections;
+	const profileBinding = resolveExplicitProfileBinding(req, settings, workerConnections);
 	const explicitConnection = req.connection ?? null;
 	if (explicitConnection) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
 		// connection and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).
-		const profileName = req.workerProfile ?? agentBindings[req.agentId];
-		const profile = profileName === undefined ? undefined : workerProfiles[profileName];
+		const status = providers.list().find((entry) => entry.connection.id === explicitConnection);
+		const profileWireModel =
+			profileBinding?.model != null
+				? status
+					? canonicalizeWireModelId(status, profileBinding.model)
+					: profileBinding.model
+				: null;
+		const reqWireModel =
+			req.model !== undefined ? (status ? canonicalizeWireModelId(status, req.model) : req.model) : null;
+		const modelMatches =
+			req.model === undefined ||
+			profileBinding?.model === null ||
+			profileBinding?.model === req.model ||
+			(profileWireModel !== null && reqWireModel !== null && profileWireModel === reqWireModel);
 		const routeProfile =
-			profile !== undefined &&
-			profile.connection === explicitConnection &&
-			(req.model === undefined || profile.model === null || profile.model === req.model)
-				? profile
+			profileBinding !== null && profileBinding.connection === explicitConnection && modelMatches
+				? (workerProfiles[profileBinding.profileName] ?? null)
 				: null;
 		const attempt = resolveSelectedDispatchConnection(
 			req,
@@ -604,6 +696,8 @@ export function resolveDispatchConnection(
 
 	const selectedModel = req.model ?? selection.selectedWorkerConnection?.model ?? null;
 	const selectedThinkingLevel = (selection.selectedWorkerConnection?.thinkingLevel ?? "off") as ThinkingLevel;
+	const selectedThinkingLevelExplicit = selection.selectedWorkerConnection?.thinkingLevelExplicit === true;
+	const excludedConnections = sideRoleConnectionIds(settings, profileBinding, workerConnections);
 	const fallback = pickBestAvailableWorker(
 		providers,
 		connectionOrder,
@@ -611,6 +705,8 @@ export function resolveDispatchConnection(
 		req.workerRuntime,
 		selectedModel,
 		selectedThinkingLevel,
+		selectedThinkingLevelExplicit,
+		excludedConnections,
 	);
 	if (fallback) {
 		const reason = compactRouteReason(selection.problem);
