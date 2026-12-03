@@ -22,6 +22,7 @@ import {
 	commitCandidateWork,
 	createCandidateWorktree,
 	markCompeteGroupCleanupReady,
+	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 } from "../../src/tools/compete-worktrees.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -823,6 +824,68 @@ it("compete admits --allow-tools dispatch,finish with delegated write and refuse
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("host dispatch discard archives winner-preserved compete group tips and refuses active group (78)", async () => {
+	const env = await isolatePancodeEnv("pancode-compete-discard-78-");
+	const root = join(env.dir, "project");
+	mkdirSync(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Discard");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "tracked.txt"), "baseline\n");
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+
+	const base = git(root, "rev-parse", "HEAD");
+	const active = claimCompeteGroup(root, "compete-active78");
+	createCandidateWorktree(active, 1, base);
+
+	const preserved = claimCompeteGroup(root, "compete-kept78");
+	const c1 = createCandidateWorktree(preserved, 1, base);
+	const c2 = createCandidateWorktree(preserved, 2, base);
+	for (const [idx, candidate] of [c1, c2].entries()) {
+		writeFileSync(join(candidate.path, "tracked.txt"), `cand-${idx + 1}\n`);
+		git(candidate.path, "add", "tracked.txt");
+		git(candidate.path, "commit", "-qm", `cand ${idx + 1}`);
+	}
+	markCompeteGroupWinnerPreserved(preserved, 1);
+
+	let asked = 0;
+	const bundle = makeDispatchBundle(dispatchStubContext(), {
+		operatorAsk: {
+			available: () => true,
+			ask: async () => {
+				asked += 1;
+				return { answers: [{ question: "q", answer: "Delete", options: ["Delete"] }] };
+			},
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const fn = bundle.contract.discardKeptTasks;
+		ok(fn);
+		// Active group with live coordinator is refused before any card.
+		const refusedActive = await fn({ refs: [active.group], cwd: root });
+		strictEqual(refusedActive.outcome, "refused");
+		match(refusedActive.detail, /live coordinator/u);
+		strictEqual(asked, 0);
+
+		// Winner-preserved group archives both candidate tips under refs/pancode/compete/* and removes branches/worktrees.
+		const discarded = await fn({ refs: [preserved.group], cwd: root });
+		strictEqual(discarded.outcome, "discarded", discarded.detail);
+		strictEqual(asked, 1);
+		strictEqual(git(root, "branch", "--list", `pancode/compete/${preserved.group}/*`), "");
+		const archivedRefs = git(root, "for-each-ref", "--format=%(refname)", "refs/pancode/compete/")
+			.split("\n")
+			.filter(Boolean);
+		strictEqual(archivedRefs.length, 2, `expected 2 archived refs, got ${archivedRefs.join(",")}`);
+		const archivedContents = archivedRefs.map((ref) => git(root, "show", `${ref}:tracked.txt`)).sort();
+		deepStrictEqual(archivedContents, ["cand-1", "cand-2"]);
+	} finally {
+		await bundle.extension.stop?.();
 		env.restore();
 	}
 });

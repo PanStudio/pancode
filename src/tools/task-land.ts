@@ -21,7 +21,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
-import { pruneCompeteCheckpointRefs } from "./compete-worktrees.js";
+import { type CompeteDiscardPlan, planCompeteGroupDiscard, pruneCompeteCheckpointRefs } from "./compete-worktrees.js";
 import {
 	cleanupAccountedTaskWorktree,
 	discardTaskWorktree,
@@ -403,6 +403,37 @@ export function executeTaskLand(
 		landed,
 		cleaned: true,
 		detail: `removed ${plan.branch}${plan.worktree !== null ? ", its worktree and its claim" : ""}`,
+	};
+}
+
+export type PlannedDiscardTarget =
+	| { kind: "compete"; ref: string; plan: CompeteDiscardPlan; label: string; pin: string }
+	| { kind: "task"; ref: string; plan: TaskLandPlan; label: string; pin: string };
+
+/** Resolve one discard target, refusing non-PanCode branches and computing a destination-independent pin (#78). */
+export function planDiscardTarget(
+	root: string,
+	ref: string,
+	allowedParents?: ReadonlyArray<string>,
+): PlannedDiscardTarget {
+	const compete = planCompeteGroupDiscard(root, ref);
+	if (compete !== null) return { kind: "compete", ref, plan: compete, label: compete.group, pin: compete.pin };
+	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents !== undefined ? { allowedParents } : {}) });
+	if (task.worktree === null && configured(task.root, `branch.${task.branch}.pancode-base`) === null) {
+		throw new Error(
+			`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
+		);
+	}
+	const leftOut = [...task.leftOut.entries()]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([f, s]) => `${f}=${s}`)
+		.join("\0");
+	return {
+		kind: "task",
+		ref,
+		plan: task,
+		label: task.branch,
+		pin: `${task.tip}\0${task.sourceTree}\0${task.uncommitted}\0${leftOut}`,
 	};
 }
 

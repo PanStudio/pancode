@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
-import { discardCompeteGroup, planCompeteGroupDiscard } from "../tools/compete-worktrees.js";
+import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
 	discardTaskLand,
 	executeTaskLand,
 	listLandableTasks,
+	planDiscardTarget,
 	planTaskLand,
 	type TaskLandMode,
 } from "../tools/task-land.js";
@@ -146,8 +147,9 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 function discard(ref: string, confirmed: boolean, expected: string | undefined): number {
 	try {
 		const root = process.cwd();
-		const compete = planCompeteGroupDiscard(root, ref);
-		if (compete !== null) {
+		const target = planDiscardTarget(root, ref, parentsFor(root));
+		if (target.kind === "compete") {
+			const { plan: compete } = target;
 			const refsText = compete.archiveRefs.length > 0 ? compete.archiveRefs.join(", ") : "refs/pancode/compete/";
 			if (!confirmed) {
 				process.stdout.write(
@@ -157,13 +159,13 @@ function discard(ref: string, confirmed: boolean, expected: string | undefined):
 				process.stdout.write(`Discard it: pancode fleet land ${compete.group} --discard --yes\n`);
 				return 0;
 			}
-			const discarded = discardCompeteGroup(root, ref);
+			cleanupCompeteGroup(compete.ownership);
 			process.stdout.write(
-				`Discarded compete group ${discarded.group} (archived under ${refsText}); branch and worktree removed.\n`,
+				`Discarded compete group ${compete.group} (archived under ${refsText}); branch and worktree removed.\n`,
 			);
 			return 0;
 		}
-		const plan = planTaskLand({ root, ref, mode: "merge", ...withParents(parentsFor(root)) });
+		const { plan } = target;
 		if (!confirmed) {
 			process.stdout.write(`discard ${plan.branch} without landing it, plan ${plan.planId}\n`);
 			for (const line of plan.commits) process.stdout.write(`  ${line}\n`);

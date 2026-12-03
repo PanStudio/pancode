@@ -5,7 +5,7 @@ import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { mapExitCode } from "../../src/cli/run.js";
 import { validateResultContract } from "../../src/domains/agents/result-contract.js";
-import { askMergeCard } from "../../src/domains/dispatch/merge-card.js";
+import { askDiscardCard, askMergeCard } from "../../src/domains/dispatch/merge-card.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import { receiptAssurance } from "../../src/domains/dispatch/run-settlement.js";
 import type { RunResult } from "../../src/domains/dispatch/types.js";
@@ -218,4 +218,23 @@ test("host verification passed and the worker's own check failed: merge, exit co
 	const { ask, asked } = scripted([pick("Keep branch")]);
 	await askMergeCard({ ask }, { ...INPUT, workerFailedChecks: ["npm test"], hostVerification: draft.hostVerification });
 	match(asked[0]?.question ?? "", /Worker-reported check 'npm test'/u);
+});
+
+test("askDiscardCard opens on Keep branch, deletes only on labelled Delete, and keeps on Esc or typed text (78)", async () => {
+	const input = { entries: [{ label: "pancode/task/t1", detail: "1 commit, 1 file changed" }], hasCompete: false };
+	const keepRun = scripted([pick("Keep branch")]);
+	deepStrictEqual(await askDiscardCard({ ask: keepRun.ask }, input), { choice: "keep", cause: "answered" });
+	strictEqual(labelAt(keepRun.asked[0]), "Keep branch");
+	deepStrictEqual(await askDiscardCard({ ask: scripted([pick("Delete")]).ask }, input), {
+		choice: "discard",
+		cause: "answered",
+	});
+	deepStrictEqual(await askDiscardCard({ ask: scripted([{ answers: [], cancelled: true }]).ask }, input), {
+		choice: "keep",
+		cause: "escaped",
+	});
+	deepStrictEqual(
+		await askDiscardCard({ ask: scripted([{ answers: [{ question: "q", answer: "Delete" }] }]).ask }, input),
+		{ choice: "keep", cause: "unlisted" },
+	);
 });

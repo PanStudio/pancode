@@ -275,109 +275,104 @@ export interface LandCardInput {
  * `dispatch land`. It offers Land and Keep branch only; deleting a kept branch
  * stays with the operator. Esc and an abort settle on Keep branch.
  */
-export async function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
+async function askSingleRoundCard(
+	deps: MergeCardDeps,
+	question: AskUserQuestion,
+	presentation: DecisionPresentation,
+	confirm: readonly [string, "land" | "discard"],
+): Promise<MergeCardOutcome> {
 	const session = openCardSession(deps);
+	try {
+		const picked = await session.put(question, presentation);
+		if (picked === null) return { choice: "keep", cause: "aborted" };
+		if (picked.cancelled === true) return { choice: "keep", cause: "escaped" };
+		return chose(picked, confirm[0])
+			? { choice: confirm[1], cause: "answered" }
+			: { choice: "keep", cause: chose(picked, KEEP) ? "answered" : "unlisted" };
+	} finally {
+		session.close();
+	}
+}
+
+export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
 	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
 	const omitted = input.commits.length - listed.length;
-	const options = [
-		{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` },
-		{ label: KEEP, description: keepDescription(input.branch) },
-	];
-	const question: AskUserQuestion = {
-		header: "Land task branch?",
-		// Opens on Keep branch: an Enter that lands as the card appears must not merge.
-		defaultOption: 1,
-		question: [
-			`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
-			...listed,
-			...(omitted > 0 ? [`- … and ${omitted} more`] : []),
-			...(input.uncommitted > 0
-				? [
-						`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
-					]
-				: []),
-		].join("\n"),
-		options,
-	};
-	const presentation: DecisionPresentation = {
-		...mergeCardPresentation(
-			"Land task branch?",
-			`${landAuthorization(input)} Keep branch merges nothing.`,
-			"Reversible: Land and Keep branch can be undone or redone with git.",
-		),
-		requestedByCopy: "the agent's dispatch land request",
-	};
-	try {
-		const picked = await session.put(question, presentation);
-		if (picked === null) return { choice: "keep", cause: "aborted" };
-		if (picked.cancelled === true) return { choice: "keep", cause: "escaped" };
-		if (chose(picked, LAND)) return { choice: "land", cause: "answered" };
-		return { choice: "keep", cause: chose(picked, KEEP) ? "answered" : "unlisted" };
-	} finally {
-		session.close();
-	}
+	const prompt = [
+		`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
+		...listed,
+		...(omitted > 0 ? [`- … and ${omitted} more`] : []),
+		...(input.uncommitted > 0
+			? [
+					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
+				]
+			: []),
+	].join("\n");
+	return askSingleRoundCard(
+		deps,
+		{
+			header: "Land task branch?",
+			// Opens on Keep branch: an Enter that lands as the card appears must not merge.
+			defaultOption: 1,
+			question: prompt,
+			options: [
+				{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` },
+				{ label: KEEP, description: keepDescription(input.branch) },
+			],
+		},
+		{
+			...mergeCardPresentation(
+				"Land task branch?",
+				`${landAuthorization(input)} Keep branch merges nothing.`,
+				"Reversible: Land and Keep branch can be undone or redone with git.",
+			),
+			requestedByCopy: "the agent's dispatch land request",
+		},
+		[LAND, "land"],
+	);
 }
 
-export interface DiscardCardEntry {
-	label: string;
-	detail: string;
-}
+export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string }>; hasCompete: boolean };
 
-export interface DiscardCardInput {
-	entries: ReadonlyArray<DiscardCardEntry>;
-	hasCompete: boolean;
-}
-
-/**
- * The Discard card for one or more kept task branches or compete groups, opened by `dispatch discard` (#78).
- * One card covers all requested targets and defaults to Keep so an accidental Enter or Esc deletes nothing.
- */
-export async function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {
-	const session = openCardSession(deps);
-	const count = input.entries.length;
-	const header = count === 1 ? "Discard task work?" : `Discard ${count} kept tasks?`;
-	const listed = input.entries.slice(0, LISTED_PATHS).map((entry) => `- ${entry.label}: ${boundedCheck(entry.detail)}`);
-	const omitted = count - listed.length;
-	const keepLabel = count === 1 ? KEEP : "Keep all";
-	const deleteLabel = count === 1 ? DELETE : `Delete all ${count}`;
-	const question: AskUserQuestion = {
-		header,
-		// Opens on Keep: an Enter that lands as the card appears must not delete branches.
-		defaultOption: 1,
-		question: [
-			`The agent asks to discard ${count === 1 ? "this kept target" : `these ${count} kept targets`} on the host:`,
-			...listed,
-			...(omitted > 0 ? [`- … and ${omitted} more`] : []),
-		].join("\n"),
-		options: [
-			{
-				label: deleteLabel,
-				description: input.hasCompete
-					? "Removes task worktrees/branches and archives compete commits under refs/pancode/compete/."
-					: "Removes the task worktree(s) and deletes the task branch(es) permanently.",
-			},
-			{ label: keepLabel, description: "Leaves every branch and worktree preserved; deletes nothing." },
-		],
-	};
-	const presentation: DecisionPresentation = {
-		...mergeCardPresentation(
+/** Single Discard card for 1..N kept task branches or compete groups; defaults to Keep (#78). */
+export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {
+	const n = input.entries.length;
+	const header = n === 1 ? "Discard task work?" : `Discard ${n} kept tasks?`;
+	const listed = input.entries.slice(0, LISTED_PATHS).map((e) => `- ${e.label}: ${boundedCheck(e.detail)}`);
+	const prompt = [
+		`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
+		...listed,
+		...(n > listed.length ? [`- … and ${n - listed.length} more`] : []),
+	].join("\n");
+	const rev = input.hasCompete
+		? "Reversible: no for deleted task branches (compete commits are archived under refs/pancode/compete/). Keep deletes nothing."
+		: "Reversible: no, deleting a task branch and its worktree discards its unmerged work. Keep deletes nothing.";
+	return askSingleRoundCard(
+		deps,
+		{
 			header,
-			"Discard is your action, carried out by PanCode on the host outside the agent's sandbox; it is refused if any target changed after this card was shown. Keep deletes nothing.",
-			input.hasCompete
-				? "Reversible: no for deleted task branches (compete commits are archived under refs/pancode/compete/). Keep deletes nothing."
-				: "Reversible: no, deleting a task branch and its worktree discards its unmerged work. Keep deletes nothing.",
-		),
-		requestedByCopy: "the agent's dispatch discard request",
-	};
-	try {
-		const picked = await session.put(question, presentation);
-		if (picked === null) return { choice: "keep", cause: "aborted" };
-		if (picked.cancelled === true) return { choice: "keep", cause: "escaped" };
-		if (chose(picked, deleteLabel)) return { choice: "discard", cause: "answered" };
-		return { choice: "keep", cause: chose(picked, keepLabel) ? "answered" : "unlisted" };
-	} finally {
-		session.close();
-	}
+			// Opens on Keep: an Enter that lands as the card appears must not delete branches.
+			defaultOption: 1,
+			question: prompt,
+			options: [
+				{
+					label: DELETE,
+					description: input.hasCompete
+						? "Removes task worktrees/branches and archives compete commits under refs/pancode/compete/."
+						: "Removes the task worktree(s) and deletes the task branch(es) permanently.",
+				},
+				{ label: KEEP, description: "Leaves every branch and worktree preserved; deletes nothing." },
+			],
+		},
+		{
+			...mergeCardPresentation(
+				header,
+				"Discard is your action, carried out by PanCode on the host outside the agent's sandbox; refused if any target changed after this card was shown. Keep deletes nothing.",
+				rev,
+			),
+			requestedByCopy: "the agent's dispatch discard request",
+		},
+		[DELETE, "discard"],
+	);
 }
 
 /**

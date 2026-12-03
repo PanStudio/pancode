@@ -908,17 +908,6 @@ export function pruneCompeteCheckpointRefs(root: string): string[] {
 }
 
 /**
- * Archive a preserved compete group's winner under `refs/pancode/compete/<sha>` (using the same
- * checkpoint capture and pruning rule as losing candidates) and remove its branch(es) and worktree.
- */
-export function discardCompeteGroup(root: string, ref: string): CompeteDiscardPlan {
-	const plan = planCompeteGroupDiscard(root, ref);
-	if (plan === null) throw new Error(`compete group not found: ${ref}`);
-	cleanupWorktreeGroup(plan.ownership);
-	return plan;
-}
-
-/**
  * Finish an abandoned compete transaction after its pending judge output has
  * been authenticated and parsed. A recovered winner is preserved for an
  * operator rather than auto-merged: restart recovery restores evidence and a

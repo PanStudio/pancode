@@ -453,16 +453,10 @@ export interface RouteBreakerView {
 	consecutiveFailures: number;
 }
 
-/** What `dispatch land` did: landed the branch, kept it on the operator's answer, or refused before any card. */
-export interface DispatchLandOutcome {
-	outcome: "landed" | "kept" | "refused";
+/** What `dispatch land` or `dispatch discard` did on the host under its operator card. */
+export interface DispatchLandOutcome<Outcome extends string = "landed" | "kept" | "refused"> {
+	outcome: Outcome;
 	branch?: string;
-	detail: string;
-}
-
-/** What `dispatch discard` did: discarded all targets on the operator's answer, kept them, or refused. */
-export interface DispatchDiscardOutcome {
-	outcome: "discarded" | "kept" | "refused";
 	targets?: ReadonlyArray<string>;
 	detail: string;
 }
@@ -624,7 +618,7 @@ export interface DispatchContract {
 		refs: ReadonlyArray<string>;
 		cwd: string;
 		signal?: AbortSignal;
-	}): Promise<DispatchDiscardOutcome>;
+	}): Promise<DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">>;
 	/** Validate, admit and spawn a native worker. */
 	dispatch(
 		req: DispatchRequest,

@@ -546,7 +546,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		discard: Type.Optional(
 			Type.Union([Type.String({ minLength: 1 }), Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })], {
 				description:
-					"Kept task branch(es) or compete group(s) to discard on the host (one run id, branch, compete group, or array of them): one Discard card asks the operator once and removes their worktrees and branches without a sandbox escape.",
+					"Kept task branch(es) or compete group(s) to discard on the host (one run id, branch, compete group, or array of them): one Discard card asks the operator once and removes their worktrees and branches without a sandbox escape. Use this, never fleet land --discard through a shell.",
 			}),
 		),
 		agent: Type.Optional(

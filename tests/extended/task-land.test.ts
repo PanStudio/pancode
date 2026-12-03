@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { resolveReviewSubject, taskBranchRefusal } from "../../src/cli/run-review.js";
+import type { AskUserResult } from "../../src/tools/ask-user.js";
 import {
 	discardTaskLand,
 	executeTaskLand,
@@ -16,6 +17,8 @@ import {
 } from "../../src/tools/task-land.js";
 import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
 import { previewTaskWorktree } from "../../src/tools/task-worktree-preview.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
 describe("fleet land", () => {
 	let root: string;
@@ -216,5 +219,75 @@ describe("fleet land", () => {
 		strictEqual(git(root, "show", "HEAD:a.txt"), "partial-work");
 		strictEqual(git(root, "show", ":b.txt"), "unrelated-staged");
 		strictEqual(git(root, "diff", "--cached", "--name-only"), "b.txt");
+	});
+
+	it("host dispatch discard deletes on Delete, blocks drift and non-PanCode branches, omits --yes, and reports partial deletion truthfully (78)", async () => {
+		const del: AskUserResult = { answers: [{ question: "q", answer: "Delete", options: ["Delete"] }] };
+		const runHost = async (refs: string[], ask?: () => Promise<AskUserResult>) => {
+			const bundle = makeDispatchBundle(dispatchStubContext(), {
+				...(ask ? { operatorAsk: { available: () => true, ask } } : {}),
+			});
+			await bundle.extension.start();
+			try {
+				const fn = bundle.contract.discardKeptTasks;
+				if (!fn) throw new Error("missing discardKeptTasks");
+				return await fn({ refs, cwd: root });
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		};
+
+		// 1. No operator -> refused without --yes.
+		const noOp = await runHost(["t1"]);
+		strictEqual(noOp.outcome, "refused");
+		doesNotMatch(noOp.detail, /--yes/u);
+		match(noOp.detail, /fleet land <run> --discard/u);
+
+		// 2. Plain non-PanCode branch (no claim, no pancode-base) -> refused with no shell command.
+		git(root, "branch", "pancode/task/mine");
+		const foreign = await runHost(["mine"], async () => del);
+		strictEqual(foreign.outcome, "refused");
+		match(foreign.detail, /PanCode did not create/u);
+		doesNotMatch(foreign.detail, /fleet land/u);
+		strictEqual(git(root, "branch", "--list", "pancode/task/mine"), "pancode/task/mine");
+
+		// 3. Commit on main while card is open does NOT trigger false drift; Delete discards cleanly.
+		const tOk = keptTask("d1", "a.txt", "task-d1\n");
+		const okRes = await runHost(["d1"], async () => {
+			writeFileSync(join(root, "a.txt"), "main-conflict\n");
+			git(root, "add", "a.txt");
+			git(root, "commit", "-qm", "operator commit on main");
+			return del;
+		});
+		strictEqual(okRes.outcome, "discarded", okRes.detail);
+		strictEqual(existsSync(tOk.path), false);
+		strictEqual(git(root, "branch", "--list", tOk.branch), "");
+
+		// 4. Commit on the task branch while card is open -> refused on pin drift, branch kept.
+		const tDrift = keptTask("d2", "b.txt", "task-d2\n");
+		const driftRes = await runHost(["d2"], async () => {
+			writeFileSync(join(tDrift.path, "b.txt"), "task-d2-v2\n");
+			git(tDrift.path, "add", "b.txt");
+			git(tDrift.path, "commit", "-qm", "late commit");
+			return del;
+		});
+		strictEqual(driftRes.outcome, "refused");
+		match(driftRes.detail, /moved while the card was open/u);
+		doesNotMatch(driftRes.detail, /--yes/u);
+		match(git(root, "branch", "--list", tDrift.branch), /pancode\/task\/d2/u);
+
+		// 5. Partial deletion (branch checked out in another worktree so git branch -D fails after worktree removal) -> outcome partial, names what was removed.
+		const tPart = keptTask("d3", "b.txt", "task-d3\n");
+		const blocker = join(root, "..", `blocker-${Date.now()}`);
+		git(root, "worktree", "add", "--force", blocker, tPart.branch);
+		try {
+			const partRes = await runHost(["d3"], async () => del);
+			strictEqual(partRes.outcome, "partial", partRes.detail);
+			match(partRes.detail, /removed the worktree/u);
+			doesNotMatch(partRes.detail, /nothing discarded/u);
+			doesNotMatch(partRes.detail, /--yes/u);
+		} finally {
+			rmSync(blocker, { recursive: true, force: true });
+		}
 	});
 });
