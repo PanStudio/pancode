@@ -7,11 +7,7 @@ import type { AcpInterviewChannel } from "../../acp/server-options.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setCommitDecisionRefsProvider } from "../../core/git-commit-attribution.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
-import {
-	mainShellContained,
-	mainShellSandboxSettings,
-	yoloScriptSandboxState,
-} from "../../core/sandbox/main-session.js";
+import { mainShellContained, mainShellSandboxSettings } from "../../core/sandbox/main-session.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -217,7 +213,6 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		// and its containment at default, where shell calls run in the
 		// main-session sandbox and a snapshot precedes a destructive call.
 		scratchRoots: () => cells.getCurrentSettings().safety.scratchRoots,
-		scriptSandbox: () => yoloScriptSandboxState(cells.getCurrentSettings().safety.sandbox, sandboxAvailability()),
 		containment: () => {
 			const safety = cells.getCurrentSettings().safety;
 			const availability = sandboxAvailability();

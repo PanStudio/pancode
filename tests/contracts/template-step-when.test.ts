@@ -95,6 +95,7 @@ async function drive(
 	let leaf: string | null = null;
 	const session = {
 		current: () => ({ id: "when-session", cwd: scratch.dir, cwdHash: "when-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: leaf }),
 		leafId: () => leaf,
 		append(turn: TurnInput) {

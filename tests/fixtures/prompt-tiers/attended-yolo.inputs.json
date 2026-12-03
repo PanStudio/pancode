@@ -130,7 +130,7 @@
 				},
 				{
 					"tool": "tasks",
-					"hint": "For three or more authorized steps: plan them here, reuse rows, and mark done only finished work, naming unrun checks.",
+					"hint": "3+ authorized steps or any dispatch: start a step; mark done when checked, one per response. Add or drop steps.",
 					"starterArgs": {
 						"action": "list"
 					}

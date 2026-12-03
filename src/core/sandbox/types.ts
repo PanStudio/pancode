@@ -312,7 +312,7 @@ export interface SandboxInvocationSpec {
 	unsetEnv?: ReadonlyArray<string>;
 	/**
 	 * False keeps the host's /tmp instead of mounting a private one, so a
-	 * writable root under it (the yolo script sandbox binds the real /tmp)
+	 * writable root under it (the main-session sandbox binds the real /tmp)
 	 * reaches the operator's own files. Default true.
 	 */
 	privateTmp?: boolean;
