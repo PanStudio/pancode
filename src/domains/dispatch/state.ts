@@ -36,6 +36,7 @@ import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
 import { atomicWrite } from "../../engine/session.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
+import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
 
@@ -57,6 +58,8 @@ export interface FleetRunRecord {
 	resumedFrom: string | null;
 	/** Run id of the kept task worktree an isolated (`worktree`-scoped) run executes in; a resume continues there. */
 	worktree?: string;
+	/** The scope its caller declared for every step (`dispatch(playbook=..., intent=...)`); a resume runs on it too. */
+	intent?: DispatchIntent;
 	steps: Array<{ stepId: string; result: ExecutionStepResult }>;
 }
 

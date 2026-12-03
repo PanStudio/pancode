@@ -632,18 +632,15 @@ function decodeAnsiCBody(body: string): string {
 	return body.replace(
 		/\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(.)|([\s\S]))/gu,
 		(_all, hex: string, u4: string, u8: string, octal: string, control: string, other: string) => {
+			const digits = hex ?? u4 ?? u8;
 			const code =
-				hex !== undefined
-					? Number.parseInt(hex, 16)
-					: u4 !== undefined
-						? Number.parseInt(u4, 16)
-						: u8 !== undefined
-							? Number.parseInt(u8, 16)
-							: octal !== undefined
-								? Number.parseInt(octal, 8)
-								: control !== undefined
-									? control.charCodeAt(0) & 0x1f
-									: null;
+				digits !== undefined
+					? Number.parseInt(digits, 16)
+					: octal !== undefined
+						? Number.parseInt(octal, 8)
+						: control !== undefined
+							? control.charCodeAt(0) & 0x1f
+							: null;
 			if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : "";
 			return ANSI_C_ESCAPES[other] ?? other;
 		},
@@ -712,21 +709,6 @@ function rawCdOperand(words: ReadonlyArray<string>, at: number): string | null {
 	return operand === "-" || /^[-+]/u.test(operand) ? null : operand;
 }
 
-/**
- * The raw-text reading of a line the shared scanners may not follow into every command: one holding a command
- * substitution the shell runs, or any `$(` or backtick beside a here-document, a here-string or (for `$(`) a `#`,
- * where the quote context cannot be told from the text. The scanners place a here-document's end, a comment and a
- * substitution's close by bash's rules, and where they read a step as data the floor never judges it. This reading
- * does not parse: it joins backslash-newlines, decodes `$'...'` and `$"..."`, drops every quote, cuts the text at
- * newlines, operators, parentheses, braces and backticks, and yields each piece, the piece without its first word (a
- * here-document delimiter bash reads as the end), and the piece from every floor command word on, for the floor's
- * judgments to read like commands. Every cd on the line is put in front of each candidate, so a relative delete is
- * placed where such a cd can leave the shell; a cd whose directory the text does not say adds a variant judged from
- * an unknown directory. Placement does not charge the budget again for text already read (XR-41). Fail-closed:
- * a floor command quoted as data in such a line blocks too, except in the printed arguments of a plain `echo` or
- * `printf` ({@link withPrintedArgumentsBlanked}). Null when the line has no such shape; `overflow` when its
- * candidates hold more text than the floor reads.
- */
 /** Plain interpreters and sinks whose unpiped top-level quoted heredoc body bash never executes or expands. */
 const QUOTED_HEREDOC_ALLOWLIST: ReadonlySet<string> = new Set(["python", "python3", "node", "cat", "tee"]);
 
@@ -768,9 +750,21 @@ function withoutNonShellQuotedHeredocs(command: string): string {
 }
 
 /**
- * Raw-text floor candidates for lines carrying substitutions or here-documents.
- * The floor recognizes literal and brace-expanded spellings only; spellings assembled at run time (variables,
- * commands piped into a second shell, interpreters, extglob or same-command planted links) are stopped only by the sandbox.
+ * The raw-text reading of a line the shared scanners may not follow into every command: one holding a command
+ * substitution the shell runs, or any `$(` or backtick beside a here-document, a here-string or (for `$(`) a `#`,
+ * where the quote context cannot be told from the text. The scanners place a here-document's end, a comment and a
+ * substitution's close by bash's rules, and where they read a step as data the floor never judges it. This reading
+ * does not parse: it joins backslash-newlines, decodes `$'...'` and `$"..."`, drops every quote, cuts the text at
+ * newlines, operators, parentheses, braces and backticks, and yields each piece, the piece without its first word (a
+ * here-document delimiter bash reads as the end), and the piece from every floor command word on, for the floor's
+ * judgments to read like commands. Every cd on the line is put in front of each candidate, so a relative delete is
+ * placed where such a cd can leave the shell; a cd whose directory the text does not say adds a variant judged from
+ * an unknown directory. Placement does not charge the budget again for text already read (XR-41). Fail-closed:
+ * a floor command quoted as data in such a line blocks too, except in the printed arguments of a plain `echo` or
+ * `printf` ({@link withPrintedArgumentsBlanked}). Null when the line has no such shape; `overflow` when its
+ * candidates hold more text than the floor reads. The floor recognizes literal and brace-expanded spellings only;
+ * spellings assembled at run time (variables, commands piped into a second shell, interpreters, extglob or
+ * same-command planted links) are stopped only by the sandbox.
  */
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);

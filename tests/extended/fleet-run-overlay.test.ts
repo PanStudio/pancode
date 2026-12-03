@@ -20,6 +20,7 @@ import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js
 import { DOCK_BODY_ROWS_MAX, type DockFrame, dockTop } from "../../src/interactive/dock.js";
 import { readDurableFleetPlans } from "../../src/interactive/fleet-plan-history.js";
 import { createFleetPlanRuns } from "../../src/interactive/fleet-plan-runs.js";
+import { fleetRunBoardSurface } from "../../src/interactive/fleet-run-surface.js";
 import {
 	createOverlayGeneralOpeners,
 	type OverlayGeneralOpenersDeps,
@@ -106,7 +107,7 @@ test("a running fleet refuses a second /fleet run until it settles", async () =>
 		};
 		const openers = createOverlayGeneralOpeners(deps as OverlayGeneralOpenersDeps);
 		// A run whose arguments throw before it starts must not leave the
-		// single-run guard set, or every later /fleet run reads as in flight.
+		// in-flight set, or every later /fleet run reads as in flight.
 		openers.startFleetRun("survey", {});
 		ok(accept);
 		throws(accept, /settings unreadable/);
@@ -114,24 +115,26 @@ test("a running fleet refuses a second /fleet run until it settles", async () =>
 		openers.startFleetRun("survey", {});
 		strictEqual(opened, 2, "the failed start left no run in flight");
 		accept();
-		strictEqual(notices.at(-1)?.[0], "fleet-run:started");
+		// Each plan's notices carry its root, so plans running side by side never replace each other's (317).
+		const rootId = notices.at(-1)?.[0].match(/^fleet-run:started:(fleet-[0-9a-f]+)$/u)?.[1];
+		ok(rootId, notices.at(-1)?.[0]);
 		// The started notice names the plan by the steps its waves run; the plan hash stays with the approval card.
 		ok(notices.at(-1)?.[1].includes("plan survey started · 1 step running"));
 		ok(!notices.at(-1)?.[1].includes(expectedPlanHash));
 		deepStrictEqual(runLimits, [{ delegatedTools: ["read"] }]);
 		openers.startFleetRun("survey", {});
 		strictEqual(opened, 2, "no second approval while the first fleet runs");
-		strictEqual(notices.at(-1)?.[0], "fleet-run:in-flight");
+		strictEqual(notices.at(-1)?.[0], `fleet-run:in-flight:${rootId}`);
 		ok(notices.at(-1)?.[1].includes("is still running"));
 		ok(finish);
 		finish();
 		await new Promise((settle) => setImmediate(settle));
-		strictEqual(notices.at(-1)?.[0], "fleet-run:settled");
+		strictEqual(notices.at(-1)?.[0], `fleet-run:settled:${rootId}`);
 		openers.startFleetRun("survey", {});
 		strictEqual(opened, 3);
 		deepStrictEqual(
 			notices.map(([key]) => key),
-			["fleet-run:started", "fleet-run:in-flight", "fleet-run:settled"],
+			[`fleet-run:started:${rootId}`, `fleet-run:in-flight:${rootId}`, `fleet-run:settled:${rootId}`],
 		);
 	} finally {
 		scratch.restore();
@@ -281,7 +284,7 @@ test("a settled fleet names its loops, and a loop checkpoint or kept work reads 
 			"plan survey: fleet f1 kept its work on pancode/task/f1 at abc\n",
 		]);
 		deepStrictEqual(errors, ["plan survey: write boundary w0: outside writes\n"]);
-		const settled = notices.find(([, key]) => key === "fleet-run:settled");
+		const settled = notices.find(([, key]) => key.startsWith("fleet-run:settled:"));
 		ok(settled);
 		// The notice states the card's counts, not the required count the outcome keeps beside them.
 		ok(settled[2].includes("plan survey: 2 of 2 planned steps ran, 1/1 loop resolved"), settled[2]);
@@ -590,6 +593,73 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 		const second = launcher.launch({ preview: preview.preview, origin: "model" });
 		strictEqual(second.status, "launched");
 		await second.settled;
+
+		// A plan in a task worktree of its own starts beside any running plan; a second plan in the checkout is refused
+		// and names the one that holds it. Each plan's stop, settlement, collection and footer notices reach it alone (317).
+		const finishers = new Map<string, () => void>();
+		const signals = new Map<string, AbortSignal | undefined>();
+		const keys: string[] = [];
+		const dismissed: string[] = [];
+		const held = createFleetRunLauncher({
+			dispatch: {} as DispatchContract,
+			agents: { getSpec: (id) => agents.getSpec(id) },
+			workspaceRoot: () => root,
+			run: (input) => {
+				signals.set(input.fleetRootId, input.signal);
+				input.onStarted?.();
+				input.onStepDispatched?.({ stepId: "survey", assignmentId: input.fleetRootId, waveIndex: 0 } as never);
+				const outcome = { cleanRun: true, succeededStepCount: 1, requiredStepCount: 1, totalCost: sumPricing([]) };
+				return new Promise<FleetRunOutcome>((resolve) =>
+					finishers.set(input.fleetRootId, () => resolve(outcome as unknown as FleetRunOutcome)),
+				);
+			},
+		});
+		held.watch(
+			fleetRunBoardSurface({
+				notify: (_level, _text, key) => keys.push(key ?? ""),
+				dismissNotification: (key) => dismissed.push(key),
+				stderr: noop,
+				terminal: { columns: 100 },
+			}),
+		);
+		const isolated = { ...preview.preview, plan: { ...preview.preview.plan, isolation: "worktree" as const } };
+		const launches = [isolated, isolated, preview.preview, preview.preview, isolated].map((plan) =>
+			held.launch({ preview: plan, origin: "model", detached: true }),
+		);
+		deepStrictEqual(
+			launches.map((launch) => launch.status),
+			["launched", "launched", "launched", "refused", "launched"],
+		);
+		const [one, two, inCheckout, refused] = launches;
+		ok(one?.status === "launched" && two?.status === "launched");
+		ok(inCheckout?.status === "launched" && refused?.status === "refused");
+		ok(refused.reason.includes(`root=${inCheckout.rootId}) is still running in this checkout`), refused.reason);
+		const roots = [...finishers.keys()];
+		deepStrictEqual(
+			keys,
+			roots.map((rootId) => `fleet-run:started:${rootId}`),
+		);
+		two.stop("model");
+		deepStrictEqual(
+			roots.filter((rootId) => signals.get(rootId)?.aborted === true),
+			[two.rootId],
+		);
+		finishers.get(one.rootId)?.();
+		await one.settled;
+		deepStrictEqual(
+			dismissed.filter((key) => key.startsWith("fleet-run:")),
+			[`fleet-run:started:${one.rootId}`, `fleet-run:in-flight:${one.rootId}`],
+		);
+		strictEqual(keys.at(-1), `fleet-run:settled:${one.rootId}`);
+		strictEqual(held.inFlight()?.rootId, two.rootId);
+		held.markCollected(one.rootId);
+		deepStrictEqual(
+			held.uncollected().map((run) => run.rootId),
+			roots.slice(1),
+		);
+		for (const finish of finishers.values()) finish();
+		await Promise.all(launches.map((launch) => (launch.status === "launched" ? launch.settled : null)));
+		strictEqual(held.inFlight(), null);
 
 		// Route drift between approvedRoutes and live dispatch.preview must fail preflight before any worker starts.
 		let dispatched = 0;

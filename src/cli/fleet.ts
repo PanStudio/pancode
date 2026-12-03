@@ -734,6 +734,7 @@ async function runFleetTracked(
 					settings: fleetSettings,
 					vars,
 					...(resume !== undefined ? { resume } : {}),
+					...(resume?.record.intent !== undefined ? { intent: resume.record.intent } : {}),
 					beforeStepAdmission: checkRootCancel,
 					onStarted() {
 						track.started = true;

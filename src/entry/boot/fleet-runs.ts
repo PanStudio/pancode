@@ -13,6 +13,7 @@ import {
 	type FleetRunPreviewResult,
 	fleetRouteResolver,
 } from "../../domains/dispatch/index.js";
+import type { DispatchIntent } from "../../domains/dispatch/intent.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { DecisionBoardStore } from "../../domains/session/decision-board.js";
 import type { DispatchPlaybookPort } from "../../tools/dispatch-playbook.js";
@@ -55,7 +56,7 @@ export function launchSessionId(session: SessionContract | undefined, settings: 
 }
 
 /**
- * The session's fleet runs: one launcher holds the single-run guard, the durable root and the sealed result for the
+ * The session's fleet runs: one launcher holds the checkout guard, the durable root and the sealed result for the
  * operator's `/fleet run` on any surface and the main agent's `dispatch(playbook=...)`. Absent without agents.
  */
 export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFleetRuns | null {
@@ -70,7 +71,12 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 		getDecisionBoard: () => decisionBoard.snapshot(),
 		sessionId: () => launchSessionId(session, getCurrentSettings()),
 	});
-	const preview = (name: string, vars: Readonly<Record<string, string>>, resume?: string): FleetRunPreviewResult => {
+	const preview = (
+		name: string,
+		vars: Readonly<Record<string, string>>,
+		resume?: string,
+		intent?: DispatchIntent,
+	): FleetRunPreviewResult => {
 		const roleFacts = agentRoleFactsResolver((id: string) => agents.getSpec(id));
 		const budget = result.getContract("scheduling")?.preflight();
 		return compileFleetRunPreview({
@@ -81,12 +87,18 @@ export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFle
 			roleFacts,
 			...(budget ? { budget } : {}),
 			...(resume !== undefined ? { resume } : {}),
+			...(intent !== undefined ? { intent } : {}),
 			resolveRoute: fleetRouteResolver(dispatch.preview, roleFacts, undefined, input.toolLimits()),
 		});
 	};
 	return {
 		launcher,
 		preview,
-		playbooks: { launcher, workspaceRoot, preview: (name, vars) => preview(name, vars), detachable: input.detachable },
+		playbooks: {
+			launcher,
+			workspaceRoot,
+			preview: (name, vars, intent) => preview(name, vars, undefined, intent),
+			detachable: input.detachable,
+		},
 	};
 }
