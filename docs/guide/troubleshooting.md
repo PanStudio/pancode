@@ -115,7 +115,7 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 
 ## Cost shows "not measured" (pricing unknown)
 
-- **Cost omitted, `not measured`, or `$<amount> +?`**: Model call has no rate (no `connections[].pricing`, not a local-native runtime, not in Pi catalog). Declare `connections[].pricing: free` or USD per million tokens; local-native runtimes report `$0.00 local`, catalog entries report `~$<amount> est`.
+- **Cost omitted, `not measured`, or `$<amount> +?`**: Model call has no rate (no `connections[].pricing`, not a local-native runtime, not in the `pi-ai` catalog). Declare `connections[].pricing: free` or USD per million tokens; local-native runtimes report `$0.00 local`, catalog entries report `~$<amount> est`.
 - **`Tracked spending` `$<amount> per session; unpriced usage is not covered`**: `safety.limits.sessionCostUsd` tracks priced spend only; unpriced calls never trip the ceiling.
 - **`no session ceiling` / `Session cost limit: none` / `ceiling none`**: `safety.limits.sessionCostUsd` is `0` (disables cap enforcement while still tracking usage).
 - **`budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling; raise safety.limits.sessionCostUsd`** (`run` exits `4`): Raise `safety.limits.sessionCostUsd` or set `0` for uncapped.

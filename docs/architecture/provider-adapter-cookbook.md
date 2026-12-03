@@ -25,7 +25,7 @@ Three descriptor fields carry behavior beyond the template. `tier` contributes a
 
 Endpoint capacity counts streams per endpoint key ([endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts)). The `litellm` and `openrouter` runtimes are model routers (`isModelRoutedRuntime` in [model-routed-provider.ts](../../src/domains/providers/model-routed-provider.ts)): each model runs on its own backend deployment, so `modelEndpointKey` keys a stream as `<url>#model=<id>` and also counts it under the plain router URL. Dispatch admission and the settings endpoint rows read the router key and see unchanged totals, while background memory on a router with no declared or discovered capacity admits against its own model's key, so a turn on another model does not mark it busy. Every other runtime, `openai-compat` included, keeps the plain URL as its key, because a generic protocol endpoint is often one local server that answers any model name.
 
-For an in-tree adapter alongside `src/domains/providers/runtimes/local-native/vllm.ts`, use erased engine types. Only `src/engine/**` imports Pi packages, including type-only imports ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)). The descriptor skeleton is:
+For an in-tree adapter alongside `src/domains/providers/runtimes/local-native/vllm.ts`, use erased engine types. Only `src/engine/**` imports `pi-ai` or `pi-tui`, including type-only imports ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)). The descriptor skeleton is:
 
 ```typescript
 import type { Api, Model } from "../../../../engine/types.js";
@@ -79,7 +79,7 @@ when `/settings` opens, and when `/model` or `pancode connections --probe` refre
 ### 2.1 Endpoint Probing (`probe`)
 The `probe` method passively validates endpoint reachability and collects metadata. It must not submit inference or use a model-specific endpoint that can start a worker. Keep generating qualification explicit:
 
-* **Inputs:** `ConnectionDescriptor` (which holds the connection `url`, optional `auth` metadata, and other connection metadata) and `ProbeContext` (which provides timeout signals, credential-presence keys, and an optional resolved `authToken`). Request paths that resolve OAuth through `providers.auth.resolveForConnection` must pass `{ signal }`; Pi's `AuthOperationOptions` keeps cancellation attached while PanCode waits for or mutates its credential store.
+* **Inputs:** `ConnectionDescriptor` (which holds the connection `url`, optional `auth` metadata, and other connection metadata) and `ProbeContext` (which provides timeout signals, credential-presence keys, and an optional resolved `authToken`). Request paths that resolve OAuth through `providers.auth.resolveForConnection` must pass `{ signal }`; the `pi-ai` type `AuthOperationOptions` keeps cancellation attached while PanCode waits for or mutates its credential store.
 * **Return Value:** A `ProbeResult` indicating (among other optional fields such as `latencyMs`, `error`, `authFailed`, `failureKind`, `modelsSource`, `modelLabels`, `modelCreatedAt`, `discoveredCapabilities`, `modelCapabilities`, `capabilityModelId`, `modelContextWindows`, `notes`, `cacheAdvisories`, `chatApiFamily` and `surfaces`):
   * `ok`: True if reachable.
   * `serverVersion`: String identifier of the backend (e.g. `"Ollama/0.1.48"`).
@@ -156,33 +156,31 @@ gpt-oss models resolve to the Harmony response parser ([harmony-response.ts](../
 Sampling catalog entries keep PanCode's per-mode sampler in `quirks.sampling`, using the typed names
 `temperature`, `topP`, `topK`, `minP`, `presencePenalty`, `frequencyPenalty`, and
 `repeatPenalty`. The OpenAI-completions engine adapter translates those names once and passes the
-result through Pi's `StreamOptions.samplingParams`; it does not patch sampler fields into the final
-JSON body. Request-level `samplingParams` win per key, matching Pi's merge contract, while an
+result to `pi-ai` through `StreamOptions.samplingParams`, not by patching the final JSON body.
+Request-level `samplingParams` win per key, and an
 explicit request temperature still wins over the catalog temperature.
 
-For a `vllm` connection, model synthesis sets Pi's
-`OpenAICompletionsCompat.thinkingTokenBudgetField` to `thinking_token_budget`. PanCode supplies the
-matched profile's `behavior.thinking.budgetByLevel` as Pi `thinkingBudgets`, and Pi emits that
-top-level field. llama.cpp and LM Studio do not receive that vLLM-only field. Their remaining payload hooks
+For `vllm`, PanCode sets `OpenAICompletionsCompat.thinkingTokenBudgetField` to `thinking_token_budget`
+and passes the profile's `behavior.thinking.budgetByLevel` as `thinkingBudgets`. The `pi-ai` adapter
+emits the top-level field. llama.cpp and LM Studio do not receive that vLLM-only field. Their remaining payload hooks
 are limited to runtime deltas such as `chat_template_kwargs`, prompt-cache flags, LM Studio TTL and
 draft-model settings, and the exact reasoning-effort spelling their servers accept.
 
 Local OpenAI-compatible model synthesis also declares
-`OpenAICompletionsCompat.supportsFinishReason: false`. Pi then infers `stop` or `toolUse` at the end
+`OpenAICompletionsCompat.supportsFinishReason: false`. `pi-ai` then infers `stop` or `toolUse` at the end
 of a complete stream when a local server omits `finish_reason`, instead of turning an otherwise
 valid answer into a provider error. Explicit finish reasons remain authoritative when supplied.
 
-Anthropic thinking is assembled by Pi, not by PanCode. Pi's `streamSimple` maps the agent's thinking
+For Anthropic, `streamSimple` in `pi-ai` maps the agent's thinking
 level onto `thinking.type: "adaptive"` plus `output_config.effort` (read from the model's
 `thinkingLevelMap` and `compat.forceAdaptiveThinking`) or onto a bounded `budget_tokens` for
 budget-based models. PanCode's request controls in `src/engine/provider-payload.ts` remove thinking
 and effort only on forced-tool rounds for Claude models that accept forced choice. Models that
 reject forced choice keep thinking and use automatic tool selection. OpenAI Responses and
-Codex use Pi's stock `reasoning.summary: "auto"`; PanCode does not override it.
+Codex keep the `pi-ai` default, `reasoning.summary: "auto"`.
 A required-tool round on `openai-codex` and OpenAI Responses keeps the full tool list and names the
 tool with the Responses function choice, `{ type: "function", name }`, so the round reuses the cached
-prefix. On Codex the changed `tool_choice` makes Pi send a full frame rather than a tool-less WebSocket
-delta. If the provider rejects the named choice before any output, the round is retried once with
+prefix. On Codex, changing `tool_choice` makes PanCode's WebSocket transport send a full frame rather than a delta. If the provider rejects the named choice before any output, the round is retried once with
 `"auto"` over the same full list, and that rejection is remembered per connection and model. A pinned `openai-completions` round first names the tool with
 `{ type: "function", function: { name } }` over the full list; when the server refuses that or the reply
 ignores it, the round falls back to `"required"` over the narrowed one-tool list, then to `"auto"`. That
@@ -190,9 +188,7 @@ refusal is kept per connection, endpoint and model in `tool-choice-routes.json` 
 week, so later pinned rounds on that route narrow at once ([provider-payload.ts](../../src/engine/provider-payload.ts)).
 A text-only `none` is accepted.
 [thinking-off-wire.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/thinking-off-wire.test.ts) locks the local LM Studio and
-llama.cpp controls used when thinking is off. Anthropic request assembly is
-inherited from the pinned Pi dependency, and no PanCode test reconstructs Pi's whole adaptive or
-budget payload.
+llama.cpp controls used when thinking is off. PanCode tests do not reconstruct the full adaptive or budget payload that `pi-ai` builds for Anthropic.
 
 ### 3.3 Thinking controls through LiteLLM
 
@@ -208,7 +204,7 @@ LiteLLM aliases need declared upstream capabilities to select the appropriate th
 
 `synthesizeCatalogBackedModel` in [catalog.ts](../../src/domains/providers/catalog.ts) carries a connection's `cache` block and an optional `mainThreadCacheRetention` into the model's PanCode metadata. A runtime sets `mainThreadCacheRetention: "long"` only when its main turns should ask for the 1-hour Anthropic retention; `anthropic-max` and `anthropic` do, and workers and side calls keep the provider default. The resolution order and the hosted keepalive that reuses these lifetimes are in [the model catalog](model-catalog.md#prompt-cache-retention-and-keepalive).
 
-The `openai-codex` runtime sends `originator: pancode` and a `pancode` User-Agent as model headers, and a connection's own `auth.headers` still win. Its WebSocket transport is PanCode's: [responses-websocket.ts](../../src/engine/apis/responses-websocket.ts) carries Pi's SSE request over a socket kept per session, sends only the new items after the previous response (including after a `generate: false` warm), and replays the turn's `x-codex-turn-state` in `client_metadata`. A failure before the first frame sends the request over SSE and cools the session's socket for 30 seconds, doubling per failure up to 5 minutes; a provider 401 clears the cooldown. [responses-transport.ts](../../src/engine/apis/responses-transport.ts) records what each call's transport did.
+The `openai-codex` runtime sends `originator: pancode` and a `pancode` User-Agent as model headers, and a connection's own `auth.headers` still win. Its WebSocket transport is PanCode's: [responses-websocket.ts](../../src/engine/apis/responses-websocket.ts) carries `pi-ai`'s SSE request over a socket kept per session, sends only the new items after the previous response (including after a `generate: false` warm), and replays the turn's `x-codex-turn-state` in `client_metadata`. A failure before the first frame sends the request over SSE and cools the session's socket for 30 seconds, doubling per failure up to 5 minutes; a provider 401 clears the cooldown. [responses-transport.ts](../../src/engine/apis/responses-transport.ts) records what each call's transport did.
 
 ---
 
@@ -250,6 +246,6 @@ PanCode's `RuntimeRegistry` can load custom runtimes dynamically at startup:
 * **Directories:** Place compiled JavaScript files (`.js`) inside the `runtimes/` folder of PanCode's config directory (`~/.config/pancode/runtimes/` by default; `PANCODE_HOME` and `PANCODE_CONFIG_DIR` move it). Each file's default export must be a valid descriptor.
 * **Package exports:** Publish an npm package that exports a `pancodeRuntimes` array containing your runtime descriptors, then list the package name under `integrations.providerPackages` in your user settings. An entry must be a bare npm package name or an absolute path under the config `runtimes/` directory; anything else is refused, and a project settings value is ignored. That setting needs a restart.
 
-Before it imports the first plugin file or package, PanCode activates a lazy bridge to Pi's compat provider registry, so plugin code can register an API provider. The bridge is never loaded when no plugin file exists and `integrations.providerPackages` is empty. A plugin runtime reads a key only from the variable its descriptor declares in `credentialsEnvVar` or from a connection's `auth.apiKeyEnvVar`; the environment fallback that maps a well-known provider id to its variable applies to built-in runtimes only ([plugin-provider-ids.ts](../../src/domains/providers/plugin-provider-ids.ts)).
+Before it imports the first plugin file or package, PanCode activates a lazy bridge to `pi-ai`'s compat provider registry, so plugin code can register an API provider. The bridge is never loaded when no plugin file exists and `integrations.providerPackages` is empty. A plugin runtime reads a key only from the variable its descriptor declares in `credentialsEnvVar` or from a connection's `auth.apiKeyEnvVar`; the environment fallback that maps a well-known provider id to its variable applies to built-in runtimes only ([plugin-provider-ids.ts](../../src/domains/providers/plugin-provider-ids.ts)).
 
 Invalid descriptors, import failures and id conflicts are written to stderr as `[providers]` diagnostics and never stop startup. A plugin runtime is not in the boot manifest, and `classifyDefaultConnection` reads only that manifest, so a saved chat connection on a plugin runtime classifies as `ineligible-runtime` at interactive startup.

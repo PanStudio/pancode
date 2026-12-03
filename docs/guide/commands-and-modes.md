@@ -793,11 +793,11 @@ From the command line, `pancode --resume <id|prefix>` (also `--resume=<id>` and 
 
 Three rules cover every key:
 
-1. **Ctrl edits text and talks to the terminal.** The editing keys are pi's readline-style defaults with a few portable overrides (table below).
+1. **Ctrl edits text and talks to the terminal.** Editing uses the `pi-tui` readline-style defaults with a few portable overrides (table below).
 2. **Alt+letter runs a PanCode action.** `Alt+M` model, `Alt+L` the hub, and so on.
 3. **`Ctrl+G` then the same letter runs the same action anywhere**, including terminals that never deliver Alt (stock macOS Terminal.app, some SSH and multiplexer setups). Actions too rare for a direct key live only in this menu, under their own letter.
 
-`Shift+Tab` (thinking effort) is the one direct action key that is not Alt+letter; it is kept from pi, and its menu letter is `t`. On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts.
+`Shift+Tab` (thinking effort) is the one direct action key that is not Alt+letter; its menu letter is `t`. On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts.
 
 `Ctrl+G` opens a visible action menu with no timeout: press a letter, or use Up/Down and Enter. The menu lists only the actions that work in the current layout, so its seven viewport actions appear only in the fullscreen layout. It grows with the dock to show every entry and pages with PgUp, PgDn, Home and End. Unknown letters leave the menu open and keep the draft; `Ctrl+G`, `Esc` or `Ctrl+C` closes it without cancelling the turn, and a menu letter closes the Tasks and queue navigator overlays. Hints across PanCode spell each action one way: its direct key, or `Ctrl+G` and the letter when it has none. In a terminal that composes Option-letter as text, hints spell the `Ctrl+G` route instead while the action menu stays bound, so a hint names a key that can arrive. With `pancode.leader` disabled there is no menu route, and hints fall back to the Alt key.
 
