@@ -5,8 +5,8 @@ import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
+	type Edit,
 	MAX_PROJECTED_EDIT_BYTES,
-	parseEditsArray,
 	prepareEditArguments,
 	projectEditedFileContent,
 } from "../../tools/edit-diff.js";
@@ -204,12 +204,21 @@ function readFileHead(file: string, bytes: number): string | null {
 
 /** Check whether written text (script lines, Makefile recipes, package.json scripts) invokes a trust grant. */
 function textGrantsTrust(text: string): boolean {
-	const joined = text.replace(/\\\r?\n/gu, " ");
+	// Shell and make join backslash-newline continuations with nothing (and strip a leading recipe tab).
+	const joined = text.replace(/\\\r?\n\t?/gu, "");
 	for (const line of joined.split(/\r?\n/u)) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
 		// Fast prefilter avoids running shellCommandSteps on millions of benign lines in large files (item 223).
-		if (!trimmed.includes("\\") && !trimmed.replace(/['"]/gu, "").toLowerCase().includes("rust")) continue;
+		if (
+			!/\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u.test(trimmed) &&
+			!trimmed
+				.replace(/[\\$'"]/gu, "")
+				.toLowerCase()
+				.includes("rust")
+		) {
+			continue;
+		}
 		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
 		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
 		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
@@ -230,14 +239,14 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
 	const filePath = typeof call.args?.path === "string" ? call.args.path : null;
 	if (filePath === null) return false;
-	const normalizedArgs = call.tool === ToolNames.Edit && call.args ? prepareEditArguments(call.args) : call.args;
-	const replacements = call.tool === ToolNames.Edit ? (parseEditsArray(normalizedArgs?.edits) ?? []) : [];
-	const snippets =
-		call.tool === ToolNames.Write
-			? typeof call.args?.content === "string"
-				? [call.args.content]
-				: []
-			: replacements.map((entry) => entry.newText);
+	const isEdit = call.tool === ToolNames.Edit;
+	const normalized = isEdit && call.args ? prepareEditArguments(call.args) : undefined;
+	const replacements: Edit[] = isEdit && Array.isArray(normalized?.edits) ? (normalized.edits as Edit[]) : [];
+	const snippets = isEdit
+		? replacements.map((entry) => entry.newText)
+		: typeof call.args?.content === "string"
+			? [call.args.content]
+			: [];
 	if (snippets.length === 0) return false;
 	const resolved = callCwd !== undefined ? path.resolve(callCwd, filePath) : path.resolve(filePath);
 	const canonical = canonicalizePath(resolved);
@@ -246,9 +255,9 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	const executable =
 		isExecutableTrustTarget(filePath, snippetShebang) ||
 		(canonical !== null && isExecutableTrustTarget(canonical, snippetShebang)) ||
-		(call.tool === ToolNames.Edit && readFileHead(targetOnDisk, 2) === "#!");
+		(isEdit && readFileHead(targetOnDisk, 2) === "#!");
 	if (!executable) return false;
-	if (call.tool === ToolNames.Edit) {
+	if (isEdit) {
 		const projected = projectEditedFileContent(targetOnDisk, replacements, filePath);
 		if (projected !== null) return textGrantsTrust(projected);
 		// Fail closed on executable targets above the projection cap (item 223).
@@ -263,13 +272,19 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	return snippets.some(textGrantsTrust);
 }
 
-/** Expand basic `printf` `%s` format placeholders and common escape sequences for trust-content scanning. */
+/** Expand `printf` `%s` format placeholders (reusing format while args remain, per POSIX) and common escapes. */
 function expandPrintedArgs(executable: string, args: ReadonlyArray<string>): string {
 	let raw: string;
 	if (executable === "printf" && args.length >= 2 && (args[0] ?? "").includes("%s")) {
+		const format = args[0] as string;
 		let argIndex = 1;
-		raw = (args[0] as string).replace(/%s/gu, () => (argIndex < args.length ? (args[argIndex++] as string) : ""));
-		if (argIndex < args.length) raw += ` ${args.slice(argIndex).join(" ")}`;
+		const parts: string[] = [];
+		while (argIndex < args.length) {
+			const before = argIndex;
+			parts.push(format.replace(/%s/gu, () => (argIndex < args.length ? (args[argIndex++] as string) : "")));
+			if (argIndex === before) break;
+		}
+		raw = parts.join("");
 	} else {
 		raw = args.join(" ");
 	}
@@ -334,15 +349,14 @@ function redirectedPrintGrantsTrust(command: string): boolean {
 		}
 		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
 		// Fall back to all printers (including `function f { ... }`) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`).
-		const hasNonPrinter = steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
-		let candidates = printers;
-		if (candidates.length === 0 || hasNonPrinter) {
-			if (allPrinters === null) {
-				const body = command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "");
-				allPrinters = shellCommandSteps(body).filter((step) => PRINTING_BUILTINS.has(step.executable));
-			}
-			candidates = allPrinters;
+		const needsAll =
+			printers.length === 0 || steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
+		if (needsAll) {
+			allPrinters ??= shellCommandSteps(command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "")).filter(
+				(step) => PRINTING_BUILTINS.has(step.executable),
+			);
 		}
+		const candidates = needsAll ? (allPrinters ?? []) : printers;
 		for (const step of candidates) {
 			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
 		}

@@ -9,9 +9,9 @@ import { StringEnum } from "../engine/ai.js";
 import {
 	applyEditsToNormalizedContent,
 	applyLargeExactEdits,
+	type Edit,
 	generateDiffString,
 	normalizeToLF,
-	parseEditsArray,
 	prepareEditArguments,
 	restoreLineEndings,
 	stripBom,
@@ -123,8 +123,10 @@ export const editTool: ToolSpec = {
 		const args = prepareEditArguments(rawArgs);
 		const pathArg = typeof args.path === "string" ? args.path : null;
 		if (!pathArg) return { kind: "error", message: "edit: missing path argument" };
-		const edits = args.edits === undefined ? [] : parseEditsArray(args.edits);
-		if (args[UNREADABLE_EDITS] === true || !edits) return { kind: "error", message: EDITS_SHAPE_REFUSAL };
+		if (args[UNREADABLE_EDITS] === true || (args.edits !== undefined && !Array.isArray(args.edits))) {
+			return { kind: "error", message: EDITS_SHAPE_REFUSAL };
+		}
+		const edits: Edit[] = Array.isArray(args.edits) ? (args.edits as Edit[]) : [];
 		const cells = args.cells === undefined ? [] : readCellOperations(args.cells);
 		if (!cells) return { kind: "error", message: CELLS_SHAPE_REFUSAL };
 		const notebook = isNotebookPath(pathArg);

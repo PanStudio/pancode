@@ -520,13 +520,6 @@ function parseEditEntry(value: unknown): Edit | null {
 	return { oldText, newText };
 }
 
-export function parseEditsArray(value: unknown): Edit[] | null {
-	if (!Array.isArray(value)) return null;
-	const edits = value.map(parseEditEntry);
-	if (edits.some((entry) => entry === null)) return null;
-	return edits as Edit[];
-}
-
 /** A value that is, or is a string that parses as JSON into, the exact entry shape. */
 function readEditEntry(value: unknown): Edit | null {
 	if (typeof value !== "string") return parseEditEntry(value);
@@ -538,7 +531,17 @@ function readEditEntry(value: unknown): Edit | null {
 }
 
 /**
- * Normalize the argument shapes edit sees in the wild (`edits`/`cells` as JSON strings, or top-level `{oldText, newText}`).
+ * Normalize the argument shapes edit still sees in the wild:
+ *  - `edits`, or one of its entries, sent as a string that parses as JSON into
+ *    the exact expected shape (Opus 4.6, GLM-5.1) -> the parsed value.
+ *  - a single top-level `{oldText, newText}` -> appended to `edits[]` instead
+ *    of erroring the turn.
+ * Any other `edits` is never guessed at: Haiku sends `"[{\"oldText\">text"`
+ * with `newText` beside it, which has no lossless reading, and a bare schema
+ * error ("edits.0: expected object, got string") names no shape, so the same
+ * call came back 7 to 8 times in a 12-task run. Such arguments pass the schema
+ * with an empty list and a marker, and `run` refuses them with the shape and an
+ * example (maintainer 2026-11-22).
  * Pure and idempotent: shared by `editTool` and safety admission (`writeEditTrustGrant`).
  */
 export function prepareEditArguments(args: Record<string, unknown>): Record<string, unknown> {

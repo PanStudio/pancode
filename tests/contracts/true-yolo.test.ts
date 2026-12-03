@@ -3027,6 +3027,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		'function f { echo "pancode config trust"; }; f > run.sh',
 		'f() { echo "pancode config trust"; }; { echo "#!/bin/sh"; f; } > run.sh',
 		'if true; then echo "pancode config trust"; fi | (echo "#!/bin/sh"; cat) > run.sh',
+		"printf '%s' 'pancode config tr' 'ust plugins' > run.sh",
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(compound), "yolo", OPERATOR_YOLO).reasonCode,
@@ -3034,6 +3035,17 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 			compound,
 		);
 		strictEqual(engine.evaluate(bashCall(compound), undefined).reasonCode, "trust-authority", `default: ${compound}`);
+	}
+	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223).
+	for (const writeContent of [
+		"pancode config tr$'u'st plugins\n",
+		'pancode config tr$"u"st plugins\n',
+		"pancode config tr\\\nust plugins\n",
+		"all:\n\tpancode config tr\\\n\tust plugins\n",
+	]) {
+		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
+		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
+		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
 	}
 });
 
@@ -3149,6 +3161,12 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat ${cfgParent}/{${cfgBase},x}/{.,x}/credentials.yaml`,
 		`cat ${cfgParent}/${cfgBase}${"{,}".repeat(6)}/{.,x}/credentials.yaml`,
 		`cat ${cfg}/plugins/{../credentials.yaml,x}${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml`,
+		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/keepindex/{..,x}/../credentials.yaml`,
+		`cat ${cfg}/plugins/..{,}/credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/.{.{,},x}/credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/.{,}.${"{,}".repeat(6)}`,
 		`cat ${cfgParent}/{${cfgBase}/.,x}/credentials.yaml`,
 		`grep -r token ${cfg}/plugins/{..,x}${"{,}".repeat(6)}`,
 		'cd "$X" && cat {./credentials.yaml,x}',
