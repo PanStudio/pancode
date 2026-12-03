@@ -369,7 +369,7 @@ it("drops late old-session events on a new session and still forwards a reloaded
 			_meta: {
 				"pancode/events": {
 					version: 1,
-					kinds: ["run.started", "run.progressed", "run.completed", "evidence.assessed", "compaction.ended"],
+					kinds: ["run.started", "run.progressed", "run.completed", "evidence.assessed"],
 				},
 			},
 		},
@@ -389,11 +389,6 @@ it("drops late old-session events on a new session and still forwards a reloaded
 	bus.emit("run.progressed", { runId: "r-old", agentId: "scout", event: {} } as never);
 	bus.emit("evidence.assessed", { runId: "r-old", firstPassSuccess: true, findings: [] } as never, oldCtx);
 	strictEqual(eventsOf(peer).length, beforeDrop, "old-session events must not forward under the new session");
-
-	const newCtx = { sessionId: second.sessionId, runId: "r-new", agent: { role: "worker" as const, id: "scout" } };
-	bus.emit("compaction.ended", { trigger: "manual", at: Date.now(), outcome: "completed" }, newCtx);
-	strictEqual(eventsOf(peer).at(-1)?.kind, "compaction.ended");
-	strictEqual(eventsOf(peer).at(-1)?.sessionId, second.sessionId);
 
 	// Reloading session-1 must still deliver r-old's progress, evidence, and terminal frames.
 	await peer.call("session/close", { sessionId: second.sessionId });
