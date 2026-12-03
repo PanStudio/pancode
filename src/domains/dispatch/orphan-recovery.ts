@@ -24,7 +24,7 @@ import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
 export interface RemoteOrphanTarget {
 	runId: string;
 	nodeId: string;
-	pid: number | null;
+	pid: number;
 	processGroupId: number | null;
 }
 
@@ -168,11 +168,11 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			Number.isFinite(journalSeenAt) && !(journalSeenAt <= rowSeenAt)
 				? new Date(journalSeenAt).toISOString()
 				: (row.heartbeatAt ?? row.startedAt);
-		if (row.node?.kind === "ssh" && (row.remoteProcessGroupId != null || row.remotePid != null)) {
+		if (row.node?.kind === "ssh" && row.remotePid != null) {
 			remoteOrphans.push({
 				runId: row.id,
 				nodeId: row.node.id,
-				pid: row.remotePid ?? null,
+				pid: row.remotePid,
 				processGroupId: row.remoteProcessGroupId ?? null,
 			});
 		}

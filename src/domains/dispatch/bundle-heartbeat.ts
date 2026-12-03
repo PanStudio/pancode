@@ -141,6 +141,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 			if (run.awaitingOperator === true || run.isDetached?.() === true) {
 				// The orchestrator is the live party (awaiting operator or reattaching a detached remote worker);
 				// keep the row fresh and unclassified so the stall watchdog never kills it during reconnect.
+				if (row.pid !== process.pid) heartbeatTransitionPending = true;
 				rt.runs.ledger.update(run.runId, {
 					status: "running",
 					pid: process.pid,

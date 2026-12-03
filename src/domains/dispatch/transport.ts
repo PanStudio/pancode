@@ -337,14 +337,16 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const promise = worker.promise.then(async (result) => {
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
 				const preStartFailure = unrequested && remote.pid === null && (result.exitCode === 255 || result.signal !== null);
-				const linkLost =
+				const linkLostPid =
 					unrequested &&
 					remote.pid !== null &&
-					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")));
+					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")))
+						? remote.pid
+						: null;
 
 				let lastAttachErr = "";
 				let confirmedResult: SpawnedWorkerResult | null = null;
-				if (linkLost && detach !== undefined && remote.attestation !== null) {
+				if (linkLostPid !== null && detach !== undefined && remote.attestation !== null) {
 					detachedReconnecting = true;
 					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
@@ -429,36 +431,38 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					detachedReconnecting = false;
 				}
 
-				if (confirmedResult === null && linkLost && !abortedByHost) killRemote();
+				if (confirmedResult === null && linkLostPid !== null && !abortedByHost) killRemote();
 				settled = true;
 				pendingSends.length = 0;
 				handoffEvents(null);
 				if (confirmedResult !== null) return confirmedResult;
 				const failure = await remoteCleanup;
 				// After verified kill, remove the dead worker's spool via --reap (uses remote pancodeStateDir).
-				if (linkLost && detach !== undefined && failure === null && remote.pid !== null) {
+				if (linkLostPid !== null && detach !== undefined && failure === null) {
 					await reapRemoteOrphan(
 						node,
-						{ runId: detach.runId, nodeId: node.id, pid: remote.pid, processGroupId: remote.processGroupId },
+						{ runId: detach.runId, nodeId: node.id, pid: linkLostPid, processGroupId: remote.processGroupId },
 						sshBinary,
 					);
 				}
-				if (!failure && !preStartFailure && (!linkLost || abortedByHost)) return result;
+				const isLinkLoss = linkLostPid !== null && !abortedByHost;
+				if (!failure && !preStartFailure && !isLinkLoss) return result;
 				const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
-				const isLinkLoss = linkLost && !abortedByHost;
-				const note = isLinkLoss
-					? `[worker] SSH link to node '${node.id}' (${node.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`
+				const [channelFailure, note] = isLinkLoss
+					? [
+							"ssh_link" as const,
+							`[worker] SSH link to node '${node.id}' (${node.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
+						]
 					: preStartFailure
-						? `[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`
-						: `[worker] ${failure}`;
+						? [
+								"ssh_connect" as const,
+								`[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`,
+							]
+						: [undefined, `[worker] ${failure}`];
 				return {
 					...result,
 					exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-					...(isLinkLoss
-						? { channelFailure: result.channelFailure ?? ("ssh_link" as const) }
-						: preStartFailure
-							? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) }
-							: {}),
+					...(channelFailure !== undefined ? { channelFailure: result.channelFailure ?? channelFailure } : {}),
 					...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
 					stderrTail: [result.stderrTail, isLinkLoss ? lastAttachErr : "", note].filter(Boolean).join("\n"),
 				};

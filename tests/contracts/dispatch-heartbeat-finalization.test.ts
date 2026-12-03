@@ -256,9 +256,12 @@ it("excludes a host suspend gap without mutating getter-only heartbeat stamps (p
 	}
 });
 
-it("keeps a detached reconnecting remote worker alive through the stall watchdog", async (t) => {
+it("keeps a detached reconnecting remote worker alive through the stall watchdog and persists pid vouch to disk", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
+	const stateDir = process.env.PANCODE_STATE_DIR;
+	ok(stateDir);
 	const controlled = controlledWorker();
+	controlled.worker.pid = 999_999;
 	let detached = true;
 	controlled.worker.isDetached = () => detached;
 	let monotonic = 0;
@@ -273,7 +276,21 @@ it("keeps a detached reconnecting remote worker alive through the stall watchdog
 	await bundle.extension.start();
 	try {
 		const run = await bundle.contract.dispatch(request);
-		for (let sec = 1; sec <= 30; sec += 1) {
+		monotonic = 1_000;
+		t.mock.timers.tick(1_000);
+		// Must persist pid: process.pid to runs.json after one tick so a sibling PanCode's startup recovery cannot reap it.
+		await waitFor(() => {
+			try {
+				const rows = JSON.parse(readFileSync(join(stateDir, "runs.json"), "utf8")) as Array<{
+					id: string;
+					pid: number | null;
+				}>;
+				return rows.find((row) => row.id === run.runId)?.pid === process.pid;
+			} catch {
+				return false;
+			}
+		});
+		for (let sec = 2; sec <= 30; sec += 1) {
 			monotonic = sec * 1_000;
 			t.mock.timers.tick(1_000);
 		}

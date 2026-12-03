@@ -593,9 +593,9 @@ async function main(): Promise<number> {
 	// The failure surfaces inside an event sink; abort after it unwinds.
 	// The worker's own lane failed, not its parent: the stop is internal, never parent_cancel (FL-9).
 	onStdoutFailure(() => queueMicrotask(() => abortOnce("internal")));
-	let signalReceived = false;
+	const signalAbort = new AbortController();
 	const onSignal = (signal: NodeJS.Signals): void => {
-		signalReceived = true;
+		signalAbort.abort();
 		// #425: a signal abort must leave its route in the worker's own diagnostics.
 		process.stderr.write(`[worker] ${signal} received; aborting run\n`);
 		abortOnce();
@@ -614,30 +614,21 @@ async function main(): Promise<number> {
 		runSettled = true;
 		if (forceExit !== null) clearTimeout(forceExit);
 		stopHeartbeat();
-		process.off("SIGINT", onSignal);
-		process.off("SIGTERM", onSignal);
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) {
 			const msg = `[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`;
 			if (channelDetached) detachSpool?.appendStderr(msg);
 			else process.stderr.write(msg);
 		}
-		const keepForAttach = !capFired && !signalReceived && (channelDetached || configureStdoutSpool());
+		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
 		detachSpool?.finish(finalExitCode, keepForAttach);
 		if (keepForAttach && detachSpool !== null) {
 			const remainingMs =
 				detachedSinceAt !== null ? Math.max(0, detachedCapMs - (performance.now() - detachedSinceAt)) : detachedCapMs;
-			const waitAbort = new AbortController();
-			const onWaitSignal = () => waitAbort.abort();
-			process.on("SIGINT", onWaitSignal);
-			process.on("SIGTERM", onWaitSignal);
-			try {
-				await detachSpool.waitForAttachOrExpire(remainingMs, waitAbort.signal);
-			} finally {
-				process.off("SIGINT", onWaitSignal);
-				process.off("SIGTERM", onWaitSignal);
-			}
+			await detachSpool.waitForAttachOrExpire(remainingMs, signalAbort.signal);
 		}
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
 	}
 }
 
