@@ -497,14 +497,11 @@ function attachWorkerChannel(
 		child.stdin.write(`${JSON.stringify(initialFrame)}\n`, (error) => {
 			if (error) failChannel("spec", error.message, "write-failed", error);
 		});
-		if (attach === undefined) {
-			startAnnounceDeadline();
-		} else {
-			startAnnounceDeadline(
-				true,
-				`reattach attempt timed out waiting for worker response (${opts?.announceDeadlineMs ?? 15_000} ms)`,
-			);
-		}
+		startAnnounceDeadline(
+			attach === undefined
+				? undefined
+				: `reattach attempt timed out waiting for worker response (${opts?.announceDeadlineMs ?? 15_000} ms)`,
+		);
 	}
 
 	function handleBulkLine(line: string, bytes: number): void {

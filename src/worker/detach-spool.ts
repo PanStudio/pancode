@@ -241,6 +241,12 @@ export function openWorkerDetachSpool(opts: {
 		bulkFd = null;
 		stderrFd = null;
 	};
+	const appendStderr = (text: string): void => {
+		if (broken || stderrFd === null || text.length === 0) return;
+		try {
+			writeAll(stderrFd, text);
+		} catch {}
+	};
 
 	return {
 		dir: paths.dir,
@@ -249,25 +255,15 @@ export function openWorkerDetachSpool(opts: {
 			try {
 				writeAll(bulkFd, line);
 			} catch (error) {
+				appendStderr(
+					`[worker] detach spool bulk write failed: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
 				broken = true;
-				if (stderrFd !== null) {
-					try {
-						writeAll(
-							stderrFd,
-							`[worker] detach spool bulk write failed: ${error instanceof Error ? error.message : String(error)}\n`,
-						);
-					} catch {}
-				}
 				closeFds();
 				opts.onSpoolError?.(error, paths.dir);
 			}
 		},
-		appendStderr(text: string): void {
-			if (broken || stderrFd === null || text.length === 0) return;
-			try {
-				writeAll(stderrFd, text);
-			} catch {}
-		},
+		appendStderr,
 		touchHeartbeat(): void {
 			if (!broken) touchMtime(paths.meta);
 		},
@@ -312,30 +308,9 @@ export function openWorkerDetachSpool(opts: {
 					signal ? { signal } : undefined,
 				).catch(() => undefined);
 			}
-			if (existsSync(paths.dir)) rmSync(paths.dir, { recursive: true, force: true });
+			rmSync(paths.dir, { recursive: true, force: true });
 		},
 	};
-}
-
-function parseAttachRequest(line: string) {
-	const p = parseJsonObject(line);
-	if (p === null) return null;
-	const fromSeq = typeof p.fromSeq === "number" ? p.fromSeq : 0;
-	const fromControlSeq = typeof p.fromControlSeq === "number" ? p.fromControlSeq : 0;
-	if (
-		p.type !== "attach" ||
-		typeof p.runId !== "string" ||
-		!DETACH_RUN_ID_RE.test(p.runId) ||
-		typeof p.token !== "string" ||
-		!DETACH_TOKEN_RE.test(p.token) ||
-		!Number.isSafeInteger(fromSeq) ||
-		fromSeq < 0 ||
-		!Number.isSafeInteger(fromControlSeq) ||
-		fromControlSeq < 0
-	) {
-		return null;
-	}
-	return { runId: p.runId, token: p.token, fromSeq, fromControlSeq };
 }
 
 /**
@@ -353,17 +328,31 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	};
 	const first = await lines.next();
 	if (first.done) return refuse("missing handshake on stdin");
-	const req = parseAttachRequest(first.value);
-	if (req === null) return refuse("invalid handshake");
-	const paths = spoolPaths(req.runId, stateDir);
+	const p = parseJsonObject(first.value);
+	const fromSeq = typeof p?.fromSeq === "number" ? p.fromSeq : 0;
+	const fromControlSeq = typeof p?.fromControlSeq === "number" ? p.fromControlSeq : 0;
+	if (
+		p?.type !== "attach" ||
+		typeof p.runId !== "string" ||
+		!DETACH_RUN_ID_RE.test(p.runId) ||
+		typeof p.token !== "string" ||
+		!DETACH_TOKEN_RE.test(p.token) ||
+		!Number.isSafeInteger(fromSeq) ||
+		fromSeq < 0 ||
+		!Number.isSafeInteger(fromControlSeq) ||
+		fromControlSeq < 0
+	) {
+		return refuse("invalid handshake");
+	}
+	const { runId, token } = p;
+	const paths = spoolPaths(runId, stateDir);
+	let meta: SpoolMeta | null = null;
 	try {
 		assertOwnedSpoolDir(paths.dir);
-	} catch {
-		return refuse(`no spool found for run '${req.runId}'`);
-	}
-	const meta = readMeta(paths.meta);
-	if (meta === null) return refuse(`no spool found for run '${req.runId}'`);
-	if (!tokensMatch(req.token, meta.tokenSha256)) return refuse("invalid token");
+		meta = readMeta(paths.meta);
+	} catch {}
+	if (meta === null) return refuse(`no spool found for run '${runId}'`);
+	if (!tokensMatch(token, meta.tokenSha256)) return refuse("invalid token");
 
 	const inboxFd = openSync(paths.inbox, APPEND_FLAGS, 0o600);
 	touchMtime(paths.inbox);
@@ -393,12 +382,12 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	});
 	const drainBulk = createLineTail(paths.bulk, (line) => {
 		seenSeq += 1;
-		if (seenSeq > req.fromSeq && !stdoutBroken) process.stdout.write(`${line}\n`);
+		if (seenSeq > fromSeq && !stdoutBroken) process.stdout.write(`${line}\n`);
 	});
 	const drainStderr = createLineTail(paths.stderr, (line) => {
 		if (isControlLine(line)) {
 			seenControlSeq += 1;
-			if (seenControlSeq > req.fromControlSeq) process.stderr.write(`${line}\n`);
+			if (seenControlSeq > fromControlSeq) process.stderr.write(`${line}\n`);
 			return;
 		}
 		process.stderr.write(`${line.startsWith(WORKER_DETACH_EXITED_MARKER) ? ` ${line}` : line}\n`);
@@ -407,8 +396,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		touchMtime(paths.inbox);
 		const latest = readMeta(paths.meta);
 		if (latest === null) return;
-		const age = mtimeAgeMs(paths.meta);
-		if (latest.state === "exited" || (age !== null && age <= WORKER_HEARTBEAT_FRESH_MS)) {
+		if (latest.state === "exited" || (mtimeAgeMs(paths.meta) ?? Number.POSITIVE_INFINITY) <= WORKER_HEARTBEAT_FRESH_MS) {
 			emitControlFrame({ kind: "heartbeat" });
 		}
 	};
@@ -428,8 +416,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			drainBulk();
 			drainStderr();
 			const latest = readMeta(paths.meta);
-			if (latest === null)
-				return finish(ATTACH_EXIT_SPOOL_GONE, `detached worker spool for run '${req.runId}' disappeared`);
+			if (latest === null) return finish(ATTACH_EXIT_SPOOL_GONE, `detached worker spool for run '${runId}' disappeared`);
 			if (latest.state === "exited") {
 				const exitCode = latest.exitCode ?? 1;
 				await finish(exitCode);
