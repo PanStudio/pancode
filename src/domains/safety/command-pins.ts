@@ -6,7 +6,7 @@ import { parseShellScript, staticWordValue } from "./shell-syntax.js";
 
 /** Names the shell sets, rewrites or reads for its own behaviour: an assignment to one proves nothing a later reference sees. */
 const UNPINNABLE_NAME =
-	/^(?:BASH\w*|CDPATH|DIRSTACK|ENV|EUID|FUNCNAME|GLOBIGNORE|GROUPS|HIST\w*|IFS|LINENO|OLDPWD|OPTARG|OPTIND|PATH|PIPESTATUS|PPID|PROMPT_COMMAND|PS[0-4]|PWD|RANDOM|REPLY|SECONDS|SHELLOPTS|SRANDOM|TMPDIR|UID|_)$/u;
+	/^(?:BASH\w*|CDPATH|DIRSTACK|ENV|EUID|FUNCNAME|GLOBIGNORE|GROUPS|HIST\w*|IFS|LINENO|OLDPWD|OPTARG|OPTIND|PATH|PIPESTATUS|PPID|PROMPT_COMMAND|PS[0-4]|PWD|RANDOM|REPLY|SECONDS|SHELLOPTS|SRANDOM|UID|_)$/u;
 
 /**
  * The text a pinned value may be built from: nothing in it quotes, splits, globs, comments, expands, opens a tilde or
@@ -32,6 +32,12 @@ interface PinTemp {
 interface PinValue {
 	fresh: string;
 	failed: string;
+}
+
+/** A pin recorded in the command, with the offset after its assignment and whether it was exported. */
+interface PinnedEntry extends PinValue {
+	from: number;
+	exported: boolean;
 }
 
 /** The leading pins of a command, and the text they apply to. */
@@ -95,24 +101,32 @@ const UNPINNED_COMMANDS: ReadonlySet<string> = new Set([
 	"ln",
 ]);
 
+/** Every simple command of one pipeline, nested substitutions included; null when one of those does not parse. */
+function pipelineCommands(pipeline: ShellPipeline, depth = 0): ShellSimpleCommand[] | null {
+	const commands: ShellSimpleCommand[] = [];
+	for (const command of pipeline.commands) {
+		commands.push(command);
+		for (const word of commandWords(command)) {
+			for (const part of word.parts) {
+				if (part.kind !== "command") continue;
+				const inner = parseShellScript(part.script, depth + 1);
+				const nested = inner === null ? null : scriptCommands(inner, depth + 1);
+				if (nested === null) return null;
+				commands.push(...nested);
+			}
+		}
+	}
+	return commands;
+}
+
 /** Every simple command of a script, nested substitutions included; null when one of those does not parse. */
-function scriptCommands(script: ShellScript, from = 0, depth = 0): ShellSimpleCommand[] | null {
+function scriptCommands(script: ShellScript, depth = 0): ShellSimpleCommand[] | null {
 	const commands: ShellSimpleCommand[] = [];
 	for (const item of script.items) {
 		for (const pipeline of item.andOr.pipelines) {
-			for (const command of pipeline.commands) {
-				if (command.end <= from) continue;
-				commands.push(command);
-				for (const word of commandWords(command)) {
-					for (const part of word.parts) {
-						if (part.kind !== "command") continue;
-						const inner = parseShellScript(part.script, depth + 1);
-						const nested = inner === null ? null : scriptCommands(inner, 0, depth + 1);
-						if (nested === null) return null;
-						commands.push(...nested);
-					}
-				}
-			}
+			const nested = pipelineCommands(pipeline, depth);
+			if (nested === null) return null;
+			commands.push(...nested);
 		}
 	}
 	return commands;
@@ -179,46 +193,74 @@ export function commandAssignments(command: string): Array<{ name: string; text:
 	return found;
 }
 
-/** What can run after the pins without changing, hiding or misplacing what they hold. */
-function pinsHold(commands: ReadonlyArray<ShellSimpleCommand>, pins: ReadonlyMap<string, PinValue>): boolean {
+function isUnquotedTilde(word: ShellWord): boolean {
+	const first = word.parts[0];
+	return (
+		first?.kind === "literal" &&
+		!first.quoted &&
+		(first.text.startsWith("~/") || (first.text === "~" && word.parts.length === 1))
+	);
+}
+
+/** What can run beside pins without changing, hiding or misplacing what they hold, or reading a pin before it ran. */
+function pinsHold(
+	pipelines: ReadonlyArray<{ start: number; commands: ReadonlyArray<ShellSimpleCommand> }>,
+	pins: ReadonlyMap<string, PinnedEntry>,
+): boolean {
 	const names = [...pins.keys()];
+	const homePin = pins.get("HOME");
 	// A pin whose value a failed mktemp moves is not a fixed word.
 	const lookup = (name: string): string | undefined => {
 		const pin = pins.get(name);
 		return pin !== undefined && pin.fresh === pin.failed && !pin.fresh.includes("$") ? pin.fresh : undefined;
 	};
-	for (const command of commands) {
-		if (command.assignments.some(({ name }) => name === "IFS" || pins.has(name))) return false;
-		const words = commandWords(command);
-		for (const word of words) {
-			if (word.parts.some((part) => part.kind === "opaque")) return false;
-			// A reference spelled as data (`'$H'`, `\\$H`) is not one the shell expands, yet a raw-text reading of the
-			// line would put the pin there.
-			const literal = word.parts.map((part) => (part.kind === "literal" ? part.text : "\0")).join("");
-			if (names.some((name) => spellsReference(literal, name))) return false;
-			const value = staticWordValue(word, lookup);
-			if (value !== null && CODE_RUNNERS.has(path.basename(value))) return false;
+	for (const { start, commands } of pipelines) {
+		for (const command of commands) {
+			if (command.assignments.some(({ name }) => name === "IFS" || pins.has(name))) return false;
+			for (const word of commandWords(command)) {
+				if (word.parts.some((part) => part.kind === "opaque")) return false;
+				if (homePin !== undefined && start < homePin.from && isUnquotedTilde(word)) return false;
+				if (
+					word.parts.some((part) => {
+						const pin = part.kind === "param" ? pins.get(part.name) : undefined;
+						return pin !== undefined && start < pin.from;
+					})
+				)
+					return false;
+				// A reference spelled as data (`'$H'`, `\\$H`) is not one the shell expands, yet a raw-text reading of the
+				// line would put the pin there.
+				const literal = word.parts.map((part) => (part.kind === "literal" ? part.text : "\0")).join("");
+				if (names.some((name) => spellsReference(literal, name))) return false;
+				const value = staticWordValue(word, lookup);
+				if (value !== null && CODE_RUNNERS.has(path.basename(value))) return false;
+			}
+			for (const redirect of command.redirects) {
+				const heredoc = redirect.heredoc;
+				if (heredoc === undefined) continue;
+				// A quoted body is data a raw-text reading may still put a pin in. An unquoted one expands as the shell
+				// reads it, and a `${NAME:=...}` or `${NAME=...}` there assigns the pin (or references it before its pin ran).
+				const spelled = heredoc.quoted
+					? (name: string) => spellsReference(heredoc.body, name)
+					: (name: string) => {
+							const pin = pins.get(name);
+							return (
+								(pin !== undefined && start < pin.from && spellsReference(heredoc.body, name)) ||
+								new RegExp(`\\$\\{${name}:?=`, "u").test(heredoc.body)
+							);
+						};
+				if (names.some(spelled)) return false;
+			}
+			const first = command.words[0];
+			if (first === undefined) continue;
+			const name = staticWordValue(first, lookup);
+			if (name === null) return false;
+			const program = path.basename(name);
+			if (UNPINNED_COMMANDS.has(program)) return false;
+			const args = command.words.slice(1).map((word) => staticWordValue(word, lookup));
+			if (program === "printf" && args.some((arg) => arg === null || arg.startsWith("-v"))) return false;
+			// `cp -s` plants links as `ln -s` does.
+			if (program === "cp" && args.some((arg) => arg === null || /^-[^-]*s|^--symbolic-link$/u.test(arg))) return false;
 		}
-		for (const redirect of command.redirects) {
-			const heredoc = redirect.heredoc;
-			if (heredoc === undefined) continue;
-			// A quoted body is data a raw-text reading may still put a pin in. An unquoted one expands as the shell
-			// reads it, and a `${NAME:=...}` or `${NAME=...}` there assigns the pin.
-			const spelled = heredoc.quoted
-				? (name: string) => spellsReference(heredoc.body, name)
-				: (name: string) => new RegExp(`\\$\\{${name}:?=`, "u").test(heredoc.body);
-			if (names.some(spelled)) return false;
-		}
-		const first = command.words[0];
-		if (first === undefined) continue;
-		const name = staticWordValue(first, lookup);
-		if (name === null) return false;
-		const program = path.basename(name);
-		if (UNPINNED_COMMANDS.has(program)) return false;
-		const args = command.words.slice(1).map((word) => staticWordValue(word, lookup));
-		if (program === "printf" && args.some((arg) => arg === null || arg.startsWith("-v"))) return false;
-		// `cp -s` plants links as `ln -s` does.
-		if (program === "cp" && args.some((arg) => arg === null || /^-[^-]*s|^--symbolic-link$/u.test(arg))) return false;
 	}
 	return true;
 }
@@ -228,6 +270,7 @@ interface PinStatement {
 	assignments: Array<{ name: string; value: ShellWord }>;
 	/** Plain assignments holding a substitution exit with its status, so an `&&` after one may skip what follows. */
 	canFail: boolean;
+	exported: boolean;
 }
 
 function pinStatement(pipeline: ShellPipeline): PinStatement | null {
@@ -239,6 +282,7 @@ function pinStatement(pipeline: ShellPipeline): PinStatement | null {
 		return {
 			assignments: command.assignments.map(({ name, value }) => ({ name, value })),
 			canFail: command.assignments.some((assignment) => assignment.value.parts.some((part) => part.kind === "command")),
+			exported: false,
 		};
 	}
 	const [head, ...rest] = command.words;
@@ -256,14 +300,14 @@ function pinStatement(pipeline: ShellPipeline): PinStatement | null {
 		];
 		assignments.push({ name: named[1], value: { parts, start: word.start + named[0].length, end: word.end } });
 	}
-	return { assignments, canFail: false };
+	return { assignments, canFail: false, exported: true };
 }
 
 /**
  * The exact `$(mktemp -d [-t] [TEMPLATE])` form: it prints a directory it just created, or nothing when it fails. Its
  * words may expand only fixed pins and TMPDIR.
  */
-function mktempPin(script: string, pins: ReadonlyMap<string, PinValue>, temp: PinTemp): PinValue | null {
+function mktempPin(script: string, pins: ReadonlyMap<string, PinnedEntry>, temp: PinTemp): PinValue | null {
 	const parsed = parseShellScript(script, 1);
 	const item = parsed?.items.length === 1 ? parsed.items[0] : undefined;
 	const pipeline = item !== undefined && !item.background ? item.andOr.pipelines : [];
@@ -283,10 +327,21 @@ function mktempPin(script: string, pins: ReadonlyMap<string, PinValue>, temp: Pi
 	const operands = relative ? rest.slice(1) : rest;
 	const template = operands[0];
 	if (operands.length > 1 || (relative && template === undefined)) return null;
-	if (template === undefined) return temp.dir === null ? null : { fresh: `${temp.dir}/tmp.XXXXXXXXXX`, failed: "" };
+	const pinnedTmp = pins.get("TMPDIR");
+	const effectiveDir =
+		pinnedTmp === undefined
+			? temp.dir
+			: pinnedTmp.fresh === pinnedTmp.failed &&
+					pinnedTmp.fresh.startsWith("/") &&
+					PIN_PLAIN.test(pinnedTmp.fresh) &&
+					(pinnedTmp.exported || process.env.TMPDIR !== undefined)
+				? pinnedTmp.fresh.replace(/(.)\/+$/u, "$1")
+				: null;
+	if (template === undefined)
+		return effectiveDir === null ? null : { fresh: `${effectiveDir}/tmp.XXXXXXXXXX`, failed: "" };
 	if (!PIN_PLAIN.test(template) || template.startsWith("-") || !/X{3,}$/u.test(template)) return null;
 	if (!relative) return { fresh: template, failed: "" };
-	return temp.dir === null || template.includes("/") ? null : { fresh: `${temp.dir}/${template}`, failed: "" };
+	return effectiveDir === null || template.includes("/") ? null : { fresh: `${effectiveDir}/${template}`, failed: "" };
 }
 
 /**
@@ -297,7 +352,7 @@ function mktempPin(script: string, pins: ReadonlyMap<string, PinValue>, temp: Pi
  */
 function pinWordValue(
 	word: ShellWord,
-	pins: ReadonlyMap<string, PinValue>,
+	pins: ReadonlyMap<string, PinnedEntry>,
 	statement: ReadonlySet<string>,
 	temp: PinTemp,
 ): { value: PinValue; mktemp: boolean } | null {
@@ -382,28 +437,34 @@ function pinTempDir(): PinTemp {
 }
 
 interface ReadPins {
-	pins: Map<string, PinValue>;
-	/** The offset where the commands the pins apply to start. */
-	rest: number;
+	pins: Map<string, PinnedEntry>;
 	/** The mktemp's statement heads an `&&` chain that ends the command, so nothing after it runs when it fails. */
 	guarded: boolean;
 }
 
-function readPins(command: string, script: ShellScript): ReadPins | null {
+function readPins(script: ShellScript): ReadPins | null {
 	// bash imports IFS from the environment, so a value from there may split any unquoted reference.
 	if (process.env.IFS !== undefined) return null;
 	const temp = pinTempDir();
-	const pins = new Map<string, PinValue>();
+	const pins = new Map<string, PinnedEntry>();
+	const otherPipelines: Array<{ start: number; commands: ShellSimpleCommand[] }> = [];
+	const recordOther = (pipeline: ShellPipeline): boolean => {
+		const first = pipeline.commands[0];
+		const commands = first === undefined ? null : pipelineCommands(pipeline);
+		if (first === undefined || commands === null) return false;
+		otherPipelines.push({ start: first.start, commands });
+		return true;
+	};
 	let mktemps = 0;
-	let rest: { item: number; pipeline: number } | null = null;
 	let conditional: number | null = null;
 	let made: { item: number; pipeline: number; canFail: boolean } | null = null;
-	outer: for (const [itemIndex, item] of script.items.entries()) {
-		if (item.background) {
-			rest = { item: itemIndex, pipeline: 0 };
-			break;
-		}
+	for (const [itemIndex, item] of script.items.entries()) {
 		const { pipelines, ops } = item.andOr;
+		if (item.background) {
+			if (!pipelines.every(recordOther)) return null;
+			continue;
+		}
+		let chainCanFail = false;
 		for (const [index, pipeline] of pipelines.entries()) {
 			const statement = pinStatement(pipeline);
 			const names = new Set(statement?.assignments.map(({ name }) => name));
@@ -417,17 +478,19 @@ function readPins(command: string, script: ShellScript): ReadPins | null {
 				if (read.mktemp) mktemp += 1;
 				resolved.push([name, read.value]);
 			}
+			const first = pipeline.commands[0];
 			if (statement === null || resolved.length !== statement.assignments.length) {
-				rest = { item: itemIndex, pipeline: index };
-				break outer;
+				if (!recordOther(pipeline)) return null;
+				chainCanFail = true;
+				continue;
 			}
-			if (names.size !== resolved.length || (index > 0 && ops[index - 1] === "||")) return null;
-			// After `&&` behind a statement that can fail, this one may never run while later statements do.
-			if (index > 0 && pipelines.slice(0, index).some((earlier) => pinStatement(earlier)?.canFail))
-				conditional = itemIndex;
+			if (names.size !== resolved.length || (index > 0 && ops[index - 1] === "||") || first === undefined) return null;
+			// After `&&` behind a command or fallible pin, this pin may never run while later statements do.
+			if (index > 0 && chainCanFail && conditional === null) conditional = itemIndex;
+			if (statement.canFail) chainCanFail = true;
 			mktemps += mktemp;
 			if (mktemp > 0) made = { item: itemIndex, pipeline: index, canFail: statement.canFail };
-			for (const [name, value] of resolved) pins.set(name, value);
+			for (const [name, value] of resolved) pins.set(name, { ...value, from: first.end, exported: statement.exported });
 		}
 	}
 	if (pins.size === 0 || mktemps > 1) return null;
@@ -442,20 +505,16 @@ function readPins(command: string, script: ShellScript): ReadPins | null {
 		chain !== undefined &&
 		made.pipeline < chain.pipelines.length - 1 &&
 		chain.ops.slice(made.pipeline).every((op) => op === "&&");
-	if (rest === null) return { pins, rest: command.length, guarded };
-	const first = script.items[rest.item]?.andOr.pipelines[rest.pipeline]?.commands[0];
-	if (first === undefined) return null;
-	const commands = scriptCommands(script, first.start);
-	return commands !== null && pinsHold(commands, pins) ? { pins, rest: first.start, guarded } : null;
+	return pinsHold(otherPipelines, pins) ? { pins, guarded } : null;
 }
 
 /** The text with each parsed reference to a pin, and each `~` a pinned HOME moves, replaced by one reading's value. */
 function renderPins(
 	text: string,
 	script: ShellScript,
-	from: number,
-	pins: ReadonlyMap<string, PinValue>,
+	pins: ReadonlyMap<string, PinnedEntry>,
 	guarded: boolean,
+	respectFrom: boolean,
 ): string[] {
 	const pinned = pins.get("HOME");
 	const home = pinned === undefined ? undefined : tildePin(pinned);
@@ -464,18 +523,17 @@ function renderPins(
 		for (const pipeline of item.andOr.pipelines) {
 			for (const command of pipeline.commands) {
 				for (const word of commandWords(command)) {
-					if (word.start < from) continue;
-					const first = word.parts[0];
 					if (
+						pinned !== undefined &&
 						home !== undefined &&
-						first?.kind === "literal" &&
-						!first.quoted &&
-						(first.text.startsWith("~/") || (first.text === "~" && word.parts.length === 1))
+						(!respectFrom || word.start >= pinned.from) &&
+						isUnquotedTilde(word)
 					)
 						edits.push({ start: word.start, end: word.start + 1, pin: home });
 					for (const part of word.parts) {
 						const pin = part.kind === "param" ? pins.get(part.name) : undefined;
-						if (part.kind === "param" && pin !== undefined) edits.push({ start: part.start, end: part.end, pin });
+						if (part.kind === "param" && pin !== undefined && (!respectFrom || part.start >= pin.from))
+							edits.push({ start: part.start, end: part.end, pin });
 					}
 				}
 			}
@@ -537,15 +595,15 @@ export function pinnedPancodeCommand(command: string): PancodePins {
 	// A raw-text candidate is not the command: it gets the command's pins, never pins of its own.
 	const unchanged: PancodePins = { readings: [command], apply: (text) => [text] };
 	const script = parseShellScript(command);
-	const read = script === null ? null : readPins(command, script);
+	const read = script === null ? null : readPins(script);
 	if (script === null || read === null) return unchanged;
 	return {
-		readings: renderPins(command, script, read.rest, read.pins, read.guarded),
+		readings: renderPins(command, script, read.pins, read.guarded, true),
 		apply: (text) => {
 			const parsed = parseShellScript(text);
 			return parsed === null
 				? renderPinsInText(text, read.pins, read.guarded)
-				: renderPins(text, parsed, 0, read.pins, read.guarded);
+				: renderPins(text, parsed, read.pins, read.guarded, false);
 		},
 	};
 }

@@ -495,7 +495,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(rewritten) &&
-				([...storeNames].some((name) => rewritten.includes(name)) || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(rewritten))
+				([...storeNames].some((name) => rewritten.includes(name)) ||
+					/^\$\{?(?:PANCODE_CONFIG_DIR|PANCODE_HOME\}?\/config|XDG_CONFIG_HOME\}?\/pancode)\}?\/?\*?$/u.test(rewritten))
 			);
 		}
 		const wildcard = target.search(/[*?[{]/u);
@@ -749,7 +750,7 @@ export function createEngineFloor(
 	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
 		const trees = ownedTrees;
-		const pins = command === null || gitOnly ? null : pinnedPancodeCommand(command);
+		const pins = command === null ? null : pinnedPancodeCommand(command);
 		const held = (
 			hit: { match: DamageControlMatch; source: SafetyPolicySource },
 			reasons: string[] = [],
@@ -767,13 +768,14 @@ export function createEngineFloor(
 			policySource: hit.source,
 			...(floorBasis !== undefined ? { floorBasis } : {}),
 		});
+		let ownedReadings: string[] | undefined;
 		if (command !== null) {
 			const decoded = [decodedAnsiCCommand(command), decodedLocaleQuoting(command)].filter(
 				(text): text is string => text !== null,
 			);
 			const commands = [...new Set([command, ...decoded])];
 			// Each decoded spelling gets its own pin reading: a pin read only from the text as written misses what `$'...'` spells.
-			const owned =
+			ownedReadings =
 				pins === null
 					? undefined
 					: [
@@ -786,7 +788,7 @@ export function createEngineFloor(
 				trees,
 				false,
 				gitOnly,
-				owned,
+				ownedReadings,
 				homes,
 			);
 			if (hit !== null) return held(hit);
@@ -807,8 +809,17 @@ export function createEngineFloor(
 				);
 			}
 		}
-		const floorCall = command === originalCommand ? call : { ...call, args: { ...call.args, command } };
-		const credentials = credentialReadHit(floorCall, callCwd, command);
+		const credentialHitFor = (readings: ReadonlyArray<string>, baseCall: ClassifierCall): YoloFloorHit | null => {
+			for (const reading of readings) {
+				const floorCall =
+					reading === originalCommand ? baseCall : { ...baseCall, args: { ...baseCall.args, command: reading } };
+				const hit = credentialReadHit(floorCall, callCwd, reading);
+				if (hit !== null) return hit;
+			}
+			return null;
+		};
+		const credentials =
+			command === null ? credentialReadHit(call, callCwd, null) : credentialHitFor(ownedReadings ?? [command], call);
 		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {
@@ -822,9 +833,10 @@ export function createEngineFloor(
 			);
 		}
 		for (const candidate of raw?.candidates ?? []) {
-			const read = credentialReadHit({ tool: ToolNames.Bash, args: { command: candidate } }, callCwd, candidate);
+			const candidateReadings = pins?.apply(candidate) ?? [candidate];
+			const read = credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
 			const hit =
-				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, pins?.apply(candidate)) ??
+				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
