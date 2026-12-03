@@ -53,6 +53,7 @@ import type {
 } from "./fleet-run-types.js";
 import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
+import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
 import { type FleetRunRecord, writeFleetRun, writeFleetRunSync } from "./state.js";
@@ -88,6 +89,24 @@ function preflightAgentStep(
 	return { step, costUpperBoundUsd: resolution.costUpperBoundUsd, nodeId: resolution.node.id };
 }
 
+/** The first builder in plan order owns the whole change, even if a later repair wrote a better report. */
+function keptWorkCommitMessage(
+	steps: ReadonlyArray<ExecutionPlanStep>,
+	runs: ReadonlyMap<string, StepRun>,
+	agents: ExecuteFleetRunInput["agents"],
+): string | null {
+	for (const step of steps) {
+		if (step.kind !== "agent" || step.executionRole !== "builder" || step.expectedResultContract !== "mutation-report")
+			continue;
+		const run = runs.get(step.id);
+		if (run === undefined) continue;
+		const contract = agents.getSpec(step.agentId)?.resultContract;
+		const authorship = contract?.kind === "mutation-report" ? resultContractAuthorship(contract, run.finalReport) : null;
+		return taskWorktreeCommitMessage({ task: step.task, partial: false, ...authorship });
+	}
+	return null;
+}
+
 /**
  * Run a compiled fleet plan to completion.
  *
@@ -112,30 +131,24 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 		remoteEligible: (input.settings?.fleet?.nodes?.length ?? 0) > 0,
 		onNotice: (text, kind) => input.onNotice?.(text, kind),
 	});
-	let recordWritten = false;
+	const keptRun = { runId: worktree.runId, recordWritten: false, commitMessage: `fleet ${input.playbookName}` };
 	let completedClean = false;
 	try {
-		const outcome = await executeFleetRunIn(input, {
-			root: worktree.path,
-			taskWorktree: worktree.runId,
-			onRecordWritten: () => {
-				recordWritten = true;
-			},
-		});
+		const outcome = await executeFleetRunIn(input, { root: worktree.path, taskWorktree: keptRun });
 		completedClean = outcome.cleanRun;
 		return outcome;
 	} finally {
 		// Only a run with a durable ledger record is resumable; a resumed run that ended before writing its own record
 		// restores the prior run's kept worktree instead of discarding it or advertising an unrecorded root id.
 		const resumeRootId =
-			!recordWritten && input.resume !== undefined
+			!keptRun.recordWritten && input.resume !== undefined
 				? input.resume.record.id
-				: recordWritten && !completedClean && input.stopped?.() === true
+				: keptRun.recordWritten && !completedClean && input.stopped?.() === true
 					? input.fleetRootId
 					: null;
 		const kept = keepFleetTaskWorktree(
 			worktree,
-			{ fleetRootId: input.fleetRootId, playbookName: input.playbookName, resumeRootId },
+			{ fleetRootId: input.fleetRootId, commitMessage: keptRun.commitMessage, resumeRootId },
 			(text, kind) => input.onNotice?.(text, kind),
 		);
 		if (kept !== null) input.onWorktreeKept?.(kept);
@@ -145,16 +158,8 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 /** Where a run executes: the checkout it was started in, or its task worktree. */
 interface FleetRunPlace {
 	root: string;
-	/** Run id of the task worktree `root` is, recorded so a resume continues there. */
-	taskWorktree?: string;
-	/** Called once the run's initial durable ledger record is on disk and resumable. */
-	onRecordWritten?: () => void;
-}
-
-async function writeInitialFleetRun(record: FleetRunRecord, place: FleetRunPlace): Promise<string> {
-	const digest = sha256Hex(await writeFleetRun(record));
-	place.onRecordWritten?.();
-	return digest;
+	/** State needed to keep the worktree even when the run throws. */
+	taskWorktree?: { runId: string; recordWritten: boolean; commitMessage: string };
 }
 
 async function executeFleetRunIn(input: ExecuteFleetRunInput, place: FleetRunPlace): Promise<FleetRunOutcome> {
@@ -293,14 +298,15 @@ async function runFleetHoldingWorkspace(
 		startedAt: new Date().toISOString(),
 		endedAt: null,
 		resumedFrom: input.resume?.record.id ?? null,
-		...(place.taskWorktree !== undefined ? { worktree: place.taskWorktree } : {}),
+		...(place.taskWorktree !== undefined ? { worktree: place.taskWorktree.runId } : {}),
 		...(input.intent !== undefined ? { intent: input.intent } : {}),
 		steps: [...replayed].map(([stepId, result]) => ({ stepId, result })),
 	};
 	// The digest of the last root record bytes this run wrote, which the final
 	// journal line names.
 	let sealed = false;
-	let manifestDigest = await writeInitialFleetRun(fleetRunRecord, place);
+	let manifestDigest = sha256Hex(await writeFleetRun(fleetRunRecord));
+	if (place.taskWorktree !== undefined) place.taskWorktree.recordWritten = true;
 	const writeManifest = async (): Promise<string> => {
 		if (sealed) return manifestDigest;
 		const digest = sha256Hex(await writeFleetRun(fleetRunRecord));
@@ -651,6 +657,10 @@ async function runFleetHoldingWorkspace(
 		}
 		await events.flush();
 		throw error;
+	} finally {
+		const kept = place.taskWorktree;
+		if (kept !== undefined)
+			kept.commitMessage = keptWorkCommitMessage(livePlan.steps, receiptsByStep, agents) ?? kept.commitMessage;
 	}
 	// A loop is judged by whether it converged, not attempt by attempt: a red
 	// verification that a later attempt fixed is the loop working as declared,

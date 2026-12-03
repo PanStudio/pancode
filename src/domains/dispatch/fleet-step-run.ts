@@ -19,6 +19,8 @@ import type { RunResult } from "./types.js";
  * this process carries its result; a replayed one is read back from its sealed run scope, cited by the step's digest.
  */
 export interface StepRun {
+	/** The terminal report, never a partial answer or one that failed its contract. */
+	finalReport: string | null;
 	runId: string;
 	digest: string;
 	agentId: string;
@@ -33,6 +35,10 @@ export interface StepRun {
 
 export function stepRunOf(result: RunResult): StepRun {
 	return {
+		finalReport:
+			result.output?.state === "final" && result.quality?.resultContract?.conformance !== "fail"
+				? result.output.text
+				: null,
 		runId: result.runId,
 		digest: result.digest,
 		agentId: result.agentId,
@@ -61,6 +67,10 @@ function replayedStepRun(runId: string, digest: string): StepRun | null {
 	// The run's folded spend keeps a measured subtotal its settled fact collapses to unknown once any call is (#434).
 	const usd = record.row.usd.fact;
 	return {
+		finalReport:
+			delivered?.output?.state === "final" && settled.quality?.resultContract?.conformance !== "fail"
+				? delivered.output.text
+				: null,
 		runId,
 		digest: settled.digest,
 		agentId: settled.agentId,
