@@ -78,7 +78,7 @@ export { projectMessage } from "./message-projection.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
 export { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "./recall-telemetry.js";
 export { firstTokenStallLimitMs } from "./retry.js";
-export type { TaskBoardSnapshot } from "./task-board.js";
+export type { TaskBoardMutation, TaskBoardMutationResult, TaskBoardSnapshot } from "./task-board.js";
 export { foldTaskBoard, taskBoardCounts } from "./task-board.js";
 export { renderTranscriptMarkdown } from "./transcript-export.js";
 export { activePath, extendsSnapshot, filterEntriesToActivePath, findLastEntry } from "./tree/active-path.js";

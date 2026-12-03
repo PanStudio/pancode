@@ -500,7 +500,9 @@ function applyMutation(
 		const to = pending[pending.indexOf(from) + mutation.by];
 		const other = to === undefined ? undefined : board.tasks[to];
 		if (target.status !== "pending" || to === undefined || other === undefined) {
-			return { error: `task ${target.id} has no pending task ${mutation.by < 0 ? "before" : "after"} it to trade places with` };
+			return {
+				error: `task ${target.id} has no pending task ${mutation.by < 0 ? "before" : "after"} it to trade places with`,
+			};
 		}
 		const tasks = [...board.tasks];
 		tasks[from] = other;

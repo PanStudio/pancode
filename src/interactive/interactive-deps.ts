@@ -24,7 +24,13 @@ import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetNodeSnapshot } from "../domains/scheduling/cluster.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
-import type { SessionContract, SessionEntry, TaskBoardSnapshot } from "../domains/session/index.js";
+import type {
+	SessionContract,
+	SessionEntry,
+	TaskBoardMutation,
+	TaskBoardMutationResult,
+	TaskBoardSnapshot,
+} from "../domains/session/index.js";
 import type { ShareArchiver } from "../domains/share/index.js";
 import type { SystemOne } from "../domains/system-one/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
@@ -157,6 +163,8 @@ export interface InteractiveDeps {
 	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
 	/** Live session task board for the footer tasks row and the /tasks overlay. */
 	getTaskBoard?: () => TaskBoardSnapshot | null;
+	/** The operator's own edit of the live board from the /tasks overlay: drop, reorder or add a step. */
+	editTaskBoard?: (mutation: TaskBoardMutation) => TaskBoardMutationResult;
 	/** Settled interview snapshots folded from the active session branch. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
 	/** The flow ledger, for labels a failed `/handoff` could not land in a session. */

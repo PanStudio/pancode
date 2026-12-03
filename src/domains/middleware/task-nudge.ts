@@ -25,6 +25,8 @@ const TASK_NUDGE_REGISTRATION_ID = "nudge.open-tasks";
 export interface CreateTaskNudgeRegistrationOptions {
 	/** Live board snapshot, or null when no board has been declared. */
 	getBoard: () => TaskBoardSnapshot | null;
+	/** The operator's board edits not yet told to the model, drained by the digest rule. */
+	takeOperatorEdits?: () => string[];
 }
 
 function openTasks(board: TaskBoardSnapshot): TaskBoardTask[] {
@@ -77,7 +79,7 @@ export function taskBoardDigest(board: TaskBoardSnapshot): string {
  * Keeps an open board in the model's view. A board lived only in the result of the call that changed it, so it left
  * the window on eviction and 23 of 26 overnight boards never changed after plan. One line states it at every turn
  * start, and again on a tool result once {@link STALE_BOARD_CALLS} calls have run without the board changing, with a
- * request to reconcile it. Both ride the uncached tail.
+ * request to reconcile it. An operator's edit of the board is told the same way, at once. All ride the uncached tail.
  */
 export function createTaskBoardDigestRegistration(
 	options: CreateTaskNudgeRegistrationOptions,
@@ -98,15 +100,27 @@ export function createTaskBoardDigestRegistration(
 			} catch {
 				return [];
 			}
-			if (board === null || openTasks(board).length === 0) return [];
+			const direct = input.hook === "turn_start" || input.metadata?.nested !== true;
+			// The board is shared: the operator's drop, reorder or added step reaches the model on the next turn start or
+			// tool result, whichever comes first, even when it closed the last open row.
+			const edits = board !== null && direct ? (options.takeOperatorEdits?.() ?? []) : [];
+			if (board === null || (openTasks(board).length === 0 && edits.length === 0)) return [];
 			const digest = taskBoardDigest(board);
+			if (edits.length > 0) {
+				seen = digest;
+				calls = 0;
+				const message = `${digest} The operator edited the board: ${edits.join("; ")}. Work the board as it now stands.`;
+				return input.hook === "turn_start"
+					? [{ kind: "inject_reminder", severity: "info", message }]
+					: [{ kind: "annotate_tool_result", severity: "info", message }];
+			}
 			if (input.hook === "turn_start" || input.toolName === ToolNames.Tasks || digest !== seen) {
 				seen = digest;
 				calls = 0;
 				return input.hook === "turn_start" ? [{ kind: "inject_reminder", severity: "info", message: digest }] : [];
 			}
 			// A nested gateway capability is the same call the outer occurrence reports.
-			if (input.metadata?.nested === true) return [];
+			if (!direct) return [];
 			calls += 1;
 			if (calls < STALE_BOARD_CALLS) return [];
 			calls = 0;

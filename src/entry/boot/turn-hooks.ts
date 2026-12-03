@@ -233,7 +233,12 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	// precedes the finish-contract advisory in effect order.
 	middlewareRegistrar.registerHook(createToolProseRegistration());
 	middlewareRegistrar.registerHook(createTaskNudgeRegistration({ getBoard: () => taskBoard.snapshot() }));
-	middlewareRegistrar.registerHook(createTaskBoardDigestRegistration({ getBoard: () => taskBoard.snapshot() }));
+	middlewareRegistrar.registerHook(
+		createTaskBoardDigestRegistration({
+			getBoard: () => taskBoard.snapshot(),
+			takeOperatorEdits: () => taskBoard.takeOperatorEdits(),
+		}),
+	);
 	const changesTree = sessionChangesTree(getCurrentSettings);
 	for (const registration of createExplorationNudgeRegistrations({
 		workspaceRoot: memoryWorkspaceRoot,

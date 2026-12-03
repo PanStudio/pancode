@@ -3,7 +3,13 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import type { SessionArtifact } from "../domains/session/session-artifacts.js";
-import type { SessionTaskHistoryBoard, TaskBoardSnapshot, TaskBoardTask } from "../domains/session/task-board.js";
+import type {
+	SessionTaskHistoryBoard,
+	TaskBoardMutation,
+	TaskBoardMutationResult,
+	TaskBoardSnapshot,
+	TaskBoardTask,
+} from "../domains/session/task-board.js";
 import {
 	observedTaskChecks,
 	taskBoardCounts,
@@ -58,7 +64,7 @@ function muted(text: string): string {
 
 /** Only an operator's task says whose it is; on the agent's own board every other row would repeat `agent`. */
 function taskOriginLabel(task: TaskBoardTask): string | null {
-	return task.origin === "user" ? `operator ${task.userTaskId ?? "unlinked"}` : null;
+	return task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null;
 }
 
 /**
@@ -73,6 +79,11 @@ function taskReadingRank(task: TaskBoardTask): number {
 	if (task.status === "cancelled") return 6;
 	const standing = taskCompletionStanding(task);
 	return standing === "unverified" ? 3 : standing === "claim only" ? 4 : 5;
+}
+
+/** A row the operator can still drop: not yet settled. */
+function taskIsLive(task: TaskBoardTask): boolean {
+	return task.status === "pending" || task.status === "active" || task.status === "blocked";
 }
 
 function tasksInReadingOrder(tasks: ReadonlyArray<TaskBoardTask>): TaskBoardTask[] {
@@ -581,6 +592,8 @@ export interface OpenTasksOverlayOptions {
 	onHandUserTask?: (id: string) => void;
 	onDoneUserTask?: (id: string) => void;
 	onDropUserTask?: (id: string) => void;
+	/** The operator's edit of the agent's live board: drop a row, reorder the pending ones, insert a step. */
+	onEditBoard?: (mutation: TaskBoardMutation) => TaskBoardMutationResult;
 	onOpenArtifact?: (path: string) => void;
 	requestRender?: () => void;
 	workspace?: string;
@@ -618,6 +631,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	/** The operator task `x` was pressed on once; the next `x` on it drops it. */
 	private armedDrop: string | null = null;
 	private addInput: Input | null = null;
+	/** The board task a typed step goes after; null while the field takes an operator inbox task. */
+	private insertAfter: string | null = null;
 	private status = "";
 	/**
 	 * The dock's fixed budget cut the board behind "… N more rows", so the
@@ -669,7 +684,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.layout = layout;
 		const pinned: string[] = [];
 		if (this.addInput) {
-			pinned.push("", fitRow(pancodeTheme().fg("sectionHeading", "New operator task"), safeWidth));
+			const heading = this.insertAfter ? `New step after ${this.insertAfter}` : "New operator task";
+			pinned.push("", fitRow(pancodeTheme().fg("sectionHeading", heading), safeWidth));
 			pinned.push(...this.addInput.render(safeWidth).map((line) => fitRow(line, safeWidth)));
 		}
 		if (this.status) pinned.push("", ...wrapTextWithAnsi(pancodeTheme().fg("warning", this.status), safeWidth));
@@ -777,6 +793,24 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.options.onOpenArtifact(selected.artifact.path);
 			return;
 		}
+		if (selected?.kind === "current") {
+			// The board is the agent's and the operator's both: these edits reach the model on its next tool result.
+			const { task } = selected;
+			const by = data === "K" || matchesKey(data, "shift+k") ? -1 : data === "J" || matchesKey(data, "shift+j") ? 1 : 0;
+			if (matchesKey(data, "i")) this.beginAdd(task.id);
+			else if (by !== 0) {
+				if (this.editBoard({ op: "move", id: task.id, by }, `Moved ${task.id}.`))
+					this.select(this.selectedIndex + by, rows.length);
+			} else if (matchesKey(data, "x") && taskIsLive(task)) {
+				if (armed !== task.id) {
+					this.armedDrop = task.id;
+					this.requestRender();
+					return;
+				}
+				this.editBoard({ op: "drop", id: task.id, reason: "dropped by the operator" }, `Dropped ${task.id}.`);
+			}
+			return;
+		}
 		if (selected?.kind !== "user") return;
 		if (matchesKey(data, "h")) this.mutateUserTask("handed", selected.task.id, this.options.onHandUserTask);
 		else if (matchesKey(data, "d")) this.mutateUserTask("done", selected.task.id, this.options.onDoneUserTask);
@@ -799,14 +833,22 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (this.addInput) return buildHint([{ key: "Enter", verb: "add" }], "back, keeps draft");
 		// Only the keys the selected row answers: Enter opens an artifact, and h, d and x act on operator tasks.
 		const selected = selectableRows(this.state())[this.selectedIndex];
-		if (this.armedDrop !== null && selected?.kind === "user" && selected.task.id === this.armedDrop)
+		if (
+			this.armedDrop !== null &&
+			(selected?.kind === "user" || selected?.kind === "current") &&
+			selected.task.id === this.armedDrop
+		)
 			return buildHint(confirmOnceRail("x", "remove", selected.task.title));
+		const current = selected?.kind === "current" && this.options.onEditBoard ? selected.task : null;
 		return buildHint([
 			{ key: GLYPH.upDown, verb: "select" },
 			...(this.windowRows > 0 ? [{ key: "PgUp/PgDn", verb: "page" }] : []),
 			{ key: "Tab", verb: "section" },
 			...(selected?.kind === "artifact" && this.options.onOpenArtifact ? [{ key: "Enter", verb: "view" }] : []),
 			{ key: "a", verb: keptTaskTitle ? "resume draft" : "add" },
+			...(current ? [{ key: "i", verb: "insert step" }] : []),
+			...(current?.status === "pending" ? [{ key: "J/K", verb: "reorder" }] : []),
+			...(current && taskIsLive(current) ? [{ key: "x", verb: "drop" }] : []),
 			...(selected?.kind === "user" && selected.task.status === "open" ? [{ key: "h", verb: "hand" }] : []),
 			...(selected?.kind === "user" && selected.task.status !== "done" && selected.task.status !== "dropped"
 				? [
@@ -884,12 +926,22 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		}
 	}
 
-	private beginAdd(): void {
-		if (!this.options.onAddUserTask) {
+	/** Apply the operator's edit to the live board; the status line says it landed and that the agent hears of it. */
+	private editBoard(mutation: TaskBoardMutation, landed: string): boolean {
+		const result = this.options.onEditBoard?.(mutation);
+		this.status =
+			result === undefined ? "Board edits are unavailable." : result.ok ? `${landed} The agent is told.` : result.message;
+		this.requestRender();
+		return result?.ok === true;
+	}
+
+	private beginAdd(insertAfter: string | null = null): void {
+		if (insertAfter === null && !this.options.onAddUserTask) {
 			this.status = "Operator task actions are unavailable.";
 			this.requestRender();
 			return;
 		}
+		this.insertAfter = insertAfter;
 		const input = new Input();
 		input.setValue(keptTaskTitle);
 		input.handleInput("\x1b[F");
@@ -901,11 +953,16 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 				return;
 			}
 			try {
-				this.options.onAddUserTask?.(title);
-				this.refreshUserTasks();
+				if (insertAfter !== null) {
+					const mutation: TaskBoardMutation = { op: "add", tasks: [title], after: insertAfter, origin: "user" };
+					if (!this.editBoard(mutation, "Step added.")) return;
+				} else {
+					this.options.onAddUserTask?.(title);
+					this.refreshUserTasks();
+					this.status = "Operator task added.";
+				}
 				this.addInput = null;
 				keptTaskTitle = "";
-				this.status = "Operator task added.";
 			} catch (error) {
 				this.status = error instanceof Error ? error.message : String(error);
 			}

@@ -271,7 +271,8 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		description:
 			"Session task board, shown live to the operator: the working structure for multi-step work, kept current as you work, not a report filed at the end. " +
 			"plan declares a titled board of small steps, each one thing you can finish and check (replaces any prior board); " +
-			"add appends steps the work reveals; drop cancels one the work made moot. start marks the one task you are on. " +
+			"add appends steps the work reveals, or with id inserts them after that task, as when one step splits; drop cancels one the work made moot. " +
+			"The operator can add, reorder and drop rows too, and you are told when they do: the board as it stands outranks your plan. start marks the one task you are on. " +
 			"done closes it with note = what you did and what you observed, failed or unrun checks named, as soon as that task's check is observed and before the next start. " +
 			"A done may share a model response with the next task's start and first work call, never with another done: " +
 			"several closed together are a report written after the fact, and a done for work or a check still to run is a prediction. " +
@@ -295,7 +296,9 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 					description: "Initial state for plan/add; use blocked plus note for proposals awaiting a decision.",
 				}),
 			),
-			id: Type.Optional(Type.String({ description: 'Task id like "t2", or operator id "u2" for pick.' })),
+			id: Type.Optional(
+				Type.String({ description: 'Task id like "t2"; for add, the task to insert after; operator id "u2" for pick.' }),
+			),
 			note: Type.Optional(
 				Type.String({
 					description: "Completion claim with failed/unrun checks (done), or reason (block, drop).",

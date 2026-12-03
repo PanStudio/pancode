@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createTaskBoardDigestRegistration } from "../../src/domains/middleware/task-nudge.js";
 import {
 	createTaskBoardStore,
 	foldSessionTaskHistory,
@@ -378,5 +379,33 @@ describe("task board done", () => {
 		strictEqual(first?.evidence, "14/16 failed; repeat requested");
 		deepStrictEqual(first && unverifiedTaskChecks(first), { failed: ["headless"], noRecordedPass: [] });
 		deepStrictEqual(store.historySnapshot(), history);
+	});
+	it("lets the operator drop, reorder and insert rows, and tells the model through the digest", async () => {
+		const board = createTaskBoardStore({ appendEntry: () => {} });
+		const tool = createTasksTool({ board });
+		await tool.run({ action: "plan", title: "Limiter", tasks: ["Clamp", "Backoff", "Docs"] });
+		// The agent splits a step: add with id inserts after that row.
+		await tool.run({ action: "add", id: "t1", tasks: ["Clamp tests"] });
+		const order = () => board.snapshot()?.tasks.map((task) => task.id);
+		deepStrictEqual(order(), ["t1", "t4", "t2", "t3"]);
+		strictEqual(board.apply({ op: "move", id: "t3", by: -1 }, "operator").ok, true);
+		strictEqual(board.apply({ op: "drop", id: "t4", reason: "dropped by the operator" }, "operator").ok, true);
+		strictEqual(board.apply({ op: "add", tasks: ["Changelog"], after: "t1", origin: "user" }, "operator").ok, true);
+		deepStrictEqual(order(), ["t1", "t5", "t4", "t3", "t2"]);
+		strictEqual(board.apply({ op: "move", id: "t1", by: -1 }, "operator").ok, false);
+		const digest = createTaskBoardDigestRegistration({
+			getBoard: () => board.snapshot(),
+			takeOperatorEdits: () => board.takeOperatorEdits(),
+		});
+		const told = digest.evaluate({ hook: "after_tool", toolName: "read" });
+		strictEqual(told[0]?.kind, "annotate_tool_result");
+		match(
+			told[0]?.kind === "annotate_tool_result" ? told[0].message : "",
+			/The operator edited the board: moved t3 earlier; pending order is now t1, t4, t3, t2; dropped t4 "Clamp tests"; added t5 "Changelog" after t1\./,
+		);
+		deepStrictEqual(digest.evaluate({ hook: "after_tool", toolName: "read" }), []);
+		// The operator's step outlives the agent's next plan.
+		await tool.run({ action: "plan", title: "Limiter v2", tasks: ["Rework"] });
+		deepStrictEqual(order(), ["t5", "t6"]);
 	});
 });
