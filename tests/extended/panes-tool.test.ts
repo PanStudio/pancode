@@ -849,6 +849,30 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 					errorMessage(await f.call({ action: "read", target: "server" })),
 					/no command or handoff pane matches 'server' \(it may have been closed\)/,
 				);
+
+				// Known-value masking (non-pattern env secret) applies to both exited detail and tail on read and wait.
+				const plainSecret = "plain-exit-9f3a7c21";
+				process.env.PANCODE_EXIT_TEST_API_KEY = plainSecret;
+				strictEqual((await f.call({ action: "open", command: "echo plain", name: "plain-exit" })).kind, "ok");
+				const plainSpec = readdirSync(runsDir).find((name) => name.endsWith(".json") && !name.endsWith(".record.json"));
+				ok(plainSpec !== undefined);
+				writeFileSync(
+					join(runsDir, `${plainSpec.slice(0, -".json".length)}.record.json`),
+					JSON.stringify({
+						outcome: "ran",
+						exitCode: 1,
+						detail: `exit detail ${plainSecret}`,
+						tail: `exit tail ${plainSecret}`,
+					}),
+					{ mode: 0o600 },
+				);
+				f.emitPaneGone("p2", { exited: true });
+				const plainWaitMsg = errorMessage(await f.call({ action: "wait", target: "plain-exit", match: "ready" }));
+				ok(plainWaitMsg.includes("exit detail ") && plainWaitMsg.includes("exit tail "));
+				strictEqual(plainWaitMsg.includes(plainSecret), false, "known-value secret must be masked in exited wait");
+				const plainReadOut = output(await f.call({ action: "read", target: "plain-exit" }));
+				ok(plainReadOut.includes("exit detail ") && plainReadOut.includes("exit tail "));
+				strictEqual(plainReadOut.includes(plainSecret), false, "known-value secret must be masked in exited read");
 			} finally {
 				if (prevSecret === undefined) delete process.env.PANCODE_EXIT_TEST_API_KEY;
 				else process.env.PANCODE_EXIT_TEST_API_KEY = prevSecret;
