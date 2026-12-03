@@ -341,13 +341,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		return next.meta;
 	}
 
-	function openExisting(
-		sessionId: string,
-		caller: "resume" | "switchBranch",
-		via: "resume" | "switch_branch",
-		parkReason: ParkReason,
-	): SessionMeta {
-		assertNotCreating(caller);
+	function openExisting(sessionId: string, via: "resume" | "switch_branch"): SessionMeta {
+		assertNotCreating(via === "resume" ? "resume" : "switchBranch");
 		if (state?.meta.id === sessionId) return presented(state.meta);
 		// Open the target before touching the current session or fencing an in-flight
 		// background close: resumeSessionState can throw (unsupported format version,
@@ -356,7 +351,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		const resumed = resumeSessionState(sessionId);
 		closingWriters.get(sessionId)?.fence();
 		const leafTurnId = resolveLeafOnOpen(resumed);
-		const prior = parkCurrent(parkReason);
+		const prior = parkCurrent(via === "resume" ? "resume_other" : "switch_branch");
 		if (prior) closeInBackground(prior);
 		context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
 		state = resumed.state;
@@ -468,7 +463,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (!state) throw new Error("session.flushAppends: no current session");
 			state.writer.flushAppends();
 		},
-		resume: (sessionId) => openExisting(sessionId, "resume", "resume", "resume_other"),
+		resume: (sessionId) => openExisting(sessionId, "resume"),
 		fork(parentTurnId, input) {
 			assertNotCreating("fork");
 			if (!state) throw new Error("session.fork: no current session to fork from");
@@ -546,7 +541,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state?.meta.id === id) return currentTurnId;
 			return snapshotForSession(id, state ? presented(state.meta) : null, currentTurnId).leafId;
 		},
-		switchBranch: (sessionId) => openExisting(sessionId, "switchBranch", "switch_branch", "switch_branch"),
+		switchBranch: (sessionId) => openExisting(sessionId, "switch_branch"),
 		switchTurn(turnId) {
 			if (!state) throw new Error("session.switchTurn: no current session");
 			void flushIfCurrent(state.meta.id);
