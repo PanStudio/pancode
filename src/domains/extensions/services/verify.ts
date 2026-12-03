@@ -27,7 +27,7 @@ import {
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
 	pathsNamedByCheck,
 } from "../../../tools/verify/catalog.js";
-import { measureDeclaredCheck } from "../../../tools/verify/measure.js";
+import { measureDeclaredCheck, validateMeasureMetric } from "../../../tools/verify/measure.js";
 import { resolveVerifyCall, sweepRunNames } from "../../../tools/verify/resolve.js";
 import { runProjectCheck } from "../../../tools/verify/scripts.js";
 import { type PancodeLaunch, type RunEnvPolicy, runEnv } from "./run-env.js";
@@ -312,8 +312,8 @@ export function createExtensionVerifyService(deps: ExtensionVerifyServiceDeps): 
 
 		async measure(id, metric, place = "workspace", scope) {
 			const name = checkId(id);
-			if (typeof metric !== "string" || metric.length === 0 || metric.length > 200)
-				return { ok: false, reason: "a metric is a non-empty key" };
+			const metricError = validateMeasureMetric(metric);
+			if (metricError !== null) return { ok: false, reason: metricError };
 			const { cwd, root } = await deps.resolvePlace(place);
 			const shellSandbox = sandbox(cwd);
 			const measured = await measureDeclaredCheck({

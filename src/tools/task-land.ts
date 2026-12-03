@@ -140,6 +140,11 @@ function configured(root: string, key: string): string | null {
 	return value.length > 0 ? value : null;
 }
 
+/** Recorded base commit of a task worktree branch from git config, or null when unset. */
+export function configuredBranchBase(root: string, branch: string): string | null {
+	return configured(root, `branch.${branch}.pancode-base`);
+}
+
 const PATHSPEC_BATCH = 256;
 
 function runIdOf(ref: string): string {
@@ -192,8 +197,7 @@ export function planTaskLand(input: {
 	if (tipLookup.status !== 0) throw new Error(`no branch ${branch} for task ${runId}`);
 	const tip = tipLookup.stdout.trim();
 	const destinationHead = git(root, ["rev-parse", "HEAD"]);
-	const base =
-		worktree?.base ?? configured(root, `branch.${branch}.pancode-base`) ?? git(root, ["merge-base", "HEAD", tip]);
+	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
 	const sourceBranch = worktree?.sourceBranch ?? configured(root, `branch.${branch}.pancode-source`) ?? undefined;
 	const refusals: string[] = [];
 

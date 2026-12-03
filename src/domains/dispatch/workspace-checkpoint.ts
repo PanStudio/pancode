@@ -12,7 +12,7 @@ export function workspaceCheckpointRef(kind: "loop" | "compete", identity: strin
 	return `refs/pancode/${kind}/${sha256Hex(identity)}`;
 }
 
-export interface WorkspaceSnapshot {
+export interface WorkspaceCommitSnapshot {
 	commit: string;
 	tree: string;
 }
@@ -21,7 +21,7 @@ export interface WorkspaceSnapshot {
  * Capture tracked and nonignored untracked state into a commit without modifying HEAD or the user's index.
  * When `ref` is supplied, pins the commit at that ref (idempotent if the ref already exists).
  */
-export function captureWorkspaceSnapshot(cwd: string, message: string, ref?: string): WorkspaceSnapshot {
+export function captureCommitSnapshot(cwd: string, message: string, ref?: string): WorkspaceCommitSnapshot {
 	const directory = mkdtempSync(join(tmpdir(), "pancode-checkpoint-index-"));
 	const env = buildSafeToolEnv({
 		GIT_INDEX_FILE: join(directory, "index"),
@@ -78,6 +78,6 @@ export function captureWorkspaceSnapshot(cwd: string, message: string, ref?: str
  * The immutable ref makes retries idempotent and keeps the object alive across GC. */
 export function captureWorkspaceCheckpoint(cwd: string, ref: string, message: string): string {
 	if (!/^refs\/pancode\/(loop|compete)\/[a-f0-9]{64}$/.test(ref)) throw new Error("invalid workspace checkpoint ref");
-	captureWorkspaceSnapshot(cwd, message, ref);
+	captureCommitSnapshot(cwd, message, ref);
 	return ref;
 }

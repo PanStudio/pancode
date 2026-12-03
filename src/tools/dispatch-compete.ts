@@ -10,7 +10,12 @@ import {
 	ledgerOutcomeOf,
 	openContestBoard,
 } from "../domains/agentives/index.js";
-import type { AbortReason, DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
+import type {
+	AbortReason,
+	DispatchContract,
+	DispatchRequest,
+	DispatchSelectRule,
+} from "../domains/dispatch/contract.js";
 import { packetProvenance } from "../domains/dispatch/evidence-packet.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import {
@@ -77,7 +82,6 @@ import {
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
 import type {
-	DispatchCompeteSelect,
 	DispatchCompeteSettings,
 	DispatchEnvelopeSettings,
 	DispatchResultForm,
@@ -203,7 +207,7 @@ function candidateGateFailure(
 }
 
 async function scoreCompeteCandidates(
-	select: DispatchCompeteSelect,
+	select: DispatchSelectRule,
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	candidateRuns: ReadonlyArray<CompletedRun>,
 	gate: {
@@ -347,7 +351,6 @@ function competeJudgeTieInputs(
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	candidateEvidence: Parameters<typeof buildCompeteJudgePacket>[1],
 	decisionSubjects: ReadonlyArray<RunGateSubjectRef>,
-	judgePacket: ReturnType<typeof buildCompeteJudgePacket>,
 ) {
 	const judgedPositions = scoreEval !== null ? scoreEval.bestPositions : worktrees.map((_, p) => p);
 	const judged = judgedPositions.map((p) => worktrees[p] as CandidateWorktree);
@@ -356,7 +359,7 @@ function competeJudgeTieInputs(
 	const judgeWorktrees = judged.map((worktree, idx) => ({ ...worktree, index: idx + 1 }));
 	const judgeEvidence = judgedPositions.map((p) => candidateEvidence[p] as (typeof candidateEvidence)[number]);
 	const judgeSubjects = judgedPositions.map((p) => decisionSubjects[p] as RunGateSubjectRef);
-	const activeJudgePacket = scoreEval !== null ? buildCompeteJudgePacket(judgeWorktrees, judgeEvidence) : judgePacket;
+	const activeJudgePacket = buildCompeteJudgePacket(judgeWorktrees, judgeEvidence);
 	const tiedTags = judged.map((worktree) => competeCandidateTag(worktree.index, worktree.member)).join(", ");
 	const tiePrefix =
 		scoreEval !== null
@@ -370,7 +373,10 @@ function competeMemberLedger(board: ContestBoard | null, worktree: CandidateWork
 	if (worktree.member !== undefined) {
 		const team = board.teamForSlot(worktree.index);
 		if (team === undefined) return {};
-		const task = team.tasks[worktree.member - 1] ?? team.tasks[0] ?? "t1";
+		const task = team.tasks[worktree.member - 1];
+		if (task === undefined) {
+			throw new Error(`compete slot ${worktree.index} team has no task for member ${worktree.member}`);
+		}
 		return { ledger: { id: team.ledger, collective: team.collective, task, slot: worktree.index } };
 	}
 	return {
@@ -977,7 +983,7 @@ export async function runCompete(
 							() => stop !== null,
 						)
 					: null;
-			const stoppedScore = compete.select !== undefined ? stoppedOutcome() : null;
+			const stoppedScore = stoppedOutcome();
 			if (stoppedScore !== null) return stoppedScore;
 			const scoreboard = scoreEval?.scoreboard;
 			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
@@ -1087,7 +1093,7 @@ export async function runCompete(
 					);
 			}
 			const { judgedPositions, judgeWorktrees, judgeEvidence, judgeSubjects, activeJudgePacket, tiePrefix } =
-				competeJudgeTieInputs(scoreEval, worktrees, candidateEvidence, decisionSubjects, judgePacket);
+				competeJudgeTieInputs(scoreEval, worktrees, candidateEvidence, decisionSubjects);
 			const judgeRequest = buildCompeteJudgeRequest({
 				base,
 				compete,

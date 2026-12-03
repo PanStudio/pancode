@@ -90,6 +90,23 @@ export function contestIsolationOf(
 	return "enforced";
 }
 
+/** Shared `winner=...` token for contest boards and `fleet view`. */
+export function formatVerdictWinner(verdict: { winner?: string; winnerMember?: number }): string | null {
+	return verdict.winner === undefined
+		? null
+		: `winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`;
+}
+
+/** Shared `scores=[...]` token for contest boards and `fleet view`. */
+export function formatVerdictScores(
+	scores: ReadonlyArray<{ member: string; teamMember?: number; value: number }> | undefined,
+): string | null {
+	if (scores === undefined || scores.length === 0) return null;
+	return `scores=[${scores
+		.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
+		.join(",")}]`;
+}
+
 /**
  * Coordinator-only summary of a contest, council, or review collective. Never sent to candidates, judges, or reviewers.
  * Surfaces `isolation: unenforced` explicitly whenever isolation is unenforced and never calls a collective "sealed".
@@ -121,17 +138,11 @@ function renderCollectiveBoard(
 	}
 	for (const verdict of view.verdicts) {
 		const parts = [`verdict ${verdict.id}: ${verdict.outcome}`, `cycle=${verdict.cycle}`];
-		if (verdict.winner) {
-			parts.push(`winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`);
-		}
+		const winner = formatVerdictWinner(verdict);
+		if (winner !== null) parts.push(winner);
 		parts.push(`packet=${verdict.packet.slice(0, 12)}`);
-		if (verdict.scores !== undefined && verdict.scores.length > 0) {
-			parts.push(
-				`scores=[${verdict.scores
-					.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
-					.join(",")}]`,
-			);
-		}
+		const scores = formatVerdictScores(verdict.scores);
+		if (scores !== null) parts.push(scores);
 		if (verdict.decisions.length > 0) {
 			parts.push(`decisions=[${verdict.decisions.map((d) => d.act).join(",")}]`);
 		}

@@ -18,7 +18,7 @@ import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
-import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck } from "./measure.js";
+import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 
 export interface MeasureCommitOptions {
 	root: string;
@@ -184,9 +184,8 @@ export async function measureCommitInCleanCheckout(
 	options: MeasureCommitOptions,
 ): Promise<MeasureDeclaredCheckOutcome> {
 	const { root, commit, check, metric, baseline, settings, signal } = options;
-	if (metric.length === 0 || metric.length > 200) {
-		return { ok: false, ran: false, reason: "a metric is a non-empty key" };
-	}
+	const metricError = validateMeasureMetric(metric);
+	if (metricError !== null) return { ok: false, ran: false, reason: metricError };
 	if (signal?.aborted) return { ok: false, ran: false, reason: "aborted" };
 	const canonicalRoot = realpathSync(root);
 	const ownPaths = resolveCheckOwnPaths(canonicalRoot, check, baseline, commit);

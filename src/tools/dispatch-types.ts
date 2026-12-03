@@ -3,7 +3,7 @@
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
-import type { DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchContract, DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -56,9 +56,6 @@ export interface DispatchReviewSettings {
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
 
-/** `resolved` is the operator-checkout check admission resolved, so candidates cannot redefine their own yardstick. */
-export type DispatchCompeteSelect = NonNullable<DispatchRequest["submissionSelect"]>;
-
 export interface DispatchCompeteSettings {
 	candidates: number;
 	/** Members per compete candidate team (1..4); omitted means 1 (single-worker candidate). */
@@ -66,7 +63,7 @@ export interface DispatchCompeteSettings {
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
 	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
-	select?: DispatchCompeteSelect;
+	select?: DispatchSelectRule;
 	judge?: { agent?: string; model?: string; connection?: string; node?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
@@ -96,7 +93,7 @@ export interface DispatchRunExecutionSnapshot {
 	readonly mode: DispatchMode;
 	readonly writers: 1 | undefined;
 	readonly envelope?: DispatchEnvelopeSettings;
-	readonly select?: DispatchCompeteSelect;
+	readonly select?: DispatchSelectRule;
 	readonly review: DispatchReviewSettings | undefined;
 	readonly compete: DispatchCompeteSettings | undefined;
 	readonly council: DispatchCouncilSettings | undefined;

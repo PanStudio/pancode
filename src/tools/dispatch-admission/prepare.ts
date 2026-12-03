@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { selectWorkerContext } from "../../domains/context/worker/select.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	councilJudgeAgentId,
@@ -56,12 +56,7 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type {
-	DispatchCompeteSelect,
-	DispatchEnvelopeSettings,
-	DispatchMode,
-	DispatchToolDeps,
-} from "../dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitLandCall,
@@ -102,7 +97,7 @@ function parseBatchSelect(
 	mode: DispatchMode,
 	review: unknown,
 	requests: ReadonlyArray<DispatchRequest>,
-): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
+): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
 	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
 	const worktreeBatch =
 		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);

@@ -28,7 +28,6 @@ export interface DerivationSource {
 export interface ClassifiedSubmission {
 	submission: SubmissionRecord;
 	classification: DerivationClass;
-	verified: boolean;
 	/** Earliest verified submission that established `reuse`, `derived` or `independent reproduction`. */
 	source?: DerivationSource;
 }
@@ -136,7 +135,6 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 		items.push({
 			submission: candidate,
 			classification,
-			verified,
 			...(source === undefined ? {} : { source }),
 		});
 		if (verified) {

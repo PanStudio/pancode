@@ -12,7 +12,7 @@
 import { readdirSync } from "node:fs";
 import { GLYPH } from "../core/glyphs.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { agentivesRoot } from "../domains/agentives/index.js";
+import { agentivesRoot, formatVerdictScores, formatVerdictWinner } from "../domains/agentives/index.js";
 import { wrapTextWithAnsi } from "../engine/tui-primitives.js";
 import type {
 	CollectivesSnapshot,
@@ -304,17 +304,11 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 	if (collective.verdicts.length > 0) {
 		lines.push(`verdicts (${collective.verdicts.length}):`);
 		for (const verdict of collective.verdicts) {
-			const winner =
-				verdict.winner !== undefined
-					? ` winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`
-					: "";
+			const winnerToken = formatVerdictWinner(verdict);
+			const winner = winnerToken !== null ? ` ${winnerToken}` : "";
 			const task = verdict.task !== undefined ? ` task=${verdict.task}` : "";
-			const scores =
-				verdict.scores !== undefined && verdict.scores.length > 0
-					? ` scores=[${verdict.scores
-							.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
-							.join(",")}]`
-					: "";
+			const scoresToken = formatVerdictScores(verdict.scores);
+			const scores = scoresToken !== null ? ` ${scoresToken}` : "";
 			const decisions =
 				verdict.decisions.length > 0 ? ` decisions=[${verdict.decisions.map((d) => `${d.id}:${d.act}`).join(",")}]` : "";
 			lines.push(

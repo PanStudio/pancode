@@ -30,13 +30,13 @@ import {
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
 import { AdmissionTimedOutError } from "./admission-error.js";
-import type { DispatchRequest } from "./contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { runHostVerification } from "./host-verification.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
-import { captureWorkspaceSnapshot } from "./workspace-checkpoint.js";
+import { captureCommitSnapshot } from "./workspace-checkpoint.js";
 
 /**
  * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
@@ -164,11 +164,9 @@ export function proposeFromSeat(
 	return { id: admitted.entry.id };
 }
 
-export type SubmissionSelectRule = NonNullable<DispatchRequest["submissionSelect"]>;
-
 export interface MeasureSubmissionSelectOptions {
 	root: string;
-	select: SubmissionSelectRule;
+	select: DispatchSelectRule;
 	commit: string;
 	baseline: string;
 	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
@@ -204,7 +202,7 @@ export interface SubmitFromSeatContext {
 	taskWorktree?: DispatchRequest["taskWorktree"];
 	candidateWorktree?: DispatchRequest["candidateWorktree"];
 	resolvedVerification?: DispatchRequest["resolvedVerification"];
-	select?: SubmissionSelectRule;
+	select?: DispatchSelectRule;
 	settings?: EffectiveSettings;
 	signal?: AbortSignal;
 }
@@ -232,7 +230,7 @@ export async function submitFromSeat(
 	}
 	const runId = seat.run ?? seat.attempt;
 	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
-	const snapshot = captureWorkspaceSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
+	const snapshot = captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
 	const facts = submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };

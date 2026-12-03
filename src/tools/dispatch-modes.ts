@@ -21,7 +21,7 @@ import {
 } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
-import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
@@ -43,13 +43,8 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type {
-	DispatchCompeteSelect,
-	DispatchEnvelopeSettings,
-	DispatchEnvelopeSummary,
-	DispatchToolDeps,
-} from "./dispatch-types.js";
-import { discardTaskLand, planTaskLand } from "./task-land.js";
+import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
@@ -431,7 +426,7 @@ function hasLocalBranch(gitCwd: string, branch: string): boolean {
 async function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
 	signal?: AbortSignal,
 ): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
@@ -453,14 +448,10 @@ async function recordBatchWorktreeSubmissions(
 			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
 			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
 			if (commit.length === 0) continue;
-			let base = worktree.base;
-			if (base === undefined || base.length === 0) {
-				try {
-					base = git(gitCwd, ["config", "--get", `branch.${worktree.branch}.pancode-base`]);
-				} catch {
-					base = undefined;
-				}
-			}
+			const base =
+				worktree.base !== undefined && worktree.base.length > 0
+					? worktree.base
+					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
 			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
 			const facts = submissionGitFacts(gitCwd, base, commit);
 			if (facts === null) continue;
@@ -563,7 +554,7 @@ export async function runBatch(
 	background: BackgroundSwitch,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
@@ -665,7 +656,7 @@ export async function runWriterLimitedBatch(
 	signal: AbortSignal | undefined,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");

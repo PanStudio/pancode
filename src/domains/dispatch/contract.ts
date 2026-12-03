@@ -87,6 +87,14 @@ export interface ResolvedVerificationCheck {
 		| { spec: DeclaredReproduce & { compare: { mode: "twice" } }; declaredCwd: string; referenceSha256?: never };
 }
 
+/** Host-measured scalar selection rule shared by compete and worktree parallel batches. */
+export interface DispatchSelectRule {
+	check: string;
+	metric: string;
+	direction: "min" | "max";
+	resolved: DeclaredCheck;
+}
+
 export interface DispatchRequest extends JobSpec {
 	/** Canonical outside Scout workspace, derived by admission rather than model-authored (#433). */
 	externalReadRoot?: string;
@@ -158,7 +166,7 @@ export interface DispatchRequest extends JobSpec {
 	 */
 	resolvedVerification?: ReadonlyArray<ResolvedVerificationCheck>;
 	/** Host-measured scalar objective for worktree batch submissions (settlement and mid-run). */
-	submissionSelect?: { check: string; metric: string; direction: "min" | "max"; resolved: DeclaredCheck };
+	submissionSelect?: DispatchSelectRule;
 	/**
 	 * Role of the first attempt, derived once by `execution-role.ts` and never inferred later, because it separates
 	 * builder, gate, reconnaissance and recovery route statistics. Never model-authored.
