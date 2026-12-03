@@ -50,6 +50,7 @@ function opList(): string {
 
 function revPartError(part: string): string | null {
 	if (part.startsWith("-")) return "starts with -";
+	if (part.includes(":")) return "contains ':' (to read a file at a revision use bash `git show <rev>:<path>`)";
 	if (!REV_PART.test(part)) return "has a character outside a ref name, hash, ~, ^ or @{n}";
 	return null;
 }

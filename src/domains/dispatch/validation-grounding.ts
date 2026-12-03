@@ -438,6 +438,13 @@ export function invalidatesQuality(grounding: ValidationGrounding): boolean {
 	return grounding.ungrounded.length > 0 && grounding.basis === "no-command-executed";
 }
 
+const WRITE_MODE_FLAG = /(?:^|\s)(?:--write|--fix(?:=\S+)?|--apply(?:-unsafe)?)(?=$|[\s,;)`"'])/u;
+const W_FLAG_FORMATTER = /\b(?:prettier|gofmt|goimports)\b.*(?:^|\s)-w(?=$|[\s,;)`"'])/u;
+
+function isWriteModeValidationClaim(name: string): boolean {
+	return WRITE_MODE_FLAG.test(name) || W_FLAG_FORMATTER.test(name);
+}
+
 /** One line naming what the run claimed and never ran, for the sealed outcome. */
 export function describeUngroundedValidations(grounding: ValidationGrounding): string {
 	const named = grounding.ungrounded.map((name) => JSON.stringify(name)).join(", ");
@@ -449,7 +456,9 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 	}
 	if (grounding.basis === "unattributable-status")
 		return `unattributable validation: this run claimed ${named} passed; it ran the check, but the command's exit status was not the check's (${grounding.grounded}/${grounding.claimed} claims grounded)`;
-	return grounding.basis === "no-command-executed"
-		? `unverifiable validation: this run claimed ${named} passed and executed no command at all (${grounding.grounded}/${grounding.claimed} claims grounded)`
-		: `unmatched validation: this run claimed ${named} passed; it did run commands, but none PanCode recognizes as that check (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+	if (grounding.basis === "no-command-executed")
+		return `unverifiable validation: this run claimed ${named} passed and executed no command at all (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+	if (grounding.ungrounded.length > 0 && grounding.ungrounded.every(isWriteModeValidationClaim))
+		return `unmatched validation: this run claimed ${named} passed; it ran a writing formatter (--write/--fix); it does not count as a check, run pnpm run lint (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+	return `unmatched validation: this run claimed ${named} passed; it did run commands, but none PanCode recognizes as that check (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 }

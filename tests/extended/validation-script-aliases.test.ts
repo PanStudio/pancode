@@ -284,6 +284,19 @@ it("marks a bash check run before a later edit stale-after-edit without dropping
 		effects.finish("bash-2", false);
 		const fresh = ground();
 		deepStrictEqual([fresh?.grounded, fresh?.basis], [1, "grounded"]);
+		// Write-mode formatter claims (--write/--fix) explain why they do not count as a check (270).
+		const writeMode = groundClaimedValidations({
+			contractKind: "mutation-report",
+			output: JSON.stringify({ validations: [{ name: "pnpm exec biome check --write src/a.ts", passed: true }] }),
+			executedCommands: new Set(),
+			executedCheckingCalls: 1,
+		});
+		ok(
+			writeMode &&
+				describeUngroundedValidations(writeMode).includes(
+					"ran a writing formatter (--write/--fix); it does not count as a check, run pnpm run lint",
+				),
+		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

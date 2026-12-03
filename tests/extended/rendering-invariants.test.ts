@@ -4106,6 +4106,12 @@ describe("tool classes", () => {
 			"  │ newText › NEW",
 			"  │ edit: oldText not found in src/a.ts.",
 		]);
+		const failedTask = rows(
+			settled("tasks", { action: "done", id: "t1", summary: "x" }, text('tasks: unknown key "summary"; use note'), {
+				isError: true,
+			}),
+		);
+		match(failedTask[0] ?? "", /tasks done task t1 ✗ failed$/u);
 	});
 
 	it("names a web row's host and path tail, never the whole URL, and states its format once", () => {

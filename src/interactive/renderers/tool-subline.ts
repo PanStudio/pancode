@@ -483,8 +483,10 @@ export function sublineParts(
 		status === "error";
 	const notRun = didNotRun(finished);
 	// A change the tool refused or failed to apply never landed, so the row
-	// must not read "edited" beside its error glyph.
+	// must not read "edited" or "completed" beside its error glyph.
 	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
+	const failedTask = !notRun && status === "error" && row.toolName === "tasks";
+	const failedTaskAction = failedTask && typeof row.args.action === "string" ? row.args.action.trim() : "";
 	const verb =
 		status === "forming" || status === "ready"
 			? sanitizeCallTargetText(row.toolName)
@@ -494,11 +496,15 @@ export function sublineParts(
 					: "not run"
 				: failedChange
 					? "edit failed"
-					: settled
-						? row.spec.verbs[1]
-						: stoppingCall(call)
-							? "stopping"
-							: row.spec.verbs[0];
+					: failedTask
+						? failedTaskAction
+							? `tasks ${sanitizeCallTargetText(failedTaskAction)}`
+							: "tasks"
+						: settled
+							? row.spec.verbs[1]
+							: stoppingCall(call)
+								? "stopping"
+								: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
 	// A call cut off before its arguments named a target still says which tool it was.
 	const object =
