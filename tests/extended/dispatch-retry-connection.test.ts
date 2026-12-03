@@ -624,7 +624,7 @@ describe("context overflow retry", () => {
 		});
 		await bundle.extension.start();
 		try {
-			const run = await bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir, connection: "primary" });
+			const run = await bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
 			const receipt = await run.finalPromise;
 			strictEqual(attempts, 2, "no-fleet retry must spawn attempt 2 instead of excluding local");
 			strictEqual(receipt.outcome, "succeeded");

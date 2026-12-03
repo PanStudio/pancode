@@ -288,7 +288,7 @@ export interface WorkerProcessOptions {
 	 */
 	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
 	/** Invoked on each parsed bulk, control, heartbeat or detach-exited frame for SSH reattach bookkeeping. */
-	onFrame?: (kind: "bulk" | "control" | "heartbeat" | "exited") => void;
+	onFrame?: (kind: "bulk" | "control" | "heartbeat" | "exited", exitCode?: number) => void;
 }
 
 /**
@@ -576,7 +576,8 @@ function attachWorkerChannel(
 				}
 				if (attach !== undefined && line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
 					stampHeartbeat();
-					opts?.onFrame?.("exited");
+					const code = Number.parseInt(line.slice(WORKER_DETACH_EXITED_MARKER.length).trim(), 10);
+					opts?.onFrame?.("exited", Number.isSafeInteger(code) ? code : 1);
 					return;
 				}
 				if (line.startsWith(WORKER_STDOUT_FAILURE_MARKER)) {

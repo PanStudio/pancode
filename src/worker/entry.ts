@@ -61,15 +61,7 @@ import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
-import {
-	disableStdoutSpool,
-	emitEvent,
-	exitAfterDrain,
-	isStdoutDetached,
-	onStdoutFailure,
-	setStdoutDetached,
-	setStdoutSpool,
-} from "../lib/worker-wire/ndjson.js";
+import { configureStdoutSpool, emitEvent, exitAfterDrain, onStdoutFailure } from "../lib/worker-wire/ndjson.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
 import {
 	endpointIdentityHash,
@@ -515,7 +507,7 @@ async function main(): Promise<number> {
 				pid: process.pid,
 				onSpoolError: (err, spoolDir) => {
 					const msg = err instanceof Error ? err.message : String(err);
-					disableStdoutSpool();
+					configureStdoutSpool(null);
 					detachSpool = null;
 					if (channelDetached) {
 						abortOnce("internal");
@@ -526,7 +518,7 @@ async function main(): Promise<number> {
 					}
 				},
 			});
-			setStdoutSpool((line) => detachSpool?.appendBulk(line));
+			configureStdoutSpool((line) => detachSpool?.appendBulk(line));
 		} catch (err) {
 			process.stderr.write(`[worker] detach spool unavailable: ${err instanceof Error ? err.message : String(err)}\n`);
 		}
@@ -579,7 +571,7 @@ async function main(): Promise<number> {
 			// Reopen demux so control frames arriving via inbox.ndjson reach steers, permission decisions and hooks.
 			channelDetached = true;
 			detachControlLane((text) => detachSpool?.appendStderr(text));
-			setStdoutDetached();
+			configureStdoutSpool("detached");
 			demux.reopen();
 			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
 			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
@@ -628,7 +620,22 @@ async function main(): Promise<number> {
 			if (channelDetached) detachSpool?.appendStderr(msg);
 			else process.stderr.write(msg);
 		}
-		detachSpool?.finish(finalExitCode, !capFired && (channelDetached || isStdoutDetached()));
+		const keepForAttach = !capFired && (channelDetached || configureStdoutSpool());
+		detachSpool?.finish(finalExitCode, keepForAttach);
+		if (keepForAttach && detachSpool !== null) {
+			const remainingMs =
+				detachedSinceAt !== null ? Math.max(0, detachedCapMs - (performance.now() - detachedSinceAt)) : detachedCapMs;
+			const waitAbort = new AbortController();
+			const onWaitSignal = () => waitAbort.abort();
+			process.on("SIGINT", onWaitSignal);
+			process.on("SIGTERM", onWaitSignal);
+			try {
+				await detachSpool.waitForAttachOrExpire(remainingMs, waitAbort.signal);
+			} finally {
+				process.off("SIGINT", onWaitSignal);
+				process.off("SIGTERM", onWaitSignal);
+			}
+		}
 	}
 }
 

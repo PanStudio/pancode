@@ -59,7 +59,7 @@ import {
 	type WorkerHookRequest,
 	workerSpecDigest,
 } from "../../src/lib/worker-wire/protocol.js";
-import { ATTACH_EXIT_STALE, openWorkerDetachSpool } from "../../src/worker/detach-spool.js";
+import { openWorkerDetachSpool } from "../../src/worker/detach-spool.js";
 import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -1033,7 +1033,10 @@ describe("worker channel facts", () => {
 				},
 			};
 			const killLog = join(env.dir, "kill-log");
-			const removeLog = join(env.dir, "remove-log");
+			const reapLog = join(env.dir, "reap-log");
+			const sockLog = join(env.dir, "sock-log");
+			const prevSock = process.env.SSH_AUTH_SOCK;
+			process.env.SSH_AUTH_SOCK = "/tmp/test-agent.sock";
 			const makeStaleShim = (name: string, killExit: number) => {
 				const script = join(env.dir, `${name}.mjs`);
 				const bin = join(env.dir, name);
@@ -1045,11 +1048,11 @@ describe("worker channel facts", () => {
 						`import { createInterface } from "node:readline";`,
 						`const canonical = (v) => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);`,
 						`const cmd = process.argv.at(-1) ?? "";`,
-						`if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killLog)}, cmd); process.exit(${killExit}); }`,
+						`if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killLog)}, cmd); writeFileSync(${JSON.stringify(sockLog)}, process.env.SSH_AUTH_SOCK ?? ""); process.exit(${killExit}); }`,
+						`else if (cmd.includes("--reap")) { createInterface({ input: process.stdin }).once("line", (line) => { writeFileSync(${JSON.stringify(reapLog)}, line); process.exit(0); }); }`,
 						`else if (cmd.includes("--attach")) {`,
-						`  createInterface({ input: process.stdin }).once("line", (line) => {`,
-						`    if (line.includes('"removeOnly":true')) { writeFileSync(${JSON.stringify(removeLog)}, line); process.exit(0); }`,
-						`    process.stderr.write("[worker] detached worker heartbeat stale\\n", () => process.exit(${ATTACH_EXIT_STALE}));`,
+						`  createInterface({ input: process.stdin }).once("line", () => {`,
+						`    process.stderr.write("[worker] detached worker heartbeat stale\\n", () => process.exit(75));`,
 						`  });`,
 						`} else {`,
 						`  createInterface({ input: process.stdin }).once("line", (line) => {`,
@@ -1066,35 +1069,45 @@ describe("worker channel facts", () => {
 				return bin;
 			};
 
-			// When killRemote fails, remoteCleanupIncomplete is true and removeOnly is NEVER sent.
-			const failRes = await createSshWorkerTransport(
-				{ id: "ws", host: "ws.invalid" },
-				{ sshBinary: makeStaleShim("stale-kill-fail", 1), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
-			).spawn(sshSpec).promise;
-			strictEqual(failRes.channelFailure, "ssh_link");
-			strictEqual(failRes.remoteCleanupIncomplete, true);
-			match(readFileSync(killLog, "utf8"), /kill -TERM -525252/);
-			strictEqual(existsSync(removeLog), false, "must never remove spool when worker may still be alive");
+			try {
+				// When killRemote fails, remoteCleanupIncomplete is true, SSH_AUTH_SOCK is forwarded, and --reap is NOT called.
+				const failRes = await createSshWorkerTransport(
+					{ id: "ws", host: "ws.invalid" },
+					{ sshBinary: makeStaleShim("stale-kill-fail", 1), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
+				).spawn(sshSpec).promise;
+				strictEqual(failRes.channelFailure, "ssh_link");
+				strictEqual(failRes.remoteCleanupIncomplete, true);
+				match(readFileSync(killLog, "utf8"), /kill -TERM -525252/);
+				strictEqual(readFileSync(sockLog, "utf8"), "/tmp/test-agent.sock", "SSH_AUTH_SOCK must reach remote kill");
+				strictEqual(existsSync(reapLog), false, "must never remove spool when worker may still be alive");
 
-			// When killRemote succeeds, worker is reaped and removeOnly cleans the spool.
-			const okRes = await createSshWorkerTransport(
-				{ id: "ws", host: "ws.invalid" },
-				{ sshBinary: makeStaleShim("stale-kill-ok", 0), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
-			).spawn(sshSpec).promise;
-			strictEqual(okRes.channelFailure, "ssh_link");
-			strictEqual(okRes.remoteCleanupIncomplete, undefined);
-			ok(await waitFor(() => existsSync(removeLog), 3_000), "removeOnly runs after verified kill");
+				// When killRemote succeeds, worker is reaped and --reap cleans the dead worker's spool.
+				const okRes = await createSshWorkerTransport(
+					{ id: "ws", host: "ws.invalid" },
+					{ sshBinary: makeStaleShim("stale-kill-ok", 0), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
+				).spawn(sshSpec).promise;
+				strictEqual(okRes.channelFailure, "ssh_link");
+				strictEqual(okRes.remoteCleanupIncomplete, undefined);
+				ok(existsSync(reapLog), "--reap cleans spool synchronously after verified kill");
+			} finally {
+				if (prevSock === undefined) Reflect.deleteProperty(process.env, "SSH_AUTH_SOCK");
+				else process.env.SSH_AUTH_SOCK = prevSock;
+			}
 		} finally {
 			env.restore();
 		}
 	});
 
-	it("rejects pgid <= 1, verifies pancode-worker args + meta.json on reap, and fails closed when ps cannot read args (219b)", {
+	it("rejects pgid <= 1, guards reap by meta.json freshness (no PID-reuse kill), and expires unattached spools (219b)", {
 		timeout: 15_000,
 		skip: process.platform === "win32",
 	}, async () => {
 		const env = await isolatePancodeEnv("pancode-reap-guard-");
-		const unrelated = spawn("/bin/sh", ["-c", "sleep 60; : ~/notes/pancode.md"], { detached: true, stdio: "ignore" });
+		const otherWorker = spawn(
+			process.execPath,
+			["-e", 'process.title="pancode-worker:other"; setInterval(() => {}, 1000);'],
+			{ detached: true, stdio: "ignore" },
+		);
 		try {
 			// pgid <= 1 or non-integer must be refused before invoking ssh (never kill -TERM -1).
 			for (const badPgid of [1, 0, -5, 1.5]) {
@@ -1105,98 +1118,81 @@ describe("worker channel facts", () => {
 			const remoteState = join(env.dir, "remote-state");
 			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
 			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
-			const runId = "reap-check-1";
+			const runId = "reap-stale-pid-reuse";
 			const token = "abcdef0123456789abcdef0123456789";
-			ok(unrelated.pid !== undefined && unrelated.pid > 1);
-			// Craft a running spool pointing at the unrelated process: reap must NOT signal it.
-			openWorkerDetachSpool({ runId, token, pid: unrelated.pid, stateDir: remoteState });
+			ok(otherWorker.pid !== undefined && otherWorker.pid > 1);
+			await sleep(100);
+			const reusedSpool = openWorkerDetachSpool({ runId, token, pid: otherWorker.pid, stateDir: remoteState });
+			// Backdate meta.json > 5 s to simulate an OOM/SIGKILLed worker whose PID was reused by another pancode-worker.
+			const { utimesSync } = await import("node:fs");
+			const staleAt = new Date(Date.now() - 10_000);
+			utimesSync(join(reusedSpool.dir, "meta.json"), staleAt, staleAt);
 
-			const runReap = (scriptBody: string, payload: object): Promise<number | null> =>
+			const runReap = (payload: object): Promise<number | null> =>
 				new Promise((resolve) => {
 					const script = join(env.dir, `reap-${Math.random().toString(36).slice(2)}.mts`);
-					writeFileSync(script, scriptBody);
+					writeFileSync(
+						script,
+						`import { runWorkerReap } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerReap(${JSON.stringify(remoteState)}));\n`,
+					);
 					const child = spawn(process.execPath, ["--import", tsxUrl, script], { stdio: ["pipe", "pipe", "pipe"] });
 					child.stdin.end(`${JSON.stringify(payload)}\n`);
 					child.once("close", resolve);
 				});
 
-			// 1. BusyBox / unreadable process args returns 1 (incomplete) and keeps process alive.
-			const busyboxCode = await runReap(
-				`import { runWorkerReap } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerReap(${JSON.stringify(remoteState)}, () => null));\n`,
-				{ type: "reap", runId, pid: unrelated.pid, processGroupId: unrelated.pid },
-			);
-			strictEqual(busyboxCode, 1);
+			// 1. Stale meta.json + live pancode-worker PID -> incomplete (exit 1), other worker NOT signalled!
+			const staleCode = await runReap({
+				type: "reap",
+				runId,
+				pid: otherWorker.pid,
+				processGroupId: otherWorker.pid,
+			});
+			strictEqual(staleCode, 1);
 			strictEqual(
 				(() => {
 					try {
-						process.kill(unrelated.pid, 0);
+						process.kill(otherWorker.pid, 0);
 						return true;
 					} catch {
 						return false;
 					}
 				})(),
 				true,
+				"reap must never kill another run's worker when meta.json is stale",
 			);
 
-			// 2. Real args (`sh -c sleep 60; : ~/notes/pancode.md`) do not match pancode-worker -> NOT killed, stale spool removed.
-			const unrelatedCode = await runReap(
-				`import { runWorkerReap } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerReap(${JSON.stringify(remoteState)}));\n`,
-				{ type: "reap", runId, pid: unrelated.pid, processGroupId: unrelated.pid },
-			);
-			strictEqual(unrelatedCode, 0);
+			// 2. Fresh meta.json + live worker -> reaped (exit 0) and spool removed.
+			reusedSpool.touchHeartbeat();
+			const freshCode = await runReap({
+				type: "reap",
+				runId,
+				pid: otherWorker.pid,
+				processGroupId: otherWorker.pid,
+			});
+			strictEqual(freshCode, 0);
 			strictEqual(
 				(() => {
 					try {
-						process.kill(unrelated.pid, 0);
+						process.kill(otherWorker.pid, 0);
 						return true;
 					} catch {
 						return false;
 					}
 				})(),
-				true,
-				"unrelated shell must not be killed",
+				false,
+				"live worker with fresh meta.json must be reaped",
 			);
-			strictEqual(existsSync(join(remoteState, "runs", `remote-${runId}`)), false);
+			strictEqual(existsSync(reusedSpool.dir), false);
 
-			// 3. Verified pancode-worker args + matching meta.json IS reaped and its spool removed.
-			const victim = spawn(
-				process.execPath,
-				["-e", 'process.title="pancode-worker:coder"; setInterval(() => {}, 1000);'],
-				{
-					detached: true,
-					stdio: "ignore",
-				},
-			);
-			try {
-				ok(victim.pid !== undefined && victim.pid > 1);
-				await sleep(150);
-				openWorkerDetachSpool({ runId: "reap-victim-1", token, pid: victim.pid, stateDir: remoteState });
-				const victimCode = await runReap(
-					`import { runWorkerReap } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerReap(${JSON.stringify(remoteState)}));\n`,
-					{ type: "reap", runId: "reap-victim-1", pid: victim.pid, processGroupId: victim.pid },
-				);
-				strictEqual(victimCode, 0);
-				strictEqual(
-					(() => {
-						try {
-							process.kill(victim.pid, 0);
-							return true;
-						} catch {
-							return false;
-						}
-					})(),
-					false,
-					"verified worker must be reaped",
-				);
-				strictEqual(existsSync(join(remoteState, "runs", "remote-reap-victim-1")), false);
-			} finally {
-				try {
-					if (victim.pid) process.kill(-victim.pid, "SIGKILL");
-				} catch {}
-			}
+			// 3. Unattached exited spool expires and removes itself after waitForAttachOrExpire.
+			const expiredSpool = openWorkerDetachSpool({ runId: "expire-1", token, pid: process.pid, stateDir: remoteState });
+			expiredSpool.finish(0, true);
+			ok(existsSync(expiredSpool.dir));
+			await expiredSpool.waitForAttachOrExpire(60);
+			strictEqual(existsSync(expiredSpool.dir), false, "unattached exited spool must expire and remove itself");
 		} finally {
 			try {
-				if (unrelated.pid) process.kill(-unrelated.pid, "SIGKILL");
+				if (otherWorker.pid) process.kill(-otherWorker.pid, "SIGKILL");
 			} catch {}
 			env.restore();
 		}

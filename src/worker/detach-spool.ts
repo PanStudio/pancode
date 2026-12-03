@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * File-backed spool, reattach runner, and verified orphan reaper for detached SSH workers (item 219b).
+ * File-backed spool, reattach runner, and freshness-verified orphan reaper for detached SSH workers (item 219b).
  *
  * Lives under `<remote-state>/runs/remote-<runId>/` (mode 0700, regular files only: `bulk.ndjson`,
  * `stderr.log`, `inbox.ndjson`, `meta.json`). Every path derives from the remote node's own
  * `pancodeStateDir()`, so spool cleanup works under `PANCODE_STATE_DIR`, `PANCODE_HOME`, and macOS.
  */
 
-import { execFileSync } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import {
 	chmodSync,
 	closeSync,
+	existsSync,
 	constants as fsConstants,
 	fstatSync,
 	lstatSync,
@@ -38,10 +38,9 @@ import { isControlLine, WORKER_DETACH_EXITED_MARKER } from "../lib/worker-wire/p
 import { DETACH_RUN_ID_RE, DETACH_TOKEN_RE } from "../lib/worker-wire/spec-contract.js";
 import { emitControlFrame } from "./control-lane.js";
 
-export const ATTACH_EXIT_STALE = 75;
-export const ATTACH_EXIT_SPOOL_GONE = 76;
-export const ATTACH_EXIT_UNEXPECTED = 77;
-
+const ATTACH_EXIT_STALE = 75;
+const ATTACH_EXIT_SPOOL_GONE = 76;
+const ATTACH_EXIT_UNEXPECTED = 77;
 const TAIL_POLL_MS = 50;
 const ATTACH_HEARTBEAT_MS = 1_000;
 const ATTACH_LIVE_MS = 5_000;
@@ -50,7 +49,6 @@ const WORKER_HEARTBEAT_DEAD_MS = 15_000;
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const APPEND_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW;
 const TRUNC_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | O_NOFOLLOW;
-const PANCODE_WORKER_ARGS = /\bpancode[- ]worker\b/u;
 
 interface SpoolMeta {
 	runId: string;
@@ -68,6 +66,8 @@ export interface WorkerDetachSpool {
 	isAttachLive(): boolean;
 	startInboxTail(onLine: (line: string) => void): void;
 	finish(exitCode: number, keepForAttach: boolean): void;
+	/** After finishing with `keepForAttach`, hold until `--attach` removes the spool on ack or `waitMs` elapses, then delete it. */
+	waitForAttachOrExpire(waitMs: number, signal?: AbortSignal): Promise<void>;
 }
 
 function spoolPaths(runId: string, stateDir: string = pancodeStateDir()) {
@@ -110,6 +110,14 @@ function touchMtime(path: string, at: Date | number = new Date()): void {
 	} catch {}
 }
 
+function metaAgeMs(metaPath: string): number | null {
+	try {
+		return Math.max(0, Date.now() - statSync(metaPath).mtimeMs);
+	} catch {
+		return null;
+	}
+}
+
 function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
 	const tmp = `${metaPath}.${process.pid}.tmp`;
 	try {
@@ -137,7 +145,7 @@ function readMeta(metaPath: string): SpoolMeta | null {
 	}
 }
 
-/** Incremental UTF-8 line tailer that preserves multibyte characters split across chunk reads. */
+/** Incremental UTF-8 line tailer preserving multibyte characters split across chunk reads. */
 function createLineTail(path: string, onLine: (line: string) => void): (flushEnd?: boolean) => void {
 	let offset = 0;
 	let remainder = "";
@@ -186,6 +194,15 @@ function tokensMatch(token: string, expectedSha256: string): boolean {
 	const actual = Buffer.from(sha256Hex(token), "utf8");
 	const expected = Buffer.from(expectedSha256, "utf8");
 	return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function parseJsonObject(line: string): Record<string, unknown> | null {
+	try {
+		const parsed = JSON.parse(line);
+		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Open a per-run remote spool directory for a detachable worker. */
@@ -290,16 +307,18 @@ export function openWorkerDetachSpool(opts: {
 			meta.exitCode = exitCode;
 			writeMetaAtomic(paths.meta, meta);
 		},
+		async waitForAttachOrExpire(waitMs: number, signal?: AbortSignal): Promise<void> {
+			const deadline = performance.now() + Math.max(0, waitMs);
+			while (existsSync(paths.dir) && performance.now() < deadline && !signal?.aborted) {
+				await sleep(
+					Math.min(TAIL_POLL_MS, Math.max(1, deadline - performance.now())),
+					undefined,
+					signal ? { signal } : undefined,
+				).catch(() => undefined);
+			}
+			if (existsSync(paths.dir)) rmSync(paths.dir, { recursive: true, force: true });
+		},
 	};
-}
-
-function parseJsonObject(line: string): Record<string, unknown> | null {
-	try {
-		const parsed = JSON.parse(line);
-		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
-	} catch {
-		return null;
-	}
 }
 
 function parseAttachRequest(line: string) {
@@ -320,13 +339,13 @@ function parseAttachRequest(line: string) {
 	) {
 		return null;
 	}
-	return { runId: p.runId, token: p.token, fromSeq, fromControlSeq, removeOnly: p.removeOnly === true };
+	return { runId: p.runId, token: p.token, fromSeq, fromControlSeq };
 }
 
 /**
  * Reattach to a detached worker spool (`pancode worker --attach`).
  * Reads `{type:"attach", runId, token, fromSeq, fromControlSeq}` on stdin so the token never appears in argv/ps.
- * Removes the spool only on explicit `attach_ack` (or `removeOnly: true` after verified kill).
+ * Removes the spool only on explicit `attach_ack` after emitting `WORKER_DETACH_EXITED_MARKER`.
  */
 export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Promise<number> {
 	const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
@@ -349,11 +368,6 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	const meta = readMeta(paths.meta);
 	if (meta === null) return refuse(`no spool found for run '${req.runId}'`);
 	if (!tokensMatch(req.token, meta.tokenSha256)) return refuse("invalid token");
-	if (req.removeOnly) {
-		rmSync(paths.dir, { recursive: true, force: true });
-		rl.close();
-		return 0;
-	}
 
 	const inboxFd = openSync(paths.inbox, APPEND_FLAGS, 0o600);
 	touchMtime(paths.inbox);
@@ -393,18 +407,11 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		}
 		process.stderr.write(`${line.startsWith(WORKER_DETACH_EXITED_MARKER) ? ` ${line}` : line}\n`);
 	});
-	const metaAgeMs = (): number | null => {
-		try {
-			return Math.max(0, Date.now() - statSync(paths.meta).mtimeMs);
-		} catch {
-			return null;
-		}
-	};
 	const emitIfWorkerFresh = (): void => {
 		touchMtime(paths.inbox);
 		const latest = readMeta(paths.meta);
 		if (latest === null) return;
-		const age = metaAgeMs();
+		const age = metaAgeMs(paths.meta);
 		if (latest.state === "exited" || (age !== null && age <= WORKER_HEARTBEAT_FRESH_MS)) {
 			emitControlFrame({ kind: "heartbeat" });
 		}
@@ -439,7 +446,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			}
 			if (!targetAlive(latest.pid))
 				return finish(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
-			const age = metaAgeMs();
+			const age = metaAgeMs(paths.meta);
 			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
 				return finish(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
 			}
@@ -456,34 +463,13 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	}
 }
 
-function defaultReadProcessArgs(pid: number): string | null {
-	if (process.platform === "linux") {
-		try {
-			const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0+/gu, " ").trim();
-			if (cmdline.length > 0) return cmdline;
-		} catch {}
-	}
-	try {
-		const out = execFileSync("ps", ["-o", "args=", "-p", String(pid)], {
-			encoding: "utf8",
-			timeout: 2_000,
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-		return out.length > 0 ? out : null;
-	} catch {
-		return null;
-	}
-}
-
 /**
- * Startup orphan reaper (`pancode worker --reap`).
- * Verifies `pid`/`pgid > 1`, matches `meta.json` in `pancodeStateDir()` and `pancode worker`/`pancode-worker`
- * in process args, signals the process group if live, and removes the spool on verified exit.
+ * Orphan reaper (`pancode worker --reap`).
+ * Verifies `pid`/`pgid > 1`, matches `meta.json` (`runId`, `pid`) and `meta.json` mtime freshness
+ * (a live worker touches `meta.json` every second, so stale meta + live pid is PID reuse -> exit 1 without signalling),
+ * kills the process group when verified live, and removes the spool on verified exit.
  */
-export async function runWorkerReap(
-	stateDir: string = pancodeStateDir(),
-	readArgs: (pid: number) => string | null = defaultReadProcessArgs,
-): Promise<number> {
+export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promise<number> {
 	const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
 	const first = await rl[Symbol.asyncIterator]().next();
 	rl.close();
@@ -503,14 +489,10 @@ export async function runWorkerReap(
 		rmSync(paths.dir, { recursive: true, force: true });
 		return 0;
 	}
-	const args = readArgs(pid);
-	if (args === null) {
-		process.stderr.write(`[worker] reap incomplete: unable to verify command line for pid ${pid}\n`);
+	const age = metaAgeMs(paths.meta);
+	if (age === null || age > WORKER_HEARTBEAT_FRESH_MS) {
+		process.stderr.write(`[worker] reap incomplete: stale meta.json for live pid ${pid}\n`);
 		return 1;
-	}
-	if (!PANCODE_WORKER_ARGS.test(args)) {
-		rmSync(paths.dir, { recursive: true, force: true });
-		return 0;
 	}
 	try {
 		process.kill(target, "SIGTERM");

@@ -30,23 +30,10 @@ let errorListenerInstalled = false;
 let stdoutSpoolSink: ((line: string) => void) | null = null;
 let stdoutDetached = false;
 
-/** Mirror every emitted NDJSON line to a durable detach spool before writing to stdout. */
-export function setStdoutSpool(sink: (line: string) => void): void {
-	stdoutSpoolSink = sink;
-}
-
-/** Disable stdout spooling after a write error while still attached so a later drop cannot replay a drifted spool. */
-export function disableStdoutSpool(): void {
-	stdoutSpoolSink = null;
-}
-
-/** Switch stdout emission to spool-only mode after stdin EOF closes a detachable channel. */
-export function setStdoutDetached(): void {
-	stdoutDetached = true;
-}
-
-/** True once stdout has switched to spool-only mode on a detachable worker. */
-export function isStdoutDetached(): boolean {
+/** Configure the stdout spool (`sink` to mirror, `"detached"` for spool-only, `null` to disable) and return detached state. */
+export function configureStdoutSpool(mode?: ((line: string) => void) | "detached" | null): boolean {
+	if (mode === "detached") stdoutDetached = true;
+	else if (mode !== undefined) stdoutSpoolSink = mode;
 	return stdoutDetached;
 }
 

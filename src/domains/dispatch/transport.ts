@@ -208,6 +208,17 @@ function validRemoteId(value: number | null): number | null {
 	return value !== null && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
+function runSshControl(sshBinary: string, node: SshNodeEndpoint, remoteCommand: string, input?: string) {
+	const sock = process.env.SSH_AUTH_SOCK;
+	return runCommandVector(sshBinary, buildSshArgs(node, remoteCommand), {
+		timeoutMs: 15_000,
+		maxOutputBytes: 4096,
+		killGraceMs: 200,
+		...(input !== undefined ? { input } : {}),
+		...(sock ? { env: { SSH_AUTH_SOCK: sock } } : {}),
+	});
+}
+
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
 export function killRemoteWorkerGroup(
 	node: SshNodeEndpoint,
@@ -230,11 +241,7 @@ export function killRemoteWorkerGroup(
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
 		`sleep 1; kill -0 ${target} 2>/dev/null && exit 1; exit 0`,
 	].join("; ");
-	return runCommandVector(sshBinary, buildSshArgs(node, command), {
-		timeoutMs: 15_000,
-		maxOutputBytes: 4096,
-		killGraceMs: 200,
-	}).then(
+	return runSshControl(sshBinary, node, command).then(
 		(result) =>
 			result.exitCode === 0 && !result.timedOut && !result.cleanupIncomplete
 				? null
@@ -243,7 +250,7 @@ export function killRemoteWorkerGroup(
 	);
 }
 
-/** Reap an abandoned remote SSH worker at startup through `pancode worker --reap` (verifies meta.json + args, cleans spool). */
+/** Reap an abandoned remote SSH worker through `pancode worker --reap` (verifies meta.json freshness, removes spool). */
 export function reapRemoteOrphan(
 	node: SshNodeEndpoint,
 	orphan: RemoteOrphanTarget,
@@ -256,33 +263,13 @@ export function reapRemoteOrphan(
 	) {
 		return Promise.resolve("remote orphan reap refused: invalid runId, pid or process group");
 	}
-	return runCommandVector(sshBinary, buildSshArgs(node, buildRemoteReapCommand(node)), {
-		input: `${JSON.stringify({ type: "reap", runId: orphan.runId, pid: orphan.pid, processGroupId: orphan.processGroupId })}\n`,
-		timeoutMs: 15_000,
-		maxOutputBytes: 4096,
-		killGraceMs: 200,
-	}).then(
+	const input = `${JSON.stringify({ type: "reap", runId: orphan.runId, pid: orphan.pid, processGroupId: orphan.processGroupId })}\n`;
+	return runSshControl(sshBinary, node, buildRemoteReapCommand(node), input).then(
 		(result) =>
 			result.exitCode === 0 && !result.timedOut && !result.cleanupIncomplete
 				? null
 				: "remote orphan reap could not be completed",
 		() => "remote orphan reap channel could not be started",
-	);
-}
-
-/** Ask `pancode worker --attach` to remove the spool directory in its own `pancodeStateDir()` after verified kill. */
-function removeRemoteSpoolViaAttach(
-	sshBinary: string,
-	node: SshNodeEndpoint,
-	detach: { runId: string; token: string },
-): Promise<void> {
-	return runCommandVector(sshBinary, buildSshArgs(node, buildRemoteAttachCommand(node)), {
-		input: `${JSON.stringify({ type: "attach", runId: detach.runId, token: detach.token, fromSeq: 0, fromControlSeq: 0, removeOnly: true })}\n`,
-		timeoutMs: 10_000,
-		maxOutputBytes: 1024,
-	}).then(
-		() => undefined,
-		() => undefined,
 	);
 }
 
@@ -373,30 +360,16 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			});
 
 			const monotonicNow = spawnOpts?.monotonicNow ?? (() => performance.now());
-			const iterQueue: Array<AsyncIterable<unknown> | null> = [];
+			const iterQueue: Array<AsyncIterable<unknown> | null> = [worker.events];
 			let wakeIter: (() => void) | null = null;
 			const handoffEvents = (iter: AsyncIterable<unknown> | null): void => {
 				iterQueue.push(iter);
 				wakeIter?.();
 				wakeIter = null;
 			};
-			let firstDrained: Promise<void> | null = null;
 			const splicedEvents: AsyncIterableIterator<unknown> = (async function* () {
-				let doneFirst!: () => void;
-				firstDrained = new Promise<void>((resolve) => {
-					doneFirst = resolve;
-				});
-				try {
-					for await (const frame of worker.events) yield frame;
-				} finally {
-					doneFirst();
-				}
 				while (true) {
-					while (iterQueue.length === 0) {
-						await new Promise<void>((resolve) => {
-							wakeIter = resolve;
-						});
-					}
+					if (iterQueue.length === 0) await new Promise<void>((r) => (wakeIter = r));
 					const iter = iterQueue.shift() ?? null;
 					if (iter === null) return;
 					for await (const frame of iter) yield frame;
@@ -414,7 +387,6 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				let lastAttachErr = "";
 				if (linkLost && detach !== undefined && remote.attestation !== null) {
 					detachedReconnecting = true;
-					await firstDrained;
 					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
 					for (let attempt = 0; !abortedByHost; attempt += 1) {
@@ -425,7 +397,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							if (abortedByHost) break;
 						}
 						let sawLive = false;
-						let confirmedExited = false;
+						let confirmedExitCode: number | null = null;
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(sshBinary, buildSshArgs(node, buildRemoteAttachCommand(node)), sshSpec, {
 							...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
@@ -442,13 +414,13 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 								},
 								attestation: remote.attestation,
 							},
-							onFrame: (kind) => {
+							onFrame: (kind, code) => {
 								sawLive = true;
 								detachedReconnecting = false;
 								if (kind === "bulk") bulkSeq += 1;
 								else if (kind === "control") controlSeq += 1;
 								else if (kind === "exited") {
-									confirmedExited = true;
+									confirmedExitCode = code ?? 1;
 									attachWorker.send?.({ type: "attach_ack" });
 									return;
 								}
@@ -465,7 +437,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						attachReady = false;
 						if (reattached.stderrTail) lastAttachErr = reattached.stderrTail;
 						if (abortedByHost) break;
-						if (confirmedExited) {
+						if (confirmedExitCode !== null) {
 							detachedReconnecting = false;
 							settled = true;
 							pendingSends.length = 0;
@@ -475,7 +447,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							return {
 								...kept,
 								...reattached,
-								exitCode: reattached.exitCode ?? 1,
+								exitCode: confirmedExitCode,
 								signal: null,
 								...(combinedStderr ? { stderrTail: combinedStderr } : {}),
 							};
@@ -489,8 +461,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							else delayMs = Math.min(MAX_RECONNECT_DELAY_MS, delayMs * 2);
 							continue;
 						}
-						// Any non-255 attach exit without confirmed state:"exited" (stale, spool-gone, refused, shell error)
-						// breaks to killRemote() before settling so a live remote worker is never orphaned.
+						// Any non-255 attach exit without confirmed state:"exited" breaks to killRemote() before settling.
 						break;
 					}
 					detachedReconnecting = false;
@@ -501,8 +472,14 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				pendingSends.length = 0;
 				handoffEvents(null);
 				const failure = await remoteCleanup;
-				// Only remove the remote spool when cleanup verified the worker is dead; never delete a live worker's spool.
-				if (linkLost && detach !== undefined && failure === null) void removeRemoteSpoolViaAttach(sshBinary, node, detach);
+				// After verified kill, remove the dead worker's spool via --reap (uses remote pancodeStateDir).
+				if (linkLost && detach !== undefined && failure === null && remote.pid !== null) {
+					await reapRemoteOrphan(
+						node,
+						{ runId: detach.runId, nodeId: node.id, pid: remote.pid, processGroupId: remote.processGroupId },
+						sshBinary,
+					);
+				}
 				if (!failure && !preStartFailure && (!linkLost || abortedByHost)) return result;
 				const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
 				if (linkLost && !abortedByHost) {
