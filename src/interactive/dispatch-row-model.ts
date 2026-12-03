@@ -40,7 +40,7 @@ export interface DispatchSteerAcknowledgement {
 }
 
 export interface DispatchWriteRecordDowngrade {
-	reason: "opaque_tool_succeeded";
+	reason: "opaque_tool_ran";
 	tool: string;
 	toolCallId: string;
 }
@@ -132,7 +132,7 @@ export interface DispatchBoardRow {
 	retry?: DispatchRetryPresentation;
 	/** Most recent worker delivery acknowledgement for an operator steer. */
 	steerAcknowledgement?: DispatchSteerAcknowledgement;
-	/** First successful opaque call that opened this run's write record. */
+	/** First allowed opaque call that opened this run's write record. */
 	writeRecordDowngrade?: DispatchWriteRecordDowngrade;
 	/**
 	 * Where this run sits in a fleet plan: the wave the step was scheduled in

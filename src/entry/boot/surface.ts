@@ -125,7 +125,7 @@ export interface BootSurfaceInput {
 	config: ConfigContract | undefined;
 	contextDomain: ContextContract | undefined;
 	createRoutedSession: SessionSettingsView["createRoutedSession"];
-	createRoutedSessionAsync: SessionSettingsView["createRoutedSessionAsync"];
+	routedSessionInput: SessionSettingsView["routedSessionInput"];
 	decisionBoard: DecisionBoardStore;
 	dispatch: DispatchContract;
 	dispatchBackground: DispatchBackgroundRegistry;

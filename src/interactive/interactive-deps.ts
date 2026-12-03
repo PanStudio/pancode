@@ -248,8 +248,8 @@ export interface InteractiveDeps {
 	onResumeSession?: (sessionId: string) => void;
 	/** Start a fresh session synchronously (used by handoff commit). */
 	onNewSession?: () => void;
-	/** Start a fresh session off the event loop (used by `/new`). */
-	onNewSessionAsync?: () => Promise<void>;
+	/** Current route + thinking level input for off-loop `/new` creation via `session.createAsync`. */
+	routedSessionInput?: () => Parameters<SessionContract["createAsync"]>[0];
 	/**
 	 * Fork from a parent assistant turn picked in /fork. Default wiring
 	 * delegates to session.fork(parentTurnId); the override exists so a

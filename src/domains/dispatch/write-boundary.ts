@@ -338,7 +338,7 @@ export interface WriteBoundaryAttribution {
 }
 
 export type WriteBoundaryAttributionDowngradeReason =
-	| "opaque_tool_succeeded"
+	| "opaque_tool_ran"
 	| "incomplete_tool_telemetry"
 	| "code_step_untracked"
 	| "write_record_unavailable";
@@ -346,7 +346,7 @@ export type WriteBoundaryAttributionDowngradeReason =
 /** Why one step could not offer a closed write record. */
 export interface WriteBoundaryAttributionDowngrade {
 	reason: WriteBoundaryAttributionDowngradeReason;
-	/** Tool whose successful call opened the record, or null for a non-tool cause. */
+	/** Tool whose allowed call opened the record, or null for a non-tool cause. */
 	tool: string | null;
 	/** Exact worker call when telemetry supplied one, or null for a non-tool cause. */
 	toolCallId: string | null;
@@ -358,10 +358,10 @@ export interface WriteBoundaryAttributionDowngrade {
 
 /** One operator-facing explanation shared by live and durable surfaces. */
 export function describeWriteBoundaryAttributionDowngrade(downgrade: WriteBoundaryAttributionDowngrade): string {
-	if (downgrade.reason === "opaque_tool_succeeded") {
+	if (downgrade.reason === "opaque_tool_ran") {
 		const tool = downgrade.tool ?? "unknown";
 		const call = downgrade.toolCallId === null ? "" : ` (call ${downgrade.toolCallId})`;
-		return `a successful '${tool}' call${call} can write paths its arguments do not name`;
+		return `an allowed '${tool}' call${call} (even one that failed) can write paths its arguments do not name`;
 	}
 	if (downgrade.reason === "incomplete_tool_telemetry") {
 		return downgrade.runId === null

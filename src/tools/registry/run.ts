@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
@@ -20,7 +19,7 @@ import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-s
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
-import { applyEditsToNormalizedContent, type Edit, normalizeToLF } from "../edit-diff.js";
+import { type Edit, projectEditedFileContent } from "../edit-diff.js";
 import { settleObservationCharge } from "../observation.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import { shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
@@ -155,13 +154,8 @@ function projectMcpWriteTarget(
 			return null;
 		edits.push({ oldText: (entry as { oldText: string }).oldText, newText: (entry as { newText: string }).newText });
 	}
-	try {
-		const existing = readFileSync(resolved, "utf8");
-		const applied = applyEditsToNormalizedContent(normalizeToLF(existing), edits, rawPath);
-		return { resolved, content: applied.newContent };
-	} catch {
-		return null;
-	}
+	const content = projectEditedFileContent(resolved, edits, rawPath);
+	return content === null ? null : { resolved, content };
 }
 
 /**

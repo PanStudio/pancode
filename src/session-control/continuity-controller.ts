@@ -489,28 +489,6 @@ export class ContinuityController {
 		return this.live?.deliveryId;
 	}
 
-	private matchingTerminalResponseId(
-		live: LiveHandoff,
-		deliveryId: string,
-		continuationTurnId: string | undefined,
-	): string | undefined {
-		if (!continuationTurnId) return undefined;
-		const entries = this.deps.entries();
-		const deliveredPos = entries.findIndex(
-			(entry) =>
-				entry.kind === "handoffTransaction" &&
-				entry.identity.handoffId === live.identity.handoffId &&
-				entry.event.phase === "delivered" &&
-				entry.event.deliveryId === deliveryId,
-		);
-		if (deliveredPos < 0) return undefined;
-		return resolveContinuityEvidence({ entries, unreadableRecords: 0 })
-			.terminalResponses.filter(
-				(row) => row.continuationTurnId === continuationTurnId && row.status === "success" && row.position > deliveredPos,
-			)
-			.at(-1)?.entryId;
-	}
-
 	cancel(): void {
 		this.live?.abort.abort(new Error("Operator cancelled the context handoff."));
 	}
@@ -527,16 +505,30 @@ export class ContinuityController {
 					phase: "paused",
 					reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled",
 				};
+				const continuationTurnId = fold.state?.delivery?.continuationTurnId;
 				if (
 					fold.phase === "delivered" &&
 					live.deliveryId !== undefined &&
+					continuationTurnId &&
 					(fold.action.kind === "none" || live.continuationActive)
 				) {
-					const ackEntryId = this.matchingTerminalResponseId(
-						live,
-						live.deliveryId,
-						fold.state?.delivery?.continuationTurnId,
+					const entries = this.deps.entries();
+					const deliveredPos = entries.findIndex(
+						(entry) =>
+							entry.kind === "handoffTransaction" &&
+							entry.identity.handoffId === live.identity.handoffId &&
+							entry.event.phase === "delivered" &&
+							entry.event.deliveryId === live.deliveryId,
 					);
+					const ackEntryId =
+						deliveredPos < 0
+							? undefined
+							: resolveContinuityEvidence({ entries, unreadableRecords: 0 })
+									.terminalResponses.filter(
+										(row) =>
+											row.continuationTurnId === continuationTurnId && row.status === "success" && row.position > deliveredPos,
+									)
+									.at(-1)?.entryId;
 					if (ackEntryId !== undefined)
 						event = { phase: "acknowledged", deliveryId: live.deliveryId, terminalResponseEntryId: ackEntryId };
 				}

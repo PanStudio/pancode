@@ -124,7 +124,7 @@ export interface RunEffects {
 	/** Checks read as `verificationCommands` reads them, from bash calls whose exit status was not the check's. */
 	unattributableVerificationCommands: ReadonlySet<string>;
 	/**
-	 * False once the run made a successful call to a tool that can mutate a path
+	 * False once the run made an allowed call (even one that failed) to a tool that can mutate a path
 	 * its own arguments do not name. After such a call `mutatedPaths` is a lower
 	 * bound rather than the whole list, so a reader that would treat an absent
 	 * path as proof the run did not write it has to stop treating it that way.
@@ -136,7 +136,7 @@ export interface RunEffects {
 	 */
 	writeRecordComplete: boolean;
 	/**
-	 * Successful opaque calls that made the write record incomplete. The call id
+	 * Allowed opaque calls (even failed ones) that made the write record incomplete. The call id
 	 * and tool name are retained so a later write-boundary verdict can explain
 	 * exactly why attribution was downgraded instead of exposing only a boolean.
 	 */
@@ -159,7 +159,7 @@ export interface RunEffects {
 }
 
 export interface WriteRecordDowngrade {
-	reason: "opaque_tool_succeeded";
+	reason: "opaque_tool_ran";
 	tool: string;
 	toolCallId: string;
 }
@@ -188,7 +188,7 @@ export interface CheckFreshness {
 }
 
 export interface RunEffectsRecorderOptions {
-	/** Fires once, when the first successful opaque call opens the record. */
+	/** Fires once, when the first allowed opaque call (even one that failed) opens the record. */
 	onWriteRecordDowngraded?(downgrade: WriteRecordDowngrade): void;
 	/** The environment the run's commands inherit, whose `GIT_CONFIG_*` entries join the git config read. */
 	env?: NodeJS.ProcessEnv;
@@ -874,7 +874,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			// even when it exited non-zero (e.g. a build or `sed -i ... && false`), so it opens the write record (263f).
 			if (reading.opaque && effects.outcome !== "blocked") {
 				const downgrade: WriteRecordDowngrade = {
-					reason: "opaque_tool_succeeded",
+					reason: "opaque_tool_ran",
 					tool: effects.tool,
 					toolCallId: effects.toolCallId,
 				};

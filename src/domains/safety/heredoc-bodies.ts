@@ -21,8 +21,8 @@ const HEREDOC_NON_READERS: ReadonlySet<string> = new Set([":", "true", "false", 
 
 export type HeredocDataMode = "all" | "stdin-only";
 
-/** Who reads a here-document: the safety rails, or a reader that keeps b1c4855bf's reading (row 261). */
-export type HeredocReader = "rails" | "base";
+/** Who reads a here-document: the safety rails, trust-authority (prose-only copies), or base readers (row 261, item 223). */
+export type HeredocReader = "rails" | "trust" | "base";
 
 /** XR-43: only direct commands with known stdin semantics can make a body inert without copying it. */
 function isHeredocStdinData(head: ReadonlyArray<ShellToken>): boolean {
@@ -59,10 +59,12 @@ export function heredocDataOutputs(
 	)
 		return [];
 	if (dataMode === "stdin-only") return null;
+	if (tokens[end]?.value === "|") return null;
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
 	if (commandIndex === null || !HEREDOC_DATA_CONSUMERS.has(basenameToken(argv[commandIndex]))) return null;
 	let stdout: string | null = null;
+	const otherWrites: string[] = [];
 	for (let index = 0; index < segment.length - 1; index += 1) {
 		const operator = segment[index];
 		const target = segment[index + 1];
@@ -81,13 +83,21 @@ export function heredocDataOutputs(
 			continue;
 		}
 		if (!SHELL_WRITE_REDIRECTIONS.has(operator.value)) continue;
+		const isDup = operator.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value);
 		const both = operator.value === "&>" || operator.value === "&>>";
-		if (!both && (fd ?? (operator.value === "<>" ? "0" : "1")) !== "1") continue;
-		stdout = operator.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value) ? null : target.value;
+		if (!both && (fd ?? (operator.value === "<>" ? "0" : "1")) !== "1") {
+			if (!isDup && target.value !== "/dev/null") otherWrites.push(target.value);
+			continue;
+		}
+		stdout = isDup ? null : target.value;
 	}
-	if (stdout === null || (stdout.startsWith("/dev/") && stdout !== "/dev/null")) return null;
-	const outputs = basenameToken(argv[commandIndex]) === "tee" ? pathArgs(argv, commandIndex) : [];
-	return [stdout, ...outputs].filter((output) => output !== "/dev/null");
+	const isTee = basenameToken(argv[commandIndex]) === "tee";
+	const teeOutputs = isTee ? pathArgs(argv, commandIndex) : [];
+	if (stdout?.startsWith("/dev/") && stdout !== "/dev/null") return null;
+	if (stdout === null && teeOutputs.length === 0) return null;
+	const allOutputs = [...(stdout === null ? [] : [stdout]), ...teeOutputs, ...otherWrites];
+	if (allOutputs.some((output) => output.startsWith("/dev/") && output !== "/dev/null")) return null;
+	return allOutputs.filter((output) => output !== "/dev/null");
 }
 
 /**
@@ -109,13 +119,14 @@ export function removeHeredocBodies(
 	command: string,
 	keepSubstitutions: boolean,
 	dataMode?: HeredocDataMode,
-): { text: string; dataOutputs: string[] | null } {
+): { text: string; dataOutputs: string[] | null; bodyHasShebang: boolean } {
 	let text = command;
 	let dataOutputs: string[] | null = [];
+	let bodyHasShebang = false;
 	for (let pass = 0; pass < MAX_HEREDOCS; pass += 1) {
 		const tokens = scanShellLike(text);
 		const first = tokens.findIndex((token) => token.operator && token.value === "<<");
-		if (first === -1) return { text, dataOutputs };
+		if (first === -1) return { text, dataOutputs, bodyHasShebang };
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
@@ -130,11 +141,11 @@ export function removeHeredocBodies(
 				if (word.value === "-") word = tokens[index + 2];
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
-			if (word === undefined || word.operator) return { text, dataOutputs: null };
+			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang };
 			const outputs = word.quoted ? heredocDataOutputs(tokens, index, dataMode) : null;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
-			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null };
+			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang };
 			dataOutputs = outputs === null || dataOutputs === null ? null : [...dataOutputs, ...outputs];
 			const delimiter = stripTabs && text[word.start] === "-" ? word.value.slice(1) : word.value;
 			docs.push({ start: operator.start, end: word.end, word: delimiter, stripTabs, quoted: word.quoted });
@@ -153,12 +164,18 @@ export function removeHeredocBodies(
 		for (const doc of docs) {
 			const start = cursor;
 			let bodyEnd = cursor;
+			let firstBodyLine = true;
 			while (cursor < text.length) {
 				bodyEnd = cursor;
 				const newline = text.indexOf("\n", cursor);
 				const line = text.slice(cursor, newline === -1 ? text.length : newline);
 				cursor = newline === -1 ? text.length : newline + 1;
-				if ((doc.stripTabs ? line.replace(/^\t+/u, "") : line) === doc.word) break;
+				const effective = doc.stripTabs ? line.replace(/^\t+/u, "") : line;
+				if (effective === doc.word) break;
+				if (firstBodyLine) {
+					firstBodyLine = false;
+					if (effective.startsWith("#!")) bodyHasShebang = true;
+				}
 				bodyEnd = cursor;
 			}
 			if (keepSubstitutions && !doc.quoted)
@@ -166,5 +183,5 @@ export function removeHeredocBodies(
 		}
 		text = `${head.slice(0, bodyStart)}${substitutions.length > 0 ? `${substitutions.join("\n")}\n` : ""}${text.slice(cursor)}`;
 	}
-	return { text, dataOutputs: null };
+	return { text, dataOutputs: null, bodyHasShebang };
 }

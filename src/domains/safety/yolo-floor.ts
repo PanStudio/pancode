@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
+import { canonicalizePath } from "../../core/path-canonical.js";
+import { ToolNames } from "../../core/tool-names.js";
+import {
+	type Edit,
+	MAX_PROJECTED_EDIT_BYTES,
+	prepareEditArguments,
+	projectEditedFileContent,
+} from "../../tools/edit-diff.js";
+import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
-import { withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { commandHasPart, parseShellScript, staticCommandName, staticWordValue } from "./shell-syntax.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
+import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -176,86 +187,201 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	return false;
 }
 
-/** Prose extensions whose quoted heredoc copies carry documentation, not executable code (item 52). */
-const PROSE_HEREDOC_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+/** Read up to `bytes` from the start of a file as latin1, or null when unreadable. */
+function readFileHead(file: string, bytes: number): string | null {
+	try {
+		const fd = openSync(file, "r");
+		try {
+			const buffer = Buffer.alloc(bytes);
+			return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("latin1");
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return null;
+	}
+}
 
-/**
- * Strip quoted heredoc bodies copied by an unpiped `cat`/`tee` whose every write target is a static prose file
- * (`.md`, `.txt`, `.rst`, `.adoc`), keeping Makefiles, scripts, `.envrc`, hooks and `.pancode/**` blocked (item 52).
- */
-function withoutProseHeredocBodies(command: string): string {
-	const script = parseShellScript(command);
-	if (script === null || script.heredocs.length === 0) return command;
-	const spans: Array<{ start: number; end: number }> = [];
-	for (const item of script.items) {
-		if (item.background) return command;
-		for (const pipeline of item.andOr.pipelines) {
-			if (pipeline.commands.length !== 1) return command;
-			const step = pipeline.commands[0];
-			if (step === undefined || step.assignments.length > 0 || commandHasPart(step, ["command", "opaque"])) return command;
-			const cmd = staticCommandName(step);
-			const heredocs = step.redirects.filter((r) => r.heredoc !== undefined);
-			if (heredocs.length === 0 || (cmd !== "cat" && cmd !== "tee")) return command;
-			const targets: string[] = [];
-			for (const r of step.redirects) {
-				if (r.heredoc !== undefined) continue;
-				if (r.op !== ">" && r.op !== ">>" && r.op !== ">|") return command;
-				const target = staticWordValue(r.target);
-				if (target === null) return command;
-				if (target === "/dev/null" && (r.fd === 2 || (cmd === "tee" && (r.fd === null || r.fd === 1)))) continue;
-				if (r.fd !== null && r.fd !== 1) return command;
-				targets.push(target);
-			}
-			if (cmd === "tee") {
-				for (const word of step.words.slice(1)) {
-					const val = staticWordValue(word);
-					if (val === null) return command;
-					if (val.startsWith("-")) {
-						if (val !== "-a" && val !== "--append") return command;
-						continue;
-					}
-					targets.push(val);
-				}
-			}
-			if (
-				targets.length === 0 ||
-				!targets.every(
-					(t) => PROSE_HEREDOC_EXT.test(t) && !t.split("/").some((p) => p === ".pancode" || p.startsWith(".git")),
-				)
-			) {
-				return command;
-			}
-			for (const r of heredocs) {
-				if (r.heredoc?.quoted !== true) return command;
-				spans.push({ start: r.heredoc.bodyStart, end: r.heredoc.bodyEnd });
-			}
+/** Check whether written text (script lines, Makefile recipes, package.json scripts) invokes a trust grant. */
+function textGrantsTrust(text: string): boolean {
+	// Shell and make join backslash-newline continuations with nothing (and strip a leading recipe tab).
+	const joined = text.replace(/\\\r?\n\t?/gu, "");
+	for (const line of joined.split(/\r?\n/u)) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		// Fast prefilter avoids running shellCommandSteps on millions of benign lines in large files (item 223).
+		if (
+			!/\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u.test(trimmed) &&
+			!trimmed
+				.replace(/[\\$'"]/gu, "")
+				.toLowerCase()
+				.includes("rust")
+		) {
+			continue;
+		}
+		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
+		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
+			const inner = (match[1] ?? match[2] ?? "").replace(/\\"/gu, '"');
+			if (shellCommandSteps(inner).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
 		}
 	}
-	if (spans.length !== script.heredocs.length) return command;
-	let text = command;
-	for (const span of spans.sort((left, right) => right.start - left.start)) {
-		text = `${text.slice(0, span.start)}${text.slice(span.end)}`;
+	return false;
+}
+
+/**
+ * True when a `write` or `edit` call writes a trust-grant command into an executable target (scripts, Makefile, hooks,
+ * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). For `edit`, projects
+ * replacements onto the existing file (including >1 MiB exact edits) and scans the projection; when no projection is
+ * possible (absent `oldText` or unreadable file), falls back to scanning snippets and blocking a trust verb (item 223).
+ */
+export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boolean {
+	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
+	const filePath = typeof call.args?.path === "string" ? call.args.path : null;
+	if (filePath === null) return false;
+	const isEdit = call.tool === ToolNames.Edit;
+	const normalized = isEdit && call.args ? prepareEditArguments(call.args) : undefined;
+	const replacements: Edit[] = isEdit && Array.isArray(normalized?.edits) ? (normalized.edits as Edit[]) : [];
+	const snippets = isEdit
+		? replacements.map((entry) => entry.newText)
+		: typeof call.args?.content === "string"
+			? [call.args.content]
+			: [];
+	if (snippets.length === 0) return false;
+	const resolved = callCwd !== undefined ? path.resolve(callCwd, filePath) : path.resolve(filePath);
+	const canonical = canonicalizePath(resolved);
+	const targetOnDisk = canonical ?? resolved;
+	const snippetShebang = snippets.some((snippet) => snippet.trimStart().startsWith("#!")) ? "#!" : undefined;
+	const executable =
+		isExecutableTrustTarget(filePath, snippetShebang) ||
+		(canonical !== null && isExecutableTrustTarget(canonical, snippetShebang)) ||
+		(isEdit && readFileHead(targetOnDisk, 2) === "#!");
+	if (!executable) return false;
+	if (isEdit) {
+		const projected = projectEditedFileContent(targetOnDisk, replacements, filePath);
+		if (projected !== null) return textGrantsTrust(projected);
+		// Fail closed on executable targets above the projection cap (item 223).
+		try {
+			if (statSync(targetOnDisk).size > MAX_PROJECTED_EDIT_BYTES) return true;
+		} catch {
+			// Missing/unreadable file handled by snippet fallback below.
+		}
+		// Fail closed on unprojected edits (absent oldText race) if newText introduces a trust verb.
+		return snippets.some((snippet) => textGrantsTrust(snippet) || /\btrust\b/iu.test(snippet));
 	}
-	return text;
+	return snippets.some(textGrantsTrust);
+}
+
+/** Expand `printf` `%s` format placeholders (reusing format while args remain, per POSIX) and common escapes. */
+function expandPrintedArgs(executable: string, args: ReadonlyArray<string>): string {
+	let raw: string;
+	if (executable === "printf" && args.length >= 2 && (args[0] ?? "").includes("%s")) {
+		const format = args[0] as string;
+		let argIndex = 1;
+		const parts: string[] = [];
+		while (argIndex < args.length) {
+			const before = argIndex;
+			parts.push(format.replace(/%s/gu, () => (argIndex < args.length ? (args[argIndex++] as string) : "")));
+			if (argIndex === before) break;
+		}
+		raw = parts.join("");
+	} else {
+		raw = args.join(" ");
+	}
+	return raw
+		.replace(/\\[nt]/gu, (esc) => (esc === "\\n" ? "\n" : " "))
+		.replace(/\\x([0-9a-fA-F]{2})/gu, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+
+const IGNORED_PRINT_REDIRECT_TARGETS: ReadonlySet<string> = new Set([
+	"/dev/null",
+	"/dev/stdout",
+	"/dev/stderr",
+	"/dev/tty",
+]);
+
+/** Split a command on top-level list separators (`&&`, `||`, `;`, newline) while keeping `{ ...; }` and `( ... )` groups intact. */
+function topLevelCommandSlices(command: string): string[] {
+	const tokens = scanShellLike(command);
+	const slices: string[] = [];
+	let start = 0;
+	let depth = 0;
+	for (const token of tokens) {
+		if (token.operator && token.value === "(") depth += 1;
+		else if (token.operator && token.value === ")") depth = Math.max(0, depth - 1);
+		else if (!token.operator && !token.quoted && token.value === "{") depth += 1;
+		else if (!token.operator && !token.quoted && token.value === "}") depth = Math.max(0, depth - 1);
+		else if (
+			depth === 0 &&
+			token.operator &&
+			token.value !== "|" &&
+			token.value !== "|&" &&
+			COMMAND_SEPARATORS.has(token.value)
+		) {
+			const slice = command.slice(start, token.start).trim();
+			if (slice.length > 0) slices.push(slice);
+			start = token.end;
+		}
+	}
+	const tail = command.slice(start).trim();
+	if (tail.length > 0) slices.push(tail);
+	return slices;
+}
+
+/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh`, `( ... ) > run.sh`, `if/for/case ... > run.sh`, `f > run.sh`) or piping to `tee` into an executable target (item 223). */
+function redirectedPrintGrantsTrust(command: string): boolean {
+	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
+	let allPrinters: ReturnType<typeof shellCommandSteps> | null = null;
+	for (const item of topLevelCommandSlices(command)) {
+		if (!/>/u.test(item) && !/\btee\b/u.test(item)) continue;
+		const writeTargets: string[] = [];
+		collectRedirectTargets(scanShellLike(item), writeTargets);
+		const steps = shellCommandSteps(item);
+		for (const step of steps) {
+			if (step.executable === "tee") {
+				for (const arg of step.args) {
+					if (!arg.startsWith("-")) writeTargets.push(arg);
+				}
+			}
+		}
+		if (!writeTargets.some((target) => !IGNORED_PRINT_REDIRECT_TARGETS.has(target) && isExecutableTrustTarget(target))) {
+			continue;
+		}
+		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
+		// Fall back to all printers (including `function f { ... }`) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`).
+		const needsAll =
+			printers.length === 0 || steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
+		if (needsAll) {
+			allPrinters ??= shellCommandSteps(command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "")).filter(
+				(step) => PRINTING_BUILTINS.has(step.executable),
+			);
+		}
+		const candidates = needsAll ? (allPrinters ?? []) : printers;
+		for (const step of candidates) {
+			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
+		}
+	}
+	return false;
 }
 
 /**
  * True when a command runs PanCode's `config trust` (CLI-P31): a parsed step of any program whose arguments hold
  * `config` with the verb `trust`, not a help request. Words in a `for` list, a `case` pattern, an `echo` or `printf`
- * and a quoted argument are data and never match. Steps follow `sh -c` scripts and substitutions; a here-document
- * that is not data copied to a file is read line by line, since a shell may run it. `rawText` marks a reading with
- * its quotes dropped, where only `config` as the program's verb counts.
+ * and a quoted argument are data and never match, except when redirected/piped into an executable target (item 223).
+ * Steps follow `sh -c` scripts and substitutions; a here-document whose output is not strictly prose is read line by line.
  */
 export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
-	const stripped = hasHeredoc ? withoutProseHeredocBodies(command) : command;
-	const texts = [stripped];
-	if (hasHeredoc && stripped === command) {
-		texts.push(...withoutDataHeredocBodies(command, "all", "rails").split(/\r?\n/u));
+	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "all", "trust") : command;
+	const texts = [command];
+	if (hasHeredoc) texts.push(...stripped.split(/\r?\n/u));
+	if (
+		texts.some((text) => shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)))
+	) {
+		return true;
 	}
-	return texts.some((text) =>
-		shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)),
-	);
+	if (hasHeredoc && stripped === command && textGrantsTrust(command)) return true;
+	return !rawText && redirectedPrintGrantsTrust(command);
 }
 
 /** A script a command runs without naming a shell: a program run by path, or a file `source` or `.` reads. */
@@ -297,18 +423,8 @@ export function yoloFloorScriptRuns(command: string, home?: string): YoloFloorSc
  * Null when the file cannot be read.
  */
 export function yoloFloorShellScript(file: string): boolean | null {
-	let head: string;
-	try {
-		const fd = openSync(file, "r");
-		try {
-			const buffer = Buffer.alloc(256);
-			head = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("latin1");
-		} finally {
-			closeSync(fd);
-		}
-	} catch {
-		return null;
-	}
+	const head = readFileHead(file, 256);
+	if (head === null) return null;
 	if (head.includes("\0")) return false;
 	if (!head.startsWith("#!")) return true;
 	const words = (head.slice(2).split(/\r?\n/u)[0] ?? "").trim().split(/\s+/u);

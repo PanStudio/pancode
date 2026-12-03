@@ -738,10 +738,17 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 		}
 		candidates = next;
 	}
-	// A literal component after a glob matches only when the path exists.
-	return candidates.filter(
-		(candidate) => lstatSync(path.resolve(cwd, candidate), { throwIfNoEntry: false }) !== undefined,
-	);
+	// A literal component after a glob matches only when the path exists; an unreadable entry (e.g. EACCES on
+	// /proc/<pid>/root) fails closed as unresolved so evaluation never throws.
+	const existing: string[] = [];
+	for (const candidate of candidates) {
+		try {
+			if (lstatSync(path.resolve(cwd, candidate), { throwIfNoEntry: false }) !== undefined) existing.push(candidate);
+		} catch {
+			return null;
+		}
+	}
+	return existing;
 }
 
 function refusedOption(arg: string, refused: ReadonlyArray<string>, valueLetters = ""): boolean {
