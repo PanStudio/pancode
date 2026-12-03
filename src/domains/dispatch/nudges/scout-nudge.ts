@@ -104,6 +104,8 @@ function turnReportsDispatch(input: MiddlewareHookInput): boolean {
 
 export function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): MiddlewareHookRegistration {
 	const byTurn = new Map<string, ScoutSurveyTurn>();
+	// Workspace-relative roots of skills loaded this session: reading a skill's own files is not surveying hub/.
+	const skillRoots = new Set<string>();
 	return {
 		id: SCOUT_NUDGE_REGISTRATION_ID,
 		description: "suggest one parallel scout dispatch when a turn's reads span several top-level directories",
@@ -136,9 +138,19 @@ export function createScoutNudgeRegistration(deps: { workspaceRoot?: () => strin
 			}
 			if (input.hook !== "before_tool" && input.hook !== "after_tool") return NONE;
 			if (input.metadata?.origin === "harness" || input.turnId === undefined) return NONE;
+			const root = deps.workspaceRoot?.() ?? process.cwd();
+			const baseDir = input.toolResultDetails?.baseDir;
+			if (
+				input.hook === "after_tool" &&
+				input.toolName === ToolNames.Context &&
+				input.metadata?.resultKind === "ok" &&
+				typeof baseDir === "string"
+			) {
+				const skillRoot = workspaceRelativeTarget({ ...input, toolArgs: { path: baseDir } }, root);
+				if (skillRoot) skillRoots.add(skillRoot);
+			}
 			const turn = byTurn.get(input.turnId);
 			if (turn === undefined || turn.advised || turn.mutated) return NONE;
-			const root = deps.workspaceRoot?.() ?? process.cwd();
 			if (changedWorkspace(input, root)) {
 				turn.mutated = true;
 				return NONE;
@@ -154,7 +166,8 @@ export function createScoutNudgeRegistration(deps: { workspaceRoot?: () => strin
 			if (within === null) return NONE;
 			turn.reads += 1;
 			const area = topLevelArea(within, root);
-			if (area !== null) turn.areas.add(area);
+			const inSkill = [...skillRoots].some((skill) => within === skill || within.startsWith(`${skill}${sep}`));
+			if (area !== null && !inSkill) turn.areas.add(area);
 			if (turn.reads < SCOUT_NUDGE_READ_THRESHOLD || turn.areas.size < SCOUT_NUDGE_AREA_THRESHOLD) return NONE;
 			turn.advised = true;
 			return [
