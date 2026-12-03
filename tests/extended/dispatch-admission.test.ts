@@ -1931,18 +1931,29 @@ describe("dispatch admission boundary", () => {
 				deepStrictEqual(notices, [], task);
 				throws(() => resolveDispatchPathScope(request), /scope_path_absolute/u);
 			}
-			// A rule sentence names the path it forbids, which the run does not read, so it refuses nothing (318). A path a
-			// later clause tells the worker to use is still refused.
+			// A rule sentence names the path it forbids, which the run does not read, so it refuses nothing (318). The negation
+			// must govern the token: a clause break, a newline, another token or a word that hands the path back as a target
+			// between them keeps it refused.
 			for (const task of [
 				"fix paper/method.md. Never write /tmp, never push",
 				"Do not touch `/etc/passwd`; fix paper/method.md",
+				"fix paper/method.md; never at a literal `/tmp/...` path, don’t write C:\\Temp",
 			]) {
 				deepStrictEqual(resolveDispatchPathScope(normalized(task).request).workingContextPaths, ["paper/method.md"], task);
 			}
-			throws(
-				() => resolveDispatchPathScope(normalized("Never write /tmp; write scratch under /var/scratch").request),
-				/scope_path_absolute: task contains an absolute path token '\/var\/scratch'/u,
-			);
+			for (const [task, token] of [
+				["Never write /tmp; write scratch under /var/scratch", "/var/scratch"],
+				["do not stop: read /etc/x", "/etc/x"],
+				["never push\n/etc/x is the target", "/etc/x"],
+				["not only /etc/a but /etc/b", "/etc/a"],
+				["not only C:\\a but D:\\b", "C:\\a"],
+				["Never write outside /var/out", "/var/out"],
+				["Don't forget to read /etc/x", "/etc/x"],
+				["never land without reading /etc/x", "/etc/x"],
+				["never read ~/.x and write /etc/y", "/etc/y"],
+			] as const) {
+				throws(() => resolveDispatchPathScope(normalized(task).request), { code: "scope_path_absolute", token }, task);
+			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			rmSync(`${root}.`, { recursive: true, force: true });
