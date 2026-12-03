@@ -7,7 +7,7 @@ import { createFleetRunLauncher, type FleetRunLauncher } from "../../domains/dis
 import type { FleetRunPreview } from "../../domains/dispatch/index.js";
 import { agentRoleFactsResolver, compileFleetRunPreview, fleetRouteResolver } from "../../domains/dispatch/index.js";
 import type { FleetRunStartOptions } from "../../session-control/slash-command-types.js";
-import { fleetRunBoardSurface } from "../fleet-run-surface.js";
+import { fleetRunBoardSurface, fleetRunNoticeKey } from "../fleet-run-surface.js";
 import { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval.js";
 import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./types.js";
 
@@ -114,7 +114,7 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 			deps.notify(
 				"info",
 				`plan ${inFlight.name} is still running; start another once it settles ${GLYPH.sep} /fleet`,
-				"fleet-run:in-flight",
+				fleetRunNoticeKey("in-flight", inFlight.rootId),
 			);
 			return;
 		}
