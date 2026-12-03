@@ -324,3 +324,74 @@ it("sends a runtime notice as session info once per key, with its level (M-32)",
 	peer.transport.close();
 	strictEqual(await served, 0);
 });
+
+it("drops late old-session run, evidence, compaction, warning, and scope-notice events after close and new session (259)", async () => {
+	const kinds = [
+		"run.enqueued",
+		"run.started",
+		"run.progressed",
+		"run.completed",
+		"run.failed",
+		"evidence.assessed",
+		"compaction.ended",
+		"context.warning_raised",
+		"run.scope_notice_raised",
+	];
+	const { bus, peer, served, sessionId: firstId } = await openSession(kinds);
+	bus.emit("run.started", {
+		runId: "r-old",
+		agentId: "scout",
+		sessionId: firstId,
+		requestOrigin: "agent",
+		attempt: 1,
+	} as never);
+	await peer.call("session/close", { sessionId: firstId });
+	const second = (await peer.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+	const before = eventsOf(peer).length;
+	const oldCtx = { sessionId: firstId, runId: "r-old", agent: { role: "worker" as const, id: "scout" } };
+	bus.emit(
+		"run.enqueued",
+		{ runId: "r-old-2", agentId: "scout", sessionId: firstId, requestOrigin: "agent" } as never,
+		oldCtx,
+	);
+	bus.emit(
+		"run.started",
+		{ runId: "r-old-2", agentId: "scout", sessionId: firstId, requestOrigin: "agent", attempt: 1 } as never,
+		oldCtx,
+	);
+	bus.emit("run.progressed", { runId: "r-old", agentId: "scout", event: {} } as never);
+	bus.emit(
+		"run.completed",
+		{
+			runId: "r-old",
+			agentId: "scout",
+			sessionId: firstId,
+			outcome: "succeeded",
+			spend: { totalTokens: { kind: "unknown", reason: "unobserved" }, calls: { kind: "measured", value: 1 } },
+		} as never,
+		oldCtx,
+	);
+	bus.emit(
+		"run.failed",
+		{ runId: "r-old-2", agentId: "scout", sessionId: firstId, outcome: "failed", reason: "failed" } as never,
+		oldCtx,
+	);
+	bus.emit("evidence.assessed", { runId: "r-old", firstPassSuccess: true, findings: [] } as never, oldCtx);
+	bus.emit("compaction.ended", { trigger: "threshold", at: Date.now() }, oldCtx);
+	bus.emit("context.warning_raised", { warning: "old warning" }, oldCtx);
+	bus.emit(
+		"run.scope_notice_raised",
+		{ code: "write_root_dot_unconfined", level: "warning", message: "old scope notice" },
+		oldCtx,
+	);
+	strictEqual(eventsOf(peer).length, before, "late old-session events must not be forwarded under the new sessionId");
+
+	const newCtx = { sessionId: second.sessionId, runId: "r-new", agent: { role: "worker" as const, id: "scout" } };
+	bus.emit("compaction.ended", { trigger: "manual", at: Date.now(), outcome: "completed" }, newCtx);
+	const forwarded = eventsOf(peer).slice(before);
+	strictEqual(forwarded.length, 1);
+	strictEqual(forwarded[0]?.sessionId, second.sessionId);
+	strictEqual(forwarded[0]?.kind, "compaction.ended");
+	peer.transport.close();
+	strictEqual(await served, 0);
+});

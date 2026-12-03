@@ -73,6 +73,21 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	const dispatchProgress = new Map<string, DispatchRunTrack>();
 	/** The newest record seen per job, so a turn bracket reuses the controller's own figures. Bounded. */
 	const lastJobs = new Map<string, JobRecord>();
+	/** Run ids from closed or foreign sessions, so late progress/evidence frames carrying no sessionId stay dropped. */
+	const staleRunIds = new Set<string>();
+	const currentSessionId = (): string | null => scope.activeSessionId ?? scope.boundSessionId;
+	const matchesSession = (eventSessionId: string | null | undefined): boolean => {
+		const current = currentSessionId();
+		return current !== null && (eventSessionId == null || eventSessionId === current);
+	};
+	const rememberStaleRun = (runId: string): void => {
+		staleRunIds.delete(runId);
+		staleRunIds.add(runId);
+		for (const oldest of staleRunIds) {
+			if (staleRunIds.size <= 512) break;
+			staleRunIds.delete(oldest);
+		}
+	};
 	/**
 	 * Sends one frame of the opt-in stream. Every forwarded channel goes through
 	 * here so the envelope, the sequence, and the opt-in check cannot drift per
@@ -137,7 +152,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			});
 		};
 		unsubscribeEvents.push(
-			bus.subscribe("context.pruned", () => scope.telemetry.contextFolded()),
+			bus.subscribe("context.pruned", (_payload, context) => {
+				if (matchesSession(context?.sessionId)) scope.telemetry.contextFolded();
+			}),
 			subscribeAcpNotices(bus, runtimeNotices, noticeSession, (sessionId) => scope.commands.announceCommands(sessionId)),
 			bus.subscribe("session.eggs_changed", (event) =>
 				sessionMeta(event.sessionId, { [ACP_EGGS_META_KEY]: event.active }),
@@ -191,9 +208,15 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.enqueued", (payload: DispatchEnqueuedPayload) => {
+			bus.subscribe("run.enqueued", (payload: DispatchEnqueuedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null || !trackDispatchRun(dispatchProgress, lifecycleFrame("enqueued", identity.runId))) return;
+				if (identity === null) return;
+				if (!matchesSession(payload.sessionId ?? context?.sessionId)) {
+					rememberStaleRun(identity.runId);
+					return;
+				}
+				staleRunIds.delete(identity.runId);
+				if (!trackDispatchRun(dispatchProgress, lifecycleFrame("enqueued", identity.runId))) return;
 				forwardEvent("run.enqueued", null, false, {
 					...identity,
 					origin: safeStoredIdentifier(payload.requestOrigin, 64),
@@ -202,9 +225,15 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.started", (payload: DispatchStartedPayload) => {
+			bus.subscribe("run.started", (payload: DispatchStartedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null || !trackDispatchRun(dispatchProgress, lifecycleFrame("started", identity.runId))) return;
+				if (identity === null) return;
+				if (!matchesSession(payload.sessionId ?? context?.sessionId)) {
+					rememberStaleRun(identity.runId);
+					return;
+				}
+				staleRunIds.delete(identity.runId);
+				if (!trackDispatchRun(dispatchProgress, lifecycleFrame("started", identity.runId))) return;
 				// A run started by a tool call this turn already put on the wire is
 				// the one place the harness knows which agent produced a tool
 				// segment. Record it and re-announce the call so a client can label
@@ -218,9 +247,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.progressed", (payload: DispatchProgressPayload) => {
+			bus.subscribe("run.progressed", (payload: DispatchProgressPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
+				if (identity === null || !matchesSession(context?.sessionId) || staleRunIds.has(identity.runId)) return;
 				const state = trackDispatchRun(dispatchProgress, lifecycleFrame("progressed", identity.runId));
 				if (state === null || state.capped) return;
 				state.count += 1;
@@ -238,9 +267,14 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.completed", (payload: DispatchCompletedPayload) => {
+			bus.subscribe("run.completed", (payload: DispatchCompletedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
+				if (
+					identity === null ||
+					!matchesSession(payload.sessionId ?? context?.sessionId) ||
+					staleRunIds.has(identity.runId)
+				)
+					return;
 				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
 				forwardEvent(
 					"run.completed",
@@ -260,9 +294,14 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.failed", (payload: DispatchFailedPayload) => {
+			bus.subscribe("run.failed", (payload: DispatchFailedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
+				if (
+					identity === null ||
+					!matchesSession(payload.sessionId ?? context?.sessionId) ||
+					staleRunIds.has(identity.runId)
+				)
+					return;
 				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
 				forwardEvent(
 					"run.failed",
@@ -283,13 +322,13 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("evidence.assessed", (payload: EvidenceAssessedPayload) => {
+			bus.subscribe("evidence.assessed", (payload: EvidenceAssessedPayload, context) => {
 				// The run's journal owner assesses it before sealing, so this arrives ahead of the run's
 				// run.completed or run.failed and is not terminal (#434). Only the summary counters cross;
 				// the finding prose stays in the run scope, and the tags are filtered to bounded identifiers
 				// rather than truncated into new ones.
 				const runId = safeStoredIdentifier(payload.runId, ACP_MAX_DISPATCH_ID_BYTES);
-				if (runId === null) return;
+				if (runId === null || !matchesSession(context?.sessionId) || staleRunIds.has(runId)) return;
 				const findings = Array.isArray(payload.findings) ? payload.findings : [];
 				const tags = [...new Set(findings.map((finding) => finding.tag))]
 					.map((tag) => safeStoredIdentifier(tag, ACP_MAX_EVIDENCE_TAG_BYTES))
@@ -330,7 +369,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("compaction.ended", (payload: CompactionPayload) => {
+			bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+				if (!matchesSession(context?.sessionId)) return;
 				const trigger = safeStoredIdentifier(payload.trigger, 64);
 				if (trigger === null) return;
 				forwardEvent("compaction.ended", null, false, {
@@ -340,20 +380,22 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("context.warning_raised", (payload: ContextWarningPayload) => {
+			bus.subscribe("context.warning_raised", (payload: ContextWarningPayload, context) => {
 				// Transition-only upstream, so this is a level edge, not a poll:
 				// `warning: null` is the clear and has to cross as itself rather than
 				// be dropped, or a client's banner never comes down.
+				if (!matchesSession(context?.sessionId)) return;
 				if (payload.warning !== null && typeof payload.warning !== "string") return;
 				const warning = payload.warning === null ? null : safeStoredString(payload.warning, ACP_MAX_EVENT_TEXT_BYTES);
 				forwardEvent("context.warning_raised", null, false, { warning: warning === "" ? null : warning });
 			}),
 		);
 		unsubscribeEvents.push(
-			bus.subscribe("run.scope_notice_raised", (payload) => {
+			bus.subscribe("run.scope_notice_raised", (payload, context) => {
 				// The same fields every other surface draws. The message is host-authored
 				// prose about what a dispatch's scope entry did, so it crosses bounded;
 				// the paths a prose-inferred notice lists stay behind.
+				if (!matchesSession(context?.sessionId)) return;
 				const notice = readDispatchScopeNotice(payload);
 				if (notice === null) return;
 				forwardEvent("run.scope_notice_raised", null, false, {
@@ -443,11 +485,17 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			}),
 		);
 	}
+	const resetForSession = (): void => {
+		for (const runId of dispatchProgress.keys()) rememberStaleRun(runId);
+		dispatchProgress.clear();
+		lastJobs.clear();
+	};
 	const unsubscribeEventStream = (): void => {
 		for (const unsubscribe of unsubscribeEvents) unsubscribe();
 		unsubscribeEvents.length = 0;
 		dispatchProgress.clear();
 		lastJobs.clear();
+		staleRunIds.clear();
 	};
 
 	/**
@@ -492,7 +540,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			toolCallUpdateMeta(snapshot),
 		);
 	}
-	return { forwardEvent, forwardJobTurn, jobTurnOpen, runtimeNotices, unsubscribeEventStream };
+	return { forwardEvent, forwardJobTurn, jobTurnOpen, resetForSession, runtimeNotices, unsubscribeEventStream };
 }
 
 export type AcpServerEvents = ReturnType<typeof createAcpServerEvents>;

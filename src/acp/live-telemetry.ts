@@ -271,6 +271,8 @@ export interface AcpLiveTelemetry {
 	turnSettled(): Promise<PromptUsage | null>;
 	/** The latest workspace view, probing once if none landed yet; null when unwired or the probe failed. */
 	workspace(): Promise<AcpWorkspaceView | null>;
+	/** Clears per-session usage, plan, and pending-flush state when a hosted session closes or is replaced. */
+	reset(): void;
 	dispose(): void;
 }
 
@@ -533,6 +535,20 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			if (deps.workspace === undefined) return null;
 			if (workspaceView === null) await refreshWorkspace();
 			return workspaceView;
+		},
+		reset() {
+			if (pendingUsage !== null) {
+				clearImmediate(pendingUsage);
+				pendingUsage = null;
+			}
+			usageSignature = null;
+			accountingSignature = null;
+			accountingRevision = undefined;
+			planSignature = EMPTY_PLAN_SIGNATURE;
+			planShown = false;
+			turn = null;
+			framedTurn = null;
+			framedSession = null;
 		},
 		dispose() {
 			disposed = true;

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { boundString, requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./server-bounds.js";
 import { requireBranches, successorCeiling } from "./server-branches.js";
-import { checkpointBeforeClose } from "./server-catalog.js";
+import { checkpointBeforeClose, resetBoundSessionState } from "./server-catalog.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertParamKeys } from "./server-guards.js";
 import { modelsResultMeta, sessionConfig } from "./server-models.js";
 import type { AcpHandoffControl, PancodeAcpServerOptions } from "./server-options.js";
@@ -160,6 +160,7 @@ export function registerAcpServerHandoff(scope: AcpServerScope): void {
 			...(ceiling !== undefined ? { ceiling } : {}),
 		};
 		scope.sessions.delete(bound.id);
+		resetBoundSessionState(scope);
 		let replay: PreparedAcpReplay | undefined;
 		try {
 			const restore = scope.open.prepareRestore(toSessionId, null, "leaf", true);
