@@ -1074,6 +1074,90 @@ async function buildFromPaths(
 	return codewikiFromBuiltFiles(cwd, language, builtFiles, slicer);
 }
 
+export async function listIndexedPaths(cwd: string): Promise<string[]> {
+	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS)).filter(isIndexablePath).sort(compareStrings);
+}
+
+export function classifyIndexedPath(
+	relPath: string,
+	singleSourceFile: boolean,
+): { lang: CodewikiLanguage; role: CodewikiFileRole } | null {
+	const lang = languageForPath(relPath);
+	if (!lang) return null;
+	const baseRole = roleFor(relPath, lang);
+	return { lang, role: singleSourceFile && lang !== "config" && baseRole === "module" ? "entry" : baseRole };
+}
+
+/** Build one file's summary metadata (id, lang, loc, role, summary) without loading tree-sitter. */
+export function summarizeIndexedFile(cwd: string, relPath: string, singleSourceFile: boolean): CodewikiFile | null {
+	const pathLanguage = languageForPath(relPath);
+	if (!pathLanguage) return null;
+	if (oversizeFileBytes(join(cwd, relPath)) !== null) {
+		const oversize = oversizeFile(cwd, relPath, pathLanguage);
+		if (!oversize) return null;
+		return singleSourceFile && oversize.lang !== "config" && oversize.role === "module"
+			? { ...oversize, role: "entry" }
+			: oversize;
+	}
+	const text = defaultReadFile(join(cwd, relPath));
+	if (text === null) return null;
+	const language = pathLanguage === "c" && isAmbiguousHeaderPath(relPath) ? classifyCHeaderLanguage(text) : pathLanguage;
+	const baseRole = roleFor(relPath, language);
+	const role = singleSourceFile && language !== "config" && baseRole === "module" ? "entry" : baseRole;
+	const summary =
+		text.trim().length > 0 && (isCMakePath(relPath) || language !== "config") ? firstDocSummary(text) : null;
+	return {
+		id: stableFileId(relPath),
+		path: relPath,
+		lang: language,
+		loc: lineCount(text),
+		bytes: Buffer.byteLength(text),
+		role,
+		hash: "",
+		imports: [],
+		...(summary ? { summary } : {}),
+	};
+}
+
+/** Parse and extract symbols and imports for one indexed file on demand. */
+export async function indexSingleFile(
+	cwd: string,
+	relPath: string,
+	singleSourceFile: boolean,
+): Promise<{ file: CodewikiFile; symbols: CodewikiSymbol[] } | null> {
+	const treeSitterExtractor = await loadTreeSitterExtractor();
+	await treeSitterExtractor.ensureGrammarsForPaths([relPath]);
+	const built = buildFile(cwd, relPath, treeSitterExtractor, defaultReadFile);
+	if (!built) return null;
+	const file =
+		singleSourceFile && built.file.lang !== "config" && built.file.role === "module"
+			? { ...built.file, role: "entry" as const }
+			: built.file;
+	return {
+		file: { ...file, imports: uniqueSorted(file.imports) },
+		symbols: [...built.symbols].sort(compareCodewikiSymbols),
+	};
+}
+
+/** Resolve one file's internal and external import edges against the workspace's indexed path set. */
+export function resolveSingleFileDeps(
+	cwd: string,
+	file: CodewikiFile,
+	indexedPaths: ReadonlyArray<string>,
+): { internal: string[]; external: string[] } {
+	const pathToPath = new Map(indexedPaths.map((path) => [path, path] as const));
+	const resolver = createImportResolver(cwd);
+	const internal = new Set<string>();
+	const external = new Set<string>();
+	for (const specifier of file.imports) {
+		const target = resolver.resolve(file.path, specifier, pathToPath);
+		if (!target && file.lang === "python" && importsParentModule(file.imports, specifier)) continue;
+		if (target) internal.add(target);
+		else external.add(specifier);
+	}
+	return { internal: [...internal].sort(compareStrings), external: [...external].sort(compareStrings) };
+}
+
 export async function buildCodewiki(input: BuildCodewikiInput, options: CodewikiBuildOptions = {}): Promise<Codewiki> {
 	const slicer = options.slicer ?? createSlicer();
 	options.onProgress?.({ stage: "enumerate" });
