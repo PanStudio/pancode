@@ -61,6 +61,7 @@ export {
 export { HUB_CONFIRM_RULE_ID } from "./routing-settings.js";
 export { callChangesTree, sessionChangesTree } from "./run-effects.js";
 export { parseStandaloneExtensionCheckArgv } from "./skill-mutation-commands.js";
+export { checkWritesTree } from "./validation-check-match.js";
 export {
 	describeValidationContract,
 	loadValidationContract,

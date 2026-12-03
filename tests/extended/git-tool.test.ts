@@ -194,6 +194,10 @@ describe("git tool", () => {
 		);
 		match(await refusal({ op: "log", rev: "HEAD~1..-x" }), /starts with -; nothing ran/);
 		match(await refusal({ op: "show", rev: "HEAD~1..HEAD" }), /is a range; show takes one revision/);
+		match(
+			await refusal({ op: "show", rev: "HEAD:a.txt" }),
+			/to read a file at a revision use bash `git show <rev>:<path>`/,
+		);
 	});
 
 	it("refuses a field the op does not take instead of running a different command", async () => {

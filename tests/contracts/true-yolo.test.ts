@@ -3151,10 +3151,12 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces, /proc cwd/root, and unplaced brace '/' alternatives block (224).
 	const bigBrace = "{a,b}".repeat(17);
 	const steppedBrace = "{a..z..1}".repeat(4);
-	// Ordinary commands in a workspace holding a config-dir symlink (including nested two levels down, item 267) must stay allowed.
+	// Ordinary commands in a workspace holding config-dir or config-parent symlinks (items 267, 267f) must stay allowed.
 	symlinkSync(cfg, join(cwd, "ws-cfg-link"));
+	symlinkSync(cfgParent, join(cwd, "ws-parent-link"));
 	mkdirSync(join(cwd, "sub", "deep"), { recursive: true });
 	symlinkSync(cfg, join(cwd, "sub", "deep", "deeplink"));
+	symlinkSync(cfgParent, join(cwd, "sub", "deep", "parentlink"));
 	for (const cmd of [
 		`cat src/${bigBrace}.ts`,
 		`cat src/${steppedBrace}.ts`,
@@ -3164,6 +3166,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"cat src/proc/credentials.yaml",
 		"cat ./proc/credentials.yaml",
 		"cat sub/*/*/README.md",
+		`cat */${cfgBase}/settings.yaml`,
+		`cat sub/*/*/${cfgBase}/settings.yaml`,
 		"grep -l node /proc/*/cmdline",
 		"cat /proc/*/status",
 		"readlink /proc/*/cwd",
@@ -3175,6 +3179,8 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	}
 	for (const cmd of [
 		"cat sub/*/*/credentials.yaml",
+		`cat */${cfgBase}/credentials.yaml`,
+		`cat sub/*/*/${cfgBase}/credentials.yaml`,
 		`cd ${cfg} && du --files0=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --exclude-=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from=/dev/fd/../cwd/credentials.yaml`,
@@ -3240,4 +3246,54 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		cfgEngine.evaluate(bashCall("cat credentials.yaml"), "yolo", OPERATOR_YOLO).reasonCode,
 		"yolo-floor:yolo-floor-pancode-credentials",
 	);
+});
+
+test("yolo and credential floors honor exported TMPDIR and non-leading pins without opening bypasses (255)", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-pin-255-");
+	t.after(() => home.restore());
+	const cfg = join(home.dir, "config");
+	const state = join(home.dir, "state");
+	mkdirSync(cfg, { recursive: true });
+	mkdirSync(state, { recursive: true });
+	writeFileSync(join(cfg, "credentials.yaml"), "token: secret\n");
+	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-255-scratch-")));
+	const cfgLink = join(scratch, "cfg-link");
+	symlinkSync(cfg, cfgLink);
+	const engine = engineFor(workspace("pancode-yolo-pin-255-cwd-"));
+	const cases: ReadonlyArray<[string, "allow" | string]> = [
+		[
+			`mkdir -p ${scratch}/run; export TMPDIR=${scratch}/run; export PANCODE_CONFIG_DIR="$TMPDIR/config" PANCODE_STATE_DIR="$TMPDIR/state"; mkdir -p "$PANCODE_CONFIG_DIR" "$PANCODE_STATE_DIR"`,
+			"allow",
+		],
+		[
+			`H=$(mktemp -d "$TMPDIR/home.XXXX") && export PANCODE_CONFIG_DIR="$H/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
+			"allow",
+		],
+		[`export PANCODE_CONFIG_DIR=${scratch}/cfg; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`, "allow"],
+		[
+			`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; mkdir -p "$PANCODE_CONFIG_DIR"`,
+			"yolo-floor:pancode-owned-state",
+		],
+		[`export TMPDIR=${state}; H=$(mktemp -d); echo pwn > "$H/f"`, "yolo-floor:pancode-owned-state"],
+		[
+			`export PANCODE_CONFIG_DIR=${cfgLink}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			'export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; cat "$PANCODE_CONFIG_DIR"/*',
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`cat "$PANCODE_CONFIG_DIR/credentials.yaml"; export PANCODE_CONFIG_DIR=${scratch}/cfg`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
+			"yolo-floor:pancode-owned-state",
+		],
+	];
+	for (const [command, expected] of cases) {
+		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
+		strictEqual(expected === "allow" ? decision.kind : decision.reasonCode, expected, command);
+	}
 });
