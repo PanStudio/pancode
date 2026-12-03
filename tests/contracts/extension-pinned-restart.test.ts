@@ -190,4 +190,7 @@ test("a fork's first request carries the parent's block, and deleting a session 
 	for (const file of [pinnedContextFile(pancodeStateDir(), parent), dock.frameFile, dock.tapFile, kv])
 		assert.equal(existsSync(file), false, file);
 	assert.ok(existsSync(pinnedContextFile(pancodeStateDir(), fork)));
+	// A session still open, here in another bundle of this process, is refused.
+	const other = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
+	assert.throws(() => other.deleteSession(fork), /may still be open/);
 });

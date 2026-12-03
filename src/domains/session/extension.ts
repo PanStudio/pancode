@@ -7,7 +7,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
-import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
+import { cwdHash, noteSessionDeleted } from "../../engine/session.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
@@ -242,11 +242,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		metaPersistTimer = null;
 	}
 	const pendingCloses = new Set<Promise<void>>();
-	const closingWriters = new Map<string, PancodeSessionWriter>();
+	const closingSessions = new Map<string, SessionManagerState>();
 	function closeInBackground(prior: SessionManagerState): Promise<void> {
 		clearMetaPersistTimer();
 		const id = prior.meta.id;
-		closingWriters.set(id, prior.writer);
+		closingSessions.set(id, prior);
 		const done = prior.writer
 			.close()
 			.catch(() => {
@@ -254,7 +254,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			})
 			.finally(() => {
 				pendingCloses.delete(done);
-				if (closingWriters.get(id) === prior.writer) closingWriters.delete(id);
+				if (closingSessions.get(id) === prior) closingSessions.delete(id);
 			});
 		pendingCloses.add(done);
 		return done;
@@ -341,7 +341,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		// unreadable entries, missing files), and a failed open must leave any prior
 		// session and any in-flight close sealing `sessionId` intact.
 		const resumed = resumeSessionState(sessionId);
-		closingWriters.get(sessionId)?.fence();
+		closingSessions.get(sessionId)?.writer.fence();
 		const leafTurnId = resolveLeafOnOpen(resumed);
 		const prior = parkCurrent(via === "resume" ? "resume_other" : "switch_branch");
 		if (prior) closeInBackground(prior);
@@ -600,11 +600,15 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state?.meta.id === id) {
 				throw new Error("session.deleteSession: refusing to delete the currently open session; close() first");
 			}
-			closingWriters.get(id)?.fence();
+			// A close still in flight here (a fork's parent, say) writes nothing more once fenced, so the delete ends
+			// the claim that close was ending; any other live owner still refuses.
+			const closing = closingSessions.get(id);
+			closing?.writer.fence();
+			const released = closing?.meta.owner;
 			// Its resumable Copilot conversation (bt-10) goes with it, records and all.
 			noteSessionDeleted(id);
-			if (opts?.keepFiles) tombstoneSession(id);
-			else removeSessionDirectory(id);
+			if (opts?.keepFiles) tombstoneSession(id, released);
+			else removeSessionDirectory(id, released);
 		},
 		bindWorkingDirectory(cwd) {
 			if (!state) throw new Error("session.bindWorkingDirectory: no current session");

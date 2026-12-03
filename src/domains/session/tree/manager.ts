@@ -11,6 +11,7 @@ import {
 	findSessionDir,
 	openSession,
 	type PancodeSessionMeta,
+	type PancodeSessionOwner,
 	readSessionMeta,
 	type SessionTreeNode,
 	sessionHeaderIssue,
@@ -120,10 +121,10 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
  * Destructively remove the entire session directory (current.jsonl,
  * tree.json, meta.json, plus any sidecars the engine adds in future) and
  * what extensions and its agent ledgers kept for the session under the state directory.
- * Used by deleteSession when `keepFiles` is not requested.
+ * Used by deleteSession when `keepFiles` is not requested; `released` is as for {@link tombstoneSession}.
  */
-export function removeSessionDirectory(sessionId: string): void {
-	const dir = tombstoneSession(sessionId);
+export function removeSessionDirectory(sessionId: string, released?: PancodeSessionOwner): void {
+	const dir = tombstoneSession(sessionId, released);
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 	rmSync(join(pancodeStateDir(), "memory", "banks", `${sessionId}.json`), { force: true });
@@ -153,20 +154,28 @@ export function readSessionMetaLenient(metaPath: string): Partial<PancodeSession
  * Runs under the same meta lock resume claims ownership with, and refuses
  * a session whose owner is still alive or whose unended record names no owner,
  * so a concurrent resume cannot lose its ledger. Never reads `current.jsonl`.
- * Returns the session directory.
+ * `released` is the claim this process's own fenced close was ending; the delete ends it in that close's place,
+ * so it no longer counts as an owner. Returns the session directory.
  */
-export function tombstoneSession(sessionId: string): string {
+export function tombstoneSession(sessionId: string, released?: PancodeSessionOwner): string {
 	const dir = findSessionDir(sessionId);
 	const metaPath = join(dir, "meta.json");
 	return withStateFileLockSync(metaPath, () => {
 		const meta = readSessionMetaLenient(metaPath);
-		const owner =
+		const stamped =
 			meta !== null
-				? (liveSessionOwner({
+				? liveSessionOwner({
 						endedAt: typeof meta.endedAt === "string" || meta.endedAt === null ? meta.endedAt : null,
 						...(meta.owner ? { owner: meta.owner } : {}),
-					}) ?? registeredLiveOwner(sessionId))
-				: registeredLiveOwner(sessionId);
+					})
+				: null;
+		const isReleased =
+			stamped !== null &&
+			released !== undefined &&
+			stamped.host === released.host &&
+			stamped.pid === released.pid &&
+			stamped.birth === released.birth;
+		const owner = (isReleased ? null : stamped) ?? registeredLiveOwner(sessionId);
 		const ownerlessUnended = meta !== null && meta.endedAt === null && meta.owner === undefined;
 		if (owner === null && !ownerlessUnended) {
 			if (existsSync(metaPath)) renameSync(metaPath, join(dir, "meta.deleted.json"));
