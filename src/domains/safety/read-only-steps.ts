@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
-import { resolveGitHooksDirectory } from "../../tools/git-exec.js";
+import { buildSafeToolEnv } from "../../core/safe-exec.js";
 
 /** Read-only inspection commands, each with the arguments that would make it write or run something else. */
 export const READ_ONLY_INSPECTION_REFUSALS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
@@ -376,14 +377,46 @@ const READ_ONLY_GIT_BRANCH_FLAGS: ReadonlySet<string> = new Set([
 	"--no-color",
 ]);
 
-const COMMIT_HOOK_NAMES = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"] as const;
+const SAFE_GIT_PROBE_ENV = {
+	GIT_CONFIG_NOSYSTEM: "1",
+	GIT_TERMINAL_PROMPT: "0",
+	GIT_OPTIONAL_LOCKS: "0",
+};
+const GIT_CLEAN_FILTER_KEYS = "^filter\\..*\\.(clean|process)$";
 
-function hasActiveCommitHook(cwd: string): boolean {
-	const resolved = resolveGitHooksDirectory(cwd);
-	if (resolved === null) return true;
-	for (const name of COMMIT_HOOK_NAMES) {
+interface GitRepoSafetyCacheEntry {
+	hooksDir: string;
+	configPath: string;
+	worktreeConfigPath: string;
+	configStamp: string | null;
+	worktreeConfigStamp: string | null;
+	hasCleanFilter: boolean;
+}
+
+const gitRepoSafetyCache = new Map<string, GitRepoSafetyCacheEntry>();
+
+function pathStamp(target: string): string | null {
+	try {
+		const st = statSync(target);
+		return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return code === "ENOENT" || code === "ENOTDIR" ? null : "err";
+	}
+}
+
+function hasActiveHookInDir(hooksDir: string): boolean {
+	let entries: string[];
+	try {
+		entries = readdirSync(hooksDir);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return !(code === "ENOENT" || code === "ENOTDIR");
+	}
+	for (const name of entries) {
+		if (name.endsWith(".sample")) continue;
 		try {
-			const st = statSync(path.join(resolved.hooks, name));
+			const st = statSync(path.join(hooksDir, name));
 			if (st.isFile() && (process.platform === "win32" || (st.mode & 0o111) !== 0)) return true;
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
@@ -394,8 +427,79 @@ function hasActiveCommitHook(cwd: string): boolean {
 	return false;
 }
 
-/** Git subcommands that write only `.git` index, objects or refs and never modify worktree files on their own. */
-const NON_WORKTREE_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "commit", "tag", "notes"]);
+function hasActiveCleanFilter(cwd: string, env: NodeJS.ProcessEnv): boolean {
+	let listing: string;
+	try {
+		listing = gitExecFileSync(["config", "--get-regexp", GIT_CLEAN_FILTER_KEYS], {
+			cwd,
+			env,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 5_000,
+		});
+	} catch (error) {
+		const failure = error as { code?: unknown; status?: unknown };
+		return !(failure.code === "ENOENT" || failure.status === 1);
+	}
+	const effective = new Map<string, string>();
+	for (const line of listing.split("\n")) {
+		if (line.length === 0) continue;
+		const space = line.indexOf(" ");
+		effective.set(space === -1 ? line : line.slice(0, space), space === -1 ? "" : line.slice(space + 1).trim());
+	}
+	return [...effective.values()].some((value) => value.length > 0);
+}
+
+/**
+ * True when `git add` or `git commit` in `cwd` may execute an arbitrary program (any executable non-`.sample` entry
+ * in the resolved hooks directory, or any `filter.*.clean` / `filter.*.process` driver). Caches git-config lookups
+ * per `cwd` (revalidated by config inode/size/mtime) and scans the hooks directory directly so hook writes or chmods
+ * within the same filesystem tick are never missed.
+ */
+function hasActiveGitWriteHooksOrFilters(cwd: string): boolean {
+	let entry = gitRepoSafetyCache.get(cwd);
+	if (
+		entry === undefined ||
+		pathStamp(entry.configPath) !== entry.configStamp ||
+		pathStamp(entry.worktreeConfigPath) !== entry.worktreeConfigStamp
+	) {
+		const env = buildSafeToolEnv(SAFE_GIT_PROBE_ENV);
+		let resolved: string[];
+		try {
+			resolved = gitExecFileSync(
+				[
+					"rev-parse",
+					"--path-format=absolute",
+					"--git-path",
+					"hooks",
+					"--git-path",
+					"config",
+					"--git-path",
+					"config.worktree",
+				],
+				{ cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
+			)
+				.trim()
+				.split(/\r?\n/);
+		} catch {
+			return true;
+		}
+		const [hooksDir, configPath, worktreeConfigPath] = resolved;
+		if (resolved.length !== 3 || !hooksDir || !configPath || !worktreeConfigPath) return true;
+		entry = {
+			hooksDir,
+			configPath,
+			worktreeConfigPath,
+			configStamp: pathStamp(configPath),
+			worktreeConfigStamp: pathStamp(worktreeConfigPath),
+			hasCleanFilter: hasActiveCleanFilter(cwd, env),
+		};
+		if (gitRepoSafetyCache.size >= 64) gitRepoSafetyCache.clear();
+		gitRepoSafetyCache.set(cwd, entry);
+	}
+	return entry.hasCleanFilter || hasActiveHookInDir(entry.hooksDir);
+}
+
 const GIT_VALUE_LONG_FLAGS: ReadonlySet<string> = new Set([
 	"--message",
 	"--file",
@@ -408,8 +512,6 @@ const GIT_VALUE_LONG_FLAGS: ReadonlySet<string> = new Set([
 	"--template",
 	"--cleanup",
 	"--trailer",
-	"--local-user",
-	"--ref",
 	"--pathspec-from-file",
 ]);
 
@@ -437,75 +539,54 @@ function scanGitFlags(rest: ReadonlyArray<string>, shortValueFlags: string): Set
 	return flags;
 }
 
-function hasNonInteractiveMessage(flags: ReadonlySet<string>, allowNoEdit: boolean): boolean {
-	if (flags.has("-e") || flags.has("--edit") || flags.has("-c") || flags.has("--reedit-message")) return false;
-	return (
-		flags.has("-m") ||
-		flags.has("--message") ||
-		flags.has("-F") ||
-		flags.has("--file") ||
-		flags.has("-C") ||
-		flags.has("--reuse-message") ||
-		(allowNoEdit && flags.has("--no-edit"))
-	);
-}
-
 /**
- * True when a git step only updates the index or history without modifying worktree files, so it keeps earlier
- * passing checks valid. Requires bare `git` as `argv[0]` (disqualifying leading env assignments and `env` wrappers),
- * rejects editor-launching forms, and admits `commit` only when no commit-path hook is active in the resolved hooks dir.
+ * True when a git `add` or `commit` step only updates the index or history without modifying worktree files, so it
+ * keeps earlier passing checks valid. Requires bare `git` as `argv[0]` (disqualifying env prefixes and wrappers),
+ * rejects editor-launching forms and `commit --amend` (including unique prefixes), and fails closed when any
+ * executable non-`.sample` hook or `filter.*.clean`/`.process` driver is configured.
  */
 export function nonWorktreeGitStep(
 	argv: ReadonlyArray<string>,
 	gitHelpersConfigured: boolean,
 	gitCwd?: string,
 ): boolean {
-	if (gitHelpersConfigured || argv[0] !== "git") return false;
+	if (gitHelpersConfigured || argv[0] !== "git" || gitCwd === undefined) return false;
 	const invocation = gitSubcommand(argv.slice(1), gitCwd);
-	if (invocation === null || !NON_WORKTREE_GIT_SUBCOMMANDS.has(invocation.subcommand)) return false;
-	const sub = invocation.subcommand;
-	const shortValues = sub === "add" ? "" : sub === "commit" ? "mFCct" : sub === "tag" ? "mFu" : "mFCc";
-	const flags = scanGitFlags(invocation.rest, shortValues);
-	switch (sub) {
-		case "add":
-			return !(
-				flags.has("-p") ||
-				flags.has("--patch") ||
-				flags.has("-i") ||
-				flags.has("--interactive") ||
-				flags.has("-e") ||
-				flags.has("--edit")
-			);
-		case "commit":
-			return hasNonInteractiveMessage(flags, true) && gitCwd !== undefined && !hasActiveCommitHook(gitCwd);
-		case "tag":
-			if (flags.has("-e") || flags.has("--edit")) return false;
-			if (
-				flags.has("-a") ||
-				flags.has("--annotate") ||
-				flags.has("-s") ||
-				flags.has("--sign") ||
-				flags.has("-u") ||
-				flags.has("--local-user")
-			) {
-				return flags.has("-m") || flags.has("--message") || flags.has("-F") || flags.has("--file");
-			}
-			return true;
-		case "notes": {
-			let idx = 0;
-			while (idx < invocation.rest.length) {
-				const arg = invocation.rest[idx] ?? "";
-				if (arg === "--ref") idx += 2;
-				else if (arg.startsWith("--ref=")) idx += 1;
-				else break;
-			}
-			const action = invocation.rest[idx];
-			if (action === "add" || action === "append") return hasNonInteractiveMessage(flags, false);
-			return action === undefined || ["list", "show", "remove", "prune", "copy", "get-ref"].includes(action);
-		}
-		default:
+	if (invocation === null || (invocation.subcommand !== "add" && invocation.subcommand !== "commit")) return false;
+	const flags = scanGitFlags(invocation.rest, invocation.subcommand === "commit" ? "mFCct" : "");
+	if (invocation.subcommand === "add") {
+		if (
+			flags.has("-p") ||
+			flags.has("--patch") ||
+			flags.has("-i") ||
+			flags.has("--interactive") ||
+			flags.has("-e") ||
+			flags.has("--edit")
+		)
+			return false;
+	} else {
+		if (
+			flags.has("-e") ||
+			flags.has("--edit") ||
+			flags.has("-c") ||
+			flags.has("--reedit-message") ||
+			[...flags].some((flag) => flag.length >= 4 && "--amend".startsWith(flag))
+		)
+			return false;
+		if (
+			!(
+				flags.has("-m") ||
+				flags.has("--message") ||
+				flags.has("-F") ||
+				flags.has("--file") ||
+				flags.has("-C") ||
+				flags.has("--reuse-message") ||
+				flags.has("--no-edit")
+			)
+		)
 			return false;
 	}
+	return !hasActiveGitWriteHooksOrFilters(gitCwd);
 }
 
 export function readOnlyInspectionStep(

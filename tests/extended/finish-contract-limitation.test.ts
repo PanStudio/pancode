@@ -1054,14 +1054,12 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(rechecked.reason, "validation_evidence");
 	});
 
-	it("keeps passes after non-interactive index/history git and invalidates on hooks, env prefixes, editors, or worktree git (261)", (t) => {
+	it("keeps passes after clean git add/commit and invalidates on hooks, clean filters, amend, env, editors, or worktree git (261)", (t) => {
 		const repo = mkdtempSync(join(tmpdir(), "git-hooks-261-"));
 		t.after(() => rmSync(repo, { recursive: true, force: true }));
 		execFileSync("git", ["init", "-q"], { cwd: repo });
 		for (const command of [
 			'git add src/thing.ts && git commit -m "feat: thing" && git log -1',
-			"git tag v0.9.7",
-			'git notes add -m "note"',
 			"npm test && git -C . add src/thing.ts",
 		]) {
 			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd: repo }).changesTree, false, command);
@@ -1082,27 +1080,34 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			"git reset --hard HEAD",
 			"git stash pop",
 			"git merge main",
+			'git commit --amend -m "x"',
+			"git commit --amen --no-edit",
 			'git add src/thing.ts && git commit -m "x" > src/out.txt',
 			'GIT_EDITOR=vim git commit -m "x"',
 			'env GIT_DIR=/tmp/x git commit -m "x"',
 			"git commit",
 			'git commit -e -m "x"',
 			"git add -p",
-			"git tag -a v0.9.7",
-			"git notes edit",
 		]) {
 			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd: repo }).changesTree, true, command);
 		}
-		// An executable pre-commit hook makes `git commit` tree-changing while `git add` still preserves passes.
-		const hook = join(repo, ".git", "hooks", "pre-commit");
-		writeFileSync(hook, "#!/bin/sh\nexit 0\n");
-		chmodSync(hook, 0o755);
-		strictEqual(classifyCall(ToolNames.Bash, { command: 'git commit -m "x"' }, { cwd: repo }).changesTree, true);
-		strictEqual(
-			classifyCall(ToolNames.Bash, { command: 'git commit --no-verify -m "x"' }, { cwd: repo }).changesTree,
-			true,
-		);
+		// Any executable non-.sample hook invalidates both `git add` and `git commit` (even with --no-verify).
+		for (const [hookName, command] of [
+			["pre-commit", 'git commit --no-verify -m "x"'],
+			["post-index-change", "git add src/thing.ts"],
+			["reference-transaction", 'git commit -m "x"'],
+		] as const) {
+			const hook = join(repo, ".git", "hooks", hookName);
+			writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+			chmodSync(hook, 0o755);
+			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd: repo }).changesTree, true, hookName);
+			rmSync(hook);
+		}
 		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, false);
+		// A configured clean/process filter also invalidates `git add` and `git commit`.
+		execFileSync("git", ["config", "filter.demo.clean", "./rewrite.sh"], { cwd: repo });
+		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, true);
+		strictEqual(classifyCall(ToolNames.Bash, { command: 'git commit -m "x"' }, { cwd: repo }).changesTree, true);
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {
