@@ -360,7 +360,7 @@ Subagent runs that terminate with retryable outcomes are placed in an in-memory 
 Scheduled retries use exponential backoff that starts at 500 ms, doubles, and caps at 60 seconds; a rate-limit failure waits at least 1 second. A failed connection also enters a route cooldown (`fleet.retry.routeCooldownMs`, default 15000 ms), but the cooldown gates new dispatches only. It does not delay retries of an in-flight assignment, which `fleet.retry.maxRetries` and the backoff bound. Retries are brand-new runs that must re-pass all admission checks. If connection policies or budgets deny a retry, the task chain terminates as denied.
 
 ### 4. Concurrency Limits
-The setting `fleet.concurrency` restricts the number of concurrent subagent tasks. `auto` sizes the local node from usable CPUs, available memory, and any cgroup memory limit, up to eight workers; see [Fleet dispatch](fleet-dispatch.md) and [Capacity and scheduling](../architecture/capacity-and-scheduling.md).
+The setting `fleet.concurrency` restricts the number of concurrent subagent tasks. `auto` sizes the local node from usable CPUs, available memory, and any cgroup memory limit, up to sixteen workers; see [Fleet dispatch](fleet-dispatch.md) and [Capacity and scheduling](../architecture/capacity-and-scheduling.md).
 
 ### 5. Heartbeats and Reconciler
 For native subprocess workers, PanCode uses a heartbeat mechanism. The reconciler monitors the time since the last frame from the worker. A worker silent for more than 15 seconds is terminated automatically and its run finalizes as `stalled`; the thresholds are in [Heartbeats and the Watchdog](../architecture/worker-dispatch-mechanics.md#3-heartbeats-and-the-watchdog).

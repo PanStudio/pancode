@@ -46,6 +46,13 @@
 - Panos's prompts say when a single call with `review: true`, a playbook or compete covers a build that someone else should check.
 - A batch waits for a shared cached prefix only when that prefix is at least 20,000 tokens.
 - Sister-handbook notices are not shown on read-only dispatches.
+- `review-fix` cycle 1 with no earlier step, such as a review of uncommitted checkout work, settles against its decider alone.
+- Validation grounding accepts a read-only reviewer's inspection prose, such as slash pairs like `read/write`, a singular "regression test" criterion and `necessity: <path> <hunk or symbol>` lines. A check that was claimed and never run stays ungrounded.
+- An obligation retry keeps the run's configured agent profile, and alternate-route fallback never picks a connection bound to a side role such as compaction, memory, the safety judge or System One.
+- An absolute path named in prohibition prose is exempt from `scope_path_absolute` across wider gaps, punctuation, quotes, backticks, path lists and key-value forms, and the clause scan runs in linear time.
+- The compact `dispatch` schema makes `task` optional, so a `playbook`, `list` or `tasks` call omits it.
+- A `debugger` or other verification-class task that states read-only diagnosis or declares no writes, and asks for no checks, worktree or store tags, runs read-only, so parallel read-only debuggers no longer meet `writer_set_conflict`.
+- The built-in `review-fix` and `build-verify-review-fix` playbooks, the `reviewer` and `verifier` recipes, the harness and docs-routing prompts and the `pancode-dev` skill describe 0.9.7 behavior.
 
 ### Detach, collect and the task board
 
@@ -70,6 +77,7 @@
 - SSH links send keepalives, a lost link is reported as a node channel failure, and time the host spent suspended no longer counts toward a worker's heartbeat stall.
 - The dispatch card shows the planned fleet node. Tool output reports the node a run ran on, attested by its machine id, with any reroute, and node health is journaled.
 - A busy host no longer fails workers whose output did not drain within 2000 ms.
+- A `copilot-sdk` connection admits 16 concurrent requests by default instead of 4, and `fleet.concurrency: auto` allows up to 16 local workers instead of 8, still bounded by host memory and any cgroup limit.
 
 ### Safety and sandbox
 
@@ -83,11 +91,13 @@
 - `pancode config import` asks as a change to home settings.
 - The yolo autonomy token cap counts prompt growth and the weighted carried prefix, so cache misses no longer count the whole prefix.
 - After a mutating tool call fails, later mutating calls in the same response are held, dispatch and unclassified MCP calls included. MCP resource reads, steer cancels, pure checks and refusals that changed nothing are not held and do not hold.
+- The same hold covers Claude SDK workers, across their built-in tools and PanCode's bridged tools.
 - Shell writes to a named target may use read-only substitutions.
 - On Linux, sandboxed commands die with the process that started them.
 - The host's Corepack cache is readable inside the sandbox through `COREPACK_HOME` on launches without network.
 - A secret scan reads each repository's linked worktrees once, and a root nested in another root walks its own untracked directories.
 - A parallel search no longer starves the worker's heartbeat while it scans for secrets.
+- A sandboxed worker no longer secret-scans every other worktree of its repository before it starts. Unrelated sibling worktrees and the enclosing checkout are hidden whole, and only the worker's own trees and the roots it was granted are scanned, so a slow or large sibling no longer refuses the spawn.
 - A confined read-only verifier can run declared project checks such as test runners. Browser, reproduce and build checks stay excluded, and browser checks are refused inside sandboxed workers.
 - `verify` no longer passes the host environment through a shared virtualenv.
 - An extension install checks every symlink step by step to stay inside the package before it reads the manifest or copies a file.
@@ -123,6 +133,7 @@
 - File edits update the code map's dependency edges incrementally.
 - Compaction that fails on the model's context window folds oversized spans in window-sized chunks, then evicts without a summary instead of retrying, and pauses auto-compaction.
 - `pancode doctor` warns about compaction window failures and reads per-model context windows.
+- When the history span does not fit the compaction model's window, compaction summarizes the longest oldest prefix that fits in one call and keeps the rest. It prefers a clean turn start, splits an oversized first turn only when it must, and never splits an open tool batch.
 - A routine steer or a cancel before delivery no longer blocks a later `self_compact`. A refusal names the handoff and its recovery command, and tool-only continuations keep their handoff.
 - A remembered procedural failure is retired once the same operation succeeds later.
 - Parallel reads past the end of a file count once for the loop guard. A `monitor` or `ledger` read polled 5 seconds or more after an identical answer starts afresh.
