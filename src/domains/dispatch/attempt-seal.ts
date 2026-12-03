@@ -364,6 +364,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	);
 	attempt.connectionOutcomeRecorded = true;
 	rt.heartbeat.recordNodeChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
+	if (result.remoteCleanupIncomplete === true) activeRun.remoteCleanupIncomplete = true;
 	rt.runs.accumulateFinalizedTotals(receipt);
 	// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
 	rt.runs.journalBridge?.closeFeed(settling.finalOutcome, receipt.outcomeDetail, {

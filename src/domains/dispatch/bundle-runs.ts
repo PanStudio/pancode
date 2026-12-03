@@ -324,7 +324,9 @@ export function createRunTable(rt: DispatchRuntime) {
 		}
 		for (const run of active.values()) {
 			let heartbeat: "alive" | "stale" | "dead" | "n/a" = "n/a";
-			if (run.heartbeatAt && Number.isFinite(heartbeatMonotonicAt(run.heartbeatAt))) {
+			if (run.isDetached?.() === true) {
+				heartbeat = "alive";
+			} else if (run.heartbeatAt && Number.isFinite(heartbeatMonotonicAt(run.heartbeatAt))) {
 				const rawMonotonic = heartbeatMonotonicAt(run.heartbeatAt);
 				const heartbeatMonotonic = rt.heartbeat.effectiveHeartbeatMonotonic(run, rawMonotonic, tickMonotonic);
 				if (run.runtimeKind === "acp-delegation") {

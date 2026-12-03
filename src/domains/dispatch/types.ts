@@ -506,6 +506,9 @@ export interface RunEnvelope {
 	decisionRefs?: ReadonlyArray<string>;
 	exitCode: number | null;
 	pid: number | null;
+	/** Remote worker pid/pgid attested on SSH runs, so startup orphan recovery can reap abandoned remote work. */
+	remotePid?: number | null;
+	remoteProcessGroupId?: number | null;
 	heartbeatAt: string | null;
 	sessionId: string | null;
 	cwd: string;

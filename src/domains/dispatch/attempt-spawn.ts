@@ -135,7 +135,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			now,
 			monotonicNow,
 			onModelLoaded,
-			onAnnounce: (attestation: { host: string; machine?: string }) => {
+			onAnnounce: (attestation: { host: string; machine?: string; pid: number; processGroupId: number | null }) => {
 				const merged = resolveAttestedNode(attempt.node, attestation, preflightMachineForNode);
 				if (merged === attempt.node) return;
 				attempt.node = merged;
@@ -143,7 +143,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				if (runId !== undefined) {
 					const active = rt.runs.active.get(runId);
 					if (active) active.node = merged;
-					rt.runs.ledger?.update(runId, { node: merged });
+					rt.runs.ledger?.update(runId, {
+						node: merged,
+						remotePid: attestation.pid,
+						remoteProcessGroupId: attestation.processGroupId,
+					});
 				}
 			},
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
