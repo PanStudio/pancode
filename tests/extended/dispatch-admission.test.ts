@@ -902,6 +902,20 @@ describe("dispatch admission boundary", () => {
 			ok(preview.kind === "ok" && preview.result.kind === "ok", JSON.stringify(preview));
 			match(preview.result.output, /survey/u);
 			deepStrictEqual([asks.length, launched.length], [0, 0]);
+			// Omitted, empty, or whitespace-only task alongside playbook is admitted; non-empty task is refused (348).
+			for (const blankTask of ["", "   "]) {
+				const withBlank = await registry.invoke({
+					tool: "dispatch",
+					args: { playbook: { name: "survey", vars: { task: "the parser" }, preview: true }, task: blankTask },
+				});
+				ok(withBlank.kind === "ok" && withBlank.result.kind === "ok", JSON.stringify(withBlank));
+			}
+			const withNonEmptyTask = await registry.invoke({
+				tool: "dispatch",
+				args: { playbook: { name: "survey", vars: { task: "the parser" }, preview: true }, task: "extra work" },
+			});
+			match(JSON.stringify(withNonEmptyTask), /cannot combine with task/u);
+			deepStrictEqual([asks.length, launched.length], [0, 0]);
 
 			// Declined or headless-denied, the run never reaches the launcher; headless names the CLI way forward.
 			answer = "deny";
@@ -2155,6 +2169,192 @@ describe("dispatch admission boundary", () => {
 		);
 		ok(writers.ok);
 		match(String(writerSetConflict(writers.requests, specs)), /withhold bash and verify .* worktree: true/u);
+	});
+
+	it("admits parallel read-only debuggers without writer_set_conflict (348)", () => {
+		const auto = {
+			approvedAuthorities: ["read-only", "workspace-edit"] as const,
+			authorityBasis: "yolo-policy" as const,
+		};
+		const specs = [
+			{ id: "coder", capabilityClass: "workspace-edit" },
+			{ id: "debugger", capabilityClass: "verification" },
+			{ id: "scout", capabilityClass: "read-only" },
+		] as unknown as AgentSpec[];
+		const resolveFacts = (id: string) => (specs.find((spec) => spec.id === id) as AgentRoleFacts | undefined) ?? null;
+		type StubIntent = {
+			read_roots?: string[];
+			write_roots?: string[];
+			expected_outputs?: string[];
+			verification?: Array<{ check: string }>;
+		};
+		const resolveIntent = (raw: unknown) => {
+			const declared = raw as StubIntent | undefined;
+			const checks = (declared?.verification ?? []).map(({ check }) => ({ check, timeoutMs: 1_000 }));
+			return {
+				ok: true as const,
+				intent: {
+					readRoots: declared?.read_roots ?? [],
+					writeRoots: declared?.write_roots ?? [],
+					relevantPaths: [],
+					expectedOutputs: declared?.expected_outputs ?? [],
+					verification: checks,
+				} as unknown as NonNullable<Parameters<typeof resolveDispatchPathScope>[0]["intent"]>,
+				resolvedVerification: checks.map((entry) => ({ ...entry, argv: ["true"], cwd: process.cwd() })),
+			};
+		};
+		const parseAndNormalize = (args: Record<string, unknown>, named: string[] = []) => {
+			const parsed = dispatchRequestsFromArgs(args, {
+				auto,
+				resolveIntent,
+				resolveFacts,
+				workspaceRoot: process.cwd(),
+				operatorNamedChecks: () => named,
+			});
+			ok(parsed.ok, JSON.stringify(parsed));
+			const requests = [...parsed.requests];
+			normalizeDispatchAdmission({ args, requests, positions: parsed.positions, mode: "parallel", specs });
+			return requests;
+		};
+
+		// 1. write_roots: [] with no expected_outputs narrows verification debuggers to read-only (even when operator named checks).
+		const emptyWriteRoots = parseAndNormalize(
+			{
+				mode: "parallel",
+				tasks: [
+					{ agent: "debugger", task: "Diagnose the parser crash", intent: { write_roots: [] } },
+					{
+						agent: "debugger",
+						task: "Diagnose the queue timeout",
+						intent: { write_roots: [], expected_outputs: [], verification: [] },
+					},
+				],
+			},
+			["test"],
+		);
+		deepStrictEqual(
+			emptyWriteRoots.map((request) => [request.readOnly, request.resolvedVerification]),
+			[
+				[true, undefined],
+				[true, undefined],
+			],
+		);
+		strictEqual(writerSetConflict(emptyWriteRoots, specs), null);
+
+		// 2. forbidsFileWrites phrasing narrows verification debuggers to read-only.
+		const forbiddenWrites = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Trace the timeout in src/queue.ts. Do not modify any files." },
+				{ agent: "debugger", task: "Inspect the lock contention; this is a read-only task." },
+			],
+		});
+		deepStrictEqual(
+			forbiddenWrites.map((request) => request.readOnly),
+			[true, true],
+		);
+		strictEqual(writerSetConflict(forbiddenWrites, specs), null);
+
+		// 3. Explicit read-only diagnosis intent narrows verification debuggers to read-only.
+		const readOnlyDiagnosis = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Run a read-only diagnosis of the flaky collect test." },
+				{ agent: "debugger", task: "Investigate the lease race without editing files." },
+			],
+		});
+		deepStrictEqual(
+			readOnlyDiagnosis.map((request) => request.readOnly),
+			[true, true],
+		);
+		strictEqual(writerSetConflict(readOnlyDiagnosis, specs), null);
+
+		// 4. Plain non-read-only debuggers (and scoped prohibitions) still trigger writer_set_conflict.
+		const plainDebuggers = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Diagnose the flaky collect test." },
+				{ agent: "debugger", task: "Diagnose the lease race." },
+			],
+		});
+		deepStrictEqual(
+			plainDebuggers.map((request) => request.readOnly),
+			[undefined, undefined],
+		);
+		match(writerSetConflict(plainDebuggers, specs) ?? "", /writer_set_conflict: debugger and debugger/u);
+
+		// 5. Direct readOnly: true on DispatchRequest bypasses writer_set_conflict.
+		const directReadOnly = plainDebuggers.map((request) => ({ ...request, readOnly: true }));
+		strictEqual(writerSetConflict(directReadOnly, specs), null);
+
+		// Scoped exception phrasing ("without editing files outside ...") stays non-read-only.
+		const scopedException = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Investigate without editing files outside src/" },
+				{ agent: "debugger", task: "Diagnose the lease race." },
+			],
+		});
+		strictEqual(scopedException[0]?.readOnly, undefined);
+		match(writerSetConflict(scopedException, specs) ?? "", /writer_set_conflict: debugger and debugger/u);
+
+		// 6. Verification runs with explicit gate or intent.verification checks stay non-read-only and conflict.
+		const withGate = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Run a read-only diagnosis of bug A.", gate: "test" },
+				{ agent: "debugger", task: "Diagnose bug B." },
+			],
+		});
+		strictEqual(withGate[0]?.readOnly, undefined);
+		match(writerSetConflict(withGate, specs) ?? "", /writer_set_conflict: debugger and debugger/u);
+
+		const withVerification = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{
+					agent: "debugger",
+					task: "Diagnose bug A. Do not modify any files.",
+					intent: { write_roots: [], verification: [{ check: "test" }] },
+				},
+				{ agent: "debugger", task: "Diagnose bug B." },
+			],
+		});
+		strictEqual(withVerification[0]?.readOnly, undefined);
+		match(writerSetConflict(withVerification, specs) ?? "", /writer_set_conflict: debugger and debugger/u);
+
+		// 7. Declared expected_outputs or overlapping write roots still trigger writer_set_conflict.
+		const withExpectedOutput = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{
+					agent: "debugger",
+					task: "Run a read-only diagnosis of bug A.",
+					intent: { expected_outputs: ["report.md"] },
+				},
+				{ agent: "debugger", task: "Diagnose bug B." },
+			],
+		});
+		strictEqual(withExpectedOutput[0]?.readOnly, undefined);
+		match(writerSetConflict(withExpectedOutput, specs) ?? "", /writer_set_conflict: debugger and debugger/u);
+
+		const overlappingWriters = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "coder", task: "Edit dispatch", intent: { write_roots: ["src/tools"] } },
+				{ agent: "coder", task: "Edit schema", intent: { write_roots: ["src/tools/dispatch-schema.ts"] } },
+			],
+		});
+		match(writerSetConflict(overlappingWriters, specs) ?? "", /writer_set_conflict: coder and coder/u);
+
+		const debuggerAndCoderOverlap = parseAndNormalize({
+			mode: "parallel",
+			tasks: [
+				{ agent: "debugger", task: "Diagnose dispatch", intent: { write_roots: ["src/tools"] } },
+				{ agent: "coder", task: "Edit schema", intent: { write_roots: ["src/tools"] } },
+			],
+		});
+		match(writerSetConflict(debuggerAndCoderOverlap, specs) ?? "", /writer_set_conflict: debugger and coder/u);
 	});
 
 	it("resolves the plan artifact's inferred scope against the dispatch cwd, not the process cwd", () => {

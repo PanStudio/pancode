@@ -69,11 +69,17 @@ function playbookIntent(raw: unknown): { ok: true; intent?: DispatchIntent } | {
 }
 
 /** The `playbook` argument, decoded strictly: only `intent` rides beside it, and every key it carries is one dispatch reads. */
-function playbookRefFromArgs(
+export function playbookRefFromArgs(
 	args: Readonly<Record<string, unknown>>,
 ): { ok: true; ref: PlaybookRef | null } | { ok: false; message: string } {
 	if (!Object.hasOwn(args, "playbook")) return { ok: true, ref: null };
-	const others = Object.keys(args).filter((key) => key !== "playbook" && key !== "intent");
+	const others = Object.keys(args).filter((key) => {
+		if (key === "playbook" || key === "intent") return false;
+		if (key === "task" && (args.task === undefined || (typeof args.task === "string" && args.task.trim().length === 0))) {
+			return false;
+		}
+		return true;
+	});
 	if (others.length > 0) {
 		return {
 			ok: false,

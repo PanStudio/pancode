@@ -15,7 +15,8 @@ import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
-import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
+import { dispatchRequestsFromArgs, prepareDispatchArguments } from "../../src/tools/dispatch-arguments.js";
+import { playbookRefFromArgs } from "../../src/tools/dispatch-playbook.js";
 import {
 	buildDispatchParameters,
 	COORDINATOR_DISPATCH_ARGUMENTS,
@@ -203,10 +204,15 @@ describe("compact coordinator dispatch contract", () => {
 		};
 		for (const [field, value] of Object.entries(ordinary)) {
 			ok(Value.Check(canonical, { [field]: value }), `canonical ${field}`);
-			ok(Value.Check(compact, { task: "", [field]: value }), `compact ${field}`);
+			ok(Value.Check(compact, { [field]: value }), `compact ${field}`);
+			ok(Value.Check(compact, { task: "", [field]: value }), `compact empty task + ${field}`);
 		}
 		// worktree:false is admitted and parsed the same as omitted (bt-23).
-		ok(Value.Check(canonical, { worktree: false }) && Value.Check(compact, { task: "", worktree: false }));
+		ok(
+			Value.Check(canonical, { worktree: false }) &&
+				Value.Check(compact, { worktree: false }) &&
+				Value.Check(compact, { task: "", worktree: false }),
+		);
 		const parsed = dispatchRequestsFromArgs(
 			{ agent: "coder", tasks: ["edit x"], worktree: false },
 			{ auto: { approvedAuthorities: ["read-only", "workspace-edit"], authorityBasis: "yolo-policy" } },
@@ -333,5 +339,119 @@ describe("compact coordinator dispatch contract", () => {
 		strictEqual(prompt.includes("open-ended repository exploration belongs to Scout"), false);
 		match(prompt, /honor explicit delegation requests/u);
 		match(prompt, /explicit no-delegation/u);
+	});
+
+	it("makes compact dispatch task optional and accepts playbook with blank task (348)", async () => {
+		const compact = coordinatorDispatchParameters();
+		const required = (compact as { required?: string[] }).required;
+		ok(!Array.isArray(required) || !required.includes("task"), "task must be optional on compact dispatch schema");
+		for (const valid of [
+			{ list: true },
+			{ tasks: ["map src"] },
+			{ playbook: { name: "survey", vars: { task: "map src" } } },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "" },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "   " },
+		]) {
+			ok(Value.Check(compact, valid), JSON.stringify(valid));
+		}
+
+		// Playbook with omitted, empty, whitespace-only, or undefined task passes prepareDispatchArguments and playbookRefFromArgs.
+		for (const args of [
+			{ playbook: { name: "survey", vars: { task: "map src" } } },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "" },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "  \t\n " },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: undefined },
+		]) {
+			const prepared = prepareDispatchArguments(args);
+			strictEqual(prepared.tasks, undefined, `must not lift task into tasks for ${JSON.stringify(args)}`);
+			const parsed = playbookRefFromArgs(prepared);
+			ok(parsed.ok && parsed.ref !== null, JSON.stringify(parsed));
+			strictEqual(parsed.ref.name, "survey");
+			deepStrictEqual(parsed.ref.vars, { task: "map src" });
+		}
+
+		// Compact restore strips blank task and decodes off-schema JSON playbook while passing through both validation stages.
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: env.dir }), autonomy: () => "yolo" });
+		const received: Record<string, unknown>[] = [];
+		registry.register({
+			name: "dispatch",
+			description: "Playbook schema fixture.",
+			parameters: buildDispatchParameters(),
+			modelParameters: compact,
+			modelArguments: COORDINATOR_DISPATCH_ARGUMENTS,
+			baseActionClass: "read",
+			run: async (args) => {
+				received.push(args);
+				return { kind: "ok", output: "accepted" };
+			},
+		});
+		const tool = resolveAgentTools({ registry }).find((entry) => entry.name === "dispatch");
+		ok(tool);
+		for (const raw of [
+			{ playbook: { name: "survey", vars: { task: "map src" } } },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "" },
+			{ playbook: { name: "survey", vars: { task: "map src" } }, task: "   " },
+			{ playbook: '{"name":"survey","vars":{"task":"map src"}}', task: "" },
+		]) {
+			const validated = validateEngineToolArguments(tool, {
+				type: "toolCall",
+				id: "pb",
+				name: "dispatch",
+				arguments: raw,
+			});
+			await tool.execute("pb", validated);
+			deepStrictEqual(received.at(-1), { playbook: { name: "survey", vars: { task: "map src" } } });
+		}
+
+		// Playbook with non-empty task or disallowed siblings (such as tasks or agent) is still refused.
+		const refusedPlaybookCalls: Array<[Record<string, unknown>, string]> = [
+			[{ playbook: { name: "survey" }, task: "do extra work" }, "task"],
+			[{ playbook: { name: "survey" }, tasks: ["do extra work"] }, "tasks"],
+			[{ playbook: { name: "survey" }, agent: "scout" }, "agent"],
+		];
+		for (const [args, sibling] of refusedPlaybookCalls) {
+			const prepared = prepareDispatchArguments(args);
+			const parsed = playbookRefFromArgs(prepared);
+			ok(!parsed.ok, JSON.stringify(args));
+			match(parsed.message, new RegExp(`cannot combine with ${sibling}`, "u"));
+		}
+		const restoredNonEmpty = COORDINATOR_DISPATCH_ARGUMENTS.restore({
+			playbook: { name: "survey" },
+			task: "do extra work",
+		});
+		strictEqual(restoredNonEmpty.task, "do extra work");
+		strictEqual(playbookRefFromArgs(prepareDispatchArguments(restoredNonEmpty)).ok, false);
+
+		// Standalone operations keep task unlifted; list: false does not count as a standalone op.
+		for (const standalone of [
+			{ list: true, task: "" },
+			{ playbook: { name: "survey" }, task: "" },
+			{ from_scout: { run_id: "r1", run_digest: "d1" }, task: "" },
+			{ apply_winner: { branch: "pancode/compete/g/1" }, task: "" },
+			{ land: "run-1", task: "" },
+			{ discard: "run-1", task: "" },
+		]) {
+			strictEqual(prepareDispatchArguments(standalone).tasks, undefined, JSON.stringify(standalone));
+		}
+		deepStrictEqual(prepareDispatchArguments({ list: false, task: "map src" }), {
+			list: false,
+			tasks: [{ task: "map src" }],
+		});
+
+		// A dispatch call with neither task, tasks, nor a standalone op is still refused as missing task.
+		for (const missing of [
+			{},
+			{ agent: "scout" },
+			{ briefing: "context only" },
+			{ list: false },
+			{ task: "" },
+			{ task: "   " },
+		]) {
+			const parsed = dispatchRequestsFromArgs(prepareDispatchArguments(missing), {
+				auto: { approvedAuthorities: ["read-only"], authorityBasis: "yolo-policy" },
+			});
+			ok(!parsed.ok, JSON.stringify(missing));
+			match(parsed.message, /missing task/u, JSON.stringify(missing));
+		}
 	});
 });
