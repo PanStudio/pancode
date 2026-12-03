@@ -83,22 +83,8 @@ export function confinePackageCheck(
 function trackPackageCheckStart(attempt: SpawnedAttempt, callId: string, toolName: string, args: unknown): void {
 	const eff = effectiveToolCall(toolName, args);
 	attempt.pendingCapabilities.set(callId, eff.toolName);
-	if (!isRecord(eff.args)) return;
-	if (eff.toolName === ToolNames.Bash && typeof eff.args.command === "string") {
-		const cwd = typeof eff.args.cwd === "string" && eff.args.cwd ? eff.args.cwd : undefined;
-		attempt.pendingBashCalls.set(callId, { command: eff.args.command, ...(cwd ? { cwd } : {}) });
-	} else if (eff.toolName === ToolNames.Verify) {
-		const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
-		const { verifyCommand, callCwd } = resolveVerifyJudgment({ tool: ToolNames.Verify, args: eff.args }, base);
-		const rel = relative(base, callCwd);
-		const cwd =
-			typeof eff.args.cwd === "string" && eff.args.cwd.startsWith("~")
-				? eff.args.cwd
-				: rel && rel !== "."
-					? callCwd
-					: undefined;
-		const check = typeof eff.args.check === "string" && eff.args.check ? `verify ${eff.args.check}` : "verify";
-		attempt.pendingBashCalls.set(callId, { command: verifyCommand ?? check, ...(cwd ? { cwd } : {}) });
+	if ((eff.toolName === ToolNames.Bash || eff.toolName === ToolNames.Verify) && isRecord(eff.args)) {
+		attempt.pendingBashCalls.set(callId, { tool: eff.toolName, args: eff.args });
 	}
 }
 
@@ -111,11 +97,24 @@ function captureRefusedPackageCheck(
 	attempt.pendingBashCalls.delete(callId);
 	if (!pending || payload.outcome !== "blocked" || payload.ruleId !== HUB_CONFIRM_RULE_ID) return;
 	const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
-	const parsed = parseStandaloneExtensionCheckArgv(pending.command);
-	const confined = parsed ? confinePackageCheck(base, pending.cwd, parsed.targetPath) : null;
+	const argCwd = typeof pending.args.cwd === "string" && pending.args.cwd ? pending.args.cwd : undefined;
+	let rawCommand: string;
+	let rawCwd = argCwd;
+	if (pending.tool === ToolNames.Bash) {
+		if (typeof pending.args.command !== "string") return;
+		rawCommand = pending.args.command;
+	} else {
+		const { verifyCommand, callCwd } = resolveVerifyJudgment({ tool: ToolNames.Verify, args: pending.args }, base);
+		rawCommand =
+			verifyCommand ??
+			(typeof pending.args.check === "string" && pending.args.check ? `verify ${pending.args.check}` : "verify");
+		if (!argCwd?.startsWith("~")) rawCwd = relative(base, callCwd) ? callCwd : undefined;
+	}
+	const parsed = parseStandaloneExtensionCheckArgv(rawCommand);
+	const confined = parsed ? confinePackageCheck(base, rawCwd, parsed.targetPath) : null;
 	const key = parsed
-		? `${confined ? confined.cwd : (pending.cwd ?? "")}\0${parsed.argv.join("\0")}`
-		: `${pending.cwd ?? ""}\0${pending.command.trim()}`;
+		? `${confined ? confined.cwd : (rawCwd ?? "")}\0${parsed.argv.join("\0")}`
+		: `${rawCwd ?? ""}\0${rawCommand.trim()}`;
 	if (attempt.refusedPackageCheckKeys.has(key)) return;
 	attempt.refusedPackageCheckKeys.add(key);
 	const list = attempt.refusedPackageChecks;
@@ -130,14 +129,11 @@ function captureRefusedPackageCheck(
 		return;
 	}
 	const command = parsed
-		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : pending.cwd)
-		: formatCheckCommand(pending.command, pending.cwd);
+		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : rawCwd)
+		: formatCheckCommand(rawCommand, rawCwd);
 	list.push(
 		parsed && confined
-			? {
-					command,
-					eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(pending.cwd ? { rawCwd: pending.cwd } : {}) },
-				}
+			? { command, eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(rawCwd ? { rawCwd } : {}) } }
 			: { command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
 	);
 }
@@ -623,7 +619,9 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			if (tool === ToolNames.Gateway && event.payload.toolCallId)
 				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
 			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) skillActivations.push(event.payload.skillActivation);
+			if (isSkillActivation(event.payload.skillActivation)) {
+				skillActivations.push(event.payload.skillActivation);
+			}
 			foldToolDecision(
 				event.payload,
 				tool,
