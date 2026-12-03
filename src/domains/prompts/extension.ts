@@ -693,7 +693,7 @@ export function sessionStartFacts(
 		// Rigor still gates finishing through the finish contract; the fact is orientation only.
 	}
 	try {
-		const prior = latestPriorSession(cwd, sessionId, orientationCutoff);
+		const prior = latestPriorSession(cwd, sessionId, orientationCutoff, 1);
 		if (prior !== null) {
 			// The preview is raw ledger text, and this line rides every request of every later session here (#423).
 			// Bounded first: this runs synchronously at session start on a first message of any length.
