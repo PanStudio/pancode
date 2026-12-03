@@ -14,7 +14,7 @@ import type { SandboxEnvPolicy } from "./types.js";
  * executable itself: bubblewrap's `--unsetenv` only edits the copy it execs,
  * and its init process inside the PID namespace keeps the original in
  * `/proc/1/environ`. Commands that leave the sandbox (`unsandboxed: true`
- * after the judge, and yolo) keep the environment they had.
+ * after the judge, and unconfined yolo) keep the environment they had.
  */
 
 /** Name fragments that mark a credential anywhere in a variable name. `TOKENIZER` is text tokenization, not a token. */

@@ -226,7 +226,7 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * something other than the CLI on PATH. A PATH assignment, a sourced file or a
  * `command_not_found_handle` can rebind every name; a function, an alias or a
  * hash entry rebinds the name it defines. Such a name is not read as that CLI,
- * so under `safety.sandbox: required` the line stays sandboxed.
+ * so at default and contained yolo the line stays sandboxed.
  */
 function reboundNames(command: string, steps: ReadonlyArray<ShellCommandStep>): (name: string) => boolean {
 	if (

@@ -56,7 +56,7 @@ function yoloUnconfinedAcceptanceQuestion(): AskUserQuestion {
 		question: [
 			"Run YOLO unconfined? It is the skip-permissions mode:",
 			"- No approval stops and no safety judge. Edits, commands, scripts, git history changes and outward actions run as called.",
-			"- No sandbox by default. Commands and scripts run as you, with your credentials, unless safety.sandbox is required.",
+			"- No sandbox. Commands and scripts run as you, with your credentials; safety.sandbox applies only to default and contained YOLO.",
 			"- The floor still blocks deleting or overwriting /, your home directory or a system tree, mkfs, wipefs, writes to a block device, fork bombs, and writes into PanCode's own config, state and trust records. Rules in an approved .pancode/safety.yaml hold.",
 			"Contained YOLO already runs without approval stops; choose unconfined only when your work needs what the sandbox hides.",
 			"You accept once; safety.yoloUnconfinedAccepted in your user settings records it.",

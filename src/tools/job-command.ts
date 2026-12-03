@@ -170,8 +170,7 @@ export function jobLaunch(
 /**
  * Shell-shaped policy text only. Execution always uses the exact argv vector,
  * outside any sandbox unless admission ran it contained, so the projection
- * says `unsandboxed` and a `safety.sandbox: required` yolo session refuses it
- * uncontained (R1-safety-secrets-10).
+ * says `unsandboxed` (R1-safety-secrets-10).
  */
 export function jobCommandEffect(runner: JobRunner, cwd: string): readonly HostEffectCall[] {
 	if (runner.kind !== "command") return [];

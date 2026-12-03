@@ -830,9 +830,7 @@ export interface SafetySettings {
 	 * main-session sandbox. auto sandboxes when a backend is available and
 	 * records when it is not; required refuses worker commands without one;
 	 * off never sandboxes, so main-session commands keep the approval rails.
-	 * Under required a script the operator's yolo runs (#419) runs in the
-	 * main-session sandbox when a backend exists and is refused when none
-	 * does; auto and off leave yolo unsandboxed (#407).
+	 * Contained yolo follows default; unconfined yolo never sandboxes (#407).
 	 */
 	sandbox: SandboxMode;
 	/**

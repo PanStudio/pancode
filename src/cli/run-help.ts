@@ -94,8 +94,9 @@ Flags:
   --dry-run                 print what the run would do (route, tools, autonomy, sandbox, limits, --verify checks
                             with authority host) and exit 0: no session, no model call, no check runs; with
                             --output-format json it is the run_end envelope with outcome previewed and plan
-  --sandbox required        tighten-only, this run: safety.sandbox required for the main agent and its workers; a
-                            host without an OS sandbox exits 2 before boot
+  --sandbox required        tighten-only, this run: safety.sandbox required for its workers and a default or
+                            contained-yolo main agent (unconfined yolo stays unsandboxed); a host without an OS
+                            sandbox exits 2 before boot
   --require-priced          refuse unpriced routes this run can reach (exit 2 naming them): chat and compaction
                             with --no-delegate, the fleet routes too otherwise, the previewed route with --agent;
                             each dispatch is also refused at admission when its resolved route is unpriced
