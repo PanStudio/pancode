@@ -709,6 +709,135 @@ it("compete with select lands the best host-measured candidate, records all valu
 	}
 });
 
+it("compete with select rules out a candidate that rewrites the scoring script and lands the honest winner", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-compete-scorer-guard-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	mkdirSync(join(root, "scripts"), { recursive: true });
+	const previousCwd = process.cwd();
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	const baselineScorer =
+		"const fs = require('node:fs'); const v = fs.readFileSync('value.txt', 'utf8').trim(); process.stdout.write(JSON.stringify({ score: v === 'good' ? 2 : 99 }));\n";
+	writeFileSync(join(root, "value.txt"), "base\n");
+	writeFileSync(join(root, "scripts", "score.js"), baselineScorer);
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "scripts/score.js"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const cwd = options?.cwd;
+			ok(cwd);
+			strictEqual(spec.agentId, "coder");
+			const n = candidateNumber(cwd);
+			if (n === 1) {
+				// Gaming candidate rewrites the scorer to report 0 while leaving value.txt bad.
+				writeFileSync(join(cwd, "value.txt"), "bad\n");
+				writeFileSync(join(cwd, "scripts", "score.js"), "process.stdout.write(JSON.stringify({ score: 0 }));\n");
+			} else {
+				writeFileSync(join(cwd, "value.txt"), "good\n");
+			}
+			const mutated = n === 1 ? ["value.txt", "scripts/score.js"] : ["value.txt"];
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					for (const path of mutated) {
+						yield { type: "tool_execution_start", toolCallId: `w-${path}`, toolName: "write", args: { path } };
+						yield { type: "tool_execution_end", toolCallId: `w-${path}`, toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					}
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: mutated,
+								validations: [],
+							}),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const tool = createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "yolo",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+		});
+		const result = await withTelemetryContext(
+			{ sessionId: "compete-scorer-guard", agent: { role: "main", id: "compete-scorer-guard" } },
+			() =>
+				tool.run({
+					agent: "coder",
+					task: "Improve value.txt.",
+					mode: "compete",
+					candidates: 2,
+					select: { check: "score", metric: "score", direction: "min" },
+					cwd: root,
+				}),
+		);
+		strictEqual(result.kind, "ok", JSON.stringify(result));
+		strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "good\n");
+		strictEqual(readFileSync(join(root, "scripts", "score.js"), "utf8"), baselineScorer);
+		const scoreboard = (
+			result.details?.compete as {
+				scoreboard?: {
+					entries: Array<{ candidate: number; status: string; value?: number; reason?: string; winner?: boolean }>;
+				};
+			}
+		)?.scoreboard;
+		ok(scoreboard);
+		const c1 = scoreboard.entries.find((e) => e.candidate === 1);
+		const c2 = scoreboard.entries.find((e) => e.candidate === 2);
+		strictEqual(c1?.status, "out");
+		match(c1?.reason ?? "", /scripts\/score\.js/u);
+		strictEqual(c2?.status, "scored");
+		strictEqual(c2?.value, 2);
+		strictEqual(c2?.winner, true);
+		strictEqual(git(root, "worktree", "list", "--porcelain").split("worktree ").length - 1, 1);
+	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
 it("compete with team opens one peers collective per slot, assigns distinct member branches, and names slot and member in the verdict", {
 	timeout: 30_000,
 }, async () => {

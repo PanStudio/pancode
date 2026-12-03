@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
-import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import {
@@ -84,9 +83,11 @@ import type {
 	DispatchToolDeps,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { measureDeclaredCheck } from "./verify/measure.js";
+import type { measureDeclaredCheck } from "./verify/measure.js";
+import { measureCommitInCleanCheckout } from "./verify/measure-commit.js";
 import { runResultPath } from "./worker-evidence.js";
 import { leftUncommittedReport } from "./worktree-branch-diff.js";
+import { git } from "./worktree-git.js";
 
 /**
  * Candidates may run on different routes, so the judge is correlated on a
@@ -206,11 +207,12 @@ async function scoreCompeteCandidates(
 	candidateRuns: ReadonlyArray<CompletedRun>,
 	gate: {
 		root: string;
+		baseline: string;
 		protectedPaths: ReadonlyArray<string>;
 		outsideRoots: ReadonlyMap<string, string[]>;
 		commits: ReadonlyMap<string, string>;
 	},
-	measure: typeof measureDeclaredCheck,
+	measureOverride: typeof measureDeclaredCheck | undefined,
 	signal: AbortSignal,
 	isStopped: () => boolean,
 ) {
@@ -246,18 +248,21 @@ async function scoreCompeteCandidates(
 			records.push({ position, worktree, subject: baseSubject, entry: { ...tag, status: "out", reason: failure } });
 			continue;
 		}
-		// Measure under the same host-verification sandbox policy `attempt-verify` builds from layered settings.
+		const commit =
+			gate.commits.get(candidateKey) ?? git(gate.root, ["rev-parse", "--verify", `${worktree.branch}^{commit}`]);
 		settings ??= readLayeredSettings(gate.root).settings;
-		const shellSandbox = hostVerificationSandbox(settings, { path: worktree.path, root: gate.root });
-		const commit = gate.commits.get(candidateKey);
-		const measured = await measure({
-			cwd: worktree.path,
-			check: resolved,
-			metric,
-			...(commit !== undefined ? { commit } : {}),
-			signal,
-			...(shellSandbox !== undefined ? { shellSandbox } : {}),
-		});
+		const measured =
+			measureOverride !== undefined
+				? await measureOverride({ cwd: worktree.path, check: resolved, metric, commit, signal })
+				: await measureCommitInCleanCheckout({
+						root: gate.root,
+						commit,
+						check: resolved,
+						metric,
+						baseline: gate.baseline,
+						settings,
+						signal,
+					});
 		if (isStopped()) return null;
 		if (!measured.ok) {
 			records.push({
@@ -851,6 +856,7 @@ export async function runCompete(
 			// every branch and worktree created below is covered by finalization.
 			ownership = claimCompeteGroup(requestedRoot, group);
 			const root = ownership.root;
+			const baseline = git(root, ["rev-parse", "--verify", "HEAD^{commit}"]);
 			const createCandidate = deps.competeWorktrees?.createCandidate ?? createCandidateWorktree;
 			const members: ReadonlyArray<number | undefined> =
 				teamSize > 1 ? Array.from({ length: teamSize }, (_, i) => i + 1) : [undefined];
@@ -938,8 +944,8 @@ export async function runCompete(
 							compete.select,
 							worktrees,
 							candidateRuns,
-							{ root, protectedPaths, outsideRoots: outsideRootsByCandidate, commits: commitsByCandidate },
-							deps.competeWorktrees?.measureCandidate ?? measureDeclaredCheck,
+							{ root, baseline, protectedPaths, outsideRoots: outsideRootsByCandidate, commits: commitsByCandidate },
+							deps.competeWorktrees?.measureCandidate,
 							stopController.signal,
 							() => stop !== null,
 						)
