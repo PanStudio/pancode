@@ -296,15 +296,18 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		preAdmissionActive += 1;
 		const prev = admissionOrderTail;
 		let released = false;
-		let resolveTurn!: () => void;
-		admissionOrderTail = new Promise<void>((resolve) => {
-			resolveTurn = resolve;
+		let resolveGate!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			resolveGate = resolve;
 		});
+		// A ticket's tail settles only after both its predecessor and its own gate settle, so an aborted middle
+		// waiter never lets a later caller overtake an earlier caller still in pre-admission.
+		admissionOrderTail = prev.then(() => gate);
 		const release = (): void => {
 			if (released) return;
 			released = true;
 			preAdmissionActive = Math.max(0, preAdmissionActive - 1);
-			resolveTurn();
+			resolveGate();
 		};
 		return {
 			waitTurn(signal) {

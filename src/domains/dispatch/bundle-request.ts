@@ -108,7 +108,9 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		finalPromise: Promise<RunResult>;
 	}> {
 		// Reserve FIFO admission order synchronously before any async I/O so concurrent dispatches enter the capacity
-		// queue in call order and withheld merge cards see siblings in flight (265c).
+		// queue in call order and withheld merge cards see siblings in flight (265c). Held across awaitStartupRecovery
+		// and pre-acquire git/worktree steps (bounded by 30 s git timeouts; writer-set queuing releases early via
+		// onQueued, and later waiters can abort via their own signal).
 		const admissionTicket = rt.capacity.enterAdmissionOrder();
 		return dispatchRequestWithTicket(req, admissionTicket, observer, preparation, settlement).finally(() => {
 			admissionTicket.release();

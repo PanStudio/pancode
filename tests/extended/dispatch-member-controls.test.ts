@@ -1543,6 +1543,28 @@ describe("dispatch member controls", () => {
 			]);
 			await Promise.all(handles.map((handle) => handle.finalPromise));
 			deepStrictEqual(spawnOrder, ["order-A", "order-B", "order-C"]);
+
+			// Aborting a middle waiter (B) while A is still in pre-admission must not let C overtake A (265c).
+			spawnOrder.length = 0;
+			const abortB = new AbortController();
+			const pA2 = f.contract.dispatch({
+				...f.request,
+				agentId: "coder",
+				executionRole: "builder",
+				task: "order-A2",
+				cwd: repoA,
+				worktree: true,
+				apply: "preserve",
+			});
+			const pB2 = f.contract.dispatch({ ...f.request, task: "order-B2", cwd: dirB }, undefined, {
+				signal: abortB.signal,
+			});
+			const pC2 = f.contract.dispatch({ ...f.request, task: "order-C2", cwd: dirC });
+			abortB.abort();
+			await rejects(pB2, /cancel|abort/iu);
+			const [hA2, hC2] = await Promise.all([pA2, pC2]);
+			await Promise.all([hA2.finalPromise, hC2.finalPromise]);
+			deepStrictEqual(spawnOrder, ["order-A2", "order-C2"]);
 		} finally {
 			await f.stop();
 		}

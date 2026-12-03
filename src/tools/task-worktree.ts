@@ -234,10 +234,21 @@ export async function createAsyncCheckoutRootLookup(
 export const WORKTREE_UNBORN_HEAD_MESSAGE =
 	"worktree_unborn_head: the repository has no commits, so a task worktree has nothing to branch from. Make an initial commit, or dispatch without worktree.";
 
+const UNBORN_HEAD_ARGV = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+
 /** Whether a checkout's HEAD names no commit yet (`git init` with nothing committed). */
 export function gitHeadIsUnborn(root: string): boolean {
 	try {
-		git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		git(root, UNBORN_HEAD_ARGV);
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+async function gitHeadIsUnbornAsync(root: string): Promise<boolean> {
+	try {
+		await gitAsync(root, UNBORN_HEAD_ARGV);
 		return false;
 	} catch {
 		return true;
@@ -408,13 +419,7 @@ export async function createTaskWorktreeAsync(
 ): Promise<TaskWorktree> {
 	validateRunId(runId);
 	const canonical = await realpath(root);
-	if (base === undefined) {
-		try {
-			await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
-		} catch {
-			throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
-		}
-	}
+	if (base === undefined && (await gitHeadIsUnbornAsync(canonical))) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 	const [resolvedBase, sourceBranch] = await Promise.all([
 		base !== undefined ? Promise.resolve(base) : gitAsync(canonical, ["rev-parse", "HEAD"]),
 		gitAsync(canonical, ["branch", "--show-current"]),

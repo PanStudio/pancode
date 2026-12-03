@@ -455,7 +455,7 @@ test("under bwrap a running command cannot read PanCode's credential store after
 	assert.doesNotMatch(output, /STORE_BEFORE|STORE_AFTER|credentials\.yaml\.tmp/u, output);
 });
 
-test("workerSandboxFor shares task worktree dependencies only when the placed envelope has a sandbox backend", async (t) => {
+test("workerSandboxForAsync shares task worktree dependencies only when the placed envelope has a sandbox backend", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-gate-")));
 	const externalParent = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-parent-")));
 	t.after(() => {
