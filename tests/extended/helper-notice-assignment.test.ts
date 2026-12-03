@@ -183,3 +183,79 @@ test("context reduction status uses the footer while errors retain transcript ev
 	ok(["finish.unverified", "finish.coverage-unverified", "finish.assessed"].every((key) => dismissed.includes(key)));
 	projection.dispose();
 });
+
+test("session switch clears held failure notices and drops foreign-session worker events (257)", async () => {
+	const bus = createTelemetryHub();
+	const notifications = createNotificationCenter();
+	const applied: string[] = [];
+	const recorded: string[] = [];
+	const noop = (): void => undefined;
+	let sessionId: string | null = "session-a";
+	const subscriptions = createInteractiveSubscriptions({
+		bus,
+		getSessionId: () => sessionId,
+		refreshFooter: noop,
+		renderTaskIsland: noop,
+		renderContextIsland: noop,
+		requestRender: noop,
+		applyWorkerState: (state) => applied.push(state.assignmentId),
+		recordWorkerRun: (fields) => recorded.push(fields.runId),
+		notify: (level, text, key) => {
+			notifications.add(key ? { level, text, key } : { level, text });
+		},
+	});
+	try {
+		const userWorker = { ...identity, agentAudience: "base" as const, requestOrigin: "user" as const };
+		bus.emit("run.started", {
+			...userWorker,
+			runId: "run-old",
+			sessionId: "session-a",
+			pid: null,
+			assignmentId: "run-old",
+			attempt: 0,
+		});
+		bus.emit("run.failed", {
+			...userWorker,
+			runId: "run-old",
+			sessionId: "session-a",
+			outcome: "failed",
+			reason: "failed",
+			outcomeDetail: "boom",
+			lineage: { rootRunId: "run-old", parentRunId: null, attempt: 0, depth: 0 },
+		});
+		// Switch session before the 400 ms held-failure timer fires.
+		sessionId = "session-b";
+		bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		deepStrictEqual(
+			notifications.list().map((n) => n.key),
+			[],
+			"held failure timer from session-a must not fire in session-b",
+		);
+		applied.length = 0;
+		recorded.length = 0;
+		// Late events from session-a must not create cards, ledger entries, or helper warnings in session-b.
+		bus.emit("run.started", {
+			...identity,
+			runId: "run-late",
+			sessionId: "session-a",
+			pid: null,
+			assignmentId: "run-late",
+			attempt: 0,
+		});
+		bus.emit("run.failed", {
+			...identity,
+			runId: "run-late",
+			sessionId: "session-a",
+			outcome: "failed",
+			reason: "failed",
+			outcomeDetail: "boom",
+			lineage: { rootRunId: "run-late", parentRunId: null, attempt: 0, depth: 0 },
+		});
+		deepStrictEqual(applied, []);
+		deepStrictEqual(recorded, []);
+		deepStrictEqual(notifications.list(), []);
+	} finally {
+		subscriptions.dispose();
+	}
+});

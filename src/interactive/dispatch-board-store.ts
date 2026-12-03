@@ -266,7 +266,7 @@ export function createDispatchBoardStore(
 	unsubscribe(): void;
 } {
 	let current = projection.snapshot();
-	const plans = createFleetPlanRuns(Date.now, readDurablePlans);
+	const plans = createFleetPlanRuns(Date.now, readDurablePlans, currentSessionId);
 	const unsubscribe = projection.subscribe((snapshot) => {
 		current = snapshot;
 	});
