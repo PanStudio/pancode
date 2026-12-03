@@ -31,11 +31,12 @@ import {
 } from "../../src/domains/dispatch/attempt-ledger.js";
 import { endRecoveredAttempts } from "../../src/domains/dispatch/ledger-recovery.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
+import { PREFIX_HOLD_FLOOR_TOKENS } from "../../src/domains/dispatch/prefix-stagger.js";
 import { finishRunResult, settleFinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry, settleOrphanedRunJournal } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { LedgerDeliverySelect } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
-import { buildDynamicPromptMessages } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
+import { buildDynamicPromptMessages, sharedPrefixSignature } from "../../src/domains/dispatch/worker-dynamic-prompt.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { pruneSessionLedgers } from "../../src/domains/session/ledger-retention.js";
 import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js";
@@ -43,7 +44,7 @@ import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -335,7 +336,7 @@ test("a retried attempt keeps its task's seat once the earlier attempt ended, an
 	}
 });
 
-test("members of one board batch share their prompt prefix, so the stagger holds the rest behind the first", async () => {
+test("members of one board batch share their prompt prefix, so the stagger holds the rest behind the first when the prefix is worth a hold", async () => {
 	await isolateDispatchState();
 	const spawned: Array<{ leaderDone: boolean; finish: () => void }> = [];
 	let leaderDone = false;
@@ -386,7 +387,15 @@ test("members of one board batch share their prompt prefix, so the stagger holds
 			requestOrigin: "internal" as const,
 			ledger: { id: "board-batch", collective: peers.collective, task },
 		});
-		const batch = await bundle.contract.dispatchBatch(peers.tasks.map(request));
+		// A small head costs less to prefill again than to wait for, so it names no group to hold for.
+		assert.equal(sharedPrefixSignature("head", [], request("t")), null);
+		assert.equal(typeof sharedPrefixSignature("n".repeat(4 * PREFIX_HOLD_FLOOR_TOKENS), [], request("t")), "string");
+		// A fork's dynamic messages follow the run's own assignment, so only its history and system prompt count.
+		const briefing = [{ id: "dispatch-briefing", body: "n".repeat(4 * PREFIX_HOLD_FLOOR_TOKENS), contentHash: "" }];
+		assert.equal(typeof sharedPrefixSignature("head", briefing, request("t")), "string");
+		assert.equal(sharedPrefixSignature("head", briefing, { ...request("t"), ...forkedContext(8) }), null);
+		const shared = forkedContext();
+		const batch = await bundle.contract.dispatchBatch(peers.tasks.map((task) => ({ ...request(task), ...shared })));
 		for (const member of spawned) member.finish();
 		await batch.finalPromise.catch(() => undefined);
 		assert.equal(spawned.length, 3);

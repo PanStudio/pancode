@@ -8,6 +8,13 @@ import type { SpawnedWorker, SpawnedWorkerResult } from "./worker-spawn.js";
 /** The longest a batch holds the rest of a shared-prefix group for its leader's first token. */
 export const PREFIX_HOLD_CAP_MS = 15_000;
 
+/**
+ * The smallest shared prefix a batch holds for, in estimated tokens. On the overnight fleet of 2026-12-02 a held
+ * follower waited 6.3 s (p50, 14.6 s at most) to read about 5,000 cached tokens, under 3% of its run's input, and
+ * 6 of 20 holds read nothing: a head that small costs less to prefill again than to wait for.
+ */
+export const PREFIX_HOLD_FLOOR_TOKENS = 20_000;
+
 export type PrefixHold =
 	| { role: "leader"; group: DispatchPrefixGroup }
 	| { role: "follower"; leaderRunId: string; heldMs: number }
