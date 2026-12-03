@@ -496,13 +496,6 @@ function sandboxValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: n
 					text = `contained${sep}not sandboxed (${notSandboxedWhy(state.outcome)}), asks refused`;
 					warn = true;
 					break;
-				case "sandboxed":
-					text = `unconfined${sep}${active} (safety.sandbox required)`;
-					break;
-				case "refused":
-					text = `unconfined${sep}commands refused (required, ${notSandboxedWhy(state.outcome)})`;
-					warn = true;
-					break;
 				default:
 					text = `unconfined${sep}no OS sandbox`;
 					warn = true;

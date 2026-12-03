@@ -30,7 +30,6 @@ import {
 	mainShellContained,
 	planMainSandboxSpawn,
 	resolveMainSandboxPolicy,
-	yoloScriptSandboxState,
 } from "../../src/core/sandbox/main-session.js";
 import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
@@ -45,7 +44,7 @@ function run(file: string, args: string[]): Promise<{ code: number | null; outpu
 	});
 }
 
-// #419: the main-session sandbox (default containment, and yolo scripts under safety.sandbox required) keeps the real /tmp.
+// #419: the main-session sandbox (default and contained yolo) keeps the real /tmp.
 test("the main-session sandbox writes the workspace and scratch roots only, keeps PanCode's trees read-only and the network on", () => {
 	const policy = resolveMainSandboxPolicy({
 		workspace: "/w",
@@ -80,12 +79,6 @@ test("the main-session sandbox writes the workspace and scratch roots only, keep
 
 	const available = { available: true, backend: "bwrap" as const, executable: "/usr/bin/bwrap", reason: null };
 	const missing = { available: false, backend: null, executable: null, reason: "bubblewrap (bwrap) is not installed" };
-	// #407: yolo is unsandboxed by default; only required keeps the script sandbox.
-	assert.equal(yoloScriptSandboxState("auto", available), "unsandboxed");
-	assert.equal(yoloScriptSandboxState("required", available), "sandboxed");
-	assert.equal(yoloScriptSandboxState("off", available), "unsandboxed");
-	assert.equal(yoloScriptSandboxState("auto", missing), "unsandboxed");
-	assert.equal(yoloScriptSandboxState("required", missing), "refused");
 	assert.equal(planMainSandboxSpawn(policy, { argv: ["/bin/true"] }, "/w", missing).kind, "refused");
 	// At autonomy default the main session's shell is contained whenever a backend exists and the mode is not off.
 	assert.equal(mainShellContained("auto", available), true);

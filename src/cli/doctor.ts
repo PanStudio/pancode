@@ -27,7 +27,6 @@ import {
 	mainSandboxWritableRoots,
 	mainShellContained,
 	secretFilesWarn,
-	yoloShellState,
 } from "../core/sandbox/main-session.js";
 import { hostResourceStatus, resourceStatusLine, resourceStatusRefuses } from "../core/sandbox/resource-limits.js";
 import { discoverSecretMasks } from "../core/sandbox/secret-files.js";
@@ -287,11 +286,7 @@ export function shellSandboxFinding(
 		ok: true,
 		name: "shell sandbox",
 		level:
-			uncontained ||
-			secretsWarn ||
-			socketFallback ||
-			availability.degraded !== undefined ||
-			yoloShellState(confinement, mode, availability) === "refused"
+			uncontained || secretsWarn || socketFallback || availability.degraded !== undefined
 				? "warn"
 				: secretsScratchOnlyCap
 					? "info"

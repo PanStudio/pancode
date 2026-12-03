@@ -570,10 +570,8 @@ test("the detailed banner claims only automatic edits on a host whose shell runs
 		state = { outcome: "missing", main: "rails", yolo: "contained-rails" };
 		match(render(), /contained · not sandboxed \(no OS sandbox\), asks refused/u);
 		settings.safety.yoloConfinement = "unconfined";
-		state = { outcome: "available", main: "contained", yolo: "sandboxed" };
-		match(render(), /unconfined · OS sandbox active \(safety\.sandbox required\)/u);
-		state = { outcome: "missing", main: "rails", yolo: "refused" };
-		match(render(), /unconfined · commands refused \(required, no OS sandbox\)/u);
+		state = { outcome: "available", main: "contained", yolo: "unsandboxed" };
+		match(render(), /unconfined · no OS sandbox/u);
 	} finally {
 		live.dispose();
 	}

@@ -7,7 +7,7 @@
  */
 
 import { sandboxAvailability } from "../core/sandbox/availability.js";
-import { mainShellContained, yoloShellState } from "../core/sandbox/main-session.js";
+import { mainShellContained } from "../core/sandbox/main-session.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
@@ -76,16 +76,9 @@ function modeDescriptions(
 			: "Edits inside this workspace go ahead. Commands get no sandbox here, so they count as riskier."
 	} ${riskier} ${ONLY_YOU}`;
 	if (confinement === "unconfined") {
-		const shell = yoloShellState(confinement, mode, availability);
-		const commands =
-			shell === "sandboxed"
-				? SANDBOXED
-				: shell === "refused"
-					? "Commands are refused: your settings require a sandbox and this computer has none."
-					: "Commands run directly on this computer, with no sandbox.";
 		return {
 			default: askFirst,
-			yolo: `No approval card waits for you, and the automatic safety check is skipped. ${commands} ${YOLO_STILL_APPLIES}`,
+			yolo: `No approval card waits for you, and the automatic safety check is skipped. Commands run directly on this computer, with no sandbox. ${YOLO_STILL_APPLIES}`,
 		};
 	}
 	const commands = mainShellContained(mode, availability) ? SANDBOXED : "Commands get no sandbox here.";

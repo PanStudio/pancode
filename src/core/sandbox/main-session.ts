@@ -97,9 +97,8 @@ import {
  * allows without a wide-open network. Unlike a worker the command sees the real /tmp, where operators
  * expect benchmark outputs. Containment is what lets such a call run without
  * an approval ask; a call that asks to leave it (`unsandboxed: true`) or that
- * publishes is judged instead. Under the operator's yolo nothing runs here
- * unless `safety.sandbox` is required: then every command default would
- * contain, and every script, runs here (#419, #407).
+ * publishes is judged instead. Contained yolo runs here wherever default does;
+ * unconfined yolo never does: it runs unsandboxed (#407).
  */
 
 /**
@@ -113,37 +112,21 @@ export function mainShellContained(mode: SandboxMode, availability: SandboxAvail
 }
 
 /**
- * How the operator's yolo treats a script on this host. Yolo runs scripts
- * unsandboxed by default (#407): it is the operator's skip-permissions mode,
- * and `auto` keeps the OS sandbox for dispatched workers only. Only
- * `safety.sandbox: required` keeps the script sandbox: `sandboxed` runs the
- * script under the backend, and `refused` refuses it because no backend
- * exists.
- */
-export type YoloScriptSandboxState = "sandboxed" | "unsandboxed" | "refused";
-
-export function yoloScriptSandboxState(mode: SandboxMode, availability: SandboxAvailability): YoloScriptSandboxState {
-	if (mode !== "required") return "unsandboxed";
-	return sandboxUsable(mode, availability) ? "sandboxed" : "refused";
-}
-
-/**
  * How the operator's yolo runs shell commands on this host. Contained yolo
  * (the default, `effectiveYoloConfinement`) admits as default does, so its
- * commands run wherever default's do; only unconfined yolo falls to the
- * script sandbox state above. Doctor reads this so its row matches what a
+ * commands run wherever default's do; unconfined yolo runs them unsandboxed,
+ * whatever `safety.sandbox` says. Doctor reads this so its row matches what a
  * yolo run records and does (TC-1 Q2).
  */
-export type YoloShellState = "contained-sandbox" | "contained-rails" | YoloScriptSandboxState;
+export type YoloShellState = "contained-sandbox" | "contained-rails" | "unsandboxed";
 
 export function yoloShellState(
 	confinement: YoloConfinement,
 	mode: SandboxMode,
 	availability: SandboxAvailability,
 ): YoloShellState {
-	if (confinement === "contained")
-		return mainShellContained(mode, availability) ? "contained-sandbox" : "contained-rails";
-	return yoloScriptSandboxState(mode, availability);
+	if (confinement === "unconfined") return "unsandboxed";
+	return mainShellContained(mode, availability) ? "contained-sandbox" : "contained-rails";
 }
 
 /** Whether the main session's shell commands run under the OS sandbox at this autonomy level. */
@@ -153,9 +136,8 @@ export function mainSessionShellSandboxed(
 	mode: SandboxMode,
 	availability: SandboxAvailability,
 ): boolean {
-	if (autonomy !== "yolo") return mainShellContained(mode, availability);
-	const state = yoloShellState(confinement, mode, availability);
-	return state === "contained-sandbox" || state === "sandboxed";
+	if (autonomy === "yolo" && confinement === "unconfined") return false;
+	return mainShellContained(mode, availability);
 }
 
 /**
@@ -1919,11 +1901,7 @@ export function mainSandboxLine(
 			? "yolo runs contained in the same sandbox"
 			: yolo === "contained-rails"
 				? "contained yolo runs commands as default does and refuses what would ask"
-				: yolo === "sandboxed"
-					? "unconfined yolo commands run sandboxed too (safety.sandbox is required)"
-					: yolo === "refused"
-						? `unconfined yolo refuses commands: safety.sandbox is required and no sandbox is available (${availability.reason ?? "no backend"})`
-						: "unconfined yolo runs unsandboxed";
+				: "unconfined yolo runs unsandboxed; safety.sandbox applies only to default and contained yolo";
 	if (mainShellContained(mode, availability)) {
 		const warnings: string[] = [];
 		const details = [
@@ -1940,7 +1918,7 @@ export function mainSandboxLine(
 			const network = mainEgressLine(egress, availability);
 			(network.warn ? warnings : details).push(network.text);
 		}
-		(yolo === "refused" ? warnings : details).push(yoloLine);
+		details.push(yoloLine);
 		return [...warnings, ...details].join("; ");
 	}
 	const why =
