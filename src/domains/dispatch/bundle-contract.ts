@@ -14,6 +14,7 @@ import {
 } from "./detached-batches.js";
 import { dispatchBatch } from "./dispatch-batch.js";
 import { dispatchDrainAllowanceMs } from "./drain-allowance.js";
+import { isFleetRootId } from "./fleet-root-record.js";
 import { decideGrantAsMain } from "./grant-decision.js";
 import { ledgerAssignment } from "./ledger-assignment.js";
 import { createLiveCollectiveRegistry } from "./live-collectives.js";
@@ -139,6 +140,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			get: (id) => assignments.get(rt.control.assignmentRootFor(id)),
 			getStored(id) {
 				const root = rt.control.assignmentRootFor(id);
+				// A playbook step shares its fleet root's lineage, not its assignment: the step answers for itself.
+				if (root !== id && isFleetRootId(root)) return ledgerAssignment(id, rt.runs.ledger?.get(id)?.ledgerLocator);
 				const recorded = ledgerAssignment(root, rt.runs.ledger?.get(root)?.ledgerLocator);
 				const live = assignments.get(root);
 				// A dispatch that never got a ledger seat is known only to the process that holds it.
