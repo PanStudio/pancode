@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -35,7 +35,12 @@ import {
 } from "../../src/core/sandbox/secret-files.js";
 import { signalSandboxPayload } from "../../src/core/sandbox/signal.js";
 import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
-import { workerSandboxMasks, workerSpawnMasks } from "../../src/core/sandbox/worker-process.js";
+import {
+	composeWorkerSandboxInvocation,
+	planAncestorWorktreeRestriction,
+	workerSandboxMasks,
+	workerSpawnMasks,
+} from "../../src/core/sandbox/worker-process.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -579,7 +584,7 @@ test("scoped secret scan invalidation clears own and nested roots while siblings
 	);
 });
 
-test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while own-root over-cap keeps v097 parity", () => {
+test("workerSpawnMasks hides disjoint siblings whole without scanning them, hides ancestor mainWorkTree via readRestriction, and keeps strict own-root scanning", () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worker-bounds-")));
 	const mainRepo = join(root, "main");
 	mkdirSync(mainRepo, { recursive: true });
@@ -589,8 +594,23 @@ test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while 
 	writeFileSync(join(mainRepo, "README.md"), "ok\n");
 	execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
 	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+	writeFileSync(join(mainRepo, ".env"), "MAIN_SECRET=main\n");
+
 	const wt = join(root, "wt-outside");
+	const wtSibling = join(root, "wt-sibling");
+	const wtNested = join(mainRepo, ".pancode", "worktrees", "nested");
 	execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wt], { cwd: mainRepo });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt-sibling", wtSibling], { cwd: mainRepo });
+	mkdirSync(join(mainRepo, ".pancode", "worktrees"), { recursive: true });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt-nested", wtNested], { cwd: mainRepo });
+	writeFileSync(join(wt, ".env"), "OWN_SECRET=wt\n");
+	writeFileSync(join(wtNested, ".env"), "NESTED_SECRET=nested\n");
+	// Populate >512 secrets in the disjoint sibling; it is masked whole in O(1) without scanning.
+	for (let i = 0; i < 600; i += 1) {
+		mkdirSync(join(wtSibling, `s${i}`), { recursive: true });
+		writeFileSync(join(wtSibling, `s${i}`, ".env"), `S=${i}\n`);
+	}
+
 	const wtSpec = resolveWorkerSandboxSpec({
 		mode: "auto",
 		cwd: wt,
@@ -600,79 +620,134 @@ test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while 
 		network: false,
 	});
 	ok(wtSpec !== undefined);
+	const commonDir = join(mainRepo, ".git");
 
-	// 1. Sibling timeout refusal (expired sibling budget).
-	invalidateWorkspaceSecretScans();
-	throws(
-		() => workerSpawnMasks(wtSpec, "bwrap", wt, 0),
-		(error: unknown) => {
-			ok(error instanceof Error);
-			ok(error.message.includes(mainRepo), error.message);
-			match(error.message, /secret scan of .* exceeded \d+ s; retry, or move the workspace off the slow filesystem/u);
-			return true;
-		},
-	);
-
-	// 2. Sibling git-failure refusal (non-zero ls-files exit).
+	// (a) Disjoint unrelated sibling worktrees are masked whole as read-only directory masks in O(1)
+	// without secret-scanning them (even when git ls-files would fail in sibling/main checkouts).
 	const shimDir = join(root, "shim");
+	const scanLog = join(root, "git-ls-files.log");
 	mkdirSync(shimDir);
 	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-	const shimGit = join(shimDir, "git");
 	writeFileSync(
-		shimGit,
-		`#!/bin/sh\ncase "$*" in *ls-files*) echo "dubious ownership" >&2; exit 128 ;; esac\nexec "${realGit}" "$@"\n`,
+		join(shimDir, "git"),
+		[
+			"#!/bin/sh",
+			'case "$*" in *ls-files*)',
+			`	printf '%s\\n' "$PWD" >> ${JSON.stringify(scanLog)}`,
+			`	if [ "$PWD" = ${JSON.stringify(wtSibling)} ] || [ "$PWD" = ${JSON.stringify(mainRepo)} ] || [ "$PWD" = ${JSON.stringify(wtNested)} ]; then`,
+			'		echo "dubious ownership" >&2; exit 128',
+			"	fi",
+			"	;; esac",
+			`exec ${JSON.stringify(realGit)} "$@"`,
+		].join("\n"),
 		{ mode: 0o755 },
 	);
 	const prevPath = process.env.PATH ?? "";
 	process.env.PATH = `${shimDir}:${prevPath}`;
 	try {
 		invalidateWorkspaceSecretScans();
-		throws(
-			() => workerSpawnMasks(wtSpec, "bwrap", wt),
-			(error: unknown) => {
-				ok(error instanceof Error);
-				ok(error.message.includes(mainRepo), error.message);
-				match(
-					error.message,
-					/git could not list files in .* \(dubious ownership\); fix the repository or remove that linked worktree/u,
-				);
-				return true;
-			},
+		const masks = workerSpawnMasks(wtSpec, "bwrap", wt);
+		deepStrictEqual(
+			masks.filter((m) => m.path === wtSibling),
+			[{ path: wtSibling, kind: "directory", readOnly: true }],
 		);
+		deepStrictEqual(
+			masks.filter((m) => m.path === wtNested),
+			[{ path: wtNested, kind: "directory", readOnly: true }],
+		);
+		strictEqual(
+			masks.filter((m) => m.path.startsWith(`${wtSibling}/`)).length,
+			0,
+			"disjoint sibling is not secret-scanned file-by-file",
+		);
+		strictEqual(
+			masks.filter((m) => m.path.startsWith(`${wtNested}/`)).length,
+			0,
+			"disjoint nested sibling is not secret-scanned file-by-file",
+		);
+		strictEqual(
+			masks.filter((m) => m.path === mainRepo || (m.path.startsWith(`${mainRepo}/`) && m.path !== wtNested)).length,
+			0,
+			"ancestor mainWorkTree is neither secret-scanned nor masked whole as a disjoint mask",
+		);
+		ok(
+			masks.some((m) => m.path === join(wt, ".env") && m.kind === "file"),
+			"own worktree secrets remain masked",
+		);
+		const scannedDirs = readFileSync(scanLog, "utf8").trim().split("\n").filter(Boolean);
+		ok(scannedDirs.includes(wt), "own worktree was scanned");
+		ok(!scannedDirs.includes(wtSibling), "disjoint sibling was not scanned");
+		ok(!scannedDirs.includes(wtNested), "disjoint nested sibling was not scanned");
+		ok(!scannedDirs.includes(mainRepo), "ancestor mainWorkTree was not scanned");
 	} finally {
 		process.env.PATH = prevPath;
 	}
 
-	// 3. Aggregate >512 across own (500) + sibling (20) caps silently at 512 (v097 parity), while a sibling
-	// holding >512 secrets on its own refuses naming that sibling checkout.
-	for (let i = 0; i < 500; i += 1) {
-		mkdirSync(join(wt, `w${i}`), { recursive: true });
-		writeFileSync(join(wt, `w${i}`, ".env"), `W=${i}\n`);
-	}
-	for (let i = 0; i < 20; i += 1) {
-		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
-		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
-	}
-	invalidateWorkspaceSecretScans();
-	const combinedMasks = workerSpawnMasks(wtSpec, "bwrap", wt);
-	strictEqual(combinedMasks.filter((m) => m.path.startsWith(`${wt}/`) || m.path.startsWith(`${mainRepo}/`)).length, 512);
-
-	for (let i = 20; i < 600; i += 1) {
-		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
-		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
-	}
-	invalidateWorkspaceSecretScans();
-	throws(
-		() => workerSpawnMasks(wtSpec, "bwrap", wt),
-		(error: unknown) => {
-			ok(error instanceof Error);
-			ok(error.message.includes(mainRepo), error.message);
-			match(error.message, /sibling checkout .* exceeded the secret mask limit \(> 512\).*remove that linked worktree/u);
-			return true;
-		},
+	// (b) Ancestor mainWorkTree containing commonDir (or both commonDir and a nested worktree) is hidden
+	// via composeWorkerSandboxInvocation readRestriction.hidden with kept subtrees in readRestriction.exposed.
+	const seatbeltAvail = {
+		available: true,
+		backend: "seatbelt" as const,
+		executable: "/usr/bin/sandbox-exec",
+		reason: null,
+	};
+	const bwrapAvail = { available: true, backend: "bwrap" as const, executable: "/usr/bin/bwrap", reason: null };
+	const outsideSeatbelt = composeWorkerSandboxInvocation(wtSpec, { argv: ["/bin/true"] }, wt, seatbeltAvail, []);
+	ok(outsideSeatbelt !== null);
+	ok(outsideSeatbelt.args.includes(`HIDDEN_DIR_0=${mainRepo}`), outsideSeatbelt.args.join(" "));
+	ok(
+		outsideSeatbelt.args.some((arg) => arg.startsWith("SHOWN_ROOT_") && arg.endsWith(`=${commonDir}`)),
+		"commonDir is exposed when mainWorkTree is hidden",
 	);
 
-	// 4. Own-root over-cap keeps v097 parity (caps at 512 and spawns without throwing).
+	const nestedSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: wtNested,
+		taskWorktree: { path: wtNested, branch: "wt-nested" },
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
+	});
+	ok(nestedSpec !== undefined);
+	const nestedSeatbelt = composeWorkerSandboxInvocation(
+		nestedSpec,
+		{ argv: ["/bin/true"] },
+		wtNested,
+		seatbeltAvail,
+		[],
+	);
+	ok(nestedSeatbelt !== null);
+	ok(nestedSeatbelt.args.includes(`HIDDEN_DIR_0=${mainRepo}`), nestedSeatbelt.args.join(" "));
+	ok(
+		nestedSeatbelt.args.some((arg) => arg.startsWith("SHOWN_ROOT_") && arg.endsWith(`=${commonDir}`)),
+		"commonDir is exposed for a nested worktree",
+	);
+	ok(
+		nestedSeatbelt.args.some((arg) => arg.startsWith("SHOWN_ROOT_") && arg.endsWith(`=${wtNested}`)),
+		"nested worktree is exposed inside hidden mainWorkTree",
+	);
+
+	if (process.platform === "linux") {
+		const hasFlagPair = (args: ReadonlyArray<string>, flag: string, value: string): boolean =>
+			args.some((arg, idx) => arg === flag && args[idx + 1] === value);
+		const hasRoBind = (args: ReadonlyArray<string>, target: string): boolean =>
+			args.some((arg, idx) => arg === "--ro-bind-try" && args[idx + 1] === target && args[idx + 2] === target);
+
+		const outsideBwrap = composeWorkerSandboxInvocation(wtSpec, { argv: ["/bin/true"] }, wt, bwrapAvail, []);
+		ok(outsideBwrap !== null);
+		ok(hasFlagPair(outsideBwrap.args, "--tmpfs", mainRepo), "bwrap hides ancestor mainWorkTree");
+		ok(hasRoBind(outsideBwrap.args, commonDir), "bwrap exposes commonDir inside hidden mainWorkTree");
+		ok(hasFlagPair(outsideBwrap.args, "--remount-ro", mainRepo), "bwrap remounts hidden mainWorkTree read-only");
+
+		const nestedBwrap = composeWorkerSandboxInvocation(nestedSpec, { argv: ["/bin/true"] }, wtNested, bwrapAvail, []);
+		ok(nestedBwrap !== null);
+		ok(hasFlagPair(nestedBwrap.args, "--tmpfs", mainRepo), "bwrap hides ancestor mainWorkTree for nested worktree");
+		ok(hasRoBind(nestedBwrap.args, commonDir), "bwrap exposes commonDir for nested worktree");
+		ok(hasRoBind(nestedBwrap.args, wtNested), "bwrap exposes nested worktree inside hidden mainWorkTree");
+		ok(hasFlagPair(nestedBwrap.args, "--remount-ro", mainRepo), "bwrap remounts hidden mainWorkTree read-only");
+	}
+
+	// (c) Own-root secret scanning still works strictly (including >512 cap parity).
 	const own600 = join(root, "own600");
 	for (let i = 0; i < 600; i += 1) {
 		mkdirSync(join(own600, `p${i}`), { recursive: true });
@@ -689,6 +764,118 @@ test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while 
 	invalidateWorkspaceSecretScans();
 	const ownMasks = workerSpawnMasks(ownSpec, "bwrap", own600);
 	strictEqual(ownMasks.filter((m) => m.path.startsWith(`${own600}/`)).length, 512);
+});
+
+test("sibling or ancestor worktrees equal to a kept non-own root stay reachable and secret-scanned, and exposed kept subtrees inside hidden ancestors stay secret-scanned", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-kept-non-own-")));
+	const mainRepo = join(root, "main");
+	mkdirSync(mainRepo, { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.email", "t@t"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.name", "t"], { cwd: mainRepo });
+	writeFileSync(join(mainRepo, "README.md"), "ok\n");
+	execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+	writeFileSync(join(mainRepo, ".env"), "MAIN_SECRET=main\n");
+
+	const exposedSubdir = join(mainRepo, "packages", "runtime");
+	mkdirSync(exposedSubdir, { recursive: true });
+	writeFileSync(join(exposedSubdir, ".env"), "SUBDIR_SECRET=sub\n");
+
+	const wt = join(root, "wt-own");
+	const wtPkg = join(root, "wt-pkg");
+	const wtDisjoint = join(root, "wt-disjoint");
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt-own", wt], { cwd: mainRepo });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt-pkg", wtPkg], { cwd: mainRepo });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt-disjoint", wtDisjoint], { cwd: mainRepo });
+	writeFileSync(join(wt, ".env"), "OWN_SECRET=wt\n");
+	writeFileSync(join(wtPkg, "runtime.js"), "export const ok = true;\n");
+	writeFileSync(join(wtPkg, ".env"), "PKG_SECRET=pkg\n");
+	writeFileSync(join(wtDisjoint, ".env"), "DISJOINT_SECRET=disjoint\n");
+
+	const wtSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: wt,
+		taskWorktree: { path: wt, branch: "wt-own" },
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
+	});
+	ok(wtSpec !== undefined);
+	const commonDir = join(mainRepo, ".git");
+
+	// (a) Sibling worktree equal to a kept non-own root (e.g. PanCode's package root / extraKept):
+	// not masked whole (runtime files remain reachable), its .env is secret-masked, while an ordinary
+	// disjoint sibling is masked whole and an ordinary ancestor mainWorkTree still goes into readRestriction.hidden.
+	invalidateWorkspaceSecretScans();
+	const siblingKeptMasks = workerSpawnMasks(wtSpec, "bwrap", wt, [wtPkg]);
+	deepStrictEqual(
+		siblingKeptMasks.filter((m) => m.path === wtPkg),
+		[],
+		"kept non-own sibling is not masked whole",
+	);
+	ok(
+		siblingKeptMasks.some((m) => m.path === join(wtPkg, ".env") && m.kind === "file"),
+		"kept non-own sibling .env is secret-masked",
+	);
+	ok(
+		siblingKeptMasks.some((m) => m.path === join(wt, ".env") && m.kind === "file"),
+		"own worktree .env stays secret-masked",
+	);
+	deepStrictEqual(
+		siblingKeptMasks.filter((m) => m.path === wtDisjoint),
+		[{ path: wtDisjoint, kind: "directory", readOnly: true }],
+		"ordinary disjoint sibling stays masked whole",
+	);
+	strictEqual(
+		siblingKeptMasks.filter((m) => m.path === mainRepo || m.path.startsWith(`${mainRepo}/`)).length,
+		0,
+		"ordinary ancestor mainWorkTree is neither masked whole nor individually scanned",
+	);
+
+	const ordinaryAncestorPlan = planAncestorWorktreeRestriction(wtSpec, wt, "seatbelt", { extraKept: [wtPkg] });
+	ok(ordinaryAncestorPlan.restriction !== undefined, "ordinary ancestor mainWorkTree is restricted");
+	deepStrictEqual(ordinaryAncestorPlan.restriction.hidden, [mainRepo]);
+	deepStrictEqual(ordinaryAncestorPlan.restriction.exposed, [commonDir]);
+
+	// (b) Ancestor mainWorkTree equal to a kept non-own root:
+	// not hidden in planAncestorWorktreeRestriction, not masked whole, and secret-scanned instead.
+	const keptMainPlan = planAncestorWorktreeRestriction(wtSpec, wt, "seatbelt", { extraKept: [mainRepo] });
+	strictEqual(keptMainPlan.restriction, undefined, "kept non-own mainWorkTree is not hidden in readRestriction");
+	invalidateWorkspaceSecretScans();
+	const keptMainMasks = workerSpawnMasks(wtSpec, "bwrap", wt, [mainRepo]);
+	deepStrictEqual(
+		keptMainMasks.filter((m) => m.path === mainRepo),
+		[],
+		"kept non-own mainWorkTree is not masked whole",
+	);
+	ok(
+		keptMainMasks.some((m) => m.path === join(mainRepo, ".env") && m.kind === "file"),
+		"kept non-own mainWorkTree .env is secret-masked",
+	);
+	deepStrictEqual(
+		keptMainMasks.filter((m) => m.path === wtPkg),
+		[{ path: wtPkg, kind: "directory", readOnly: true }],
+		"unkept sibling is masked whole when only mainWorkTree is kept",
+	);
+
+	// (c) Hidden ancestor mainWorkTree exposing a kept non-own directory subtree:
+	// ancestor stays hidden with commonDir and the kept subtree exposed, and the exposed subtree is secret-scanned.
+	const exposedSubdirPlan = planAncestorWorktreeRestriction(wtSpec, wt, "seatbelt", { extraKept: [exposedSubdir] });
+	ok(exposedSubdirPlan.restriction !== undefined, "ancestor mainWorkTree remains hidden when only a subtree is kept");
+	deepStrictEqual(exposedSubdirPlan.restriction.hidden, [mainRepo]);
+	deepStrictEqual([...exposedSubdirPlan.restriction.exposed].sort(), [commonDir, exposedSubdir].sort());
+	invalidateWorkspaceSecretScans();
+	const exposedSubdirMasks = workerSpawnMasks(wtSpec, "bwrap", wt, [exposedSubdir]);
+	ok(
+		exposedSubdirMasks.some((m) => m.path === join(exposedSubdir, ".env") && m.kind === "file"),
+		"secrets inside an exposed kept subtree of a hidden ancestor are secret-masked",
+	);
+	strictEqual(
+		exposedSubdirMasks.some((m) => m.path === join(mainRepo, ".env")),
+		false,
+		"secrets outside the exposed subtree stay hidden under the ancestor without scanning the whole ancestor",
+	);
 });
 
 test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {

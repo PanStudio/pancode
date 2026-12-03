@@ -29,7 +29,7 @@ function realOrNull(entry: string): string | null {
  * PanCode and its package, which the browser driver and the egress setup load
  * inside the sandbox. Both are read-only to every sandbox already.
  */
-function pancodeOwnPaths(): string[] {
+export function pancodeOwnPaths(): string[] {
 	const own: string[] = [];
 	for (const entry of [process.execPath, safePackageRoot(), selfPancodeBinDir(false)]) {
 		const physical = entry === null ? null : realOrNull(entry);

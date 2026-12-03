@@ -24,12 +24,12 @@ import type { EgressBridgePlan } from "./egress/bridge.js";
 import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
 import { EGRESS_PROXY_PORT, egressProxyEnv } from "./egress/setup.js";
-import { planHomeReads } from "./home-reads.js";
+import { pancodeOwnPaths, planHomeReads } from "./home-reads.js";
 import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
 import { missingBaselineLine } from "./seccomp.js";
-import { discoverSecretMasks, SECRET_MASK_LIMIT } from "./secret-files.js";
+import { discoverSecretMasks } from "./secret-files.js";
 import { holdStartupMountPoints, type StartupPathProtection, startupPathProtection } from "./startup-paths.js";
 import type {
 	SandboxAvailability,
@@ -39,6 +39,7 @@ import type {
 	SandboxInvocation,
 	SandboxInvocationSpec,
 	SandboxMaskedPath,
+	SandboxReadRestriction,
 	WorkerSandboxSpec,
 } from "./types.js";
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
@@ -512,6 +513,20 @@ export function composeWorkerSandboxInvocation(
 					...(corepackHome !== undefined ? { revealReadOnly: [corepackHome] } : {}),
 				})
 			: null;
+	const ancestorPlan = planAncestorWorktreeRestriction(
+		policy,
+		cwd,
+		availability.backend,
+		{
+			physCwd,
+			writableRoots,
+			readableRoots,
+			gitWritablePaths,
+			extraKept: corepackHome !== undefined ? [corepackHome] : [],
+		},
+		homeReads?.restriction,
+	);
+	const readRestriction = ancestorPlan.restriction ?? homeReads?.restriction;
 	const spec: SandboxInvocationSpec = {
 		command,
 		cwd: physCwd,
@@ -524,10 +539,11 @@ export function composeWorkerSandboxInvocation(
 			...aliased,
 			...protectedStartup.masks,
 			...(homeReads?.masks ?? []),
+			...ancestorPlan.masks,
 			...(homeCacheMask !== null ? [homeCacheMask] : []),
 		],
 		...sockets.fields,
-		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
+		...(readRestriction !== undefined ? { readRestriction } : {}),
 		unsetEnv: SANDBOX_UNSET_ENV,
 		...(helper !== null
 			? {
@@ -592,21 +608,159 @@ export function workerOwnSecretRoots(policy: WorkerSandboxSpec | null = active):
 	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
 }
 
+function normalizeSandboxPath(entry: string): string {
+	const resolved = physicalSandboxPath(entry);
+	return resolved.length > 1 ? resolved.replace(/\/+$/u, "") : resolved;
+}
+
+interface ResolvedWorkerPaths {
+	physCwd: string;
+	writableRoots: ReadonlyArray<string>;
+	readableRoots: ReadonlyArray<string>;
+	gitWritablePaths: ReadonlyArray<string>;
+	extraKept?: ReadonlyArray<string>;
+}
+
+interface WorkerSiblingWorktrees {
+	/** Disjoint unrelated sibling worktrees masked whole as read-only directories. */
+	disjoint: string[];
+	/**
+	 * Ancestor checkouts (not in ownRoots, not equal to a keptRoot, and strict ancestors of a keptRoot such as
+	 * `commonDir = <mainWorkTree>/.git` or a nested task worktree), hidden via `readRestriction`.
+	 */
+	ancestors: string[];
+	/** Top-level kept roots strictly inside `ancestors`, exposed back through `readRestriction.exposed`. */
+	ancestorExposed: string[];
+	/**
+	 * Non-own kept directories that remain reachable (siblings equal to a keptRoot, or non-`.git` directories
+	 * exposed inside a hidden ancestor) and must therefore be secret-scanned alongside `ownRoots`.
+	 */
+	keptToScan: string[];
+	/** Canonical kept roots used to classify siblings and compute mount aliases. */
+	keptRoots: string[];
+}
+
 /**
- * The repository checkouts linked to a worker's task worktree (main checkout and
- * every sibling worktree): none is bound, but the sandbox reads the whole
- * filesystem, so their untracked secrets are scanned beside the worker's own.
+ * Classify every linked worktree and main work tree discovered from the worker's
+ * roots against the run's own and kept roots so unrelated sibling checkouts are
+ * hidden whole in O(1) without secret-scanning them:
+ * - Explicitly granted / own roots stay in `ownRoots` and are secret-scanned.
+ * - Siblings equal to a non-own kept root (such as PanCode's own package root or
+ *   `extraKept`) stay reachable and go into `keptToScan` for strict secret masking.
+ * - Strict ancestors of kept roots (not equal to a kept root, e.g. a main checkout
+ *   owning `.git` or a nested task worktree) go into `readRestriction.hidden` with
+ *   kept subtrees exposed; any non-own, non-`.git` exposed directory also goes into
+ *   `keptToScan`.
+ * - Disjoint siblings become read-only directory masks.
  */
-function workerSiblingSecretRoots(policy: WorkerSandboxSpec): string[] {
-	const commonDirs = new Set(
-		policy.readableRoots.flatMap((root) => {
-			const layout = readTaskWorktreeGitLayout(root);
-			return layout === null ? [] : [layout.commonDir];
-		}),
+function classifyWorkerSiblingWorktrees(
+	policy: WorkerSandboxSpec,
+	cwd: string,
+	resolved?: Partial<ResolvedWorkerPaths>,
+): WorkerSiblingWorktrees {
+	const physCwd = resolved?.physCwd ?? physicalSandboxPath(cwd);
+	const writableRoots = resolved?.writableRoots ?? policy.writableRoots.map(physicalSandboxPath);
+	const readableRoots = resolved?.readableRoots ?? policy.readableRoots.map(physicalSandboxPath);
+	const gitWritablePaths = resolved?.gitWritablePaths ?? policy.gitWritablePaths.map(physicalSandboxPath);
+	const commonDirSet = new Set<string>();
+	for (const root of [cwd, ...policy.readableRoots, ...policy.writableRoots]) {
+		const layout = readTaskWorktreeGitLayout(root);
+		if (layout !== null) commonDirSet.add(normalizeSandboxPath(layout.commonDir));
+	}
+	const commonDirs = [...commonDirSet];
+	const candidates = new Set<string>();
+	for (const commonDir of commonDirs) {
+		for (const entry of [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)]) {
+			let real: string;
+			try {
+				real = realpathSync(entry);
+				if (!statSync(real).isDirectory()) continue;
+			} catch {
+				continue;
+			}
+			if (real === path.parse(real).root || real.split(path.sep).includes(".git")) continue;
+			candidates.add(real);
+		}
+	}
+	const ownRoots = workerOwnSecretRoots(policy) ?? [];
+	const ownPhysical = new Set(ownRoots.map(normalizeSandboxPath));
+	const normCwd = normalizeSandboxPath(physCwd);
+	if (isDirectoryPath(normCwd) && !normCwd.split(path.sep).includes(".git")) ownPhysical.add(normCwd);
+	const ownPhysicalList = [...ownPhysical];
+	const keptRoots = [
+		...new Set(
+			[
+				physCwd,
+				...writableRoots,
+				...readableRoots,
+				...gitWritablePaths,
+				...commonDirs,
+				...pancodeOwnPaths(),
+				...(resolved?.extraKept ?? []),
+			].map(normalizeSandboxPath),
+		),
+	];
+	const keptRootSet = new Set(keptRoots);
+	const rawDisjoint: string[] = [];
+	const rawAncestors: string[] = [];
+	const keptExact: string[] = [];
+	for (const dir of candidates) {
+		if (ownPhysical.has(dir)) continue;
+		if (keptRootSet.has(dir)) {
+			keptExact.push(dir);
+		} else if (keptRoots.some((kept) => isStrictDescendant(kept, dir))) {
+			rawAncestors.push(dir);
+		} else {
+			rawDisjoint.push(dir);
+		}
+	}
+	const disjoint = rawDisjoint.filter((dir) => !rawDisjoint.some((other) => isStrictDescendant(dir, other)));
+	const ancestors = rawAncestors.filter((dir) => !rawAncestors.some((other) => isStrictDescendant(dir, other)));
+	const rawExposed = keptRoots.filter((kept) => ancestors.some((dir) => isStrictDescendant(kept, dir)));
+	const ancestorExposed = rawExposed.filter((entry) => !rawExposed.some((other) => isStrictDescendant(entry, other)));
+	const isGitOrCommonDir = (entry: string): boolean =>
+		entry.split(path.sep).includes(".git") || commonDirs.some((commonDir) => isSameOrDescendant(entry, commonDir));
+	const exposedToScan = ancestorExposed.filter(
+		(entry) =>
+			isDirectoryPath(entry) && !isGitOrCommonDir(entry) && !ownPhysicalList.some((own) => isSameOrDescendant(entry, own)),
 	);
-	return [
-		...new Set([...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)])),
-	].filter((root) => !root.split(path.sep).includes(".git"));
+	const keptToScan = [...new Set([...keptExact, ...exposedToScan])];
+	return { disjoint, ancestors, ancestorExposed, keptToScan, keptRoots };
+}
+
+/**
+ * Merge ancestor sibling/main worktrees into `spec.readRestriction` (preserving
+ * any `homeReads` restriction) so unrelated files in an enclosing checkout stay
+ * hidden while kept subtrees such as `commonDir` (`<main>/.git`) and nested task
+ * worktrees stay accessible.
+ */
+export function planAncestorWorktreeRestriction(
+	policy: WorkerSandboxSpec,
+	cwd: string,
+	backend: SandboxBackend,
+	resolved?: Partial<ResolvedWorkerPaths>,
+	existing?: SandboxReadRestriction,
+): { restriction: SandboxReadRestriction | undefined; masks: SandboxMaskedPath[] } {
+	const { ancestors, ancestorExposed, keptRoots } = classifyWorkerSiblingWorktrees(policy, cwd, resolved);
+	if (ancestors.length === 0) return { restriction: undefined, masks: [] };
+	const hiddenMasks = ancestors.map((dir) => ({ path: dir, kind: "directory" as const }));
+	const aliased =
+		backend === "bwrap" ? withMountAliases(hiddenMasks, undefined, [...keptRoots, ...ancestorExposed]) : hiddenMasks;
+	if (aliased instanceof Error) {
+		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
+	}
+	const hiddenDirs = aliased.filter((mask) => mask.kind === "directory").map((mask) => mask.path);
+	const fileMasks = aliased.filter((mask) => mask.kind === "file");
+	const mergedHidden = [...new Set([...(existing?.hidden ?? []), ...hiddenDirs])];
+	const mergedExposed = [...new Set([...(existing?.exposed ?? []), ...ancestorExposed])];
+	return {
+		restriction: {
+			hidden: mergedHidden,
+			exposed: mergedExposed,
+			links: existing?.links ?? [],
+		},
+		masks: fileMasks,
+	};
 }
 
 /**
@@ -675,15 +829,12 @@ function isDirectoryPath(entry: string): boolean {
 	}
 }
 
-/** Shared wall-clock budget for scanning sibling checkouts before refusing a worker spawn. */
-const WORKER_SIBLING_SCAN_BUDGET_MS = 4_000;
-
-/** Secret files under the worker's own trees, on top of the home credential masks. */
+/** Secret files under the worker's own trees, on top of home credential masks and whole-directory sibling hides. */
 export function workerSpawnMasks(
 	policy: WorkerSandboxSpec,
 	backend: SandboxBackend | null,
 	cwd: string,
-	siblingBudgetMs: number = WORKER_SIBLING_SCAN_BUDGET_MS,
+	extraKept: ReadonlyArray<string> = [],
 ): SandboxMaskedPath[] {
 	const config =
 		backend === "bwrap"
@@ -691,31 +842,31 @@ export function workerSpawnMasks(
 					revealSettings: policy.maskSettings !== true,
 				})
 			: null;
+	const corepackHome = !policy.network
+		? hostCorepackHome(
+				[...policy.writableRoots.map(physicalSandboxPath), ...policy.gitWritablePaths.map(physicalSandboxPath)],
+				physicalSandboxPath(cwd),
+			)
+		: undefined;
+	const effectiveExtraKept = corepackHome !== undefined ? [corepackHome, ...extraKept] : extraKept;
+	const siblings = classifyWorkerSiblingWorktrees(
+		policy,
+		cwd,
+		effectiveExtraKept.length > 0 ? { extraKept: effectiveExtraKept } : undefined,
+	);
+	const disjointMasks: SandboxMaskedPath[] = siblings.disjoint.map((dir) => ({
+		path: dir,
+		kind: "directory",
+		readOnly: true,
+	}));
 	const base = [
 		...workerSandboxMasks(),
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
+		...disjointMasks,
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
 	const ownRoots = workerOwnSecretRoots(policy) ?? [];
-	const ownPhysical = new Set(ownRoots.map(physicalSandboxPath));
-	const siblingRoots = workerSiblingSecretRoots(policy).filter((root) => !ownPhysical.has(physicalSandboxPath(root)));
-	const scan = discoverSecretMasks(
-		{
-			workspaceRoots: [...ownRoots, ...siblingRoots],
-			...(siblingRoots.length > 0 ? { siblingBounds: { roots: siblingRoots, budgetMs: siblingBudgetMs } } : {}),
-		},
-		base,
-	);
-	if (scan.siblingRefusal !== undefined) {
-		const refusal = scan.siblingRefusal;
-		throw new Error(
-			refusal.kind === "mask-limit"
-				? `sandbox: sibling checkout ${refusal.root} exceeded the secret mask limit (> ${SECRET_MASK_LIMIT}); reduce secret files under ${refusal.root} or remove that linked worktree`
-				: refusal.kind === "timeout"
-					? `sandbox: secret scan of ${refusal.root} exceeded ${Math.round(siblingBudgetMs / 1_000)} s; retry, or move the workspace off the slow filesystem`
-					: `sandbox: git could not list files in ${refusal.root} (${refusal.reason}); fix the repository or remove that linked worktree`,
-		);
-	}
+	const scan = discoverSecretMasks({ workspaceRoots: [...ownRoots, ...siblings.keptToScan] }, base);
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];
 }
 
