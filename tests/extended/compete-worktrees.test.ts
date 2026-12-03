@@ -250,9 +250,23 @@ for (const agent of ["scout", "coder"] as const) {
 				if (rejected.kind === "error") match(rejected.message, /candidates must be an integer 2\.\.4/u);
 				strictEqual(bundle.contract.listRuns().length, 0);
 			}
+			if (writer) {
+				for (const [constraints, expected] of [
+					[{ allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] }, /--delegate-tools/u],
+					[{ readOnly: true }, /read-only/u],
+				] as const) {
+					const blocked = await tool.run(args, { turnConstraints: constraints });
+					strictEqual(blocked.kind, "error");
+					if (blocked.kind === "error") match(blocked.message, expected);
+				}
+			}
 			const result = await withTelemetryContext(
 				{ sessionId: "compete-contract", agent: { role: "main", id: "compete-contract" } },
-				() => tool.run(args),
+				() =>
+					tool.run(
+						args,
+						writer ? { turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } } : undefined,
+					),
 			);
 			const after = snapshot(root);
 			t.diagnostic(
@@ -1721,97 +1735,6 @@ for (const phase of ["candidates", "judge"] as const) {
 		});
 	}
 }
-
-it("compete admits --allow-tools dispatch,finish with delegated write and refuses read-only or undelegated write (209)", {
-	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-compete-allow-tools-");
-	const root = join(env.dir, "project");
-	mkdirSync(root);
-	const previousCwd = process.cwd();
-	process.chdir(root);
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Compete Contract");
-	git(root, "config", "user.email", "compete@example.invalid");
-	writeFileSync(join(root, "tracked.txt"), "baseline\n");
-	git(root, "add", "-A");
-	git(root, "commit", "-qm", "baseline");
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.fleet.retry.maxRetries = 0;
-	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
-	const context = dispatchStubContext({ settings });
-	const specs = context.getContract("agents")?.listSpecs() ?? [];
-	const bundle = makeDispatchBundle(context, {
-		spawnWorker: (spec, options) => {
-			const judge = spec.agentId === "verifier";
-			if (!judge && options?.cwd) writeFileSync(join(options.cwd, "tracked.txt"), "candidate work\n");
-			const reply = judge
-				? { winner: 1, checks: [{ name: "fixture", passed: true, evidence: "updated", cites: ["s1.diff"] }] }
-				: {
-						mutatedPaths: ["tracked.txt"],
-						validations: [],
-						commitMessage: "update",
-						summary: "ok",
-						completion: { state: "done", limitations: [], unverified: [] },
-					};
-			return {
-				pid: null,
-				promise: Promise.resolve({ exitCode: 0, signal: null }),
-				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
-				abort() {},
-				events: (async function* () {
-					if (!judge) {
-						yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "tracked.txt" } };
-						yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
-					}
-					yield {
-						type: "pancode_tool_finish",
-						payload: { tool: judge ? ToolNames.Read : "write", outcome: "ok", durationMs: 1 },
-					};
-					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content: JSON.stringify(reply) } };
-				})(),
-			};
-		},
-	});
-	await bundle.extension.start();
-	try {
-		const tool = createDispatchTool({ dispatch: bundle.contract, getAgentSpecs: () => specs, getAutonomy: () => "yolo" });
-		const runWith = (turnConstraints: Parameters<typeof tool.run>[1]) =>
-			withTelemetryContext({ sessionId: "compete-209", agent: { role: "main", id: "compete-209" } }, () =>
-				tool.run(
-					{
-						agent: "coder",
-						task: "Update tracked.txt",
-						intent: { read_roots: ["tracked.txt"], write_roots: ["tracked.txt"], expected_outputs: ["tracked.txt"] },
-						mode: "compete",
-						candidates: 2,
-						cwd: root,
-					},
-					turnConstraints,
-				),
-			);
-		const noWrite = await runWith({
-			turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] },
-		});
-		strictEqual(noWrite.kind, "error");
-		if (noWrite.kind === "error") match(noWrite.message, /--delegate-tools/u);
-
-		const readOnly = await runWith({ turnConstraints: { readOnly: true } });
-		strictEqual(readOnly.kind, "error");
-		if (readOnly.kind === "error") match(readOnly.message, /read-only/u);
-
-		const okResult = await runWith({ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } });
-		strictEqual(okResult.kind, "ok", okResult.kind === "error" ? okResult.message : "");
-		strictEqual(readFileSync(join(root, "tracked.txt"), "utf8"), "candidate work\n");
-	} finally {
-		await bundle.extension.stop?.();
-		process.chdir(previousCwd);
-		env.restore();
-	}
-});
-
 it("host dispatch discard archives winner-preserved compete group tips and refuses active group (78)", async () => {
 	const env = await isolatePancodeEnv("pancode-compete-discard-78-");
 	const root = join(env.dir, "project");
@@ -1884,7 +1807,7 @@ it("host dispatch discard archives winner-preserved compete group tips and refus
 		const opTip = git(sc1.path, "rev-parse", "HEAD");
 		await rejects(
 			() => cleanupCompeteGroup(stale),
-			/archive ref refs\/pancode\/compete\/.*does not contain pancode\/compete\/compete-stale78\/1/u,
+			new RegExp(`archive ref ${staleRef} does not contain ${sc1.branch}.*git update-ref -d ${staleRef}`, "u"),
 		);
 		strictEqual(git(root, "rev-parse", sc1.branch), opTip);
 	} finally {

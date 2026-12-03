@@ -79,30 +79,29 @@ async function runRefusedPackageChecks(
 	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
 	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
 	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
-	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map((c) =>
-		c.eligible
-			? null
-			: {
-					command: c.command,
-					status: "unattended",
-					reason: c.ineligibleReason ?? "ineligible",
-					...(c.overflowCount !== undefined ? { overflowCount: c.overflowCount } : {}),
-				},
-	);
+	const sandbox = input.shellSandbox;
+	const earlyReason = skipHostChecks
+		? "host_checks_skipped"
+		: activeRun.aborted
+			? "aborted"
+			: sandbox === undefined
+				? "no_sandbox"
+				: null;
+	const recorded: RunRefusedPackageCheck[] = candidates.map((c) => ({
+		command: c.command,
+		status: "unattended",
+		reason: c.eligible ? (earlyReason ?? "aborted") : (c.ineligibleReason ?? "ineligible"),
+		...(c.overflowCount !== undefined ? { overflowCount: c.overflowCount } : {}),
+	}));
 	const mark = (idx: number, status: RunRefusedPackageCheck["status"], reason?: string) => {
 		recorded[idx] = { command: candidates[idx]?.command ?? "", status, ...(reason ? { reason } : {}) };
 	};
 	const finish = (hv: RunHostVerification | undefined = existing, ranResolvedChecks: ResolvedCheck[] = []) => ({
 		hostVerification: hv,
-		refusedPackageChecks: recorded.filter((e): e is RunRefusedPackageCheck => e !== null),
+		refusedPackageChecks: recorded,
 		ranResolvedChecks,
 	});
-	const sandbox = input.shellSandbox;
-	if (skipHostChecks || activeRun.aborted || sandbox === undefined) {
-		const why = skipHostChecks ? "host_checks_skipped" : activeRun.aborted ? "aborted" : "no_sandbox";
-		for (let i = 0; i < candidates.length; i += 1) if (recorded[i] === null) mark(i, "unattended", why);
-		return finish();
-	}
+	if (earlyReason !== null || sandbox === undefined) return finish();
 	// Re-check confinement before showing the card so any TOCTOU swap during the worker run is never offered.
 	const cardEntries: Array<{ idx: number; command: string; argv: string[]; targetPath: string; rawCwd?: string }> = [];
 	for (const [idx, c] of candidates.entries()) {
@@ -129,12 +128,13 @@ async function runRefusedPackageChecks(
 		if (activeRun.aborted) canceled.abort();
 	}, 500);
 	watch.unref?.();
+	const isAborted = () => canceled.signal.aborted || activeRun.aborted;
 	const ran: RunHostVerificationCheck[] = [];
 	const ranResolvedChecks: ResolvedCheck[] = [];
 	const env = input.env ?? process.env;
 	try {
 		for (const [i, entry] of cardEntries.entries()) {
-			if (canceled.signal.aborted || activeRun.aborted) {
+			if (isAborted()) {
 				mark(entry.idx, "unattended", "aborted");
 				continue;
 			}
@@ -166,7 +166,7 @@ async function runRefusedPackageChecks(
 				signal: canceled.signal,
 			});
 			// Aborted or unexecuted checks stay unrun and never reject the run.
-			if (canceled.signal.aborted || activeRun.aborted) mark(entry.idx, "unattended", "aborted");
+			if (isAborted()) mark(entry.idx, "unattended", "aborted");
 			else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
 			else {
 				ran.push(check);

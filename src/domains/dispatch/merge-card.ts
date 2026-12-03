@@ -295,11 +295,6 @@ export interface LandCardInput {
 	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 }
 
-/**
- * The Land card for a task branch an earlier run kept, reopened by the agent's
- * `dispatch land`. It offers Land and Keep branch only; deleting a kept branch
- * stays with the operator. Esc and an abort settle on Keep branch.
- */
 async function askBinaryCard<T extends string>(
 	deps: MergeCardDeps,
 	question: AskUserQuestion,
@@ -320,13 +315,13 @@ async function askBinaryCard<T extends string>(
 	}
 }
 
+/** Land card for a kept task branch (`dispatch land`): offers Land and Keep branch; Esc/abort settle on Keep. */
 export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
 	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
-	const omitted = input.commits.length - listed.length;
 	const prompt = [
 		`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
 		...listed,
-		...(omitted > 0 ? [`- … and ${omitted} more`] : []),
+		...(input.commits.length > listed.length ? [`- … and ${input.commits.length - listed.length} more`] : []),
 		...(input.uncommitted > 0
 			? [
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
