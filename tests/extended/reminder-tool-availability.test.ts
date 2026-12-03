@@ -300,7 +300,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		ok(answer[0]?.message.includes("Answer from what you have now"));
 		ok(!answer[0]?.message.includes("one round"));
 		// The batching sentence goes out once per streak: after the standalone note the 25th read's note has none.
-		const writer = surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks);
+		const writer = surface(ToolNames.Read, ToolNames.Edit, ToolNames.Tasks, ToolNames.Dispatch);
 		start({ turnOrigin: "operator", activeCapabilityNames: writer });
 		const once = notes(reads(25, 1));
 		deepStrictEqual(
@@ -308,6 +308,7 @@ describe("reminders gate on the turn's callable tools", () => {
 			[4, 25],
 		);
 		ok(!once[1]?.message.includes("one round"));
+		ok(once[1]?.message.includes("record the plan with tasks, or dispatch a scout for what is still unknown."));
 		// Typed git add and commit, decide, artifact and run_script are progress.
 		const progress = [
 			() => call(ToolNames.Git, { op: "commit", message: "wip" }),

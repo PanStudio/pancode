@@ -30,11 +30,10 @@ import {
  * distinct top-level directories, and no dispatch call ran this turn, one
  * host-framed note at that tool batch's boundary suggests one parallel scout
  * dispatch with one task per area. Riding the read's own result, behind the
- * file it returned, the note was followed by a dispatch once in 25 firings.
- * A turn that already changed the
- * workspace (a typed edit, write or patch, or a dispatch that mutated it) is
- * implementing, not surveying, and is never nudged; dot directories such as
- * `.pancode/` are not areas (C-21).
+ * file it returned, the note drew a dispatch once in 25 firings. A turn that
+ * already changed the workspace (a typed edit, write or patch, or a dispatch
+ * that mutated it) is implementing, not surveying, and is never nudged; dot
+ * directories such as `.pancode/` are not areas (C-21).
  *
  * Typed signals only: the tool's read class and its path arguments. Bash is
  * never counted, because its scope lives in command text (#431). The turn must

@@ -131,7 +131,7 @@ interface TurnSurface {
 	canWrite: boolean;
 	canPlan: boolean;
 	canAsk: boolean;
-	/** The turn can hand what is still unknown to a scout: a started dispatch is progress and resets the streak. */
+	/** The notes offer a scout; a started dispatch is progress and resets the streak. */
 	canDispatch?: boolean;
 }
 
@@ -175,7 +175,7 @@ function firstNote(count: number, surface: TurnSurface): string {
 		"make the edit",
 		...(surface.canPlan ? ["record the plan with tasks"] : []),
 		...(surface.canAsk ? ["ask the one question that blocks you"] : []),
-		...(surface.canDispatch ? ["send what is still unknown to a scout with dispatch"] : []),
+		...(surface.canDispatch ? ["dispatch a scout for what is still unknown"] : []),
 	];
 	return (
 		`[PanCode] ${count} read-only calls in a row with no ${progressNouns(surface)}. ` +
