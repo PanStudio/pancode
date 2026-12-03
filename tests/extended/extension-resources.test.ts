@@ -432,6 +432,31 @@ describe("harness extension package boundary", () => {
 		strictEqual(preserved?.observedContentDigest, originalDigest);
 	});
 
+	it("refuses chained step-out symlinks at source while installing valid intra-package chains (228)", () => {
+		const project = scratch();
+		const escaping = join(scratch(), "pkg-bounce");
+		mkdirSync(join(escaping, "sub"), { recursive: true });
+		writeManifest(escaping, "pkg-bounce");
+		writeFileSync(join(escaping, "ok.txt"), "ok\n");
+		symlinkSync(".", join(escaping, "sub", "d"), "dir");
+		symlinkSync("d/../../pkg-bounce/ok.txt", join(escaping, "sub", "escape"));
+		const refused = installTrusted(escaping, project);
+		strictEqual(refused.extension, undefined);
+		ok(
+			refused.diagnostics.some((diagnostic) => diagnostic.message.includes("escapes the extension root")),
+			JSON.stringify(refused.diagnostics),
+		);
+
+		const valid = scratch();
+		mkdirSync(join(valid, "sub", "deep"), { recursive: true });
+		writeManifest(valid, "pkg-valid-chain");
+		writeFileSync(join(valid, "sub", "f2.txt"), "chained\n");
+		symlinkSync("sub/deep", join(valid, "dl"), "dir");
+		symlinkSync("dl/../f2.txt", join(valid, "x"));
+		const installed = installTrusted(valid, project);
+		strictEqual(installed.extension?.loadable, true, JSON.stringify(installed.diagnostics));
+	});
+
 	it("restores the previous package when the install-state commit fails", () => {
 		const project = scratch();
 		const original = scratch();

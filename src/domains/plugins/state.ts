@@ -625,19 +625,6 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 	if (!candidate.valid || !candidate.manifest || !candidate.contentDigest) return { diagnostics: candidate.diagnostics };
 	const manifest = candidate.manifest;
 	const digest = candidate.contentDigest;
-	try {
-		if (pluginContentDigest(source, { portableLinks: true }) !== digest)
-			return { diagnostics: [{ type: "error", message: "plugin source changed while verifying symlinks" }] };
-	} catch (error) {
-		return {
-			diagnostics: [
-				{
-					type: "error",
-					message: `plugin source cannot be verified: ${error instanceof Error ? error.message : String(error)}`,
-				},
-			],
-		};
-	}
 	const range = manifest.pancode.compatibility?.pancode;
 	if (range && !evaluatePancodeCompatibility(range).satisfied)
 		return { diagnostics: [{ type: "error", message: `plugin requires PanCode ${range}` }] };

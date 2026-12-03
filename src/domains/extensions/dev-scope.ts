@@ -300,17 +300,8 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 		} catch (error) {
 			return failed(`dev folder could not be copied: ${message(error)}`);
 		}
-		// Verify portable symlink containment and digest on the copied tree BEFORE reading its manifest (item 228).
-		let preDigest: string;
-		try {
-			preDigest = extensionContentDigestWithCapture(root, { portableLinks: true }).digest;
-		} catch (error) {
-			return failed(`dev copy could not be verified: ${message(error)}`);
-		}
-		if (preDigest !== sourceDigest) return failed("dev folder changed while it was copied; save again");
-		const candidate = loadManifestFromRoot(root);
-		const manifest = candidate.manifest;
-		const manifestName = candidate.manifestPath ? path.basename(candidate.manifestPath) : undefined;
+		const discoveredManifest = findExtensionManifestPath(root);
+		const manifestName = discoveredManifest ? path.basename(discoveredManifest) : undefined;
 		let digest: string;
 		let manifestBytes: Buffer | undefined;
 		try {
@@ -324,6 +315,8 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			return failed(`dev copy could not be verified: ${message(error)}`);
 		}
 		if (digest !== sourceDigest) return failed("dev folder changed while it was copied; save again");
+		const candidate = loadManifestFromRoot(root);
+		const manifest = candidate.manifest;
 		const diagnostics: ExtensionDiagnostic[] = candidate.diagnostics.map((diagnostic) => ({
 			...diagnostic,
 			...(diagnostic.path ? { path: diagnostic.path.replace(root, source) } : {}),

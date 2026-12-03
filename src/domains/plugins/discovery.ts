@@ -279,7 +279,7 @@ export function readPluginManifest(root: string): PluginCandidate {
 	try {
 		if (existsSync(path.join(resolved, "state.json")))
 			throw new Error("root state.json is reserved for plugin installation state");
-		const digest = pluginContentDigestWithCapture(resolved, { capture: ["plugin.json"] });
+		const digest = pluginContentDigestWithCapture(resolved, { capture: ["plugin.json"], portableLinks: true });
 		const bytes = digest.captured.get("plugin.json");
 		if (!bytes) throw new Error("plugin.json must be a regular file at the plugin root");
 		const manifest = parsePluginManifest(bytes.toString("utf8"), resolved);
