@@ -1359,6 +1359,7 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 			ok(waitOut.includes("end1"));
 
 			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff", lines: 50 }));
+			ok(peerReadOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff, truncated ---\n`));
 			strictEqual(peerReadOut.includes(cutFragment), false);
 			ok(peerReadOut.includes("end1"));
 			deepStrictEqual(f.readRequests.at(-1), { paneId: "p2", lines: 50 });
