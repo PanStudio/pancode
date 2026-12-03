@@ -2,6 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
+import {
+	formatUnrunPackageCheckEntry,
+	unrunPackageCheckCount,
+	unrunPackageChecksOf,
+} from "../core/host-verification.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -328,10 +333,10 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 			`refused_cause=approval_timeout:${timedOut} (${timedOut === 1 ? "a call waited" : "calls waited"} for approval and no one answered in time)`,
 		);
 	}
-	const unrunPkg = (run.delivered?.refusedPackageChecks ?? []).filter((entry) => entry.status !== "run");
+	const unrunPkg = unrunPackageChecksOf(run.delivered?.refusedPackageChecks);
 	if (unrunPkg.length > 0) {
 		labels.push(
-			`unrun_package_checks=${unrunPkg.length} (${unrunPkg.map((entry) => `${entry.command} [${entry.reason ? `${entry.status}: ${entry.reason}` : entry.status}]`).join("; ")})`,
+			`unrun_package_checks=${unrunPackageCheckCount(unrunPkg)} (${unrunPkg.map((e) => formatUnrunPackageCheckEntry(e, true)).join("; ")})`,
 		);
 	}
 	const assessment = run.assessment;

@@ -98,22 +98,38 @@ function captureRefusedPackageCheck(
 	const pending = attempt.pendingBashCalls.get(callId);
 	attempt.pendingBashCalls.delete(callId);
 	if (!pending || payload.outcome !== "blocked" || payload.ruleId !== HUB_CONFIRM_RULE_ID) return;
-	const list = attempt.refusedPackageChecks;
-	if (list.length >= MAX_REFUSED_PACKAGE_CHECKS) return;
 	const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
 	const parsed = parseStandaloneExtensionCheckArgv(pending.command);
 	const confined = parsed ? confinePackageCheck(base, pending.cwd, parsed.targetPath) : null;
+	const key = parsed
+		? `${confined ? confined.cwd : (pending.cwd ?? "")}\0${parsed.argv.join("\0")}`
+		: `${pending.cwd ?? ""}\0${pending.command.trim()}`;
+	if (attempt.refusedPackageCheckKeys.has(key)) return;
+	attempt.refusedPackageCheckKeys.add(key);
+	const list = attempt.refusedPackageChecks;
+	if (list.length >= MAX_REFUSED_PACKAGE_CHECKS) {
+		const last = list[MAX_REFUSED_PACKAGE_CHECKS - 1];
+		const count = (last?.overflowCount ?? 1) + 1;
+		list[MAX_REFUSED_PACKAGE_CHECKS - 1] = {
+			key: "__overflow__",
+			command: `+${count} more refused hub-confirm commands`,
+			eligible: null,
+			ineligibleReason: "cap_exceeded",
+			overflowCount: count,
+		};
+		return;
+	}
 	const command = parsed
 		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : pending.cwd)
 		: formatCheckCommand(pending.command, pending.cwd);
-	if (list.some((entry) => entry.command === command)) return;
 	list.push(
 		parsed && confined
 			? {
+					key,
 					command,
 					eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(pending.cwd ? { rawCwd: pending.cwd } : {}) },
 				}
-			: { command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
+			: { key, command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
 	);
 }
 

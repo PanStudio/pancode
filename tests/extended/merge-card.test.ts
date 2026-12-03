@@ -7,7 +7,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mapExitCode } from "../../src/cli/run.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { appendUnrunPackageChecksNote, formatCheckCommand } from "../../src/core/host-verification.js";
+import {
+	appendUnrunPackageChecksNote,
+	formatCheckCommand,
+	unrunPackageCheckCount,
+} from "../../src/core/host-verification.js";
 import { validateResultContract } from "../../src/domains/agents/result-contract.js";
 import { buildEvidencePacket } from "../../src/domains/dispatch/evidence-packet.js";
 import { askLandCard, askMergeCard, askRefusedCheckCard } from "../../src/domains/dispatch/merge-card.js";
@@ -346,7 +350,8 @@ exit 1
 			sandbox: "auto" | "off";
 			blockedCalls?: Array<{ command: string; cwd?: string }>;
 			afterStartHook?: () => void;
-			onAsk?: (handleRef: { abort: () => void }) => Promise<AskUserResult>;
+			onAsk?: () => Promise<AskUserResult>;
+			abortOnRunningCheck?: boolean;
 		},
 	): Promise<{ receipt: RunResult; askedQuestions: AskUserQuestion[] }> => {
 		const passFlag = join(projectDir, "pass.flag");
@@ -359,7 +364,6 @@ exit 1
 		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
 		settings.fleet.profiles = {};
 		const askedQuestions: AskUserQuestion[] = [];
-		const handleRef = { abort: () => {} };
 		const context = dispatchStubContext({ settings });
 		const bundle = makeDispatchBundle(context, {
 			...(reply !== null || opts.onAsk !== undefined
@@ -368,7 +372,7 @@ exit 1
 							available: () => true,
 							ask: async (questions) => {
 								if (questions[0] !== undefined) askedQuestions.push(questions[0]);
-								if (opts.onAsk) return opts.onAsk(handleRef);
+								if (opts.onAsk) return opts.onAsk();
 								return reply ?? pick("Skip");
 							},
 						},
@@ -434,6 +438,15 @@ exit 1
 			},
 		});
 		await bundle.extension.start();
+		const unsubscribe = opts.abortOnRunningCheck
+			? context.bus.subscribe("run.progressed", (payload) => {
+					const event = (payload as { runId?: string; event?: { type?: string; message?: string } }).event;
+					const runId = (payload as { runId?: string }).runId;
+					if (runId && event?.type === "host_verification" && event.message === "running host checks") {
+						bundle.contract.abort(runId);
+					}
+				})
+			: undefined;
 		try {
 			const handle = await bundle.contract.dispatch({
 				agentId: "tester",
@@ -441,12 +454,10 @@ exit 1
 				task: "Add extension tests",
 				cwd: projectDir,
 			});
-			handleRef.abort = () => {
-				bundle.contract.abort(handle.runId);
-			};
 			const receipt = await handle.finalPromise;
 			return { receipt, askedQuestions };
 		} finally {
+			unsubscribe?.();
 			await bundle.extension.stop?.();
 		}
 	};
@@ -523,16 +534,13 @@ exit 1
 			"passed refused package check must not suppress nextHostValidationAction",
 		);
 
-		// 5. Must-fix 2: cancel while check is running -> recorded unattended (aborted), does NOT reject with host_verification_rejected.
+		// 5. Must-fix 2: cancel while check is running (deterministic on running-host-checks bus event) -> unattended (aborted), never rejects.
 		writeFileSync(join(projectDir, "sleep.flag"), "1\n");
 		try {
-			const aborted = await runCase(null, {
+			const aborted = await runCase(pick("Run check"), {
 				shouldPass: false,
 				sandbox: "auto",
-				onAsk: async (ref) => {
-					setTimeout(() => ref.abort(), 250);
-					return pick("Run check");
-				},
+				abortOnRunningCheck: true,
 			});
 			strictEqual(aborted.receipt.hostVerification, undefined);
 			deepStrictEqual(aborted.receipt.refusedPackageChecks, [
@@ -542,6 +550,33 @@ exit 1
 		} finally {
 			rmSync(join(projectDir, "sleep.flag"), { force: true });
 		}
+
+		// 6. Must-fix 1 A1+A2: 9 distinct checks record +2 more overflow (total count 9); 245-char target in pa vs pb keeps both suffixes.
+		const nine = await runCase(pick("Skip"), {
+			shouldPass: false,
+			sandbox: "auto",
+			blockedCalls: Array.from({ length: 9 }, (_, i) => ({ command: `pancode extensions test d${i + 1}` })),
+		});
+		strictEqual(nine.receipt.refusedPackageChecks?.length, 8);
+		strictEqual(nine.receipt.refusedPackageChecks?.[7]?.reason, "cap_exceeded");
+		match(nine.receipt.refusedPackageChecks?.[7]?.command ?? "", /^\+2 more refused hub-confirm commands$/u);
+		strictEqual(unrunPackageCheckCount(nine.receipt.refusedPackageChecks), 9);
+		const ninePacket = buildEvidencePacket([1], [{ ordinal: 1, receipt: nine.receipt, resultPath: null, diff: null }]);
+		strictEqual(ninePacket.subjects[0]?.unrunChecks?.length, 8);
+		strictEqual(ninePacket.subjects[0]?.unrunChecks?.[7]?.reason, "cap_exceeded");
+
+		const longTarget = `${"a".repeat(245)}`;
+		const longPair = await runCase(pick("Skip"), {
+			shouldPass: false,
+			sandbox: "auto",
+			blockedCalls: [
+				{ command: `pancode extensions test ${longTarget}`, cwd: "pa" },
+				{ command: `pancode extensions test ${longTarget}`, cwd: "pb" },
+			],
+		});
+		strictEqual(longPair.receipt.refusedPackageChecks?.length, 2, "same 245-char target in pa vs pb must not collide");
+		ok(longPair.receipt.refusedPackageChecks?.[0]?.command.endsWith(" (in pa)"));
+		ok(longPair.receipt.refusedPackageChecks?.[1]?.command.endsWith(" (in pb)"));
 
 		// 6. Must-fix 5: TOCTOU swap (during worker run and while card is open) + `~` cwd rejected at run time.
 		const toctou = await runCase(null, {

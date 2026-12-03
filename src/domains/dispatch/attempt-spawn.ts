@@ -44,6 +44,14 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
 
+export interface CapturedRefusedPackageCheck {
+	key: string;
+	command: string;
+	eligible: { argv: string[]; targetPath: string; rawCwd?: string } | null;
+	ineligibleReason?: string;
+	overflowCount?: number;
+}
+
 /** Merge the worker's attested host (display only) and machine-id mismatch against preflight onto `node`. */
 export function resolveAttestedNode(
 	node: RunNodeIdentity,
@@ -349,11 +357,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
 	const pendingCapabilities = new Map<string, string>();
 	const pendingBashCalls = new Map<string, { command: string; cwd?: string }>();
-	const refusedPackageChecks: Array<{
-		command: string;
-		eligible: { argv: string[]; targetPath: string; rawCwd?: string } | null;
-		ineligibleReason?: string;
-	}> = [];
+	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
+	const refusedPackageCheckKeys = new Set<string>();
 	// The calls that reached a PanCode tool. A native call the engine refused before that, such as one whose arguments
 	// failed the tool's schema, ends in error without a PanCode start or finish, and still counts as an errored call.
 	const reachedTool = new Set<string>();
@@ -470,6 +475,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		pendingCapabilities,
 		pendingBashCalls,
 		refusedPackageChecks,
+		refusedPackageCheckKeys,
 		reachedTool,
 		outputLimitCalls,
 		gatewayFinishes,

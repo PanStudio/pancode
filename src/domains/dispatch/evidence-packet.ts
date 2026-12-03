@@ -11,6 +11,7 @@
  */
 
 import { sha256Hex } from "../../core/hash.js";
+import { MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { failsTheSameOnBase, hostCheckNotRunNote } from "./host-verification-note.js";
 import type { RunGatePacket, RunResult } from "./types.js";
@@ -203,7 +204,7 @@ function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunChec
 				status: entry.status,
 				...(entry.reason !== undefined ? { reason: entry.reason } : {}),
 			});
-			if (items.length >= 8) return items;
+			if (items.length >= MAX_REFUSED_PACKAGE_CHECKS) return items;
 		}
 	}
 	for (const attempt of input?.receipt.safety?.blockedAttempts ?? []) {
@@ -214,7 +215,7 @@ function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunChec
 				...(attempt.ruleId !== undefined ? { ruleId: attempt.ruleId } : {}),
 				...(attempt.reasonCode !== undefined ? { reasonCode: attempt.reasonCode } : {}),
 			});
-			if (items.length >= 8) break;
+			if (items.length >= MAX_REFUSED_PACKAGE_CHECKS) break;
 		}
 	}
 	return items.length > 0 ? items : undefined;

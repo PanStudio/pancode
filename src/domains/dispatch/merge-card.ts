@@ -134,6 +134,12 @@ function offersLand(input: MergeCardInput): boolean {
 	return (input.protectedPaths?.length ?? 0) === 0;
 }
 
+function unrunPackageCheckLines(checks: ReadonlyArray<string> | undefined): string[] {
+	return (checks ?? []).map(
+		(cmd) => `Unrun package check '${boundedCheck(cmd)}': refused in worker and not run on host.`,
+	);
+}
+
 function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 	const total = input.changedPaths.length;
 	const listed = input.changedPaths.slice(0, LISTED_PATHS).map((path) => `- ${boundedCheck(path)}`);
@@ -164,9 +170,7 @@ function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 			...(input.hostVerification?.checks
 				.filter((check) => check.exitCode !== 0)
 				.map((check) => `Host check '${check.check}': ${hostCheckBaseNote(check)}.`) ?? []),
-			...(input.unrunPackageChecks ?? []).map(
-				(cmd) => `Unrun package check '${boundedCheck(cmd)}': refused in worker and not run on host.`,
-			),
+			...unrunPackageCheckLines(input.unrunPackageChecks),
 			...(protectedPaths.length > 0
 				? [
 						`Land is not offered: the branch changes protected ${protectedPaths.length === 1 ? "path" : "paths"} ${protectedPaths.map(boundedCheck).join(", ")}, which a merge never lands.`,
@@ -322,9 +326,7 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
 				]
 			: []),
-		...(input.unrunPackageChecks ?? []).map(
-			(cmd) => `Unrun package check '${boundedCheck(cmd)}': refused in worker and not run on host.`,
-		),
+		...unrunPackageCheckLines(input.unrunPackageChecks),
 	].join("\n");
 	return askBinaryCard(
 		deps,

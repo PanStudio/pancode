@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { RunRefusedPackageCheck } from "../../core/host-verification.js";
 import type { GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import type { WorkerContextProvenance } from "../context/worker/contract.js";
@@ -1001,11 +1002,7 @@ export interface RunHostVerification {
 	attribution?: RunHostVerificationAttribution[];
 }
 
-export interface RunRefusedPackageCheck {
-	command: string;
-	status: "run" | "skipped" | "unattended";
-	reason?: string;
-}
+export type { RunRefusedPackageCheck };
 
 export interface RunResultCostCap {
 	/** Priced spend the run could add, in US dollars. */

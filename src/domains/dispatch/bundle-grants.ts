@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { unrunPackageCheckCommands } from "../../core/host-verification.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import {
 	executeTaskLand,
@@ -62,7 +63,11 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		// once a second and would let one flash up first.
 		if (run.aborted) return null;
 		if (releaseSlotWhenAlone) {
-			// Release an idle lone slot while waiting on an operator card, but keep it when a sibling shares the checkout.
+			// The worker has exited and nothing runs on its lease, but the assignment holds a slot until settlement.
+			// Release it so a lone dispatch is not queued behind an idle slot — NOT when a sibling is queued or still
+			// active: releasing would admit it into this checkout while Merge lands (the writer lease refuses only an
+			// overlapping writer from another dispatch call, never one beside a worktree run, so it would not stop it),
+			// and a batch's members share one checkout.
 			const siblingsShareCheckout =
 				rt.capacity.pendingCapacity.size > 0 ||
 				rt.capacity.capacityAdmission.queuedCount() > 0 ||
@@ -89,7 +94,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return await mergeCardQueue(async () => {
 				// A card queued behind others can outlive its run.
 				if (run.aborted) return null;
-				// An attended operator decides in their own time: no deadline; Esc and run cancel settle on the safe default.
+				// An attended operator decides in their own time, like a permission prompt: a card that settled itself
+				// after two minutes vanished with no word on screen. Esc and run cancel still settle on the safe default.
 				return open({ ask: operator.ask, signal: canceled.signal });
 			});
 		} catch (error) {
@@ -142,9 +148,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		const runRecord = runResultReader()(plan.runId).record;
 		const unrunPackageChecks =
 			runRecord?.result?.state === "resolved"
-				? (runRecord.result.value.refusedPackageChecks ?? [])
-						.filter((entry) => entry.status !== "run")
-						.map((entry) => entry.command)
+				? unrunPackageCheckCommands(runRecord.result.value.refusedPackageChecks)
 				: [];
 		let card: MergeCardOutcome;
 		try {

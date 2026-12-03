@@ -51,26 +51,17 @@ import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode, Run
 import type { VerificationSlotEvents } from "./verification-slot.js";
 
 function executableAvailableForCheck(argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv): boolean {
-	const bin = argv[0];
-	if (!bin) return false;
-	const isExec = (path: string): boolean => {
+	const bin = argv[0] ?? "";
+	const found = (env.PATH ?? "").split(delimiter).some((dir) => {
+		if (!dir) return false;
 		try {
-			accessSync(path, fsConstants.X_OK);
+			accessSync(join(dir, bin), fsConstants.X_OK);
 			return true;
 		} catch {
 			return false;
 		}
-	};
-	const found =
-		bin.includes("/") || bin.includes("\\")
-			? isExec(resolvePath(cwd, bin))
-			: (env.PATH ?? "").split(delimiter).some((dir) => dir.length > 0 && isExec(join(dir, bin)));
-	if (!found) return false;
-	if (bin === "node" || bin === "tsx") {
-		const entry = argv[1];
-		if (!entry || !existsSync(resolvePath(cwd, entry))) return false;
-	}
-	return true;
+	});
+	return found && ((bin !== "node" && bin !== "tsx") || existsSync(resolvePath(cwd, argv[1] ?? "")));
 }
 
 async function runRefusedPackageChecks(
@@ -90,32 +81,34 @@ async function runRefusedPackageChecks(
 	ranResolvedChecks: ResolvedCheck[];
 }> {
 	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
-	if (candidates.length === 0) {
-		return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
-	}
+	if (candidates.length === 0) return { hostVerification: existing, refusedPackageChecks: [], ranResolvedChecks: [] };
 	const baseCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map(() => null);
+	const finish = (hv: RunHostVerification | undefined = existing, ranResolvedChecks: ResolvedCheck[] = []) => ({
+		hostVerification: hv,
+		refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
+		ranResolvedChecks,
+	});
 	const sandbox = input.shellSandbox;
 	const earlyReason = skipHostChecks
 		? "host_checks_skipped"
 		: activeRun.aborted
 			? "aborted"
-			: sandbox === undefined
-				? "no_sandbox"
-				: null;
+			: sandbox
+				? null
+				: "no_sandbox";
 	if (earlyReason !== null || sandbox === undefined) {
 		const why = earlyReason ?? "no_sandbox";
-		return {
-			hostVerification: existing,
-			refusedPackageChecks: candidates.map((c) => ({
+		for (const [idx, c] of candidates.entries()) {
+			recorded[idx] = {
 				command: c.command,
 				status: "unattended",
 				reason: c.eligible ? why : (c.ineligibleReason ?? "ineligible"),
-			})),
-			ranResolvedChecks: [],
-		};
+			};
+		}
+		return finish();
 	}
 	// Re-check confinement before showing the card so any TOCTOU swap during the worker run is never offered.
-	const recorded: Array<RunRefusedPackageCheck | null> = candidates.map(() => null);
 	const cardEntries: Array<{ idx: number; command: string; argv: string[]; targetPath: string; rawCwd?: string }> = [];
 	for (const [idx, c] of candidates.entries()) {
 		if (!c.eligible) {
@@ -128,13 +121,7 @@ async function runRefusedPackageChecks(
 		}
 		cardEntries.push({ idx, command: c.command, ...c.eligible });
 	}
-	if (cardEntries.length === 0) {
-		return {
-			hostVerification: existing,
-			refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
-			ranResolvedChecks: [],
-		};
-	}
+	if (cardEntries.length === 0) return finish();
 	const ans = await rt.grants.askRefusedCheck(activeRun, {
 		agentId: req.agentId,
 		runId: envelope.id,
@@ -148,11 +135,7 @@ async function runRefusedPackageChecks(
 		for (const entry of cardEntries) {
 			recorded[entry.idx] = { command: entry.command, status, ...(reason ? { reason } : {}) };
 		}
-		return {
-			hostVerification: existing,
-			refusedPackageChecks: recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null),
-			ranResolvedChecks: [],
-		};
+		return finish();
 	}
 	const canceled = new AbortController();
 	const watch = setInterval(() => {
@@ -196,11 +179,17 @@ async function runRefusedPackageChecks(
 				slot: input.slot,
 				signal: canceled.signal,
 			});
-			// Aborted or unexecuted checks stay unrun and never reject the run.
+			const sandboxSetupFailed =
+				check.exitCode !== 0 && /^(?:bwrap:|sandbox:|sandbox-exec:)/u.test(check.outputTail.trimStart());
+			// Aborted, sandbox-setup-failed, or unexecuted checks stay unrun and never reject the run.
 			if (canceled.signal.aborted || activeRun.aborted) {
 				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "aborted" };
-			} else if (check.notRun !== undefined) {
-				recorded[entry.idx] = { command: entry.command, status: "unattended", reason: "not_run" };
+			} else if (check.notRun !== undefined || sandboxSetupFailed) {
+				recorded[entry.idx] = {
+					command: entry.command,
+					status: "unattended",
+					reason: sandboxSetupFailed ? "sandbox_launch_failed" : "not_run",
+				};
 			} else {
 				ran.push(check);
 				ranResolvedChecks.push(resolvedCheck);
@@ -210,18 +199,12 @@ async function runRefusedPackageChecks(
 	} finally {
 		clearInterval(watch);
 	}
-	const finalRecorded = recorded.filter((entry): entry is RunRefusedPackageCheck => entry !== null);
-	if (ran.length === 0) {
-		return { hostVerification: existing, refusedPackageChecks: finalRecorded, ranResolvedChecks: [] };
-	}
+	if (ran.length === 0) return finish();
 	// Append-only: a refused package check may reject on failure, never upgrade an undeclared run to verified.
-	const failed = ran.some((c) => c.exitCode !== 0);
-	const status: RunHostVerification["status"] = failed ? "rejected" : (existing?.status ?? "skipped");
-	return {
-		hostVerification: { ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] },
-		refusedPackageChecks: finalRecorded,
-		ranResolvedChecks,
-	};
+	const status: RunHostVerification["status"] = ran.some((c) => c.exitCode !== 0)
+		? "rejected"
+		: (existing?.status ?? "skipped");
+	return finish({ ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] }, ranResolvedChecks);
 }
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
