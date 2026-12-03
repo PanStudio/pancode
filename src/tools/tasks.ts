@@ -137,6 +137,7 @@ const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
 	taskId: "id",
 	task: "id",
 	evidence: "note",
+	verification: "note",
 	summary: "note",
 	reason: "note",
 	notes: "note",
@@ -308,7 +309,8 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			};
 			if (prepared.id !== undefined) prepared.id = taskId(prepared.id);
 			if (Array.isArray(prepared.ids)) prepared.ids = prepared.ids.map(taskId);
-			// `create` with `items` is a plan with tasks under other names (C-24).
+			// `create` with `items` is a plan with tasks under other names (C-24); `complete` aliases `done` (272).
+			if (prepared.action === "complete") prepared.action = "done";
 			if (prepared.action === "create") {
 				prepared.action = "plan";
 				if (prepared.tasks === undefined && prepared.items !== undefined) {

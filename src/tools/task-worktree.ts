@@ -13,6 +13,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
 import { stripAuthoredTrailers } from "../core/commit-message.js";
 import { sha256Hex } from "../core/hash.js";
@@ -197,8 +198,8 @@ export type CheckoutRootLookup = (cwd: string) => string | null;
  * One admission's checkout reads: every stage of an admission asks about the same few directories, so each is read
  * once and every stage sees the same answer. Made fresh per admission, never shared across them.
  */
-export function checkoutRootLookup(): CheckoutRootLookup {
-	const answers = new Map<string, string | null>();
+export function checkoutRootLookup(seed?: ReadonlyMap<string, string | null>): CheckoutRootLookup {
+	const answers = new Map<string, string | null>(seed);
 	return (cwd) => {
 		const key = resolvePath(cwd);
 		const known = answers.get(key);
@@ -207,6 +208,21 @@ export function checkoutRootLookup(): CheckoutRootLookup {
 		answers.set(key, answer);
 		return answer;
 	};
+}
+
+/** Pre-populate a {@link CheckoutRootLookup} asynchronously so downstream sync stages never fork `git` (265c). */
+export async function createAsyncCheckoutRootLookup(
+	cwds: ReadonlyArray<string>,
+	existing?: ReadonlyMap<string, string | null>,
+): Promise<CheckoutRootLookup> {
+	const seed = new Map<string, string | null>(existing);
+	const unique = [...new Set(cwds.map((cwd) => resolvePath(cwd)))].filter((dir) => !seed.has(dir));
+	await Promise.all(
+		unique.map(async (dir) => {
+			seed.set(dir, await gitCheckoutRootAsync(dir));
+		}),
+	);
+	return checkoutRootLookup(seed);
 }
 
 /**
@@ -218,10 +234,21 @@ export function checkoutRootLookup(): CheckoutRootLookup {
 export const WORKTREE_UNBORN_HEAD_MESSAGE =
 	"worktree_unborn_head: the repository has no commits, so a task worktree has nothing to branch from. Make an initial commit, or dispatch without worktree.";
 
+const UNBORN_HEAD_ARGV = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+
 /** Whether a checkout's HEAD names no commit yet (`git init` with nothing committed). */
 export function gitHeadIsUnborn(root: string): boolean {
 	try {
-		git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		git(root, UNBORN_HEAD_ARGV);
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+async function gitHeadIsUnbornAsync(root: string): Promise<boolean> {
+	try {
+		await gitAsync(root, UNBORN_HEAD_ARGV);
 		return false;
 	} catch {
 		return true;
@@ -229,6 +256,14 @@ export function gitHeadIsUnborn(root: string): boolean {
 }
 
 const CLAIMS_EXCLUDE_PATTERN = "/.pancode/worktrees/";
+
+function writeExcludePatternIfMissing(excludePath: string, current: string): void {
+	if (current.split(/\r?\n/u).includes(CLAIMS_EXCLUDE_PATTERN)) return;
+	safeResourceWrite(
+		excludePath,
+		`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${CLAIMS_EXCLUDE_PATTERN}\n`,
+	);
+}
 
 /**
  * Keep the claim directory out of the operator's `git status`. The claim JSON
@@ -239,15 +274,98 @@ const CLAIMS_EXCLUDE_PATTERN = "/.pancode/worktrees/";
 export function excludeProjectWorktreesFromStatus(root: string): void {
 	try {
 		const excludePath = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
-		const current = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
-		if (current.split(/\r?\n/u).includes(CLAIMS_EXCLUDE_PATTERN)) return;
-		safeResourceWrite(
-			excludePath,
-			`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${CLAIMS_EXCLUDE_PATTERN}\n`,
-		);
+		writeExcludePatternIfMissing(excludePath, existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "");
 	} catch {
 		// Best effort: an unwritable info/exclude leaves the claim visible to git status, and the run is unaffected.
 	}
+}
+
+async function excludeProjectWorktreesFromStatusAsync(root: string): Promise<void> {
+	try {
+		const excludePath = await gitAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
+		const current = await readFile(excludePath, "utf8").catch(() => "");
+		writeExcludePatternIfMissing(excludePath, current);
+	} catch {
+		// Best effort: an unwritable info/exclude leaves the claim visible to git status, and the run is unaffected.
+	}
+}
+
+function buildTaskWorktree(
+	root: string,
+	runId: string,
+	resolvedLandBase: string,
+	sourceBranch: string,
+	worktreeParent?: string,
+): { claimParent: string; worktree: TaskWorktree } {
+	const claimParent = diskWorktreeParent(root);
+	const parent = worktreeParent ?? claimParent;
+	return {
+		claimParent,
+		worktree: {
+			root,
+			runId,
+			path: join(parent, runId),
+			parent,
+			branch: `pancode/task/${runId}`,
+			base: resolvedLandBase,
+			...(sourceBranch.length > 0 ? { sourceBranch } : {}),
+			ownerToken: randomBytes(16).toString("hex"),
+		},
+	};
+}
+
+function prepareTaskWorktreeDirs(claimParent: string, worktree: TaskWorktree): void {
+	makeDirectorySync(claimParent);
+	// Off the project root the directory may sit on a filesystem other users
+	// share (/dev/shm), so it is ours alone.
+	makeDirectorySync(worktree.parent ?? claimParent, 0o700);
+	if (!isCanonicalWorktreePathInside(worktree.parent ?? claimParent, worktree.path))
+		throw new Error(`task worktree path escapes its parent for run ${worktree.runId}`);
+}
+
+function taskWorktreeAddArgv(worktree: TaskWorktree, resolvedBase: string, offDisk: boolean): string[] {
+	// Bound checkout parallelism for off-disk tasks: fleet workers already compete for CPUs.
+	return [
+		...(offDisk ? ["-c", "checkout.workers=4"] : []),
+		"worktree",
+		"add",
+		"-b",
+		worktree.branch,
+		worktree.path,
+		resolvedBase,
+	];
+}
+
+function taskWorktreeClaimJson(worktree: TaskWorktree, apply: TaskWorktreeApply): string {
+	return `${JSON.stringify(
+		{
+			version: 2,
+			kind: TASK_WORKTREE_KIND,
+			root: worktree.root,
+			runId: worktree.runId,
+			branch: worktree.branch,
+			base: worktree.base,
+			...(worktree.sourceBranch !== undefined ? { sourceBranch: worktree.sourceBranch } : {}),
+			ownerToken: worktree.ownerToken,
+			// What restart recovery needs to tell a crashed run from a live one.
+			state: "active" satisfies TaskWorktreeState,
+			apply,
+			createdAt: new Date().toISOString(),
+			owner: currentProcessLease(),
+			path: worktree.path,
+		},
+		null,
+		2,
+	)}\n`;
+}
+
+function taskWorktreeConfigArgvs(worktree: TaskWorktree): string[][] {
+	return [
+		["config", `branch.${worktree.branch}.pancode-base`, worktree.base],
+		...(worktree.sourceBranch !== undefined
+			? [["config", `branch.${worktree.branch}.pancode-source`, worktree.sourceBranch]]
+			: []),
+	];
 }
 
 export function createTaskWorktree(
@@ -264,73 +382,68 @@ export function createTaskWorktree(
 	const canonical = realpathSync(root);
 	if (base === undefined && gitHeadIsUnborn(canonical)) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 	const resolvedBase = base ?? git(canonical, ["rev-parse", "HEAD"]);
-	const resolvedLandBase = landBase ?? resolvedBase;
 	const sourceBranch = git(canonical, ["branch", "--show-current"]);
-	const claimParent = diskWorktreeParent(canonical);
-	const parent = worktreeParent ?? claimParent;
-	const path = join(parent, runId);
-	const branch = `pancode/task/${runId}`;
-	makeDirectorySync(claimParent);
+	const { claimParent, worktree } = buildTaskWorktree(
+		canonical,
+		runId,
+		landBase ?? resolvedBase,
+		sourceBranch,
+		worktreeParent,
+	);
+	prepareTaskWorktreeDirs(claimParent, worktree);
 	excludeProjectWorktreesFromStatus(canonical);
-	// Off the project root the directory may sit on a filesystem other users
-	// share (/dev/shm), so it is ours alone.
-	makeDirectorySync(parent, 0o700);
-	if (!isCanonicalWorktreePathInside(parent, path))
-		throw new Error(`task worktree path escapes its parent for run ${runId}`);
-	// Bound checkout parallelism for off-disk tasks: fleet workers already compete for CPUs.
-	git(canonical, [
-		...(parent !== claimParent ? ["-c", "checkout.workers=4"] : []),
-		"worktree",
-		"add",
-		"-b",
-		branch,
-		path,
-		resolvedBase,
-	]);
+	git(canonical, taskWorktreeAddArgv(worktree, resolvedBase, worktree.parent !== claimParent));
 	// Git config outlives the claim, so a branch kept after its claim is
 	// released still names where it was cut and which branch it lands on.
 	// `git branch -D` removes the section with the branch.
 	try {
-		git(canonical, ["config", `branch.${branch}.pancode-base`, resolvedLandBase]);
-		if (sourceBranch.length > 0) git(canonical, ["config", `branch.${branch}.pancode-source`, sourceBranch]);
+		for (const argv of taskWorktreeConfigArgvs(worktree)) git(canonical, argv);
 	} catch {
 		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
 	}
-	const ownerToken = randomBytes(16).toString("hex");
-	writeFileSync(
-		claimPathFor(canonical, runId),
-		`${JSON.stringify(
-			{
-				version: 2,
-				kind: TASK_WORKTREE_KIND,
-				root: canonical,
-				runId,
-				branch,
-				base: resolvedLandBase,
-				...(sourceBranch.length > 0 ? { sourceBranch } : {}),
-				ownerToken,
-				// What restart recovery needs to tell a crashed run from a live one.
-				state: "active" satisfies TaskWorktreeState,
-				apply,
-				createdAt: new Date().toISOString(),
-				owner: currentProcessLease(),
-				path,
-			},
-			null,
-			2,
-		)}\n`,
-		{ encoding: "utf8", flag: "wx" },
-	);
-	return {
-		root: canonical,
+	writeFileSync(claimPathFor(canonical, runId), taskWorktreeClaimJson(worktree, apply), {
+		encoding: "utf8",
+		flag: "wx",
+	});
+	return worktree;
+}
+
+/** Async twin of {@link createTaskWorktree} so `git worktree add` never blocks the main event loop on dispatch (265c). */
+export async function createTaskWorktreeAsync(
+	root: string,
+	runId: string,
+	base?: string,
+	apply: TaskWorktreeApply = "merge",
+	worktreeParent?: string,
+	landBase?: string,
+): Promise<TaskWorktree> {
+	validateRunId(runId);
+	const canonical = await realpath(root);
+	if (base === undefined && (await gitHeadIsUnbornAsync(canonical))) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
+	const [resolvedBase, sourceBranch] = await Promise.all([
+		base !== undefined ? Promise.resolve(base) : gitAsync(canonical, ["rev-parse", "HEAD"]),
+		gitAsync(canonical, ["branch", "--show-current"]),
+	]);
+	const { claimParent, worktree } = buildTaskWorktree(
+		canonical,
 		runId,
-		path,
-		parent,
-		branch,
-		base: resolvedLandBase,
-		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
-		ownerToken,
-	};
+		landBase ?? resolvedBase,
+		sourceBranch,
+		worktreeParent,
+	);
+	prepareTaskWorktreeDirs(claimParent, worktree);
+	await excludeProjectWorktreesFromStatusAsync(canonical);
+	await gitAsync(canonical, taskWorktreeAddArgv(worktree, resolvedBase, worktree.parent !== claimParent));
+	try {
+		for (const argv of taskWorktreeConfigArgvs(worktree)) await gitAsync(canonical, argv);
+	} catch {
+		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
+	}
+	await writeFile(claimPathFor(canonical, runId), taskWorktreeClaimJson(worktree, apply), {
+		encoding: "utf8",
+		flag: "wx",
+	});
+	return worktree;
 }
 
 function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {

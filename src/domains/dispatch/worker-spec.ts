@@ -17,7 +17,7 @@ import { probedSandboxBackend } from "../../core/sandbox/availability.js";
 import type { ModelRouteBinding } from "../../core/sandbox/egress/model-route-client.js";
 import { egressGrants } from "../../core/sandbox/egress/policy.js";
 import { sandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
-import { withWorkerGitHookPaths } from "../../core/sandbox/git-hooks-fingerprint.js";
+import { withWorkerGitHookPathsAsync } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { homeReadList } from "../../core/sandbox/home-read-roots.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
 import type { SandboxAvailability, WorkerSandboxSpec } from "../../core/sandbox/types.js";
@@ -119,6 +119,8 @@ interface DispatchWorkerSpecInput {
 	localPlacement?: boolean;
 	/** Effective settings snapshot for this run; falls back to config.get(). */
 	settings?: Readonly<ReturnType<ConfigContract["get"]>>;
+	/** Precomputed sandbox from lifecycle resolution so admission never runs hooks/deps discovery twice (265c). */
+	workerSandbox: ResolvedWorkerSandbox;
 	/** True when this process routes worker escalations to an operator; see DispatchBundleOptions. */
 	workerPermissionResponder: boolean;
 	/** The immutable permit this attempt was admitted under. */
@@ -209,14 +211,19 @@ export function protectedArtifactStateForRequest(
  * policy there would claim an enforcement that does not happen. The prompt
  * line, the WorkerSpec and the receipt all derive from this one function.
  */
-export function workerSandboxFor(input: {
+export interface ResolvedWorkerSandbox {
+	applies: boolean;
+	spec: WorkerSandboxSpec | undefined;
+}
+
+export async function workerSandboxForAsync(input: {
 	resultContract?: ResultContract | null;
 	runtimeKind: RuntimeDescriptor["kind"];
 	req: DispatchRequest;
 	pathScope: DispatchPathScope;
 	envelope: Pick<WorkerEnvelope, "write" | "network" | "read" | "sandbox">;
 	settings: Readonly<ReturnType<ConfigContract["get"]>> | undefined;
-}): { applies: boolean; spec: WorkerSandboxSpec | undefined } {
+}): Promise<ResolvedWorkerSandbox> {
 	const hoare = isHoareResultContract(input.resultContract);
 	if (hoare && input.runtimeKind !== "http")
 		throw new Error(
@@ -264,7 +271,7 @@ export function workerSandboxFor(input: {
 		...(homeReads !== undefined ? { homeReads } : {}),
 		...(sharedDeps.sharedVenv ? { sharedVenv: true } : {}),
 	});
-	const spec = withWorkerGitHookPaths(policy, input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd());
+	const spec = await withWorkerGitHookPathsAsync(policy, input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd());
 	// The envelope names a backend only where the placed host, this one or a fleet node, reported one.
 	return {
 		applies: true,
@@ -282,10 +289,9 @@ export function workerSandboxFor(input: {
 
 /** The sandbox sentence for the worker's safety line, from the sandbox where the worker runs. */
 export function workerSandboxPromptLine(
-	input: Parameters<typeof workerSandboxFor>[0],
+	sandbox: ResolvedWorkerSandbox,
 	placedSandbox: SandboxAvailability,
 ): { sandboxLine?: string } {
-	const sandbox = workerSandboxFor(input);
 	return sandbox.applies ? { sandboxLine: workerSandboxLine(sandbox.spec, placedSandbox) } : {};
 }
 
@@ -610,14 +616,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		};
 	}
 	assertWriteRootsEnforceable(input.connection.runtime, input.envelope.write.roots);
-	const sandbox = workerSandboxFor({
-		resultContract: workerResultContract ?? null,
-		runtimeKind: input.connection.runtime.kind,
-		req: input.req,
-		pathScope: input.pathScope,
-		envelope: input.envelope,
-		settings,
-	}).spec;
+	const sandbox = input.workerSandbox.spec;
 	const upstreamProxy = settings?.safety.egress.upstreamProxy ?? null;
 	// A local worker runs on the host this process probed, so it takes that answer rather than probing again.
 	const probedBackend =

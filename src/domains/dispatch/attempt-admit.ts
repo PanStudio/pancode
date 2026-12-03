@@ -218,6 +218,7 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 			observer,
 			hostRun,
 			preparation?.signal,
+			attempt.admissionTicket,
 		);
 		// An ACP member never runs host verification, so it can only ever leave
 		// the barrier. It still edits the checkout, so the barrier has to wait
@@ -420,6 +421,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		timing,
 		endpoint,
 		preparation?.signal,
+		attempt.admissionTicket,
 	);
 	const runRegistryRef = launch.ledger;
 	// The permit was resolved before capacity admission and launch

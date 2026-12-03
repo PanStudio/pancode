@@ -17,10 +17,11 @@
  */
 
 import { lstatSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
+import { readFile, statfs } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../core/hash.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { taskWorktreeClaimParent } from "../core/task-worktree-claim.js";
 
@@ -47,14 +48,7 @@ function unescapeMountField(field: string): string {
 	return field.replace(/\\([0-7]{3})/gu, (_match, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
 }
 
-/** Longest mount point that is `path` or an ancestor of it, from /proc/mounts. */
-function procMountsType(path: string): string | null {
-	let text: string;
-	try {
-		text = readFileSync("/proc/mounts", "utf8");
-	} catch {
-		return null;
-	}
+function parseProcMountsType(text: string, path: string): string | null {
 	const target = resolve(path);
 	let best: { point: string; type: string } | null = null;
 	for (const line of text.split("\n")) {
@@ -67,6 +61,38 @@ function procMountsType(path: string): string | null {
 		if (covers && (best === null || point.length >= best.point.length)) best = { point, type };
 	}
 	return best?.type ?? null;
+}
+
+/** Longest mount point that is `path` or an ancestor of it, from /proc/mounts. */
+function procMountsType(path: string): string | null {
+	try {
+		return parseProcMountsType(readFileSync("/proc/mounts", "utf8"), path);
+	} catch {
+		return null;
+	}
+}
+
+function parseLsTreeBytes(listing: string): number {
+	let total = 0;
+	for (const entry of listing.split("\0")) {
+		// `<mode> <type> <object> <size>\t<path>`; a submodule's size is `-`.
+		const size = Number.parseInt(entry.slice(0, entry.indexOf("\t")).trim().split(/\s+/u)[3] ?? "", 10);
+		if (Number.isSafeInteger(size)) total += size;
+	}
+	return total;
+}
+
+async function workingTreeBytesAsync(projectRoot: string): Promise<number | null> {
+	try {
+		const { stdout } = await gitExecFileAsync(["-C", projectRoot, "ls-tree", "-r", "-l", "-z", "HEAD"], {
+			encoding: "utf8",
+			timeout: 30_000,
+			maxBuffer: 256 * 1024 * 1024,
+		});
+		return parseLsTreeBytes(stdout);
+	} catch {
+		return null;
+	}
 }
 
 export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
@@ -91,13 +117,7 @@ export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
 				timeout: 30_000,
 				maxBuffer: 256 * 1024 * 1024,
 			}).toString("utf8");
-			let total = 0;
-			for (const entry of listing.split("\0")) {
-				// `<mode> <type> <object> <size>\t<path>`; a submodule's size is `-`.
-				const size = Number.parseInt(entry.slice(0, entry.indexOf("\t")).trim().split(/\s+/u)[3] ?? "", 10);
-				if (Number.isSafeInteger(size)) total += size;
-			}
-			return total;
+			return parseLsTreeBytes(listing);
 		} catch {
 			return null;
 		}
@@ -217,6 +237,54 @@ export function resolveWorktreeRoot(input: ResolveWorktreeRootInput): ResolvedWo
 	// second answer, not a failure. A tmpfs that is short of room is reported.
 	if (setting === "auto" && !sawTmpfs) return disk;
 	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
+}
+
+/** Gather host facts asynchronously and delegate to {@link resolveWorktreeRoot} so `git ls-tree` never blocks (265c). */
+export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
+	if (input.facts !== undefined || input.setting === "disk" || input.remoteEligible) {
+		return resolveWorktreeRoot(input);
+	}
+	const freeBytesAsync = async (target: string): Promise<number | null> => {
+		try {
+			const stats = await statfs(target);
+			return stats.bavail * stats.bsize;
+		} catch {
+			return null;
+		}
+	};
+	if (isAbsolute(input.setting)) {
+		const [tree, free] = await Promise.all([workingTreeBytesAsync(input.projectRoot), freeBytesAsync(input.setting)]);
+		return resolveWorktreeRoot({
+			...input,
+			facts: { ...HOST_WORKTREE_ROOT_FACTS, workingTreeBytes: () => tree, freeBytes: () => free },
+		});
+	}
+	const candidates = HOST_WORKTREE_ROOT_FACTS.tmpfsCandidates();
+	let mountsText: string | null = null;
+	try {
+		mountsText = await readFile("/proc/mounts", "utf8");
+	} catch {
+		// Unreadable /proc/mounts leaves every candidate type null.
+	}
+	const types = new Map(
+		candidates.map((base) => [base, mountsText === null ? null : parseProcMountsType(mountsText, base)]),
+	);
+	const tmpfsBases = candidates.filter((base) => types.get(base) === "tmpfs");
+	const [tree, ...freeValues] =
+		tmpfsBases.length > 0
+			? await Promise.all([workingTreeBytesAsync(input.projectRoot), ...tmpfsBases.map(freeBytesAsync)])
+			: [null];
+	const frees = new Map(tmpfsBases.map((base, i) => [base, freeValues[i] ?? null]));
+	return resolveWorktreeRoot({
+		...input,
+		facts: {
+			...HOST_WORKTREE_ROOT_FACTS,
+			tmpfsCandidates: () => candidates,
+			filesystemType: (p) => types.get(p) ?? null,
+			freeBytes: (p) => frees.get(p) ?? null,
+			workingTreeBytes: () => tree,
+		},
+	});
 }
 
 /**

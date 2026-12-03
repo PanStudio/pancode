@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ObservedProof } from "../../core/hoare.js";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -204,6 +204,8 @@ export interface RunEffectsRecorderOptions {
 	 * read it ({@link callChangesTree}), so a write outside `cwd` or in a scratch root never fires it (X4).
 	 */
 	onWorkspaceChange?(toolCallId: string): void;
+	/** Precomputed {@link gitRunsConfiguredHelpers} answer so async spawn never forks git synchronously (265c). */
+	gitHelpers?: boolean;
 }
 
 export interface RunEffectsRecorder {
@@ -322,6 +324,18 @@ const GIT_HELPER_KEYS = "^(core\\.fsmonitor|diff\\.external|diff\\..+\\.(command
 /** `core.fsmonitor` set to a boolean names git's own daemon or nothing, never a program of the repository's. */
 const GIT_CONFIG_BOOLEAN = /^(?:true|false|yes|no|on|off|1|0|)$/iu;
 
+function parseGitHelperListing(listing: string): boolean {
+	const effective = new Map<string, string>();
+	for (const line of listing.split("\n")) {
+		if (line.length === 0) continue;
+		const space = line.indexOf(" ");
+		effective.set(space === -1 ? line : line.slice(0, space), space === -1 ? "true" : line.slice(space + 1));
+	}
+	return [...effective].some(([key, value]) =>
+		key === "core.fsmonitor" ? !GIT_CONFIG_BOOLEAN.test(value) : value.length > 0,
+	);
+}
+
 /**
  * Whether the effective git config at `cwd` names a program that `git status`, `git diff`, `git log` or
  * `git show` would run: a `core.fsmonitor` hook, `diff.external`, or a diff driver's `command` or `textconv`
@@ -342,15 +356,26 @@ export function gitRunsConfiguredHelpers(cwd: string, env: NodeJS.ProcessEnv = p
 		const failure = error as { code?: unknown; status?: unknown };
 		return !(failure.code === "ENOENT" || failure.status === 1);
 	}
-	const effective = new Map<string, string>();
-	for (const line of listing.split("\n")) {
-		if (line.length === 0) continue;
-		const space = line.indexOf(" ");
-		effective.set(space === -1 ? line : line.slice(0, space), space === -1 ? "true" : line.slice(space + 1));
+	return parseGitHelperListing(listing);
+}
+
+/** Async twin of {@link gitRunsConfiguredHelpers} for async dispatch spawn (265c). */
+export async function gitRunsConfiguredHelpersAsync(
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+	try {
+		const { stdout } = await gitExecFileAsync(["config", "--get-regexp", GIT_HELPER_KEYS], {
+			cwd,
+			env,
+			encoding: "utf8",
+			timeout: 5000,
+		});
+		return parseGitHelperListing(stdout);
+	} catch (error) {
+		const failure = error as { code?: unknown; status?: unknown };
+		return !(failure.code === "ENOENT" || failure.code === 1 || failure.status === 1);
 	}
-	return [...effective].some(([key, value]) =>
-		key === "core.fsmonitor" ? !GIT_CONFIG_BOOLEAN.test(value) : value.length > 0,
-	);
 }
 
 /**
@@ -646,7 +671,7 @@ function resultDetails(result: unknown): Record<string, unknown> | undefined {
  */
 export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorderOptions = {}): RunEffectsRecorder {
 	const pending = new Map<string, PendingEffects>();
-	const gitHelpers = gitRunsConfiguredHelpers(cwd, options.env);
+	const gitHelpers = options.gitHelpers ?? gitRunsConfiguredHelpers(cwd, options.env);
 	const outputTarget = checkOutputReader(cwd, options.env, options.scratchRoots, undefined, Date.now());
 	const declaredChecks = declaredVerifierCommands(cwd, options.sessionVerifiers);
 	const mutatedPaths = new Set<string>();
