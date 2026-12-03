@@ -281,6 +281,8 @@ it("a headless yolo run whose turn budget rolls at the tool boundary exits 0 on 
 		) as { text?: string; redirect?: true } | undefined;
 		ok(closing?.text?.includes("Turn budget rolled"), JSON.stringify(closing));
 		strictEqual(closing?.redirect, true);
+		const rolledEnd = events.find((event) => event.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
+		strictEqual(rolledEnd?.pancodeAbortReason, "budget-roll");
 		// The roll's stop is the guard's, landed between calls: no stage of the rolled turn's last call was cut (C-10).
 		const { turns } = await f.journal();
 		deepStrictEqual(

@@ -31,8 +31,13 @@ const JUDGE_STREAK_REASON = "judge-streak";
  * unattended streak of read-only calls that kept reading after every note and two refused rounds.
  */
 export const EXPLORATION_STALLED_REASON = "exploration_stalled";
-/** Typed abort reasons carried on tool-boundary autonomy halts (items 238, 247). */
-export type AutonomyBoundaryAbortReason = typeof AUTONOMOUS_CAP_REASON | typeof EXPLORATION_STALLED_REASON;
+/** The abort reason carried when a yolo turn rolls over at its per-turn call or observation budget (item 286). */
+export const BUDGET_ROLL_REASON = "budget-roll";
+/** Typed abort reasons carried on tool-boundary autonomy/budget halts (items 238, 247, 286). */
+export type AutonomyBoundaryAbortReason =
+	| typeof AUTONOMOUS_CAP_REASON
+	| typeof EXPLORATION_STALLED_REASON
+	| typeof BUDGET_ROLL_REASON;
 /** A headless run a cap paused exits as a spend ceiling does. */
 export const AUTONOMOUS_CAP_EXIT_CODE = 4;
 /** A headless run the judge's block streak ended exits as a permission refusal does. */
