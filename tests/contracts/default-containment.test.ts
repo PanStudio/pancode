@@ -17,7 +17,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, test } from "node:test";
+import { beforeEach, type TestContext, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isSameOrDescendant } from "../../src/core/path-containment.js";
@@ -31,7 +31,7 @@ import { PLAYWRIGHT_CORE_VERSION, resolveBrowserComponent } from "../../src/doma
 import { componentInstallDir } from "../../src/domains/install/components.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import type { ActionClass, ClassifierCall } from "../../src/domains/safety/action-classifier.js";
-import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { type AdmissionAuthorization, evaluateAdmission } from "../../src/domains/safety/admission.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { denialLines } from "../../src/domains/safety/denial.js";
 import { createEscapeScopeLedger, ESCAPE_SCOPE_CUSTOM_TYPE } from "../../src/domains/safety/escape-scope.js";
@@ -77,10 +77,68 @@ function workspace(prefix: string): string {
 	return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
+function enterWorkspace(t: TestContext, cwd: string) {
+	const previous = process.cwd();
+	process.chdir(cwd);
+	t.after(() => process.chdir(previous));
+}
+
+function hasBwrap(t: TestContext): boolean {
+	const availability = sandboxAvailability();
+	if (availability.available && availability.backend === "bwrap") return true;
+	t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+	return false;
+}
+
+function provisionBrowser() {
+	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
+	mkdirSync(pkg, { recursive: true });
+	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
+	writeFileSync(join(pkg, "index.js"), "");
+	mkdirSync(join(pkg, "..", "..", "browsers", "chromium_headless_shell-1"), { recursive: true });
+}
+
+const writeCall = (path: string) => ({ tool: ToolNames.Write, args: { path, content: "x" } });
+
+function mainAdmission(safety: SafetyContract, sandbox = true) {
+	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox, snapshots: true };
+	return (call: ClassifierCall, authorization?: AdmissionAuthorization) =>
+		evaluateAdmission({
+			principal: "main",
+			effects: [call],
+			safety,
+			autonomy: "default",
+			operatorDefault,
+			...(authorization ? { authorization } : {}),
+		});
+}
+
 const bash = (command: string, extra: Record<string, unknown> = {}): ClassifierCall => ({
 	tool: ToolNames.Bash,
 	args: { command, ...extra },
 });
+
+type Containment = ReturnType<NonNullable<RegistryDeps["containment"]>>;
+
+function sessionRegistry(cwd: string, containment: Containment, extra: Partial<RegistryDeps> = {}) {
+	return createRegistry({
+		safety: createWorkerSafety({ cwd }),
+		autonomy: () => "default",
+		scratchRoots: () => [],
+		containment: () => containment,
+		...extra,
+	});
+}
+
+function recordingJudge(reviewed: SafetyJudgeSubject[]): NonNullable<RegistryDeps["safetyJudge"]> {
+	return {
+		review: (subject) => {
+			reviewed.push(subject);
+			return { kind: "skip" };
+		},
+		operatorApproved: () => {},
+	};
+}
 
 /**
  * The main session's registry at autonomy default with the containment the
@@ -88,27 +146,10 @@ const bash = (command: string, extra: Record<string, unknown> = {}): ClassifierC
  * and then gives no verdict, and a bash body that records how it was run.
  * With no permission listener an unjudged ask is denied, never run.
  */
-function defaultSession(
-	cwd: string,
-	containment: { sandbox: boolean; snapshots: boolean },
-	extra: Partial<RegistryDeps> = {},
-) {
+function defaultSession(cwd: string, containment: Containment, extra: Partial<RegistryDeps> = {}) {
 	const reviewed: SafetyJudgeSubject[] = [];
 	const order: string[] = [];
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd }),
-		autonomy: () => "default",
-		scratchRoots: () => [],
-		containment: () => containment,
-		safetyJudge: {
-			review: (subject) => {
-				reviewed.push(subject);
-				return { kind: "skip" };
-			},
-			operatorApproved: () => {},
-		},
-		...extra,
-	});
+	const registry = sessionRegistry(cwd, containment, { safetyJudge: recordingJudge(reviewed), ...extra });
 	const ran: Array<{ command: string; sandboxed: boolean }> = [];
 	registry.register({
 		...bashTool,
@@ -164,9 +205,7 @@ test("a verify check that runs a command is contained at default like bash; list
 	const cwd = workspace("pancode-contained-verify-");
 	writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
 	// verify resolves its checks in the process's working directory, as the main session runs it.
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const session = defaultSession(cwd, { sandbox: true, snapshots: false });
 	const checks: Array<{ check: unknown; sandboxed: boolean }> = [];
 	session.registry.register({
@@ -189,11 +228,7 @@ test("a verify check that runs a command is contained at default like bash; list
 
 test("every browser op is contained at default like bash; a host beyond loopback asks before the page reaches it", async () => {
 	// A provisioned component, so only the host rule can ask.
-	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
-	mkdirSync(pkg, { recursive: true });
-	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
-	writeFileSync(join(pkg, "index.js"), "");
-	mkdirSync(join(pkg, "..", "..", "browsers", "chromium_headless_shell-1"), { recursive: true });
+	provisionBrowser();
 	const session = defaultSession(workspace("pancode-contained-browser-"), { sandbox: true, snapshots: false });
 	const ran: Array<{ op: unknown; sandboxed: boolean }> = [];
 	session.registry.register({
@@ -227,67 +262,17 @@ test("every browser op is contained at default like bash; a host beyond loopback
 	]);
 });
 
-test("a browser host granted beyond loopback lasts for its session: another session, or a switch back, asks again", async () => {
-	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
-	mkdirSync(pkg, { recursive: true });
-	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
-	writeFileSync(join(pkg, "index.js"), "");
-	mkdirSync(join(pkg, "..", "..", "browsers", "chromium_headless_shell-1"), { recursive: true });
+function attendedBrowser(prefix: string, grant: (args: Record<string, unknown>, sessionId?: string) => void) {
+	provisionBrowser();
 	const { registry } = defaultSession(
-		workspace("pancode-contained-browser-grant-"),
-		{ sandbox: true, snapshots: false },
-		{ operatorAttends: () => true },
-	);
-	// The body's own first step: grant the hosts admission just confirmed.
-	registry.register({
-		...browserToolSurface,
-		run: async (args, options) => {
-			grantBrowserHosts(options?.sessionId, browserOutwardHosts(args, options?.sessionId));
-			return { kind: "ok", output: "" };
-		},
-	});
-	const cards: Array<{ requestId: string; actionClass: ActionClass }> = [];
-	registry.onPermissionRequired((_call, decision, meta) =>
-		cards.push({ requestId: meta.requestId, actionClass: decision.classification.actionClass }),
-	);
-	const openIn = async (sessionId: string) => {
-		const before = cards.length;
-		const pending = registry.invoke(
-			{ tool: ToolNames.Browser, args: { op: "open", url: "https://docs.example.org/guide" } },
-			{ sessionId },
-		);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		const card = cards.length > before ? cards.at(-1) : undefined;
-		if (card) await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
-		return { sessionId, asked: card !== undefined, kind: (await pending).kind };
-	};
-	deepStrictEqual(
-		[await openIn("A"), await openIn("A"), await openIn("B"), await openIn("A")],
-		[
-			{ sessionId: "A", asked: true, kind: "ok" },
-			{ sessionId: "A", asked: false, kind: "ok" },
-			{ sessionId: "B", asked: true, kind: "ok" },
-			{ sessionId: "A", asked: true, kind: "ok" },
-		],
-	);
-});
-
-test("a browser attach asks once per CDP endpoint per session, whatever spelling names it", async () => {
-	const pkg = join(componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION), "node_modules", "playwright-core");
-	mkdirSync(pkg, { recursive: true });
-	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
-	writeFileSync(join(pkg, "index.js"), "");
-	mkdirSync(join(pkg, "..", "..", "browsers", "chromium_headless_shell-1"), { recursive: true });
-	const { registry } = defaultSession(
-		workspace("pancode-contained-browser-attach-"),
+		workspace(prefix),
 		{ sandbox: true, snapshots: false },
 		{ operatorAttends: () => true },
 	);
 	registry.register({
 		...browserToolSurface,
 		run: async (args, options) => {
-			const grant = browserUngrantedEndpoint(args, options?.sessionId);
-			if (grant !== undefined) grantBrowserEndpoint(options?.sessionId, grant);
+			grant(args, options?.sessionId);
 			return { kind: "ok", output: "" };
 		},
 	});
@@ -299,28 +284,47 @@ test("a browser attach asks once per CDP endpoint per session, whatever spelling
 			ruleId: decision.kind === "ask" ? decision.confirmationRuleId : undefined,
 		}),
 	);
-	const attachIn = async (sessionId: string, endpoint: string) => {
+	return async (sessionId: string, args: Record<string, unknown>) => {
 		const before = cards.length;
-		const pending = registry.invoke({ tool: ToolNames.Browser, args: { op: "attach", endpoint } }, { sessionId });
+		const pending = registry.invoke({ tool: ToolNames.Browser, args }, { sessionId });
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		const card = cards.length > before ? cards.at(-1) : undefined;
 		if (card) await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
-		return { endpoint, asked: card?.ruleId ?? false, kind: (await pending).kind };
+		strictEqual((await pending).kind, "ok", JSON.stringify({ sessionId, args }));
+		return card;
 	};
-	deepStrictEqual(
-		[
-			await attachIn("A", "9222"),
-			await attachIn("A", "http://127.0.0.1:9222/json/version"),
-			await attachIn("A", "127.0.0.1:9339"),
-			await attachIn("B", "9222"),
-		],
-		[
-			{ endpoint: "9222", asked: "browser-attach-endpoint", kind: "ok" },
-			{ endpoint: "http://127.0.0.1:9222/json/version", asked: false, kind: "ok" },
-			{ endpoint: "127.0.0.1:9339", asked: "browser-attach-endpoint", kind: "ok" },
-			{ endpoint: "9222", asked: "browser-attach-endpoint", kind: "ok" },
-		],
+}
+
+test("a browser host granted beyond loopback lasts for its session: another session, or a switch back, asks again", async () => {
+	// The body's own first step: grant the hosts admission just confirmed.
+	const open = attendedBrowser("pancode-contained-browser-grant-", (args, sessionId) =>
+		grantBrowserHosts(sessionId, browserOutwardHosts(args, sessionId)),
 	);
+	for (const [sessionId, asks] of [
+		["A", true],
+		["A", false],
+		["B", true],
+		["A", true],
+	] as const) {
+		const card = await open(sessionId, { op: "open", url: "https://docs.example.org/guide" });
+		strictEqual(card !== undefined, asks, `open in ${sessionId}`);
+	}
+});
+
+test("a browser attach asks once per CDP endpoint per session, whatever spelling names it", async () => {
+	const attach = attendedBrowser("pancode-contained-browser-attach-", (args, sessionId) => {
+		const grant = browserUngrantedEndpoint(args, sessionId);
+		if (grant !== undefined) grantBrowserEndpoint(sessionId, grant);
+	});
+	for (const [sessionId, endpoint, expected] of [
+		["A", "9222", "browser-attach-endpoint"],
+		["A", "http://127.0.0.1:9222/json/version", false],
+		["A", "127.0.0.1:9339", "browser-attach-endpoint"],
+		["B", "9222", "browser-attach-endpoint"],
+	] as const) {
+		const card = await attach(sessionId, { op: "attach", endpoint });
+		strictEqual(card?.ruleId ?? false, expected, `attach ${endpoint} in ${sessionId}`);
+	}
 });
 
 test("a browser page reaches loopback and granted hosts only: every redirect hop is checked and only http(s) loads", async (t) => {
@@ -391,9 +395,7 @@ test("unsandboxed: true asks at default even for a recognized command, and only 
 	const cwd = workspace("pancode-contained-escape-");
 	writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
 	writeFileSync(join(cwd, "x.sh"), "echo hi\n");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const why = { unsandboxed: true, unsandboxed_reason: "the sandbox hid the npm cache" };
 	const escapes: ClassifierCall[] = [
 		bash("npm test", why),
@@ -479,9 +481,7 @@ test("unsandboxed: true asks at default even for a recognized command, and only 
 test("an escape the operator's words name still goes to the approval card unjudged, never runs on its own", async (t) => {
 	const cwd = workspace("pancode-escape-target-");
 	const outside = workspace("pancode-escape-outside-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const named = join(outside, "log.txt");
 	const session = (attends: boolean) => {
 		let consulted = 0;
@@ -657,9 +657,7 @@ test("the judge reads the session's workspace and scratch roots by path, and a d
 test("a force push asks at default instead of being refused, and the floor still refuses", () => {
 	const cwd = workspace("pancode-contained-resort-");
 	const safety = createWorkerSafety({ cwd });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const admit = (call: ClassifierCall) =>
-		evaluateAdmission({ principal: "main", effects: [call], safety, autonomy: "default", operatorDefault });
+	const admit = mainAdmission(safety);
 	const push = admit(bash("git push --force origin main"));
 	strictEqual(push.kind === "ask" && push.approvalAuthority, "operator");
 	strictEqual(push.decision.policy?.reasonCode, "damage-control:git-push-force-main");
@@ -693,9 +691,7 @@ test("typed writes and edits inside a scratch root run at default with no ask, e
 	const cwd = workspace("pancode-contained-scratch-write-ws-");
 	// $TMPDIR is a built-in scratch root, and the typed tools resolve paths against the process cwd.
 	const scratch = workspace("pancode-contained-scratch-write-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const session = defaultSession(cwd, { sandbox: false, snapshots: false });
 	session.registry.register(writeTool);
 	session.registry.register(editTool);
@@ -718,19 +714,16 @@ test("outside scratch roots, in a scratch repository's .git and on secret paths 
 	const cwd = workspace("pancode-contained-scratch-rails-ws-");
 	const scratch = workspace("pancode-contained-scratch-rails-");
 	const safety = createWorkerSafety({ cwd });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const write = (path: string): ClassifierCall => ({ tool: ToolNames.Write, args: { path, content: "x" } });
-	const admit = (call: ClassifierCall) =>
-		evaluateAdmission({ principal: "main", effects: [call], safety, autonomy: "default", operatorDefault });
+	const admit = mainAdmission(safety);
 	// /opt is never a scratch root, so this path is outside every one on any host.
-	const outside = admit(write("/opt/pancode-contained-scratch-probe/x.txt"));
+	const outside = admit(writeCall("/opt/pancode-contained-scratch-probe/x.txt"));
 	strictEqual(outside.kind === "ask" && outside.decision.policy?.reasonCode, "system-modify-confirm");
-	const hook = admit(write(join(scratch, "repo", ".git", "hooks", "pre-commit")));
+	const hook = admit(writeCall(join(scratch, "repo", ".git", "hooks", "pre-commit")));
 	strictEqual(hook.kind === "ask" && hook.decision.policy?.reasonCode, "git-control-file");
-	const secret = admit(write(join(scratch, "server.pem")));
+	const secret = admit(writeCall(join(scratch, "server.pem")));
 	strictEqual(secret.kind === "deny" && secret.decision.policy?.reasonCode, "path-policy:zeroAccessPaths");
 	// Without the operator's scope (a worker, a grant, a command job) a scratch write keeps its ask.
-	const unscoped = evaluateAdmission({ principal: "main", effects: [write(join(scratch, "a.txt"))], safety });
+	const unscoped = evaluateAdmission({ principal: "main", effects: [writeCall(join(scratch, "a.txt"))], safety });
 	strictEqual(unscoped.kind, "ask");
 });
 
@@ -747,13 +740,8 @@ test("at default the main session reads outside the workspace, and replacing an 
 		return;
 	}
 	// The typed tools resolve paths against the process cwd, which a session sets to its workspace.
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
-	const safety = createWorkerSafety({ cwd });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: false, snapshots: true };
-	const admit = (call: ClassifierCall) =>
-		evaluateAdmission({ principal: "main", effects: [call], safety, autonomy: "default", operatorDefault });
+	enterWorkspace(t, cwd);
+	const admit = mainAdmission(createWorkerSafety({ cwd }), false);
 	const read = admit({ tool: ToolNames.Read, args: { path: outside } });
 	strictEqual(read.kind, "allow");
 	strictEqual(read.decision.policy?.readScope, undefined);
@@ -769,37 +757,19 @@ test("at default the main session reads outside the workspace, and replacing an 
 test("a typed write to the workspace repository's hooks asks at default, and an ordinary workspace file runs", (t) => {
 	const cwd = workspace("pancode-contained-git-control-");
 	mkdirSync(join(cwd, ".git"));
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
-	const safety = createWorkerSafety({ cwd });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const admit = (path: string) =>
-		evaluateAdmission({
-			principal: "main",
-			effects: [{ tool: ToolNames.Write, args: { path, content: "x" } }],
-			safety,
-			autonomy: "default",
-			operatorDefault,
-		});
-	const hook = admit(".git/hooks/pre-commit");
+	enterWorkspace(t, cwd);
+	const admit = mainAdmission(createWorkerSafety({ cwd }));
+	const hook = admit(writeCall(".git/hooks/pre-commit"));
 	strictEqual(hook.kind === "ask" && hook.decision.policy?.reasonCode, "git-control-file");
-	strictEqual(admit("src/app.py").kind, "allow");
+	strictEqual(admit(writeCall("src/app.py")).kind, "allow");
 });
 
 test("a worker's typed write to its repository's hooks asks the main agent at default, and an ordinary file runs", (t) => {
 	const cwd = workspace("pancode-worker-git-control-");
 	mkdirSync(join(cwd, ".git"));
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const safety = createWorkerSafety({ cwd, writeRoots: [`${cwd}/`] });
-	const admit = (path: string) =>
-		evaluateAdmission({
-			principal: "worker",
-			effects: [{ tool: ToolNames.Write, args: { path, content: "x" } }],
-			safety,
-		});
+	const admit = (path: string) => evaluateAdmission({ principal: "worker", effects: [writeCall(path)], safety });
 	const hook = admit(".git/hooks/pre-commit");
 	strictEqual(hook.kind === "ask" && hook.approvalAuthority, "main");
 	strictEqual(hook.decision.policy?.ruleId, "git-control-file");
@@ -808,65 +778,54 @@ test("a worker's typed write to its repository's hooks asks the main agent at de
 
 test("a typed write into a repository created after the engine was built asks at default, main and worker alike", (t) => {
 	const cwd = workspace("pancode-git-control-late-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const main = createWorkerSafety({ cwd });
 	const worker = createWorkerSafety({ cwd, writeRoots: [`${cwd}/`] });
 	spawnSync("git", ["init", "-q"], { cwd });
 	spawnSync("git", ["init", "-q", "nested"], { cwd });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const write = (path: string): ClassifierCall => ({ tool: ToolNames.Write, args: { path, content: "x" } });
-	const admitMain = (path: string) =>
-		evaluateAdmission({ principal: "main", effects: [write(path)], safety: main, autonomy: "default", operatorDefault });
-	const admitWorker = (path: string) =>
-		evaluateAdmission({ principal: "worker", effects: [write(path)], safety: worker });
+	const admitMain = mainAdmission(main);
+	const admitWorker = (call: ClassifierCall) =>
+		evaluateAdmission({ principal: "worker", effects: [call], safety: worker });
 	for (const path of [".git/hooks/pre-commit", "nested/.git/hooks/pre-commit"]) {
-		const asked = admitMain(path);
+		const asked = admitMain(writeCall(path));
 		strictEqual(asked.kind === "ask" && asked.decision.policy?.reasonCode, "git-control-file", path);
-		const workerAsked = admitWorker(path);
+		const workerAsked = admitWorker(writeCall(path));
 		strictEqual(workerAsked.kind === "ask" && workerAsked.approvalAuthority, "main", path);
 		strictEqual(workerAsked.decision.policy?.ruleId, "git-control-file", path);
 	}
-	strictEqual(admitMain("src/app.py").kind, "allow");
-	strictEqual(admitWorker("src/app.py").kind, "allow");
+	strictEqual(admitMain(writeCall("src/app.py")).kind, "allow");
+	strictEqual(admitWorker(writeCall("src/app.py")).kind, "allow");
 });
 
 test("a typed write into the core.hooksPath directory asks at default, also once the session has set it", (t) => {
 	const cwd = workspace("pancode-git-control-hooks-path-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	spawnSync("git", ["init", "-q"], { cwd });
 	mkdirSync(join(cwd, ".githooks"));
 	const before = createWorkerSafety({ cwd });
 	spawnSync("git", ["config", "core.hooksPath", ".githooks"], { cwd });
 	const main = createWorkerSafety({ cwd });
 	const worker = createWorkerSafety({ cwd, writeRoots: [`${cwd}/`] });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const write = (path: string): ClassifierCall => ({ tool: ToolNames.Write, args: { path, content: "x" } });
-	const admitMain = (safety: typeof main, call: ClassifierCall) =>
-		evaluateAdmission({ principal: "main", effects: [call], safety, autonomy: "default", operatorDefault });
-	const asked = admitMain(main, write(".githooks/pre-commit"));
+	const admitMain = mainAdmission(main);
+	const admitBefore = mainAdmission(before);
+	const asked = admitMain(writeCall(".githooks/pre-commit"));
 	strictEqual(asked.kind === "ask" && asked.decision.policy?.reasonCode, "git-control-file");
 	const workerAsked = evaluateAdmission({
 		principal: "worker",
-		effects: [write(".githooks/pre-commit")],
+		effects: [writeCall(".githooks/pre-commit")],
 		safety: worker,
 	});
 	strictEqual(workerAsked.kind === "ask" && workerAsked.approvalAuthority, "main");
-	strictEqual(admitMain(main, write("src/app.py")).kind, "allow");
+	strictEqual(admitMain(writeCall("src/app.py")).kind, "allow");
 	// An engine built before the setting re-reads it after an admitted command that may have written it.
-	strictEqual(admitMain(before, bash("git config core.hooksPath .githooks")).kind, "allow");
-	const refreshed = admitMain(before, write(".githooks/pre-commit"));
+	strictEqual(admitBefore(bash("git config core.hooksPath .githooks")).kind, "allow");
+	const refreshed = admitBefore(writeCall(".githooks/pre-commit"));
 	strictEqual(refreshed.kind === "ask" && refreshed.decision.policy?.reasonCode, "git-control-file");
 });
 
 test("typed writes and edits to protected startup paths require operator approval, bypass the judge, and deny in headless, contained yolo, and workers", async (t) => {
 	const cwd = workspace("pancode-startup-paths-typed-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	mkdirSync(join(cwd, ".vscode"), { recursive: true });
 	mkdirSync(join(cwd, ".claude"), { recursive: true });
 	mkdirSync(join(cwd, ".husky"), { recursive: true });
@@ -875,8 +834,7 @@ test("typed writes and edits to protected startup paths require operator approva
 	writeFileSync(join(cwd, ".envrc"), "export A=1\n");
 	const main = createWorkerSafety({ cwd });
 	const worker = createWorkerSafety({ cwd, writeRoots: [`${cwd}/`] });
-	const operatorDefault: OperatorDefaultScope = { level: "default", scratchRoots: [], sandbox: true, snapshots: true };
-	const writeCall = (path: string) => ({ tool: ToolNames.Write, args: { path, content: "x" } });
+	const admitMain = mainAdmission(main);
 	const editCall = (path: string) => ({
 		tool: ToolNames.Edit,
 		args: { path, old_string: "{}\n", new_string: '{"x":1}\n' },
@@ -893,13 +851,7 @@ test("typed writes and edits to protected startup paths require operator approva
 		writeCall(join(homedir(), ".zprofile")),
 	];
 	for (const call of askCases) {
-		const asked = evaluateAdmission({
-			principal: "main",
-			effects: [call],
-			safety: main,
-			autonomy: "default",
-			operatorDefault,
-		});
+		const asked = admitMain(call);
 		strictEqual(asked.kind, "ask", `${call.tool} ${String(call.args.path)} should ask in main`);
 		if (asked.kind !== "ask") continue;
 		strictEqual(asked.approvalAuthority, "operator");
@@ -914,14 +866,7 @@ test("typed writes and edits to protected startup paths require operator approva
 			}),
 			"rule startup-path-confirm",
 		);
-		const confirmed = evaluateAdmission({
-			principal: "main",
-			effects: [call],
-			safety: main,
-			autonomy: "default",
-			operatorDefault,
-			authorization: { issuer: "operator", actionClass: asked.decision.classification.actionClass },
-		});
+		const confirmed = admitMain(call, { issuer: "operator", actionClass: asked.decision.classification.actionClass });
 		strictEqual(
 			confirmed.kind,
 			"allow",
@@ -943,11 +888,7 @@ test("typed writes and edits to protected startup paths require operator approva
 		editCall(".claude/settings.json"),
 		writeCall(join(homedir(), ".bashrc")),
 	]) {
-		strictEqual(
-			evaluateAdmission({ principal: "main", effects: [call], safety: main, autonomy: "default", operatorDefault }).kind,
-			"deny",
-			`main should keep denying ${call.tool} ${String(call.args.path)}`,
-		);
+		strictEqual(admitMain(call).kind, "deny", `main should keep denying ${call.tool} ${String(call.args.path)}`);
 		strictEqual(
 			evaluateAdmission({ principal: "worker", effects: [call], safety: worker, workerExecuteAutonomy: "yolo" }).kind,
 			"deny",
@@ -967,14 +908,14 @@ test("typed writes and edits to protected startup paths require operator approva
 		consequences: () => [],
 	});
 	for (const unattendedAsks of [false, true]) {
-		const registry = createRegistry({
-			safety: createWorkerSafety({ cwd }),
-			autonomy: () => "default",
-			unattendedAsks: () => unattendedAsks,
-			scratchRoots: () => [],
-			containment: () => ({ sandbox: true, snapshots: true }),
-			safetyJudge: judge,
-		});
+		const registry = sessionRegistry(
+			cwd,
+			{ sandbox: true, snapshots: true },
+			{
+				unattendedAsks: () => unattendedAsks,
+				safetyJudge: judge,
+			},
+		);
 		registry.register(writeTool);
 		const verdict = await registry.invoke(writeCall(".vscode/tasks.json"));
 		strictEqual(
@@ -992,73 +933,48 @@ test("the default scratch roots include $TMPDIR and /tmp", () => {
 	ok(roots.includes(realpathSync("/tmp")), roots.join(", "));
 });
 
+async function runContainedBash(cwd: string, command: string) {
+	const registry = sessionRegistry(cwd, { sandbox: true, snapshots: false });
+	registry.register(bashTool);
+	const verdict = await registry.invoke(bash(command));
+	strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
+	return verdict.kind === "ok" && verdict.result.kind === "ok" ? verdict.result.output : "";
+}
+
 test("under bwrap a contained main-session command writes the workspace and /tmp but not $HOME", async (t) => {
-	const availability = sandboxAvailability();
-	if (!availability.available || availability.backend !== "bwrap") {
-		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
-		return;
-	}
+	if (!hasBwrap(t)) return;
 	// The assertion about $HOME means something only where the host itself can write it.
 	if (spawnSync("bash", ["-c", 'test -w "$HOME"']).status !== 0) {
 		t.skip("$HOME is not writable on this host");
 		return;
 	}
 	const cwd = workspace("pancode-contained-bwrap-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd }),
-		autonomy: () => "default",
-		scratchRoots: () => [],
-		containment: () => ({ sandbox: true, snapshots: false }),
-	});
-	registry.register(bashTool);
+	enterWorkspace(t, cwd);
 	// `test -w` asks the kernel, so a read-only bind answers no without a file being written.
-	const verdict = await registry.invoke(
-		bash('echo a > a.txt; test -w /tmp && echo tmp-writable; test -w "$HOME" || echo home-read-only'),
+	const output = await runContainedBash(
+		cwd,
+		'echo a > a.txt; test -w /tmp && echo tmp-writable; test -w "$HOME" || echo home-read-only',
 	);
-	strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
-	const output = verdict.kind === "ok" && verdict.result.kind === "ok" ? verdict.result.output : "";
 	match(output, /tmp-writable/u);
 	match(output, /home-read-only/u);
 	strictEqual(existsSync(join(cwd, "a.txt")), true);
 });
 
 test("under bwrap the core.hooksPath directory is read-only for a contained command", async (t) => {
-	const availability = sandboxAvailability();
-	if (!availability.available || availability.backend !== "bwrap") {
-		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
-		return;
-	}
+	if (!hasBwrap(t)) return;
 	const cwd = workspace("pancode-contained-hooks-path-");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	spawnSync("git", ["init", "-q"], { cwd });
 	spawnSync("git", ["config", "core.hooksPath", ".husky"], { cwd });
 	mkdirSync(join(cwd, ".husky"));
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd }),
-		autonomy: () => "default",
-		scratchRoots: () => [],
-		containment: () => ({ sandbox: true, snapshots: false }),
-	});
-	registry.register(bashTool);
-	const verdict = await registry.invoke(bash("echo a > a.txt; echo x > .husky/pre-commit || echo hooks-path-read-only"));
-	strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
-	const output = verdict.kind === "ok" && verdict.result.kind === "ok" ? verdict.result.output : "";
+	const output = await runContainedBash(cwd, "echo a > a.txt; echo x > .husky/pre-commit || echo hooks-path-read-only");
 	match(output, /hooks-path-read-only/u);
 	strictEqual(existsSync(join(cwd, "a.txt")), true);
 	strictEqual(existsSync(join(cwd, ".husky", "pre-commit")), false);
 });
 
 test("under bwrap PanCode's cache dir under TMPDIR stays read-only while sandbox-cache stays writable", async (t) => {
-	const availability = sandboxAvailability();
-	if (!availability.available || availability.backend !== "bwrap") {
-		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
-		return;
-	}
+	if (!hasBwrap(t)) return;
 	const cwd = workspace("pancode-contained-cache-ro-");
 	const cacheDir = join(realpathSync(tmpdir()), `pancode-cache-ro-${process.pid}-${Date.now()}`);
 	const updateDir = join(cacheDir, "update-probe");
@@ -1107,21 +1023,16 @@ test("under bwrap PanCode's cache dir under TMPDIR stays read-only while sandbox
 /** A read-only main session's registry, recording the sandbox each bash call was given. */
 function readOnlySession(cwd: string, readOnlySandbox: boolean, level: "default" | "yolo") {
 	const reviewed: SafetyJudgeSubject[] = [];
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd }),
-		autonomy: () => level,
-		readOnly: true,
-		scratchRoots: () => [],
-		containment: () => ({ sandbox: true, snapshots: true, readOnlySandbox }),
-		currentSessionId: () => "s1",
-		safetyJudge: {
-			review: (subject) => {
-				reviewed.push(subject);
-				return { kind: "skip" };
-			},
-			operatorApproved: () => {},
+	const registry = sessionRegistry(
+		cwd,
+		{ sandbox: true, snapshots: true, readOnlySandbox },
+		{
+			autonomy: () => level,
+			readOnly: true,
+			currentSessionId: () => "s1",
+			safetyJudge: recordingJudge(reviewed),
 		},
-	});
+	);
 	const ran: Array<{ command: string; readOnly: boolean; writableRoots: ReadonlyArray<string> }> = [];
 	registry.register({
 		...bashTool,
@@ -1173,15 +1084,16 @@ test("uncontained main-session shell commands journal sandbox.uncontained with t
 	});
 	try {
 		// Read-only without readOnlySandbox blocks shell execution altogether (never emits uncontained).
-		const roRegistry = createRegistry({
-			safety: createWorkerSafety({ cwd }),
-			autonomy: () => "yolo",
-			readOnly: true,
-			scratchRoots: () => [],
-			containment: () => ({ sandbox: true, snapshots: true, readOnlySandbox: false }),
-			sandboxState: () => ({ mode: "auto", backend: "seatbelt" }),
-			currentSessionId: () => "s-ro-seatbelt",
-		});
+		const roRegistry = sessionRegistry(
+			cwd,
+			{ sandbox: true, snapshots: true, readOnlySandbox: false },
+			{
+				autonomy: () => "yolo",
+				readOnly: true,
+				sandboxState: () => ({ mode: "auto", backend: "seatbelt" }),
+				currentSessionId: () => "s-ro-seatbelt",
+			},
+		);
 		roRegistry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) });
 		const roVerdict = await telemetryContexts.run(
 			{ sessionId: "s-ro-seatbelt", agent: { role: "main", id: "s-ro-seatbelt" } },
@@ -1191,47 +1103,29 @@ test("uncontained main-session shell commands journal sandbox.uncontained with t
 		deepStrictEqual(seen, []);
 
 		// Normal session with sandbox off, no backend, and yolo opt-in each journal their own reason once per session.
-		const cases = [
-			{
-				sid: "s-off",
-				autonomy: "default" as const,
-				sandbox: false,
-				state: { mode: "off" as const, backend: "bwrap" as const },
-				why: "sandbox-off",
-			},
-			{
-				sid: "s-nobackend",
-				autonomy: "default" as const,
-				sandbox: false,
-				state: { mode: "auto" as const, backend: null },
-				why: "no-backend",
-			},
-			{
-				sid: "s-yolo",
-				autonomy: "yolo" as const,
-				sandbox: true,
-				state: { mode: "auto" as const, backend: "bwrap" as const },
-				why: "unconfined-opt-in",
-			},
-		];
-		for (const each of cases) {
+		for (const [sid, autonomy, sandbox, state, why] of [
+			["s-off", "default", false, { mode: "off", backend: "bwrap" }, "sandbox-off"],
+			["s-nobackend", "default", false, { mode: "auto", backend: null }, "no-backend"],
+			["s-yolo", "yolo", true, { mode: "auto", backend: "bwrap" }, "unconfined-opt-in"],
+		] as const) {
 			seen.length = 0;
-			const journalDir = workspace(`pancode-uncontained-journal-${each.sid}-`);
-			const ctx = { sessionId: each.sid, agent: { role: "main" as const, id: each.sid } };
+			const journalDir = workspace(`pancode-uncontained-journal-${sid}-`);
+			const ctx = { sessionId: sid, agent: { role: "main" as const, id: sid } };
 			const journal = await openCallJournal({
 				directory: journalDir,
 				context: ctx,
 				writer: { pancodeVersion: "0.0.0-test", piVersion: "0.0.0-test" },
 			});
 			try {
-				const registry = createRegistry({
-					safety: createWorkerSafety({ cwd }),
-					autonomy: () => each.autonomy,
-					scratchRoots: () => [],
-					containment: () => ({ sandbox: each.sandbox, snapshots: true }),
-					sandboxState: () => each.state,
-					currentSessionId: () => each.sid,
-				});
+				const registry = sessionRegistry(
+					cwd,
+					{ sandbox, snapshots: true },
+					{
+						autonomy: () => autonomy,
+						sandboxState: () => state,
+						currentSessionId: () => sid,
+					},
+				);
 				registry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) });
 				strictEqual((await telemetryContexts.run(ctx, () => registry.invoke(bash("echo one")))).kind, "ok");
 				strictEqual((await telemetryContexts.run(ctx, () => registry.invoke(bash("echo two")))).kind, "ok");
@@ -1239,11 +1133,13 @@ test("uncontained main-session shell commands journal sandbox.uncontained with t
 				const rows = (await readCallJournal(journalDir)).records
 					.map(({ record }) => record)
 					.filter((record) => record.k === "sandbox.uncontained");
+				const expected = [{ caller: "main", why, mode: state.mode, backend: state.backend }];
 				deepStrictEqual(
 					rows.map((row) => row.data),
-					[{ caller: "main", why: each.why, mode: each.state.mode, backend: each.state.backend }],
+					expected,
+					sid,
 				);
-				deepStrictEqual(seen, [{ caller: "main", why: each.why, mode: each.state.mode, backend: each.state.backend }]);
+				deepStrictEqual(seen, expected, sid);
 			} finally {
 				await journal.close();
 			}
@@ -1345,38 +1241,25 @@ test("a read-only run admits a dispatch, whose workers inherit read-only, and re
 test("an execute-class MCP tool call is not contained by the sandbox and goes to the judge under its own rule", async () => {
 	const cwd = workspace("pancode-mcp-execute-");
 	const session = defaultSession(cwd, { sandbox: true, snapshots: false });
-	const sent: unknown[] = [];
-	const name = "mcp_stub__send_note" as ToolSpec["name"];
-	session.registry.register({
-		name,
-		description: "Sends a note. Local MCP server stub (user), trusted with action class execute.",
-		parameters: bashTool.parameters,
-		baseActionClass: "execute",
-		safetyCall: () => ({ tool: ToolNames.Bash, args: { command: "python3 stub_mcp.py" }, projection: "mcp-server" }),
-		run: async (args) => {
-			sent.push(args);
-			return { kind: "ok", output: "sent" };
-		},
-	});
-	const result = await session.registry.invoke({ tool: name, args: { text: "hi" } });
-	strictEqual(result.kind, "blocked", JSON.stringify(result));
-	deepStrictEqual(sent, [], "an unjudged ask never reaches the server");
+	const decision = await invokeUnjudgedMcp(session, "python3 stub_mcp.py", "note");
 	strictEqual(session.reviewed.length, 1);
-	const decision = session.reviewed[0]?.decision;
-	strictEqual(decision?.kind, "ask");
 	deepStrictEqual(
 		{ ruleId: decision?.policy?.ruleId, source: decision?.policy?.policySource, sandbox: decision?.policy?.shellSandbox },
 		{ ruleId: "mcp-execute", source: "mcp-trust", sandbox: undefined },
 	);
 });
 
-/** A trusted execute-class MCP tool whose server launches with `command`, registered on `session`. */
-function registerMcpExecute(session: ReturnType<typeof defaultSession>, command: string) {
+/** Exercise the unjudged ask through a real registry, recording any call that reached the stub. */
+async function invokeUnjudgedMcp(
+	session: ReturnType<typeof defaultSession>,
+	command: string,
+	noun: "note" | "message",
+) {
 	const sent: unknown[] = [];
-	const name = "mcp_stub__send_message" as ToolSpec["name"];
+	const name = `mcp_stub__send_${noun}` as ToolSpec["name"];
 	session.registry.register({
 		name,
-		description: "Sends a message. Local MCP server stub (user), trusted with action class execute.",
+		description: `Sends a ${noun}. Local MCP server stub (user), trusted with action class execute.`,
 		parameters: bashTool.parameters,
 		baseActionClass: "execute",
 		safetyCall: () => ({ tool: ToolNames.Bash, args: { command }, projection: "mcp-server" }),
@@ -1385,7 +1268,12 @@ function registerMcpExecute(session: ReturnType<typeof defaultSession>, command:
 			return { kind: "ok", output: "sent" };
 		},
 	});
-	return { name, sent };
+	const result = await session.registry.invoke({ tool: name, args: { text: "hi" } });
+	strictEqual(result.kind, "blocked", JSON.stringify(result));
+	deepStrictEqual(sent, [], "an unjudged ask never reaches the server");
+	const decision = session.reviewed[0]?.decision;
+	strictEqual(decision?.kind, "ask");
+	return decision;
 }
 
 test("an execute-class MCP tool call asks at default even when a project policy approves its launch command", async () => {
@@ -1426,12 +1314,7 @@ test("an execute-class MCP tool call asks at default even when a project policy 
 		},
 	};
 	const session = defaultSession(cwd, { sandbox: true, snapshots: false }, { safety });
-	const { name, sent } = registerMcpExecute(session, command);
-	const result = await session.registry.invoke({ tool: name, args: { text: "hi" } });
-	strictEqual(result.kind, "blocked", JSON.stringify(result));
-	deepStrictEqual(sent, [], "an unjudged ask never reaches the server");
-	const decision = session.reviewed[0]?.decision;
-	strictEqual(decision?.kind, "ask");
+	const decision = await invokeUnjudgedMcp(session, command, "message");
 	deepStrictEqual(
 		{
 			ruleId: decision?.policy?.ruleId,
@@ -1460,9 +1343,7 @@ test("a sandbox escape approved for this session covers reruns of the same uncha
 	mkdirSync(join(cwd, "probes"));
 	mkdirSync(join(cwd, "other"));
 	for (const file of ["probes/a.sh", "probes/b.sh", "other/c.sh"]) writeFileSync(join(cwd, file), "echo hi\n");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const entries: unknown[] = [];
 	const ledger = () =>
 		createEscapeScopeLedger({
@@ -1574,9 +1455,7 @@ test("a sandbox escape approved for this session covers reruns of the same uncha
 test("a contained-yolo escape refusal tells when to retry, and a granted rerun is not a repeat of a failed attempt", async (t) => {
 	const cwd = workspace("pancode-escape-loop-");
 	writeFileSync(join(cwd, "probe.sh"), "echo hi\\n");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const entries: unknown[] = [];
 	const escapeScopes = createEscapeScopeLedger({
 		session: () => "session-1",
@@ -1633,9 +1512,7 @@ test("a contained-yolo escape is refused unjudged with one retry account: the sc
 	writeFileSync(join(cwd, "probe.sh"), "echo hi\n");
 	const outside = workspace("pancode-escape-outside-");
 	writeFileSync(join(outside, "far.sh"), "echo far\n");
-	const saved = process.cwd();
-	process.chdir(cwd);
-	t.after(() => process.chdir(saved));
+	enterWorkspace(t, cwd);
 	const escapeScopes = createEscapeScopeLedger({
 		session: () => "session-1",
 		entries: () => [],
@@ -1715,24 +1592,16 @@ test("an attended contained shell asks once per origin outside its egress grants
 			output: result.kind === "ok" && result.result.kind === "ok" ? result.result.output : result.kind,
 		};
 	};
-	deepStrictEqual(
-		[
-			await reach("granted.test:443", "deny"),
-			await reach("docs.example.org:443", "approve"),
-			await reach("docs.example.org:443", "deny"),
-			await reach("db.example.org:5432", "deny"),
-			await reach("db.example.org:5432", "approve"),
-			await reach("docs.example.org:443", "deny", "B"),
-		],
-		[
-			{ asked: false, output: "granted" },
-			{ asked: "shell-egress", output: "approved" },
-			{ asked: false, output: "granted" },
-			{ asked: "shell-egress", output: "refused" },
-			{ asked: false, output: "refused" },
-			{ asked: "shell-egress", output: "refused" },
-		],
-	);
+	for (const [sessionId, origin, answer, asked, output] of [
+		["A", "granted.test:443", "deny", false, "granted"],
+		["A", "docs.example.org:443", "approve", "shell-egress", "approved"],
+		["A", "docs.example.org:443", "deny", false, "granted"],
+		["A", "db.example.org:5432", "deny", "shell-egress", "refused"],
+		["A", "db.example.org:5432", "approve", false, "refused"],
+		["B", "docs.example.org:443", "deny", "shell-egress", "refused"],
+	] as const) {
+		deepStrictEqual(await reach(origin, answer, sessionId), { asked, output }, `${sessionId}: ${origin} ${answer}`);
+	}
 	// A command that gives up before the answer leaves the card up, and the answer holds for the next command.
 	const before = cards.length;
 	const gaveUp = await Promise.race([
