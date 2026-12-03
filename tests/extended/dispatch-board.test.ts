@@ -305,7 +305,7 @@ describe("dispatch board uses the telemetry projection", () => {
 		progress({ type: "pancode_steer_received", payload: { chars: 24 } });
 		progress({
 			type: "pancode_write_record_partial",
-			payload: { reason: "opaque_tool_succeeded", tool: "bash", toolCallId: "call-3" },
+			payload: { reason: "opaque_tool_ran", tool: "bash", toolCallId: "call-3" },
 		});
 		progress({ type: "message_end", message: { role: "assistant", usage: { input: 4, cacheRead: 2, output: 3 } } });
 		board.reconcile();
@@ -375,7 +375,7 @@ describe("dispatch board uses the telemetry projection", () => {
 		strictEqual(row.progress?.tailText, "sealed answer");
 		deepStrictEqual(row.trust, projection.snapshot().runs[0]?.trust);
 		strictEqual(row.steerAcknowledgement?.chars, 24);
-		deepStrictEqual(row.writeRecordDowngrade, { reason: "opaque_tool_succeeded", tool: "bash", toolCallId: "call-3" });
+		deepStrictEqual(row.writeRecordDowngrade, { reason: "opaque_tool_ran", tool: "bash", toolCallId: "call-3" });
 		// The expanded card names the call by its tool, never by the provider's call id (bt-11 i22-toolu).
 		const { council: _council, ...alone } = row;
 		const recordView = createDispatchBoardView(
@@ -386,7 +386,10 @@ describe("dispatch board uses the telemetry projection", () => {
 		recordView.toggleDetail();
 		// 140 columns keeps the open record under the table; from W5 it sits in the narrower side pane.
 		const record = stripTerminalSequences(recordView.render(140).join("\n"));
-		match(record, /record\s+open: a successful 'bash' call can write paths its arguments do not name/u);
+		match(
+			record,
+			/record\s+open: an allowed 'bash' call \(even one that failed\) can write paths its arguments do not name/u,
+		);
 		doesNotMatch(record, /call-3/u);
 		strictEqual(prior.runs[0]?.status, "running");
 		// A reply's usage does not accrue into the run's spend; the call fold reaches it through the snapshot (#434).
