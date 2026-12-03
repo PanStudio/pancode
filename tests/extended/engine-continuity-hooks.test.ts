@@ -386,3 +386,86 @@ describe("settled continuation and actual request admission", () => {
 		match(last.errorMessage ?? "", /^x+$/);
 	});
 });
+
+describe("failed mutating tool call holds later mutations in the same response (item 241)", () => {
+	const anyArgs = Type.Object({}, { additionalProperties: true });
+	const resultText = (message: AgentMessage): string =>
+		message.role === "toolResult"
+			? message.content.map((block) => (block.type === "text" ? block.text : "")).join("")
+			: "";
+
+	it("holds later mutating calls after a failed edit while allowing reads, ignores failed reads, and resets on the next response", async () => {
+		const ran: string[] = [];
+		const makeTool = (name: string, failIds: ReadonlySet<string> = new Set()): AgentTool<typeof anyArgs> => ({
+			name,
+			label: name,
+			description: name,
+			parameters: anyArgs,
+			async execute(id) {
+				ran.push(id);
+				if (failIds.has(id)) {
+					return { content: [{ type: "text", text: `failed:${id}` }], details: {}, isError: true };
+				}
+				return { content: [{ type: "text", text: `ok:${id}` }], details: {} };
+			},
+		});
+		const run = fixture(
+			[
+				// Response 1: failed read does NOT hold write; then failed edit holds bash commit, write, and gateway git commit,
+				// while read, bash git status, and gateway git status still run.
+				assistant(
+					[
+						call("r0", "read", { path: "missing.ts" }),
+						call("w0", "write", { path: "ok.ts", content: "x" }),
+						call("e1", "edit", { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] }),
+						call("r1", "read", { path: "a.ts" }),
+						call("b-ro", "bash", { command: "git status" }),
+						call("b-mut", "bash", { command: "git add a.ts && git commit -m fix" }),
+						call("w1", "write", { path: "b.ts", content: "y" }),
+						call("g-ro", "gateway", { op: "call", capability: "git", args: { op: "status" } }),
+						call("g-mut", "gateway", { op: "call", capability: "git", args: { op: "commit", message: "fix" } }),
+					],
+					"toolUse",
+				),
+				// Response 2: next response starts fresh and write runs normally.
+				assistant([call("w2", "write", { path: "c.ts", content: "z" })], "toolUse"),
+				done(),
+			],
+			{
+				initialState: {
+					model: MODEL,
+					thinkingLevel: "off",
+					systemPrompt: "test",
+					tools: [
+						makeTool("read", new Set(["r0"])),
+						makeTool("edit", new Set(["e1"])),
+						makeTool("write"),
+						makeTool("bash"),
+						makeTool("gateway"),
+					],
+				},
+			},
+		);
+
+		await run.agent.prompt("apply fix");
+		deepStrictEqual(ran, ["r0", "w0", "e1", "r1", "b-ro", "g-ro", "w2"]);
+
+		const byId = new Map(
+			run.agent.state.messages
+				.filter((message) => message.role === "toolResult")
+				.map((message) => [message.toolCallId, { text: resultText(message), isError: message.isError }]),
+		);
+		deepStrictEqual(byId.get("w0"), { text: "ok:w0", isError: false });
+		deepStrictEqual(byId.get("e1"), { text: "failed:e1", isError: true });
+		deepStrictEqual(byId.get("r1"), { text: "ok:r1", isError: false });
+		deepStrictEqual(byId.get("b-ro"), { text: "ok:b-ro", isError: false });
+		deepStrictEqual(byId.get("g-ro"), { text: "ok:g-ro", isError: false });
+		for (const heldId of ["b-mut", "w1", "g-mut"]) {
+			deepStrictEqual(byId.get(heldId), {
+				text: "held: an earlier change in this response failed",
+				isError: true,
+			});
+		}
+		deepStrictEqual(byId.get("w2"), { text: "ok:w2", isError: false });
+	});
+});
