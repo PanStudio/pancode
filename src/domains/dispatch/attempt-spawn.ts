@@ -223,6 +223,11 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			const group = prefixClaim.group;
 			heldFollower = true;
 			let followerLane: { lane: number; release: () => void } | null = null;
+			const takeLane = (): { lane: number; release: () => void } | null => {
+				const lane = followerLane;
+				followerLane = null;
+				return lane;
+			};
 			const canceledBeforeSpawn = (): boolean =>
 				rt.control.canceledControlRoots.has(rt.control.controlRootOf(req.runIdHint ?? "", launch.lease.assignmentId)) ||
 				preparation?.signal?.aborted === true;
@@ -237,19 +242,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 					}
 					if (signal.aborted || canceledBeforeSpawn()) return;
 					followerLane = await claimLane();
-					if (signal.aborted || canceledBeforeSpawn()) {
-						followerLane?.release();
-						followerLane = null;
-					}
+					if (signal.aborted || canceledBeforeSpawn()) takeLane()?.release();
 				},
 				() => {
+					const lane = takeLane();
 					if (canceledBeforeSpawn()) {
-						followerLane?.release();
-						followerLane = null;
+						lane?.release();
 						return null;
 					}
-					const lane = followerLane;
-					followerLane = null;
 					const started = spawnNow(lane);
 					timing.workerSpawnedAt = new Date(now()).toISOString();
 					return started;

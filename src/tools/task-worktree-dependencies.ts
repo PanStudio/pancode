@@ -55,13 +55,11 @@ const DEPENDENCY_INPUTS = {
 	],
 };
 
-async function dependencyInput(path: string): Promise<Buffer | null> {
-	try {
-		return await readFile(path);
-	} catch (error) {
+function dependencyInput(path: string): Promise<Buffer | null> {
+	return readFile(path).catch((error: unknown) => {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
-	}
+	});
 }
 
 /** Workspace package directories (relative, never "."), from pnpm-workspace.yaml or package.json workspaces. */

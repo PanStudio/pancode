@@ -34,7 +34,7 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 		// Filled phase by phase; each phase reads only what an earlier one set.
 		const delegation = {} as AcpDelegationState;
 		delegation.ledgerSeat = await seatRequest(req);
-		let running: Awaited<ReturnType<typeof openDelegation>>;
+		let running: Parameters<typeof settleAcpRun>[1];
 		try {
 			const limits = delegation.ledgerSeat?.ledger.collective(delegation.ledgerSeat.ref.collective)?.policy.limits;
 			if (
@@ -45,56 +45,30 @@ export function createAcpDelegation(rt: DispatchRuntime) {
 					"dispatch: ACP delegation cannot join a collective with envelope limits (deadline_ms, tokens, or runs); use native workers",
 				);
 			}
-			running = await openDelegation(
+			const admitted = Object.assign(
 				delegation,
-				req,
-				settings,
-				timing,
-				routeDecision,
-				probeClaims,
-				observer,
-				hostRun,
-				signal,
-				admissionTicket,
+				await admitAcpDelegation(
+					rt,
+					delegation,
+					req,
+					settings,
+					timing,
+					routeDecision,
+					probeClaims,
+					observer,
+					hostRun,
+					signal,
+					admissionTicket,
+				),
 			);
+			const spawned = Object.assign(admitted, await spawnAcpPeer(rt, admitted));
+			running = Object.assign(spawned, await openAcpRun(rt, spawned));
 		} catch (error) {
 			// Admission, spawn or run setup threw: no run will seal, so the seat's attempt ends here.
 			failAttemptSeat(delegation.ledgerSeat, error, signal?.aborted);
 			throw error;
 		}
 		return await settleAcpRun(rt, running);
-	}
-
-	async function openDelegation(
-		delegation: AcpDelegationState,
-		req: DispatchRequest,
-		settings: EffectiveSettings,
-		timing: RunPhaseMarks,
-		routeDecision: RouteDecisionV1,
-		probeClaims: ProbeClaim[],
-		observer?: DispatchAdmissionObserver,
-		hostRun?: DispatchPreparationOptions["hostRun"],
-		signal?: AbortSignal,
-		admissionTicket?: AdmissionOrderTicket,
-	) {
-		const admittedDelegation = Object.assign(
-			delegation,
-			await admitAcpDelegation(
-				rt,
-				delegation,
-				req,
-				settings,
-				timing,
-				routeDecision,
-				probeClaims,
-				observer,
-				hostRun,
-				signal,
-				admissionTicket,
-			),
-		);
-		const spawnedDelegation = Object.assign(admittedDelegation, await spawnAcpPeer(rt, admittedDelegation));
-		return Object.assign(spawnedDelegation, await openAcpRun(rt, spawnedDelegation));
 	}
 
 	return {

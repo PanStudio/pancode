@@ -386,7 +386,6 @@ interface JoinInput {
 
 type JoinAttempt = { lease: WriterSetLease } | { waitingOn: string };
 
-/** Join now, or say what the join waits on. Writes off the event loop via safeResourceWriteAsync (#428, 265d). */
 async function tryJoin(input: JoinInput, checkout: string, path: string): Promise<JoinAttempt> {
 	const member = input.member === undefined ? undefined : { ...input.member };
 	// The record is exclusive, so a run that writes nothing never takes it (#420).
@@ -394,75 +393,75 @@ async function tryJoin(input: JoinInput, checkout: string, path: string): Promis
 	const bindRun = (runId: string): void => {
 		member.runId = runId;
 	};
+	const makeLease = (onRelease: () => void): JoinAttempt => {
+		let released = false;
+		return {
+			lease: {
+				checkout,
+				path,
+				bindRun,
+				release: () => {
+					if (released) return;
+					released = true;
+					onRelease();
+				},
+			},
+		};
+	};
 	const ownerPid = input.pid ?? process.pid;
-	const isLocalOwner = input.pid === undefined || input.pid === process.pid;
+	const localOwner = ownerPid === process.pid;
 	const token = input.processBirthToken ?? processBirthToken(ownerPid);
 	if (token === null) throw new Error("dispatch: cannot establish the writer set owner's process birth token");
+	const readRaw = (): string | null => (existsSync(path) ? readFileSync(path, "utf8") : null);
 	const conflict = Symbol("writer-set snapshot changed");
 	for (let attempt = 0; attempt < 32; attempt += 1) {
 		const local = held.get(checkout);
-		if (local !== undefined && isLocalOwner) {
+		if (local !== undefined && localOwner) {
 			for (const existing of local.members)
 				if (membersConflict(existing, member)) return { waitingOn: `${describeMember(existing)} in this process` };
 			local.members.add(member);
 			local.count += 1;
-			let released = false;
-			return {
-				lease: {
-					checkout,
-					path,
-					bindRun,
-					release: () => {
-						if (released) return;
-						released = true;
-						local.members.delete(member);
-						releaseMembership(checkout);
-					},
-				},
-			};
+			return makeLease(() => {
+				local.members.delete(member);
+				releaseMembership(checkout);
+			});
 		}
 		await makeDirectory(dirname(path));
-		const prepared = await withStateFileLockSection(
-			path,
-			(): { waitingOn: string } | { before: string | null; contents: string } => {
-				if (isLocalOwner && held.has(checkout)) throw conflict;
-				const nowMs = Date.now();
-				const before = existsSync(path) ? readFileSync(path, "utf8") : null;
-				const existing = readRecord(path);
-				if (existing !== null && ownerAlive(existing, input.probe ?? defaultProbe, nowMs)) {
-					const where = existing.host !== hostname() ? ` on host ${existing.host}` : "";
-					return { waitingOn: `the writer set of pid ${existing.pid}${where}` };
-				}
-				const renewal = leaseRenewal(nowMs);
-				const record: WriterSetRecord = {
-					version: 2,
-					checkout,
-					host: hostname(),
-					pid: ownerPid,
-					processBirthToken: token,
-					acquiredAt: renewal.heartbeatAt,
-					...renewal,
-				};
-				return { before, contents: JSON.stringify(record, null, 2) };
-			},
-		).catch((error: unknown) => {
-			if (error === conflict) return null;
-			throw error;
-		});
-		if (prepared === null) continue;
-		if ("waitingOn" in prepared) return prepared;
 		let stopHeartbeat: (() => void) | undefined;
 		let entry: { count: number; path: string; members: Set<WriterSetMember>; stopHeartbeat: () => void } | undefined;
 		try {
+			const prepared = await withStateFileLockSection(
+				path,
+				(): { waitingOn: string } | { before: string | null; contents: string } => {
+					if (localOwner && held.has(checkout)) throw conflict;
+					const nowMs = Date.now();
+					const before = readRaw();
+					const existing = readRecord(path);
+					if (existing !== null && ownerAlive(existing, input.probe ?? defaultProbe, nowMs)) {
+						const where = existing.host !== hostname() ? ` on host ${existing.host}` : "";
+						return { waitingOn: `the writer set of pid ${existing.pid}${where}` };
+					}
+					const renewal = leaseRenewal(nowMs);
+					const record: WriterSetRecord = {
+						version: 2,
+						checkout,
+						host: hostname(),
+						pid: ownerPid,
+						processBirthToken: token,
+						acquiredAt: renewal.heartbeatAt,
+						...renewal,
+					};
+					return { before, contents: JSON.stringify(record, null, 2) };
+				},
+			);
+			if ("waitingOn" in prepared) return prepared;
 			await safeResourceWriteAsync(path, prepared.contents, {
 				withRename: (commit) =>
 					withStateFileLockSection(path, () => {
-						if (isLocalOwner && held.has(checkout)) throw conflict;
-						const current = existsSync(path) ? readFileSync(path, "utf8") : null;
-						if (current !== prepared.before) throw conflict;
+						if ((localOwner && held.has(checkout)) || readRaw() !== prepared.before) throw conflict;
 						commit();
 						stopHeartbeat = startHeartbeat(path, checkout, ownerPid, token);
-						if (ownerPid === process.pid) {
+						if (localOwner) {
 							entry = { count: 1, path, members: new Set<WriterSetMember>([member]), stopHeartbeat };
 							held.set(checkout, entry);
 							installExitHooks();
@@ -473,24 +472,14 @@ async function tryJoin(input: JoinInput, checkout: string, path: string): Promis
 			if (error === conflict) continue;
 			throw error;
 		}
-		let released = false;
-		return {
-			lease: {
-				checkout,
-				path,
-				bindRun,
-				release: () => {
-					if (released) return;
-					released = true;
-					entry?.members.delete(member);
-					if (ownerPid === process.pid) releaseMembership(checkout);
-					else {
-						stopHeartbeat?.();
-						releaseRecord(path, checkout, ownerPid, token);
-					}
-				},
-			},
-		};
+		return makeLease(() => {
+			entry?.members.delete(member);
+			if (localOwner) releaseMembership(checkout);
+			else {
+				stopHeartbeat?.();
+				releaseRecord(path, checkout, ownerPid, token);
+			}
+		});
 	}
 	throw new Error(`writer set join failed after 32 concurrent snapshot changes at ${checkout}`);
 }

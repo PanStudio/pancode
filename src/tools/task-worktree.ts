@@ -175,7 +175,7 @@ export function gitCheckoutRoot(cwd: string): string | null {
 
 export function gitHeadCommit(cwd: string): string | undefined {
 	try {
-		const head = git(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		const head = git(cwd, UNBORN_HEAD_ARGV);
 		return head.length > 0 ? head : undefined;
 	} catch {
 		return undefined;
@@ -318,32 +318,7 @@ export async function createTaskWorktree(
 	} catch {
 		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
 	}
-	const ownerToken = randomBytes(16).toString("hex");
-	await writeFile(
-		claimPathFor(canonical, runId),
-		`${JSON.stringify(
-			{
-				version: 2,
-				kind: TASK_WORKTREE_KIND,
-				root: canonical,
-				runId,
-				branch,
-				base: resolvedLandBase,
-				...(sourceBranch.length > 0 ? { sourceBranch } : {}),
-				ownerToken,
-				// What restart recovery needs to tell a crashed run from a live one.
-				state: "active" satisfies TaskWorktreeState,
-				apply,
-				createdAt: new Date().toISOString(),
-				owner: currentProcessLease(),
-				path,
-			},
-			null,
-			2,
-		)}\n`,
-		{ encoding: "utf8", flag: "wx" },
-	);
-	return {
+	const worktree: TaskWorktree = {
 		root: canonical,
 		runId,
 		path,
@@ -351,8 +326,28 @@ export async function createTaskWorktree(
 		branch,
 		base: resolvedLandBase,
 		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
-		ownerToken,
+		ownerToken: randomBytes(16).toString("hex"),
 	};
+	const { parent: _parent, ...claimFields } = worktree;
+	await writeFile(
+		claimPathFor(canonical, runId),
+		`${JSON.stringify(
+			{
+				version: 2,
+				kind: TASK_WORKTREE_KIND,
+				...claimFields,
+				// What restart recovery needs to tell a crashed run from a live one.
+				state: "active" satisfies TaskWorktreeState,
+				apply,
+				createdAt: new Date().toISOString(),
+				owner: currentProcessLease(),
+			},
+			null,
+			2,
+		)}\n`,
+		{ encoding: "utf8", flag: "wx" },
+	);
+	return worktree;
 }
 
 function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, commit: string): string {

@@ -22,9 +22,7 @@ import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "../../tools/task-wo
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import {
 	allowedWorktreeParents,
-	diskWorktreeParent,
-	prepareWorktreeParent,
-	resolveWorktreeRootAsync,
+	prepareWorktreeRootAsync,
 	type WorktreeRootSetting,
 } from "../../tools/worktree-root.js";
 
@@ -63,11 +61,7 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 		reopenTaskWorktree(kept.worktree);
 		return kept.worktree;
 	}
-	let resolved = await resolveWorktreeRootAsync({ setting, projectRoot: root, remoteEligible: input.remoteEligible });
-	const untrusted = prepareWorktreeParent(resolved);
-	if (untrusted !== null) {
-		resolved = { parent: diskWorktreeParent(root), kind: "disk", notice: `${untrusted}; using the project root` };
-	}
+	const resolved = await prepareWorktreeRootAsync({ setting, projectRoot: root, remoteEligible: input.remoteEligible });
 	if (resolved.notice !== undefined) input.onNotice?.(`fleet ${input.fleetRootId} task worktree: ${resolved.notice}`);
 	return createTaskWorktree(root, input.fleetRootId, undefined, "preserve", resolved.parent);
 }
