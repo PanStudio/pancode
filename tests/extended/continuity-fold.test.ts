@@ -14,6 +14,7 @@ import {
 	HANDOFF_MAX_WINDOW_MS,
 	type HandoffEvent,
 	type HandoffIdentity,
+	type HandoffResumeAuthority,
 	type OperatorResumeAuthorityEvidence,
 	type TerminalResponseEvidence,
 } from "../../src/domains/session/continuity/contract.js";
@@ -154,7 +155,7 @@ function fold(entries: ReadonlyArray<unknown>, over: Partial<ContinuityFoldInput
 	return foldContinuity({
 		entries,
 		selection: { sessionId: SESSION, pathTurnIds: PATH, historical: false },
-		evidence: { resumeAuthorities: [], terminalResponses: [], outcomeRefs: [SUMMARY_REF], unreadableRecords: 0 },
+		evidence: evidence(),
 		nowMs: NOW,
 		...over,
 	});
@@ -168,7 +169,18 @@ function hasAnomaly(result: ContinuityFoldResult, kind: ContinuityAnomalyKind): 
 	return result.anomalies.some((anomaly) => anomaly.kind === kind);
 }
 
-const PREPARED = tx("h1-prep", null, 0, 0, { phase: "prepared", accepted: NOTE, policy: handoffPolicy(PREPARED_AT) });
+function prepared(ids: HandoffIdentity, accepted = NOTE) {
+	return tx(
+		ids.preparedEntryId,
+		null,
+		0,
+		0,
+		{ phase: "prepared", accepted, policy: handoffPolicy(PREPARED_AT) },
+		{ identity: ids },
+	);
+}
+
+const PREPARED = prepared(identity());
 const REDUCING = tx("h1-reduce", "h1-prep", 1, 1, { phase: "reducing" });
 
 /** prepared -> reducing -> ready, the ordinary successful reduction. */
@@ -186,6 +198,71 @@ const ACKNOWLEDGED = tx("h1-ack", "h1-deliver", 4, 1, {
 	deliveryId: "d1",
 	terminalResponseEntryId: "a2",
 });
+
+const DELIVERY = { deliveryId: "d1", continuationTurnId: "u2" };
+const PAUSE = tx("h1-pause", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" });
+const FAILED = tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" });
+const SECOND_REDUCTION = tx("h1-reduce2", "h1-fail", 3, 2, { phase: "reducing" });
+
+function stateOf(
+	head: Pick<ContinuityCarriedState, "transition" | "event">,
+	over: Partial<ContinuityCarriedState> = {},
+): ContinuityCarriedState {
+	return { transition: head.transition, event: head.event, activeResume: null, delivery: null, ...over };
+}
+
+function delivered(
+	link: Partial<ContinuityCarriedState["transition"]> = {},
+	over: Partial<ContinuityCarriedState> = {},
+) {
+	return stateOf(DELIVERED, { delivery: DELIVERY, transition: { ...DELIVERED.transition, ...link }, ...over });
+}
+
+function carry(state: ContinuityCarriedState, id = "h1-summary-2") {
+	return summaryWithCarry(id, checkpoint({ state }));
+}
+
+function grant(
+	action: HandoffResumeAuthority["action"],
+	over: Partial<HandoffResumeAuthority> = {},
+): HandoffResumeAuthority {
+	return {
+		operatorRequestEntryId: "op-1",
+		pausedOrFailedEntryId: "h1-pause",
+		action,
+		automaticDeadlineAtMs: NOW + 120_000,
+		...over,
+	};
+}
+
+function requestFor(
+	grant: HandoffResumeAuthority,
+	position: number,
+	acceptedAtMs = NOW - 1_000,
+): OperatorResumeAuthorityEvidence {
+	const { operatorRequestEntryId, pausedOrFailedEntryId, action } = grant;
+	return {
+		operatorRequestEntryId,
+		pausedOrFailedEntryId,
+		action,
+		handoffId: "h1",
+		originSessionId: SESSION,
+		position,
+		acceptedAtMs,
+	};
+}
+
+function resumed(authority: HandoffResumeAuthority) {
+	const head = tx("h1-resume", "h1-pause", 4, 1, { phase: "resumed", authority });
+	return stateOf(head, { activeResume: { entryId: "h1-resume", authority } });
+}
+
+function retryCommit(sequence: number): ContinuityCommitData {
+	return {
+		...SUMMARIZED_COMMIT,
+		transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce2", sequence, attempt: 2 },
+	};
+}
 
 /**
  * The full happy path, with the assistant response physically between the
@@ -230,70 +307,46 @@ describe("continuity fold: legal chain", () => {
 });
 
 describe("continuity fold: chain extension is validated, never inferred from a sequence", () => {
-	it("refuses a commit that is not a validated successor of reducing", () => {
-		// The review's fixture: prepared, then a structurally valid
-		// continuity-only commit at sequence 50.
-		const leapfrog = commitEntry(
-			checkpoint({
-				commit: {
-					outcome: "continuity_only",
-					entry: { turnId: "h1-commit-entry", parentTurnId: "a1", timestamp: "2026-09-21T09:05:00.000Z" },
-					transition: { entryId: "h1-commit-entry", prevEntryId: "h1-prep", sequence: 50, attempt: 0 },
-					tokensBefore: 30_000,
-					tokensAfter: 30_000,
-				},
-			}),
-		);
-		const result = fold([PREPARED, leapfrog]);
-		strictEqual(result.phase, "prepared", "a high sequence is not proof of a valid chain");
-		// A commit with no spent attempt does not describe a reduction at all.
-		ok(hasAnomaly(result, "malformed_continuity_record"));
-		strictEqual(result.authority, "recall_only");
+	for (const [attempt, anomaly] of [
+		[0, "malformed_continuity_record"],
+		[1, "illegal_transition"],
+	] as const) {
+		it(`refuses a sequence-50 commit straight from prepared (attempt ${attempt}: ${anomaly})`, () => {
+			const commit: ContinuityCommitData = {
+				outcome: "continuity_only",
+				entry: SUMMARIZED_COMMIT.entry,
+				transition: { entryId: "h1-commit-entry", prevEntryId: "h1-prep", sequence: 50, attempt },
+				tokensBefore: 30_000,
+				tokensAfter: 30_000,
+			};
+			const result = fold(
+				[PREPARED, commitEntry(checkpoint({ commit }))],
+				attempt ? { evidence: evidence({ outcomeRefs: [] }) } : {},
+			);
+			strictEqual(result.phase, "prepared", "a high sequence is not proof of a valid chain");
+			ok(hasAnomaly(result, anomaly));
+			strictEqual(result.authority, "recall_only");
+		});
+	}
 
-		// With a spent attempt it validates structurally and is still refused,
-		// because sequence 50 does not follow the head.
-		const spent = commitEntry(
-			checkpoint({
-				commit: {
-					outcome: "continuity_only",
-					entry: { turnId: "h1-commit-entry", parentTurnId: "a1", timestamp: "2026-09-21T09:05:00.000Z" },
-					transition: { entryId: "h1-commit-entry", prevEntryId: "h1-prep", sequence: 50, attempt: 1 },
-					tokensBefore: 30_000,
-					tokensAfter: 30_000,
-				},
-			}),
-		);
-		const linked = fold([PREPARED, spent], { evidence: evidence({ outcomeRefs: [] }) });
-		strictEqual(linked.phase, "prepared");
-		ok(hasAnomaly(linked, "illegal_transition"));
-	});
-
-	it("refuses a commit whose predecessor or attempt does not follow the head", () => {
-		const wrongPredecessor = commitEntry(
-			checkpoint({
-				commit: { ...SUMMARIZED_COMMIT, transition: { ...SUMMARIZED_COMMIT.transition, prevEntryId: "elsewhere" } },
-			}),
-		);
-		ok(hasAnomaly(fold([PREPARED, REDUCING, wrongPredecessor]), "broken_chain"));
-
-		const wrongAttempt = commitEntry(
-			checkpoint({ commit: { ...SUMMARIZED_COMMIT, transition: { ...SUMMARIZED_COMMIT.transition, attempt: 2 } } }),
-		);
-		ok(hasAnomaly(fold([PREPARED, REDUCING, wrongAttempt]), "invalid_attempt"));
-
-		// Beyond the policy cap it is not even a readable record.
-		const overCap = commitEntry(
-			checkpoint({ commit: { ...SUMMARIZED_COMMIT, transition: { ...SUMMARIZED_COMMIT.transition, attempt: 7 } } }),
-		);
-		ok(hasAnomaly(fold([PREPARED, REDUCING, overCap]), "malformed_continuity_record"));
-	});
+	for (const [label, change, anomaly] of [
+		["unrelated predecessor", { prevEntryId: "elsewhere" }, "broken_chain"],
+		["unspent attempt", { attempt: 2 }, "invalid_attempt"],
+		["attempt over the policy cap", { attempt: 7 }, "malformed_continuity_record"],
+	] as const) {
+		it(`refuses a commit with ${label}`, () => {
+			const transition = { ...SUMMARIZED_COMMIT.transition, ...change };
+			const row = commitEntry(checkpoint({ commit: { ...SUMMARIZED_COMMIT, transition } }));
+			ok(hasAnomaly(fold([PREPARED, REDUCING, row]), anomaly));
+		});
+	}
 
 	it("refuses a third reduction attempt and a retry after a non-provider failure", () => {
 		const thirdAttempt = [
 			PREPARED,
 			REDUCING,
-			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" }),
-			tx("h1-reduce2", "h1-fail", 3, 2, { phase: "reducing" }),
+			FAILED,
+			SECOND_REDUCTION,
 			tx("h1-fail2", "h1-reduce2", 4, 2, { phase: "failed", reason: "provider_failed" }),
 			tx("h1-reduce3", "h1-fail2", 5, 3, { phase: "reducing" }),
 		];
@@ -303,7 +356,7 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 			PREPARED,
 			REDUCING,
 			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "budget_unsafe_no_material" }),
-			tx("h1-reduce2", "h1-fail", 3, 2, { phase: "reducing" }),
+			SECOND_REDUCTION,
 		];
 		ok(hasAnomaly(fold(wrongFailure), "illegal_transition"), "only provider_failed reopens reduction");
 	});
@@ -312,16 +365,8 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 		const acknowledged = throughAcknowledged();
 		// `ready` is definitionally the commit's own link, so a carry claiming it
 		// at an invented sequence does not even validate structurally.
-		const inventedReady = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce", sequence: 50, attempt: 1 },
-					event: { phase: "ready" },
-					activeResume: null,
-					delivery: null,
-				},
-			}),
+		const inventedReady = carry(
+			stateOf(checkpoint().state, { transition: { ...SUMMARIZED_COMMIT.transition, sequence: 50 } }),
 		);
 		const structural = fold([...acknowledged, inventedReady], {
 			evidence: evidence({ terminalResponses: [terminal()] }),
@@ -331,16 +376,16 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 		strictEqual(structural.authority, "recall_only");
 
 		// A structurally valid carry that still walks past a terminal head.
-		const reopening = summaryWithCarry(
-			"h1-summary-3",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-deliver-2", prevEntryId: "h1-commit-entry", sequence: 50, attempt: 1 },
-					event: { phase: "delivered", deliveryId: "d9", continuationTurnId: "u3" },
-					activeResume: null,
-					delivery: { deliveryId: "d9", continuationTurnId: "u3" },
+		const otherDelivery = { deliveryId: "d9", continuationTurnId: "u3" };
+		const reopening = carry(
+			delivered(
+				{ entryId: "h1-deliver-2", sequence: 50 },
+				{
+					event: { phase: "delivered", ...otherDelivery },
+					delivery: otherDelivery,
 				},
-			}),
+			),
+			"h1-summary-3",
 		);
 		const result = fold([...acknowledged, reopening], { evidence: evidence({ terminalResponses: [ACK_TERMINAL] }) });
 		strictEqual(result.phase, "acknowledged");
@@ -351,77 +396,32 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	it("holds a one-step carried successor to the real successor rules", () => {
 		// Observed ready commit at sequence 2; a carried delivered at sequence 3
 		// whose predecessor contradicts it.
-		const contradictoryLink = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-deliver", prevEntryId: "unrelated", sequence: 3, attempt: 1 },
-					event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-					activeResume: null,
-					delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-				},
-			}),
-		);
+		const contradictoryLink = carry(delivered({ prevEntryId: "unrelated" }));
 		const linked = fold([...throughReady(), contradictoryLink]);
 		ok(hasAnomaly(linked, "broken_chain"), "one step is one step, whether a record or a carry describes it");
 		strictEqual(linked.phase, "ready");
 
 		// The same step with the right predecessor is accepted.
-		const correctLink = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-deliver", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 1 },
-					event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-					activeResume: null,
-					delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-				},
-			}),
-		);
-		const accepted = fold([...throughReady(), correctLink]);
+		const accepted = fold([...throughReady(), carry(delivered())]);
 		deepStrictEqual(accepted.anomalies, []);
 		strictEqual(accepted.phase, "delivered");
 
 		// A carried adjacent step cannot spend an attempt without reducing.
-		const extraAttempt = summaryWithCarry(
-			"h1-summary-3",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-pause", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 2 },
-					event: { phase: "paused", reason: "operator_cancelled" },
-					activeResume: null,
-					delivery: null,
-				},
-			}),
-		);
+		const extraAttempt = carry(stateOf(PAUSE, { transition: { ...PAUSE.transition, attempt: 2 } }), "h1-summary-3");
 		ok(hasAnomaly(fold([...throughReady(), extraAttempt]), "invalid_attempt"));
 	});
 
 	it("compares every retained field of a carry against the observed head", () => {
-		const observed = [
-			...throughReady(),
-			tx("h1-pause", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" }),
-		];
-		const base = {
-			transition: { entryId: "h1-pause", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 1 },
-			event: { phase: "paused" as const, reason: "operator_cancelled" as const },
-		};
+		const observed = [...throughReady(), PAUSE];
+		const base = stateOf(PAUSE);
 		const invented: ContinuityCarriedState[] = [
 			// A delivery the observed head never recorded.
-			{ ...base, activeResume: null, delivery: { deliveryId: "d1", continuationTurnId: "u2" } },
+			{ ...base, delivery: DELIVERY },
 			// An invented resume under an otherwise identical head.
 			{
 				...base,
 				delivery: null,
-				activeResume: {
-					entryId: "h1-resume",
-					authority: {
-						operatorRequestEntryId: "op-1",
-						pausedOrFailedEntryId: "h1-pause",
-						action: "deliver",
-						automaticDeadlineAtMs: NOW + 60_000,
-					},
-				},
+				activeResume: { entryId: "h1-resume", authority: grant("deliver", { automaticDeadlineAtMs: NOW + 60_000 }) },
 			},
 		];
 		for (const state of invented) {
@@ -431,90 +431,39 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 		}
 
 		// The identical state at the same sequence is an idempotent repeat.
-		const same = fold([
-			...observed,
-			summaryWithCarry("h1-summary-2", checkpoint({ state: { ...base, activeResume: null, delivery: null } })),
-		]);
+		const same = fold([...observed, carry(base)]);
 		deepStrictEqual(same.anomalies, []);
 		strictEqual(same.phase, "paused");
 	});
 
 	it("refuses a carry that refunds a spent attempt", () => {
 		// Below its own commit's attempt, the payload does not even validate.
-		const belowCommit = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-deliver", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 0 },
-					event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-					activeResume: null,
-					delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-				},
-			}),
-		);
+		const belowCommit = carry(delivered({ attempt: 0 }));
 		const structural = fold([...throughReady(), belowCommit]);
 		ok(hasAnomaly(structural, "malformed_continuity_record"));
 		strictEqual(structural.phase, "ready", "the observed head is untouched");
 
 		// Valid against its own commit, but below the attempt the chain journaled.
-		const secondAttempt = [
-			PREPARED,
-			REDUCING,
-			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" }),
-			tx("h1-reduce2", "h1-fail", 3, 2, { phase: "reducing" }),
-		];
-		const refunding = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-deliver", prevEntryId: "h1-commit-entry", sequence: 9, attempt: 1 },
-					event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-					activeResume: null,
-					delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-				},
-			}),
-		);
+		const secondAttempt = [PREPARED, REDUCING, FAILED, SECOND_REDUCTION];
+		const refunding = carry(delivered({ sequence: 9 }));
 		const result = fold([...secondAttempt, refunding], { evidence: evidence({ outcomeRefs: [] }) });
 		ok(hasAnomaly(result, "invalid_attempt"), "a carry cannot lower the journaled attempt count");
 		strictEqual(result.validated, false);
 	});
 
 	it("refuses a carry whose link differs from the observed head at the same sequence", () => {
-		const observed = [
-			PREPARED,
-			REDUCING,
-			commitEntry(),
-			tx("h1-pause", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" }),
-		];
-		const sameEventOtherLink = summaryWithCarry(
-			"h1-summary-2",
-			checkpoint({
-				state: {
-					transition: { entryId: "h1-other-pause", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 1 },
-					event: { phase: "paused", reason: "operator_cancelled" },
-					activeResume: null,
-					delivery: null,
-				},
-			}),
-		);
+		const observed = [...throughReady(), PAUSE];
+		const sameEventOtherLink = carry(stateOf(PAUSE, { transition: { ...PAUSE.transition, entryId: "h1-other-pause" } }));
 		const result = fold([...observed, sameEventOtherLink]);
 		ok(hasAnomaly(result, "conflicting_carry"), "a matching event under a different link is a contradiction");
 		strictEqual(result.validated, false);
 	});
 
 	it("refuses two carries that disagree at the same sequence, and a mutated policy", () => {
-		const paused: ContinuityCarriedState = {
-			transition: { entryId: "h1-pause", prevEntryId: "h1-deliver", sequence: 4, attempt: 1 },
-			event: { phase: "paused", reason: "delivery_uncertain" },
-			activeResume: null,
-			delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-		};
-		const acknowledged: ContinuityCarriedState = {
-			transition: { entryId: "h1-ack", prevEntryId: "h1-deliver", sequence: 4, attempt: 1 },
-			event: { phase: "acknowledged", deliveryId: "d1", terminalResponseEntryId: "a2" },
-			activeResume: null,
-			delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-		};
+		const paused = stateOf(tx("h1-pause", "h1-deliver", 4, 1, { phase: "paused", reason: "delivery_uncertain" }), {
+			delivery: DELIVERY,
+		});
+		const acknowledged = stateOf(ACKNOWLEDGED, { delivery: DELIVERY });
 		const conflicting = fold([
 			summaryWithCarry("h1-summary-a", checkpoint({ state: paused })),
 			summaryWithCarry("h1-summary-b", checkpoint({ state: acknowledged })),
@@ -535,83 +484,34 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	});
 
 	it("refuses a carried resume whose referenced records are not in the input", () => {
-		const authority = {
-			operatorRequestEntryId: "op-1",
-			pausedOrFailedEntryId: "h1-pause",
-			action: "deliver" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
+		const authority = grant("deliver");
 		// prepared(0) reducing(1) commit(2) paused(3) resumed(4) summary(5). The
 		// summary carries a later delivered head that retains that resume.
-		const base = [
-			PREPARED,
-			REDUCING,
-			commitEntry(),
-			tx("h1-pause", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" }),
-			tx("h1-resume", "h1-pause", 4, 1, { phase: "resumed", authority }),
-		];
-		const carriedDelivery = checkpoint({
-			state: {
-				transition: { entryId: "h1-deliver", prevEntryId: "h1-resume", sequence: 5, attempt: 1 },
-				event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2", resumeRef: "h1-resume" },
+		const base = [...throughReady(), PAUSE, tx("h1-resume", "h1-pause", 4, 1, { phase: "resumed", authority })];
+		const delivery = delivered(
+			{ prevEntryId: "h1-resume", sequence: 5 },
+			{
+				event: { phase: "delivered", ...DELIVERY, resumeRef: "h1-resume" },
 				activeResume: { entryId: "h1-resume", authority },
-				delivery: { deliveryId: "d1", continuationTurnId: "u2" },
 			},
-		});
-		const ledger = [...base, summaryWithCarry("h1-summary-2", carriedDelivery)];
-		const bound: OperatorResumeAuthorityEvidence = {
-			operatorRequestEntryId: "op-1",
-			handoffId: "h1",
-			action: "deliver",
-			pausedOrFailedEntryId: "h1-pause",
-			originSessionId: SESSION,
-			position: 3.5,
-			acceptedAtMs: NOW - 1_000,
-		};
+		);
+		const ledger = [...base, carry(delivery)];
+		const bound = requestFor(authority, 3.5);
 
 		const authorized = fold(ledger, { evidence: evidence({ resumeAuthorities: [bound] }) });
 		deepStrictEqual(authorized.anomalies, []);
 		strictEqual(authorized.phase, "delivered");
 		strictEqual(authorized.state?.activeResume?.entryId, "h1-resume");
 
-		const refused: Array<[string, unknown[], Partial<ContinuityFoldInput>]> = [
-			[
-				"the resume record is not in the input at all",
-				[
-					...base.slice(0, 4),
-					summaryWithCarry(
-						"h1-summary-2",
-						checkpoint({
-							state: {
-								transition: { entryId: "h1-resume", prevEntryId: "h1-pause", sequence: 4, attempt: 1 },
-								event: { phase: "resumed", authority },
-								activeResume: { entryId: "h1-resume", authority },
-								delivery: null,
-							},
-						}),
-					),
-				],
-				{ evidence: evidence({ resumeAuthorities: [bound] }) },
-			],
-			["no request at all", ledger, { evidence: evidence() }],
-			[
-				"a request recorded before the pause it answers",
-				ledger,
-				{ evidence: evidence({ resumeAuthorities: [{ ...bound, position: 2 }] }) },
-			],
-			[
-				"a request recorded after the resume it claims to authorize",
-				ledger,
-				{ evidence: evidence({ resumeAuthorities: [{ ...bound, position: 4.5 }] }) },
-			],
-			[
-				"a request for the other action",
-				ledger,
-				{ evidence: evidence({ resumeAuthorities: [{ ...bound, action: "reduce" }] }) },
-			],
+		const refused: Array<[string, unknown[], OperatorResumeAuthorityEvidence[]]> = [
+			["resume record absent", [...base.slice(0, 4), carry(resumed(authority))], [bound]],
+			["no request", ledger, []],
+			["request before pause", ledger, [{ ...bound, position: 2 }]],
+			["request after resume", ledger, [{ ...bound, position: 4.5 }]],
+			["other action", ledger, [{ ...bound, action: "reduce" }]],
 		];
-		for (const [label, entries, over] of refused) {
-			const result = fold(entries, over);
+		for (const [label, entries, resumeAuthorities] of refused) {
+			const result = fold(entries, { evidence: evidence({ resumeAuthorities }) });
 			ok(
 				hasAnomaly(result, "unvalidated_resume_authority") || hasAnomaly(result, "broken_chain"),
 				`${label}: ${JSON.stringify(result.anomalies)}`,
@@ -622,36 +522,12 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	});
 
 	it("keeps a carry-only resume recall-only rather than borrowing the summary's position", () => {
-		const authority = {
-			operatorRequestEntryId: "op-1",
-			pausedOrFailedEntryId: "h1-pause",
-			action: "deliver" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
-		const carried = checkpoint({
-			state: {
-				transition: { entryId: "h1-resume", prevEntryId: "h1-pause", sequence: 4, attempt: 1 },
-				event: { phase: "resumed", authority },
-				activeResume: { entryId: "h1-resume", authority },
-				delivery: null,
-			},
-		});
+		const authority = grant("deliver");
+		const carried = checkpoint({ state: resumed(authority) });
 		// Nothing but the summary. A request recorded before this summary is not
 		// thereby before the resume the summary describes.
 		const result = fold([summaryWithCarry("h1-summary", carried)], {
-			evidence: evidence({
-				resumeAuthorities: [
-					{
-						operatorRequestEntryId: "op-1",
-						handoffId: "h1",
-						action: "deliver",
-						pausedOrFailedEntryId: "h1-pause",
-						originSessionId: SESSION,
-						position: -1,
-						acceptedAtMs: NOW - 1_000,
-					},
-				],
-			}),
+			evidence: evidence({ resumeAuthorities: [requestFor(authority, -1)] }),
 		});
 		ok(hasAnomaly(result, "unvalidated_resume_authority"), "a missing reference is not a waived check");
 		strictEqual(result.authority, "recall_only");
@@ -661,44 +537,12 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	});
 
 	it("refuses a carried resumed head that asks to reduce once a commit exists", () => {
-		const reduceAuthority = {
-			operatorRequestEntryId: "op-1",
-			pausedOrFailedEntryId: "h1-pause",
-			action: "reduce" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
-		const carried = checkpoint({
-			state: {
-				transition: { entryId: "h1-resume", prevEntryId: "h1-pause", sequence: 4, attempt: 1 },
-				event: { phase: "resumed", authority: reduceAuthority },
-				activeResume: { entryId: "h1-resume", authority: reduceAuthority },
-				delivery: null,
-			},
-		});
+		const reduceAuthority = grant("reduce");
 		// prepared(0) reducing(1) commit(2) paused(3) summary(4). Every string
 		// matches, the request is correctly ordered, and only the phase/commit
 		// combination is illegal.
-		const ledger = [
-			PREPARED,
-			REDUCING,
-			commitEntry(),
-			tx("h1-pause", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" }),
-			summaryWithCarry("h1-summary-2", carried),
-		];
-		const result = fold(ledger, {
-			evidence: evidence({
-				resumeAuthorities: [
-					{
-						operatorRequestEntryId: "op-1",
-						handoffId: "h1",
-						action: "reduce",
-						pausedOrFailedEntryId: "h1-pause",
-						originSessionId: SESSION,
-						position: 3.5,
-						acceptedAtMs: NOW - 1_000,
-					},
-				],
-			}),
+		const result = fold([...throughReady(), PAUSE, carry(resumed(reduceAuthority))], {
+			evidence: evidence({ resumeAuthorities: [requestFor(reduceAuthority, 3.5)] }),
 		});
 		ok(hasAnomaly(result, "unvalidated_resume_authority"), "no reduction is legal once a commit exists");
 		strictEqual(result.authority, "recall_only");
@@ -707,21 +551,13 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	it("keeps a historical reduce resume retained under a later committed head", () => {
 		// The reduce resume legitimately happened before the commit; a later
 		// delivered head merely retains it. That is not a live reduce request.
-		const historical = {
-			operatorRequestEntryId: "op-1",
-			pausedOrFailedEntryId: "h1-fail",
-			action: "reduce" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
-		const committedAtTwo: ContinuityCommitData = {
-			...SUMMARIZED_COMMIT,
-			transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce2", sequence: 5, attempt: 2 },
-		};
+		const historical = grant("reduce", { pausedOrFailedEntryId: "h1-fail" });
+		const committedAtTwo = retryCommit(5);
 		// prepared(0) reducing(1) failed(2) resumed(3) reducing2(4) commit(5) summary(6)
 		const ledger = [
 			PREPARED,
 			REDUCING,
-			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" }),
+			FAILED,
 			tx("h1-resume", "h1-fail", 3, 1, { phase: "resumed", authority: historical }),
 			tx("h1-reduce2", "h1-resume", 4, 2, { phase: "reducing", resumeRef: "h1-resume" }),
 			commitEntry(checkpoint({ commit: committedAtTwo })),
@@ -729,29 +565,12 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 				"h1-summary-2",
 				checkpoint({
 					commit: committedAtTwo,
-					state: {
-						transition: { entryId: "h1-deliver", prevEntryId: "h1-commit-entry", sequence: 6, attempt: 2 },
-						event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-						activeResume: { entryId: "h1-resume", authority: historical },
-						delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-					},
+					state: delivered({ sequence: 6, attempt: 2 }, { activeResume: { entryId: "h1-resume", authority: historical } }),
 				}),
 			),
 		];
 		const result = fold(ledger, {
-			evidence: evidence({
-				resumeAuthorities: [
-					{
-						operatorRequestEntryId: "op-1",
-						handoffId: "h1",
-						action: "reduce",
-						pausedOrFailedEntryId: "h1-fail",
-						originSessionId: SESSION,
-						position: 2.5,
-						acceptedAtMs: NOW - 5_000,
-					},
-				],
-			}),
+			evidence: evidence({ resumeAuthorities: [requestFor(historical, 2.5, NOW - 5_000)] }),
 		});
 		deepStrictEqual(result.anomalies, [], "a retained historical resume is not a live request");
 		strictEqual(result.phase, "delivered");
@@ -760,38 +579,18 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 	});
 
 	it("allows an explicitly requested delivery after the final reduction attempt", () => {
-		const authority = {
-			operatorRequestEntryId: "op-1",
-			pausedOrFailedEntryId: "h1-pause",
-			action: "deliver" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
+		const authority = grant("deliver");
 		// First reduction fails, the second commits, then a pause before delivery.
 		const ledger = [
 			PREPARED,
 			REDUCING,
-			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" }),
-			tx("h1-reduce2", "h1-fail", 3, 2, { phase: "reducing" }),
-			commitEntry(
-				checkpoint({
-					commit: {
-						...SUMMARIZED_COMMIT,
-						transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce2", sequence: 4, attempt: 2 },
-					},
-				}),
-			),
+			FAILED,
+			SECOND_REDUCTION,
+			commitEntry(checkpoint({ commit: retryCommit(4) })),
 			tx("h1-pause", "h1-commit-entry", 5, 2, { phase: "paused", reason: "operator_cancelled" }),
 			tx("h1-resume", "h1-pause", 6, 2, { phase: "resumed", authority }),
 		];
-		const request: OperatorResumeAuthorityEvidence = {
-			operatorRequestEntryId: "op-1",
-			handoffId: "h1",
-			action: "deliver",
-			pausedOrFailedEntryId: "h1-pause",
-			originSessionId: SESSION,
-			position: 5.5,
-			acceptedAtMs: NOW - 1_000,
-		};
+		const request = requestFor(authority, 5.5);
 		const result = fold(ledger, { evidence: evidence({ resumeAuthorities: [request] }) });
 		strictEqual(result.attemptsSpent, 2, "both attempts stay spent");
 		deepStrictEqual(result.anomalies, []);
@@ -820,12 +619,7 @@ describe("continuity fold: chain extension is validated, never inferred from a s
 		ok(withCommit.accepted, "the note is still recallable");
 
 		const carried = checkpoint({
-			state: {
-				transition: { entryId: "h1-pause", prevEntryId: "h1-commit-entry", sequence: 3, attempt: 1 },
-				event: { phase: "paused", reason: "delivery_uncertain" },
-				activeResume: null,
-				delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-			},
+			state: stateOf(PAUSE, { event: { phase: "paused", reason: "delivery_uncertain" }, delivery: DELIVERY }),
 		});
 		const withCarry = fold([...throughReady(), summaryWithCarry("h1-summary-2", carried)], {
 			evidence: evidence({ unreadableRecords: 1 }),
@@ -937,23 +731,10 @@ describe("continuity fold: rejected chains", () => {
 
 describe("continuity fold: explicit resume authority", () => {
 	const PAUSED = tx("h1-pause", "h1-prep", 1, 0, { phase: "paused", reason: "operator_cancelled" });
-	const RESUME_AUTHORITY = {
-		operatorRequestEntryId: "op-1",
-		pausedOrFailedEntryId: "h1-pause",
-		action: "reduce" as const,
-		automaticDeadlineAtMs: NOW + 120_000,
-	};
+	const RESUME_AUTHORITY = grant("reduce");
 	const RESUMED = tx("h1-resume", "h1-pause", 2, 0, { phase: "resumed", authority: RESUME_AUTHORITY });
 	const CHAIN = [PREPARED, PAUSED, RESUMED];
-	const GOOD: OperatorResumeAuthorityEvidence = {
-		operatorRequestEntryId: "op-1",
-		handoffId: "h1",
-		action: "reduce",
-		pausedOrFailedEntryId: "h1-pause",
-		originSessionId: SESSION,
-		position: 1.5,
-		acceptedAtMs: NOW - 1_000,
-	};
+	const GOOD = requestFor(RESUME_AUTHORITY, 1.5);
 
 	function withAuthorities(authorities: OperatorResumeAuthorityEvidence[], entries: unknown[] = CHAIN) {
 		return fold(entries, { evidence: evidence({ resumeAuthorities: authorities, outcomeRefs: [] }) });
@@ -1017,36 +798,21 @@ describe("continuity fold: explicit resume authority", () => {
 	});
 
 	it("requires the dependent event to cite the resume and match its granted action", () => {
-		const reduceGrant = [...CHAIN];
-		const cases: Array<[string, unknown[], OperatorResumeAuthorityEvidence[], ContinuityAnomalyKind]> = [
-			[
-				"reducing without a resumeRef",
-				[...reduceGrant, tx("h1-reduce", "h1-resume", 3, 1, { phase: "reducing" })],
-				[GOOD],
-				"missing_resume_ref",
-			],
-			[
-				"reducing citing the wrong resume",
-				[...reduceGrant, tx("h1-reduce", "h1-resume", 3, 1, { phase: "reducing", resumeRef: "h1-other" })],
-				[GOOD],
-				"missing_resume_ref",
-			],
-			[
-				"a resumeRef on an event that follows no resume",
-				[PREPARED, tx("h1-reduce", "h1-prep", 1, 1, { phase: "reducing", resumeRef: "h1-resume" })],
-				[],
-				"missing_resume_ref",
-			],
-		];
-		for (const [label, entries, authorities, kind] of cases) {
-			ok(hasAnomaly(withAuthorities(authorities, entries), kind), label);
+		const missingRef = (entries: unknown[], authorities: OperatorResumeAuthorityEvidence[], label: string) =>
+			ok(hasAnomaly(withAuthorities(authorities, entries), "missing_resume_ref"), label);
+		for (const ref of [undefined, "h1-other"]) {
+			const step = tx("h1-reduce", "h1-resume", 3, 1, { phase: "reducing", ...(ref ? { resumeRef: ref } : {}) });
+			missingRef([...CHAIN, step], [GOOD], `reducing with resumeRef ${ref}`);
 		}
+		missingRef(
+			[PREPARED, tx("h1-reduce", "h1-prep", 1, 1, { phase: "reducing", resumeRef: "h1-resume" })],
+			[],
+			"ref without a preceding resume",
+		);
 
 		// Granted reduce, emitted delivered.
 		const commitFirst = [
-			PREPARED,
-			REDUCING,
-			commitEntry(),
+			...throughReady(),
 			tx("h1-pause2", "h1-commit-entry", 3, 1, { phase: "paused", reason: "operator_cancelled" }),
 			tx("h1-resume2", "h1-pause2", 4, 1, {
 				phase: "resumed",
@@ -1213,26 +979,11 @@ describe("continuity fold: summary carry and missing commit", () => {
 		// The real recovery shape: the initial summary carried `ready` but the
 		// commit append was lost, and the run then delivered, was answered and
 		// acknowledged. Every record the order proof needs is a real entry.
-		const readyCarry = checkpoint();
-		const ackCarry = checkpoint({
-			state: {
-				transition: { entryId: "h1-ack", prevEntryId: "h1-deliver", sequence: 4, attempt: 1 },
-				event: { phase: "acknowledged", deliveryId: "d1", terminalResponseEntryId: "a2" },
-				activeResume: null,
-				delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-			},
-		});
+		const readyCarry = summaryWithCarry("h1-summary", checkpoint());
+		const ackCarry = carry(stateOf(ACKNOWLEDGED, { delivery: DELIVERY }));
 		// prepared(0) reducing(1) summary#1(2) delivered(3) response(4) ack(5) summary#2(6)
-		const ledger = [
-			PREPARED,
-			REDUCING,
-			summaryWithCarry("h1-summary", readyCarry),
-			DELIVERED,
-			message("a2"),
-			ACKNOWLEDGED,
-			summaryWithCarry("h1-summary-2", ackCarry),
-		];
-		const result = fold(ledger, { evidence: evidence({ terminalResponses: [terminal({ position: 4 })] }) });
+		const ledger = [PREPARED, REDUCING, readyCarry, DELIVERED, message("a2"), ACKNOWLEDGED, ackCarry];
+		const result = fold(ledger, { evidence: evidence({ terminalResponses: [ACK_TERMINAL] }) });
 		deepStrictEqual(result.anomalies, []);
 		strictEqual(result.phase, "acknowledged", "the fold does not regress to ready");
 
@@ -1252,7 +1003,7 @@ describe("continuity fold: summary carry and missing commit", () => {
 		// Appending the recovered original commit at the physical end does not
 		// move the head back.
 		const reloaded = fold([...ledger, reconstruction.entry], {
-			evidence: evidence({ terminalResponses: [terminal({ position: 4 })] }),
+			evidence: evidence({ terminalResponses: [ACK_TERMINAL] }),
 		});
 		strictEqual(reloaded.phase, "acknowledged");
 		strictEqual(reloaded.missingCommit, null);
@@ -1260,14 +1011,7 @@ describe("continuity fold: summary carry and missing commit", () => {
 	});
 
 	it("refuses a carried acknowledgement whose referenced records do not match", () => {
-		const ackCarry = checkpoint({
-			state: {
-				transition: { entryId: "h1-ack", prevEntryId: "h1-deliver", sequence: 4, attempt: 1 },
-				event: { phase: "acknowledged", deliveryId: "d1", terminalResponseEntryId: "a2" },
-				activeResume: null,
-				delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-			},
-		});
+		const ackCarry = carry(stateOf(ACKNOWLEDGED, { delivery: DELIVERY }));
 		const full = [
 			PREPARED,
 			REDUCING,
@@ -1277,14 +1021,10 @@ describe("continuity fold: summary carry and missing commit", () => {
 			ACKNOWLEDGED,
 		];
 		const refused: Array<[string, unknown[], TerminalResponseEvidence[]]> = [
-			[
-				"no acknowledgement record in the input",
-				[...full.slice(0, 5), summaryWithCarry("h1-summary-2", ackCarry)],
-				[terminal({ position: 4 })],
-			],
+			["no acknowledgement record in the input", [...full.slice(0, 5), ackCarry], [ACK_TERMINAL]],
 			[
 				"no delivery record in the input",
-				[PREPARED, REDUCING, summaryWithCarry("h1-summary", checkpoint()), summaryWithCarry("h1-summary-2", ackCarry)],
+				[PREPARED, REDUCING, summaryWithCarry("h1-summary", checkpoint()), ackCarry],
 				[terminal({ position: 1 })],
 			],
 			["a response recorded before the delivery it answers", [...full], [terminal({ position: 2 })]],
@@ -1307,14 +1047,7 @@ describe("continuity fold: summary carry and missing commit", () => {
 		// The real delivery record named continuation u2. The carry keeps its id
 		// but claims u3, and the terminal evidence is made to agree with the
 		// carry, so only comparing the actual record catches it.
-		const carried = checkpoint({
-			state: {
-				transition: { entryId: "h1-ack", prevEntryId: "h1-deliver", sequence: 4, attempt: 1 },
-				event: { phase: "acknowledged", deliveryId: "d1", terminalResponseEntryId: "a2" },
-				activeResume: null,
-				delivery: { deliveryId: "d1", continuationTurnId: "u3" },
-			},
-		});
+		const carried = checkpoint({ state: stateOf(ACKNOWLEDGED, { delivery: { ...DELIVERY, continuationTurnId: "u3" } }) });
 		const ledger = [
 			PREPARED,
 			REDUCING,
@@ -1335,71 +1068,31 @@ describe("continuity fold: summary carry and missing commit", () => {
 	});
 
 	it("refuses a carry that reuses a real resume's id under a different authority", () => {
-		const granted = {
-			operatorRequestEntryId: "op-reduce",
-			pausedOrFailedEntryId: "h1-fail",
-			action: "reduce" as const,
-			automaticDeadlineAtMs: NOW + 120_000,
-		};
+		const granted = grant("reduce", { operatorRequestEntryId: "op-reduce", pausedOrFailedEntryId: "h1-fail" });
 		// The real resume granted reduce via op-reduce.
 		const ledger = [
 			PREPARED,
 			REDUCING,
-			tx("h1-fail", "h1-reduce", 2, 1, { phase: "failed", reason: "provider_failed" }),
+			FAILED,
 			tx("h1-resume", "h1-fail", 3, 1, { phase: "resumed", authority: granted }),
 			tx("h1-reduce2", "h1-resume", 4, 2, { phase: "reducing", resumeRef: "h1-resume" }),
-			commitEntry(
-				checkpoint({
-					commit: {
-						...SUMMARIZED_COMMIT,
-						transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce2", sequence: 5, attempt: 2 },
-					},
-				}),
-			),
+			commitEntry(checkpoint({ commit: retryCommit(5) })),
 		];
 		// The carry reuses that entry id but swaps in another genuine request.
-		const swapped = {
+		const swapped = grant("deliver", {
 			operatorRequestEntryId: "op-deliver",
 			pausedOrFailedEntryId: "h1-fail",
-			action: "deliver" as const,
 			automaticDeadlineAtMs: NOW + 300_000,
-		};
+		});
 		const carry = summaryWithCarry(
 			"h1-summary-2",
 			checkpoint({
-				commit: {
-					...SUMMARIZED_COMMIT,
-					transition: { entryId: "h1-commit-entry", prevEntryId: "h1-reduce2", sequence: 5, attempt: 2 },
-				},
-				state: {
-					transition: { entryId: "h1-deliver", prevEntryId: "h1-commit-entry", sequence: 6, attempt: 2 },
-					event: { phase: "delivered", deliveryId: "d1", continuationTurnId: "u2" },
-					activeResume: { entryId: "h1-resume", authority: swapped },
-					delivery: { deliveryId: "d1", continuationTurnId: "u2" },
-				},
+				commit: retryCommit(5),
+				state: delivered({ sequence: 6, attempt: 2 }, { activeResume: { entryId: "h1-resume", authority: swapped } }),
 			}),
 		);
-		// Both requests exist and both look valid in isolation.
-		const authorities: OperatorResumeAuthorityEvidence[] = [
-			{
-				operatorRequestEntryId: "op-reduce",
-				handoffId: "h1",
-				action: "reduce",
-				pausedOrFailedEntryId: "h1-fail",
-				originSessionId: SESSION,
-				position: 2.5,
-				acceptedAtMs: NOW - 5_000,
-			},
-			{
-				operatorRequestEntryId: "op-deliver",
-				handoffId: "h1",
-				action: "deliver",
-				pausedOrFailedEntryId: "h1-fail",
-				originSessionId: SESSION,
-				position: 2.6,
-				acceptedAtMs: NOW - 4_000,
-			},
-		];
+		// Both durable requests exist and each looks valid in isolation.
+		const authorities = [requestFor(granted, 2.5, NOW - 5_000), requestFor(swapped, 2.6, NOW - 4_000)];
 		const result = fold([...ledger, carry], { evidence: evidence({ resumeAuthorities: authorities }) });
 		ok(
 			hasAnomaly(result, "unvalidated_resume_authority"),
@@ -1464,9 +1157,7 @@ describe("continuity fold: summary carry and missing commit", () => {
 
 	it("reports conflicting copies of one transaction and proposes nothing", () => {
 		const result = fold([
-			PREPARED,
-			REDUCING,
-			commitEntry(),
+			...throughReady(),
 			summaryWithCarry("h1-summary", checkpoint({ accepted: admit("a different note") })),
 		]);
 		ok(hasAnomaly(result, "conflicting_carry"));
@@ -1485,7 +1176,7 @@ describe("continuity fold: applicability and successive handoffs", () => {
 			{ kind: "pause", reason: "delivery_uncertain" },
 			"an older success does not resolve a later delivery intent",
 		);
-		deepStrictEqual(fold(entries, { evidence: evidence({ terminalResponses: [terminal({ position: 4 })] }) }).action, {
+		deepStrictEqual(fold(entries, { evidence: evidence({ terminalResponses: [ACK_TERMINAL] }) }).action, {
 			kind: "none",
 		});
 	});
@@ -1505,37 +1196,12 @@ describe("continuity fold: applicability and successive handoffs", () => {
 	});
 
 	it("excludes another session's and another branch's transactions", () => {
-		const foreign = tx(
-			"x-prep",
-			null,
-			0,
-			0,
-			{ phase: "prepared", accepted: NOTE, policy: handoffPolicy(PREPARED_AT) },
-			{
-				identity: identity({ handoffId: "x", preparedEntryId: "x-prep", originSessionId: "s-other" }),
-			},
-		);
-		const sibling = tx(
-			"y-prep",
-			null,
-			0,
-			0,
-			{ phase: "prepared", accepted: NOTE, policy: handoffPolicy(PREPARED_AT) },
-			{
-				identity: identity({ handoffId: "y", preparedEntryId: "y-prep", branchAnchorTurnId: "sibling-leaf" }),
-			},
-		);
-		const strayInitiator = tx(
-			"z-prep",
-			null,
-			0,
-			0,
-			{ phase: "prepared", accepted: NOTE, policy: handoffPolicy(PREPARED_AT) },
-			{
-				identity: identity({ handoffId: "z", preparedEntryId: "z-prep", initiatingTurnId: "not-on-path" }),
-			},
-		);
-		const result = fold([foreign, sibling, strayInitiator, message("u1")]);
+		const skipped = [
+			prepared(identity({ handoffId: "x", preparedEntryId: "x-prep", originSessionId: "s-other" })),
+			prepared(identity({ handoffId: "y", preparedEntryId: "y-prep", branchAnchorTurnId: "sibling-leaf" })),
+			prepared(identity({ handoffId: "z", preparedEntryId: "z-prep", initiatingTurnId: "not-on-path" })),
+		];
+		const result = fold([...skipped, message("u1")]);
 		strictEqual(result.phase, "absent");
 		strictEqual(result.identity, null);
 		strictEqual(result.skipped.inapplicable, 3);
@@ -1558,26 +1224,11 @@ describe("continuity fold: applicability and successive handoffs", () => {
 			tokensBefore: 30_000,
 			tokensAfter: 9_000,
 		};
+		const first = prepared(ids, note);
 		return {
-			ids,
-			commit,
-			prepared: tx(
-				`${handoffId}-prep`,
-				null,
-				0,
-				0,
-				{ phase: "prepared", accepted: note, policy: handoffPolicy(PREPARED_AT) },
-				{ identity: ids },
-			),
+			prepared: first,
 			entries: [
-				tx(
-					`${handoffId}-prep`,
-					null,
-					0,
-					0,
-					{ phase: "prepared", accepted: note, policy: handoffPolicy(PREPARED_AT) },
-					{ identity: ids },
-				),
+				first,
 				tx(`${handoffId}-reduce`, `${handoffId}-prep`, 1, 1, { phase: "reducing" }, { identity: ids }),
 				commitEntry(checkpoint({ identity: ids, accepted: note, commit })),
 				ordinarySummary(`${handoffId}-ordinary`),
@@ -1638,17 +1289,7 @@ describe("continuity fold: applicability and successive handoffs", () => {
 			commitId: "h2-commit",
 			commitEntryId: "h2-commit-entry",
 		});
-		const result = fold([
-			PREPARED,
-			tx(
-				"h1-prep",
-				null,
-				0,
-				0,
-				{ phase: "prepared", accepted: NOTE, policy: handoffPolicy(PREPARED_AT) },
-				{ identity: secondIds },
-			),
-		]);
+		const result = fold([PREPARED, prepared(secondIds)]);
 		ok(hasAnomaly(result, "entry_id_reused"));
 		strictEqual(result.validated, false);
 	});
