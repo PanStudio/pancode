@@ -81,7 +81,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 			: input.writeBoundaries.length > 0
 				? [...input.writeBoundaries]
 				: [input.cwd];
-	const layout = input.taskWorktree === undefined ? null : readTaskWorktreeGitLayout(input.taskWorktree.path);
+	const layout = readTaskWorktreeGitLayout(isolatedWorktree ?? input.cwd);
 	const passEnv = input.env?.passEnv ?? [];
 	const secretEnv = input.env?.secretNames ?? [];
 	const readableRoots = [

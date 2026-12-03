@@ -72,6 +72,7 @@ import {
 	planMainSandboxSpawn,
 } from "../../src/core/sandbox/main-session.js";
 import { buildSeatbeltInvocation } from "../../src/core/sandbox/seatbelt.js";
+import { invalidateWorkspaceSecretScans } from "../../src/core/sandbox/secret-files.js";
 import {
 	type HomeReadList,
 	WORKER_SANDBOX_SPEC_VERSION,
@@ -87,6 +88,7 @@ import {
 	composeWorkerSandboxInvocation,
 	configureWorkerProcessSandbox,
 	planSandboxedSpawn,
+	workerSpawnMasks,
 } from "../../src/core/sandbox/worker-process.js";
 import { settingsChangeKind } from "../../src/core/settings-change-kind.js";
 import { formatControlValue, hasRedactedControlCredentials } from "../../src/core/settings-controls.js";
@@ -371,6 +373,365 @@ test("under bwrap a task worktree's worker cannot read the secrets of the checko
 	const bareResult = await run(barePlan.file, barePlan.args);
 	assert.match(bareResult.output, /^x$/mu, "the worker still reads its own tree");
 	assert.doesNotMatch(bareResult.output, /BARE_SOURCE_SECRET/u, bareResult.output);
+});
+
+test("unrelated sibling worktrees with broken git metadata or many secrets are hidden fail-closed without scanning", async (t) => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-sibling-failclosed-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const checkout = join(root, "main");
+	mkdirSync(checkout, { recursive: true });
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(checkout, "README.md"), "own-readme\n");
+	git("add", "README.md");
+	git("commit", "-q", "-m", "init");
+	const worktree = join(root, "wt-own");
+	const sibling = join(root, "wt-broken-sibling");
+	git("worktree", "add", "-q", "-b", "pancode/task/own", worktree);
+	git("worktree", "add", "-q", "-b", "pancode/task/broken", sibling);
+	// Break the sibling's .git metadata and fill it with >512 secret files; it must still hide fail-closed without scanning.
+	writeFileSync(join(sibling, ".git"), "gitdir: /nonexistent/broken/gitdir\n");
+	writeFileSync(join(sibling, ".env"), "SIBLING_TOP_SECRET=1\n");
+	for (let i = 0; i < 550; i += 1) {
+		mkdirSync(join(sibling, `s${i}`), { recursive: true });
+		writeFileSync(join(sibling, `s${i}`, ".env"), `SIBLING_SECRET_${i}=1\n`);
+	}
+	writeFileSync(join(checkout, ".env"), "MAIN_ANCESTOR_SECRET=1\n");
+	writeFileSync(join(worktree, ".env"), "OWN_WORKTREE_SECRET=1\n");
+
+	const spec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		readOnly: false,
+		cwd: worktree,
+		writeBoundaries: [],
+		taskWorktree: { path: worktree, branch: "pancode/task/own" },
+		network: false,
+	});
+	assert.ok(spec !== undefined);
+	invalidateWorkspaceSecretScans();
+	const masks = workerSpawnMasks(spec, "bwrap", worktree);
+	assert.deepEqual(
+		masks.filter((m) => m.path === sibling),
+		[{ path: sibling, kind: "directory", readOnly: true }],
+	);
+	assert.equal(masks.filter((m) => m.path.startsWith(`${sibling}/`)).length, 0);
+	assert.equal(masks.filter((m) => m.path === checkout || m.path.startsWith(`${checkout}/`)).length, 0);
+	assert.equal(
+		masks.some((m) => m.path === join(worktree, ".env") && m.kind === "file"),
+		true,
+	);
+
+	const seatbelt = composeWorkerSandboxInvocation(
+		spec,
+		{ argv: ["/bin/true"] },
+		worktree,
+		{ available: true, backend: "seatbelt", executable: "/usr/bin/sandbox-exec", reason: null },
+		masks,
+	);
+	assert.ok(seatbelt !== null);
+	assert.ok(seatbelt.args.some((arg) => arg.startsWith("MASKED_DIR_") && arg.endsWith(`=${sibling}`)));
+	assert.ok(seatbelt.args.includes(`HIDDEN_DIR_0=${checkout}`));
+
+	const availability = sandboxAvailability();
+	if (availability.available && availability.backend === "bwrap") {
+		configureWorkerProcessSandbox(spec);
+		t.after(() => configureWorkerProcessSandbox(undefined));
+		const plan = planSandboxedSpawn(
+			{
+				argv: [
+					"/bin/sh",
+					"-c",
+					'cat "$@" README.md 2>&1; true',
+					"worker-sandbox",
+					join(sibling, ".env"),
+					join(sibling, "s0", ".env"),
+					join(checkout, ".env"),
+					join(worktree, ".env"),
+				],
+			},
+			worktree,
+		);
+		assert.equal(plan.kind, "sandboxed");
+		if (plan.kind === "sandboxed") {
+			const result = await run(plan.file, plan.args);
+			assert.match(result.output, /^own-readme$/mu);
+			assert.doesNotMatch(
+				result.output,
+				/SIBLING_TOP_SECRET|SIBLING_SECRET_0|MAIN_ANCESTOR_SECRET|OWN_WORKTREE_SECRET/u,
+				result.output,
+			);
+		}
+	}
+});
+
+test("own worktree and explicitly granted readable roots remain strictly secret-scanned while unrelated siblings stay hidden whole", async (t) => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-granted-roots-scan-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const checkout = join(root, "main");
+	const depRoot = join(root, "shared-dep");
+	mkdirSync(checkout, { recursive: true });
+	mkdirSync(depRoot, { recursive: true });
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(checkout, "README.md"), "checkout-readme\n");
+	git("add", "README.md");
+	git("commit", "-q", "-m", "init");
+
+	const worktree = join(root, "wt-own");
+	const externalSibling = join(root, "wt-external-sibling");
+	const nestedSibling = join(checkout, ".pancode", "worktrees", "other");
+	git("worktree", "add", "-q", "-b", "pancode/task/own", worktree);
+	git("worktree", "add", "-q", "-b", "pancode/task/ext", externalSibling);
+	mkdirSync(join(checkout, ".pancode", "worktrees"), { recursive: true });
+	git("worktree", "add", "-q", "-b", "pancode/task/nested", nestedSibling);
+
+	writeFileSync(join(depRoot, "dep.txt"), "dep-readable\n");
+	writeFileSync(join(depRoot, ".env"), "DEP_ROOT_SECRET=1\n");
+	writeFileSync(join(worktree, ".env"), "OWN_WT_SECRET=1\n");
+	writeFileSync(join(checkout, ".env"), "CHECKOUT_SECRET=1\n");
+	writeFileSync(join(externalSibling, ".env"), "EXT_SIBLING_SECRET=1\n");
+	writeFileSync(join(nestedSibling, ".git"), "gitdir: /nonexistent/broken/nested\n");
+	writeFileSync(join(nestedSibling, ".env"), "NESTED_SIBLING_SECRET=1\n");
+
+	// Case A: an external dependencyRoot is strictly scanned alongside own worktree while siblings stay masked whole.
+	const depSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		readOnly: false,
+		cwd: worktree,
+		writeBoundaries: [],
+		taskWorktree: { path: worktree, branch: "pancode/task/own" },
+		dependencyRoots: [depRoot],
+		network: false,
+	});
+	assert.ok(depSpec !== undefined);
+	invalidateWorkspaceSecretScans();
+	const depMasks = workerSpawnMasks(depSpec, "bwrap", worktree);
+	assert.equal(
+		depMasks.some((m) => m.path === join(worktree, ".env") && m.kind === "file"),
+		true,
+	);
+	assert.equal(
+		depMasks.some((m) => m.path === join(depRoot, ".env") && m.kind === "file"),
+		true,
+	);
+	assert.deepEqual(
+		depMasks.filter((m) => m.path === externalSibling),
+		[{ path: externalSibling, kind: "directory", readOnly: true }],
+	);
+	assert.deepEqual(
+		depMasks.filter((m) => m.path === nestedSibling),
+		[{ path: nestedSibling, kind: "directory", readOnly: true }],
+	);
+	assert.equal(depMasks.filter((m) => m.path.startsWith(`${externalSibling}/`)).length, 0);
+	assert.equal(depMasks.filter((m) => m.path.startsWith(`${nestedSibling}/`)).length, 0);
+
+	// Case B: when main checkout itself is explicitly granted via dependencyRoots, its own secrets are scanned
+	// while unrelated sibling worktrees nested inside it are still excluded and masked whole without scanning.
+	const grantedCheckoutSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		readOnly: false,
+		cwd: worktree,
+		writeBoundaries: [],
+		taskWorktree: { path: worktree, branch: "pancode/task/own" },
+		dependencyRoots: [checkout],
+		network: false,
+	});
+	assert.ok(grantedCheckoutSpec !== undefined);
+	invalidateWorkspaceSecretScans();
+	const checkoutMasks = workerSpawnMasks(grantedCheckoutSpec, "bwrap", worktree);
+	assert.equal(
+		checkoutMasks.some((m) => m.path === join(checkout, ".env") && m.kind === "file"),
+		true,
+	);
+	assert.equal(
+		checkoutMasks.some((m) => m.path === join(worktree, ".env") && m.kind === "file"),
+		true,
+	);
+	assert.deepEqual(
+		checkoutMasks.filter((m) => m.path === nestedSibling),
+		[{ path: nestedSibling, kind: "directory", readOnly: true }],
+	);
+	assert.equal(checkoutMasks.filter((m) => m.path.startsWith(`${nestedSibling}/`)).length, 0);
+
+	const availability = sandboxAvailability();
+	if (availability.available && availability.backend === "bwrap") {
+		configureWorkerProcessSandbox(depSpec);
+		t.after(() => configureWorkerProcessSandbox(undefined));
+		const depPlan = planSandboxedSpawn(
+			{
+				argv: [
+					"/bin/sh",
+					"-c",
+					'cat "$@" 2>&1; true',
+					"worker-sandbox",
+					join(depRoot, "dep.txt"),
+					join(depRoot, ".env"),
+					join(worktree, ".env"),
+					join(checkout, ".env"),
+					join(externalSibling, ".env"),
+				],
+			},
+			worktree,
+		);
+		assert.equal(depPlan.kind, "sandboxed");
+		if (depPlan.kind === "sandboxed") {
+			const result = await run(depPlan.file, depPlan.args);
+			assert.match(result.output, /^dep-readable$/mu);
+			assert.doesNotMatch(
+				result.output,
+				/DEP_ROOT_SECRET|OWN_WT_SECRET|CHECKOUT_SECRET|EXT_SIBLING_SECRET/u,
+				result.output,
+			);
+		}
+
+		configureWorkerProcessSandbox(grantedCheckoutSpec);
+		const checkoutPlan = planSandboxedSpawn(
+			{
+				argv: [
+					"/bin/sh",
+					"-c",
+					'cat "$@" 2>&1; true',
+					"worker-sandbox",
+					join(checkout, "README.md"),
+					join(checkout, ".env"),
+					join(nestedSibling, ".env"),
+					join(worktree, ".env"),
+				],
+			},
+			worktree,
+		);
+		assert.equal(checkoutPlan.kind, "sandboxed");
+		if (checkoutPlan.kind === "sandboxed") {
+			const result = await run(checkoutPlan.file, checkoutPlan.args);
+			assert.match(result.output, /^checkout-readme$/mu);
+			assert.doesNotMatch(result.output, /CHECKOUT_SECRET|NESTED_SIBLING_SECRET|OWN_WT_SECRET/u, result.output);
+		}
+	}
+});
+
+test("cwd-only linked git worktree without taskWorktree keeps commonDir access while hiding ancestor mainWorkTree", async (t) => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-cwd-only-wt-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const checkout = join(root, "main");
+	mkdirSync(checkout, { recursive: true });
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(checkout, "README.md"), "wt-readme\n");
+	git("add", "README.md");
+	git("commit", "-q", "-m", "initial-commit");
+	writeFileSync(join(checkout, ".env"), "MAIN_SECRET=hidden\n");
+	writeFileSync(join(checkout, "main-only.txt"), "MAIN_ONLY_CONTENT\n");
+
+	const wtOutside = join(root, "wt-outside");
+	const wtNested = join(checkout, ".pancode", "worktrees", "cwd-nested");
+	git("worktree", "add", "-q", "-b", "pancode/task/cwd-outside", wtOutside);
+	mkdirSync(join(checkout, ".pancode", "worktrees"), { recursive: true });
+	git("worktree", "add", "-q", "-b", "pancode/task/cwd-nested", wtNested);
+	const commonDir = join(checkout, ".git");
+
+	for (const [label, cwd, readOnly] of [
+		["outside-rw", wtOutside, false],
+		["outside-ro", wtOutside, true],
+		["nested-rw", wtNested, false],
+		["nested-ro", wtNested, true],
+	] as const) {
+		// Deliberately omit taskWorktree and competeWorktree so commonDir comes solely from cwd.
+		const spec = resolveWorkerSandboxSpec({
+			mode: "auto",
+			readOnly,
+			cwd,
+			writeBoundaries: [],
+			network: false,
+		});
+		assert.ok(spec !== undefined, label);
+		assert.equal(spec.readableRoots.includes(commonDir), true, `${label}: readableRoots includes commonDir`);
+
+		const seatbelt = composeWorkerSandboxInvocation(
+			spec,
+			{ argv: ["/bin/true"] },
+			cwd,
+			{ available: true, backend: "seatbelt", executable: "/usr/bin/sandbox-exec", reason: null },
+			[],
+		);
+		assert.ok(seatbelt !== null, label);
+		assert.ok(seatbelt.args.includes(`HIDDEN_DIR_0=${checkout}`), `${label}: hides ancestor mainWorkTree`);
+		assert.ok(
+			seatbelt.args.some((arg) => arg.startsWith("SHOWN_ROOT_") && arg.endsWith(`=${commonDir}`)),
+			`${label}: exposes commonDir`,
+		);
+		if (cwd === wtNested) {
+			assert.ok(
+				seatbelt.args.some((arg) => arg.startsWith("SHOWN_ROOT_") && arg.endsWith(`=${wtNested}`)),
+				`${label}: exposes nested cwd`,
+			);
+		}
+
+		if (process.platform === "linux") {
+			const bwrap = composeWorkerSandboxInvocation(
+				spec,
+				{ argv: ["/bin/true"] },
+				cwd,
+				{ available: true, backend: "bwrap", executable: "/usr/bin/bwrap", reason: null },
+				[],
+			);
+			assert.ok(bwrap !== null, label);
+			assert.ok(
+				bwrap.args.some((arg, idx) => arg === "--tmpfs" && bwrap.args[idx + 1] === checkout),
+				`${label}: bwrap hides ancestor mainWorkTree`,
+			);
+			assert.ok(
+				bwrap.args.some(
+					(arg, idx) => arg === "--ro-bind-try" && bwrap.args[idx + 1] === commonDir && bwrap.args[idx + 2] === commonDir,
+				),
+				`${label}: bwrap exposes commonDir`,
+			);
+			assert.ok(
+				bwrap.args.some((arg, idx) => arg === "--remount-ro" && bwrap.args[idx + 1] === checkout),
+				`${label}: bwrap remounts hidden mainWorkTree read-only`,
+			);
+		}
+	}
+
+	const availability = sandboxAvailability();
+	if (availability.available && availability.backend === "bwrap") {
+		t.after(() => configureWorkerProcessSandbox(undefined));
+		for (const [label, cwd, readOnly] of [
+			["outside-rw", wtOutside, false],
+			["nested-ro", wtNested, true],
+		] as const) {
+			const spec = resolveWorkerSandboxSpec({
+				mode: "auto",
+				readOnly,
+				cwd,
+				writeBoundaries: [],
+				network: false,
+			});
+			configureWorkerProcessSandbox(spec);
+			const plan = planSandboxedSpawn(
+				{
+					argv: [
+						"/bin/sh",
+						"-c",
+						'git rev-parse --git-common-dir && git log -1 --format=%s && cat "$1" "$2" 2>&1; true',
+						"worker-sandbox",
+						join(checkout, ".env"),
+						join(checkout, "main-only.txt"),
+					],
+				},
+				cwd,
+			);
+			assert.equal(plan.kind, "sandboxed", label);
+			if (plan.kind === "sandboxed") {
+				const result = await run(plan.file, plan.args);
+				assert.ok(result.output.includes(commonDir), `${label}: expected commonDir in ${result.output}`);
+				assert.match(result.output, /^initial-commit$/mu, `${label}: git log reads commonDir`);
+				assert.doesNotMatch(result.output, /MAIN_SECRET|MAIN_ONLY_CONTENT/u, `${label}: ${result.output}`);
+			}
+		}
+	}
 });
 
 test("under bwrap no contained command reads the desktop app's launch token", async (t) => {
