@@ -50,6 +50,7 @@ async function harness(
 	const session = {
 		current: () => ({ id: "remember-session", cwd, cwdHash: "remember-repo" }),
 		tree: () => ({ leafId: leaf }),
+		pendingCreate: () => null,
 		leafId: () => leaf,
 		readEntries: () => entries,
 		append(turn: TurnInput) {
