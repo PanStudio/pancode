@@ -115,6 +115,7 @@ function restrictionVisibility(
 export function buildBwrapInvocation(
 	spec: SandboxInvocationSpec,
 	bwrapPath: string = DEFAULT_BWRAP_PATH,
+	pdeathsigHelper: string | null = null,
 ): SandboxInvocation {
 	const args: string[] = ["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts"];
 	if (!spec.network) args.push("--unshare-net");
@@ -278,12 +279,14 @@ export function buildBwrapInvocation(
 			: spec.seccompFilter === SECCOMP_FILTER_STDIN
 				? ` ${fd}<&0 0</dev/null`
 				: ` ${fd}<"$filter"`;
+	const armPdeathsig = retry && pdeathsigHelper !== null;
 	return {
 		file: "/bin/sh",
 		args: [
 			"-c",
-			retry ? retryingLaunch(source) : `filter=$1; shift; exec "$@"${source}`,
+			armPdeathsig ? PDEATHSIG_BOOTSTRAP : retry ? retryingLaunch(source) : `filter=$1; shift; exec "$@"${source}`,
 			"pancode-sandbox",
+			...(armPdeathsig ? [pdeathsigHelper, retryingLaunch(source)] : []),
 			spec.seccompFilter ?? "",
 			...(retry ? [vanishableSpans.join(" ")] : []),
 			bwrapPath,
@@ -291,6 +294,18 @@ export function buildBwrapInvocation(
 		],
 	};
 }
+
+/**
+ * Arm PR_SET_PDEATHSIG(SIGKILL) on the retrying launcher shell itself before it spawns bwrap.
+ * bwrap's own `--die-with-parent` watches its direct parent (this shell), not the launcher's parent:
+ * without this, `kill -9` on the parent reparents the wrapper shell to init and orphans the
+ * sandboxed command. `exec setpriv` preserves this process's PID and real parent (whether PanCode,
+ * herdr, or a wrapper such as keyctl).
+ */
+const PDEATHSIG_BOOTSTRAP = [
+	"sp=$1; script=$2; shift 2",
+	'exec "$sp" --pdeathsig KILL /bin/sh -c "$script" pancode-sandbox "$@"',
+].join("\n");
 
 /**
  * The launcher script for a launch with masks. Before exec'ing bwrap, it drops

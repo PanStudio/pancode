@@ -231,12 +231,15 @@ export function renderPhaseSegment(
 			...(running > 0 ? [theme.fg("activity", `${GLYPH.running} ${running} running`)] : []),
 			...(live.queued > 0 ? [theme.fg("activity", `${GLYPH.queued} ${live.queued} queued`)] : []),
 		];
+		const docked = state.approvalDocked === true;
 		if (counts.length > 0) {
 			const countText = counts.join(sep);
+			if (docked) return fitRoom(countText, room);
 			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${countText}`;
 			if (visibleWidth(withReady) <= room) return withReady;
 			return fitRoom(countText, room);
 		}
+		if (docked) return "";
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
@@ -527,7 +530,7 @@ function renderStatusBar(
 		const identity = formatIdentity(mark, autoText, cwdText, branchText, sep);
 		if (!options.includePhase || cfg.phaseRoom <= 0) return identity;
 		const phase = renderPhaseSegment(theme, state, width, cfg.phaseRoom);
-		return `${identity}${railSep}${phase}`;
+		return phase.length > 0 ? `${identity}${railSep}${phase}` : identity;
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;

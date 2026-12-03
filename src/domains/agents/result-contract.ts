@@ -440,13 +440,21 @@ export function validateResultContract(input: ResultContractValidationInput): Re
 		}
 		case "verifier-report":
 			if (input.outputTruncated)
-				return failure(input.contract, "fail", "Verifier report was truncated; shorten the report");
+				return failure(
+					input.contract,
+					"fail",
+					`Verifier report was truncated at ${STRUCTURED_HELPER_RESULT_MAX_BYTES} bytes; shorten the report`,
+				);
 			return validateVerifier(input.contract, input.output, true, input.observedRunEffects?.proofs);
 		case "judge-verdict":
 			return validateJudgeVerdict(input.contract, input.output);
 		case "review-verdict":
 			if (input.outputTruncated)
-				return failure(input.contract, "fail", "Review verdict was truncated; shorten the report");
+				return failure(
+					input.contract,
+					"fail",
+					`Review verdict was truncated at ${STRUCTURED_HELPER_RESULT_MAX_BYTES} bytes; shorten the report`,
+				);
 			return validateVerifier(input.contract, input.output);
 		case "council-report": {
 			const report = parseCouncilReport(input.output);

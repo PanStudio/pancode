@@ -5,7 +5,7 @@
  * behind the inspect key with its window over the rows.
  */
 
-import { wrapTextWithAnsi } from "../engine/tui.js";
+import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
@@ -62,23 +62,17 @@ export function permissionTermsRows(theme: PancodeTheme, view: ApprovalRequestVi
 	];
 }
 
-/**
- * The card with the mutation open. The identity, target and digest stay at the
- * top so the bytes on screen remain tied to the call they belong to, and the
- * choices give way to the mutation itself: the operator opened this to read
- * what changes, and the keys that answer the ask are on the rail throughout.
- * The window takes the rows the frame has, so the frame never has to cut it.
- */
 /** The fewest diff rows a window should open with before the facts above it give way. */
 const MIN_INSPECTION_ROWS = 4;
 
+/** The card with the mutation open: pins identity/target/rule as room allows and windows the diff inside `bodyRows`. */
 export function permissionInspectionLines(
 	view: ApprovalRequestView,
 	preview: MutationPreview,
 	width: number,
 	scroll: number,
 	bodyRows: number,
-): { lines: string[]; wrappedLineCount: number; visibleRows: number } {
+) {
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
 	const diff = preview.heading.startsWith("Effective diff") || preview.heading.startsWith("Requested replacements");
@@ -90,52 +84,37 @@ export function permissionInspectionLines(
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");
 	const verdict = verdictRows(theme, view, content);
 	const target = view.target !== undefined && view.target.length > 0 ? targetRows(theme, view.target, content) : [];
+	const rule = sectionRule(theme, content, previewLabel(preview.heading), {
+		meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
+	});
+	const facts: Fact[] = [
+		...(view.netReason ? [{ label: "why", value: view.netReason }] : []),
+		{ label: "mutation", value: mutationFactsLine(preview.facts) },
+	];
 	const fullHead = [
 		...verdict,
 		...target,
-		...factRows(
-			theme,
-			[
-				...(view.netReason !== undefined && view.netReason.length > 0
-					? [{ label: "why", value: view.netReason } satisfies Fact]
-					: []),
-				{ label: "mutation", value: mutationFactsLine(preview.facts) },
-			],
-			content,
-			CARD_FACT_ROWS,
-		),
-		sectionRule(theme, content, previewLabel(preview.heading), {
-			meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
-		}),
+		...factRows(theme, facts, content, CARD_FACT_ROWS),
+		rule,
 		...previewReason(theme, preview.heading, content),
 	];
 	const tail =
 		notes.length > 0 ? [fitRow(theme.fg("annotation", `Rendered safely: ${notes.join(", ")}.`), content)] : [];
-	// A short dock cut the facts' rows and the whole diff with them, and no key reached it. The card
-	// just stated those facts, so the diff keeps the rows and only the call's name stays above it.
-	const compact = bodyRows > 0 && fullHead.length + tail.length + 1 + MIN_INSPECTION_ROWS > bodyRows;
-	const head = compact
-		? [
-				...verdict.slice(0, 1),
-				...target.slice(0, 1),
-				sectionRule(theme, content, previewLabel(preview.heading), {
-					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
-				}),
-			]
-		: fullHead;
-	const visibleRows = compact
-		? Math.max(1, bodyRows - head.length - tail.length - 1)
-		: inspectionWindowRows(bodyRows, head.length + tail.length);
-	const pane = windowRows(wrapped, scroll, visibleRows);
-	const lines = [
-		...head,
-		...pane.window,
-		...(pane.position === null
-			? []
-			: [positionRow(theme, { ...pane.position, unit: "lines", keys: [`${GLYPH.upDown} scroll`] }, content)]),
-		...tail,
+	const [v0, t0] = [verdict.slice(0, 1), target.slice(0, 1)];
+	const compact = [...v0, ...t0, rule];
+	const fullNeed = Math.min(wrapped.length, MIN_INSPECTION_ROWS) + (wrapped.length > MIN_INSPECTION_ROWS ? 1 : 0);
+	const extra: PinRung[] = [
+		{ head: fullHead, tail, minRoom: fullNeed },
+		{ head: compact, tail },
+		{ head: compact },
+		{ head: [...v0, rule], overflow: t0 },
 	];
-	return { lines, wrappedLineCount: wrapped.length, visibleRows };
+	return windowReadingRows(v0, [...t0, rule], wrapped, scroll, bodyRows, content, {
+		unit: "lines",
+		unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
+		tail,
+		extra,
+	});
 }
 
 /**
@@ -155,12 +134,73 @@ function previewReason(theme: PancodeTheme, heading: string, width: number): str
 	return wrapTextWithAnsi(theme.fg("warning", heading.slice(open + 2, -1)), width);
 }
 
-/**
- * Rows an inspection window may use: the frame's budget less the rows around
- * it and the position row, never under four, and the fixed preview height
- * when the budget is not known yet.
- */
-export function inspectionWindowRows(bodyRows: number, surroundingRows: number): number {
-	if (bodyRows <= 0) return MUTATION_PREVIEW_VISIBLE_ROWS;
-	return Math.max(4, bodyRows - surroundingRows - 1);
+interface PinRung {
+	head: ReadonlyArray<string>;
+	overflow?: ReadonlyArray<string>;
+	tail?: ReadonlyArray<string>;
+	minRoom?: number;
+}
+
+/** Window a reading view inside `budget` on a verdict-first pin ladder; drops the 1-row cue rather than cutting content. */
+export function windowReadingRows(
+	verdict: ReadonlyArray<string>,
+	sub: ReadonlyArray<string>,
+	body: ReadonlyArray<string>,
+	scroll: number,
+	budget: number,
+	width: number,
+	opts: { unit?: string; unboundedRows?: number; tail?: ReadonlyArray<string>; extra?: ReadonlyArray<PinRung> } = {},
+) {
+	const theme = pancodeTheme();
+	const [v0, vRest] = [verdict.slice(0, 1), verdict.slice(1)];
+	const rungs: PinRung[] = [
+		...(opts.extra ?? [
+			{ head: [...verdict, ...sub] },
+			{ head: [...v0, ...sub], overflow: vRest },
+			{ head: verdict, overflow: sub },
+		]),
+		{ head: v0, overflow: [...vRest, ...sub] },
+		{ head: v0, overflow: [...vRest, ...sub], minRoom: 1 },
+		{ head: [], overflow: [...verdict, ...sub] },
+	];
+	const { tail } = opts;
+	const unbounded = budget <= 0;
+	const fits = ({ head: h, overflow: ov = [], tail: tl = [], minRoom }: PinRung) =>
+		budget - h.length - tl.length >=
+		(minRoom ?? Math.min(ov.length + body.length + (tail && !tl.length ? tail.length : 0), 2));
+	const {
+		head,
+		overflow = [],
+		tail: pinnedTail = [],
+	} = (unbounded ? rungs[0] : rungs.find(fits)) ?? rungs.at(-1) ?? { head: [] };
+	const source = [...overflow, ...body, ...(tail && !pinnedTail.length ? tail : [])];
+	const room = unbounded ? (opts.unboundedRows ?? source.length) : Math.max(1, budget - head.length - pinnedTail.length);
+	const visibleRows = unbounded ? room : source.length <= room ? room : Math.max(1, room - 1);
+	const pane = windowRows(source, scroll, visibleRows);
+	const pos = pane.position;
+	const showPos = pos !== null && (unbounded || room >= 2);
+	let rows = pane.window;
+	if (pos && !showPos && rows.length === 1) {
+		const cue = theme.fg("annotation", `${pos.start}/${pos.total} ${GLYPH.upDown}`);
+		const row = rows[0] ?? "";
+		const gap = width - visibleWidth(row) - visibleWidth(cue);
+		// Append the inline cue only when the row stays whole; never cut content that scrolling cannot recover.
+		if (gap >= 2) rows = [`${row}${" ".repeat(gap)}${cue}`];
+	}
+	const footer =
+		showPos && pos
+			? [
+					positionRow(theme, { ...pos, ...(opts.unit ? { unit: opts.unit } : {}), keys: [`${GLYPH.upDown} scroll`] }, width),
+				]
+			: [];
+	const shown = [...head, ...pane.window];
+	return {
+		lines: [...head, ...rows, ...footer, ...pinnedTail],
+		shown,
+		verdictVisible: verdict[0] === undefined || shown.includes(verdict[0]),
+		lineCount: source.length,
+		visibleRows,
+		start: pane.start,
+		maxScroll: pane.maxScroll,
+	};
 }

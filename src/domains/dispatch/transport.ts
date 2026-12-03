@@ -92,7 +92,13 @@ export function localNodeIdentity(): RunNodeIdentity {
 }
 
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
+const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
+const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
+
+/** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
+const SSH_LINK_LOSS_STDERR =
+	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset by peer|connection timed out|connection closed by|network is unreachable|no route to host|packet_write_wait/iu;
 
 /**
  * The env whitelist exported to the remote worker. Nothing from the
@@ -148,6 +154,11 @@ export function buildSshArgs(node: SshNodeEndpoint, remoteCommand: string): stri
 		"BatchMode=yes",
 		"-o",
 		`ConnectTimeout=${connectTimeout}`,
+		// Probe the link so a silent drop exits 255 promptly instead of hanging on TCP retransmit timeouts.
+		"-o",
+		`ServerAliveInterval=${DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC}`,
+		"-o",
+		`ServerAliveCountMax=${DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX}`,
 		// The channel is a byte pipe, never a terminal: a pty would translate
 		// newlines and inject control sequences into the NDJSON stream.
 		"-T",
@@ -170,6 +181,8 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const remote: { pid: number | null; processGroupId: number | null } = { pid: null, processGroupId: null };
 			let remoteCleanup: Promise<string | null> | null = null;
 			let cancellationRequested = false;
+			let abortedByHost = false;
+			let channelFailureTriggeredCleanup = false;
 			let settled = false;
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
@@ -221,11 +234,15 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						onAnnounce?.(attestation);
 					},
 					onForcedKill: () => {
+						abortedByHost = true;
 						killRemote();
 						onForcedKill?.();
 					},
 					onChannelFailure: (fact) => {
-						if (!fact.afterExit) killRemote();
+						if (!fact.afterExit) {
+							channelFailureTriggeredCleanup = true;
+							killRemote();
+						}
 						onChannelFailure?.(fact);
 					},
 				},
@@ -234,17 +251,45 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				...worker,
 				abort() {
 					if (settled) return;
+					abortedByHost = true;
 					killRemote();
 					worker.abort();
 				},
 				promise: worker.promise.then(async (result) => {
+					// Host signals also guard against internal scope.abort() (e.g. bulk-lane overflow) that bypasses transport.abort().
+					const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
+					const preStartFailure = unrequested && remote.pid === null && (result.exitCode === 255 || result.signal !== null);
+					const linkLost =
+						unrequested &&
+						remote.pid !== null &&
+						(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")));
+					// Attempt remote group cleanup before settling so a silent drop does not leave a duplicate worker running on retry.
+					if (linkLost) killRemote();
 					settled = true;
 					const failure = await remoteCleanup;
-					if (!failure) return result;
+					if (!failure && !preStartFailure && !linkLost) return result;
+					const notes: string[] = [];
+					const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
+					if (preStartFailure) {
+						notes.push(`[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`);
+					} else if (linkLost) {
+						notes.push(
+							failure === null
+								? `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); remote worker group terminated`
+								: `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); ${failure} (remote worker may still be running)`,
+						);
+					}
+					if (failure && !linkLost) notes.push(`[worker] ${failure}`);
+					const stderrTail = [result.stderrTail, ...notes].filter(Boolean).join("\n");
 					return {
 						...result,
 						exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-						stderrTail: `${result.stderrTail ?? ""}\n[worker] ${failure}`,
+						...(preStartFailure
+							? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) }
+							: linkLost
+								? { channelFailure: result.channelFailure ?? ("ssh_link" as const) }
+								: {}),
+						stderrTail,
 					};
 				}),
 			};

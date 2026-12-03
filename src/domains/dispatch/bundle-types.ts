@@ -128,6 +128,9 @@ export interface ActiveRun {
 	hostRun?: DispatchPreparationOptions["hostRun"];
 	heartbeatAt: HeartbeatStamp | null;
 	heartbeatStatus: HeartbeatStatus;
+	/** Raw heartbeat monotonic stamp and accumulated host-suspend pause offset (never mutates transport-owned stamps). */
+	heartbeatSuspendAnchor?: number;
+	heartbeatSuspendOffsetMs?: number;
 	/** Set while the finalizer waits on the operator's merge card; the worker is gone, the orchestrator is the live party. */
 	awaitingOperator?: boolean;
 	/** Budget admission exempted the route (unpriced or zero-rate), so the session cost-ceiling stop leaves it running. */

@@ -3,6 +3,7 @@
 
 import type { AcpHostReport } from "../../acp/commands.js";
 import { modelBootstrapGenerate, resolveBootstrapRoute } from "../../cli/bootstrap-generate.js";
+import { killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import {
@@ -446,6 +447,9 @@ export function startBootChat(input: BootChatInput) {
 		},
 		{ timeoutMs: chatShutdownAllowanceMs },
 	);
+	// Detached shell command groups outlive PanCode unless reaped before exit when drain times out or force-exits.
+	termination.onTerminate(() => killLiveCommandGroups());
+	termination.onForceExit(() => killLiveCommandGroups());
 
 	// Every Ollama chat pins its model with keep_alive -1, and the ownership
 	// record dies with this process, so release the models this process loaded

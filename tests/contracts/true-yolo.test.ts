@@ -2954,3 +2954,50 @@ test("a contained-yolo session's bash pins every pancode it starts, and a nested
 	process.env[YOLO_CONFINEMENT_PIN_ENV] = "unconfined";
 	strictEqual(effectiveYoloConfinement(readSettings().safety), "contained", "any pin value narrows, none widens");
 });
+
+test("prose tee heredocs and git commit -F - pass trust-authority while non-prose heredocs stay blocked (52)", () => {
+	const cwd = workspace("pancode-yolo-prose-heredoc-");
+	const engine = engineFor(cwd);
+	const bashCall = (command: string): ClassifierCall => ({ tool: ToolNames.Bash, args: { command } });
+	const body = "Run /trust (or pancode config trust plugins)";
+	const allow = [`tee README.md <<'EOF'\n${body}\nEOF`, `git commit -F - <<'EOF'\n${body}\nEOF`];
+	const block = [
+		`tee Makefile <<'EOF'\n${body}\nEOF`,
+		`tee y.sh <<'EOF'\n${body}\nEOF`,
+		`tee .envrc <<'EOF'\n${body}\nEOF`,
+		`tee .pancode/hooks.yaml <<'EOF'\n${body}\nEOF`,
+	];
+	for (const cmd of allow) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `operator yolo: ${cmd}`);
+		notStrictEqual(engine.evaluate(bashCall(cmd), undefined).reasonCode, "trust-authority", `default: ${cmd}`);
+	}
+	for (const cmd of block) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", cmd);
+		strictEqual(engine.evaluate(bashCall(cmd), undefined).reasonCode, "trust-authority", `default: ${cmd}`);
+	}
+});
+
+test("credential floor resolves tokens against cd landings while allowing extension manifest reads (65)", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-cred-cd-");
+	t.after(() => home.restore());
+	const cfg = join(home.dir, "config");
+	mkdirSync(join(cfg, "extensions", "panwrite"), { recursive: true });
+	mkdirSync(join(cfg, "plugins", "keepindex"), { recursive: true });
+	writeFileSync(join(cfg, "credentials.yaml"), "token: secret\n");
+	writeFileSync(join(cfg, "extensions", "panwrite", "pancode-extension.yaml"), "version: 1.0.0\n");
+	const cwd = workspace("pancode-yolo-cred-cd-cwd-");
+	const engine = engineFor(cwd);
+	const bashCall = (command: string): ClassifierCall => ({ tool: ToolNames.Bash, args: { command } });
+	const manifestRead = `grep -m1 version ${join(cfg, "extensions", "panwrite", "pancode-extension.yaml")}`;
+	strictEqual(engine.evaluate(bashCall(manifestRead), "yolo", OPERATOR_YOLO).kind, "allow");
+	for (const cmd of [
+		`cd ${join(cfg, "plugins")} && cat ../credentials.yaml`,
+		"cd $C/plugins && cat ../credentials.yaml",
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			cmd,
+		);
+	}
+});

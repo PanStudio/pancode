@@ -154,7 +154,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
 	});
 	const memo = createPathWalkMemo();
-	const lands = (raw: string, wholeDirectory: boolean): boolean => {
+	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
 		let target = raw.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home);
 		if (/[$`]/u.test(target)) {
@@ -168,8 +168,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			const slash = target.lastIndexOf("/", wildcard);
 			target = slash < 0 ? "." : slash === 0 ? "/" : target.slice(0, slash);
 		}
-		const lexical = path.resolve(callCwd, target);
-		const real = canonicalizeRawPath(target, callCwd, memo);
+		const lexical = path.resolve(base, target);
+		const real = canonicalizeRawPath(target, base, memo);
 		return [lexical, ...(real === null ? [] : [real])].some(
 			(landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)),
 		);
@@ -180,12 +180,18 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	if (command === null) return null;
 	// Naming the directory reads the store unless every step only lists names.
 	const listsOnly = shellCommandSteps(command).every((step) => NAME_LISTERS.has(step.executable));
+	// Resolve path tokens against every cd landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (item 65).
+	const bases = commandMoveBases(command, callCwd);
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
 		if (judged.has(token)) continue;
 		judged.add(token);
-		if (lands(token, !listsOnly)) return hit(token);
+		if (bases === null) {
+			if (lands(token, !listsOnly) || /(?:^|\/)credentials\.yaml(?:\.lock)?$/u.test(token)) return hit(token);
+			continue;
+		}
+		if (bases.some((base) => lands(token, !listsOnly, base))) return hit(token);
 	}
 	return null;
 }
