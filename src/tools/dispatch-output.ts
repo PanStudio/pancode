@@ -574,15 +574,23 @@ export function formatDispatchOutput(
 				: form === "compact"
 					? compactAnswer(answerText, receipt.runId, perRunOutputBytes)
 					: truncateUtf8(answerText, perRunOutputBytes, TRUNCATION_MARKER);
-		const nodeLabel = receipt.node
-			? receipt.node.kind === "ssh"
-				? `${receipt.node.id}(${receipt.node.attestedHost ?? receipt.node.host ?? "ssh"})`
-				: receipt.node.id
-			: null;
-		const nodeSuffix =
-			nodeLabel !== null
-				? ` node=${nodeLabel}${receipt.node?.hostMismatch ? ` host_mismatch=${JSON.stringify(receipt.node.hostMismatch)}` : ""}${receipt.reroutes && receipt.reroutes.length > 0 ? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromNode}->${hop.toNode}`).join(",")}` : ""}`
+		const sshNode = receipt.node?.kind === "ssh" ? receipt.node : null;
+		const sshNodeLabel =
+			sshNode === null
+				? null
+				: sshNode.attestedHost !== undefined
+					? `${sshNode.id}(attested=${sshNode.attestedHost})`
+					: sshNode.host !== undefined
+						? `${sshNode.id}(configured=${sshNode.host})`
+						: sshNode.id;
+		const rerouteSuffix =
+			receipt.reroutes && receipt.reroutes.length > 0
+				? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromNode}->${hop.toNode}`).join(",")}`
 				: "";
+		const nodeSuffix =
+			(sshNodeLabel !== null
+				? ` node=${sshNodeLabel}${sshNode?.hostMismatch === true ? ' node_mismatch="attested machine differs from preflight record"' : ""}`
+				: "") + rerouteSuffix;
 		return {
 			runId: receipt.runId,
 			outcome,

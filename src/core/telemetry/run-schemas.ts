@@ -199,7 +199,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 						kind: vocabulary(["local", "ssh"]),
 						host: Type.Optional(Type.String({ maxLength: 256 })),
 						attestedHost: Type.Optional(Type.String({ maxLength: 256 })),
-						hostMismatch: Type.Optional(Type.String({ maxLength: 256 })),
+						hostMismatch: Type.Optional(Type.Boolean()),
 					},
 					closed,
 				),

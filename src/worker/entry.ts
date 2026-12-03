@@ -31,6 +31,7 @@ import {
 	setAutonomousCommitProcess,
 	withManagedGitCommitAttributionEnvironment,
 } from "../core/git-commit-attribution.js";
+import { observeMachineFingerprintSync } from "../core/machine-id.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { adoptHostSandboxAvailability } from "../core/sandbox/availability.js";
 import { installModelRouteDispatcher } from "../core/sandbox/egress/model-route-client.js";
@@ -170,6 +171,7 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 		task: spec.task,
 		runtime: spec.runtime,
 	});
+	const machine = observeMachineFingerprintSync();
 	emitControlFrame({
 		kind: "announce",
 		attestation: {
@@ -178,6 +180,7 @@ function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 			pid: process.pid,
 			processGroupId: announcedProcessGroupId(),
 			host: observeHostIdentity(),
+			...(machine !== null ? { machine } : {}),
 			settingsFingerprint: spec.settingsFingerprint,
 			specDigest,
 			runtimeId: spec.runtimeId,

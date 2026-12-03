@@ -17,6 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDevVersion, readBuildProvenance } from "../../core/build-info.js";
 import { sha256Hex } from "../../core/hash.js";
+import { machineFingerprintFromRaw } from "../../core/machine-id.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { installedBuildId } from "../../core/running-build.js";
 import { runCommandVector } from "../../core/safe-exec.js";
@@ -368,8 +369,7 @@ function machineFingerprint(lines: ReadonlyArray<string>): string | null {
 			.find((line) => line.startsWith("machine="))
 			?.slice("machine=".length)
 			.trim() ?? "";
-	if (!/^[0-9A-Fa-f-]{16,64}$/u.test(raw)) return null;
-	return sha256Hex(`pancode-machine\0${raw.toLowerCase()}`).slice(0, 16);
+	return machineFingerprintFromRaw(raw);
 }
 
 let localMachine: Promise<string | null> | undefined;

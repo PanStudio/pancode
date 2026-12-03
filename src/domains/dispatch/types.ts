@@ -182,10 +182,10 @@ export interface RunNodeIdentity {
 	id: string;
 	kind: "local" | "ssh";
 	host?: string;
-	/** Hostname the worker process itself attested in its announce frame. */
+	/** Hostname the worker process itself attested in its announce frame (display only). */
 	attestedHost?: string;
-	/** Advisory mismatch note when an SSH worker attested a conflicting host (e.g. local loopback). */
-	hostMismatch?: string;
+	/** True when an SSH worker's attested machine fingerprint disagreed with the node's preflight record. */
+	hostMismatch?: boolean;
 }
 
 /**

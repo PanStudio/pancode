@@ -3,10 +3,12 @@
 import { resolve } from "node:path";
 import { readSettings, updateSettings } from "../../core/config.js";
 import type { FleetNodeSettings } from "../../core/defaults.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
-import { createNodeLeaseUsageReader } from "./capacity-lease.js";
+import { type HostNodeHealthRecord, loadHostNodeHealthRecords } from "../telemetry/index.js";
+import { capacityLeaseUsage } from "./capacity-lease.js";
 import {
 	type FleetPreflightConnection,
 	type FleetPreflightRecord,
@@ -17,8 +19,6 @@ import {
 	runFleetNodePreflight,
 } from "./fleet-preflight.js";
 import { verifyFleetProject } from "./fleet-project-verification.js";
-import { openRunRegistry } from "./state.js";
-import type { RunEnvelope } from "./types.js";
 
 export type FleetNodeReadiness = "not checked" | "ready for this project" | "needs attention" | "offline";
 
@@ -30,20 +30,12 @@ export interface FleetNodeInspection {
 	ageMs: number | null;
 	/** Active workers currently holding durable capacity leases on this node. */
 	activeWorkers: number;
-	/** Most recent heartbeat, finished run, or passing preflight timestamp for this node. */
+	/** Most recent passing preflight, online transition, or alive heartbeat timestamp for this node. */
 	lastSeenAt: string | null;
 	record: FleetPreflightRecord | null;
 }
 
-const NODE_OFFLINE_RUN_THRESHOLD = 2;
-
-function isChannelFailureRun(run: RunEnvelope): boolean {
-	if (run.outcome === "stalled" || run.outcome === "spawn_failed" || run.status === "dead") return true;
-	const detail = run.outcomeDetail ?? "";
-	return /SSH (?:link|connection) to remote node/u.test(detail);
-}
-
-function newestIso(...values: Array<string | null | undefined>): string | null {
+function newestIso(values: Iterable<string | null | undefined>): string | null {
 	let best: string | null = null;
 	let bestMs = Number.NEGATIVE_INFINITY;
 	for (const value of values) {
@@ -57,55 +49,63 @@ function newestIso(...values: Array<string | null | undefined>): string | null {
 	return best;
 }
 
-function safeReadRuns(): ReadonlyArray<RunEnvelope> {
+function readNodeHealthEvents(): ReadonlyArray<HostNodeHealthRecord> {
 	try {
-		return openRunRegistry().list();
+		return loadHostNodeHealthRecords(pancodeStateDir());
 	} catch {
+		// Unreadable or absent process telemetry journals degrade cleanly to preflight-only readiness.
 		return [];
 	}
 }
 
-export function activeNodeWorkers(nodeId: string): number {
-	return createNodeLeaseUsageReader({ now: Date.now })(nodeId);
+function readActiveLeaseNodes(): Readonly<Record<string, number>> {
+	try {
+		return capacityLeaseUsage().nodes;
+	} catch {
+		// Unreadable capacity-lease store falls back to zero active workers.
+		return {};
+	}
 }
 
-export function inspectFleetNodes(projectRoot = process.cwd()): FleetNodeInspection[] {
+export function inspectFleetNodes(
+	projectRoot = process.cwd(),
+	leaseNodes: Readonly<Record<string, number>> = readActiveLeaseNodes(),
+): FleetNodeInspection[] {
 	const records = readFleetPreflightRecords();
-	const usage = createNodeLeaseUsageReader({ now: Date.now });
-	const runs = safeReadRuns();
+	const healthEvents = readNodeHealthEvents();
 	const resolvedProject = resolve(projectRoot);
 	return readSettings().fleet.nodes.map((node) => {
 		const record = records.find((item) => item.nodeId === node.id && item.projectRoot === resolvedProject) ?? null;
 		const verdict = fleetPreflightVerdict(node, resolvedProject, records);
 		const age = record ? Date.now() - Date.parse(record.checkedAt) : null;
-		const activeWorkers = usage(node.id);
-		const nodeRuns = runs
-			.filter((run) => run.node?.id === node.id)
-			.sort(
-				(a, b) =>
-					Date.parse(b.endedAt ?? b.heartbeatAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.heartbeatAt ?? a.startedAt),
-			);
-		const lastSeenAt = newestIso(
-			record?.ok ? record.checkedAt : null,
-			...nodeRuns.map((run) =>
-				run.endedAt === null ? run.heartbeatAt : run.outcome === "succeeded" ? run.endedAt : null,
-			),
-		);
+		const activeWorkers = leaseNodes[node.id] ?? 0;
+		let latestState: Extract<HostNodeHealthRecord, { k: "node.state_changed" }> | null = null;
+		const seenStamps: Array<string | null | undefined> = [record?.ok ? record.checkedAt : null];
+		for (const entry of healthEvents) {
+			if (entry.k === "node.state_changed" && entry.data.nodeId === node.id) {
+				latestState = entry;
+				if (entry.data.state === "online") seenStamps.push(entry.t);
+			} else if (entry.k === "run.heartbeat_changed" && entry.data.nodeId === node.id && entry.data.status === "alive") {
+				seenStamps.push(entry.data.heartbeatAt ?? entry.t);
+			}
+		}
 		const checkedMs = record?.ok ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
-		const recentTerminal = nodeRuns.filter((run) => run.endedAt !== null && Date.parse(run.endedAt) > checkedMs);
-		const offlineByRuns =
-			recentTerminal.length >= NODE_OFFLINE_RUN_THRESHOLD &&
-			recentTerminal.slice(0, NODE_OFFLINE_RUN_THRESHOLD).every(isChannelFailureRun);
-		const readiness: FleetNodeReadiness = offlineByRuns
-			? "offline"
-			: verdict.ok
-				? "ready for this project"
-				: record === null
-					? "not checked"
-					: "needs attention";
-		const reason = offlineByRuns
-			? `last ${NODE_OFFLINE_RUN_THRESHOLD} runs failed on node channel or heartbeat; run 'pancode fleet nodes test ${node.id} --record'`
-			: verdict.reason;
+		const offlineState =
+			latestState !== null && latestState.data.state === "offline" && Date.parse(latestState.t) > checkedMs
+				? latestState
+				: null;
+		const readiness: FleetNodeReadiness =
+			offlineState !== null
+				? "offline"
+				: verdict.ok
+					? "ready for this project"
+					: record === null
+						? "not checked"
+						: "needs attention";
+		const reason =
+			offlineState !== null
+				? (offlineState.data.reason ?? `classified offline; run 'pancode fleet nodes test ${node.id} --record'`)
+				: verdict.reason;
 		return {
 			node,
 			record,
@@ -113,7 +113,7 @@ export function inspectFleetNodes(projectRoot = process.cwd()): FleetNodeInspect
 			checkedAt: record?.checkedAt ?? null,
 			ageMs: age !== null && Number.isFinite(age) ? Math.max(0, age) : null,
 			activeWorkers,
-			lastSeenAt,
+			lastSeenAt: newestIso(seenStamps),
 			readiness,
 		};
 	});

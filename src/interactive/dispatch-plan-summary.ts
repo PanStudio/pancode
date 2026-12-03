@@ -210,7 +210,7 @@ function headlineNamesTask(summary: PlanSummary): boolean {
 export function planRoute(member: PlanMember): string {
 	const remoteNode =
 		member.node !== null && member.node !== "local"
-			? `node ${member.node}${member.nodeHost !== null ? ` (${member.nodeHost})` : ""}`
+			? `node ${member.node}${member.nodeHost !== null && member.nodeHost !== member.node ? ` (${member.nodeHost})` : ""}`
 			: null;
 	return [member.connection, member.model, remoteNode]
 		.filter((part): part is string => part !== null)

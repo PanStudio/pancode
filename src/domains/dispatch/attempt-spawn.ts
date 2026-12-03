@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { hostname } from "node:os";
+import { resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -17,11 +17,13 @@ import { telemetryRunDirectory } from "../telemetry/index.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { LOCAL_RUN_NODE } from "./bundle-support.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
+import { readFleetPreflightRecords } from "./fleet-preflight.js";
 import { workerIsolationSpawn } from "./model-route-binding.js";
 import {
 	claimSharedPrefix,
@@ -43,42 +45,36 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
 
-/** Normalize a hostname for loopback mismatch detection (lowercase, strip domain suffix). */
-function shortHost(value: string): string {
-	const trimmed = value.trim().toLowerCase();
-	const dot = trimmed.indexOf(".");
-	return dot > 0 ? trimmed.slice(0, dot) : trimmed;
-}
-
-function isLoopbackHost(host: string | undefined): boolean {
-	if (!host) return false;
-	const lower = host.trim().toLowerCase();
-	return lower === "localhost" || lower === "::1" || lower === "127.0.0.1" || lower.startsWith("127.");
-}
-
-/** Merge the worker's attested hostname onto its placement identity and flag an SSH local-loopback mismatch. */
-export function mergeAttestedNodeHost(
+/** Merge the worker's attested host (display only) and machine-id mismatch against preflight onto `node`. */
+export function resolveAttestedNode(
 	node: RunNodeIdentity,
-	attestedHost: string,
-	localHost: string = hostname(),
+	attestation: { host: string; machine?: string },
+	recordedMachine: string | null,
 ): RunNodeIdentity {
-	const cleaned = attestedHost.trim();
+	const cleaned = attestation.host.trim().slice(0, 256);
 	if (cleaned.length === 0) return node;
-	let hostMismatch: string | undefined;
-	if (
+	const hostMismatch =
 		node.kind === "ssh" &&
-		node.host !== undefined &&
-		!isLoopbackHost(node.host) &&
-		shortHost(cleaned) === shortHost(localHost) &&
-		shortHost(node.host) !== shortHost(localHost)
-	) {
-		hostMismatch = `worker attested local host '${cleaned}' for SSH node '${node.id}' (${node.host})`;
-	}
+		recordedMachine !== null &&
+		attestation.machine !== undefined &&
+		attestation.machine !== recordedMachine;
 	return {
 		...node,
 		attestedHost: cleaned,
-		...(hostMismatch !== undefined ? { hostMismatch } : {}),
+		...(hostMismatch ? { hostMismatch: true } : {}),
 	};
+}
+
+function preflightMachineForNode(nodeId: string, projectRoot: string): string | null {
+	try {
+		const records = readFleetPreflightRecords();
+		const exact = records.find((item) => item.nodeId === nodeId && item.projectRoot === projectRoot && item.ok);
+		const fallback = exact ?? records.find((item) => item.nodeId === nodeId && item.ok);
+		return fallback?.machine ?? null;
+	} catch {
+		// Unreadable preflight store skips mismatch detection rather than blocking a live worker.
+		return null;
+	}
 }
 
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
@@ -132,18 +128,17 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		}
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
+		attempt.node = placement?.node ?? LOCAL_RUN_NODE;
+		const projectRoot = resolve(req.taskWorktree?.root ?? lifecycle.cwd);
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
 			monotonicNow,
 			onModelLoaded,
-			onAnnounce: (attestation: { host: string }) => {
-				const baseNode = placement?.node ?? { id: "local", kind: "local" as const };
-				const merged = mergeAttestedNodeHost(baseNode, attestation.host);
-				attempt.attestedNode = {
-					host: merged.attestedHost ?? attestation.host,
-					...(merged.hostMismatch !== undefined ? { mismatch: merged.hostMismatch } : {}),
-				};
+			onAnnounce: (attestation: { host: string; machine?: string }) => {
+				const recordedMachine = attempt.node.kind === "ssh" ? preflightMachineForNode(attempt.node.id, projectRoot) : null;
+				const merged = resolveAttestedNode(attempt.node, attestation, recordedMachine);
+				attempt.node = merged;
 				const runId = attempt.envelope?.id;
 				if (runId !== undefined) {
 					const active = rt.runs.active.get(runId);

@@ -213,7 +213,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		// The detail names the dispatch runs whose record grounded the verdict: run ids and agent names.
 		verification: { ...keep("state", "basis"), detail: "withhold" },
 		identity: { host: "host", user: "user" },
-		node: { id: "host", kind: "keep", host: "host", attestedHost: "host", hostMismatch: "withhold" },
+		node: { id: "host", kind: "keep", host: "host", attestedHost: "host", hostMismatch: "keep" },
 		reroutes: { attempt: "keep", fromNode: "host", toNode: "host", reason: "withhold" },
 		route: { runtimeKind: "keep", runtimeId: "runtime", connectionId: "model-id", wireModelId: "model-id" },
 		routeDecision: {
