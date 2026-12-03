@@ -13,6 +13,7 @@ import {
 import { delimiter, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import {
+	attributeCommitMessage,
 	type CommitAttributionEvidence,
 	decisionTrailerRefs,
 	humanCoAuthorTrailer,
@@ -1016,16 +1017,36 @@ export function resolvePancodeCommitAuthorship(
 
 /**
  * Authorship for a commit PanCode makes in process when it lands dispatched work
- * (task worktree commits and merges, `fleet land`). Those commits are
- * autonomous wherever the host runs, so only attribution being enabled and
- * the setting being `auto` are consulted.
+ * (task worktree commits and merges, `fleet land`). Only autonomous runs
+ * (headless, worker, scheduled job) author as PanCode under `auto`; interactive
+ * landings keep the operator as author with PanCode trailers.
  */
 export function autonomousLandAuthorship(
 	cwd: string,
 	source: NodeJS.ProcessEnv = process.env,
 ): PancodeCommitAuthorship | null {
-	if (!gitCommitAttributionEnabled(source) || gitCommitAuthorSetting(source) !== "auto") return null;
+	if (!gitCommitAttributionEnabled(source) || autonomousCommitAuthor(source) !== "pancode") return null;
 	return resolvePancodeCommitAuthorship(cwd, source);
+}
+
+/**
+ * Attribute a commit message produced by an in-process land path (which bypasses
+ * the managed commit-msg hook). Autonomous landings under `auto` author as
+ * PanCode with the human co-author; interactive or `human` landings keep the
+ * operator as author and carry PanCode's Assisted-by and Co-authored-by trailers
+ * when attribution is enabled.
+ */
+export function attributeLandCommitMessage(
+	message: string,
+	authorship: PancodeCommitAuthorship | null,
+	source: NodeJS.ProcessEnv = process.env,
+): string {
+	if (authorship !== null) return attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human });
+	return attributeCommitMessage(
+		message,
+		{ materiallyAssisted: true, materiallyAuthored: true },
+		gitCommitAttributionEnabled(source),
+	);
 }
 
 function applyPancodeAuthor(env: NodeJS.ProcessEnv, authorship: PancodeCommitAuthorship): void {
