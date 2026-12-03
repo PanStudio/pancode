@@ -132,14 +132,15 @@ function reducer(start = 1_000_000) {
 	};
 }
 
-function waitingOnModel(machine: ReturnType<typeof reducer>): void {
+function waitingOnModel() {
+	const machine = reducer();
 	machine.apply({ type: "agent_start" });
 	machine.apply({ type: "turn_start" });
+	return machine;
 }
 
 test("an open approval stays human-owned past the stuck threshold and the clock restarts when it resolves", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	machine.apply({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } });
 	machine.apply({ type: "overlay_push", overlay: "tool_blocked" });
 	const held = machine.advance(STUCK_AFTER_MS + 20_000);
@@ -154,8 +155,7 @@ test("an open approval stays human-owned past the stuck threshold and the clock 
 });
 
 test("an open interview stays human-owned past the stuck threshold and the wait is the operator's, not the turn's", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	machine.apply({ type: "tool_execution_start", toolCallId: "c1", toolName: "ask_user", args: {} });
 	const held = machine.advance(STUCK_AFTER_MS + 20_000);
 	strictEqual(held.phase, "tool_running");
@@ -167,20 +167,21 @@ test("an open interview stays human-owned past the stuck threshold and the wait 
 });
 
 test("a model that goes silent with nobody waiting still reaches stuck", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	strictEqual(machine.advance(STUCK_AFTER_MS + 1_000).phase, "stuck");
+});
+
+const overloaded = () => ({
+	role: "assistant",
+	content: [],
+	stopReason: "error",
+	errorMessage: '503: {"message":"overloaded"}',
+	usage: { input: 0, output: 0, totalTokens: 0 },
 });
 
 function failedAttempt(attempt: number) {
 	const retryPending = { attempt, maxAttempts: 3 };
-	const message = {
-		role: "assistant",
-		content: [],
-		stopReason: "error",
-		errorMessage: '503: {"message":"overloaded"}',
-		usage: { input: 0, output: 0, totalTokens: 0 },
-	};
+	const message = overloaded();
 	return [
 		{ type: "message_start", message },
 		{ type: "message_end", message, retryPending },
@@ -192,12 +193,25 @@ function failedAttempt(attempt: number) {
 	] as const;
 }
 
+const answerMessage = (text: string) => ({
+	role: "assistant",
+	content: [{ type: "text", text }],
+	stopReason: "stop",
+	usage: { input: 1, output: 1, totalTokens: 2 },
+});
+
 const retrying = (attempt: number) => ({
 	type: "retry_status",
 	status: { phase: "retrying", attempt, maxAttempts: 3 },
 });
 const screen = (panel: ReturnType<typeof createChatPanel>): string =>
 	panel.render(100).map(stripTerminalSequences).join("\n");
+
+function settleMessage(panel: ReturnType<typeof createChatPanel>, message: object) {
+	panel.applyEvent({ type: "message_start", message } as never);
+	panel.applyEvent({ type: "message_end", message } as never);
+	panel.applyEvent({ type: "agent_end", messages: [message] } as never);
+}
 
 test("a retry backoff stays retrying with no failed receipt until exhaustion", () => {
 	const machine = reducer();
@@ -225,13 +239,7 @@ test("a retry backoff stays retrying with no failed receipt until exhaustion", (
 	both({ type: "agent_start" });
 	doesNotMatch(screen(panel), /Failed|✗|\[error\]/u);
 
-	const last = {
-		role: "assistant",
-		content: [],
-		stopReason: "error",
-		errorMessage: '503: {"message":"overloaded"}',
-		usage: { input: 0, output: 0, totalTokens: 0 },
-	};
+	const last = overloaded();
 	both({ type: "message_start", message: last });
 	both({ type: "message_end", message: last });
 	both({ type: "agent_end", messages: [last] });
@@ -254,15 +262,8 @@ test("a retried run recovers into one receipt that notes the retries", () => {
 	now += 8_000;
 	panel.applyEvent(retrying(1) as never);
 	panel.applyEvent({ type: "agent_start" } as never);
-	const answer = {
-		role: "assistant",
-		content: [{ type: "text", text: "Recovered answer." }],
-		stopReason: "stop",
-		usage: { input: 1, output: 1, totalTokens: 2 },
-	};
-	panel.applyEvent({ type: "message_start", message: answer } as never);
-	panel.applyEvent({ type: "message_end", message: answer } as never);
-	panel.applyEvent({ type: "agent_end", messages: [answer] } as never);
+	const answer = answerMessage("Recovered answer.");
+	settleMessage(panel, answer);
 	panel.applyEvent({ type: "retry_status", status: { phase: "recovered", attempt: 1, maxAttempts: 3 } } as never);
 	const output = screen(panel);
 	strictEqual((output.match(/✓ Done/gu) ?? []).length, 1);
@@ -276,12 +277,7 @@ test("Esc during a first-token wait puts the receipt under the cancelled prompt 
 	const panel = createChatPanel({ now: () => now });
 	panel.appendUser("first prompt");
 	panel.applyEvent({ type: "agent_start" } as never);
-	const answer = {
-		role: "assistant",
-		content: [{ type: "text", text: "First answer." }],
-		stopReason: "stop",
-		usage: { input: 1, output: 1, totalTokens: 2 },
-	};
+	const answer = answerMessage("First answer.");
 	panel.applyEvent({ type: "message_end", message: answer } as never);
 	now += 3_000;
 	panel.applyEvent({ type: "agent_end", messages: [answer] } as never);
@@ -308,8 +304,7 @@ test("Esc during a first-token wait puts the receipt under the cancelled prompt 
 });
 
 test("a backoff longer than the stuck threshold is PanCode's own countdown and never reads as silence", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	machine.apply({
 		type: "retry_status",
 		status: { phase: "scheduled", attempt: 1, maxAttempts: 3, delayMs: STUCK_AFTER_MS * 2 },
@@ -341,43 +336,12 @@ test("reasoning a target's history dropped replays as streamed and not kept, wit
 		content: [{ type: "thinking", thinking: "[Reasoning redacted]", redacted: true }, ...message.content],
 		pancodeReasoningNotRetained: undefined,
 	};
-	redacted.applyEvent({ type: "message_start", message: hidden } as never);
-	redacted.applyEvent({ type: "message_end", message: hidden } as never);
-	redacted.applyEvent({ type: "agent_end", messages: [hidden] } as never);
+	settleMessage(redacted, hidden);
 	match(screen(redacted), /│ Thinking · hidden by provider\n/u);
 	doesNotMatch(screen(redacted), /Reasoning redacted|Thinking · \/view/u);
 });
 
-test("auth dialog strips terminal escape sequences and control characters from sign-in URLs and user codes (C377)", async () => {
-	const { dockTop } = await import("../../src/interactive/dock.js");
-	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
-	const stubTui = {
-		terminal: { columns: 100, rows: 30, write() {} },
-		requestRender() {},
-		showOverlay: () => ({ hide() {}, setHidden() {}, isHidden: () => false }),
-	} as never;
-	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
-	try {
-		dialog.controller.setLines([
-			"Open: https://auth.example.com/device\x1b]52;c;AAAA\x07\x07?step=1",
-			"Enter code: ABCD\x1b[2J-1234\x07\x9b31m",
-			"\x1b]0;pwned\x07Complete sign-in\r\nfake",
-		]);
-		const frame = dockTop(stubTui)?.frame;
-		ok(frame);
-		const raw = frame.renderDockBody(96, 20).join("\n");
-		doesNotMatch(raw, /\]52;|\]0;|\[2J/u);
-		ok(!raw.includes("\x07") && !raw.includes("\x9b") && !raw.includes("\r"));
-		const plain = stripTerminalSequences(raw);
-		match(plain, /https:\/\/auth\.example\.com\/device\?step=1/u);
-		match(plain, /ABCD-1234/u);
-		doesNotMatch(plain, /pwned/u);
-	} finally {
-		dialog.handle.hide();
-	}
-});
-
-test("device-code auth dialog confirms browser open and code copy on Enter per provider flags, once, and stays idle with none set (C339)", async () => {
+async function authDialog(t: TestContext, title: string) {
 	const { dockTop } = await import("../../src/interactive/dock.js");
 	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
 	let overlayInput: ((data: string) => void) | undefined;
@@ -389,175 +353,138 @@ test("device-code auth dialog confirms browser open and code copy on Enter per p
 			return { hide() {}, setHidden() {}, isHidden: () => false };
 		},
 	} as never;
-	const dialog = openAuthDialog(stubTui, "Connect codex", () => {});
-	try {
-		const frame = dockTop(stubTui)?.frame;
-		ok(frame);
-		ok(overlayInput);
-		const opened: string[] = [];
-		const copied: string[] = [];
-		const renderPlain = () =>
-			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
+	const dialog = openAuthDialog(stubTui, title, () => {});
+	t.after(() => dialog.handle.hide());
+	const frame = dockTop(stubTui)?.frame;
+	ok(frame);
+	ok(overlayInput);
+	const renderPlain = () =>
+		stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
+	return { controller: dialog.controller, frame, overlayInput, renderPlain };
+}
 
-		// Both flags set: hint names both, Enter triggers each once.
-		dialog.controller.setLines(["Open: https://auth.example.com/device", "Enter code: ABCD-1234"]);
-		dialog.controller.setDeviceCodeAction?.({
-			verificationUri: "https://auth.example.com/device",
-			userCode: "ABCD-1234",
-			openBrowserOnConfirm: true,
-			copyCodeOnConfirm: true,
-			openBrowser: (url) => opened.push(url),
-			copyText: async (text) => {
-				copied.push(text);
-				return true;
-			},
-		});
-		match(renderPlain(), /\[Enter\] open browser & copy code/u);
-		overlayInput("\r");
-		overlayInput("\r");
-		await Promise.resolve();
-		strictEqual(opened.length, 1);
-		strictEqual(opened[0], "https://auth.example.com/device");
-		strictEqual(copied.length, 1);
-		strictEqual(copied[0], "ABCD-1234");
-		doesNotMatch(renderPlain(), /\[Enter\]/u);
-
-		// Browser only:
-		dialog.controller.setDeviceCodeAction?.({
-			verificationUri: "https://auth.example.com/browser-only",
-			userCode: "ONLY-BROW",
-			openBrowserOnConfirm: true,
-			copyCodeOnConfirm: false,
-			openBrowser: (url) => opened.push(url),
-			copyText: async (text) => {
-				copied.push(text);
-				return true;
-			},
-		});
-		match(renderPlain(), /\[Enter\] open browser\b/u);
-		doesNotMatch(renderPlain(), /copy code/u);
-		overlayInput("\r");
-		strictEqual(opened.length, 2);
-		strictEqual(copied.length, 1);
-
-		// Copy only:
-		dialog.controller.setDeviceCodeAction?.({
-			verificationUri: "https://auth.example.com/copy-only",
-			userCode: "ONLY-COPY",
-			openBrowserOnConfirm: false,
-			copyCodeOnConfirm: true,
-			openBrowser: (url) => opened.push(url),
-			copyText: async (text) => {
-				copied.push(text);
-				return true;
-			},
-		});
-		match(renderPlain(), /\[Enter\] copy code\b/u);
-		doesNotMatch(renderPlain(), /open browser/u);
-		overlayInput("\r");
-		await Promise.resolve();
-		strictEqual(opened.length, 2);
-		strictEqual(copied.length, 2);
-		strictEqual(copied[1], "ONLY-COPY");
-
-		// Neither flag set (omitted or false): no Enter hint, no action.
-		dialog.controller.setDeviceCodeAction?.({
-			verificationUri: "https://auth.example.com/none",
-			userCode: "NONE-0000",
-			openBrowser: (url) => opened.push(url),
-			copyText: async (text) => {
-				copied.push(text);
-				return true;
-			},
-		});
-		doesNotMatch(renderPlain(), /\[Enter\]/u);
-		overlayInput("\r");
-		strictEqual(opened.length, 2);
-		strictEqual(copied.length, 2);
-
-		// Prompt open suppresses device-code Enter action.
-		dialog.controller.setDeviceCodeAction?.({
-			verificationUri: "https://auth.example.com/prompted",
-			userCode: "PROM-0000",
-			openBrowserOnConfirm: true,
-			copyCodeOnConfirm: true,
-			openBrowser: (url) => opened.push(url),
-			copyText: async (text) => {
-				copied.push(text);
-				return true;
-			},
-		});
-		const pending = dialog.controller.prompt("Verification code");
-		match(renderPlain(), /\[Enter\] submit/u);
-		overlayInput("\r");
-		strictEqual(await pending, "");
-		strictEqual(opened.length, 2);
-		strictEqual(copied.length, 2);
-	} finally {
-		dialog.handle.hide();
-	}
+test("auth dialog strips terminal escape sequences and control characters from sign-in URLs and user codes (C377)", async (t) => {
+	const { controller, frame } = await authDialog(t, "Connect codex");
+	controller.setLines([
+		"Open: https://auth.example.com/device\x1b]52;c;AAAA\x07\x07?step=1",
+		"Enter code: ABCD\x1b[2J-1234\x07\x9b31m",
+		"\x1b]0;pwned\x07Complete sign-in\r\nfake",
+	]);
+	const raw = frame.renderDockBody(96, 20).join("\n");
+	doesNotMatch(raw, /\]52;|\]0;|\[2J/u);
+	ok(!raw.includes("\x07") && !raw.includes("\x9b") && !raw.includes("\r"));
+	const plain = stripTerminalSequences(raw);
+	match(plain, /https:\/\/auth\.example\.com\/device\?step=1/u);
+	match(plain, /ABCD-1234/u);
+	doesNotMatch(plain, /pwned/u);
 });
 
-test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and shows the hint only while a URL is shown (C728)", async () => {
-	const { dockTop } = await import("../../src/interactive/dock.js");
-	const { openAuthDialog } = await import("../../src/interactive/overlays/auth-dialog.js");
-	let overlayInput: ((data: string) => void) | undefined;
-	const stubTui = {
-		terminal: { columns: 100, rows: 30, write() {} },
-		requestRender() {},
-		showOverlay: (component: { handleInput?: (data: string) => void }) => {
-			overlayInput = (data) => component.handleInput?.(data);
-			return { hide() {}, setHidden() {}, isHidden: () => false };
-		},
-	} as never;
-	const dialog = openAuthDialog(stubTui, "Connect anthropic", () => {});
-	try {
-		const frame = dockTop(stubTui)?.frame;
-		ok(frame);
-		ok(overlayInput);
-		const copied: string[] = [];
-		const renderPlain = () =>
-			stripTerminalSequences([...frame.renderDockBody(96, 20), frame.dockHint(96) ?? ""].join("\n"));
-
-		// No URL shown yet: no Ctrl+X hint and Ctrl+X does nothing.
-		dialog.controller.setLines(["Connection: anthropic", "Starting authorization flow..."]);
-		doesNotMatch(renderPlain(), /Ctrl\+X/u);
-		overlayInput("\x18");
-		strictEqual(copied.length, 0);
-
-		// Sign-in URL shown: footer shows Ctrl+X copy URL and Ctrl+X copies it.
-		dialog.controller.setLines(["Open: https://auth.example.com/authorize?state=1"]);
-		dialog.controller.setAuthUrl?.("https://auth.example.com/authorize?state=1", {
+test("device-code auth dialog confirms browser open and code copy on Enter per provider flags, once, and stays idle with none set (C339)", async (t) => {
+	const { controller, renderPlain, overlayInput } = await authDialog(t, "Connect codex");
+	const opened: string[] = [];
+	const copied: string[] = [];
+	const setAction = (
+		path: string,
+		userCode: string,
+		flags: { openBrowserOnConfirm?: boolean; copyCodeOnConfirm?: boolean } = {},
+	) =>
+		controller.setDeviceCodeAction?.({
+			verificationUri: `https://auth.example.com/${path}`,
+			userCode,
+			...flags,
+			openBrowser: (url) => opened.push(url),
 			copyText: async (text) => {
 				copied.push(text);
 				return true;
 			},
 		});
-		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
-		overlayInput("\x18");
-		await Promise.resolve();
-		strictEqual(copied.length, 1);
-		strictEqual(copied[0], "https://auth.example.com/authorize?state=1");
-		match(renderPlain(), /Sign-in URL copied to clipboard/u);
+	// Both flags set: hint names both, Enter triggers each once.
+	controller.setLines(["Open: https://auth.example.com/device", "Enter code: ABCD-1234"]);
+	setAction("device", "ABCD-1234", { openBrowserOnConfirm: true, copyCodeOnConfirm: true });
+	match(renderPlain(), /\[Enter\] open browser & copy code/u);
+	overlayInput("\r");
+	overlayInput("\r");
+	await Promise.resolve();
+	strictEqual(opened.length, 1);
+	strictEqual(opened[0], "https://auth.example.com/device");
+	strictEqual(copied.length, 1);
+	strictEqual(copied[0], "ABCD-1234");
+	doesNotMatch(renderPlain(), /\[Enter\]/u);
 
-		// Still works when manual code prompt is open.
-		const pending = dialog.controller.prompt("Verification code");
-		match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
-		overlayInput("\x18");
-		await Promise.resolve();
-		strictEqual(copied.length, 2);
-		overlayInput("\r");
-		strictEqual(await pending, "");
+	// Browser only:
+	setAction("browser-only", "ONLY-BROW", { openBrowserOnConfirm: true, copyCodeOnConfirm: false });
+	match(renderPlain(), /\[Enter\] open browser\b/u);
+	doesNotMatch(renderPlain(), /copy code/u);
+	overlayInput("\r");
+	strictEqual(opened.length, 2);
+	strictEqual(copied.length, 1);
 
-		// Clearing the URL removes the hint and makes Ctrl+X a no-op.
-		dialog.controller.setAuthUrl?.(null);
-		doesNotMatch(renderPlain(), /Ctrl\+X/u);
-		overlayInput("\x18");
-		await Promise.resolve();
-		strictEqual(copied.length, 2);
-	} finally {
-		dialog.handle.hide();
-	}
+	// Copy only:
+	setAction("copy-only", "ONLY-COPY", { openBrowserOnConfirm: false, copyCodeOnConfirm: true });
+	match(renderPlain(), /\[Enter\] copy code\b/u);
+	doesNotMatch(renderPlain(), /open browser/u);
+	overlayInput("\r");
+	await Promise.resolve();
+	strictEqual(opened.length, 2);
+	strictEqual(copied.length, 2);
+	strictEqual(copied[1], "ONLY-COPY");
+
+	// Neither flag set (omitted or false): no Enter hint, no action.
+	setAction("none", "NONE-0000");
+	doesNotMatch(renderPlain(), /\[Enter\]/u);
+	overlayInput("\r");
+	strictEqual(opened.length, 2);
+	strictEqual(copied.length, 2);
+
+	// Prompt open suppresses device-code Enter action.
+	setAction("prompted", "PROM-0000", { openBrowserOnConfirm: true, copyCodeOnConfirm: true });
+	const pending = controller.prompt("Verification code");
+	match(renderPlain(), /\[Enter\] submit/u);
+	overlayInput("\r");
+	strictEqual(await pending, "");
+	strictEqual(opened.length, 2);
+	strictEqual(copied.length, 2);
+});
+
+test("auth dialog copies the displayed sign-in or verification URL on Ctrl+X and shows the hint only while a URL is shown (C728)", async (t) => {
+	const { controller, renderPlain, overlayInput } = await authDialog(t, "Connect anthropic");
+	const copied: string[] = [];
+	// No URL shown yet: no Ctrl+X hint and Ctrl+X does nothing.
+	controller.setLines(["Connection: anthropic", "Starting authorization flow..."]);
+	doesNotMatch(renderPlain(), /Ctrl\+X/u);
+	overlayInput("\x18");
+	strictEqual(copied.length, 0);
+
+	// Sign-in URL shown: footer shows Ctrl+X copy URL and Ctrl+X copies it.
+	controller.setLines(["Open: https://auth.example.com/authorize?state=1"]);
+	controller.setAuthUrl?.("https://auth.example.com/authorize?state=1", {
+		copyText: async (text) => {
+			copied.push(text);
+			return true;
+		},
+	});
+	match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+	overlayInput("\x18");
+	await Promise.resolve();
+	strictEqual(copied.length, 1);
+	strictEqual(copied[0], "https://auth.example.com/authorize?state=1");
+	match(renderPlain(), /Sign-in URL copied to clipboard/u);
+
+	// Still works when manual code prompt is open.
+	const pending = controller.prompt("Verification code");
+	match(renderPlain(), /\[Ctrl\+X\] copy URL/u);
+	overlayInput("\x18");
+	await Promise.resolve();
+	strictEqual(copied.length, 2);
+	overlayInput("\r");
+	strictEqual(await pending, "");
+
+	// Clearing the URL removes the hint and makes Ctrl+X a no-op.
+	controller.setAuthUrl?.(null);
+	doesNotMatch(renderPlain(), /Ctrl\+X/u);
+	overlayInput("\x18");
+	await Promise.resolve();
+	strictEqual(copied.length, 2);
 });
 
 test("a reply the provider sent only as a summary reads as the answer, with the summary noted on the reasoning rail", () => {
@@ -573,9 +500,7 @@ test("a reply the provider sent only as a summary reads as the answer, with the 
 		stopReason: "toolUse",
 		usage: { input: 1, output: 1, totalTokens: 2 },
 	};
-	panel.applyEvent({ type: "message_start", message } as never);
-	panel.applyEvent({ type: "message_end", message } as never);
-	panel.applyEvent({ type: "agent_end", messages: [message] } as never);
+	settleMessage(panel, message);
 	const rendered = screen(panel);
 	const note = rendered.indexOf("│ Thinking · summarized by provider\n");
 	ok(note >= 0, rendered);
@@ -586,12 +511,7 @@ test("a reply the provider sent only as a summary reads as the answer, with the 
 test("a replayed receipt splits work from the operator wait the live run recorded", () => {
 	const panel = createChatPanel();
 	panel.appendUser("question");
-	const message = {
-		role: "assistant",
-		content: [{ type: "text", text: "Answer." }],
-		stopReason: "stop",
-		usage: { input: 1, output: 1, totalTokens: 2 },
-	};
+	const message = answerMessage("Answer.");
 	panel.applyEvent({ type: "message_start", message } as never);
 	panel.applyEvent({ type: "message_end", message } as never);
 	panel.applyEvent({
@@ -620,8 +540,7 @@ test("a cold load keeps its admission start timestamp and closes cleanly when ad
 });
 
 test("a reconcile that holds a request past the stuck threshold is not silence", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	const facts: ModelRequestFacts = {
 		sentAt: machine.now(),
 		firstByteAt: null,
@@ -700,6 +619,18 @@ test("a reconcile reports the switch it makes and the restore a failed load forc
 	);
 });
 
+function approvalView(extra: Partial<ApprovalRequestView> = {}): ApprovalRequestView {
+	return {
+		requestId: "req",
+		tool: "bash",
+		actionClass: "execute",
+		axis: { kind: "autonomy", level: "default" },
+		origin: { kind: "main" },
+		reason: "bash needs approval",
+		...extra,
+	};
+}
+
 test("an outward call is not titled a workspace action", () => {
 	const decision = (exposure?: "outward"): SafetyDecision =>
 		({
@@ -710,32 +641,18 @@ test("an outward call is not titled a workspace action", () => {
 	strictEqual(mainCallExposure(push, decision("outward")), "outward");
 	strictEqual(mainCallExposure({ tool: "bash", args: { command: "npm publish" } }, decision()), "outward");
 	strictEqual(mainCallExposure({ tool: "bash", args: { command: "npm test" } }, decision()), "local");
-	const view: ApprovalRequestView = {
-		requestId: "req",
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "autonomy", level: "default" },
-		origin: { kind: "main" },
-		exposure: "outward",
-		reason: "bash needs approval",
-	};
+	const view: ApprovalRequestView = approvalView({ exposure: "outward" });
 	const verdict = stripTerminalSequences(createPermissionOverlayBody(view).render(80)[1] ?? "");
 	match(verdict, /Panos wants to run a command\..*● high risk/u);
 	doesNotMatch(verdict, /in this workspace/u);
 });
 
 test("a 40x15 card shows the effect and every choice without scrolling, and leaves no label alone", () => {
-	const view: ApprovalRequestView = {
-		requestId: "req",
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "autonomy", level: "default" },
-		origin: { kind: "main" },
+	const view: ApprovalRequestView = approvalView({
 		exposure: "outward",
-		reason: "bash needs approval",
 		target: "git push origin main",
 		consequence: ["Publishes to origin"],
-	};
+	});
 	const body = createPermissionOverlayBody(
 		view,
 		undefined,
@@ -756,14 +673,7 @@ test("a 40x15 card shows the effect and every choice without scrolling, and leav
 });
 
 test("a worker card's stop does not promise to end a main turn that is not running", () => {
-	const view: ApprovalRequestView = {
-		requestId: "req",
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "autonomy", level: "default" },
-		origin: { kind: "worker", agentId: "coder", runId: "run" },
-		reason: "bash needs approval",
-	};
+	const view: ApprovalRequestView = approvalView({ origin: { kind: "worker", agentId: "coder", runId: "run" } });
 	const stopRow = (running: boolean): string => {
 		const body = createPermissionOverlayBody(view, undefined, undefined, undefined, undefined, () => running);
 		body.toggleTerms();
@@ -778,6 +688,28 @@ test("a worker card's stop does not promise to end a main turn that is not runni
 	doesNotMatch(stopRow(false), /\[Alt\+X\]/u);
 	match(stopRow(true), /\[Alt\+X\] deny and end turn\s+denies it and ends the main turn/u);
 });
+
+function retryHarness(
+	options: (state: ReturnType<typeof createTurnState>) => Pick<TurnRecoveryDeps, "retrySettings" | "applyRouteMove">,
+) {
+	const state = createTurnState();
+	const statuses: RetryStatusPayload[] = [];
+	const recovery = createTurnRecovery({
+		state,
+		isYolo: () => false,
+		turnIdentity: () => state,
+		persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
+		context: {} as unknown as TurnRecoveryDeps["context"],
+		...options(state),
+		markPersistedUserEcho: async (_text, prompt) => prompt(),
+		emitRetryStatus: (status) => {
+			statuses.push(status);
+		},
+		emitFailureMessage() {},
+		emitNotice() {},
+	});
+	return { state, statuses, recovery };
+}
 
 /** A chain of failures that each state their own wait, driven to its settle on a mocked clock. */
 async function statedWaitChain(c: TestContext, waitsSeconds: ReadonlyArray<number>) {
@@ -809,22 +741,9 @@ async function statedWaitChain(c: TestContext, waitsSeconds: ReadonlyArray<numbe
 			},
 		},
 	} as unknown as AgentRuntime;
-	const state = createTurnState();
-	const statuses: RetryStatusPayload[] = [];
-	const recovery = createTurnRecovery({
-		state,
-		isYolo: () => false,
-		turnIdentity: () => state,
-		persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
-		context: {} as unknown as TurnRecoveryDeps["context"],
+	const { state, statuses, recovery } = retryHarness(() => ({
 		retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, maxDelayMs: 5000 }),
-		markPersistedUserEcho: async (_text, prompt) => prompt(),
-		emitRetryStatus: (status) => {
-			statuses.push(status);
-		},
-		emitFailureMessage() {},
-		emitNotice() {},
-	});
+	}));
 	let done = false;
 	void recovery
 		.runTransientRetryChain(runtime, "request", {
@@ -905,20 +824,13 @@ test("the receipt keeps a provider's waits apart from retries", () => {
 	panel.appendUser("hello");
 	panel.applyEvent({ type: "agent_start" } as never);
 	for (const event of failedAttempt(1)) panel.applyEvent(event as never);
-	const answer = {
-		role: "assistant",
-		content: [{ type: "text", text: "Recovered answer." }],
-		stopReason: "stop",
-		usage: { input: 1, output: 1, totalTokens: 2 },
-	};
+	const answer = answerMessage("Recovered answer.");
 	panel.applyEvent({
 		type: "retry_status",
 		status: { phase: "retrying", attempt: 3, maxAttempts: 3, providerWaits: 2 },
 	} as never);
 	panel.applyEvent({ type: "agent_start" } as never);
-	panel.applyEvent({ type: "message_start", message: answer } as never);
-	panel.applyEvent({ type: "message_end", message: answer } as never);
-	panel.applyEvent({ type: "agent_end", messages: [answer] } as never);
+	settleMessage(panel, answer);
 	const output = screen(panel);
 	match(output, /2 provider waits, 1 retry/u);
 	doesNotMatch(output, /3 retries/u);
@@ -1022,9 +934,7 @@ test("a no-answer receipt says why, with or without usage, and never wears the g
 	const panel = createChatPanel({ now: () => 1_000 });
 	panel.appendUser("fix it");
 	panel.applyEvent({ type: "agent_start" } as never);
-	panel.applyEvent({ type: "message_start", message } as never);
-	panel.applyEvent({ type: "message_end", message } as never);
-	panel.applyEvent({ type: "agent_end", messages: [message] } as never);
+	settleMessage(panel, message);
 	const output = screen(panel);
 	doesNotMatch(output, /✓/u);
 	match(output, /No answer/u);
@@ -1365,14 +1275,7 @@ test("a worker's wait states when it ends, what happens then, and that it is hel
 });
 
 test("a worker card with a parent-owned window offers the hold, then says it is held and when it still ends", () => {
-	const view: ApprovalRequestView = {
-		requestId: "req",
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "autonomy", level: "default" },
-		origin: { kind: "worker", agentId: "coder", runId: "run" },
-		reason: "bash needs approval",
-	};
+	const view: ApprovalRequestView = approvalView({ origin: { kind: "worker", agentId: "coder", runId: "run" } });
 	const card = (
 		window: { remainingMs: number; held: boolean } | null,
 		seen: ApprovalRequestView = view,
@@ -1414,42 +1317,64 @@ test("a worker card with a parent-owned window offers the hold, then says it is 
 	match(card(null, view, true), /No key pauses this\./u, "a window inside the worker makes no promise a key can keep");
 });
 
-test("an approved worker shell call is not promised outside its sandbox: the card says writes there still fail", () => {
+function workerPermissions(dispatch: Parameters<typeof createOverlayPermissionLifecycle>[0]["dispatch"]) {
 	const bus = createTelemetryHub();
 	const views: ApprovalRequestView[] = [];
+	const readers: Array<() => { remainingMs: number; held: boolean } | null> = [];
+	const notices: string[] = [];
 	let state: OverlayState = "closed";
 	const lifecycle = createOverlayPermissionLifecycle({
 		bus,
-		dispatch: { workerRunShellConfined: (runId) => runId === "confined" },
+		dispatch,
 		getAutonomy: () => "default",
 		getOverlayState: () => state,
-		openPermissionOverlay: (view) => {
-			views.push(view);
+		openPermissionOverlay: (view, _inspect, _invocation, _advisory, _countdown, workerWindow) => {
+			if (state === "permission-confirm") return false;
 			state = "permission-confirm";
+			views.push(view);
+			if (workerWindow) readers.push(workerWindow);
 			return true;
 		},
 		closeOverlay: () => {
+			if (state !== "permission-confirm") return;
 			state = "closed";
 			lifecycle.onPermissionOverlayClosed();
 		},
-		appendNotice: () => {},
-		applyApprovalState: () => {},
-		requestRender: () => {},
-		stopActiveTurn: () => {},
+		appendNotice: (_level, text) => notices.push(text),
+		applyApprovalState() {},
+		requestRender() {},
+		stopActiveTurn() {},
 	});
-	const ask = (requestId: string, runId: string, tool: string): string => {
+	const ask = (
+		requestId: string,
+		runId: string,
+		tool = "bash",
+		extra: { actionClass?: "system_modify"; target?: string } = {},
+	) => {
 		bus.emit("approval.requested", {
 			tool,
-			actionClass: "system_modify",
+			actionClass: "execute",
 			requestId,
 			requestedBy: runId,
 			origin: `worker:${runId}`,
 			agentId: "coder",
-			target: "touch ../outside-a.txt",
 			timeoutMs: 120_000,
 			fallback: "deny",
 			escalation: true,
+			...extra,
 		});
+	};
+	return { bus, lifecycle, views, readers, notices, ask };
+}
+
+test("an approved worker shell call is not promised outside its sandbox: the card says writes there still fail", () => {
+	const {
+		lifecycle,
+		views,
+		ask: request,
+	} = workerPermissions({ workerRunShellConfined: (runId) => runId === "confined" });
+	const ask = (requestId: string, runId: string, tool: string): string => {
+		request(requestId, runId, tool, { actionClass: "system_modify", target: "touch ../outside-a.txt" });
 		lifecycle.cancel();
 		const view = views.at(-1);
 		if (view === undefined) throw new Error("no card opened");
@@ -1468,84 +1393,33 @@ test("an approved worker shell call is not promised outside its sandbox: the car
 });
 
 test("a key on a worker card holds that ask, restarts the ones queued behind it, and the expiry says it was held", () => {
-	const bus = createTelemetryHub();
 	const holds: string[] = [];
 	const restarts: string[] = [];
-	const notices: string[] = [];
+	const window = (remainingMs: number, ceilingRemainingMs: number) => ({
+		remainingMs,
+		ceilingRemainingMs,
+		held: false,
+		ceilingMs: 900_000,
+		fallback: "deny" as const,
+		decider: "operator" as const,
+	});
 	const windows = new Map([
-		[
-			"first",
-			{
-				held: false,
-				remainingMs: 100_000,
-				ceilingMs: 900_000,
-				ceilingRemainingMs: 880_000,
-				fallback: "deny" as const,
-				decider: "operator" as const,
-			},
-		],
-		[
-			"second",
-			{
-				held: false,
-				remainingMs: 90_000,
-				ceilingMs: 900_000,
-				ceilingRemainingMs: 870_000,
-				fallback: "deny" as const,
-				decider: "operator" as const,
-			},
-		],
+		["first", window(100_000, 880_000)],
+		["second", window(90_000, 870_000)],
 	]);
-	const readers: Array<() => { remainingMs: number; held: boolean } | null> = [];
-	let state: OverlayState = "closed";
-	const lifecycle = createOverlayPermissionLifecycle({
-		bus,
-		dispatch: {
-			workerPermissionWindow: (requestId) => windows.get(requestId) ?? null,
-			holdWorkerPermission: (requestId) => {
-				holds.push(requestId);
-				const window = windows.get(requestId);
-				if (window !== undefined) windows.set(requestId, { ...window, held: true });
-				return true;
-			},
-			restartWorkerPermission: (requestId) => {
-				restarts.push(requestId);
-				return true;
-			},
-		},
-		getAutonomy: () => "default",
-		getOverlayState: () => state,
-		openPermissionOverlay: (_view, _inspect, _invocation, _advisory, _countdown, workerWindow) => {
-			if (state === "permission-confirm") return false;
-			state = "permission-confirm";
-			if (workerWindow !== undefined) readers.push(workerWindow);
+	const { bus, lifecycle, ask, readers, notices } = workerPermissions({
+		workerPermissionWindow: (requestId) => windows.get(requestId) ?? null,
+		holdWorkerPermission: (requestId) => {
+			holds.push(requestId);
+			const window = windows.get(requestId);
+			if (window !== undefined) windows.set(requestId, { ...window, held: true });
 			return true;
 		},
-		closeOverlay: () => {
-			if (state !== "permission-confirm") return;
-			state = "closed";
-			lifecycle.onPermissionOverlayClosed();
+		restartWorkerPermission: (requestId) => {
+			restarts.push(requestId);
+			return true;
 		},
-		appendNotice: (_level, text) => {
-			notices.push(text);
-		},
-		applyApprovalState: () => {},
-		requestRender: () => {},
-		stopActiveTurn: () => {},
 	});
-	const ask = (requestId: string, runId: string): void => {
-		bus.emit("approval.requested", {
-			tool: "bash",
-			actionClass: "execute",
-			requestId,
-			requestedBy: runId,
-			origin: `worker:${runId}`,
-			agentId: "coder",
-			timeoutMs: 120_000,
-			fallback: "deny",
-			escalation: true,
-		});
-	};
 	ask("first", "run-a");
 	ask("second", "run-b");
 	deepStrictEqual(readers[0]?.(), { remainingMs: 100_000, held: false });
@@ -1565,56 +1439,24 @@ test("a key on a worker card holds that ask, restarts the ones queued behind it,
 });
 
 test("a session that no longer holds a worker's ask never answers it; the card returns when its holder is current", () => {
-	const bus = createTelemetryHub();
-	const notices: string[] = [];
-	const opened: string[] = [];
 	const answered: string[] = [];
-	// The fork session-f adopted the parent's ask (bt-11), so the parent, resumed, only sees it.
+	// The fork adopted the ask, so the parent, resumed, only sees it.
 	let current = "session-p";
-	let state: OverlayState = "closed";
-	const lifecycle = createOverlayPermissionLifecycle({
-		bus,
-		dispatch: {
-			workerPermissionRefusal: (runId) =>
-				current === "session-f"
-					? null
-					: `the ask is held by session session-f (run '${runId}'); only that session can answer it. /resume session-f to answer it`,
-			resolveWorkerPermission: (_runId, requestId, decision) => {
-				answered.push(`${requestId}:${decision}`);
-			},
+	const { bus, lifecycle, views, notices, ask } = workerPermissions({
+		workerPermissionRefusal: (runId) =>
+			current === "session-f"
+				? null
+				: `the ask is held by session session-f (run '${runId}'); only that session can answer it. /resume session-f to answer it`,
+		resolveWorkerPermission: (_runId, requestId, decision) => {
+			answered.push(`${requestId}:${decision}`);
 		},
-		getAutonomy: () => "default",
-		getOverlayState: () => state,
-		openPermissionOverlay: (view) => {
-			if (state === "permission-confirm") return false;
-			state = "permission-confirm";
-			opened.push(view.tool);
-			return true;
-		},
-		closeOverlay: () => {
-			if (state !== "permission-confirm") return;
-			state = "closed";
-			lifecycle.onPermissionOverlayClosed();
-		},
-		appendNotice: (_level, text) => {
-			notices.push(text);
-		},
-		applyApprovalState: () => {},
-		requestRender: () => {},
-		stopActiveTurn: () => {},
 	});
-	bus.emit("approval.requested", {
-		tool: "bash",
-		actionClass: "execute",
-		requestId: "ask-p",
-		requestedBy: "run-p",
-		origin: "worker:run-p",
-		agentId: "coder",
-		timeoutMs: 120_000,
-		fallback: "deny",
-		escalation: true,
-	});
-	deepStrictEqual(opened, [], "the parent's card never offers the ask the fork holds");
+	ask("ask-p", "run-p");
+	deepStrictEqual(
+		views.map((view) => view.tool),
+		[],
+		"the parent's card never offers the ask the fork holds",
+	);
 	strictEqual(notices.length, 1);
 	match(notices[0] ?? "", /coder's bash call needs approval, but the ask is held by session session-f \(run 'run-p'\)/u);
 	match(notices[0] ?? "", /\/resume session-f to answer it\. Unanswered, it is denied when its window ends\./u);
@@ -1623,7 +1465,11 @@ test("a session that no longer holds a worker's ask never answers it; the card r
 
 	current = "session-f";
 	bus.emit("session.reattached", { sessionId: "session-f", via: "resume", at: 0 } as never);
-	deepStrictEqual(opened, ["bash"], "the fork, current again, gets the card");
+	deepStrictEqual(
+		views.map((view) => view.tool),
+		["bash"],
+		"the fork, current again, gets the card",
+	);
 	lifecycle.confirm();
 	deepStrictEqual(answered, ["ask-p:approve"]);
 	lifecycle.dispose();
@@ -1708,30 +1554,17 @@ function movableLadder(retries: { enabled: boolean; maxRetries: number }) {
 			},
 		},
 	} as unknown as AgentRuntime;
-	const state = createTurnState();
-	const statuses: RetryStatusPayload[] = [];
 	const from = { connectionId: "a", modelId: "first" };
 	const to = { connectionId: "a", modelId: "second" };
 	let applied = 0;
-	const recovery = createTurnRecovery({
-		state,
-		isYolo: () => false,
-		turnIdentity: () => state,
-		persistence: { appendRetryStatus() {}, wasPersisted: () => true } as unknown as TurnRecoveryDeps["persistence"],
-		context: {} as unknown as TurnRecoveryDeps["context"],
+	const { state, statuses, recovery } = retryHarness((state) => ({
 		retrySettings: () => ({ ...DEFAULT_RETRY_SETTINGS, ...retries }),
 		applyRouteMove: async () => {
 			state.routeMove = null;
 			applied += 1;
 			return { from, to };
 		},
-		markPersistedUserEcho: async (_text, prompt) => prompt(),
-		emitRetryStatus: (status) => {
-			statuses.push(status);
-		},
-		emitFailureMessage() {},
-		emitNotice() {},
-	});
+	}));
 	return { recovery, runtime, state, statuses, sent: () => sent, applied: () => applied };
 }
 
@@ -2063,8 +1896,7 @@ test("a tool's run is not model silence: the next call's wait never counts from 
 });
 
 test("a quiet tool past the stuck threshold keeps its resume phase", () => {
-	const machine = reducer();
-	waitingOnModel(machine);
+	const machine = waitingOnModel();
 	machine.apply({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "sleep 300" } });
 	const quiet = machine.advance(STUCK_AFTER_MS + 1_000);
 	strictEqual(quiet.phase, "stuck");
@@ -2175,30 +2007,24 @@ test("a verify call naming an undeclared check ran nothing, so it seals no faili
 		typedValidationFactsFromVerifyCalls(stats, [{ check: "npm test", outcome: "unresolved" }], unchanged),
 		[],
 	);
-	const mixed = typedValidationFactsFromVerifyCalls(
-		stats,
-		[
-			{ check: "npm test", outcome: "unresolved" },
-			{ check: "test", outcome: "ok" },
-		],
-		unchanged,
-	);
-	deepStrictEqual(
-		mixed.map((fact) => fact.passed),
-		[true],
-	);
-	// A declared check that ran and failed still seals a failure.
-	deepStrictEqual(
-		typedValidationFactsFromVerifyCalls(
+	for (const [outcome, passed] of [
+		["ok", true],
+		["error", false],
+	] as const) {
+		const facts = typedValidationFactsFromVerifyCalls(
 			stats,
 			[
 				{ check: "npm test", outcome: "unresolved" },
-				{ check: "test", outcome: "error" },
+				{ check: "test", outcome },
 			],
 			unchanged,
-		).map((fact) => fact.passed),
-		[false],
-	);
+		);
+		deepStrictEqual(
+			facts.map((fact) => fact.passed),
+			[passed],
+			`only the declared check (${outcome}) produced a fact`,
+		);
+	}
 });
 
 test("a silent worker says whether its wait is usual for the route only from two or more of this session's calls", () => {
@@ -2304,14 +2130,7 @@ test("an opened Fleet Runs detail keeps its trust row on screen and says how man
 test("Esc on a permission card folds open terms before it denies, and every rail word follows the layer", async () => {
 	const { routeOverlayKey } = await import("../../src/interactive/overlay-key-routing.js");
 	const { permissionOverlayHint } = await import("../../src/interactive/permission-overlay-model.js");
-	const body = createPermissionOverlayBody({
-		requestId: "req",
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "autonomy", level: "default" },
-		origin: { kind: "main" },
-		reason: "bash needs approval",
-	});
+	const body = createPermissionOverlayBody(approvalView());
 	body.toggleTerms();
 	let denied = 0;
 	const noop = (): void => {};
@@ -2435,22 +2254,29 @@ test("an empty composer after a failed turn offers the receipt's and the rail's 
 	match(footerKeyHint(0, false, 120, "recover") ?? "", /^↑ recalls prompt/u);
 });
 
+function workerStart(
+	runId: string,
+	overrides: Partial<Parameters<ReturnType<typeof createWorkerStream>["started"]>[0]> = {},
+) {
+	return {
+		runId,
+		assignmentId: "fleet-root",
+		attempt: 0,
+		requestOrigin: "user",
+		agentId: "coder",
+		task: "map the stats",
+		connectionId: "local",
+		wireModelId: "worker-model",
+		runtimeId: "openai",
+		runtimeKind: "http",
+		pid: 1,
+		...overrides,
+	} as const;
+}
+
 test("each step of a plan opens its own worker card, though every step shares the plan's root at attempt 0", () => {
 	const stream = createWorkerStream({ readResult: () => null });
-	const step = (runId: string, task: string) =>
-		stream.started({
-			runId,
-			assignmentId: "fleet-root",
-			attempt: 0,
-			requestOrigin: "user",
-			agentId: "coder",
-			task,
-			connectionId: "local",
-			wireModelId: "worker-model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			pid: 1,
-		} as never);
+	const step = (runId: string, task: string) => stream.started(workerStart(runId, { task }));
 	const first = step("run-a", "map the stats");
 	const second = step("run-b", "check the readme");
 	strictEqual(first?.kind, "created");
@@ -2468,19 +2294,7 @@ test("each step of a plan opens its own worker card, though every step shares th
 
 test("a start or progress frame that arrives after its run ended opens no card and streams into none", () => {
 	const stream = createWorkerStream({ readResult: () => null });
-	const started = {
-		runId: "late",
-		assignmentId: "late",
-		attempt: 0,
-		requestOrigin: "user",
-		agentId: "coder",
-		task: "map the stats",
-		connectionId: "local",
-		wireModelId: "worker-model",
-		runtimeId: "openai",
-		runtimeKind: "http",
-		pid: 1,
-	} as never;
+	const started = workerStart("late", { assignmentId: "late" });
 	stream.completed({ runId: "late", agentId: "coder", outcome: "failed", durationMs: 10, exitCode: 1 } as never);
 	strictEqual(stream.started(started), null, "a start after the run's end opens no card nothing would settle");
 	const delta = { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "late" } };
@@ -2489,20 +2303,7 @@ test("a start or progress frame that arrives after its run ended opens no card a
 
 test("a loop repair after a step that succeeded opens its own card, and a retry after a failure folds in", () => {
 	const stream = createWorkerStream({ readResult: () => null });
-	const start = (runId: string, attempt: number) =>
-		stream.started({
-			runId,
-			assignmentId: "fleet-root",
-			attempt,
-			requestOrigin: "user",
-			agentId: "coder",
-			task: "add stdev",
-			connectionId: "local",
-			wireModelId: "worker-model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			pid: 1,
-		} as never);
+	const start = (runId: string, attempt: number) => stream.started(workerStart(runId, { attempt, task: "add stdev" }));
 	const settle = (runId: string, outcome: "succeeded" | "failed") =>
 		stream.completed({
 			runId,
@@ -2570,19 +2371,9 @@ test("a resume replays a compaction's thinking baseline only when it changes the
 
 test("a card replayed by /fork while its worker runs keeps streaming and settles, and one no stream follows never reads starting (bt-11 c)", () => {
 	const stream = createWorkerStream({ readResult: () => null });
-	const started = stream.started({
-		runId: "run-a",
-		assignmentId: "run-a",
-		attempt: 0,
-		requestOrigin: "agent",
-		agentId: "coder",
-		task: "write slugify",
-		connectionId: "local",
-		wireModelId: "worker-model",
-		runtimeId: "openai",
-		runtimeKind: "http",
-		pid: 1,
-	} as never);
+	const started = stream.started(
+		workerStart("run-a", { assignmentId: "run-a", requestOrigin: "agent", task: "write slugify" }),
+	);
 	stream.reset();
 	const entries = [
 		{
@@ -2672,20 +2463,7 @@ test("a council card names the task in its pinned headline and does not repeat i
 
 test("a plan step's worker card names its step, whether the step is announced before or after its run starts", () => {
 	const stream = createWorkerStream({ readResult: () => null });
-	const start = (runId: string) =>
-		stream.started({
-			runId,
-			assignmentId: "fleet-root",
-			attempt: 0,
-			requestOrigin: "user",
-			agentId: "coder",
-			task: "map the stats",
-			connectionId: "local",
-			wireModelId: "worker-model",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			pid: 1,
-		} as never);
+	const start = (runId: string) => stream.started(workerStart(runId));
 	strictEqual(stream.tagPlanStep("run-a", "map-stats"), null, "a step named before its run waits for it");
 	strictEqual(start("run-a")?.entry.planStep, "map-stats");
 	const second = start("run-b")?.entry;
@@ -2765,8 +2543,37 @@ test("a folded test command keeps the runner's pass and fail lines, not the todo
 	match(shown, /… \d+ earlier lines · \/view/u, shown);
 });
 
-test("Connect asks for a replacement key when the target refused the stored one, and the refusal names Connect", async () => {
+async function connectFixture(
+	deps: Pick<
+		import("../../src/interactive/overlay-auth-lifecycle.js").OverlayAuthLifecycleDeps,
+		"providers" | "getSettings" | "openAuthDialog"
+	>,
+) {
 	const { createOverlayAuthLifecycle } = await import("../../src/interactive/overlay-auth-lifecycle.js");
+	const notices: string[] = [];
+	let state: OverlayState = "closed";
+	let handle: import("../../src/engine/tui.js").OverlayHandle | null = null;
+	const life = createOverlayAuthLifecycle({
+		tui: {} as never,
+		...deps,
+		notify: (_level, text) => notices.push(text),
+		refreshFooter() {},
+		renderContextIsland() {},
+		renderTaskIsland() {},
+		requestRender() {},
+		getOverlayState: () => state,
+		setOverlayState: (next) => {
+			state = next;
+		},
+		getOverlayHandle: () => handle,
+		setOverlayHandle: (next) => {
+			handle = next;
+		},
+	});
+	return { life, notices, overlayState: () => state };
+}
+
+test("Connect asks for a replacement key when the target refused the stored one, and the refusal names Connect", async () => {
 	const connection = {
 		id: "keyed",
 		runtime: "openai-compat",
@@ -2792,13 +2599,9 @@ test("Connect asks for a replacement key when the target refused the stored one,
 	});
 	const prompts: string[] = [];
 	const lines: string[][] = [];
-	const notices: string[] = [];
 	const stored: string[] = [];
 	let answer: (value: string) => void = () => {};
-	let state = "closed";
-	let handle: unknown = null;
-	const life = createOverlayAuthLifecycle({
-		tui: {} as never,
+	const { life, notices } = await connectFixture({
 		providers: {
 			getRuntime: () => runtime,
 			probeConnection: async () => {
@@ -2823,19 +2626,6 @@ test("Connect asks for a replacement key when the target refused the stored one,
 			},
 		} as never,
 		getSettings: () => ({ connections: [connection] }) as never,
-		notify: (_level, text) => notices.push(text),
-		refreshFooter() {},
-		renderContextIsland() {},
-		renderTaskIsland() {},
-		requestRender() {},
-		getOverlayState: () => state as never,
-		setOverlayState: (next) => {
-			state = next;
-		},
-		getOverlayHandle: () => handle as never,
-		setOverlayHandle: (next) => {
-			handle = next;
-		},
 		openAuthDialog: () =>
 			({
 				handle: { hide() {} },
@@ -2880,16 +2670,11 @@ test("Connect asks for a replacement key when the target refused the stored one,
 });
 
 test("Esc on a Connect sign-in aborts the login, so its callback listener closes and nothing reports an error", async () => {
-	const { createOverlayAuthLifecycle } = await import("../../src/interactive/overlay-auth-lifecycle.js");
 	const connection = { id: "codex", runtime: "openai-codex" };
 	const runtime = { id: "openai-codex", auth: "oauth", tier: "cloud" };
 	const signals: AbortSignal[] = [];
-	const notices: string[] = [];
 	let cancelDialog: () => void = () => {};
-	let state = "closed";
-	let handle: unknown = null;
-	const life = createOverlayAuthLifecycle({
-		tui: {} as never,
+	const { life, notices, overlayState } = await connectFixture({
 		providers: {
 			getRuntime: () => runtime,
 			probeConnection: async () => null,
@@ -2914,19 +2699,6 @@ test("Esc on a Connect sign-in aborts the login, so its callback listener closes
 			},
 		} as never,
 		getSettings: () => ({ connections: [connection] }) as never,
-		notify: (_level, text) => notices.push(text),
-		refreshFooter() {},
-		renderContextIsland() {},
-		renderTaskIsland() {},
-		requestRender() {},
-		getOverlayState: () => state as never,
-		setOverlayState: (next) => {
-			state = next;
-		},
-		getOverlayHandle: () => handle as never,
-		setOverlayHandle: (next) => {
-			handle = next;
-		},
 		openAuthDialog: (_tui, _title, onCancel) => {
 			cancelDialog = onCancel;
 			return {
@@ -2949,7 +2721,7 @@ test("Esc on a Connect sign-in aborts the login, so its callback listener closes
 	cancelDialog();
 	await flow;
 	strictEqual(signals[0]?.aborted, true, "Esc aborted the login");
-	strictEqual(state, "closed");
+	strictEqual(overlayState(), "closed");
 	for (let i = 0; i < 3; i++) await nextLoop();
 	deepStrictEqual(notices, [], "a cancelled sign-in is not an error");
 
@@ -3062,8 +2834,7 @@ test("Reply from stays off a first reply from the configured route and names one
 	match(screen(panel), /Reply from copilot · gpt-6-sol/u, screen(panel));
 });
 
-test("the exit summary counts a finished worker whose validation failed as Fleet does, never as succeeded", async () => {
-	const { composeTrustStatus } = await import("../../src/domains/evidence/trust-status.js");
+async function exitFixture() {
 	const { renderExitSummary } = await import("../../src/interactive/exit-summary.js");
 	const { createExitSummaryCollector } = await import("../../src/interactive/exit-summary-collector.js");
 	const { telemetryViewOf } = await import("../harness/telemetry-view.js");
@@ -3080,6 +2851,9 @@ test("the exit summary counts a finished worker whose validation failed as Fleet
 		getToolCounts: () => new Map(),
 		getModel: () => null,
 	});
+	const render = (style: "standard" | "detailed", snapshot = collector.snapshot()) =>
+		renderExitSummary(snapshot, "on", 120, false, style).join("\n");
+	const { composeTrustStatus } = await import("../../src/domains/evidence/trust-status.js");
 	const trust = (state: "validated" | "failed") =>
 		composeTrustStatus({
 			artifactIntegrity: {
@@ -3095,6 +2869,12 @@ test("the exit summary counts a finished worker whose validation failed as Fleet
 				artifacts: [],
 			},
 		});
+	return { bus, collector, render, trust };
+}
+
+test("the exit summary counts a finished worker whose validation failed as Fleet does, never as succeeded", async () => {
+	const { bus, collector, render, trust } = await exitFixture();
+
 	for (const [runId, state] of [
 		["run-a", "failed"],
 		["run-b", "failed"],
@@ -3106,9 +2886,9 @@ test("the exit summary counts a finished worker whose validation failed as Fleet
 	}
 	bus.emit("run.started", { runId: "run-d", agentId: "verifier", connectionId: "mini", wireModelId: "m" } as never);
 	bus.emit("run.failed", { runId: "run-d", agentId: "verifier", outcome: "canceled" } as never);
-	const card = renderExitSummary(collector.snapshot(), "on", 120, false, "standard").join("\n");
+	const card = render("standard");
 	match(card, /^ {2}workers +2 validation failed · 1 succeeded · 1 cancelled$/mu, card);
-	const detail = renderExitSummary(collector.snapshot(), "on", 120, false, "detailed").join("\n");
+	const detail = render("detailed");
 	match(
 		detail,
 		/^ {2}workers +(?=.*verifier run-a validation failed)(?=.*verifier run-b validation failed).*cancelled/mu,
@@ -3118,62 +2898,18 @@ test("the exit summary counts a finished worker whose validation failed as Fleet
 });
 
 test("the exit summary reads a review's failing verdict as what it found, not as a failed validation", async () => {
-	const { composeTrustStatus } = await import("../../src/domains/evidence/trust-status.js");
-	const { renderExitSummary } = await import("../../src/interactive/exit-summary.js");
-	const { createExitSummaryCollector } = await import("../../src/interactive/exit-summary-collector.js");
-	const { telemetryViewOf } = await import("../harness/telemetry-view.js");
-	const bus = createTelemetryHub();
-	const collector = createExitSummaryCollector({
-		bus,
-		telemetry: {
-			subscribe: () => () => {},
-			read: { live: () => telemetryViewOf("session-1", []), subscribe: () => () => {} },
-		} as never,
-		dispatch: {},
-		session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as never,
-		getTurns: () => 1,
-		getToolCounts: () => new Map(),
-		getModel: () => null,
-	});
-	const trust = composeTrustStatus({
-		artifactIntegrity: {
-			state: "verified",
-			source: { kind: "run_seal", id: "run" },
-			authority: { kind: "pancode", id: "receipt-integrity" },
-			artifacts: [],
-		},
-		validationGrounding: {
-			state: "failed",
-			source: { kind: "run_record", id: "run" },
-			authority: { kind: "validator", id: "result-quality" },
-			artifacts: [],
-		},
-	});
+	const { bus, collector, render, trust } = await exitFixture();
+	const reviewTrust = trust("failed");
 	bus.emit("run.started", { runId: "run-r", agentId: "verifier", connectionId: "mini", wireModelId: "m" } as never);
 	bus.emit("run.completed", { runId: "run-r", agentId: "verifier", outcome: "succeeded" } as never);
-	collector.observeRunResult("run-r", { outcome: "succeeded", trust, toolCalls: 3, reviewFindings: 1 });
-	const detail = renderExitSummary(collector.snapshot(), "on", 120, false, "detailed").join("\n");
+	collector.observeRunResult("run-r", { outcome: "succeeded", trust: reviewTrust, toolCalls: 3, reviewFindings: 1 });
+	const detail = render("detailed");
 	doesNotMatch(detail, /failed validation|validation failed/u, detail);
 	match(detail, /verifier run-r review found 1 issue/u, detail);
 });
 
 test("the exit summary counts a failed-over council member once, by its last attempt, and the sealed report not at all", async () => {
-	const { renderExitSummary } = await import("../../src/interactive/exit-summary.js");
-	const { createExitSummaryCollector } = await import("../../src/interactive/exit-summary-collector.js");
-	const { telemetryViewOf } = await import("../harness/telemetry-view.js");
-	const bus = createTelemetryHub();
-	const collector = createExitSummaryCollector({
-		bus,
-		telemetry: {
-			subscribe: () => () => {},
-			read: { live: () => telemetryViewOf("session-1", []), subscribe: () => () => {} },
-		} as never,
-		dispatch: {},
-		session: { current: () => ({ id: "session-1", hasModelTurn: true }) } as never,
-		getTurns: () => 1,
-		getToolCounts: () => new Map(),
-		getModel: () => null,
-	});
+	const { bus, collector, render } = await exitFixture();
 	const start = (runId: string, assignmentId: string, attempt: number) =>
 		bus.emit("run.started", {
 			runId,
@@ -3200,7 +2936,7 @@ test("the exit summary counts a failed-over council member once, by its last att
 	} as never);
 	bus.emit("run.completed", { runId: "seal-1", agentId: "council-synthesis", outcome: "succeeded" } as never);
 	const snapshot = collector.snapshot();
-	const card = renderExitSummary(snapshot, "on", 120, false, "standard").join("\n");
+	const card = render("standard", snapshot);
 	match(card, /^ {2}workers +1 failed · 1 succeeded$/mu, card);
 	deepStrictEqual(
 		(snapshot?.workers ?? []).map((worker) => worker.runId),

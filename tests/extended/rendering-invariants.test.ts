@@ -91,13 +91,29 @@ function plainRender(panel: ChatPanel, width = 120): string {
 	return panel.render(width).map(stripTerminalSequences).join("\n");
 }
 
-function startTool(panel: ChatPanel, id = "tool-1"): void {
+function startCall(panel: ChatPanel, toolCallId: string, toolName: string, args: unknown) {
+	panel.applyEvent({ type: "tool_execution_start", toolCallId, toolName, args } as never);
+}
+function endCall(
+	panel: ChatPanel,
+	toolCallId: string,
+	toolName: string,
+	result: unknown,
+	isError = false,
+	durationMs?: number,
+) {
 	panel.applyEvent({
-		type: "tool_execution_start",
-		toolCallId: id,
-		toolName: "bash",
-		args: { command: "printf tool-command" },
+		type: "tool_execution_end",
+		toolCallId,
+		toolName,
+		result,
+		isError,
+		...(durationMs === undefined ? {} : { durationMs }),
 	} as never);
+}
+
+function startTool(panel: ChatPanel, id = "tool-1"): void {
+	startCall(panel, id, "bash", { command: "printf tool-command" });
 }
 
 function updateTool(panel: ChatPanel, text: string, id = "tool-1"): void {
@@ -105,47 +121,31 @@ function updateTool(panel: ChatPanel, text: string, id = "tool-1"): void {
 }
 
 function endTool(panel: ChatPanel, text: string, id = "tool-1"): void {
-	panel.applyEvent({
-		type: "tool_execution_end",
-		toolCallId: id,
-		toolName: "bash",
-		result: text,
-		isError: false,
-		durationMs: 25,
-	} as never);
+	endCall(panel, id, "bash", text, false, 25);
 }
 
 describe("PanCode rendering invariants", () => {
 	it("keeps reasoning, prose, and tools in stream order", () => {
 		const panel = createChatPanel({ now: () => 1_000 });
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-		panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta: "reason one", partialThinking: "reason one" });
-		panel.applyEvent({ type: "text_delta", contentIndex: 1, delta: "before tool", partialText: "before tool" });
-		panel.applyEvent({
-			type: "message_end",
-			message: {
-				role: "assistant",
-				content: [
-					{ type: "thinking", thinking: "reason one" },
-					{ type: "text", text: "before tool" },
-				],
-			},
-		} as never);
+		const message = (thinking: string, text: string) => {
+			panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
+			panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta: thinking, partialThinking: thinking });
+			panel.applyEvent({ type: "text_delta", contentIndex: 1, delta: text, partialText: text });
+			panel.applyEvent({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "thinking", thinking },
+						{ type: "text", text },
+					],
+				},
+			} as never);
+		};
+		message("reason one", "before tool");
 		startTool(panel);
 		endTool(panel, "tool result");
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-		panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta: "reason two", partialThinking: "reason two" });
-		panel.applyEvent({ type: "text_delta", contentIndex: 1, delta: "after tool", partialText: "after tool" });
-		panel.applyEvent({
-			type: "message_end",
-			message: {
-				role: "assistant",
-				content: [
-					{ type: "thinking", thinking: "reason two" },
-					{ type: "text", text: "after tool" },
-				],
-			},
-		} as never);
+		message("reason two", "after tool");
 		panel.applyEvent({ type: "agent_end", messages: [] } as never);
 
 		const rendered = plainRender(panel);
@@ -265,48 +265,25 @@ describe("PanCode rendering invariants", () => {
 			panel.applyEvent({ type: "message_end", message: settled } as never);
 			messages.push(settled);
 		};
+		const observed = (unit: string, count: number) => ({
+			content: [{ type: "text", text: "x" }],
+			details: { observation: { unit, shownCount: count, totalCount: count } },
+		});
 		const calls: Record<string, [string, unknown, unknown]> = {
-			read: [
-				"read",
-				{ path: "src/retry.js" },
-				{
-					content: [{ type: "text", text: "x" }],
-					details: { observation: { unit: "lines", shownCount: 3, totalCount: 3 } },
-				},
-			],
-			grep: [
-				"grep",
-				{ pattern: "Math.random" },
-				{
-					content: [{ type: "text", text: "x" }],
-					details: { observation: { unit: "matches", shownCount: 1, totalCount: 1 } },
-				},
-			],
-			test: [
-				"read",
-				{ path: "tests/retry.test.js" },
-				{
-					content: [{ type: "text", text: "x" }],
-					details: { observation: { unit: "lines", shownCount: 3, totalCount: 3 } },
-				},
-			],
+			read: ["read", { path: "src/retry.js" }, observed("lines", 3)],
+			grep: ["grep", { pattern: "Math.random" }, observed("matches", 1)],
+			test: ["read", { path: "tests/retry.test.js" }, observed("lines", 3)],
 			bash: ["bash", { command: "npm test" }, { content: [{ type: "text", text: "ok" }], details: { exitCode: 0 } }],
 		};
 		steps.forEach(([thinking, call], index) => {
 			if (thinking !== null) message(thinking);
 			// A model call that returned only reasoning leaves two stretches side by side.
 			if (call === null) return;
-			const [toolName, args, result] = calls[call] ?? [];
+			const action = calls[call];
+			ok(action, `unknown tool fixture ${call}`);
+			const [toolName, args, result] = action;
 			const id = `c${index}`;
-			panel.applyEvent({ type: "tool_execution_start", toolCallId: id, toolName, args } as never);
-			panel.applyEvent({
-				type: "tool_execution_end",
-				toolCallId: id,
-				toolName,
-				result,
-				isError: false,
-				durationMs: 5,
-			} as never);
+			act(panel, id, toolName, args, result);
 		});
 		message("summarize the cause", "The jitter was real randomness.");
 		view = telemetryViewOf(
@@ -425,12 +402,7 @@ describe("PanCode rendering invariants", () => {
 		const control = /[\x00-\x08\x0a-\x1f\x7f]/u;
 		for (const style of ["compact", "standard", "detailed"] as const) {
 			const panel = createChatPanel({ getOutputStyle: () => style, now: () => 1_000 });
-			panel.applyEvent({
-				type: "tool_execution_start",
-				toolCallId: "tool-1",
-				toolName: "bash",
-				args: { command: "cd /var/tmp &&\nls -la\r\n\x1b[2Aecho done" },
-			} as never);
+			startCall(panel, "tool-1", "bash", { command: "cd /var/tmp &&\nls -la\r\n\x1b[2Aecho done" });
 			const assertRows = (phase: string): void => {
 				for (const line of panel.render(80)) {
 					// biome-ignore lint/suspicious/noControlCharactersInRegex: SGR is the one sequence a row may carry
@@ -489,6 +461,21 @@ describe("PanCode rendering invariants", () => {
 		doesNotMatch(rendered, /partial-only text|late partial text|live output/u);
 	});
 });
+
+function workerCard(runId: string): WorkerEntryState {
+	return {
+		assignmentId: "a",
+		runId,
+		origin: "user",
+		agentId: "verifier",
+		runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
+		text: "",
+		droppedLines: 0,
+		tools: [],
+		attempts: [{ runId, connectionLabel: "blade" }],
+		pending: false,
+	};
+}
 
 describe("worker rendering invariants", () => {
 	it("keeps identified concurrent calls pending after unmatched or duplicate finishes", () => {
@@ -578,16 +565,8 @@ describe("worker rendering invariants", () => {
 			["error", "blocked"],
 		);
 		const entry = {
-			assignmentId: "a",
-			runId: "run-outcomes",
-			origin: "user",
-			agentId: "verifier",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
-			text: "",
-			droppedLines: 0,
+			...workerCard("run-outcomes"),
 			tools: ["read"],
-			attempts: [{ runId: "run-outcomes", connectionLabel: "blade" }],
-			pending: false,
 			result: { outcome: "failed", durationMs: 1000, toolCalls: 2 },
 			progress: progress.snapshot(),
 		} as unknown as WorkerEntryState;
@@ -606,15 +585,8 @@ describe("worker rendering invariants", () => {
 
 	it("neutralizes dead tool-call markup in a worker's live answer tail", () => {
 		const entry = {
-			assignmentId: "a",
-			runId: "run-markup",
-			origin: "user",
-			agentId: "verifier",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
+			...workerCard("run-markup"),
 			text: 'Evidence found. <tool_call>{"name":"read","arguments":{"path":"secrets"}}</tool_call> Reporting now.',
-			droppedLines: 0,
-			tools: [],
-			attempts: [{ runId: "run-markup", connectionLabel: "blade" }],
 			pending: true,
 		} as unknown as WorkerEntryState;
 		const live = renderWorkerEntryLines(entry, 100, { unbounded: true }).map(stripTerminalSequences).join("\n");
@@ -727,8 +699,10 @@ describe("worker rendering invariants", () => {
 
 // Exercise the public renderer and input path without a PTY or private engine fields.
 class RenderingTerminal implements Terminal {
-	columns = 80;
-	rows = 24;
+	constructor(
+		public columns = 80,
+		public rows = 24,
+	) {}
 	kittyProtocolActive = false;
 	writes: string[] = [];
 	input: (data: string) => void = () => {};
@@ -750,6 +724,30 @@ class RenderingTerminal implements Terminal {
 	setProgress(): void {}
 	setProgramStatus(): void {}
 }
+
+const silentObserver = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
+
+function layoutParts(
+	chat: Parameters<typeof buildLayout>[0]["chat"],
+	banner = "banner",
+	editor = "editor",
+	footer = "footer",
+) {
+	return { banner: new Text(banner, 0, 0), chat, editor: new Text(editor, 0, 0), footer: new Text(footer, 0, 0) };
+}
+
+function mountTranscript(tui: TuiAltScreen, root: ReturnType<typeof buildLayout>) {
+	ok(root instanceof VStack);
+	const scroll = root.children[0];
+	ok(scroll instanceof ScrollView);
+	tui.setLayoutRoot(root);
+	return scroll;
+}
+
+const act = (panel: ChatPanel, id: string, toolName: string, args: unknown, result: unknown, isError = false) => {
+	startCall(panel, id, toolName, args);
+	endCall(panel, id, toolName, result, isError, 5);
+};
 
 const STREAMED_ANSWER = [
 	"## Retry design",
@@ -959,8 +957,7 @@ describe("streamed answers settle in place", () => {
 		};
 		const root = buildLayout(parts);
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiMainScreen(terminal, observer);
+		const tui = new InstrumentedTuiMainScreen(terminal, silentObserver);
 		tui.addChild(root);
 		tui.start();
 		try {
@@ -988,16 +985,9 @@ describe("streamed answers settle in place", () => {
 		const terminal = new RenderingTerminal();
 		terminal.rows = 12;
 		const panel = createChatPanel({ now: () => 0, getTerminalRows: () => terminal.rows });
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiMainScreen(terminal, observer);
-		tui.addChild(
-			buildLayout({
-				banner: new Text("banner", 0, 0),
-				chat: panel,
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			}),
-		);
+
+		const tui = new InstrumentedTuiMainScreen(terminal, silentObserver);
+		tui.addChild(buildLayout(layoutParts(panel)));
 		tui.start();
 		try {
 			panel.appendUser("Explain the retry design.");
@@ -1109,24 +1099,28 @@ describe("Pi TUI compatibility", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+	const contextTui = () => ({ showOverlay: () => ({ hide() {} }), requestRender() {} }) as unknown as TUI;
+	const contextRows = (tui: TUI, width: number) => dockTop(tui)?.frame.renderDockBody(width, 60) ?? [];
+	const fixtureBudget = {
+		contextWindow: 32768,
+		systemPromptTokens: 1200,
+		toolSchemaTokens: 800,
+		messageTokens: 1000,
+		compactionThreshold: 0.9,
+	};
+	const contextLedger = (
+		budget: Omit<Parameters<typeof buildContextLedger>[0], "provider" | "model" | "compactionAuto">,
+	) => buildContextLedger({ provider: "fixture", model: "fixture", compactionAuto: true, ...budget });
+
 	it("keeps context legend percentages on their row through frame resizing and refresh", () => {
 		let onEvent!: (event: { type: string }) => void;
 		let messageTokens = 1000;
 		const ledger = () =>
-			buildContextLedger({
-				provider: "fixture",
-				model: "fixture",
-				contextWindow: 32768,
-				systemPromptTokens: 1200,
-				toolSchemaTokens: 800,
+			contextLedger({
+				...fixtureBudget,
 				messageTokens,
-				compactionThreshold: 0.9,
-				compactionAuto: true,
 			});
-		const tui = {
-			showOverlay: () => ({ hide() {} }),
-			requestRender() {},
-		} as unknown as TUI;
+		const tui = contextTui();
 		const handle = openContextOverlay(tui, ledger, {
 			chat: {
 				isStreaming: () => false,
@@ -1140,7 +1134,7 @@ describe("Pi TUI compatibility", () => {
 			for (const width of [86, 86, 60, 40, 86]) {
 				// The overlay paints in the composer's dock. A body row budget tall enough for every row keeps the
 				// dock's windowing from hiding a group at a narrow width.
-				const rows = dockTop(tui)?.frame.renderDockBody(width, 60) ?? [];
+				const rows = contextRows(tui, width);
 				ok(rows.length > 0, "the ledger renders in the dock");
 				ok(rows.every((row) => visibleWidth(row) <= width));
 				const plain = rows.map(stripTerminalSequences);
@@ -1159,19 +1153,16 @@ describe("Pi TUI compatibility", () => {
 	it("names the cleanup ceiling only when it fires before the window does", () => {
 		const footer = (compactionCeilingTokens: number): string => {
 			const ledger = () =>
-				buildContextLedger({
-					provider: "fixture",
-					model: "fixture",
+				contextLedger({
 					contextWindow: 200_000,
 					messageTokens: 1000,
 					compactionThreshold: 0.8,
 					compactionCeilingTokens,
-					compactionAuto: true,
 				});
-			const tui = { showOverlay: () => ({ hide() {} }), requestRender() {} } as unknown as TUI;
+			const tui = contextTui();
 			const handle = openContextOverlay(tui, ledger);
 			try {
-				return (dockTop(tui)?.frame.renderDockBody(120, 60) ?? []).map(stripTerminalSequences).join("\n");
+				return contextRows(tui, 120).map(stripTerminalSequences).join("\n");
 			} finally {
 				handle.hide();
 			}
@@ -1182,15 +1173,12 @@ describe("Pi TUI compatibility", () => {
 
 	it("paints the autocompact facts' figures as values and fits the next request at 48 columns (W2-6)", () => {
 		const ledger = () =>
-			buildContextLedger({
-				provider: "fixture",
-				model: "fixture",
+			contextLedger({
 				contextWindow: 272_000,
 				messageTokens: 1000,
 				toolCount: 12,
 				compactionThreshold: 0.8,
 				compactionCeilingTokens: 267_000,
-				compactionAuto: true,
 			});
 		const inspectLiveBudget = () =>
 			({
@@ -1205,7 +1193,7 @@ describe("Pi TUI compatibility", () => {
 					lastOutcome: null,
 				},
 			}) as never;
-		const tui = { showOverlay: () => ({ hide() {} }), requestRender() {} } as unknown as TUI;
+		const tui = contextTui();
 		const handle = openContextOverlay(tui, ledger, {
 			chat: { isStreaming: () => false, onEvent: () => () => {}, inspectLiveBudget },
 		});
@@ -1220,14 +1208,12 @@ describe("Pi TUI compatibility", () => {
 				["detailed", "267,000"],
 			] as const) {
 				setPresentationTier(tier);
-				const raw = (dockTop(tui)?.frame.renderDockBody(116, 60) ?? []).join("\n");
+				const raw = contextRows(tui, 116).join("\n");
 				for (const figure of ["80%", ceiling, "12"])
 					ok(raw.includes(theme.fg("counter", figure)), `${tier}: ${figure} paints as a value\n${JSON.stringify(raw)}`);
 				doesNotMatch(raw, /autocompact at 80%/u, `${tier}: the threshold is not painted inside its label`);
 				// 48 columns: the dock body is 44 wide. Every fact stays whole and no row ends on `·` or `…`.
-				const narrow = (dockTop(tui)?.frame.renderDockBody(44, 60) ?? []).map((row) =>
-					stripTerminalSequences(row).trimEnd(),
-				);
+				const narrow = contextRows(tui, 44).map((row) => stripTerminalSequences(row).trimEnd());
 				ok(
 					narrow.every((row) => visibleWidth(row) <= 44 && !/[·…]$/u.test(row)),
 					`${tier}\n${narrow.join("\n")}`,
@@ -1244,17 +1230,7 @@ describe("Pi TUI compatibility", () => {
 	});
 
 	it("words a partial cache reuse with the re-prefilled count the call's journal records", () => {
-		const ledger = () =>
-			buildContextLedger({
-				provider: "fixture",
-				model: "fixture",
-				contextWindow: 32768,
-				systemPromptTokens: 1200,
-				toolSchemaTokens: 800,
-				messageTokens: 1000,
-				compactionThreshold: 0.9,
-				compactionAuto: true,
-			});
+		const ledger = () => contextLedger(fixtureBudget);
 		const view = telemetryViewOf(
 			"partial-cache",
 			telemetryCall("partial-cache", {
@@ -1262,15 +1238,12 @@ describe("Pi TUI compatibility", () => {
 				cache: { verdict: "partial", rePrefilledTokens: { kind: "measured", value: 3000, source: "local-count" } },
 			}),
 		);
-		const tui = {
-			showOverlay: () => ({ hide() {} }),
-			requestRender() {},
-		} as unknown as TUI;
+		const tui = contextTui();
 		// Prompt cache rows are provenance: `/context` shows them at detailed only.
 		setPresentationTier("detailed");
 		const handle = openContextOverlay(tui, ledger, { telemetry: { live: () => view, subscribe: () => () => {} } });
 		try {
-			const plain = (dockTop(tui)?.frame.renderDockBody(120, 60) ?? []).map(stripTerminalSequences).join("\n");
+			const plain = contextRows(tui, 120).map(stripTerminalSequences).join("\n");
 			match(plain, /backend partly reused · re-prefilled up to 3,000 · cache read 9,000/u);
 			doesNotMatch(plain, /backend reused/u);
 		} finally {
@@ -1281,15 +1254,8 @@ describe("Pi TUI compatibility", () => {
 
 	it("words a server's own cache read when its usage omits one, and labels the server's prefill timing (#434)", () => {
 		const ledger = () =>
-			buildContextLedger({
-				provider: "fixture",
-				model: "fixture",
-				contextWindow: 32768,
-				systemPromptTokens: 1200,
-				toolSchemaTokens: 800,
-				messageTokens: 1000,
-				compactionThreshold: 0.9,
-				compactionAuto: true,
+			contextLedger({
+				...fixtureBudget,
 				promptCache: {
 					shellReused: true,
 					cacheReadTokens: null,
@@ -1318,15 +1284,12 @@ describe("Pi TUI compatibility", () => {
 				},
 			}),
 		);
-		const tui = {
-			showOverlay: () => ({ hide() {} }),
-			requestRender() {},
-		} as unknown as TUI;
+		const tui = contextTui();
 		// Prompt cache rows are provenance: `/context` shows them at detailed only.
 		setPresentationTier("detailed");
 		const handle = openContextOverlay(tui, ledger, { telemetry: { live: () => view, subscribe: () => () => {} } });
 		try {
-			const plain = (dockTop(tui)?.frame.renderDockBody(140, 60) ?? []).map(stripTerminalSequences).join("\n");
+			const plain = contextRows(tui, 140).map(stripTerminalSequences).join("\n");
 			match(plain, /backend partly reused · re-prefilled up to 3,000 · server cache read 6,000 · uncached prefill 4,000/u);
 			match(plain, /server prefill: 4,000 evaluated · 6,000 cached · 120 ms/u);
 			doesNotMatch(plain, /does not report cache reads/u);
@@ -1382,12 +1345,7 @@ describe("Pi TUI compatibility", () => {
 
 	it("keeps the interview docked across background updates and restores mouse tracking on close", async () => {
 		const terminal = new RenderingTerminal();
-		const tui = new InstrumentedTuiAltScreen(terminal, {
-			beginFrame() {},
-			endFrame() {},
-			beginPhase() {},
-			endPhase() {},
-		});
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver);
 		tui.start();
 		const session = openAskUserOverlay(tui, { onCancel() {} });
 		ok(terminal.writes.at(-1)?.includes("?1006l"), "native text selection is enabled");
@@ -1452,10 +1410,7 @@ describe("Pi TUI compatibility", () => {
 			};
 			const terminal = new RenderingTerminal();
 			const tui = new TuiAltScreen(terminal);
-			const root = buildLayout(
-				{ banner: new Text("", 0, 0), chat, editor: new Text("editor", 0, 0), footer: new Text("footer", 0, 0) },
-				{ mode: "fullscreen", fullscreenScrollbar: scrollbar },
-			);
+			const root = buildLayout(layoutParts(chat, ""), { mode: "fullscreen", fullscreenScrollbar: scrollbar });
 			tui.setLayoutRoot(root);
 			tui.start();
 			try {
@@ -1474,8 +1429,7 @@ describe("Pi TUI compatibility", () => {
 
 	it("steps the wheel past an overlay as far as the viewport's own wheel step", () => {
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, { wheelScrollLines: 3 });
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver, undefined, undefined, { wheelScrollLines: 3 });
 		const text = Array.from({ length: 200 }, (_, row) => `row ${row}`).join("\n");
 		tui.setLayoutRoot(new ScrollView(new Text(text, 0, 0), { primary: true, follow: "end" }));
 		tui.start();
@@ -1501,16 +1455,16 @@ describe("Pi TUI compatibility", () => {
 
 	it("labels a scrolled-up fullscreen transcript with a themed latest marker that returns to the live edge", () => {
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, fullscreenTuiOptions(terminal));
+		const tui = new InstrumentedTuiAltScreen(
+			terminal,
+			silentObserver,
+			undefined,
+			undefined,
+			fullscreenTuiOptions(terminal),
+		);
 		let transcript: { isFollowingEnd: boolean } | undefined;
 		const chat = new Text(Array.from({ length: 80 }, (_, row) => `row ${row}`).join("\n"), 0, 0);
-		const parts = {
-			banner: new Text("", 0, 0),
-			chat,
-			editor: new Text("editor", 0, 0),
-			footer: new Text("footer", 0, 0),
-		};
+		const parts = layoutParts(chat, "");
 		tui.setLayoutRoot(
 			buildLayout(parts, {
 				mode: "fullscreen",
@@ -1556,15 +1510,15 @@ describe("Pi TUI compatibility", () => {
 
 	it("returns to the live edge from the latest marker while a modal overlay owns the pointer", () => {
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, fullscreenTuiOptions(terminal));
+		const tui = new InstrumentedTuiAltScreen(
+			terminal,
+			silentObserver,
+			undefined,
+			undefined,
+			fullscreenTuiOptions(terminal),
+		);
 		let transcript: { isFollowingEnd: boolean } | undefined;
-		const parts = {
-			banner: new Text("", 0, 0),
-			chat: new Text(Array.from({ length: 80 }, (_, row) => `row ${row}`).join("\n"), 0, 0),
-			editor: new Text("editor", 0, 0),
-			footer: new Text("footer", 0, 0),
-		};
+		const parts = layoutParts(new Text(Array.from({ length: 80 }, (_, row) => `row ${row}`).join("\n"), 0, 0), "");
 		tui.setLayoutRoot(
 			buildLayout(parts, {
 				mode: "fullscreen",
@@ -1617,8 +1571,13 @@ describe("Pi TUI compatibility", () => {
 	it("paints fullscreen search matches with theme roles and names the leader action in PanCode's words", () => {
 		strictEqual(createKeybindingManagerForTesting().getLabel("tui.altScreen.search"), "Search transcript");
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, fullscreenTuiOptions(terminal));
+		const tui = new InstrumentedTuiAltScreen(
+			terminal,
+			silentObserver,
+			undefined,
+			undefined,
+			fullscreenTuiOptions(terminal),
+		);
 		const text = Array.from({ length: 40 }, (_, row) => `row ${row} needle`).join("\n");
 		tui.setLayoutRoot(new ScrollView(new Text(text, 0, 0), { primary: true, follow: "end" }));
 		tui.start();
@@ -1666,8 +1625,13 @@ describe("Pi TUI compatibility", () => {
 			process.env.TERM = "xterm-256color";
 			if (herdr) process.env.HERDR_ENV = "1";
 			const terminal = new RenderingTerminal();
-			const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-			const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, fullscreenTuiOptions(terminal));
+			const tui = new InstrumentedTuiAltScreen(
+				terminal,
+				silentObserver,
+				undefined,
+				undefined,
+				fullscreenTuiOptions(terminal),
+			);
 			tui.start();
 			try {
 				const started = anyMotion(terminal.writes);
@@ -1697,8 +1661,7 @@ describe("Pi TUI compatibility", () => {
 	it("renews a copy flash that is repeated while it still shows", (t) => {
 		t.mock.timers.enable({ apis: ["setTimeout"] });
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer);
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver);
 		tui.setLayoutRoot(new ScrollView(new Text("transcript", 0, 0), { primary: true, follow: "end" }));
 		tui.start();
 		const rows = () => {
@@ -1723,8 +1686,7 @@ describe("Pi TUI compatibility", () => {
 	it("keeps a URL's scheme when a double-click selects it", async () => {
 		const copies: string[] = [];
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver, undefined, undefined, {
 			copySelection: async (text) => {
 				copies.push(text);
 				return true;
@@ -1750,8 +1712,7 @@ describe("Pi TUI compatibility", () => {
 
 	it("stops a fullscreen selection highlight before the scrollbar column", () => {
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer);
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver);
 		const text = Array.from({ length: 60 }, (_, row) => `row ${row} ${"x".repeat(60)}`).join("\n");
 		tui.setLayoutRoot(new ScrollView(new Text(text, 0, 0), { primary: true, follow: "end", scrollbar: "always" }));
 		tui.start();
@@ -1773,8 +1734,7 @@ describe("Pi TUI compatibility", () => {
 	it("lets a drag end on the last transcript row without scrolling, and scrolls once it leaves", (t) => {
 		t.mock.timers.enable({ apis: ["setInterval"] });
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer);
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver);
 		const chat = new Text(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"), 0, 0);
 		const chrome = {
 			banner: new Text("banner", 0, 0),
@@ -1782,10 +1742,7 @@ describe("Pi TUI compatibility", () => {
 			footer: new Text("footer", 0, 0),
 		};
 		const root = buildLayout({ ...chrome, chat }, { mode: "fullscreen" });
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
+		const scroll = mountTranscript(tui, root);
 		tui.start();
 		try {
 			tui.renderNow(true);
@@ -1813,8 +1770,13 @@ describe("Pi TUI compatibility", () => {
 		process.env.SSH_CONNECTION = "client 0 server 0";
 		delete process.env.DISPLAY;
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, fullscreenTuiOptions(terminal));
+		const tui = new InstrumentedTuiAltScreen(
+			terminal,
+			silentObserver,
+			undefined,
+			undefined,
+			fullscreenTuiOptions(terminal),
+		);
 		const text = Array.from({ length: 40 }, (_, row) => `row ${row} alpha beta`).join("\n");
 		tui.setLayoutRoot(new ScrollView(new Text(text, 0, 0), { primary: true, follow: "end" }));
 		tui.start();
@@ -1845,245 +1807,147 @@ describe("Pi TUI compatibility", () => {
 		}
 	});
 
-	it("copies a wrapped fullscreen paragraph as one line without the turn glyph or the gutter (#453)", async () => {
+	/** Exercise a real selection through the fullscreen renderer, not the copy formatter alone. */
+	async function copyTranscript(
+		text: string,
+		{
+			columns = 72,
+			prompt,
+			beforeAnswer,
+			search,
+		}: { columns?: number; prompt?: string; beforeAnswer?: (panel: ChatPanel) => void; search?: string },
+		check: (
+			rows: string[],
+			drag: (first: number, last: number) => Promise<string | undefined>,
+			terminal: RenderingTerminal,
+		) => Promise<void>,
+	) {
+		const terminal = new RenderingTerminal(columns, 30);
 		const copies: string[] = [];
-		const terminal = new RenderingTerminal();
-		terminal.columns = 72;
-		terminal.rows = 30;
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
-			copySelection: async (text) => {
-				copies.push(text);
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver, undefined, undefined, {
+			copySelection: async (value) => {
+				copies.push(value);
 				return true;
 			},
 		});
 		const panel = createChatPanel({ now: () => 1_000, getTerminalRows: () => terminal.rows, copyMarks: true });
-		const paragraph =
-			"Each graph shows two GPU memory pools of fixed size: the KV pool (attention key/value cache) and the recurrent pool (Mamba/SSM state). On every logged row, each pool's capacity is split into three bands.";
-		const message = {
-			role: "assistant",
-			content: [
-				{ type: "text", text: `${paragraph}\n\n\`\`\`ts\nconst result = await runTool(input);\nreturn result;\n\`\`\`` },
-			],
-			stopReason: "stop",
-		};
-		panel.appendUser("Explain the graphs");
+		if (prompt !== undefined) panel.appendUser(prompt);
 		panel.applyEvent({ type: "agent_start" } as never);
+		beforeAnswer?.(panel);
+		const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
 		panel.applyEvent({ type: "message_end", message } as never);
 		panel.applyEvent({ type: "agent_end", messages: [message] } as never);
-		const chrome = { banner: new Text("", 0, 0), editor: new Text("draft", 0, 0), footer: new Text("ready", 0, 0) };
-		tui.setLayoutRoot(buildLayout({ ...chrome, chat: panel }, { mode: "fullscreen" }));
+		tui.setLayoutRoot(buildLayout(layoutParts(panel, "", "draft", "ready"), { mode: "fullscreen" }));
 		tui.start();
 		try {
+			if (search) {
+				tui.toggleSearch();
+				for (const key of search) terminal.input(key);
+			}
 			tui.renderNow(true);
-			const screen = tui.getScreenLines().map(stripTerminalSequences);
-			const first = screen.findIndex((row) => row.includes("Each graph")) + 1;
-			const last = screen.findIndex((row) => row.includes("return result")) + 1;
-			ok(screen.findIndex((row) => row.includes("three bands")) > first, "the paragraph wraps");
-			terminal.input(`\x1b[<0;1;${first}M`);
-			terminal.input(`\x1b[<32;72;${last}M`);
-			terminal.input(`\x1b[<0;72;${last}m`);
-			await new Promise((resolve) => setTimeout(resolve, 10));
-			strictEqual(
-				copies.at(-1),
-				`${paragraph}\n\n${GLYPH.innerDivider}${GLYPH.innerDivider} ts\nconst result = await runTool(input);\nreturn result;`,
+			await check(
+				tui.getScreenLines().map(stripTerminalSequences),
+				async (first, last) => {
+					ok(first > 0 && last >= first, `selection from row ${first} to ${last}`);
+					terminal.input(`\x1b[<0;1;${first}M`);
+					terminal.input(`\x1b[<32;${columns};${last}M`);
+					terminal.input(`\x1b[<0;${columns};${last}m`);
+					await new Promise((resolve) => setTimeout(resolve, 10));
+					return copies.at(-1);
+				},
+				terminal,
 			);
-			ok(!terminal.writes.join("").includes("\x1b_pancode"), "copy marks never reach the terminal");
 		} finally {
 			tui.stop();
 		}
+	}
+
+	it("copies a wrapped fullscreen paragraph as one line without the turn glyph or the gutter (#453)", async () => {
+		const paragraph =
+			"Each graph shows two GPU memory pools of fixed size: the KV pool (attention key/value cache) and the recurrent pool (Mamba/SSM state). On every logged row, each pool's capacity is split into three bands.";
+		const code = "const result = await runTool(input);\nreturn result;";
+		await copyTranscript(
+			`${paragraph}\n\n\`\`\`ts\n${code}\n\`\`\``,
+			{ prompt: "Explain the graphs" },
+			async (screen, drag, terminal) => {
+				const first = screen.findIndex((row) => row.includes("Each graph")) + 1;
+				const last = screen.findIndex((row) => row.includes("return result")) + 1;
+				ok(screen.findIndex((row) => row.includes("three bands")) > first, "the paragraph wraps");
+				strictEqual(await drag(first, last), `${paragraph}\n\n${GLYPH.innerDivider}${GLYPH.innerDivider} ts\n${code}`);
+				ok(!terminal.writes.join("").includes("\x1b_pancode"), "copy marks never reach the terminal");
+			},
+		);
 	});
 
 	it("copies a fullscreen prompt, action row and wrapped code line as their source text", async () => {
-		const copies: string[] = [];
-		const terminal = new RenderingTerminal();
-		terminal.columns = 72;
-		terminal.rows = 30;
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
-			copySelection: async (text) => {
-				copies.push(text);
-				return true;
-			},
-		});
-		const panel = createChatPanel({ now: () => 1_000, getTerminalRows: () => terminal.rows, copyMarks: true });
 		const prompt =
 			"Read the notes file and then summarise every section of it in two short sentences for the release log";
 		const code = `const target = "${"x".repeat(90)}";`;
-		const message = {
-			role: "assistant",
-			content: [{ type: "text", text: `\`\`\`ts\n${code}\n\`\`\`` }],
-			stopReason: "stop",
-		};
-		panel.appendUser(prompt);
-		panel.applyEvent({ type: "agent_start" } as never);
-		panel.applyEvent({
-			type: "tool_execution_start",
-			toolCallId: "t1",
-			toolName: "read",
-			args: { path: "notes.txt" },
-		} as never);
-		panel.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: "t1",
-			toolName: "read",
-			result: { content: [{ type: "text", text: "one" }] },
-			isError: false,
-			durationMs: 5,
-		} as never);
-		panel.applyEvent({ type: "message_end", message } as never);
-		panel.applyEvent({ type: "agent_end", messages: [message] } as never);
-		const chrome = { banner: new Text("", 0, 0), editor: new Text("draft", 0, 0), footer: new Text("ready", 0, 0) };
-		tui.setLayoutRoot(buildLayout({ ...chrome, chat: panel }, { mode: "fullscreen" }));
-		tui.start();
-		try {
-			tui.renderNow(true);
-			const screen = tui.getScreenLines().map(stripTerminalSequences);
+		const beforeAnswer = (panel: ChatPanel) =>
+			act(panel, "t1", "read", { path: "notes.txt" }, { content: [{ type: "text", text: "one" }] });
+		await copyTranscript(`\`\`\`ts\n${code}\n\`\`\``, { prompt, beforeAnswer }, async (screen, drag) => {
 			const first = screen.findIndex((row) => row.includes("Read the notes")) + 1;
 			const last = screen.findIndex((row) => row.includes('";')) + 1;
-			ok(screen.filter((row) => row.includes("↪")).length === 2, "the code line wraps at a space and inside a token");
-			terminal.input(`\x1b[<0;1;${first}M`);
-			terminal.input(`\x1b[<32;72;${last}M`);
-			terminal.input(`\x1b[<0;72;${last}m`);
-			await new Promise((resolve) => setTimeout(resolve, 10));
-			const lines = (copies.at(-1) ?? "").split("\n");
+			strictEqual(screen.filter((row) => row.includes("↪")).length, 2, "code wraps at a space and inside a token");
+			const lines = (await drag(first, last))?.split("\n") ?? [];
 			strictEqual(lines[0], prompt);
 			ok(
 				lines.some((line) => line.startsWith("read notes.txt")),
 				"the action row copies without its glyph",
 			);
 			strictEqual(lines.at(-1), code);
-		} finally {
-			tui.stop();
-		}
-	});
-
-	it("copies a wrapped CJK paragraph without a space where a wide character did not fit the row", async () => {
-		const copies: string[] = [];
-		const terminal = new RenderingTerminal();
-		terminal.columns = 72;
-		terminal.rows = 30;
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
-			copySelection: async (text) => {
-				copies.push(text);
-				return true;
-			},
 		});
-		const panel = createChatPanel({ now: () => 1_000, getTerminalRows: () => terminal.rows, copyMarks: true });
-		const text =
-			"日本語のテキストは空白なしで折り返されます。これは長い段落で、七十二桁の端末幅では一行に収まらないため、複数の行に分かれます終わり。";
-		const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
-		panel.applyEvent({ type: "agent_start" } as never);
-		panel.applyEvent({ type: "message_end", message } as never);
-		panel.applyEvent({ type: "agent_end", messages: [message] } as never);
-		const chrome = { banner: new Text("", 0, 0), editor: new Text("draft", 0, 0), footer: new Text("ready", 0, 0) };
-		tui.setLayoutRoot(buildLayout({ ...chrome, chat: panel }, { mode: "fullscreen" }));
-		tui.start();
-		try {
-			tui.renderNow(true);
-			const screen = tui.getScreenLines().map(stripTerminalSequences);
-			const first = screen.findIndex((row) => row.includes("日本語")) + 1;
-			const last = screen.findIndex((row) => row.includes("終わり")) + 1;
-			ok(last > first, "the paragraph wraps");
-			terminal.input(`\x1b[<0;1;${first}M`);
-			terminal.input(`\x1b[<32;72;${last}M`);
-			terminal.input(`\x1b[<0;72;${last}m`);
-			await new Promise((resolve) => setTimeout(resolve, 10));
-			strictEqual(copies.at(-1), text);
-		} finally {
-			tui.stop();
-		}
 	});
 
-	it("copies wrapped Chinese and Korean as their source, spaces and fullwidth commas alike", async () => {
-		const samples = [
+	for (const [label, text, widths, firstWord, lastWord, search] of [
+		[
+			"Japanese",
+			"日本語のテキストは空白なしで折り返されます。これは長い段落で、七十二桁の端末幅では一行に収まらないため、複数の行に分かれます終わり。",
+			[72],
+			"日本語",
+			"終わり",
+			"",
+		],
+		[
+			"Chinese",
 			"这是一个很长的中文段落，没有空格，用全角逗号分隔，目的是让它在终端里换行，然后检查复制出来的文本是否和原文完全一致，结束。",
+			[50, 51, 52, 54],
+			"这是一",
+			"。",
+			"",
+		],
+		[
+			"Korean",
 			"이것은 한국어로 된 긴 문단입니다 단어 사이에 공백이 있고 터미널 너비를 넘어 여러 줄로 나뉘어야 합니다 끝.",
-		];
-		for (const text of samples) {
-			for (const columns of [50, 51, 52, 54]) {
-				const copies: string[] = [];
-				const terminal = new RenderingTerminal();
-				terminal.columns = columns;
-				terminal.rows = 30;
-				const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-				const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
-					copySelection: async (copied) => {
-						copies.push(copied);
-						return true;
-					},
-				});
-				const panel = createChatPanel({ now: () => 1_000, getTerminalRows: () => terminal.rows, copyMarks: true });
-				const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
-				panel.applyEvent({ type: "agent_start" } as never);
-				panel.applyEvent({ type: "message_end", message } as never);
-				panel.applyEvent({ type: "agent_end", messages: [message] } as never);
-				const chrome = { banner: new Text("", 0, 0), editor: new Text("draft", 0, 0), footer: new Text("ready", 0, 0) };
-				tui.setLayoutRoot(buildLayout({ ...chrome, chat: panel }, { mode: "fullscreen" }));
-				tui.start();
-				try {
-					tui.renderNow(true);
-					const screen = tui.getScreenLines().map(stripTerminalSequences);
-					const first = screen.findIndex((row) => row.includes(text.slice(0, 3))) + 1;
-					const last = screen.length - [...screen].reverse().findIndex((row) => row.includes(text.slice(-1)));
+			[50, 51, 52, 54],
+			"이것은",
+			".",
+			"",
+		],
+		[
+			"prose beside the open search box",
+			"Each graph shows two GPU memory pools of fixed size: the KV pool (attention key/value cache) and the recurrent pool (Mamba/SSM state) END.",
+			[72],
+			"Each graph",
+			"END.",
+			"pool",
+		],
+	] as const) {
+		for (const columns of widths)
+			it(`copies wrapped ${label} as its source at ${columns} columns`, async () => {
+				await copyTranscript(text, { columns, search }, async (screen, drag) => {
+					const first = screen.findIndex((row) => row.includes(firstWord)) + 1;
+					const found = [...screen].reverse().findIndex((row) => row.includes(lastWord));
+					ok(found >= 0, `missing ${lastWord}:\n${screen.join("\n")}`);
+					const last = screen.length - found;
 					ok(last > first, "the paragraph wraps");
-					terminal.input(`\x1b[<0;1;${first}M`);
-					terminal.input(`\x1b[<32;${columns};${last}M`);
-					terminal.input(`\x1b[<0;${columns};${last}m`);
-					await new Promise((resolve) => setTimeout(resolve, 10));
-					strictEqual(copies.at(-1), text, `${columns} columns`);
-				} finally {
-					tui.stop();
-				}
-			}
-		}
-	});
-
-	it("copies wrapped prose beside the open search box as its source text", async () => {
-		const copies: string[] = [];
-		const terminal = new RenderingTerminal();
-		terminal.columns = 72;
-		terminal.rows = 30;
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
-			copySelection: async (text) => {
-				copies.push(text);
-				return true;
-			},
-		});
-		const panel = createChatPanel({ now: () => 1_000, getTerminalRows: () => terminal.rows, copyMarks: true });
-		const text =
-			"Each graph shows two GPU memory pools of fixed size: the KV pool (attention key/value cache) and the recurrent pool (Mamba/SSM state) END.";
-		const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
-		panel.applyEvent({ type: "agent_start" } as never);
-		panel.applyEvent({ type: "message_end", message } as never);
-		panel.applyEvent({ type: "agent_end", messages: [message] } as never);
-		const chrome = { banner: new Text("", 0, 0), editor: new Text("draft", 0, 0), footer: new Text("ready", 0, 0) };
-		tui.setLayoutRoot(buildLayout({ ...chrome, chat: panel }, { mode: "fullscreen" }));
-		tui.start();
-		try {
-			tui.toggleSearch();
-			for (const key of "pool") terminal.input(key);
-			tui.renderNow(true);
-			const screen = tui.getScreenLines().map(stripTerminalSequences);
-			const first = screen.findIndex((row) => row.includes("Each graph")) + 1;
-			const last = screen.findIndex((row) => row.includes("END.")) + 1;
-			ok(last > first, "the paragraph wraps");
-			terminal.input(`\x1b[<0;1;${first}M`);
-			terminal.input(`\x1b[<32;72;${last}M`);
-			terminal.input(`\x1b[<0;72;${last}m`);
-			await new Promise((resolve) => setTimeout(resolve, 10));
-			strictEqual(copies.at(-1), text);
-		} finally {
-			tui.stop();
-		}
-	});
-
+					strictEqual(await drag(first, last), text);
+				});
+			});
+	}
 	it("drops a fullscreen selection when the width changes and keeps it across a height change", () => {
 		const terminal = new RenderingTerminal();
-		const observer = { beginFrame() {}, endFrame() {}, beginPhase() {}, endPhase() {} };
-		const tui = new InstrumentedTuiAltScreen(terminal, observer, undefined, undefined, {
+		const tui = new InstrumentedTuiAltScreen(terminal, silentObserver, undefined, undefined, {
 			copySelection: async () => true,
 		});
 		const text = Array.from({ length: 12 }, (_, row) => `row ${row} ${"word ".repeat(20)}`).join("\n");
@@ -2154,19 +2018,11 @@ describe("Pi TUI compatibility", () => {
 	it("preserves themed scrollbars, wheel scrolling, follow-end, and the fixed dock", () => {
 		const terminal = new RenderingTerminal();
 		const tui = new TuiAltScreen(terminal);
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: new Text(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"), 0, 0),
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "fullscreen", fullscreenScrollbar: "always" },
-		);
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
+		const root = buildLayout(layoutParts(new Text(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"), 0, 0)), {
+			mode: "fullscreen",
+			fullscreenScrollbar: "always",
+		});
+		const scroll = mountTranscript(tui, root);
 		tui.start();
 		try {
 			tui.renderNow(true);
@@ -2194,15 +2050,10 @@ describe("Pi TUI compatibility", () => {
 	it("scrolls the terminal for a one-row transcript scroll and paints only the rows that differ", () => {
 		const terminal = new RenderingTerminal();
 		const tui = new TuiAltScreen(terminal);
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: new Text(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"), 0, 0),
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "fullscreen", fullscreenScrollbar: "always" },
-		);
+		const root = buildLayout(layoutParts(new Text(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"), 0, 0)), {
+			mode: "fullscreen",
+			fullscreenScrollbar: "always",
+		});
 		tui.setLayoutRoot(root);
 		// A terminal that knows only what the renderer writes: row moves, row clears, scroll regions and scrolls.
 		const rows = Array.from({ length: terminal.rows }, () => "");
@@ -2254,46 +2105,56 @@ describe("Pi TUI compatibility", () => {
 		}
 	});
 
-	it("keeps a scrolled-up reader on their row through a viewport-first re-layout and its idle swap", () => {
-		const terminal = new RenderingTerminal();
-		terminal.columns = 120;
-		terminal.rows = 30;
-		const tui = new TuiAltScreen(terminal);
-		const idle: Array<() => boolean> = [];
-		const drain = (): void => {
-			for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
-		};
-		const panel = createChatPanel({
-			now: () => 0,
-			getTerminalRows: () => terminal.rows,
-			copyMarks: true,
-			deferRelayout: true,
-			scheduleIdle: (step) => idle.push(step),
-		});
-		for (let turn = 0; turn < 150; turn += 1) {
-			const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`;
+	function fillHistory(panel: ChatPanel, count: number, words = 5, first = 0) {
+		for (let turn = first; turn < count; turn++) {
+			const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(words)}END`;
 			panel.appendUser(`Question ${turn}`);
 			streamAnswer(panel, text);
 			settleAnswer(panel, text);
 		}
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: panel,
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "fullscreen" },
-		);
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
+	}
+
+	function historySession(
+		deferRelayout: boolean,
+		populate = (panel: ChatPanel) => fillHistory(panel, 150),
+		columns = 100,
+		rows = 30,
+	) {
+		const terminal = new RenderingTerminal(columns, rows);
+		const tui = new TuiAltScreen(terminal);
+		const idle: Array<() => boolean> = [];
+		const rendered: number[] = [];
+		const panel = createChatPanel({
+			now: () => 0,
+			getTerminalRows: () => terminal.rows,
+			copyMarks: true,
+			deferRelayout,
+			scheduleIdle: (step) => idle.push(step),
+			onRenderMetrics: (metrics) => rendered.push(metrics.entriesRendered),
+		});
+		populate(panel);
+		const scroll = mountTranscript(tui, buildLayout(layoutParts(panel), { mode: "fullscreen" }));
 		tui.start();
-		const top = () =>
-			Number(/Row-(\d+)/u.exec(tui.getScreenLines().map(stripTerminalSequences).join("\n"))?.[1] ?? Number.NaN);
+		rendered.length = 0;
+		tui.renderNow(true);
+		return {
+			terminal,
+			tui,
+			panel,
+			scroll,
+			idle,
+			rendered,
+			screen: () => tui.getScreenLines().map(stripTerminalSequences).join("\n"),
+			drain() {
+				for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
+			},
+		};
+	}
+
+	it("keeps a scrolled-up reader on their row through a viewport-first re-layout and its idle swap", () => {
+		const { terminal, tui, scroll, idle, drain, screen } = historySession(true, undefined, 120);
+		const top = () => Number(/Row-(\d+)/u.exec(screen())?.[1] ?? Number.NaN);
 		try {
-			tui.renderNow(true);
 			drain();
 			// The frame the last idle step asks for, which joins the history the first frame left to it.
 			tui.renderNow(true);
@@ -2324,57 +2185,14 @@ describe("Pi TUI compatibility", () => {
 	});
 
 	it("paints a long transcript's first fullscreen frame from its end and joins the history in idle steps", () => {
-		const session = (deferRelayout: boolean) => {
-			const terminal = new RenderingTerminal();
-			terminal.columns = 100;
-			terminal.rows = 30;
-			const tui = new TuiAltScreen(terminal);
-			const idle: Array<() => boolean> = [];
-			const rendered: number[] = [];
-			const panel = createChatPanel({
-				now: () => 0,
-				getTerminalRows: () => terminal.rows,
-				copyMarks: true,
-				deferRelayout,
-				scheduleIdle: (step) => idle.push(step),
-				onRenderMetrics: (metrics) => rendered.push(metrics.entriesRendered),
-			});
-			for (let turn = 0; turn < 150; turn += 1) {
-				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`;
-				panel.appendUser(`Question ${turn}`);
-				streamAnswer(panel, text);
-				settleAnswer(panel, text);
-			}
-			const root = buildLayout(
-				{
-					banner: new Text("banner", 0, 0),
-					chat: panel,
-					editor: new Text("editor", 0, 0),
-					footer: new Text("footer", 0, 0),
-				},
-				{ mode: "fullscreen" },
-			);
-			ok(root instanceof VStack);
-			const scroll = root.children[0];
-			ok(scroll instanceof ScrollView);
-			tui.setLayoutRoot(root);
-			tui.start();
-			const screen = () => tui.getScreenLines().map(stripTerminalSequences).join("\n");
-			const drain = (): void => {
-				for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
-			};
-			rendered.length = 0;
-			tui.renderNow(true);
-			return { tui, panel, scroll, screen, drain, rendered };
-		};
-		const eager = session(false);
+		const eager = historySession(false);
 		const expected = eager.screen();
 		eager.scroll.scrollTo(eager.scroll.scrollTop - 5, { disableFollow: true });
 		eager.tui.renderNow(true);
 		const expectedScrolled = eager.screen();
 		eager.tui.stop();
 
-		const cold = session(true);
+		const cold = historySession(true);
 		try {
 			ok(Math.max(...cold.rendered) < 100, `the first frame rendered ${Math.max(...cold.rendered)} of 300 entries`);
 			strictEqual(cold.screen(), expected, "the first frame shows what an eager layout shows");
@@ -2389,7 +2207,7 @@ describe("Pi TUI compatibility", () => {
 			cold.tui.stop();
 		}
 
-		const scrolled = session(true);
+		const scrolled = historySession(true);
 		try {
 			scrolled.scroll.scrollTo(scrolled.scroll.scrollTop - 5, { disableFollow: true });
 			scrolled.tui.renderNow(true);
@@ -2403,7 +2221,7 @@ describe("Pi TUI compatibility", () => {
 			scrolled.tui.stop();
 		}
 
-		const changed = session(true);
+		const changed = historySession(true);
 		try {
 			changed.panel.appendUser("One more question");
 			changed.tui.renderNow(true);
@@ -2415,7 +2233,7 @@ describe("Pi TUI compatibility", () => {
 			changed.tui.stop();
 		}
 
-		const streamed = session(true);
+		const streamed = historySession(true);
 		try {
 			streamAnswer(streamed.panel, "Late-arriving streamed reply.");
 			streamed.tui.renderNow(true);
@@ -2432,42 +2250,17 @@ describe("Pi TUI compatibility", () => {
 	});
 
 	it("counts actual rendered rows in coldTail so empty trailing entries still fill the first fullscreen frame", () => {
-		const build = (deferRelayout: boolean) => {
-			const terminal = new RenderingTerminal();
-			terminal.columns = 100;
-			terminal.rows = 30;
-			const tui = new TuiAltScreen(terminal);
-			const idle: Array<() => boolean> = [];
-			const panel = createChatPanel({
-				now: () => 0,
-				getTerminalRows: () => terminal.rows,
-				copyMarks: true,
-				deferRelayout,
-				scheduleIdle: (step) => idle.push(step),
+		const build = (defer: boolean) => {
+			const session = historySession(defer, (panel) => {
+				fillHistory(panel, 60, 3);
+				// These entries emit zero rows and gaps: coldTail must still find the last visible turn.
+				for (let i = 0; i < 65; i++) panel.appendReplayBlock(() => []);
 			});
-			for (let turn = 0; turn < 60; turn += 1) {
-				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(3)}END`;
-				panel.appendUser(`Question ${turn}`);
-				streamAnswer(panel, text);
-				settleAnswer(panel, text);
+			try {
+				return session.screen();
+			} finally {
+				session.tui.stop();
 			}
-			// Settled empty entries emit 0 rows and 0 gaps; counting +1 each stops coldTail before any visible row.
-			for (let i = 0; i < 65; i += 1) panel.appendReplayBlock(() => []);
-			const root = buildLayout(
-				{
-					banner: new Text("banner", 0, 0),
-					chat: panel,
-					editor: new Text("editor", 0, 0),
-					footer: new Text("footer", 0, 0),
-				},
-				{ mode: "fullscreen" },
-			);
-			tui.setLayoutRoot(root);
-			tui.start();
-			tui.renderNow(true);
-			const screen = tui.getScreenLines().map(stripTerminalSequences).join("\n");
-			tui.stop();
-			return screen;
 		};
 		const expected = build(false);
 		ok(/Row-0059/u.test(expected), "eager layout shows the last visible turn above empty trailing entries");
@@ -2475,47 +2268,8 @@ describe("Pi TUI compatibility", () => {
 	});
 
 	it("joins a deferred cold tail on layout change, full render, and post-ready invalidation", () => {
-		const startSession = (deferRelayout: boolean, columns: number, rows: number) => {
-			const terminal = new RenderingTerminal();
-			terminal.columns = columns;
-			terminal.rows = rows;
-			const tui = new TuiAltScreen(terminal);
-			const idle: Array<() => boolean> = [];
-			const panel = createChatPanel({
-				now: () => 0,
-				getTerminalRows: () => terminal.rows,
-				copyMarks: true,
-				deferRelayout,
-				scheduleIdle: (step) => idle.push(step),
-			});
-			for (let turn = 0; turn < 120; turn += 1) {
-				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(6)}END`;
-				panel.appendUser(`Question ${turn}`);
-				streamAnswer(panel, text);
-				settleAnswer(panel, text);
-			}
-			const root = buildLayout(
-				{
-					banner: new Text("banner", 0, 0),
-					chat: panel,
-					editor: new Text("editor", 0, 0),
-					footer: new Text("footer", 0, 0),
-				},
-				{ mode: "fullscreen" },
-			);
-			ok(root instanceof VStack);
-			const scroll = root.children[0];
-			ok(scroll instanceof ScrollView);
-			tui.setLayoutRoot(root);
-			tui.start();
-			tui.renderNow(true);
-			const screen = () => tui.getScreenLines().map(stripTerminalSequences).join("\n");
-			const drain = (): void => {
-				for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
-			};
-			return { terminal, tui, panel, scroll, screen, drain };
-		};
-
+		const startSession = (defer: boolean, columns: number, rows: number) =>
+			historySession(defer, (panel) => fillHistory(panel, 120, 6), columns, rows);
 		// 1. Widening + growing the terminal before idle finishes must fill the full screen instead of leaving blank top rows.
 		const eagerResize = startSession(false, 60, 24);
 		eagerResize.terminal.columns = 180;
@@ -2547,59 +2301,16 @@ describe("Pi TUI compatibility", () => {
 		}
 
 		// 3. Invalidating an entry inside the deferred cold range after idle completes (ready=true) and before the swap frame.
-		const terminal = new RenderingTerminal();
-		terminal.columns = 100;
-		terminal.rows = 30;
-		const tui = new TuiAltScreen(terminal);
-		const idle: Array<() => boolean> = [];
-		const panel = createChatPanel({
-			now: () => 0,
-			getTerminalRows: () => terminal.rows,
-			copyMarks: true,
-			deferRelayout: true,
-			scheduleIdle: (step) => idle.push(step),
+		const { tui, panel, scroll, drain } = historySession(true, (panel) => {
+			panel.appendUser("Question 0");
+			streamAnswer(panel, "Row-0000 start");
+			settleAnswer(panel, "Row-0000 start");
+			act(panel, "call-early", "read", { path: "a.ts" }, "ok");
+			fillHistory(panel, 120, 5, 1);
 		});
-		panel.appendUser("Question 0");
-		streamAnswer(panel, "Row-0000 start");
-		settleAnswer(panel, "Row-0000 start");
-		panel.applyEvent({
-			type: "tool_execution_start",
-			toolCallId: "call-early",
-			toolName: "read",
-			args: { path: "a.ts" },
-		} as never);
-		panel.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: "call-early",
-			toolName: "read",
-			result: "ok",
-			isError: false,
-			durationMs: 5,
-		} as never);
-		for (let turn = 1; turn < 120; turn += 1) {
-			const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`;
-			panel.appendUser(`Question ${turn}`);
-			streamAnswer(panel, text);
-			settleAnswer(panel, text);
-		}
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: panel,
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "fullscreen" },
-		);
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
-		tui.start();
 		try {
-			tui.renderNow(true);
 			// Drain idle so relayout.ready becomes true while COLD_KEY is still in runs.list.
-			for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
+			drain();
 			// Mutate an entry inside [0, tail) before the swap frame runs, splitting the COLD_KEY run.
 			ok(panel.markToolReplayed, "panel exposes markToolReplayed");
 			panel.markToolReplayed("call-early");
@@ -2642,41 +2353,20 @@ describe("Pi TUI compatibility", () => {
 		strictEqual(direct.rendered.at(-1), 300);
 
 		const viaLayout = fill();
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: viaLayout.panel,
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "regular" },
-		);
+		const root = buildLayout(layoutParts(viaLayout.panel), { mode: "regular" });
 		ok(root.render(100).some((row) => row.includes("Question 0")));
 		strictEqual(viaLayout.rendered.at(-1), 300);
 	});
 
 	it("keeps a scrolled-up reader at their place when the width changes", () => {
-		const terminal = new RenderingTerminal();
-		terminal.columns = 120;
-		terminal.rows = 30;
+		const terminal = new RenderingTerminal(120, 30);
 		const tui = new TuiAltScreen(terminal);
 		const paragraphs = Array.from(
 			{ length: 150 },
 			(_, i) => `Row-${String(i).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`,
 		);
-		const root = buildLayout(
-			{
-				banner: new Text("banner", 0, 0),
-				chat: new Text(paragraphs.join("\n\n"), 0, 0),
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
-			},
-			{ mode: "fullscreen" },
-		);
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
+		const root = buildLayout(layoutParts(new Text(paragraphs.join("\n\n"), 0, 0)), { mode: "fullscreen" });
+		const scroll = mountTranscript(tui, root);
 		tui.start();
 		const top = () =>
 			Number(/Row-(\d+)/u.exec(tui.getScreenLines().map(stripTerminalSequences).join("\n"))?.[1] ?? Number.NaN);
@@ -2709,12 +2399,7 @@ describe("Pi TUI compatibility", () => {
 			renderRegions: () => ({ pieces: [rows.slice()], rows: rows.length }),
 			invalidate() {},
 		};
-		const parts = () => ({
-			banner: new Text("", 0, 0),
-			chat,
-			editor: new Text("editor", 0, 0),
-			footer: new Text("footer", 0, 0),
-		});
+		const parts = () => layoutParts(chat, "");
 		const root = buildLayout(parts(), { mode: "regular" });
 		const frame = (width: number): string[] => {
 			const out = root.render(width).slice();
@@ -2751,12 +2436,7 @@ describe("Pi TUI compatibility", () => {
 			footer: new Text("footer", 0, 0),
 		});
 		const terminal = new RenderingTerminal();
-		const tui = new InstrumentedTuiMainScreen(terminal, {
-			beginFrame() {},
-			endFrame() {},
-			beginPhase() {},
-			endPhase() {},
-		});
+		const tui = new InstrumentedTuiMainScreen(terminal, silentObserver);
 		const live = parts("draft");
 		tui.addChild(buildLayout(live));
 		tui.start();
@@ -2789,9 +2469,7 @@ describe("Pi TUI compatibility", () => {
 	});
 
 	it("invalidates fullscreen bottomAnchored cache when a pooled document slot is reused after tall frames", () => {
-		const terminal = new RenderingTerminal();
-		terminal.columns = 80;
-		terminal.rows = 24;
+		const terminal = new RenderingTerminal(80, 24);
 		const tui = new TuiAltScreen(terminal);
 		let chatRows = ["FIRST SHORT TURN"];
 		const chat = {
@@ -2799,20 +2477,12 @@ describe("Pi TUI compatibility", () => {
 			invalidate() {},
 		};
 		let scrollView: ScrollView | undefined;
-		const root = buildLayout(
-			{
-				banner: new Text("BANNER", 0, 0),
-				chat,
-				editor: new Text("editor", 0, 0),
-				footer: new Text("footer", 0, 0),
+		const root = buildLayout(layoutParts(chat, "BANNER"), {
+			mode: "fullscreen",
+			onTranscript: (view) => {
+				scrollView = view;
 			},
-			{
-				mode: "fullscreen",
-				onTranscript: (view) => {
-					scrollView = view;
-				},
-			},
-		);
+		});
 		tui.setLayoutRoot(root);
 		tui.start();
 		try {
@@ -2868,14 +2538,8 @@ describe("Pi TUI compatibility", () => {
 		const tui = new TuiAltScreen(terminal);
 		const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
 		const chat = new Text(lines.join("\n"), 0, 0);
-		const root = buildLayout(
-			{ banner: new Text("banner", 0, 0), chat, editor: new Text("editor", 0, 0), footer: new Text("footer", 0, 0) },
-			{ mode: "fullscreen", fullscreenScrollbar: "auto" },
-		);
-		ok(root instanceof VStack);
-		const scroll = root.children[0];
-		ok(scroll instanceof ScrollView);
-		tui.setLayoutRoot(root);
+		const root = buildLayout(layoutParts(chat), { mode: "fullscreen", fullscreenScrollbar: "auto" });
+		mountTranscript(tui, root);
 		tui.start();
 		const noop = (): void => undefined;
 		const liveEdge = (): void => returnToLiveEdge(tui);
@@ -3094,14 +2758,29 @@ describe("transcript block grammar", () => {
 		panel.applyEvent({ type: "text_delta", contentIndex: 0, delta: text } as never);
 		panel.applyEvent({ type: "message_end", message: assistantMessage(text) } as never);
 	};
-	const act = (panel: ChatPanel, id: string, toolName: string, args: unknown, result: unknown, isError = false) => {
-		panel.applyEvent({ type: "tool_execution_start", toolCallId: id, toolName, args } as never);
-		panel.applyEvent({ type: "tool_execution_end", toolCallId: id, toolName, result, isError, durationMs: 5 } as never);
-	};
 	const observed = (text: string) => ({
 		content: [{ type: "text", text }],
 		details: { observation: { shownCount: 3, totalCount: 3, unit: "lines" } },
 	});
+
+	const child = (assignmentId: string, parentToolCallId: string, runId = `run-${assignmentId}`): WorkerEntryState => ({
+		assignmentId,
+		runId,
+		parentToolCallId,
+		origin: "agent",
+		agentId: "coder",
+		runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
+		text: "",
+		droppedLines: 0,
+		tools: [],
+		attempts: [{ runId, connectionLabel: "mini" }],
+		pending: true,
+		startedAtMs: 0,
+	});
+	const reviewer = (assignmentId: string, parentToolCallId: string, runId = `run-${assignmentId}`): WorkerEntryState => {
+		const { startedAtMs: _start, ...entry } = child(assignmentId, parentToolCallId, runId);
+		return { ...entry, agentId: "reviewer", text: "looks fine", pending: false, result: { outcome: "succeeded" } };
+	};
 
 	it("marks every operator prompt row with the bar and keeps its words bold only once committed", () => {
 		let status: "pending" | "committed" = "pending";
@@ -3391,20 +3070,7 @@ describe("transcript block grammar", () => {
 			panel.applyEvent({ type: "agent_start", turnId: "review" } as never);
 			say(panel, "Dispatching a reviewer.");
 			act(panel, "d1", "dispatch", { agent: "reviewer", task: "review" }, "1 task dispatched");
-			panel.applyWorkerState({
-				assignmentId: "a1",
-				runId: "run-1",
-				origin: "agent",
-				agentId: "reviewer",
-				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
-				text: "looks fine",
-				droppedLines: 0,
-				tools: [],
-				attempts: [{ runId: "run-1", connectionLabel: "mini" }],
-				pending: false,
-				parentToolCallId: "d1",
-				result: { outcome: "succeeded" },
-			} as WorkerEntryState);
+			panel.applyWorkerState(reviewer("a1", "d1", "run-1"));
 			say(panel, "The reviewer found nothing.");
 			panel.applyEvent({ type: "agent_end", messages: [assistantMessage("The reviewer found nothing.")] } as never);
 			const plain = plainRender(panel, 100);
@@ -3423,21 +3089,7 @@ describe("transcript block grammar", () => {
 		panel.appendUser("Fan out the fixes");
 		panel.applyEvent({ type: "agent_start", turnId: "fanout" } as never);
 		act(panel, "d1", "dispatch", { tasks: ["a", "b"], detach: true }, "2 tasks dispatched");
-		for (const id of ["a1", "a2"])
-			panel.applyWorkerState({
-				assignmentId: id,
-				runId: `run-${id}`,
-				origin: "agent",
-				agentId: "coder",
-				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
-				text: "",
-				droppedLines: 0,
-				tools: [],
-				attempts: [{ runId: `run-${id}`, connectionLabel: "mini" }],
-				pending: true,
-				startedAtMs: 0,
-				parentToolCallId: "d1",
-			} as WorkerEntryState);
+		for (const id of ["a1", "a2"]) panel.applyWorkerState(child(id, "d1"));
 		say(panel, "Two workers are fixing it.");
 		panel.applyEvent({ type: "agent_end", messages: [assistantMessage("Two workers are fixing it.")] } as never);
 		const plain = plainRender(panel, 100);
@@ -3470,20 +3122,7 @@ describe("transcript block grammar", () => {
 		panel.appendUser("Fan out the fix");
 		panel.applyEvent({ type: "agent_start", turnId: "fanout" } as never);
 		act(panel, "d1", "dispatch", { agent: "coder", task: "a", detach: true }, "1 task dispatched");
-		panel.applyWorkerState({
-			assignmentId: "a1",
-			runId: "run-a1",
-			origin: "agent",
-			agentId: "coder",
-			runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
-			text: "",
-			droppedLines: 0,
-			tools: [],
-			attempts: [{ runId: "run-a1", connectionLabel: "mini" }],
-			pending: true,
-			startedAtMs: 0,
-			parentToolCallId: "d1",
-		} as WorkerEntryState);
+		panel.applyWorkerState(child("a1", "d1"));
 		say(panel, "A worker is fixing it.");
 		panel.applyEvent({ type: "agent_end", messages: [assistantMessage("A worker is fixing it.")] } as never);
 		const row = () =>
@@ -3497,21 +3136,6 @@ describe("transcript block grammar", () => {
 	});
 
 	it("puts a card that arrives after its dispatch settled under that call, and one from an earlier turn at the tail", () => {
-		const reviewer = (assignmentId: string, parentToolCallId: string) =>
-			({
-				assignmentId,
-				runId: `run-${assignmentId}`,
-				origin: "agent",
-				agentId: "reviewer",
-				runtime: { kind: "pancode", connectionId: "mini", wireModelId: "coder" },
-				text: "looks fine",
-				droppedLines: 0,
-				tools: [],
-				attempts: [{ runId: `run-${assignmentId}`, connectionLabel: "mini" }],
-				pending: false,
-				parentToolCallId,
-				result: { outcome: "succeeded" },
-			}) as WorkerEntryState;
 		const panel = createChatPanel({ getOutputStyle: () => "detailed" });
 		panel.appendUser("Delegate the review");
 		panel.applyEvent({ type: "agent_start" } as never);
@@ -3731,15 +3355,8 @@ describe("transcript block grammar", () => {
 
 	it("shows a running worker's latest action on one Detailed telemetry row", () => {
 		const entry = {
-			assignmentId: "a",
-			runId: "run-2",
-			origin: "user",
+			...workerCard("run-2"),
 			agentId: "scout",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
-			text: "",
-			droppedLines: 0,
-			tools: [],
-			attempts: [{ runId: "run-2", connectionLabel: "blade" }],
 			pending: true,
 			progress: {
 				revision: 1,
@@ -3788,15 +3405,11 @@ describe("transcript block grammar", () => {
 		];
 		const entry = (pending: boolean) =>
 			({
-				assignmentId: "a",
-				runId: "run-3",
+				...workerCard("run-3"),
 				origin: "agent",
 				agentId: "scout",
-				runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
 				text: "Found it.",
-				droppedLines: 0,
 				tools: ["git", "grep", "read", "limitation"],
-				attempts: [{ runId: "run-3", connectionLabel: "blade" }],
 				pending,
 				...(pending ? {} : { result: { outcome: "succeeded", durationMs: 9_000, toolCalls: 4 } }),
 				progress: {
@@ -3832,16 +3445,8 @@ describe("transcript block grammar", () => {
 	it("states a run of one repeated call once, counted, and marks a call object the safety layer cut", () => {
 		const evidence = { tool: "gateway", descriptor: { verb: "gateway", object: "evidence" } };
 		const entry = {
-			assignmentId: "a",
-			runId: "run-5",
-			origin: "user",
-			agentId: "verifier",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
-			text: "",
-			droppedLines: 0,
+			...workerCard("run-5"),
 			tools: ["gateway", "read"],
-			attempts: [{ runId: "run-5", connectionLabel: "blade" }],
-			pending: false,
 			result: { outcome: "succeeded", durationMs: 9_000, toolCalls: 5 },
 			// Newest first, as the worker progress fold keeps them.
 			recentActions: [
@@ -3864,16 +3469,9 @@ describe("transcript block grammar", () => {
 	it("inspects a card in /view and /export as the Detailed card states it, with the answer whole and raw", () => {
 		const answer = `{"verdict":"pass","checks":[{"name":"docs match","passed":true,"evidence":"${"read both files. ".repeat(40)}"}]}`;
 		const entry = {
-			assignmentId: "a",
-			runId: "run-4",
-			origin: "user",
-			agentId: "verifier",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
+			...workerCard("run-4"),
 			text: answer,
-			droppedLines: 0,
 			tools: ["read"],
-			attempts: [{ runId: "run-4", connectionLabel: "blade" }],
-			pending: false,
 			contextTokens: 3_164,
 			result: { outcome: "succeeded", durationMs: 8_200, toolCalls: 1, tokenCount: 19_100, contract: "pass" },
 			progress: {
@@ -4439,16 +4037,7 @@ describe("tool classes", () => {
 		const output = Array.from({ length: 18 }, (_, index) => `line ${index}`).join("\n");
 		const command = "npm test -- --test-reporter spec --test-concurrency 1 --test-timeout 60000";
 		const card = {
-			assignmentId: "a",
-			runId: "run-6",
-			origin: "user",
-			agentId: "verifier",
-			runtime: { kind: "pancode", connectionId: "blade", wireModelId: "m" },
-			text: "",
-			droppedLines: 0,
-			tools: [],
-			attempts: [{ runId: "run-6", connectionLabel: "blade" }],
-			pending: false,
+			...workerCard("run-6"),
 			contextTokens: 3_164,
 			result: { outcome: "succeeded", durationMs: 8_200, toolCalls: 6, tokenCount: 19_100 },
 		} as unknown as WorkerEntryState;
@@ -4542,20 +4131,16 @@ describe("tool classes", () => {
 
 	it("folds clean explorations and lookups by class in Compact and never folds changes, commands or failures", () => {
 		const panel = createChatPanel({ getOutputStyle: () => "compact" });
-		const act = (id: string, toolName: string, args: unknown, result: unknown, isError = false) => {
-			panel.applyEvent({ type: "tool_execution_start", toolCallId: id, toolName, args } as never);
-			panel.applyEvent({ type: "tool_execution_end", toolCallId: id, toolName, result, isError, durationMs: 5 } as never);
-		};
 		const lines = (count: number) => text("x", { observation: { shownCount: count, totalCount: count, unit: "lines" } });
-		act("r1", "read", { path: "a.ts" }, lines(3));
-		act("r2", "grep", { pattern: "needle", path: "src" }, lines(1));
-		act("r3", "ls", { path: "src" }, lines(2));
-		act("m1", "edit", { path: "a.ts" }, text("ok", { diff: "-1 a\n+1 b" }));
-		act("m2", "write", { path: "b.ts" }, text("ok", { diff: "+1 c" }));
-		act("b1", "bash", { command: "pnpm test" }, text("ok", { exitCode: 0 }));
-		act("b2", "bash", { command: "pnpm lint" }, text("ok", { exitCode: 0 }));
-		act("f1", "read", { path: "gone.ts" }, text("read: no such file"), true);
-		act("f2", "read", { path: "c.ts" }, lines(1));
+		act(panel, "r1", "read", { path: "a.ts" }, lines(3));
+		act(panel, "r2", "grep", { pattern: "needle", path: "src" }, lines(1));
+		act(panel, "r3", "ls", { path: "src" }, lines(2));
+		act(panel, "m1", "edit", { path: "a.ts" }, text("ok", { diff: "-1 a\n+1 b" }));
+		act(panel, "m2", "write", { path: "b.ts" }, text("ok", { diff: "+1 c" }));
+		act(panel, "b1", "bash", { command: "pnpm test" }, text("ok", { exitCode: 0 }));
+		act(panel, "b2", "bash", { command: "pnpm lint" }, text("ok", { exitCode: 0 }));
+		act(panel, "f1", "read", { path: "gone.ts" }, text("read: no such file"), true);
+		act(panel, "f2", "read", { path: "c.ts" }, lines(1));
 		const plain = plainRender(panel, 100);
 		match(
 			plain,
@@ -4731,20 +4316,9 @@ describe("agent invocations", () => {
 		// Under a call that is not a dispatch, a helper that ran during the call
 		// stays beside the call's own output.
 		const panel = createChatPanel({ getOutputStyle: () => "detailed" });
-		panel.applyEvent({
-			type: "tool_execution_start",
-			toolCallId: "c1",
-			toolName: "context",
-			args: { scope: "docs", query: "retry" },
-		} as never);
+		startCall(panel, "c1", "context", { scope: "docs", query: "retry" });
 		panel.applyWorkerState(card({ assignmentId: "h1", agentId: "context-scout", parentToolCallId: "c1", helper: true }));
-		panel.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: "c1",
-			toolName: "context",
-			result: "Retry docs section body",
-			isError: false,
-		} as never);
+		endCall(panel, "c1", "context", "Retry docs section body");
 		match(plainRender(panel, 100), /Retry docs section body/u);
 	});
 
