@@ -3058,9 +3058,13 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"alias p='pancode config trust'; p plugins",
 		"alias p='pancode config'; p trust plugins",
 		"alias p='pancode '; alias c='config trust'; p c plugins",
+		"alias a='pancode config'; alias b='a trust'; b plugins",
 		"alias e='echo \"pancode config trust\"'; e > run.sh",
 		"pancode config t{r,}ust plugins",
-		"pancode c{o,}nfig t{r,x}ust plugins",
+		"pancode config {--scope,user} trust plugins",
+		"pancode config {--hash,x} trust plugins",
+		"pancode {config,--scope} {user,trust} plugins",
+		"pancode {,}config t{r,x}ust plugins",
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
