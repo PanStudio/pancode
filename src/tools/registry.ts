@@ -305,6 +305,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 			if (fanOut === null) return invokeSingle(call, options);
 			const cap = readFanOutCapBytes();
 			const budget = createReadFanOutBudget(fanOut.paths, cap);
+			const batched = { ...options, batchSize: Math.max(options?.batchSize ?? 1, fanOut.paths.length) };
 			const reads: ReadFanOutEntry[] = [];
 			for (const path of fanOut.paths) {
 				const room = budget.open(path);
@@ -313,12 +314,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 						? null
 						: await invokeSingle(
 								{ tool: ToolNames.Read, args: { ...fanOut.shared, path } },
-								// The paths are one model call: the hooks see a round at least as wide as the fan-out.
-								{
-									...options,
-									readCapBytes: Math.max(room, READ_PATHS_MIN_SLICE_BYTES),
-									batchSize: Math.max(options?.batchSize ?? 1, fanOut.paths.length),
-								},
+								{ ...batched, readCapBytes: Math.max(room, READ_PATHS_MIN_SLICE_BYTES) },
 							);
 				reads.push({ path, verdict, text: budget.settle(readFanOutText(verdict)) });
 			}
