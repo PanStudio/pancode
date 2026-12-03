@@ -158,9 +158,6 @@ export function reversibilityWords(reversibility: string): string {
 	return REVERSIBILITY_WORDS[reversibility] ?? reversibility;
 }
 
-/** Card-face warning when changed git hooks kept the safety judge from deciding a worker's git call. */
-export const WORKER_HOOK_DRIFT_FACE_TEXT = "git hooks changed; only you decide this call; allowing accepts them";
-
 /**
  * Who may discharge a worker's ask, lower case to follow a row label. `authority` is the grant the ask carries; none
  * means worker approvals are set to Ask me. `fromJudge` marks an ask the safety judge passed on because git hooks

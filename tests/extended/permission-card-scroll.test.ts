@@ -254,6 +254,35 @@ test("tiny dock budgets fit mutation preview and exact invocation without overfl
 		}
 	}
 
+	// At 40 cols on a <= 8-row dock, compact mutation headers fold remaining verdict, target, consequence, and fact rows into scroll (225).
+	const narrowMutation = createPermissionOverlayBody(
+		{
+			...mutationView,
+			reach: "outside-workspace",
+			target: "src/domains/interactive/deeply/nested/permission-card-layout.ts",
+			consequence: ["overwrites release config"],
+			netReason: "writes outside workspace",
+		},
+		() => preview,
+	);
+	narrowMutation.toggleInspect();
+	assertBoundedInspect(
+		"mutation 40c/6r",
+		narrowMutation,
+		36,
+		6,
+		[
+			"edit a file outside this",
+			"workspace.",
+			"overwrites release config",
+			"permission-card-layout.ts",
+			"writes outside",
+			"128 B",
+			...previewLines.map((line) => line.trim()),
+		],
+		"Panos wants to",
+	);
+
 	// One-row position cue never truncates content at 40c/4r exact view or 80c/3r Terms with a wide command.
 	const narrowBash = createPermissionOverlayBody(bashView, undefined, () => ({
 		command: commandLines.join("\n"),

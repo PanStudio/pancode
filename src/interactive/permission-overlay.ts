@@ -136,20 +136,18 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.inspect === undefined) {
 			if (this.invocation !== undefined) this.argumentsOpen = !this.argumentsOpen;
 			this.scroll = 0;
-			this.inspectVerdictVisible = !this.argumentsOpen;
-			if (this.argumentsOpen) this.memo = null;
+			if (this.argumentsOpen) {
+				this.inspectVerdictVisible = false;
+				this.memo = null;
+			}
 			return;
 		}
-		if (this.preview !== null) {
-			this.preview = null;
-			this.scroll = 0;
-			this.inspectVerdictVisible = true;
-			return;
-		}
-		this.preview = this.inspect();
+		this.preview = this.preview !== null ? null : this.inspect();
 		this.scroll = 0;
-		this.inspectVerdictVisible = false;
-		this.memo = null;
+		if (this.preview !== null) {
+			this.inspectVerdictVisible = false;
+			this.memo = null;
+		}
 	}
 
 	scrollInspect(delta: number): void {

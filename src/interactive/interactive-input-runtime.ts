@@ -483,7 +483,16 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				...builtins,
 				{ key: "x", label: "Stop turn", run: deps.overlay.stopTurnFromPermission },
 				...(deps.overlay.canConfirmPermissionForSession?.() === true
-					? [{ key: "p", label: "Allow for this session", run: () => deps.overlay.confirmPermissionForSession?.() }]
+					? [
+							{
+								key: "p",
+								label: "Allow for this session",
+								...(deps.overlay.isPermissionSettling?.() === true ? { disabledReason: "Read the card first" } : {}),
+								run: () => {
+									if (deps.overlay.isPermissionSettling?.() !== true) deps.overlay.confirmPermissionForSession?.();
+								},
+							},
+						]
 					: []),
 				{
 					key: "t",

@@ -157,13 +157,13 @@ export function permissionOverlayHint(
 		(entry) =>
 			stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
 				? []
-				: unread && entry.key === "Enter"
-					? [{ key: GLYPH.down, verb: "read command", critical: true }]
+				: commandUnread && entry.key === "Enter" && layer
+					? unread
+						? [{ key: GLYPH.down, verb: "read command", critical: true }]
+						: []
 					: unread && entry.key === GLYPH.upDown
 						? []
-						: inspection === "open" && commandUnread && entry.key === "Enter"
-							? []
-							: [entry],
+						: [entry],
 	);
 	const onCard = new Set<string>([
 		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
