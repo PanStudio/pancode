@@ -764,3 +764,27 @@ it("exploration notes settle acted, ignored and moot, and the turn records its r
 		scratch.restore();
 	}
 });
+
+// `npm test | head` ends 141 once head stops reading; bash returns it ok (326), but it is never a pass.
+it("a check a closed pipe ended with exit 141 settles no pass though its result is not an error", async () => {
+	const scratch = await isolatePancodeEnv("pancode-sigpipe-check-");
+	try {
+		const effects = createRunEffectsRecorder(scratch.dir);
+		const args = { command: "npm test | head -5" };
+		recordToolExecutionEffects(effects, { type: "tool_execution_start", toolCallId: "pipe", toolName: "bash", args });
+		recordToolExecutionEffects(effects, {
+			type: "tool_execution_end",
+			toolCallId: "pipe",
+			toolName: "bash",
+			isError: false,
+			result: { content: [], details: { outcome: "nonzero", exitCode: 141 } },
+		});
+		const { checkOutcomes, validationOutcomes } = effects.snapshot();
+		deepStrictEqual(
+			[...checkOutcomes, ...validationOutcomes].filter(([, passed]) => passed),
+			[],
+		);
+	} finally {
+		scratch.restore();
+	}
+});
