@@ -7,6 +7,7 @@ import {
 	claimsWorkerResults,
 	createDetachedDispatchNudgeRegistration,
 	finishedDetachedBatchIds,
+	openDetachedBatchViews,
 } from "../../src/domains/dispatch/nudges/dispatch-nudge.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
 
@@ -33,6 +34,47 @@ test("finished detached batches retain ownership filtering and request continuat
 		effects?.map((effect) => effect.kind),
 		["request_continuation"],
 	);
+});
+
+test("a detached batch that settles while the turn goes on is named once at the next tool boundary", () => {
+	// The per-call read names its batches, so it never folds every ledger on the machine.
+	const dispatch = {
+		owner: () => ({ sessionId: "owner", cwd: "/workspace" }),
+		getRun: () => fixtureEnvelope(),
+		detached: {
+			list: () => assert.fail("machine-wide scan"),
+			get: (id: string) => ({
+				id,
+				sessionId: "owner",
+				runs: [{ runId: "done" }],
+				collectedAt: id === "open" ? null : "t",
+			}),
+		},
+	} as unknown as DispatchContract;
+	assert.deepEqual(
+		openDetachedBatchViews(dispatch, ["open", "collected"]).map((view) => view.id),
+		["open"],
+	);
+	let terminal = 0;
+	const read: string[][] = [];
+	const registration = createDetachedDispatchNudgeRegistration({
+		getOpenBatches: (only) => {
+			read.push([...(only ?? [])]);
+			return read.at(-1)?.map((id) => ({ id, total: 2, terminal, terminalOutcomes: { succeeded: terminal } })) ?? [];
+		},
+	});
+	const afterTool = (toolResultDetails?: Record<string, unknown>) =>
+		registration.evaluate?.({ hook: "after_tool", ...(toolResultDetails ? { toolResultDetails } : {}) }) ?? [];
+	assert.deepEqual(afterTool({ mode: "detached", batchId: "s1/c1" }), [], "still running");
+	terminal = 2;
+	const settled = afterTool();
+	assert.equal(settled.length, 1);
+	assert.match(
+		settled[0]?.kind === "inject_reminder" ? settled[0].message : "",
+		/Detached batch s1\/c1 finished \(2 run\(s\): 2 succeeded\)\..*monitor\(mode="collect", batch_id="s1\/c1"\) returns them\./u,
+	);
+	assert.deepEqual(afterTool(), [], "named once");
+	assert.deepEqual(read, [["s1/c1"], ["s1/c1"], []]);
 });
 
 test("worker result claims need a definite worker and a result, not an explanation of dispatch", () => {
