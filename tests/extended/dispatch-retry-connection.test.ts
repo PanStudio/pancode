@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { resolveDispatchConnection } from "../../src/domains/dispatch/connection-resolution.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { recordFleetPreflight } from "../../src/domains/dispatch/fleet-preflight.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
@@ -418,6 +419,321 @@ describe("retry target selection", () => {
 		} finally {
 			await fleet.bundle.extension.stop?.();
 		}
+	});
+
+	it("preserves agent-bound profile connection, model, and thinkingLevel on obligation retry instead of downgrading (item 345)", async () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		settings.connections = [
+			{
+				id: "copilot-std",
+				runtime: "openai",
+				defaultModel: "claude-opus-5.5",
+				capabilities: { reasoning: true },
+			},
+			{
+				id: "copilot-haiku",
+				runtime: "openai",
+				defaultModel: "claude-haiku-5.5",
+			},
+		];
+		settings.fleet.default = { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "low" };
+		settings.fleet.profiles = {
+			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+			haiku: { connection: "copilot-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		};
+		settings.fleet.agentProfiles = { reviewer: "opus" };
+		settings.fleet.retry.maxRetries = 1;
+
+		const context = dispatchStubContext({ settings });
+		for (const status of context.getContract("providers")?.list() ?? []) {
+			if (status.connection.id === "copilot-std") {
+				status.capabilities.reasoning = true;
+				status.capabilities.reasoningLevels = ["off", "low", "medium", "high", "xhigh"];
+			}
+		}
+		const attempts: Array<{ connection: string; model: string; thinkingLevel: string | undefined }> = [];
+		const bundle = makeDispatchBundle(context, {
+			heartbeatIntervalMs: 3_600_000,
+			spawnWorker: (spec) => {
+				const attemptNumber = attempts.length + 1;
+				attempts.push({
+					connection: spec.connection.id,
+					model: spec.wireModelId,
+					thinkingLevel: spec.thinkingLevel,
+				});
+				return {
+					pid: null,
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort: () => {},
+					send: () => true,
+					events: (async function* () {
+						// Attempt 1 leaves cited-evidence unmet (pass without observing anything); attempt 2 observes evidence and passes.
+						if (attemptNumber >= 2) {
+							for (const event of observedReadEvents()) yield event;
+						}
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content: JSON.stringify({
+									verdict: "pass",
+									checks: [{ name: "fixture-inspection", passed: true, evidence: "src/fixture.ts:1 verified" }],
+								}),
+							},
+						};
+					})(),
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const scope = declaredScopeIntent({ readRoots: ["src/"] });
+			ok(scope.ok);
+			const first = await bundle.contract.dispatch({
+				agentId: "reviewer",
+				executionRole: "reviewer",
+				task: "Review isolated fixture evidence.",
+				requestOrigin: "internal",
+				cwd: scratch.dir,
+				intent: scope.intent,
+			});
+			await bundle.contract.assignments?.get(first.runId)?.terminal;
+			const assignment = bundle.contract.assignments?.get(first.runId);
+			strictEqual(assignment?.status, "succeeded");
+			deepStrictEqual(attempts, [
+				{ connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+				{ connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+			]);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("preserves explicit req.workerProfile binding on obligation retry without switching to another connection (item 345)", async () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		settings.connections = [
+			{
+				id: "copilot-std",
+				runtime: "openai",
+				defaultModel: "claude-opus-5.5",
+				capabilities: { reasoning: true },
+			},
+			{
+				id: "copilot-haiku",
+				runtime: "openai",
+				defaultModel: "claude-haiku-5.5",
+			},
+		];
+		settings.fleet.default = { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "low" };
+		settings.fleet.profiles = {
+			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+			haiku: { connection: "copilot-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		};
+		settings.fleet.agentProfiles = {};
+		settings.fleet.retry.maxRetries = 1;
+
+		const context = dispatchStubContext({ settings });
+		for (const status of context.getContract("providers")?.list() ?? []) {
+			if (status.connection.id === "copilot-std") {
+				status.capabilities.reasoning = true;
+				status.capabilities.reasoningLevels = ["off", "low", "medium", "high", "xhigh"];
+			}
+		}
+		const attempts: Array<{ connection: string; model: string; thinkingLevel: string | undefined }> = [];
+		const bundle = makeDispatchBundle(context, {
+			heartbeatIntervalMs: 3_600_000,
+			spawnWorker: (spec) => {
+				const attemptNumber = attempts.length + 1;
+				attempts.push({
+					connection: spec.connection.id,
+					model: spec.wireModelId,
+					thinkingLevel: spec.thinkingLevel,
+				});
+				return {
+					pid: null,
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort: () => {},
+					send: () => true,
+					events: (async function* () {
+						if (attemptNumber >= 2) {
+							for (const event of observedReadEvents()) yield event;
+						}
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
+							},
+						};
+					})(),
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const scope = declaredScopeIntent({ readRoots: ["src/"] });
+			ok(scope.ok);
+			const first = await bundle.contract.dispatch({
+				...REQUEST,
+				workerProfile: "opus",
+				failover: "none",
+				routeFree: true,
+				cwd: scratch.dir,
+				intent: scope.intent,
+			});
+			await bundle.contract.assignments?.get(first.runId)?.terminal;
+			const assignment = bundle.contract.assignments?.get(first.runId);
+			strictEqual(assignment?.status, "succeeded");
+			deepStrictEqual(attempts, [
+				{ connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+				{ connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+			]);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("skips side-role, utility, and other-profile connections during failover and best-available fallback (item 345)", async () => {
+		const buildSettings = (includeBackup: boolean) => {
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.safety.sandbox = "off";
+			settings.connections = [
+				{ id: "default", runtime: "openai", defaultModel: "gpt-4o" },
+				{ id: "mem-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
+				{ id: "judge-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
+				{ id: "profile-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
+				...(includeBackup ? [{ id: "backup", runtime: "openai", defaultModel: "gpt-4o" }] : []),
+			];
+			settings.fleet.default = { connection: "default", model: "gpt-4o", thinkingLevel: "off" };
+			settings.fleet.profiles = {
+				haiku: { connection: "profile-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+			};
+			settings.context.memory.connection = "mem-haiku";
+			settings.safety.judge.connection = "judge-haiku";
+			settings.fleet.retry.maxRetries = 1;
+			return settings;
+		};
+
+		// Part 1: with a non-side-role backup present, failover skips memory/judge/other-profile connections and picks backup.
+		const withBackupSettings = buildSettings(true);
+		const withBackupSpawned: string[] = [];
+		const withBackupBundle = makeDispatchBundle(dispatchStubContext({ settings: withBackupSettings }), {
+			heartbeatIntervalMs: 3_600_000,
+			spawnWorker: (spec) => {
+				withBackupSpawned.push(spec.connection.id);
+				const failed = spec.connection.id === "default";
+				return {
+					pid: null,
+					promise: Promise.resolve(
+						failed ? { exitCode: 1, signal: null, stderrTail: HTTP_503 } : { exitCode: 0, signal: null },
+					),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort: () => {},
+					send: () => true,
+					events: (async function* () {
+						if (!failed) {
+							for (const event of observedReadEvents()) yield event;
+							yield {
+								type: "message_end",
+								message: {
+									role: "assistant",
+									stopReason: "stop",
+									content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
+								},
+							};
+						}
+					})(),
+				};
+			},
+		});
+		await withBackupBundle.extension.start();
+		try {
+			const first = await withBackupBundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
+			await withBackupBundle.contract.assignments?.get(first.runId)?.terminal;
+			deepStrictEqual(withBackupSpawned, ["default", "backup"]);
+		} finally {
+			await withBackupBundle.extension.stop?.();
+		}
+
+		// Part 2: when only side-role/other-profile connections remain, connection failover retries default rather than jumping onto them.
+		const noBackupSettings = buildSettings(false);
+		const noBackupSpawned: string[] = [];
+		const noBackupBundle = makeDispatchBundle(dispatchStubContext({ settings: noBackupSettings }), {
+			heartbeatIntervalMs: 3_600_000,
+			spawnWorker: (spec) => {
+				noBackupSpawned.push(spec.connection.id);
+				const failed = noBackupSpawned.length === 1;
+				return {
+					pid: null,
+					promise: Promise.resolve(
+						failed ? { exitCode: 1, signal: null, stderrTail: HTTP_503 } : { exitCode: 0, signal: null },
+					),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort: () => {},
+					send: () => true,
+					events: (async function* () {
+						if (!failed) {
+							for (const event of observedReadEvents()) yield event;
+							yield {
+								type: "message_end",
+								message: {
+									role: "assistant",
+									stopReason: "stop",
+									content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
+								},
+							};
+						}
+					})(),
+				};
+			},
+		});
+		await noBackupBundle.extension.start();
+		try {
+			const first = await noBackupBundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
+			await noBackupBundle.contract.assignments?.get(first.runId)?.terminal;
+			deepStrictEqual(noBackupSpawned, ["default", "default"]);
+		} finally {
+			await noBackupBundle.extension.stop?.();
+		}
+
+		// Part 3: pickBestAvailableWorker refuses to fall back a profile-bound worker onto side-role/other-profile connections.
+		const downSettings = structuredClone(DEFAULT_SETTINGS);
+		downSettings.connections = [
+			{ id: "copilot-std", runtime: "openai", defaultModel: "claude-opus-5.5" },
+			{ id: "mem-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
+			{ id: "profile-haiku", runtime: "openai", defaultModel: "claude-haiku-5.5" },
+		];
+		downSettings.fleet.profiles = {
+			opus: { connection: "copilot-std", model: "claude-opus-5.5", thinkingLevel: "xhigh" },
+			haiku: { connection: "profile-haiku", model: "claude-haiku-5.5", thinkingLevel: "low" },
+		};
+		downSettings.fleet.agentProfiles = { reviewer: "opus" };
+		downSettings.context.memory.connection = "mem-haiku";
+		const downContext = dispatchStubContext({ settings: downSettings });
+		const providers = downContext.getContract("providers");
+		const agents = downContext.getContract("agents");
+		ok(providers && agents);
+		const stdStatus = providers.list().find((entry) => entry.connection.id === "copilot-std");
+		ok(stdStatus);
+		stdStatus.health.status = "down";
+		const reviewerRecipe = agents.get("reviewer");
+		ok(reviewerRecipe);
+		throws(
+			() =>
+				resolveDispatchConnection(
+					{ agentId: "reviewer", executionRole: "reviewer", task: "Review.", requestOrigin: "internal" },
+					reviewerRecipe,
+					downSettings,
+					providers,
+				),
+			/no best-available dispatch connection found/u,
+		);
 	});
 });
 
