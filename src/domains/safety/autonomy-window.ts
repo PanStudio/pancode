@@ -23,7 +23,7 @@ import type { ClassifierCall } from "./action-classifier.js";
 import type { SafetyDecision } from "./contract.js";
 
 /** The `outcomeDetail` and abort reason prefix of a cap halt. */
-const AUTONOMOUS_CAP_REASON = "autonomous-cap";
+export const AUTONOMOUS_CAP_REASON = "autonomous-cap";
 /** The `outcomeDetail` and abort reason prefix of a judge-streak halt. */
 const JUDGE_STREAK_REASON = "judge-streak";
 /**
