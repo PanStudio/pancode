@@ -428,7 +428,7 @@ async function stopHostedPancode(host: Host, paneId: string): Promise<void> {
 	if (hosted === null) return;
 	const identity = { host: hostname(), pid: hosted.pid, birthToken: hosted.birthToken };
 	const marker = exitMarkerPath(host.socketPath, paneId);
-	// Re-check both marker and identity immediately before SIGTERM to guard against PID reuse (macOS birth tokens are pid-based).
+	// Re-check marker and liveness right before SIGTERM.
 	if (existsSync(marker) || processIdentityAlive(identity) !== true) return;
 	try {
 		process.kill(hosted.pid, "SIGTERM");
@@ -492,7 +492,7 @@ type Opened =
 			workspaceNonce: string;
 	  }
 	/** `heldBy` is set only when another live terminal shows this host's PanCode, so the next slot may be tried. */
-	| { refused: string; heldBy?: number; blockSlots?: boolean }
+	| { refused: string; heldBy?: number }
 	/** A previous SSH launcher holds this pane; caller detaches it outside the lock and retries once. */
 	| { detachHolder: LauncherHolder };
 
@@ -564,12 +564,6 @@ async function openWorkspace(host: Host): Promise<Opened> {
 				// Only an SSH relaunch detaches a prior SSH holder (and only on POSIX, where SIGHUP exists).
 				// A local terminal keeps multi-slot separation so it never hijacks a live SSH session (#420).
 				if (holder.ssh && host.options.ssh && process.platform !== "win32") return { detachHolder: holder };
-				if (host.options.ssh && process.platform !== "win32") {
-					return {
-						refused: `this folder's PanCode session is already open in another terminal, pid ${holder.pid}; detach or close it before rejoining over SSH`,
-						blockSlots: true,
-					};
-				}
 				return {
 					refused: `this folder's pane host is in use by another terminal, pid ${holder.pid}, so this terminal starts its own session`,
 					heldBy: holder.pid,
@@ -728,25 +722,18 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 		if ("status" in attempt) return attempt;
 		if ("detachHolder" in attempt.opened) {
 			const holder = attempt.opened.detachHolder;
-			const detached = await detachSshHolder(holder);
-			if (!detached) {
-				return {
-					status: "refused",
-					reason: `this folder's PanCode session is still held by SSH client pid ${holder.pid} and did not detach; run \`kill -HUP ${holder.pid}\` to detach it before rejoining`,
-				};
-			}
-			attempt = await tryOpen();
+			if (await detachSshHolder(holder)) attempt = await tryOpen();
 			if ("status" in attempt) return attempt;
 			if ("detachHolder" in attempt.opened) {
+				const pid = attempt.opened.detachHolder.pid;
 				return {
 					status: "refused",
-					reason: `this folder's PanCode session is still held by SSH client pid ${attempt.opened.detachHolder.pid}; retry or run \`kill -HUP ${attempt.opened.detachHolder.pid}\` to detach it before rejoining`,
+					reason: `this folder's PanCode session is still held by SSH client pid ${pid} and did not detach; run \`kill -HUP ${pid}\` to detach it before rejoining`,
 				};
 			}
 		}
 		const { host, opened } = attempt;
 		if ("refused" in opened) {
-			if (opened.blockSlots) return { status: "refused", reason: opened.refused };
 			if (opened.heldBy === undefined) return { status: "fallback", reason: opened.refused };
 			refusal = opened.refused;
 			continue;
@@ -816,9 +803,7 @@ async function attachWorkspace(
 	const detachOnHangup = (): void => {
 		signalExitCode = 129;
 		clearInterval(poll);
-		termination ??= (async () => {
-			host.platform.detach(attach);
-		})();
+		host.platform.detach(attach);
 	};
 	const terminate = (signal: NodeJS.Signals): void => {
 		const code = signal === "SIGHUP" ? 129 : 143;

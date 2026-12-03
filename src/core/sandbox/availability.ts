@@ -95,12 +95,11 @@ function findBwrap(env: NodeJS.ProcessEnv): { path: string } | { skipped: string
  * Older util-linux (< 2.33) and busybox setpriv lack `--pdeathsig`, so probing once keeps masked launches
  * from failing there while arming PR_SET_PDEATHSIG(SIGKILL) everywhere it is supported.
  */
-export function pdeathsigHelperPath(env: NodeJS.ProcessEnv = process.env): string | null {
+export function pdeathsigHelperPath(): string | null {
 	if (process.platform !== "linux") return null;
-	const cacheable = env === process.env;
-	if (cacheable && cachedPdeathsigHelper !== undefined) return cachedPdeathsigHelper;
+	if (cachedPdeathsigHelper !== undefined) return cachedPdeathsigHelper;
 	const seen = new Set<string>();
-	const dirs = (env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
+	const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir.length > 0 && path.isAbsolute(dir));
 	let resolved: string | null = null;
 	for (const candidate of ["/usr/bin/setpriv", "/bin/setpriv", ...dirs.map((dir) => path.join(dir, "setpriv"))]) {
 		if (seen.has(candidate) || !executable(candidate)) continue;
@@ -121,7 +120,7 @@ export function pdeathsigHelperPath(env: NodeJS.ProcessEnv = process.env): strin
 			break;
 		}
 	}
-	if (cacheable) cachedPdeathsigHelper = resolved;
+	cachedPdeathsigHelper = resolved;
 	return resolved;
 }
 

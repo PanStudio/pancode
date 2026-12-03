@@ -86,9 +86,7 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 		return { outcome: "failed", detail: "SSH connection to remote node failed before worker started" };
 	}
 	if (evidence.channelFailure === "ssh_link") {
-		const detail =
-			evidence.exitCode === 255 ? "SSH link to remote node lost (ssh exit 255)" : "SSH link to remote node lost";
-		return { outcome: "failed", detail };
+		return { outcome: "failed", detail: "SSH link to remote node lost" };
 	}
 	const stopSuffix = evidence.stopReason !== null ? ` (stopReason=${evidence.stopReason})` : "";
 	return { outcome: "failed", detail: `exit code ${evidence.exitCode}${stopSuffix}` };

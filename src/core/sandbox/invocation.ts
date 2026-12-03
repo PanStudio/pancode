@@ -12,6 +12,6 @@ export function buildSandboxInvocation(
 	executable?: string,
 ): SandboxInvocation {
 	return backend === "bwrap"
-		? buildBwrapInvocation(spec, executable ?? DEFAULT_BWRAP_PATH, pdeathsigHelperPath(), process.pid)
+		? buildBwrapInvocation(spec, executable ?? DEFAULT_BWRAP_PATH, pdeathsigHelperPath())
 		: buildSeatbeltInvocation(spec, executable ?? SEATBELT_EXECUTABLE);
 }

@@ -114,17 +114,15 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 		if (!rt.runs.ledger) return;
 		consumeOperatorCancelRequests();
 		const tickMonotonic = monotonicNow();
-		// A tick arriving past the grace period means this process itself was suspended (macOS mach_continuous_time and
-		// Windows QPC keep counting through sleep); record the pause offset on ActiveRun instead of mutating the
-		// transport-owned heartbeatAt (which is getter-only for shared-prefix followers).
-		const tickGap = pendingSuspendGap(tickMonotonic);
-		if (tickGap > 0) {
+		// A tick arriving past the grace period means this process itself was paused (e.g. where the monotonic clock
+		// counts through sleep); record the pause offset on ActiveRun instead of mutating the transport-owned
+		// heartbeatAt (which is getter-only for shared-prefix followers).
+		if (pendingSuspendGap(tickMonotonic) > 0) {
 			for (const run of rt.runs.active.values()) {
 				if (!run.heartbeatAt) continue;
 				const raw = heartbeatMonotonicAt(run.heartbeatAt);
 				if (!Number.isFinite(raw)) continue;
-				const base = run.heartbeatSuspendAnchor === raw ? raw + (run.heartbeatSuspendOffsetMs ?? 0) : raw;
-				const shifted = Math.min(tickMonotonic, base + tickGap);
+				const shifted = effectiveHeartbeatMonotonic(run, raw, tickMonotonic);
 				run.heartbeatSuspendAnchor = raw;
 				run.heartbeatSuspendOffsetMs = shifted - raw;
 			}

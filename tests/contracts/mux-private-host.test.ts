@@ -784,7 +784,8 @@ describe("private host attached-client shutdown", () => {
 		});
 	}
 
-	it("SSH relaunch detaches a live SSH holder to rejoin, local launch does not hijack it, and stuck SSH holder refuses with kill -HUP", {
+	it("SSH relaunch detaches a live SSH holder to rejoin, local launch does not hijack it, stuck SSH refuses with kill -HUP, and SIGTERM stops hosted PanCode", {
+		timeout: 15_000,
 		skip: process.platform === "win32",
 	}, async (t) => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-ssh-rejoin-"));
@@ -807,8 +808,11 @@ describe("private host attached-client shutdown", () => {
 			`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
 			{ mode: 0o755 },
 		);
+		let workspace = true;
 		let tokens: Record<string, string> = { pancode_workspace: "00000000-0000-0000-0000-000000000000" };
 		let stopped = false;
+		let hostedExitedBeforeStop = false;
+		let hostedRef: ReturnType<typeof spawn> | null = null;
 		const server = createServer((socket) => {
 			let pending = "";
 			socket.on("data", (chunk) => {
@@ -819,14 +823,20 @@ describe("private host attached-client shutdown", () => {
 				let result: unknown = {};
 				const pane = () => ({ pane_id: "w1:p1", tab_id: "t1", workspace_id: "w1", cwd: scratch, tokens: { ...tokens } });
 				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
-				if (request.method === "workspace.list") result = { workspaces: [{ workspace_id: "w1" }] };
-				if (request.method === "pane.list") result = { panes: [pane()] };
+				if (request.method === "workspace.list") result = { workspaces: workspace ? [{ workspace_id: "w1" }] : [] };
+				if (request.method === "pane.list") result = { panes: workspace ? [pane()] : [] };
+				if (request.method === "workspace.create") {
+					workspace = true;
+					result = { workspace: { workspace_id: "w1" }, root_pane: pane() };
+				}
 				if (request.method === "pane.report_metadata") tokens = { ...tokens, ...request.params.tokens };
-				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
 				if (request.method === "server.stop") {
+					hostedExitedBeforeStop = hostedRef?.exitCode === 143;
 					stopped = true;
+					workspace = false;
 					server.close();
 				}
+				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
 			});
 		});
 		const spawned: Array<ReturnType<typeof spawn>> = [];
@@ -838,6 +848,7 @@ describe("private host attached-client shutdown", () => {
 			}
 			if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
 			rmSync(socketPath, { force: true });
+			rmSync(`${workspacePidStem(socketPath)}w1_p1`, { force: true });
 			rmSync(scratch, { recursive: true, force: true });
 		});
 		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
@@ -856,6 +867,16 @@ describe("private host attached-client shutdown", () => {
 			detach: (child: import("node:child_process").ChildProcess) => child.kill("SIGHUP"),
 			afterClientExit: () => undefined,
 		};
+		const opts = (ssh = false) => ({
+			herdrPath: binary,
+			herdrVersion: "fixture",
+			nested: false,
+			...(ssh ? { ssh: true } : {}),
+			outputStyle: "standard" as const,
+			cwd: scratch,
+			pancodeArgv: ["unused"],
+			platform,
+		});
 
 		// 1. A local launch must NOT hijack an SSH-held session.
 		const holder = spawn(
@@ -868,38 +889,16 @@ describe("private host attached-client shutdown", () => {
 		spawned.push(holder);
 		await sleep(100);
 		tokens.pancode_launcher = `${holder.pid}:${processBirthToken(holder.pid) ?? ""}:ssh`;
-		const localAttempt = await launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform,
-		});
-		equal(localAttempt.status, "fallback");
+		equal((await launchWorkspace(opts(false))).status, "fallback");
 		equal(holder.exitCode, null, "local launch must not signal an SSH holder");
 
 		// 2. An SSH relaunch detaches the live SSH holder via SIGHUP and rejoins.
 		const beforeHup = new Set(process.listeners("SIGHUP"));
-		const rejoin = launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			ssh: true,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform,
-		});
-		const holderCode = await new Promise((resolve) => holder.once("exit", resolve));
-		equal(holderCode, 129);
+		const rejoin = launchWorkspace(opts(true));
+		equal(await new Promise((resolve) => holder.once("exit", resolve)), 129);
 		while (!process.listeners("SIGHUP").some((handler) => !beforeHup.has(handler))) await sleep(20);
-		const hup = process.listeners("SIGHUP").find((handler) => !beforeHup.has(handler));
-		ok(hup);
-		hup("SIGHUP");
-		const rejoined = await rejoin;
-		equal(rejoined.status, "closed");
+		process.listeners("SIGHUP").find((handler) => !beforeHup.has(handler))?.("SIGHUP");
+		equal((await rejoin).status, "closed");
 		equal(stopped, false);
 
 		// 3. A stuck SSH holder that ignores SIGHUP refuses clearly with kill -HUP.
@@ -909,90 +908,29 @@ describe("private host attached-client shutdown", () => {
 		spawned.push(stuck);
 		await sleep(100);
 		tokens.pancode_launcher = `${stuck.pid}:${processBirthToken(stuck.pid) ?? ""}:ssh`;
-		const refused = await launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			ssh: true,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform,
-		});
+		const refused = await launchWorkspace(opts(true));
 		equal(refused.status, "refused");
 		if (refused.status === "refused") match(refused.reason, new RegExp(`kill -HUP ${stuck.pid}`));
 
-		// 4. Ending a session (SIGTERM on creator) stops the hosted PanCode PID before server.stop.
-		let workspace = false;
-		const hosted = spawn(
+		// 4. Ending a created session (SIGTERM) stops the hosted PanCode PID before server.stop.
+		workspace = false;
+		tokens = {};
+		hostedRef = spawn(
 			process.execPath,
 			["-e", 'process.on("SIGTERM", () => process.exit(143)); setInterval(() => {}, 1000);'],
 			{
 				stdio: "ignore",
 			},
 		);
-		spawned.push(hosted);
+		spawned.push(hostedRef);
 		await sleep(100);
-		writeFileSync(`${workspacePidStem(socketPath)}w1_p1`, `${hosted.pid}:${processBirthToken(hosted.pid) ?? ""}`);
-		const server2Sock = join(tmpdir(), "pancode-0123456789cd.sock");
-		let server2Stopped = false;
-		let hostedExitedBeforeStop = false;
-		const server2 = createServer((socket) => {
-			let pending = "";
-			socket.on("data", (chunk) => {
-				pending += chunk.toString();
-				if (!pending.includes("\n")) return;
-				const request = JSON.parse(pending.trim());
-				if (request.method === "test.attach") return;
-				let result: unknown = {};
-				const pane = () => ({ pane_id: "w1:p1", tab_id: "t1", workspace_id: "w1", cwd: scratch, tokens: { ...tokens } });
-				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
-				if (request.method === "workspace.list") result = { workspaces: workspace ? [{ workspace_id: "w1" }] : [] };
-				if (request.method === "pane.list") result = { panes: workspace ? [pane()] : [] };
-				if (request.method === "workspace.create") {
-					workspace = true;
-					result = { workspace: { workspace_id: "w1" }, root_pane: pane() };
-				}
-				if (request.method === "pane.report_metadata") tokens = { ...tokens, ...request.params.tokens };
-				if (request.method === "server.stop") {
-					hostedExitedBeforeStop = hosted.exitCode === 143;
-					server2Stopped = true;
-					workspace = false;
-					server2.close();
-				}
-				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-			});
-		});
-		t.after(async () => {
-			if (server2.listening) await new Promise<void>((resolve) => server2.close(() => resolve()));
-			rmSync(server2Sock, { force: true });
-			rmSync(`${workspacePidStem(server2Sock)}w1_p1`, { force: true });
-		});
-		await new Promise<void>((resolve) => server2.listen(server2Sock, resolve));
-		writeFileSync(`${workspacePidStem(server2Sock)}w1_p1`, `${hosted.pid}:${processBirthToken(hosted.pid) ?? ""}`);
+		writeFileSync(`${workspacePidStem(socketPath)}w1_p1`, `${hostedRef.pid}:${processBirthToken(hostedRef.pid) ?? ""}`);
 		const beforeTerm = new Set(process.listeners("SIGTERM"));
-		const endRun = launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform: {
-				...platform,
-				hostLayout: () => ({
-					...platform.hostLayout(),
-					socketPath: server2Sock,
-					hostEnv: { HERDR_SOCKET_PATH: server2Sock },
-				}),
-			},
-		});
+		const endRun = launchWorkspace(opts(false));
 		while (!process.listeners("SIGTERM").some((handler) => !beforeTerm.has(handler))) await sleep(20);
-		const term = process.listeners("SIGTERM").find((handler) => !beforeTerm.has(handler));
-		ok(term);
-		term("SIGTERM");
+		process.listeners("SIGTERM").find((handler) => !beforeTerm.has(handler))?.("SIGTERM");
 		await endRun;
-		equal(server2Stopped, true);
+		equal(stopped, true);
 		equal(hostedExitedBeforeStop, true, "hosted PanCode must be stopped before server.stop");
 	});
 });

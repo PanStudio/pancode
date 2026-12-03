@@ -340,12 +340,18 @@ test("under bwrap a masked launch dies when its parent is SIGKILLed and falls ba
 	// Null helper (old util-linux / busybox setpriv) must still run masked launches without calling setpriv.
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-pdeathsig-")));
 	const fake = fakeBwrap(root);
-	const fallback = buildBwrapInvocation(fakeSpec(root, "echo ok"), fake, null, process.pid);
+	const fallback = buildBwrapInvocation(fakeSpec(root, "echo ok"), fake, null);
 	strictEqual(
 		fallback.args.some((arg) => arg.includes("setpriv")),
 		false,
 	);
 	strictEqual(spawnSync(fallback.file, fallback.args, { encoding: "utf8" }).stdout.trim(), "ok");
+
+	// A pdeathsig-armed plan launched under another parent (e.g. herdr pane or keyctl wrapper) must still run.
+	const armed = buildBwrapInvocation(fakeSpec(root, "echo child-ok"), fake, helper);
+	const viaWrapper = spawnSync("/bin/sh", ["-c", '"$@"', "wrapper", armed.file, ...armed.args], { encoding: "utf8" });
+	strictEqual(viaWrapper.status, 0, viaWrapper.stderr);
+	strictEqual(viaWrapper.stdout.trim(), "child-ok");
 
 	// Live kill -9 of a parent running a masked bwrap command kills sh, bwrap and the inner sleep.
 	const cwd = join(root, "proj");
