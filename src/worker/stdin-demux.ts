@@ -15,6 +15,8 @@ import { parseWorkerSpec, type WorkerSpec } from "../lib/worker-wire/spec-contra
 interface WorkerStdinDemux {
 	feed(chunk: string): void;
 	eof(): void;
+	/** Reopen post-spec line delivery after stdin EOF so a detached worker's inbox tail can feed control frames. */
+	reopen(): void;
 	readSpec(): Promise<WorkerSpec>;
 	/**
 	 * Register the handler for post-spec steer lines
@@ -425,6 +427,12 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			channelClosedAfterSpec = true;
 			finishAdmission(new Error("the control channel closed before the orchestrator admitted this worker"));
 			deliverChannelClose();
+		},
+		reopen(): void {
+			if (!specReceived) return;
+			closed = false;
+			buffer = "";
+			discardingOversizedLine = false;
 		},
 		readSpec(): Promise<WorkerSpec> {
 			if (specValue) return Promise.resolve(specValue);

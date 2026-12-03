@@ -16,6 +16,7 @@ import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js
 import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
 import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
+import { compactionFailureOf } from "../../domains/memory/index.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
 import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";
@@ -194,6 +195,7 @@ export function createTurnContextAutoCompact(
 		if (routeKey !== compaction.autoCompactRouteKey) {
 			compaction.autoCompactRouteKey = routeKey;
 			shared.autoCompactFailures = 0;
+			shared.autoCompactWindowPaused = false;
 			shared.summaryRearm = null;
 		}
 		// The re-checks after a free stage use the same reserve, so a stage that stops short of it does not re-arm.
@@ -494,7 +496,9 @@ export function createTurnContextAutoCompact(
 			if (!preSummaryStageActed) {
 				compaction.compactionConclusion =
 					shared.autoCompactFailures >= AUTO_COMPACT_FAILURE_LIMIT
-						? "automatic summaries paused after repeated failures"
+						? shared.autoCompactWindowPaused
+							? "automatic summaries paused: compaction model context window is too small"
+							: "automatic summaries paused after repeated failures"
 						: "summary held until context grows past the last summary";
 				// A held checkpoint that freed nothing settles the rail but writes no session entry;
 				// otherwise every checkpoint while paused or inside the band appends an "unchanged" record.
@@ -729,15 +733,14 @@ export function createAutoCompactSummary(
 					`automatic compaction paused after ${AUTO_COMPACT_FAILURE_LIMIT} consecutive failures; run /compact to retry`,
 				);
 		};
-		// A refused or failed overflow summary does not end the turn: the eviction stage runs once more with only the
-		// newest step protected, and the turn goes on when that alone fits the request, with no summary written.
-		const fitWithoutSummary = (error: unknown): boolean => {
+		// Falls back to working-set eviction with only the newest step protected when an overflow summary fails or any
+		// summary exceeds the compaction model's context window (item 235).
+		const tryEvictionFallback = (): boolean => {
 			const session = deps.session;
-			if (!requiredFit || !session?.current() || !settings.context.workingSet.enabled) return false;
+			if (!session?.current() || !settings.context.workingSet.enabled) return false;
 			const workingSet = { ...settings.context.workingSet, protectLastSteps: 1 };
-			let fit = false;
 			try {
-				fit = contextFold.runEvictionStage({
+				const stage = contextFold.runEvictionStage({
 					...foldInput(session, liveContextEstimate(agentRuntime, pendingUserText)),
 					...stageRoute,
 					settings: { ...settings, context: { ...settings.context, workingSet } },
@@ -745,17 +748,11 @@ export function createAutoCompactSummary(
 					summaryFailed: true,
 					structural: true,
 					superseded: false,
-				}).fit;
+				});
+				return requiredFit ? stage.fit : stage.committed;
 			} catch {
 				return false;
 			}
-			if (!fit) return false;
-			const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
-			deps.emitNotice(
-				`[PanCode] overflow summary failed (${reason}); the request was fitted by evicting older observations instead, without a summary.`,
-			);
-			settleWithoutSummary("summary failed; request fitted by eviction only");
-			return true;
 		};
 		try {
 			result = await compactionTrigger.fire(async () => {
@@ -871,11 +868,38 @@ export function createAutoCompactSummary(
 			});
 		} catch (error) {
 			decision.stage({ stage: "llm_summary", outcome: "failed", reason: "error" });
+			const windowFailure = compactionFailureOf(error, summarySignal?.aborted === true).cause === "window";
+			if (windowFailure) {
+				if (!force || trigger === "overflow") {
+					shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
+					shared.autoCompactWindowPaused = true;
+				}
+				const fitted = tryEvictionFallback();
+				if (fitted || !requiredFit) {
+					compaction.compactionNotice = `[PanCode] compaction summary skipped: history exceeds compaction model context window; ${fitted ? "compacted" : "continuing"} without a summary.`;
+					deps.emitNotice(compaction.compactionNotice, "info", CONTEXT_STATUS_NOTICE_KEY);
+					settleWithoutSummary(
+						`summary exceeded compaction model window; ${fitted ? "compacted by eviction only" : "continuing without a summary"}`,
+					);
+					return fitted || preSummaryStageActed;
+				}
+			}
 			if (!summaryLifecycleStarted) startSummaryLifecycle();
 			emitCompactionActivity("failed", compactionFailureMessage(error));
-			summarySignal?.throwIfAborted();
-			countAutomaticFailure();
-			if (fitWithoutSummary(error)) return true;
+			if (!windowFailure) {
+				summarySignal?.throwIfAborted();
+				countAutomaticFailure();
+				if (requiredFit && tryEvictionFallback()) {
+					const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
+					deps.emitNotice(
+						`[PanCode] overflow summary failed (${reason}); the request was fitted by evicting older observations instead, without a summary.`,
+						"info",
+						CONTEXT_STATUS_NOTICE_KEY,
+					);
+					settleWithoutSummary("summary failed; request fitted by eviction only");
+					return true;
+				}
+			}
 			throw error;
 		}
 		if (result?.noGain) decision.stage({ stage: "llm_summary", outcome: "none", reason: "no_gain" });
@@ -983,6 +1007,7 @@ export function createAutoCompactSummary(
 		compaction.compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
 		emitCompactionActivity("completed", "context compaction complete");
 		shared.autoCompactFailures = 0;
+		shared.autoCompactWindowPaused = false;
 		shared.noGainSummaryDigest = null;
 		shared.summaryRearm = { tokensAfter, band: rearmBand(result.summary.length) };
 

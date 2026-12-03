@@ -141,6 +141,9 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		receiptDraft.hostVerification = hostVerification;
 		receiptDraft.verification = verificationWithHostVerdict(receiptDraft.verification, hostVerification);
 	}
+	if (settling.refusedPackageChecks.length > 0) {
+		receiptDraft.refusedPackageChecks = settling.refusedPackageChecks;
+	}
 	if (remoteReturn && worktreeReceipt) {
 		// The remote commit's byproducts stay on the node, so the local commit never saw them.
 		const remoteLeft = attempt.remoteImport?.leftUncommitted;
@@ -361,6 +364,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	);
 	attempt.connectionOutcomeRecorded = true;
 	rt.heartbeat.recordNodeChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
+	if (result.remoteCleanupIncomplete === true) activeRun.remoteCleanupIncomplete = true;
 	rt.runs.accumulateFinalizedTotals(receipt);
 	// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
 	rt.runs.journalBridge?.closeFeed(settling.finalOutcome, receipt.outcomeDetail, {

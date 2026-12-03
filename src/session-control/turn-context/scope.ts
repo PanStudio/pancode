@@ -249,6 +249,7 @@ export interface TurnContextScope {
 	// compaction succeeds or the session changes. /compact and overflow recovery
 	// are forced and still run.
 	autoCompactFailures: number;
+	autoCompactWindowPaused: boolean;
 	summaryRouteMemo: { key: string; onChatRoute: boolean } | null;
 	// After a committed summary, automatic summaries wait until the context grows past what it left by a band, so a
 	// floor near the threshold does not pay one summary per tool batch for a few hundred tokens. Forced runs ignore it.

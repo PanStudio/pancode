@@ -64,6 +64,7 @@ import {
 } from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
+	admitDiscardCall,
 	admitLandCall,
 	announceOverlappingWriteRoots,
 	COMPETE_NO_REVIEW_MESSAGE,
@@ -211,6 +212,7 @@ export function prepareStrippedArguments(
 	if (unknownField !== null) return shapeRejection(args, unknownField);
 	if (args.list === true) return trustExecution(markPrepared(args), { kind: "list" });
 	if (args.land !== undefined) return admitLandCall(dependencyPlans, args);
+	if (args.discard !== undefined) return admitDiscardCall(dependencyPlans, args);
 	const playbook = admitPlaybookCall(dependencyPlans, args);
 	if (playbook !== null) return playbook;
 	const continuation = scoutContinuationRefFromArgs(args);

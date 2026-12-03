@@ -2,11 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { emitApproval } from "../../core/telemetry/approvals.js";
+import { countNoun } from "../../core/views/count-words.js";
 import {
+	discardCompeteResult,
+	discardTaskLandResult,
 	executeTaskLand,
+	firstErrorLine,
 	hostLandRefusal,
 	landCardPin,
 	landCardPinDrift,
+	type PlannedDiscardTarget,
+	planDiscardTarget,
 	planTaskLand,
 	type TaskLandPlan,
 } from "../../tools/task-land.js";
@@ -21,15 +27,125 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createGrantBroker, type GrantRecord, type GrantState } from "./grant-broker.js";
 import { projectGrant } from "./grant-ledger.js";
 import {
+	askDiscardCard,
 	askLandCard,
 	askMergeCard,
+	askRefusedCheckCard,
 	createMergeCardQueue,
+	type MergeCardDeps,
 	type MergeCardInput,
 	type MergeCardOutcome,
 	mergeCardCauseNote,
+	type RefusedCheckCardInput,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
+import { runResultReader } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
+
+type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
+
+/** `dispatch discard` (#78): plan 1..N targets, show one Discard card, re-verify pins, and delete on the host. */
+async function runDiscardKeptTasks(
+	rt: DispatchRuntime,
+	mergeCardQueue: <T>(task: () => Promise<T>) => Promise<T>,
+	input: { refs: ReadonlyArray<string>; cwd: string; signal?: AbortSignal },
+): Promise<DiscardOutcome> {
+	const { getEffectiveSettings, withLiveAutonomy } = rt.core;
+	const refused = (why: string, targets?: ReadonlyArray<string>, hint?: string): DiscardOutcome => ({
+		outcome: "refused",
+		...(targets ? { targets } : {}),
+		detail: `${why}; nothing discarded${hint ? `, and the operator can preview and discard with \`pancode fleet land ${hint} --discard\`` : ""}`,
+	});
+	const operator = rt.options?.operatorAsk;
+	if (!operator?.available()) return refused("no operator is attached to answer a Discard card", undefined, "<run>");
+	if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings())))
+		return refused("contained yolo never waits on a Discard card", undefined, "<run>");
+	const parents = allowedWorktreeParents(getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd);
+	const planAll = (refs: ReadonlyArray<string>): PlannedDiscardTarget[] => {
+		const map = new Map<string, PlannedDiscardTarget>();
+		for (const ref of refs) {
+			const item = planDiscardTarget(input.cwd, ref, parents);
+			if (!map.has(`${item.kind}:${item.label}`)) map.set(`${item.kind}:${item.label}`, item);
+		}
+		return [...map.values()];
+	};
+	let planned: PlannedDiscardTarget[];
+	try {
+		planned = planAll(input.refs);
+	} catch (err) {
+		return refused(firstErrorLine(err));
+	}
+	const targets = planned.map((i) => i.label);
+	const hintOf = (i: PlannedDiscardTarget | undefined) => (i?.kind === "task" ? i.plan.runId : i?.label);
+	const entries = planned.map((i) => ({
+		label: i.label,
+		detail:
+			i.kind === "compete"
+				? `compete group (${countNoun(i.plan.branches.length, "branch", "branches")}, commits archived under refs/pancode/compete/)`
+				: `${countNoun(i.plan.commitCount, "commit")}${i.plan.alreadyLanded ? ` (already on ${i.plan.destination})` : ` not on ${i.plan.destination}`}, ${i.plan.changed}${i.plan.uncommitted + i.plan.leftOut.size > 0 ? `, ${i.plan.uncommitted + i.plan.leftOut.size} uncommitted` : ""}`,
+		...(i.kind === "task" && i.ignoredPaths.length > 0
+			? {
+					ignored: `${countNoun(i.ignoredPaths.length, "gitignored path")} (${i.ignoredPaths.slice(0, 3).join(", ")}${i.ignoredPaths.length > 3 ? ", …" : ""})`,
+				}
+			: {}),
+	}));
+	let card: MergeCardOutcome;
+	try {
+		card = await mergeCardQueue(() =>
+			askDiscardCard({ ask: operator.ask, ...(input.signal ? { signal: input.signal } : {}) }, { entries }),
+		);
+	} catch (err) {
+		reportDispatchDiagnostic(`discard card for ${targets.join(", ")}`, err);
+		return refused("the Discard card could not be shown", targets, hintOf(planned[0]));
+	}
+	if (card.choice !== "discard")
+		return {
+			outcome: "kept",
+			targets,
+			detail: `the operator kept ${targets.join(", ")} (${mergeCardCauseNote(card.cause)}); nothing discarded`,
+		};
+	let replanned: PlannedDiscardTarget[];
+	try {
+		replanned = planAll(planned.map((i) => i.ref));
+	} catch (err) {
+		return refused(`the operator chose Delete, but ${firstErrorLine(err)}`, targets, hintOf(planned[0]));
+	}
+	for (const [idx, shown] of planned.entries()) {
+		const fresh = replanned[idx];
+		if (!fresh || fresh.kind !== shown.kind || fresh.label !== shown.label || fresh.pin !== shown.pin) {
+			const moved =
+				fresh?.kind === "task" && shown.kind === "task" && fresh.label === shown.label && fresh.plan.tip !== shown.plan.tip;
+			const why = moved
+				? `${shown.label} moved while the card was open (${shown.plan.tip.slice(0, 9)} -> ${fresh.plan.tip.slice(0, 9)})`
+				: `${shown.label} changed while the card was open`;
+			return refused(`the operator chose Delete, but ${why}`, targets, hintOf(shown));
+		}
+	}
+	const summaries: string[] = [];
+	const done: string[] = [];
+	for (const [idx, item] of replanned.entries()) {
+		const res = item.kind === "task" ? discardTaskLandResult(item.plan) : await discardCompeteResult(item.plan);
+		if (res.ok) {
+			summaries.push(res.summary);
+			done.push(item.label);
+			continue;
+		}
+		if (done.length === 0 && !res.partial)
+			return refused(`the operator chose Delete, but ${res.reason}`, targets, hintOf(item));
+		const rest = replanned.slice(idx + 1).map((i) => i.label);
+		const left = rest.length > 0 ? `; left ${rest.join(", ")} untouched` : "";
+		const head =
+			done.length > 0
+				? `the operator chose Delete; discarded ${done.join(", ")} (${summaries.join("; ")}), then failed on ${item.label}: ${res.reason}`
+				: `the operator chose Delete, but ${item.label} only partially deleted: ${res.reason}`;
+		return {
+			outcome: "partial",
+			targets: done.length > 0 ? done : [item.label],
+			detail: `${head}${left}; preview remaining targets with \`pancode fleet land ${hintOf(item)} --discard\``,
+		};
+	}
+	return { outcome: "discarded", targets, detail: summaries.join("; ") };
+}
 
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
@@ -44,7 +160,12 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	// members, each waits its turn here while the members that merge cleanly
 	// have already landed.
 	const mergeCardQueue = createMergeCardQueue();
-	const askWithheldMerge = async (run: ActiveRun, input: MergeCardInput): Promise<MergeCardOutcome | null> => {
+	const runOperatorCard = async <T>(
+		run: ActiveRun,
+		label: string,
+		releaseSlotWhenAlone: boolean,
+		open: (deps: MergeCardDeps) => Promise<T>,
+	): Promise<T | null> => {
 		const operator = options?.operatorAsk;
 		if (operator === undefined || !operator.available()) return null;
 		// Contained yolo never waits on a card: the merge stays withheld, its branch preserved, as headless.
@@ -52,53 +173,45 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		// A run canceled before its turn never shows a card; the watch below polls
 		// once a second and would let one flash up first.
 		if (run.aborted) return null;
-		// The worker has exited and nothing runs on its lease, but the assignment
-		// holds a global, node, and endpoint slot until the receipt settles, and an
-		// attended card has no deadline. Release it so a lone dispatch is not
-		// queued behind a slot nothing uses. Not when a sibling is queued or still
-		// active: releasing is what would admit it into this checkout while the
-		// operator's Merge lands (the writer lease refuses only an overlapping
-		// writer from another dispatch call, never one beside a worktree run, so it
-		// would not stop it), and a batch's members share one checkout. They keep
-		// today's order, with the slot held until the card settles. The later settle
-		// releases by the same member key and finds nothing left when released.
-		const siblingsShareCheckout =
-			rt.capacity.pendingCapacity.size > 0 ||
-			rt.capacity.capacityAdmission.queuedCount() > 0 ||
-			[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
-		if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
+		if (releaseSlotWhenAlone) {
+			// The worker has exited and nothing runs on its lease, but the assignment holds a slot until settlement.
+			// Release it so a lone dispatch is not queued behind an idle slot. Keep the slot when a sibling is queued or
+			// active: releasing would admit it into this checkout while Merge lands (the writer lease refuses only an
+			// overlapping writer from another dispatch call, never one beside a worktree run, so it would not stop it),
+			// and a batch's members share one checkout.
+			const siblingsShareCheckout =
+				rt.capacity.pendingCapacity.size > 0 ||
+				rt.capacity.capacityAdmission.queuedCount() > 0 ||
+				[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
+			if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
+		}
+		// Poll run.aborted once a second so cancellation dismisses a queued or open card.
 		const canceled = new AbortController();
 		const watch = setInterval(() => {
 			if (run.aborted) canceled.abort();
 		}, 1000);
 		watch.unref?.();
-		// The worker has exited, so its heartbeat and pid say nothing about this run.
-		// Mark the run as waiting on the operator and let the orchestrator vouch for
-		// it: the watchdog stops classifying it stale or dead, and a second PanCode on
-		// this state directory sees a live pid instead of an abandoned row.
+		// The worker has exited, so its heartbeat and pid say nothing about this run. Mark the run as waiting on the
+		// operator and vouch for it with the orchestrator pid so the watchdog and peers do not treat it as stale or dead.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
 		run.awaitingOperator = true;
-		const vouch = (): void => {
-			rt.runs.ledger?.update(run.runId, {
-				status: "running",
-				pid: process.pid,
-				heartbeatAt: new Date(now()).toISOString(),
-				outcomeDetail: "awaiting operator: merge card",
-			});
-		};
-		vouch();
+		rt.runs.ledger?.update(run.runId, {
+			status: "running",
+			pid: process.pid,
+			heartbeatAt: new Date(now()).toISOString(),
+			outcomeDetail: `awaiting operator: ${label}`,
+		});
 		try {
 			return await mergeCardQueue(async () => {
 				// A card queued behind others can outlive its run.
 				if (run.aborted) return null;
-				// An attended operator decides in their own time, like a permission
-				// prompt: a card that settled itself after two minutes vanished with
-				// no word on screen. Esc and a run cancel still settle on Keep branch.
-				return askMergeCard({ ask: operator.ask, signal: canceled.signal }, input);
+				// An attended operator decides in their own time, like a permission prompt: a card that settled itself
+				// after two minutes vanished with no word on screen. Esc and run cancel still settle on the safe default.
+				return open({ ask: operator.ask, signal: canceled.signal });
 			});
 		} catch (error) {
-			// A card that cannot be shown leaves the merge withheld, the same as no operator.
-			reportDispatchDiagnostic(`merge card for ${run.runId}`, error);
+			// A card that cannot be shown falls back to the safe default, same as unattended.
+			reportDispatchDiagnostic(`${label} for ${run.runId}`, error);
 			return null;
 		} finally {
 			clearInterval(watch);
@@ -106,6 +219,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			rt.runs.ledger?.update(run.runId, { pid: workerPid, outcomeDetail: null });
 		}
 	};
+	const askWithheldMerge = (run: ActiveRun, input: MergeCardInput) =>
+		runOperatorCard(run, "merge card", true, (deps) => askMergeCard(deps, input));
+	const askRefusedCheck = (run: ActiveRun, input: RefusedCheckCardInput) =>
+		runOperatorCard(run, "package check card", false, (deps) => askRefusedCheckCard(deps, input));
 	// `dispatch land`: the agent asks, the operator answers a Land card, and the
 	// host lands the branch with fleet land's checks, so a sandboxed agent never
 	// needs a sandbox escape to land a branch the operator approves.
@@ -139,6 +256,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
+		const runRecord = runResultReader()(plan.runId).record;
+		const unrunPackageChecks =
+			runRecord?.result?.state === "resolved" ? runRecord.result.value.refusedPackageChecks : undefined;
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>
@@ -150,6 +270,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						commits: plan.commits,
 						changed: plan.changed,
 						uncommitted: plan.uncommitted,
+						...(unrunPackageChecks !== undefined ? { unrunPackageChecks } : {}),
 					},
 				),
 			);
@@ -500,9 +621,12 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		adoptedAsks,
 		answeredElsewhere,
 		answeredElsewhereReason,
+		askRefusedCheck,
 		askWithheldMerge,
 		crossProcessFleet,
 		disposeGrants,
+		discardKeptTasks: (input: Parameters<typeof runDiscardKeptTasks>[2]) =>
+			runDiscardKeptTasks(rt, mergeCardQueue, input),
 		dropAdoptedAsks,
 		foreignAskOwner,
 		grantAttended,

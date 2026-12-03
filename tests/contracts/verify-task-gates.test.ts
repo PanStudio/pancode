@@ -20,14 +20,17 @@ import { renderToolPreview } from "../../src/interactive/renderers/tool-executio
 import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import { runVectorTool } from "../../src/tools/safe-exec.js";
 import { discoverDeclaredChecks } from "../../src/tools/verify/discovery.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
+import { runProjectCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
 import {
 	clearTaskGates,
 	configureTaskGates,
 	configureWorkerTaskGates,
 	contractDeclaresTaskGates,
 	extractTaskGates,
+	TASK_GATE_MAX_TIMEOUT_MS,
 	taskGateBounds,
 	taskGateCheck,
 } from "../../src/tools/verify/task-gates.js";
@@ -396,7 +399,7 @@ describe("verifier task gates", () => {
 		strictEqual(timedOut.details?.timedOut, true);
 		strictEqual(timedOut.details?.timeoutMs, 1_000);
 		if (timedOut.kind === "error") {
-			match(timedOut.message, /^verify: timed out after 1 s\b/u);
+			match(timedOut.message, /^verify: timed out after 1 s \(timeout_ms=1000; pass a larger timeout_ms/u);
 			// Render both with no details (main-agent thrown-error path) and with details.
 			for (const result of [
 				{ content: [{ type: "text", text: timedOut.message }] },
@@ -416,6 +419,35 @@ describe("verifier task gates", () => {
 				).map(stripTerminalSequences);
 				match(rows[0] ?? "", /timed out after 1 s/u);
 			}
+		}
+
+		// Default timeout names `default timeout_ms=...` and advises passing a larger `timeout_ms`; declared checks name `declared timeout_ms=...` (239).
+		const defaultTimedOut = await runTaskGateCheck({ ...taskGateCheck(nonBuildGate), timeoutMs: 300 }, {});
+		strictEqual(defaultTimedOut.kind, "error");
+		if (defaultTimedOut.kind === "error") {
+			match(
+				defaultTimedOut.message,
+				/^verify: timed out after 0\.3 s \(default timeout_ms=300; pass a larger timeout_ms/u,
+			);
+		}
+		const declaredTimedOut = await runProjectCheck({ ...taskGateCheck(nonBuildGate), timeoutMs: 300 });
+		strictEqual(declaredTimedOut.kind, "error");
+		if (declaredTimedOut.kind === "error") {
+			match(declaredTimedOut.message, /^verify: timed out after 0\.3 s \(declared timeout_ms=300\)/u);
+		}
+		// Task gates clamp explicit timeout_ms past TASK_GATE_MAX_TIMEOUT_MS and report the cap instead of advising larger.
+		strictEqual(taskGateBounds({ timeout_ms: 900_000 }, 120_000).timeout_ms, TASK_GATE_MAX_TIMEOUT_MS);
+		const cappedTimedOut = await runVectorTool(
+			"verify",
+			process.execPath,
+			["-e", "setTimeout(() => {}, 10_000)"],
+			{ cwd: process.cwd(), timeout_ms: 200 },
+			{ verifyTimeoutMode: "capped" },
+		);
+		strictEqual(cappedTimedOut.kind, "error");
+		if (cappedTimedOut.kind === "error") {
+			match(cappedTimedOut.message, /^verify: timed out after 0\.2 s \(timeout_ms capped at 200\)/u);
+			ok(!/pass a larger timeout_ms/u.test(cappedTimedOut.message));
 		}
 	});
 });

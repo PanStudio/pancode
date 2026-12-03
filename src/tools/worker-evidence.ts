@@ -2,6 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
+import {
+	formatUnrunPackageCheckEntry,
+	unrunPackageCheckCount,
+	unrunPackageChecksOf,
+} from "../core/host-verification.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -328,10 +333,10 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 			`refused_cause=approval_timeout:${timedOut} (${timedOut === 1 ? "a call waited" : "calls waited"} for approval and no one answered in time)`,
 		);
 	}
-	const hubConfirmBlocked = (run.facts.blockedAttempts ?? []).filter((attempt) => attempt.ruleId === "hub-confirm");
-	if (hubConfirmBlocked.length > 0) {
+	const unrunPkg = unrunPackageChecksOf(run.delivered?.refusedPackageChecks);
+	if (unrunPkg.length > 0) {
 		labels.push(
-			`unrun_package_checks=${hubConfirmBlocked.length} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
+			`unrun_package_checks=${unrunPackageCheckCount(unrunPkg)} (${unrunPkg.map(formatUnrunPackageCheckEntry).join("; ")})`,
 		);
 	}
 	const assessment = run.assessment;
@@ -541,9 +546,14 @@ function reviewVerdictLabel(status: CanonicalTrustStatus, run: FinishedRun | nul
 }
 
 /** How many checks a review's own failing verdict names; undefined when the failure is not a review verdict. */
-export function reviewFindingCount(status: CanonicalTrustStatus, run: FinishedRun): number | undefined {
+export function reviewFindingCount(
+	status: CanonicalTrustStatus,
+	run: FinishedRun,
+	checkerVerdict?: boolean,
+): number | undefined {
 	const entry = status.validationGrounding;
-	if (entry.state !== "failed" || entry.authority.id !== "result-quality") return undefined;
+	if (entry.state !== "failed") return undefined;
+	if (entry.authority.id !== "result-quality" && checkerVerdict !== true) return undefined;
 	const output = run.delivered?.output;
 	const refusedCalls = (run.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0);
 	return reviewFindings(run.facts.quality?.resultContract?.sourceId, output?.state === "final" ? output.text : null, {

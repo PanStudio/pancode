@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
@@ -11,6 +12,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { WithheldCapability } from "../domains/dispatch/envelope.js";
 import type { PendingGateDecisionHandle } from "../domains/dispatch/gate-decisions.js";
 import { explainRouteDecision } from "../domains/dispatch/routing-intent.js";
+import { isSucceededCheckerVerdict } from "../domains/dispatch/run-result-facts.js";
 import type { RunEnvelope, RunResult } from "../domains/dispatch/types.js";
 import { extractRunProvenance, provenanceCompactSuffix } from "../domains/evidence/provenance.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
@@ -271,10 +273,13 @@ function claimsHostRerunnableChecks(receipt: RunResult, readOnly: boolean): bool
 
 /** Name the next host step from sealed facts when a worker claimed checks it never ran. */
 export function nextHostValidationAction(receipt: RunResult, readOnly = false): string | null {
-	// A host check that collected no test judged nothing, so it does not stand in for the follow-up (CLI-P51).
+	// A host check that collected no test judged nothing, and an ad-hoc refused package check does not stand in for
+	// declared host validation when the worker claimed checks it never ran (CLI-P51, 79).
 	if (
 		receipt.hostVerification?.status === "verified" ||
-		receipt.hostVerification?.checks.some((check) => check.notRun !== "no-tests")
+		receipt.hostVerification?.checks.some(
+			(check) => check.notRun !== "no-tests" && !check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
+		)
 	)
 		return null;
 	const grounding = receipt.validationGrounding;
@@ -801,7 +806,17 @@ export function dispatchDetails(
 			const view = finishedRun(receipt);
 			const trustStatus = finishedRunTrustStatus(view, PRODUCER_INTEGRITY);
 			const helperResult = runHelperResult(view, PRODUCER_INTEGRITY);
-			const found = reviewFindingCount(trustStatus, view);
+			const checkerVerdict = isSucceededCheckerVerdict({
+				outcome: receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"),
+				executionRole: view.facts.executionRole,
+				contract: receipt.quality?.resultContract?.conformance,
+				contractSourceId: receipt.quality?.resultContract?.sourceId,
+				grounding: trustStatus.validationGrounding,
+				hostStatus: receipt.hostVerification?.status,
+				text: receipt.output?.state === "final" ? receipt.output.text : null,
+				refusedCalls: (view.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0),
+			});
+			const found = reviewFindingCount(trustStatus, view, checkerVerdict);
 			return {
 				...(helperResult !== null ? { helperResult } : {}),
 				runId: receipt.runId,
@@ -821,6 +836,7 @@ export function dispatchDetails(
 				// canonical status's nested references fall off the end.
 				trust: summarizeTrustStatus(trustStatus),
 				...(found !== undefined ? { reviewFindings: found } : {}),
+				...(checkerVerdict ? { checkerVerdict: true as const } : {}),
 				...(receipt.outcome !== undefined && receipt.outcome !== "succeeded"
 					? { outcome: receipt.outcome, outcomeDetail: receipt.outcomeDetail ?? null }
 					: {}),

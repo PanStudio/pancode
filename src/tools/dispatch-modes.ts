@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { appendUnrunPackageChecksNote } from "../core/host-verification.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -44,7 +45,7 @@ import {
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
-import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
+import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
@@ -314,7 +315,7 @@ export async function runPipeline(
 				) {
 					advanceChainedBase(receipt);
 					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
-					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
+					const rawText = appendUnrunPackageChecksNote(receipt);
 					previous = {
 						runId: receipt.runId,
 						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
@@ -339,7 +340,7 @@ export async function runPipeline(
 			advanceChainedBase(receipt);
 			previous = {
 				runId: receipt.runId,
-				text: receipt.output?.state === "final" ? receipt.output.text : "",
+				text: appendUnrunPackageChecksNote(receipt),
 			};
 		}
 		// Writing stages default to preserve so intermediate commits never land mid-pipeline;
@@ -375,7 +376,10 @@ export async function runPipeline(
 						const earlierWt = runs[i]?.receipt.worktree;
 						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 						try {
-							discardTaskLand(planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }));
+							const res = discardTaskLandResult(
+								planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }),
+							);
+							if (!res.ok) reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, res.reason);
 						} catch (error) {
 							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
 						}

@@ -190,6 +190,7 @@ interface ResolvedCheckRun {
 	shellSandbox?: MainSandboxPolicy;
 	onDiagnostic?: (error: unknown) => void;
 	slot?: VerificationSlotEvents;
+	signal?: AbortSignal;
 }
 
 export async function runResolvedCheck(
@@ -332,6 +333,7 @@ async function spawnResolvedCheck(
 			env: runEnv,
 			maxOutputBytes: captureMaxBytes,
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
+			...(input.signal !== undefined ? { signal: input.signal } : {}),
 		});
 		durationMs += outcome.record.durationMs;
 		// outputTruncated also covers the report excerpt; only capture loss prevents judgement.

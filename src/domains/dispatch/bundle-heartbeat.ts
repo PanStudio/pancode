@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isDeepStrictEqual } from "node:util";
+import { processAlive } from "../../core/process-identity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -138,14 +139,22 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 			if (!isDeepStrictEqual(row.spend, spend) || !isDeepStrictEqual(row.spendSums, spendSums)) {
 				rt.runs.ledger.update(run.runId, { spend, spendSums });
 			}
-			if (run.awaitingOperator === true) {
-				// The orchestrator is the live party; keep the row fresh and unclassified.
+			if (run.awaitingOperator === true || run.isDetached?.() === true) {
+				// The orchestrator is the live party (awaiting operator or reattaching a detached remote worker);
+				// keep the row fresh and unclassified so the stall watchdog never kills it during reconnect.
+				if (row.pid !== process.pid) heartbeatTransitionPending = true;
 				rt.runs.ledger.update(run.runId, {
 					status: "running",
 					pid: process.pid,
 					heartbeatAt: new Date(now()).toISOString(),
 				});
 				continue;
+			}
+			if (run.isDetached !== undefined && row.pid !== process.pid && row.pid !== null && !processAlive(row.pid)) {
+				// Reattach can complete before a tick lands while detached; vouch whenever launch ssh is dead so a
+				// sibling's startup recovery never reaps the live run.
+				rt.runs.ledger.update(run.runId, { pid: process.pid });
+				heartbeatTransitionPending = true;
 			}
 			if (!run.heartbeatAt) continue;
 			const rawHeartbeatMonotonic = heartbeatMonotonicAt(run.heartbeatAt);

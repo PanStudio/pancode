@@ -4,6 +4,7 @@
 
 import type { Static } from "typebox";
 import { Type } from "typebox";
+import { MAX_REFUSED_PACKAGE_CHECKS, REFUSED_PACKAGE_CHECK_MAX_COMMAND_CHARS } from "../host-verification.js";
 import { RunEconomicsSchema } from "./economy.js";
 import { RunBoundKind, RunOutcome, RunOutcomeCode, RunTerminalReason, vocabulary } from "./enums.js";
 import { FactSumSchema, factSchema } from "./fact.js";
@@ -779,6 +780,21 @@ export const RunResultObjectSchema = Type.Object(
 					),
 				},
 				closed,
+			),
+		),
+		/** Refused `hub-confirm` package checks captured from the worker and how the host handled each (79). */
+		refusedPackageChecks: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						command: Type.String({ maxLength: REFUSED_PACKAGE_CHECK_MAX_COMMAND_CHARS }),
+						status: vocabulary(["run", "skipped", "unattended"]),
+						reason: Type.Optional(Type.String({ maxLength: 64 })),
+						overflowCount: Type.Optional(Type.Integer({ minimum: 2 })),
+					},
+					closed,
+				),
+				{ maxItems: MAX_REFUSED_PACKAGE_CHECKS },
 			),
 		),
 	},

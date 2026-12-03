@@ -4,7 +4,7 @@ import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
-import { stringArg } from "../dispatch-arguments.js";
+import { parseJsonStringArg, stringArg } from "../dispatch-arguments.js";
 import type { DependencyPlanAdmission } from "../dispatch-dependency-plan.js";
 import type {
 	DispatchCompeteSettings,
@@ -317,14 +317,44 @@ export function announceOverlappingWriteRoots(
 }
 
 /** `dispatch land`: Land lands on the session's own checkout, never a path the model names. */
+function workspaceCwd(deps: DependencyPlanAdmission["deps"]): string {
+	return deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
+}
+
 export function admitLandCall(
 	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
+	if (args.discard !== undefined) {
+		return admission.fail(args, "dispatch: land and discard cannot be used in the same call");
+	}
 	if (typeof args.land !== "string" || args.land.trim().length === 0) {
 		return admission.fail(args, "dispatch: land must name a kept task branch: a run id or pancode/task/<run id>");
 	}
-	const { deps } = admission;
-	const cwd = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
-	return admission.trustExecution(admission.markPrepared(args), { kind: "land", ref: args.land.trim(), cwd });
+	return admission.trustExecution(admission.markPrepared(args), {
+		kind: "land",
+		ref: args.land.trim(),
+		cwd: workspaceCwd(admission.deps),
+	});
+}
+
+/** `dispatch discard`: Discard removes kept task branches or compete groups on the host under one operator card (#78). */
+export function admitDiscardCall(
+	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
+	args: Record<string, unknown>,
+): Record<string, unknown> {
+	const raw = parseJsonStringArg(args.discard);
+	const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : null;
+	if (!list?.length || list.some((item) => typeof item !== "string" || !item.trim())) {
+		return admission.fail(
+			args,
+			"dispatch: discard must name one or more non-empty run ids, task branches, or compete groups",
+		);
+	}
+	const refs = [...new Set((list as string[]).map((item) => item.trim()))];
+	return admission.trustExecution(admission.markPrepared(args), {
+		kind: "discard",
+		refs,
+		cwd: workspaceCwd(admission.deps),
+	});
 }

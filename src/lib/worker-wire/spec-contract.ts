@@ -76,6 +76,13 @@ import {
  * shares, response bound, tool ceiling and refusal limit from it, so an older worker refuses the document.
  * 12 carries extension hooks, 11 does not.
  */
+export const DETACH_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/u;
+export const DETACH_TOKEN_RE = /^[0-9a-f]{32,128}$/u;
+/** Positive safe integer > 1, guarding remote process/group signalling against `kill -TERM -1`. */
+export function validWorkerProcessId(value: unknown): number | null {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
+}
+
 export const WORKER_SPEC_VERSION = 12;
 /** The version of a spec without extension hooks. */
 export const WORKER_SPEC_HOOKLESS_VERSION = 11;
@@ -305,6 +312,11 @@ interface WorkerSpecFields {
 	 * execute). The worker applies it through the shared exec seams.
 	 */
 	sandbox?: WorkerSandboxSpec;
+	/**
+	 * Remote-worker detach spool identity, set by the SSH transport so a remote worker survives
+	 * a dropped SSH link after admission and can be reattached with `pancode worker --attach`.
+	 */
+	detach?: { runId: string; token: string };
 }
 
 /** The host's task worktree identity, the same facts its ownership claim records. */
@@ -1589,6 +1601,14 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 		const unreadable = envelope.read.outside.filter((root) => !(sandbox.readableRoots ?? []).includes(root));
 		if (unreadable.length > 0)
 			throw new Error(`WorkerSpec.sandbox cannot read the envelope's outside roots: ${unreadable.join(", ")}`);
+	}
+	if (spec.detach !== undefined) {
+		const detach = readRecord(spec.detach, "WorkerSpec.detach");
+		exactKeys(detach, ["runId", "token"], "WorkerSpec.detach");
+		const runId = readString(detach.runId, "WorkerSpec.detach.runId");
+		const token = readString(detach.token, "WorkerSpec.detach.token");
+		if (!DETACH_RUN_ID_RE.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
+		if (!DETACH_TOKEN_RE.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
 	}
 	return spec as unknown as WorkerSpec;
 }

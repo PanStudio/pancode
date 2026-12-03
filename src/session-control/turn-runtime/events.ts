@@ -227,10 +227,18 @@ export function createAgentEventHandler(
 		// Every user message starts the turn whose replies are the answer, as the headless reader counts it (CLI-P43), so
 		// a continuation's prompt clears the reply the bare-finish check reads too.
 		if (event.type === "message_end" && event.message.role === "user") state.turnReplied = false;
-		// The run's start and end name the operator turn its calls journal under, so the transcript receipt reads
-		// that turn's spend from the read model (#434 §11.3).
-		if ((enrichedEvent.type === "agent_start" || enrichedEvent.type === "agent_end") && state.activeUserTurnId)
-			enrichedEvent = { ...enrichedEvent, turnId: state.activeUserTurnId } as unknown as typeof enrichedEvent;
+		if (enrichedEvent.type === "agent_start" || enrichedEvent.type === "agent_end") {
+			const abortReason =
+				enrichedEvent.type === "agent_end" && state.activeInterruptReason !== null
+					? state.activeInterruptAbortReason
+					: null;
+			if (state.activeUserTurnId || abortReason !== null)
+				enrichedEvent = {
+					...enrichedEvent,
+					...(state.activeUserTurnId ? { turnId: state.activeUserTurnId } : {}),
+					...(abortReason !== null ? { pancodeAbortReason: abortReason } : {}),
+				} as unknown as typeof enrichedEvent;
+		}
 		let publicEvent = enrichedEvent;
 		let journalAccounted = false;
 		if (enrichedEvent.type === "message_end" && enrichedEvent.message?.role === "assistant") {

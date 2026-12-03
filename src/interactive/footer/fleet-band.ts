@@ -22,7 +22,11 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
-import { reviewFindingsWords, workerFailureHeadline } from "../../domains/dispatch/failure-headline.js";
+import {
+	isCheckerValidationExempt,
+	reviewFindingsWords,
+	workerFailureHeadline,
+} from "../../domains/dispatch/failure-headline.js";
 import type { Component } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -77,9 +81,8 @@ function isTerminal(row: DispatchBoardRow): boolean {
 }
 
 function validationOf(row: DispatchBoardRow): RunValidation {
-	// A review's failing verdict is what it found; it checked the work and did not fail as a run.
-	if (row.reviewFindings !== undefined && row.hostVerification !== "rejected") return "none";
 	if (row.hostVerification === "rejected" || row.validationFailure !== undefined) return "failed";
+	if (isCheckerValidationExempt(row, row.trust?.axes.validationGrounding)) return "none";
 	switch (row.trust?.axes.validationGrounding) {
 		case "validated":
 			return "passed";
@@ -196,22 +199,22 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 		case "failed":
 		case "dead":
 			return { ...base, outcome: "failed", ...(reason === undefined ? {} : { reason }) };
-		case "completed":
+		case "completed": {
+			const note =
+				row.reviewFindings !== undefined
+					? reviewFindingsWords(row.reviewFindings)
+					: typeof row.checkerVerdict === "string"
+						? row.checkerVerdict
+						: undefined;
 			return {
 				...base,
 				outcome: "succeeded",
 				validation: validationOf(row),
 				integrity: runIntegrityOf(row.trust?.axes.artifactIntegrity),
-				...(row.reviewFindings === undefined
-					? {}
-					: {
-							task:
-								task === undefined
-									? reviewFindingsWords(row.reviewFindings)
-									: `${reviewFindingsWords(row.reviewFindings)} ${GLYPH.sep} ${task}`,
-						}),
+				...(note === undefined ? {} : { task: task === undefined ? note : `${note} ${GLYPH.sep} ${task}` }),
 				...(row.validationFailure === undefined ? {} : { reason: sanitizeCallTargetText(row.validationFailure) }),
 			};
+		}
 		default: {
 			const approval = approvalOf(row, now);
 			return {

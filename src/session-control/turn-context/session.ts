@@ -268,6 +268,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			shared.latestPromptCompile = null;
 			shared.emptyAutoCompactContextKey = null;
 			shared.autoCompactFailures = 0;
+			shared.autoCompactWindowPaused = false;
 			shared.summaryRearm = null;
 			shared.summaryRearmSeededFor = null;
 			shared.noGainSummaryDigest = null;

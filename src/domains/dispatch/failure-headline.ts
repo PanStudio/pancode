@@ -248,13 +248,40 @@ export function reviewFindingsWords(found: number): string {
 	return `review found ${found} ${found === 1 ? "issue" : "issues"}`;
 }
 
-/** A run's trust record less a review's failing verdict, which is what the review found and no fault of the run. */
+/** True when a succeeded checker's failed `validationGrounding` is a finding/caveat, not a failed run. */
+export function isCheckerValidationExempt(
+	result: { checkerVerdict?: unknown; reviewFindings?: unknown } | undefined,
+	groundingState: string | undefined,
+): boolean {
+	return (
+		groundingState === "failed" && (result?.checkerVerdict !== undefined || typeof result?.reviewFindings === "number")
+	);
+}
+
+/** A run's trust record less a succeeded checker's failed validationGrounding, which is a finding or caveat, never a failed run. */
 export function trustBesideReviewVerdict(
-	result: Pick<RunResultSummary, "trust" | "reviewFindings">,
+	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "checkerVerdict">,
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (result.trust === undefined || result.reviewFindings === undefined) return result.trust;
+	if (result.trust === undefined || !isCheckerValidationExempt(result, result.trust.validationGrounding.state)) {
+		return result.trust;
+	}
 	const { validationGrounding: _verdict, ...rest } = result.trust;
 	return rest;
+}
+
+/** Projected `TrustSummaryProjection` equivalent of `trustBesideReviewVerdict`. */
+export function trustSummaryBesideReviewVerdict<T extends Pick<TrustSummaryProjection, "verdict" | "axes">>(
+	trust: T,
+	result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">,
+): T {
+	const stripped = trustBesideReviewVerdict({
+		...result,
+		trust: Object.fromEntries(
+			Object.entries(trust.axes).map(([axis, state]) => [axis, { state }]),
+		) as unknown as CanonicalTrustStatus,
+	});
+	if (stripped === undefined || "validationGrounding" in stripped) return trust;
+	return { ...trust, axes: { ...trust.axes, validationGrounding: "absent" }, verdict: trustVerdictOf(stripped).verdict };
 }
 
 /**
@@ -265,7 +292,7 @@ export function trustBesideReviewVerdict(
 export function settledRunCaveat(
 	result: Pick<
 		RunResultSummary,
-		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings"
+		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings" | "checkerVerdict"
 	>,
 	synthesizes = false,
 ): CompletedRunCaveat | null {

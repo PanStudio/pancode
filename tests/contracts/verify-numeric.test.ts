@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { configureWorkerProcessSandbox } from "../../src/core/sandbox/worker-process.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { loadProjectVerifierCatalog, parseProjectVerifierCatalogText } from "../../src/tools/verify/catalog.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
@@ -1190,5 +1191,50 @@ describe("numeric-compare under host verification", () => {
 		match(host?.checks[0]?.outputTail ?? "", repeatLine);
 		const report = host?.checks[0]?.report;
 		expectRepeat(report?.kind === "numeric-compare" ? report.repeat : undefined);
+	});
+});
+
+describe("browser verify under a sandboxed worker (item 243)", () => {
+	it("refuses browser-kind verify inside a sandboxed worker", async () => {
+		const root = workspace({
+			".pancode/verifiers.yaml": JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "ui",
+						description: "UI check",
+						kind: "browser",
+						command: [process.execPath, "-e", "0"],
+						url: "http://127.0.0.1:4173/",
+						cwd: ".",
+						timeoutMs: 10_000,
+						tags: ["ui"],
+					},
+				],
+			}),
+		});
+		process.chdir(root);
+		const loaded = loadProjectVerifierCatalog(root);
+		const check = loaded.ok ? loaded.source?.checks[0] : undefined;
+		ok(check !== undefined && check.kind === "browser");
+		configureWorkerProcessSandbox(
+			{
+				version: 1,
+				mode: "required",
+				writableRoots: [],
+				readOnlyPaths: [],
+				gitWritablePaths: [],
+				readableRoots: [root],
+				network: false,
+			},
+			true,
+		);
+		try {
+			const res = await runProjectCheck(check, { workspaceRoot: root });
+			strictEqual(res.kind, "error");
+			match(res.message, /browser checks cannot run inside a sandboxed worker/);
+		} finally {
+			configureWorkerProcessSandbox(undefined);
+		}
 	});
 });

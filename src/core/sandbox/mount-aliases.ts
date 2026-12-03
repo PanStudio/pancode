@@ -68,7 +68,9 @@ function maskAliases(
 		if (serving === undefined) continue;
 		const fsPath = path.posix.join(serving.root, relativeWithin(mask.path, serving.mountPoint, path.posix) ?? "");
 		for (const mount of mounts) {
-			if (mount === serving || mount.device !== serving.device) continue;
+			// An unlinked bind mount (`//deleted` in mountinfo) has DCACHE_CANT_MOUNT;
+			// the kernel refuses mount(tmpfs) on it with ENOENT.
+			if (mount === serving || mount.device !== serving.device || mount.root.endsWith("//deleted")) continue;
 			const inside = relativeWithin(fsPath, mount.root, path.posix);
 			const alias =
 				inside !== null

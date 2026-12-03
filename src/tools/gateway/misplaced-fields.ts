@@ -106,7 +106,9 @@ function errorPathsFromMessage(message: string): Set<string> {
 	const head = message.split("\n\nReceived arguments:")[0] ?? message;
 	const paths = new Set<string>();
 	for (const line of head.split("\n")) {
-		const match = /^\s*-\s+([^\s:]+):/u.exec(line);
+		const match =
+			/^\s*-\s+([^\s:]+):/u.exec(line) ??
+			/^(?:gateway:\s*invalid chain:\s*)?(steps\[\d+\](?:\.[A-Za-z0-9_]+)*)(?=\s|$)/u.exec(line.trim());
 		if (!match?.[1]) continue;
 		paths.add(
 			match[1]
@@ -116,6 +118,14 @@ function errorPathsFromMessage(message: string): Set<string> {
 		);
 	}
 	return paths;
+}
+
+function matchesErrorPath(key: string, errorPaths: ReadonlySet<string>): boolean {
+	if (errorPaths.has(key)) return true;
+	for (const path of errorPaths) {
+		if (path.endsWith(".args") && key.startsWith(`${path}.`)) return true;
+	}
+	return false;
 }
 
 /**
@@ -128,7 +138,7 @@ export function nulledNestedFieldHint(errorMessage: string, args: Readonly<Recor
 	const nestedNulls: string[] = [];
 	collectNestedNulls(args, "", 0, nestedNulls);
 	const matched = nestedNulls
-		.filter((key) => errorPaths.has(key))
+		.filter((key) => matchesErrorPath(key, errorPaths))
 		.map((key) => key.replace(/\.(\d+)(?=\.|$)/gu, "[$1]"));
 	if (matched.length === 0) return null;
 	const shown = matched.slice(0, MAX_NULLED_PATHS).map(quote).join(", ");

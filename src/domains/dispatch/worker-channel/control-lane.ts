@@ -111,6 +111,7 @@ export function createControlLane(
 			return;
 		}
 		stampHeartbeat();
+		opts?.onFrame?.(frame.value.kind === "heartbeat" ? "heartbeat" : "control");
 		if (frame.value.kind === "announce") {
 			if (scope.announceAccepted || scope.announceFailed) return;
 			const verdict = verifyWorkerAttestation(frame.value.attestation, approved);
