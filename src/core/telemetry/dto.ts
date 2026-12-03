@@ -1108,6 +1108,7 @@ const RunEvidenceSchema = Type.Object(
 								grounded: count,
 								ungrounded: Type.Array(text),
 								basis: vocabulary(VALIDATION_GROUNDING_BASES),
+								staleEditedPaths: Type.Optional(Type.Array(text)),
 							},
 							closed,
 						),

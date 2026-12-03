@@ -583,7 +583,13 @@ function sealedChecks(run: SettledRun): Sealed {
 					: { ...contract, kind: contractKindOf(contract.sourceId) ?? null },
 		responseSchema: settled.quality ? { ...settled.quality.responseSchema } : null,
 		validationGrounding: settled.validationGrounding
-			? { ...settled.validationGrounding, ungrounded: [...settled.validationGrounding.ungrounded] }
+			? {
+					...settled.validationGrounding,
+					ungrounded: [...settled.validationGrounding.ungrounded],
+					...(settled.validationGrounding.staleEditedPaths
+						? { staleEditedPaths: [...settled.validationGrounding.staleEditedPaths] }
+						: {}),
+				}
 			: null,
 	};
 }
