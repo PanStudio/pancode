@@ -165,6 +165,12 @@ export function scoutReadWorkspace(input: {
 	if (absolute.some((root) => Buffer.byteLength(root.trim(), "utf8") > 512 || root.includes("\\"))) {
 		return refuse("intent_path_malformed", "External read roots must be POSIX directory paths within the 512-byte cap.");
 	}
+	// A Scout that keeps a cwd in the workspace, or names outside directories that do not nest in one root, stays in
+	// the workspace and reads them beside it, as any worker does. The pilot's Scouts, each placed in its one root,
+	// could not read the workspace they were asked to trace findings into (323).
+	const [first, ...rest] = absolute.map((root) => physicalOrSelf(root.trim()));
+	if (!outsideCwd && (input.cwd !== undefined || rest.some((root) => !isSameOrDescendant(root, first ?? root))))
+		return grantedReadRoots(raw, absolute, requested, workspace, refuse);
 	try {
 		const firstAbsolute = absolute[0];
 		const root = realpathSync(input.cwd === undefined && firstAbsolute !== undefined ? firstAbsolute.trim() : requested);
