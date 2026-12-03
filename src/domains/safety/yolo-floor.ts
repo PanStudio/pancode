@@ -767,6 +767,11 @@ function withoutNonShellQuotedHeredocs(command: string): string {
 	return text;
 }
 
+/**
+ * Raw-text floor candidates for lines carrying substitutions or here-documents.
+ * The floor recognizes literal and brace-expanded spellings only; spellings assembled at run time (variables,
+ * commands piped into a second shell, interpreters, extglob or same-command planted links) are stopped only by the sandbox.
+ */
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
 	const effective = withoutNonShellQuotedHeredocs(command);
 	const substitution = /\$\(/u.test(effective);

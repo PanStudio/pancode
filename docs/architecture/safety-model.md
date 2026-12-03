@@ -313,6 +313,8 @@ Yolo is the operator's mode for long unattended jobs. The main session never sto
 
 The floor, [operator rules, settings confirmations and ceilings](#operator-rules-settings-confirmations-and-ceilings) hold at both. The rest of this section, from the floor on, describes unconfined yolo unless it says otherwise.
 
+The yolo floor recognizes literal and brace-expanded spellings of trust grants, safety-setting changes and credential-store reads. Spellings assembled at run time (through variables, a command printed into a second shell, interpreters, extglob or links planted in the same command) are stopped only by the OS sandbox, so unconfined yolo relies on the model not evading the floor.
+
 ### The yolo floor
 
 The floor is a short list of actions no coding task needs and nobody can undo. It holds at both levels: the operator's own session meets it first at `default` too, so no judge can allow it, and a worker under an inherited yolo meets it as well. Workers at `default` meet the ordinary safety net, whose damage-control and path rules block most of the same commands. A floor hit is a hard block returned to the model with its reason, and never parks. Its rule ids:
