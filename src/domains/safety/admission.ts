@@ -9,6 +9,7 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
+import { resolveVerifyCall } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import type { ActionClass, ClassifierCall } from "./action-classifier.js";
@@ -386,6 +387,16 @@ function workerSandboxContainedCdOnly(
 	return reasons.length > 0 && reasons.every((reason) => reason.startsWith("bash-cd-outside-workspace:"));
 }
 
+function hasOnlyPlainVerifyArgs(extra: unknown): boolean {
+	return (
+		extra === undefined || (Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
+	);
+}
+
+function isBuildCheck(id: string, tags?: ReadonlyArray<string>): boolean {
+	return id === "build" || id.startsWith("build:") || id.startsWith("build-") || tags?.includes("build") === true;
+}
+
 function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (decision.classification.actionClass !== "execute") return false;
 	const worktree = input.git?.taskWorktree;
@@ -398,12 +409,7 @@ function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, in
 	} else if (effect.tool === ToolNames.Verify) {
 		if (typeof args.check !== "string" || !WORKER_CHECK_ID.test(args.check)) return false;
 		if (args.path !== undefined || args.browser !== undefined) return false;
-		const extra = args.args;
-		if (
-			extra !== undefined &&
-			!(Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
-		)
-			return false;
+		if (!hasOnlyPlainVerifyArgs(args.args)) return false;
 	} else return false;
 	const base = input.cwd ?? input.git.cwd;
 	const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? resolve(base, args.cwd) : base;
@@ -414,10 +420,12 @@ function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, in
 }
 
 /**
- * A read-only worker's confined `verify` of a declared project check runs inside an OS sandbox that writes no user
- * file and already passed the full safety net, so it is admitted like test runners instead of asking (which a
- * read-only run turns into a `read_only` denial, item 236). Unconfined runs, `unsandboxed: true`, non-`verify` calls
- * (`bash`), outward exposure, task gates, and option-shaped extra args keep their existing asks/denials.
+ * A read-only worker's confined `verify` of a declared project check runs inside its read-only bwrap sandbox, which
+ * is the write and network boundary (the safety net sees only the wrapper command such as `npm run lint`). Admitted
+ * like test runners instead of turning a default ask into `read_only` (item 236), excluding `browser` and `reproduce`
+ * catalog checks (which spawn drivers or git worktrees outside the worker sandbox) and the `build` family (which
+ * always fails EROFS on output dirs). Unconfined runs, `unsandboxed: true`, non-`verify` calls, outward exposure, task
+ * gates, and option-shaped extra args keep their existing asks/denials.
  */
 function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (!readOnlyRun(input) || input.readOnlyShellConfined !== true) return false;
@@ -427,11 +435,15 @@ function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDec
 	const args = prepareVerifyArguments(effect.args ?? {});
 	if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
 	if (args.path !== undefined || args.browser !== undefined) return false;
-	if (typeof args.check !== "string" || args.check.trim().length === 0 || args.check.trim() === "frontend") return false;
-	const extra = args.args;
-	return (
-		extra === undefined || (Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
-	);
+	if (!hasOnlyPlainVerifyArgs(args.args)) return false;
+	const safetyPolicy = (input.safety as Partial<SafetyContract>).policy;
+	const workspaceRoot = input.cwd ?? safetyPolicy?.metadata().cwd ?? decision.policy?.cwd ?? process.cwd();
+	const resolution = resolveVerifyCall(workspaceRoot, args);
+	if (resolution.kind !== "package" && resolution.kind !== "toolchain" && resolution.kind !== "catalog") return false;
+	if (resolution.kind === "catalog" && (resolution.check.kind === "browser" || resolution.check.kind === "reproduce")) {
+		return false;
+	}
+	return !isBuildCheck(resolution.check.id, resolution.check.tags);
 }
 
 function readOnlyRun(input: AdmissionInput): boolean {
