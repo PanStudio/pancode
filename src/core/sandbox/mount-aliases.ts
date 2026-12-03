@@ -63,6 +63,10 @@ function maskAliases(
 	mounts: ReadonlyArray<MountRecord>,
 	roots?: ReadonlyArray<string>,
 ): SandboxMaskedPath[] {
+	const rootDevices =
+		roots === undefined
+			? null
+			: new Set(mounts.filter((m) => m.mountPoint === "/" && m.root === "/").map((m) => m.device));
 	const aliases: SandboxMaskedPath[] = [];
 	for (const mask of masks) {
 		let serving: MountRecord | undefined;
@@ -88,38 +92,22 @@ function maskAliases(
 					: mask.kind === "directory" && relativeWithin(mount.root, fsPath, path.posix) !== null
 						? mount.mountPoint
 						: null;
-			if (alias !== null && alias !== mask.path) {
-				aliases.push(
-					roots !== undefined && collapsibleRootView(mount, mounts, roots)
-						? { path: mount.mountPoint, kind: "directory" }
-						: { path: alias, kind: mask.kind },
+			if (alias === null || alias === mask.path) continue;
+			// A second mount of the whole root filesystem (e.g. WSL2's `/mnt/wslg/distro`) holding no run root is hidden once.
+			const collapse =
+				roots !== undefined &&
+				mount.root === "/" &&
+				mount.mountPoint !== "/" &&
+				rootDevices?.has(mount.device) === true &&
+				!roots.some(
+					(root) =>
+						relativeWithin(root, mount.mountPoint, path.posix) !== null ||
+						relativeWithin(mount.mountPoint, root, path.posix) !== null,
 				);
-			}
+			aliases.push(collapse ? { path: mount.mountPoint, kind: "directory" } : { path: alias, kind: mask.kind });
 		}
 	}
 	return aliases;
-}
-
-/**
- * A second mount of the whole root filesystem, such as WSL2's
- * `/mnt/wslg/distro`, that holds none of `roots`: everything in it is reachable
- * at `/`, so a command loses nothing when it is hidden as one directory.
- */
-function collapsibleRootView(
-	mount: MountRecord,
-	mounts: ReadonlyArray<MountRecord>,
-	roots: ReadonlyArray<string>,
-): boolean {
-	return (
-		mount.root === "/" &&
-		mount.mountPoint !== "/" &&
-		mounts.some((other) => other.mountPoint === "/" && other.root === "/" && other.device === mount.device) &&
-		!roots.some(
-			(root) =>
-				relativeWithin(root, mount.mountPoint, path.posix) !== null ||
-				relativeWithin(mount.mountPoint, root, path.posix) !== null,
-		)
-	);
 }
 
 /**
