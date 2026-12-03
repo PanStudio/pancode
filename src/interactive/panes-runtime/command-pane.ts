@@ -15,7 +15,6 @@ import { join } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
 import { parseSandboxLaunchRecord, recordSandboxLaunch } from "../../core/sandbox/launch-record.js";
 import { type MainSandboxPolicy, serializeMainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
@@ -51,13 +50,6 @@ interface CommandPaneOpContext {
 	) => Promise<MuxOpenedPaneRef | { refused: string } | null>;
 }
 
-interface PendingLaunchRecord {
-	name: string;
-	specPath: string;
-	recordPath: string;
-	telemetryCtx: TelemetryContext | undefined;
-}
-
 function removeBestEffort(filePath: string): void {
 	try {
 		rmSync(filePath, { force: true });
@@ -67,7 +59,10 @@ function removeBestEffort(filePath: string): void {
 }
 
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
-	const pendingRecords = new Map<string, PendingLaunchRecord>();
+	const pendingRecords = new Map<
+		string,
+		{ name: string; specPath: string; recordPath: string; telemetryCtx: TelemetryContext | undefined }
+	>();
 	const exitedSummaries = new Map<string, PanesCommandExitSummary>();
 	let unsubPaneGone: (() => void) | null = null;
 
@@ -80,19 +75,10 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			unsubPaneGone = null;
 		}
 		removeBestEffort(pending.specPath);
-		let raw: string;
 		try {
-			raw = readFileSync(pending.recordPath, "utf8");
-		} catch {
-			// An operator kill can fire onPaneGone before the runner writes its record; accept quietly.
-			return;
-		} finally {
-			removeBestEffort(pending.recordPath);
-		}
-		try {
-			const parsed: unknown = JSON.parse(raw);
+			const parsed: unknown = JSON.parse(readFileSync(pending.recordPath, "utf8"));
 			if (!isRecord(parsed) || typeof parsed.outcome !== "string") return;
-			const sandbox: SandboxLaunchRecord | null = parseSandboxLaunchRecord(parsed.sandbox);
+			const sandbox = parseSandboxLaunchRecord(parsed.sandbox);
 			if (sandbox !== null) recordSandboxLaunch(sandbox, pending.telemetryCtx);
 			exitedSummaries.set(pending.name.toLowerCase(), {
 				outcome: parsed.outcome as PanesCommandExitSummary["outcome"],
@@ -101,7 +87,9 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				...(typeof parsed.tail === "string" ? { tail: parsed.tail } : {}),
 			});
 		} catch {
-			// Ignore malformed launch record files.
+			// Missing (operator kill before runner writes) or malformed launch record; accept quietly.
+		} finally {
+			removeBestEffort(pending.recordPath);
 		}
 	};
 
@@ -135,15 +123,9 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			share?: number;
 		},
 	): Promise<PanesOpenResult> {
-		if (request.command.trim().length === 0) {
-			return { status: "refused", reason: "command cannot be empty" };
-		}
-		if (request.once === true) {
-			return { status: "refused", reason: "once cannot be combined with command" };
-		}
-		if (resolved.name === undefined) {
-			return { status: "refused", reason: "command panes require name" };
-		}
+		if (request.command.trim().length === 0) return { status: "refused", reason: "command cannot be empty" };
+		if (request.once === true) return { status: "refused", reason: "once cannot be combined with command" };
+		if (resolved.name === undefined) return { status: "refused", reason: "command panes require name" };
 		if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 		const collision = await checkOpenNames(ctx.mux, resolved.name, resolved.tab);
 		if (collision !== null) return { status: "refused", reason: collision };
@@ -168,7 +150,6 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		const id = randomUUID();
 		const specPath = join(runsDir, `${id}.json`);
 		const recordPath = join(runsDir, `${id}.record.json`);
-		const capturedCtx = telemetryContext();
 
 		safeResourceWrite(
 			specPath,
@@ -200,11 +181,9 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			if ("refused" in ref) return { status: "refused", reason: ref.refused };
 			opened = true;
 			exitedSummaries.delete(resolved.name.toLowerCase());
-			pendingRecords.set(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: capturedCtx });
+			pendingRecords.set(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: telemetryContext() });
 			unsubPaneGone ??= ctx.mux.onPaneGone?.((record) => collectLaunchRecord(record.ref.paneId)) ?? null;
-			if (!ctx.mux.list().some((pane) => pane.ref.paneId === ref.paneId)) {
-				collectLaunchRecord(ref.paneId);
-			}
+			if (!ctx.mux.list().some((pane) => pane.ref.paneId === ref.paneId)) collectLaunchRecord(ref.paneId);
 			const { tabId: _tabId, workspaceId: _workspaceId, ...placement } = ref;
 			return {
 				status: "opened",
