@@ -43,6 +43,8 @@ export function createInterventionLifecycle(scope: InterventionScope) {
 		},
 		prepareRestoration(currentState, maxTokens) {
 			if (!scope.commitScope || !scope.settings().enabled) return null;
+			const proceduralFailureSteps = new Map<string, number>();
+			for (const failure of scope.failures.values()) proceduralFailureSteps.set(failure.entryId, failure.lastStep);
 			return (
 				scope.commitState?.prepareRestoration({
 					scope: scope.commitScope,
@@ -50,6 +52,8 @@ export function createInterventionLifecycle(scope: InterventionScope) {
 					bank: deps.bank.snapshot(),
 					currentState,
 					maxTokens: Math.min(maxTokens, scope.settings().maxTokens),
+					lastWorkspaceChangeStep: scope.lastWorkspaceChangeStep,
+					proceduralFailureSteps,
 				}) ?? null
 			);
 		},
