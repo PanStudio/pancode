@@ -162,13 +162,9 @@ function safeBraceExpand(word: string): { words: string[]; capped: boolean } {
 		return { words: [word], capped: false };
 	}
 	if (word.length > MAX_TRUST_BRACE_WORD_BYTES) return { words: [word], capped: true };
-	try {
-		const expanded = braceExpand(word, { braceExpandMax: 65 });
-		if (expanded.length >= 65) return { words: [word], capped: true };
-		return { words: expanded.length === 0 ? [""] : expanded, capped: false };
-	} catch {
-		return { words: [word], capped: true };
-	}
+	const expanded = braceExpand(word, { braceExpandMax: 65 });
+	if (expanded.length >= 65) return { words: [word], capped: true };
+	return { words: expanded.length === 0 ? [""] : expanded, capped: false };
 }
 
 interface TrustArg {
@@ -178,7 +174,7 @@ interface TrustArg {
 }
 
 function isConfigArg(entry: TrustArg): boolean {
-	return entry.word === "config" || (entry.capped && !entry.word.includes("/") && entry.word.includes("config"));
+	return entry.word === "config" || (entry.capped && entry.word.includes("config"));
 }
 
 /** True when `args[at]` is `config` and the verb `config` reads after it is `trust` (or a capped brace expansion), outside a help request. */
@@ -192,9 +188,7 @@ function configTrustAt(executable: string, args: ReadonlyArray<TrustArg>, at: nu
 		if (entry.word === "") continue;
 		if (entry.capped) {
 			// Fail closed when brace expansion hits the cap on a pancode/config step (or an oversized word mentioning trust/flags).
-			if (!entry.word.includes("/") && (!entry.oversized || isPancode || /trust|scope|hash/iu.test(entry.word))) {
-				return true;
-			}
+			if (!entry.oversized || isPancode || /trust|scope|hash/iu.test(entry.word)) return true;
 			return false;
 		}
 		if (CONFIG_VALUE_FLAGS.has(entry.word)) {
@@ -300,7 +294,8 @@ function expandTrustSteps(
 }
 
 const ESCAPE_RE = /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u;
-const BRACE_TRUST_RE = /(?:[trus]\{[^}\s]*(?:,|\.\.)[^}\s]*\}|\{[^}\s]*(?:,|\.\.)[^}\s]*\}[rust])/u;
+const BRACE_TRUST_RE =
+	/(?:[trus]\{[^}{\s]{0,256}(?:,|\.\.)[^}{\s]{0,256}\}|\{[^}{\s]{0,256}(?:,|\.\.)[^}{\s]{0,256}\}[rust])/u;
 
 /** Fast prefilter: true only when text could hold `trust`, a char escape, or a brace-split `trust` beside `fig`. */
 function mightGrantTrust(text: string): boolean {

@@ -3066,7 +3066,9 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"pancode {config,--scope} {user,trust} plugins",
 		"pancode {,}config t{r,x}ust plugins",
 		`pancode config ${"{-x,}".repeat(7)}trust`,
-		`pancode config {--scope,--hash}${"{,}".repeat(9)} trust`,
+		`pancode config ${"{-x/,}".repeat(7)}trust`,
+		`pancode config {--scope,--hash}{,/}${"{,}".repeat(8)} trust`,
+		`pc {config,${Array.from({ length: 70 }, (_, i) => `-a/${i}`).join(",")}} trust`,
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
@@ -3075,7 +3077,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		);
 		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
 	}
-	// Oversized (>64 KB) brace-containing words must never throw TypeError from braceExpand (245 r2).
+	// Oversized (>64 KB) brace-containing words never throw TypeError, and a 1 MB brace run never stalls (245 r2/r3).
 	const hugeBracedJs = `node -e 'const x = {${"a,b,".repeat(20_000)}};'`;
 	strictEqual(engine.evaluate(bashCall(hugeBracedJs), "yolo", OPERATOR_YOLO).kind, "allow");
 	const hugeConfigTrust = `pancode config {${"a,".repeat(35_000)}trust} plugins`;
@@ -3083,6 +3085,13 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		engine.evaluate(bashCall(hugeConfigTrust), "yolo", OPERATOR_YOLO).reasonCode,
 		"yolo-floor:trust-authority",
 	);
+	const oneMbBraceWrite: ClassifierCall = {
+		tool: ToolNames.Write,
+		args: { path: "run.sh", content: `config ${"{a,".repeat(340_000)}}\n` },
+	};
+	const t0 = performance.now();
+	strictEqual(engine.evaluate(oneMbBraceWrite, "yolo", OPERATOR_YOLO).kind, "allow");
+	strictEqual(performance.now() - t0 < 1000, true, "1 MB brace write must decide in < 1 s");
 	for (const benignIndirect of [
 		"eval 'echo \"pancode config trust\"'",
 		"eval 'pancode config trust --help'",
