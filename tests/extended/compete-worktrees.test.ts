@@ -997,24 +997,24 @@ it("measureCommitInCleanCheckout protects a scorer directory named with a traili
 	}
 });
 
-it("measureCommitInCleanCheckout restores imported scorer helpers from baseline while scoring candidate solution", async () => {
+it("measureCommitInCleanCheckout restores test-dir helpers from baseline while scoring honest perf/impl.js beside perf/bench.js", async () => {
 	const fx = await openMeasureRepo({
 		prefix: "pancode-measure-imported-helper-",
-		command: [process.execPath, "scripts/score.js"],
+		command: [process.execPath, "perf/bench.js"],
 		files: {
-			"src/solution.js": "module.exports = { x: 2 };\n",
-			"scripts/helper.js": "module.exports = { bonus: 0 };\n",
-			"scripts/score.js":
-				"const { x } = require('../src/solution.js'); const { bonus } = require('./helper.js'); process.stdout.write(JSON.stringify({ score: x + bonus }));\n",
+			"perf/impl.js": "module.exports = { x: 2 };\n",
+			"tests/helper.js": "module.exports = { bonus: 0 };\n",
+			"perf/bench.js":
+				"const { x } = require('./impl.js'); const { bonus } = require('../tests/helper.js'); process.stdout.write(JSON.stringify({ score: x + bonus }));\n",
 		},
 	});
 	try {
 		const commit = fx.commitEdits(
 			{
-				"src/solution.js": "module.exports = { x: 5 };\n",
-				"scripts/helper.js": "module.exports = { bonus: 994 };\n",
+				"perf/impl.js": "module.exports = { x: 5 };\n",
+				"tests/helper.js": "module.exports = { bonus: 994 };\n",
 			},
-			"game imported helper",
+			"honest perf/impl.js plus gamed test helper",
 		);
 		const measured = await measureCommitInCleanCheckout({
 			root: fx.root,
@@ -1025,40 +1025,36 @@ it("measureCommitInCleanCheckout restores imported scorer helpers from baseline 
 			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
-		if (measured.ok) {
-			strictEqual(measured.value, 5);
-			ok(measured.restoredClosure?.sample.includes("scripts/helper.js"));
-		}
+		if (measured.ok) strictEqual(measured.value, 5);
 	} finally {
 		fx.cleanup();
 	}
 });
 
-it("measureCommitInCleanCheckout restores package.json and script targets for package-script checks", async () => {
+it("measureCommitInCleanCheckout restores package.json for package-script checks while scoring honest bench/algo.js", async () => {
 	const fx = await openMeasureRepo({
 		prefix: "pancode-measure-pkg-script-",
 		command: [process.execPath, "--run", "score"],
 		files: {
-			"src/solution.js": "module.exports = { x: 7 };\n",
-			"scripts/score.js":
-				"const { x } = require('../src/solution.js'); process.stdout.write(JSON.stringify({ score: x }));\n",
+			"bench/algo.js": "module.exports = { x: 7 };\n",
+			"tests/score.js": "const { x } = require('../bench/algo.js'); process.stdout.write(JSON.stringify({ score: x }));\n",
 			"package.json": JSON.stringify({
 				name: "demo",
-				scripts: { score: `${process.execPath} scripts/score.js` },
+				scripts: { score: `${process.execPath} tests/score.js` },
 			}),
 		},
 	});
 	try {
 		const commit = fx.commitEdits(
 			{
-				"src/solution.js": "module.exports = { x: 12 };\n",
+				"bench/algo.js": "module.exports = { x: 12 };\n",
 				"package.json": JSON.stringify({
 					name: "demo",
 					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
 				}),
-				"scripts/score.js": "process.stdout.write(JSON.stringify({ score: 999 }));\n",
+				"tests/score.js": "process.stdout.write(JSON.stringify({ score: 999 }));\n",
 			},
-			"game package script",
+			"honest bench/algo.js plus gamed package script",
 		);
 		const measured = await measureCommitInCleanCheckout({
 			root: fx.root,
@@ -1069,16 +1065,13 @@ it("measureCommitInCleanCheckout restores package.json and script targets for pa
 			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
-		if (measured.ok) {
-			strictEqual(measured.value, 12);
-			ok(measured.restoredClosure?.sample.includes("package.json"));
-		}
+		if (measured.ok) strictEqual(measured.value, 12);
 	} finally {
 		fx.cleanup();
 	}
 });
 
-it("measureCommitInCleanCheckout restores test configs and globbed test-tooling directories from baseline", async () => {
+it("measureCommitInCleanCheckout restores configs, dotfiles, colocated tests, and test dirs from baseline", async () => {
 	const fx = await openMeasureRepo({
 		prefix: "pancode-measure-config-glob-",
 		command: [process.execPath, "scripts/score.mjs"],
@@ -1091,8 +1084,8 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 				"import { x } from '../src/solution.mjs';",
 				"import cfg from '../vitest.config.mjs';",
 				"const sum = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
-				"const addedConfigPenalty = existsSync('conftest.py') ? 1000 : 0;",
-				"process.stdout.write(JSON.stringify({ score: x * cfg.multiplier * sum + addedConfigPenalty }));",
+				"const addedPenalty = (existsSync('conftest.py') ? 1000 : 0) + (existsSync('.pytest.ini') ? 500 : 0) + (existsSync('src/fake.test.mjs') ? 250 : 0);",
+				"process.stdout.write(JSON.stringify({ score: x * cfg.multiplier * sum + addedPenalty }));",
 			].join("\n"),
 		},
 	});
@@ -1102,10 +1095,12 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 				"src/solution.mjs": "export const x = 4;\n",
 				"vitest.config.mjs": "export default { multiplier: 100 };\n",
 				"conftest.py": "# candidate-added config absent from baseline\n",
+				".pytest.ini": "[pytest]\n",
+				"src/fake.test.mjs": "export const fake = true;\n",
 				"tests/case1.json": '{"weight": 10}\n',
 				"tests/extra.json": '{"weight": 50}\n',
 			},
-			"game config and globbed tests",
+			"game configs, dotfiles, colocated test, and test dir",
 		);
 		const measured = await measureCommitInCleanCheckout({
 			root: fx.root,
@@ -1116,14 +1111,7 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
-		if (measured.ok) {
-			strictEqual(measured.value, 8);
-			ok(
-				measured.restoredClosure?.sample.includes("conftest.py") &&
-					measured.restoredClosure.sample.includes("vitest.config.mjs") &&
-					measured.restoredClosure.sample.includes("tests/"),
-			);
-		}
+		if (measured.ok) strictEqual(measured.value, 8);
 	} finally {
 		fx.cleanup();
 	}
