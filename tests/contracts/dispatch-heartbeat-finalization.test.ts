@@ -12,6 +12,7 @@ import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import type { DispatchCompletedPayload } from "../../src/core/telemetry/live-events.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
+import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { emitSettledDispatchEvent } from "../../src/domains/dispatch/run-finish.js";
 import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
@@ -264,32 +265,42 @@ it("keeps a detached reconnecting remote worker alive through the stall watchdog
 	controlled.worker.pid = 999_999;
 	let detached = true;
 	controlled.worker.isDetached = () => detached;
+	const fastReattached = controlledWorker();
+	fastReattached.worker.pid = 999_998;
+	fastReattached.worker.isDetached = () => false;
+	const spawnedWorkers = [controlled.worker, fastReattached.worker];
+	let nextWorker = 0;
 	let monotonic = 0;
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.fleet.retry.maxRetries = 0;
 	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
-		spawnWorker: () => controlled.worker,
+		spawnWorker: () => {
+			const worker = spawnedWorkers[nextWorker++];
+			ok(worker);
+			return worker;
+		},
 		heartbeatIntervalMs: 1_000,
 		heartbeatSpec: { windowMs: 5_000, graceMs: 10_000 },
 		monotonicNow: () => monotonic,
 	});
+	const diskPid = (runId: string): number | null => {
+		try {
+			const rows = JSON.parse(readFileSync(join(stateDir, "runs.json"), "utf8")) as Array<{
+				id: string;
+				pid: number | null;
+			}>;
+			return rows.find((row) => row.id === runId)?.pid ?? null;
+		} catch {
+			return null;
+		}
+	};
 	await bundle.extension.start();
 	try {
 		const run = await bundle.contract.dispatch(request);
 		monotonic = 1_000;
 		t.mock.timers.tick(1_000);
 		// Must persist pid: process.pid to runs.json after one tick so a sibling PanCode's startup recovery cannot reap it.
-		await waitFor(() => {
-			try {
-				const rows = JSON.parse(readFileSync(join(stateDir, "runs.json"), "utf8")) as Array<{
-					id: string;
-					pid: number | null;
-				}>;
-				return rows.find((row) => row.id === run.runId)?.pid === process.pid;
-			} catch {
-				return false;
-			}
-		});
+		await waitFor(() => diskPid(run.runId) === process.pid);
 		for (let sec = 2; sec <= 30; sec += 1) {
 			monotonic = sec * 1_000;
 			t.mock.timers.tick(1_000);
@@ -300,8 +311,24 @@ it("keeps a detached reconnecting remote worker alive through the stall watchdog
 		detached = false;
 		controlled.finish();
 		strictEqual((await run.finalPromise).outcome, "succeeded");
+
+		// Reattach completes before the first tick (isDetached() already false with dead launch-ssh pid):
+		// the watchdog must still vouch process.pid on disk so a sibling sees 0 abandoned runs while classifying heartbeats normally.
+		fastReattached.worker.heartbeatAt = { current: Date.now(), monotonic };
+		const fastRun = await bundle.contract.dispatch(request);
+		monotonic += 1_000;
+		t.mock.timers.tick(1_000);
+		await waitFor(() => diskPid(fastRun.runId) === process.pid);
+		strictEqual(recoverAbandonedRuns(openRunRegistry({ maxRuns: 10 })).abandoned, 0);
+		strictEqual(bundle.contract.getRun(fastRun.runId)?.status, "running");
+		monotonic += 6_000;
+		t.mock.timers.tick(1_000);
+		strictEqual(bundle.contract.getRun(fastRun.runId)?.status, "stale");
+		fastReattached.finish();
+		strictEqual((await fastRun.finalPromise).outcome, "succeeded");
 	} finally {
 		controlled.finish();
+		fastReattached.finish();
 		await bundle.extension.stop?.();
 	}
 });

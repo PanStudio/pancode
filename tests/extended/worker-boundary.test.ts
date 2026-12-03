@@ -1150,8 +1150,21 @@ describe("worker channel facts", () => {
 				"reap must never kill another run's worker when meta.json is stale",
 			);
 
-			// 2. Fresh meta.json + live worker -> reaped (exit 0) and spool removed.
+			// 2. Fresh meta.json + live attach (fresh inbox.ndjson mtime) -> refused (exit 1), worker NOT signalled.
 			reusedSpool.touchHeartbeat();
+			const nowAt = new Date();
+			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), nowAt, nowAt);
+			const attachedCode = await runReap({
+				type: "reap",
+				runId,
+				pid: otherWorker.pid,
+				processGroupId: otherWorker.pid,
+			});
+			strictEqual(attachedCode, 1);
+			strictEqual(existsSync(reusedSpool.dir), true);
+
+			// 3. Fresh meta.json + no live attach (stale inbox.ndjson mtime) -> reaped (exit 0) and spool removed.
+			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), 0, 0);
 			const freshCode = await runReap({
 				type: "reap",
 				runId,

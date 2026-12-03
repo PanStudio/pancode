@@ -110,9 +110,9 @@ function touchMtime(path: string, at: Date | number = new Date()): void {
 	} catch {}
 }
 
-function metaAgeMs(metaPath: string): number | null {
+function mtimeAgeMs(path: string): number | null {
 	try {
-		return Math.max(0, Date.now() - statSync(metaPath).mtimeMs);
+		return Math.max(0, Date.now() - statSync(path).mtimeMs);
 	} catch {
 		return null;
 	}
@@ -407,7 +407,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		touchMtime(paths.inbox);
 		const latest = readMeta(paths.meta);
 		if (latest === null) return;
-		const age = metaAgeMs(paths.meta);
+		const age = mtimeAgeMs(paths.meta);
 		if (latest.state === "exited" || (age !== null && age <= WORKER_HEARTBEAT_FRESH_MS)) {
 			emitControlFrame({ kind: "heartbeat" });
 		}
@@ -442,7 +442,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 			}
 			if (!targetAlive(latest.pid))
 				return finish(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
-			const age = metaAgeMs(paths.meta);
+			const age = mtimeAgeMs(paths.meta);
 			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
 				return finish(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
 			}
@@ -486,9 +486,14 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 		rmSync(paths.dir, { recursive: true, force: true });
 		return 0;
 	}
-	const age = metaAgeMs(paths.meta);
+	const age = mtimeAgeMs(paths.meta);
 	if (age === null || age > WORKER_HEARTBEAT_FRESH_MS) {
 		process.stderr.write(`[worker] reap incomplete: stale meta.json for live pid ${pid}\n`);
+		return 1;
+	}
+	const inboxAge = mtimeAgeMs(paths.inbox);
+	if (inboxAge !== null && inboxAge < ATTACH_LIVE_MS) {
+		process.stderr.write(`[worker] reap refused: live attach active for run '${runId}'\n`);
 		return 1;
 	}
 	try {

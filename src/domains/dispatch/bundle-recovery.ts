@@ -66,15 +66,13 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					const node = configuredNodes.find((entry) => entry.id === orphan.nodeId);
 					return node ? [{ node, orphan }] : [];
 				});
-				if (queue.length > 0) {
-					const runNext = async (): Promise<void> => {
-						for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-							const err = await reapRemoteOrphan(next.node, next.orphan);
-							if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${next.orphan.runId}`, new Error(err));
-						}
-					};
-					void trackDurableWrite(Promise.all(Array.from({ length: Math.min(4, queue.length) }, runNext)));
-				}
+				const runNext = async (): Promise<void> => {
+					for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+						const err = await reapRemoteOrphan(next.node, next.orphan);
+						if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${next.orphan.runId}`, new Error(err));
+					}
+				};
+				void trackDurableWrite(Promise.all(Array.from({ length: Math.min(4, queue.length) }, runNext)));
 			}
 			// Each abandoned run's record lands before its terminal row does, as a live run's does.
 			await Promise.all(
