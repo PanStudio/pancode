@@ -44,7 +44,12 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import {
+	type DispatchEnvelopeSettings,
+	type DispatchEnvelopeSummary,
+	type DispatchToolDeps,
+	envelopeLimitsFor,
+} from "./dispatch-types.js";
 import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
@@ -403,20 +408,7 @@ interface BatchOutcome {
 	envelope?: DispatchEnvelopeSummary;
 }
 
-type EnvelopeLimits = Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
 type CloseEnvelope = NonNullable<BodyOf<"collective.close">["envelope"]>;
-
-export function envelopeLimitsFor(
-	envelope: DispatchEnvelopeSettings | undefined,
-	startedAtMs: number,
-): EnvelopeLimits | undefined {
-	if (envelope === undefined) return undefined;
-	return {
-		...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
-		...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-		...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-	};
-}
 
 function hasLocalBranch(gitCwd: string, branch: string): boolean {
 	try {

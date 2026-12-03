@@ -181,7 +181,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 						? Math.min(collectiveDeadline, prepDeadline)
 						: (collectiveDeadline ?? prepDeadline);
 				if (minDeadline !== undefined) signals.push(AbortSignal.timeout(Math.max(0, minDeadline - Date.now())));
-				const submitSignal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+				const submitSignal = signals.length === 1 ? submitAbort.signal : AbortSignal.any(signals);
 				return await submitFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, {
 					projectCwd: lifecycle.cwd,
 					...(req.taskWorktree === undefined ? {} : { taskWorktree: req.taskWorktree }),
@@ -189,7 +189,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(req.resolvedVerification === undefined ? {} : { resolvedVerification: req.resolvedVerification }),
 					...(req.submissionSelect === undefined ? {} : { select: req.submissionSelect }),
 					settings: lifecycle.settings,
-					...(submitSignal === undefined ? {} : { signal: submitSignal }),
+					signal: submitSignal,
 				});
 			}
 			return proposeFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, lifecycle.cwd);

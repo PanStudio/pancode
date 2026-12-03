@@ -142,8 +142,7 @@ export function resolveSshConnectionLifecycle(
 	residency: SshNodeEndpoint["residency"],
 	connectionLifecycle: WorkerSpec["connection"]["lifecycle"],
 ): ConnectionLifecycle {
-	if (connectionLifecycle === "user-managed" || residency !== "manage") return "user-managed";
-	return "pancode-managed";
+	return connectionLifecycle === "user-managed" || residency !== "manage" ? "user-managed" : "pancode-managed";
 }
 
 function workerSpecForSshNode(
@@ -164,9 +163,7 @@ function workerSpecForSshNode(
 }
 
 function remoteWorkerEntry(node: SshNodeEndpoint): string {
-	return node.pancodeEntry !== undefined && node.pancodeEntry.trim().length > 0
-		? node.pancodeEntry.trim()
-		: DEFAULT_REMOTE_PANCODE_ENTRY;
+	return node.pancodeEntry?.trim() || DEFAULT_REMOTE_PANCODE_ENTRY;
 }
 
 function buildRemoteWorkerCommand(node: SshNodeEndpoint, cwd: string): string {
@@ -190,8 +187,8 @@ export function buildSshArgs(node: SshNodeEndpoint, remoteCommand: string): stri
 		"-T",
 	];
 	if (node.port !== undefined) args.push("-p", String(node.port));
-	if (node.identityFile !== undefined && node.identityFile.length > 0) args.push("-i", node.identityFile);
-	if (node.user !== undefined && node.user.length > 0) args.push("-l", node.user);
+	if (node.identityFile) args.push("-i", node.identityFile);
+	if (node.user) args.push("-l", node.user);
 	args.push(node.host, "--", remoteCommand);
 	return args;
 }
@@ -265,11 +262,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const sshSpec = workerSpecForSshNode(node, spec, detach);
 			const reconnectBudgetMs = opts?.reconnectBudgetMs ?? DEFAULT_RECONNECT_BUDGET_MS;
 			const reconnectInitialDelayMs = opts?.reconnectInitialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS;
-			const remote: { pid: number | null; processGroupId: number | null; attestation: WorkerAttestation | null } = {
-				pid: null,
-				processGroupId: null,
-				attestation: null,
-			};
+			let remoteAttestation: WorkerAttestation | null = null;
 			let remoteCleanup: Promise<string | null> | null = null;
 			let cancellationRequested = false;
 			let abortedByHost = false;
@@ -285,21 +278,22 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
 				cancellationRequested = true;
-				if (remote.processGroupId === null && remote.pid === null) return;
-				remoteCleanup = killRemoteWorkerGroup(node, remote.pid, remote.processGroupId, sshBinary);
+				if (remoteAttestation === null) return;
+				remoteCleanup = killRemoteWorkerGroup(node, remoteAttestation.pid, remoteAttestation.processGroupId, sshBinary);
 			};
 			const { cwd: _consumedCwd, onAnnounce, onForcedKill, onChannelFailure, ...forwarded } = spawnOpts ?? {};
-			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(node, buildRemoteWorkerCommand(node, cwd)), sshSpec, {
+			const baseSpawnOpts = {
 				...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
 				...forwarded,
 				env: process.env,
+			};
+			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(node, buildRemoteWorkerCommand(node, cwd)), sshSpec, {
+				...baseSpawnOpts,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
 				},
 				onAnnounce: (attestation) => {
-					remote.pid = attestation.pid;
-					remote.processGroupId = attestation.processGroupId;
-					remote.attestation = attestation;
+					remoteAttestation = attestation;
 					if (cancellationRequested) killRemote();
 					onAnnounce?.(attestation);
 				},
@@ -336,17 +330,18 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 
 			const promise = worker.promise.then(async (result) => {
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
-				const preStartFailure = unrequested && remote.pid === null && (result.exitCode === 255 || result.signal !== null);
-				const linkLostPid =
+				const preStartFailure =
+					unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
+				const linkLost =
 					unrequested &&
-					remote.pid !== null &&
+					remoteAttestation !== null &&
 					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")))
-						? remote.pid
+						? remoteAttestation
 						: null;
 
 				let lastAttachErr = "";
 				let confirmedResult: SpawnedWorkerResult | null = null;
-				if (linkLostPid !== null && detach !== undefined && remote.attestation !== null) {
+				if (linkLost !== null && detach !== undefined) {
 					detachedReconnecting = true;
 					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
@@ -357,7 +352,6 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							if (waitMs > 0) await sleep(waitMs, undefined, { signal: sleepAbort.signal }).catch(() => undefined);
 							if (abortedByHost) break;
 						}
-						let sawLive = false;
 						let confirmedExitCode: number | null = null;
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(
@@ -365,9 +359,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 							buildSshArgs(node, `exec ${remoteWorkerEntry(node)} --attach`),
 							sshSpec,
 							{
-								...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
-								...forwarded,
-								env: process.env,
+								...baseSpawnOpts,
 								announceDeadlineMs: Math.min(ATTACH_CONNECT_TIMEOUT_MS, reconnectBudgetMs),
 								attachHandshake: {
 									initialFrame: {
@@ -377,10 +369,9 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 										fromSeq: bulkSeq,
 										fromControlSeq: controlSeq,
 									},
-									attestation: remote.attestation,
+									attestation: linkLost,
 								},
 								onFrame: (kind, code) => {
-									sawLive = true;
 									detachedReconnecting = false;
 									if (kind === "bulk") bulkSeq += 1;
 									else if (kind === "control") controlSeq += 1;
@@ -400,7 +391,6 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						handoffEvents(attachWorker.events);
 						const reattached = await attachWorker.promise;
 						activeAttachWorker = null;
-						attachReady = false;
 						if (reattached.stderrTail) lastAttachErr = reattached.stderrTail;
 						if (abortedByHost) break;
 						if (confirmedExitCode !== null) {
@@ -418,7 +408,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						}
 						if (reattached.exitCode === 255 || reattached.signal !== null) {
 							detachedReconnecting = true;
-							if (sawLive) {
+							if (attachReady) {
 								deadline = null;
 								delayMs = reconnectInitialDelayMs;
 							} else if (deadline === null) deadline = monotonicNow() + reconnectBudgetMs;
@@ -431,21 +421,21 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					detachedReconnecting = false;
 				}
 
-				if (confirmedResult === null && linkLostPid !== null && !abortedByHost) killRemote();
+				const isLinkLoss = linkLost !== null && !abortedByHost;
+				if (confirmedResult === null && isLinkLoss) killRemote();
 				settled = true;
 				pendingSends.length = 0;
 				handoffEvents(null);
 				if (confirmedResult !== null) return confirmedResult;
 				const failure = await remoteCleanup;
 				// After verified kill, remove the dead worker's spool via --reap (uses remote pancodeStateDir).
-				if (linkLostPid !== null && detach !== undefined && failure === null) {
+				if (linkLost !== null && detach !== undefined && failure === null) {
 					await reapRemoteOrphan(
 						node,
-						{ runId: detach.runId, nodeId: node.id, pid: linkLostPid, processGroupId: remote.processGroupId },
+						{ runId: detach.runId, nodeId: node.id, pid: linkLost.pid, processGroupId: linkLost.processGroupId },
 						sshBinary,
 					);
 				}
-				const isLinkLoss = linkLostPid !== null && !abortedByHost;
 				if (!failure && !preStartFailure && !isLinkLoss) return result;
 				const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
 				const [channelFailure, note] = isLinkLoss

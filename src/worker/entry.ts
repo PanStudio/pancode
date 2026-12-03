@@ -292,7 +292,7 @@ async function main(): Promise<number> {
 	};
 	const stopHeartbeat = startWorkerHeartbeat(1000, () => {
 		detachSpool?.touchHeartbeat();
-		if (!channelDetached || detachedSinceAt === null || detachSpool === null) return;
+		if (detachedSinceAt === null || detachSpool === null) return;
 		// Reset monotonic orphan clock while an orchestrator `--attach` is live so long reattached runs never abort.
 		if (detachSpool.isAttachLive()) {
 			detachedSinceAt = performance.now();
@@ -301,7 +301,7 @@ async function main(): Promise<number> {
 		if (performance.now() - detachedSinceAt >= detachedCapMs && !runSettled) {
 			capFired = true;
 			detachedSinceAt = null;
-			detachSpool.appendStderr("[worker] detached orphan cap reached; aborting run\n");
+			process.stderr.write("[worker] detached orphan cap reached; aborting run\n");
 			abortOnce("internal");
 			armForceExit();
 		}
@@ -573,13 +573,13 @@ async function main(): Promise<number> {
 			detachControlLane((text) => detachSpool?.appendStderr(text));
 			configureStdoutSpool("detached");
 			demux.reopen();
-			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
+			process.stderr.write("[worker] control channel closed; continuing detached in spool mode\n");
 			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
-			const specRemaining =
-				typeof spec.limits.time?.deadlineAt === "number"
-					? Math.max(1_000, spec.limits.time.deadlineAt - Date.now())
+			const deadlineAt = spec.limits.time?.deadlineAt;
+			detachedCapMs =
+				typeof deadlineAt === "number"
+					? Math.min(DETACHED_ORPHAN_CAP_MS, Math.max(1_000, deadlineAt - Date.now()))
 					: DETACHED_ORPHAN_CAP_MS;
-			detachedCapMs = Math.min(specRemaining, DETACHED_ORPHAN_CAP_MS);
 			detachedSinceAt = performance.now();
 			return;
 		}
@@ -607,19 +607,14 @@ async function main(): Promise<number> {
 	process.on("SIGTERM", onSignal);
 	let finalExitCode = 1;
 	try {
-		const result = await runHandle.promise;
-		finalExitCode = result.exitCode;
+		finalExitCode = (await runHandle.promise).exitCode;
 		return finalExitCode;
 	} finally {
 		runSettled = true;
 		if (forceExit !== null) clearTimeout(forceExit);
 		stopHeartbeat();
 		const dropped = demux.droppedLineCount();
-		if (dropped > 0) {
-			const msg = `[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`;
-			if (channelDetached) detachSpool?.appendStderr(msg);
-			else process.stderr.write(msg);
-		}
+		if (dropped > 0) process.stderr.write(`[worker] dropped ${dropped} unrecognized stdin line(s) after the spec\n`);
 		const keepForAttach = !capFired && !signalAbort.signal.aborted && (channelDetached || configureStdoutSpool());
 		detachSpool?.finish(finalExitCode, keepForAttach);
 		if (keepForAttach && detachSpool !== null) {
