@@ -50,12 +50,33 @@ function findTurnStartIndex(entries: ReadonlyArray<SessionEntry>, entryIndex: nu
 	return -1;
 }
 
-function isTurnStart(entry: SessionEntry | undefined): boolean {
+export function isTurnStart(entry: SessionEntry | undefined): boolean {
 	return (
 		entry?.kind === "branchSummary" ||
 		entry?.kind === "bashExecution" ||
 		(entry?.kind === "message" && entry.role === "user")
 	);
+}
+
+/**
+ * Classify a widened cut index as either a clean turn boundary (`isSplitTurn: false`)
+ * or a mid-turn split (`isSplitTurn: true` with the enclosing `turnStartIndex`).
+ */
+export function classifyCutPoint(
+	entries: ReadonlyArray<SessionEntry>,
+	cutIndex: number,
+	startIndex: number,
+	endIndex = entries.length,
+): CutPointResult {
+	const turnStartIndex =
+		isTurnStart(entries[cutIndex]) || !keepsTurnMessages(entries, cutIndex, endIndex)
+			? -1
+			: findTurnStartIndex(entries, cutIndex, startIndex);
+	return {
+		firstKeptEntryIndex: cutIndex,
+		turnStartIndex,
+		isSplitTurn: turnStartIndex !== -1,
+	};
 }
 
 /**
@@ -110,7 +131,11 @@ function isValidCutPoint(entry: SessionEntry): boolean {
  * assistant's tool calls and their results is not a boundary: cutting there splits the batch, and replay repairs it by
  * synthesizing the assistant message without its text or signed thinking.
  */
-function findValidCutPoints(entries: ReadonlyArray<SessionEntry>, startIndex: number, endIndex: number): number[] {
+export function findValidCutPoints(
+	entries: ReadonlyArray<SessionEntry>,
+	startIndex: number,
+	endIndex: number,
+): number[] {
 	const cuts: number[] = [];
 	const pending = new Set<string>();
 	for (let i = startIndex; i < endIndex; i++) {
@@ -161,6 +186,47 @@ function findToolBatchStart(
 		return index;
 	}
 	return -1;
+}
+
+/**
+ * Scan backwards from `cutIndex` to fold bookkeeping entries into the suffix
+ * rather than summarizing them, stopping before conversational, custom, skill,
+ * branch, prior checkpoint, and continuity transaction entries.
+ */
+export function widenCutForBookkeeping(
+	entries: ReadonlyArray<SessionEntry>,
+	cutIndex: number,
+	startIndex: number,
+): number {
+	while (cutIndex > startIndex) {
+		const prev = entries[cutIndex - 1];
+		if (!prev) break;
+		if (prev.kind === "compactionSummary") break;
+		if (
+			prev.kind === "message" ||
+			prev.kind === "bashExecution" ||
+			prev.kind === "custom" ||
+			prev.kind === "skillActivation" ||
+			prev.kind === "branchSummary" ||
+			// Stop before a continuity record rather than widening onto it. The
+			// widening exists so bookkeeping rides with the retained suffix, but
+			// the cut index also names `firstKeptTurnId`, which becomes the new
+			// summary's structural parent. Parking that on a transaction record
+			// would anchor the summary to a non-message, and `entryBelongsToPath`
+			// resolves a summary through its anchor: on a branched session the
+			// summary would then be filtered off its own active path. Continuity
+			// records ahead of the cut lose nothing by being on the summarized
+			// side, because `serializeConversation` never projects them into the
+			// prompt and the fold reads the full pre-cut ledger rather than the
+			// replay slice.
+			prev.kind === "handoffTransaction" ||
+			prev.kind === "continuityCommit"
+		) {
+			break;
+		}
+		cutIndex--;
+	}
+	return cutIndex;
 }
 
 /**
@@ -232,45 +298,9 @@ export function findCutPoint(
 		cutIndex = lastTurnStart !== -1 ? lastTurnStart : (cutPoints[0] ?? startIndex);
 	}
 
-	// Scan backwards from cutIndex to fold bookkeeping entries into the suffix.
-	while (cutIndex > startIndex) {
-		const prev = entries[cutIndex - 1];
-		if (!prev) break;
-		if (prev.kind === "compactionSummary") break;
-		if (
-			prev.kind === "message" ||
-			prev.kind === "bashExecution" ||
-			prev.kind === "custom" ||
-			prev.kind === "skillActivation" ||
-			prev.kind === "branchSummary" ||
-			// Stop before a continuity record rather than widening onto it. The
-			// widening exists so bookkeeping rides with the retained suffix, but
-			// the cut index also names `firstKeptTurnId`, which becomes the new
-			// summary's structural parent. Parking that on a transaction record
-			// would anchor the summary to a non-message, and `entryBelongsToPath`
-			// resolves a summary through its anchor: on a branched session the
-			// summary would then be filtered off its own active path. Continuity
-			// records ahead of the cut lose nothing by being on the summarized
-			// side, because `serializeConversation` never projects them into the
-			// prompt and the fold reads the full pre-cut ledger rather than the
-			// replay slice.
-			prev.kind === "handoffTransaction" ||
-			prev.kind === "continuityCommit"
-		) {
-			break;
-		}
-		cutIndex--;
-	}
+	cutIndex = widenCutForBookkeeping(entries, cutIndex, startIndex);
 
 	// A cut splits a turn only when the kept suffix starts after that turn's start and still holds one of its messages.
 	// A cut on a shell or branch row starts its own turn, and one on a row trailing a finished turn keeps none of it.
-	const turnStartIndex =
-		isTurnStart(entries[cutIndex]) || !keepsTurnMessages(entries, cutIndex, endIndex)
-			? -1
-			: findTurnStartIndex(entries, cutIndex, startIndex);
-	return {
-		firstKeptEntryIndex: cutIndex,
-		turnStartIndex,
-		isSplitTurn: turnStartIndex !== -1,
-	};
+	return classifyCutPoint(entries, cutIndex, startIndex, endIndex);
 }
