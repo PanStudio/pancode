@@ -5,6 +5,7 @@ import type { ToolName } from "../../core/tool-names.js";
 import { followMainPeerData, normalizeLedgerId } from "../../domains/agentives/index.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { acceptsImageInput, runtimeConnectionSnapshot } from "../../domains/providers/index.js";
+import { BUDGET_ROLL_REASON } from "../../domains/safety/index.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { AgentEvent, AgentMessage, EngineModel } from "../../engine/types.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
@@ -367,6 +368,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		loop.api.cancel({
 			reason: `[PanCode] Turn budget rolled: this turn reached its per-turn ${what} budget, and the work continues in a fresh turn because autonomy is yolo.`,
 			source: "loop_guard",
+			abortReason: BUDGET_ROLL_REASON,
 			auditReason: `turn budget roll: ${what}`,
 			atToolBoundary: true,
 		});
