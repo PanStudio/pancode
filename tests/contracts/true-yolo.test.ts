@@ -3045,9 +3045,13 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"eval 'pancode config trust plugins'\n",
 		"alias p='pancode config trust'\np plugins\n",
 		"pancode config t{r,x}ust plugins\n",
+		"pancode config t{r,{}}ust plugins\n",
+		"pancode config t{{r,r},r}ust plugins\n",
+		"pancode config t{r,{x,y}}ust plugins\n",
 	]) {
 		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
 		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
+		strictEqual(engine.evaluate(writeCall, "yolo").reasonCode, "trust-authority", `worker: ${writeContent}`);
 		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
 	}
 	for (const indirect of [
@@ -3061,6 +3065,9 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"alias a='pancode config'; alias b='a trust'; b plugins",
 		"alias e='echo \"pancode config trust\"'; e > run.sh",
 		"pancode config t{r,}ust plugins",
+		"pancode config t{r,{}}ust plugins",
+		"pancode config t{{r,r},r}ust plugins",
+		"pancode config t{r,{x,y}}ust plugins",
 		"pancode config {--scope,user} trust plugins",
 		"pancode config {--hash,x} trust plugins",
 		"pancode {config,--scope} {user,trust} plugins",
@@ -3075,6 +3082,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 			"yolo-floor:trust-authority",
 			indirect,
 		);
+		strictEqual(engine.evaluate(bashCall(indirect), "yolo").reasonCode, "trust-authority", `worker: ${indirect}`);
 		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
 	}
 	// Oversized (>64 KB) brace-containing words never throw TypeError, and a 1 MB brace run never stalls (245 r2/r3).

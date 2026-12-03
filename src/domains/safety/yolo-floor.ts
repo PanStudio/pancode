@@ -294,10 +294,8 @@ function expandTrustSteps(
 }
 
 const ESCAPE_RE = /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u;
-const BRACE_TRUST_RE =
-	/(?:[trus]\{[^}{\s]{0,256}(?:,|\.\.)[^}{\s]{0,256}\}|\{[^}{\s]{0,256}(?:,|\.\.)[^}{\s]{0,256}\}[rust])/u;
 
-/** Fast prefilter: true only when text could hold `trust`, a char escape, or a brace-split `trust` beside `fig`. */
+/** Fast prefilter: true only when text could hold `trust`, a char escape, or a brace expression beside `fig`. */
 function mightGrantTrust(text: string): boolean {
 	if (!/[rRfF\\]/u.test(text)) return false;
 	if (text.includes("\\") && ESCAPE_RE.test(text)) return true;
@@ -305,11 +303,7 @@ function mightGrantTrust(text: string): boolean {
 	const lower = (hasStripChars ? text.replace(/[\\$'"]/gu, "") : text).toLowerCase();
 	if (lower.includes("rust")) return true;
 	return (
-		text.includes("{") &&
-		text.includes("}") &&
-		(text.includes(",") || text.includes("..")) &&
-		lower.includes("fig") &&
-		BRACE_TRUST_RE.test(lower)
+		text.includes("{") && text.includes("}") && (text.includes(",") || text.includes("..")) && lower.includes("fig")
 	);
 }
 
