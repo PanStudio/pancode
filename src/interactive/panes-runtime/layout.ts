@@ -116,16 +116,6 @@ export function clampInt(value: number | undefined, fallback: number, min: numbe
 	return Math.min(max, Math.max(min, Math.floor(raw)));
 }
 
-/** Match an exited command pane strictly by exact name (case-insensitive). */
-function findExitedCommandPane(
-	mux: MuxContract,
-	target: string,
-): { name: string; kind: MuxPaneKind; tabName: string } | undefined {
-	const needle = target.trim().toLowerCase();
-	if (needle.length === 0) return undefined;
-	return mux.exitedPanes().find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
-}
-
 /** Canonical human-facing name of an owned pane record. */
 export function paneDisplayName(record: MuxPaneRecord): string {
 	return record.name ?? record.label;
@@ -164,6 +154,7 @@ export interface PanesLayoutOperationsContext {
 	getWatch: () => PanesWatchController | null;
 	getBoard: () => PanesBoardController | null;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
+	pruneExitedSummaries?: () => void;
 }
 
 /** Check whether `candidate` collides with any live pane, exited pane, owned tab, parked logical tab, or anchor tab. */
@@ -236,7 +227,9 @@ export function lookupExitedCommandGone(
 	target: string,
 	getSummary?: (name: string) => PanesCommandExitSummary | undefined,
 ): { status: "gone"; target: string; exit?: PanesCommandExitSummary } | undefined {
-	const exited = findExitedCommandPane(mux, target);
+	const needle = target.trim().toLowerCase();
+	if (needle.length === 0) return undefined;
+	const exited = mux.exitedPanes().find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
 	return exited ? exitedCommandGone(exited.name, getSummary) : undefined;
 }
 
@@ -835,7 +828,11 @@ export function createPanesLayoutOperations(
 			});
 		},
 
-		close: (target: string) => closePanesTarget(ctx, isDockControllerPane, closeOwnedPane, target),
+		async close(target: string): Promise<PanesCloseResult> {
+			const res = await closePanesTarget(ctx, isDockControllerPane, closeOwnedPane, target);
+			ctx.pruneExitedSummaries?.();
+			return res;
+		},
 
 		waitOutput: (request) => waitPaneOutput(ctx, request),
 		readCommand: (target, lines) => readCommandPane(ctx, target, lines),
