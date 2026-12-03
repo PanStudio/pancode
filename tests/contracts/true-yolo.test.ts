@@ -2417,14 +2417,19 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 	strictEqual(quoted.reasonCode, "yolo-floor:yolo-floor-raw-text");
 	match(quoted.rejection?.detail ?? "", /^rule: yolo-floor-raw-text$/mu);
 	match(quoted.reasons.join("\n"), /matched yolo-floor-delete-target/u);
-	// Long raw-text candidates quote ~120 chars around the matched span, and a trust data hit explains it is refused even as data (278).
+	// Long raw-text candidates quote ~120 chars around the matched span, and authority data hits use the shared data remedy (278).
 	const longPadding = "const benign = 1;\n".repeat(20);
-	const longTrust = judge(`H=$(mktemp -d); node -e '\n${longPadding}pancode config trust plugins\n${longPadding}'`);
-	strictEqual(longTrust.ruleId, "yolo-floor-raw-text");
-	const longTrustDetail = longTrust.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "";
-	match(longTrustDetail, /pancode config trust plugins/u);
-	match(longTrustDetail, /text containing a trust command is refused even as data/u);
-	doesNotMatch(longTrustDetail, /ask them to run it themselves/u);
+	for (const [snippet, expected] of [
+		["pancode config trust plugins", /pancode config trust plugins/u],
+		["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
+	] as const) {
+		const hit = judge(`H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
+		strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);
+		const detail = hit.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "";
+		match(detail, expected, snippet);
+		match(detail, /text containing an operator-only command.*refused even as data/u, snippet);
+		doesNotMatch(detail, /ask them to run it themselves/u, snippet);
+	}
 	const longDelete = judge(`H=$(mktemp -d); node -e '\n${longPadding}rm -rf /usr/lib\n${longPadding}'`);
 	strictEqual(longDelete.ruleId, "yolo-floor-raw-text");
 	match(longDelete.reasons.find((line) => line.includes("yolo-floor-raw-text")) ?? "", /rm -rf \/usr\/lib/u);
