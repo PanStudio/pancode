@@ -456,7 +456,7 @@ test("a refused unknown gateway capability keeps its requested name without a re
 		result: { ...(refused.result as object), details: { capability: "dynamic_read" } },
 		args: { op: "call", capability: "dynamic_read", args: {} },
 	};
-	assert.match(stripTerminalSequences(toolRowTitle(admitted)), /read dynamic_read/u);
+	assert.match(stripTerminalSequences(toolRowTitle(admitted)), /reading dynamic_read/u);
 });
 
 test("a failed gateway capability with discarded details keeps its admitted action class", () => {
@@ -470,7 +470,7 @@ test("a failed gateway capability with discarded details keeps its admitted acti
 			actionClass: "read",
 		};
 		const title = stripTerminalSequences(toolRowTitle(failed));
-		assert.match(title, /read dynamic_read/u);
+		assert.match(title, /reading dynamic_read/u);
 		assert.doesNotMatch(title, /refused/u);
 		assert.match(plain(renderToolExecution(failed, 120)).join("\n"), /failed/u);
 	}

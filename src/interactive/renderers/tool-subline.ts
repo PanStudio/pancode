@@ -292,7 +292,7 @@ export function resolveRow(call: ToolExecutionStart | ToolExecutionFinished): Re
 		context,
 	);
 	if (refusedGateway && row.spec.class === "external" && row.externalLabel === null) {
-		return { ...row, spec: { ...row.spec, verbs: ["calling", "refused"] }, viaGateway: true };
+		return { ...row, spec: { ...row.spec, verbs: ["refused", "refused"] }, viaGateway: true };
 	}
 	return call.viaGateway === true ? { ...row, viaGateway: true } : row;
 }
@@ -482,11 +482,10 @@ export function sublineParts(
 		status === "no_checks" ||
 		status === "error";
 	const notRun = didNotRun(finished);
-	// A change the tool refused or failed to apply never landed, so the row
-	// must not read "edited" or "completed" beside its error glyph.
-	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
-	const failedTask = !notRun && status === "error" && row.toolName === "tasks";
-	const failedTaskAction = failedTask && typeof row.args.action === "string" ? row.args.action.trim() : "";
+	// A call that errored never achieved its settled outcome, so the row must
+	// not read "edited" or "completed" beside its error glyph.
+	const failedCall = !notRun && status === "error";
+	const failedChange = failedCall && row.spec.class === "mutate";
 	const verb =
 		status === "forming" || status === "ready"
 			? sanitizeCallTargetText(row.toolName)
@@ -496,10 +495,8 @@ export function sublineParts(
 					: "not run"
 				: failedChange
 					? "edit failed"
-					: failedTask
-						? failedTaskAction
-							? `tasks ${sanitizeCallTargetText(failedTaskAction)}`
-							: "tasks"
+					: failedCall
+						? row.spec.verbs[0]
 						: settled
 							? row.spec.verbs[1]
 							: stoppingCall(call)

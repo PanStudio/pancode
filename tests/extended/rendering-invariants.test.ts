@@ -4055,7 +4055,7 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 4_100 },
 			),
 		);
-		strictEqual(failed[0], `${GLYPH.classExecute} ran \`pnpm run lint\` · exit 1 · 4.1s ✗ failed`);
+		strictEqual(failed[0], `${GLYPH.classExecute} running \`pnpm run lint\` · exit 1 · 4.1s ✗ failed`);
 		strictEqual(failed.join("\n").match(/exit 1|exited with code|command failed/gu)?.length, 1, failed.join("\n"));
 		match(failed.join("\n"), /│ src\/a\.ts:1:1 lint\/style\/useTemplate/u);
 		// The main agent's error path delivers only text; a status that carries the diagnosis keeps it.
@@ -4079,7 +4079,7 @@ describe("tool classes", () => {
 				{ isError: true, durationMs: 73 },
 			),
 		);
-		deepStrictEqual(silent, [`${GLYPH.classExecute} ran \`node -e 'process.exit(3)'\` · exit 3 ✗ failed`]);
+		deepStrictEqual(silent, [`${GLYPH.classExecute} running \`node -e 'process.exit(3)'\` · exit 3 ✗ failed`]);
 	});
 
 	it("states an exit code only when the result carries one", () => {
@@ -4111,7 +4111,7 @@ describe("tool classes", () => {
 				isError: true,
 			}),
 		);
-		match(failedTask[0] ?? "", /tasks done task t1 ✗ failed$/u);
+		match(failedTask[0] ?? "", /completing task t1 ✗ failed$/u);
 	});
 
 	it("names a web row's host and path tail, never the whole URL, and states its format once", () => {
@@ -4323,7 +4323,7 @@ describe("tool classes", () => {
 			{ content: [{ type: "text", text: "bash: command timed out after 30000ms" }], details: { timedOut: true } },
 			true,
 		);
-		match(timedOut[0] ?? "", /^\$ ran `npm test` · timed out after 30s ✗/u);
+		match(timedOut[0] ?? "", /^\$ running `npm test` · timed out after 30s ✗/u);
 		// An idle stop states the idle figure, never the timeout budget it stopped short of (FX-40). The status is the
 		// text bash writes for an idle stop; the row states it, so the body does not repeat it.
 		const idleStatus =
@@ -4334,7 +4334,7 @@ describe("tool classes", () => {
 		});
 		const idleDetails = { timedOut: true, timedOutBy: "idle", idleMs: 20_000 };
 		const idled = rows({ command: "npm test", timeout_ms: 650_000 }, idleResult(idleDetails), true);
-		match(idled[0] ?? "", /^\$ ran `npm test` · stopped idle after 20s ✗/u);
+		match(idled[0] ?? "", /^\$ running `npm test` · stopped idle after 20s ✗/u);
 		doesNotMatch(idled[0] ?? "", /timed out/u);
 		match(idled.join("\n"), /> jest/u);
 		doesNotMatch(idled.slice(1).join("\n"), /stopped as idle|timeout ran out|bash tool still works/u);
@@ -4361,7 +4361,7 @@ describe("tool classes", () => {
 			undefined,
 		]) {
 			const bare = rows({ command: "npm test", timeout_ms: 650_000 }, idleResult(details), true);
-			match(bare[0] ?? "", /^\$ ran `npm test` · stopped idle ✗/u, JSON.stringify(details));
+			match(bare[0] ?? "", /^\$ running `npm test` · stopped idle ✗/u, JSON.stringify(details));
 			doesNotMatch(bare.join("\n"), /timed out|stopped as idle/u, JSON.stringify(details));
 		}
 		// timedOutBy idle on a result that did not time out is no idle stop.
@@ -4569,7 +4569,7 @@ describe("tool classes", () => {
 			new RegExp(`${GLYPH.classMutate} edited a\\.ts · \\+1 -1 ✓.*\\n${GLYPH.classMutate} wrote b\\.ts · \\+1 -0 ✓`, "u"),
 		);
 		strictEqual(plain.match(new RegExp(`^\\${GLYPH.classExecute} Panos ran`, "gmu"))?.length, 2, plain);
-		match(plain, new RegExp(`${GLYPH.toolHeader} read gone\\.ts ✗`, "u"));
+		match(plain, new RegExp(`${GLYPH.toolHeader} reading gone\\.ts ✗`, "u"));
 		match(plain, new RegExp(`${GLYPH.toolHeader} explored 1 file ✓\\n  │ c\\.ts`, "u"));
 	});
 });
@@ -4815,7 +4815,7 @@ describe("agent invocations", () => {
 				durationMs: 15_000,
 			} as never);
 			const first = plainRender(panel, 120).split("\n")[0];
-			strictEqual(first, `${GLYPH.workerAgent} delegated 3 tasks · 1 failed · 2 ok · 15s ✗ failed`, style);
+			strictEqual(first, `${GLYPH.workerAgent} delegating 3 tasks · 1 failed · 2 ok · 15s ✗ failed`, style);
 		}
 	});
 

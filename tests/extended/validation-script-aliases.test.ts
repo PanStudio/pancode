@@ -294,7 +294,7 @@ it("marks a bash check run before a later edit stale-after-edit without dropping
 		ok(
 			writeMode &&
 				describeUngroundedValidations(writeMode).includes(
-					"ran a writing formatter (--write/--fix); it does not count as a check, run pnpm run lint",
+					"it ran a writing formatter (--write/--fix), which does not count as a check; run the project's lint or check command",
 				),
 		);
 	} finally {
