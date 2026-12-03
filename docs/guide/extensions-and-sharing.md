@@ -96,7 +96,7 @@ Use in the TUI:
 /bugfix src/parser.ts empty input crashes
 ```
 
-Arguments follow bash-style prompt-template rules, including empty arguments: quoting splits the text after the command into positional arguments, a quoted empty argument (`""` or `''`) keeps its position, and the placeholders `$1`, `$@`, `$ARGUMENTS`, `${N:-default}`, `${@:-default}`, `${ARGUMENTS:-default}`, `${@:N}`, and `${@:N:L}` expand in one pass. Bare `$ARGUMENTS` inserts the raw payload byte for byte. The placeholder contract is in [prompt-envelope-and-tools.md](../architecture/prompt-envelope-and-tools.md).
+PanCode's argument parser derives from `pi-coding-agent`. It splits the text after the command using bash-style quoting. A quoted empty argument (`""` or `''`) keeps its position. The placeholders `$1`, `$@`, `$ARGUMENTS`, `${N:-default}`, `${@:-default}`, `${ARGUMENTS:-default}`, `${@:N}`, and `${@:N:L}` expand in one pass. Bare `$ARGUMENTS` inserts the raw payload byte for byte. The placeholder contract is in [prompt-envelope-and-tools.md](../architecture/prompt-envelope-and-tools.md).
 
 Frontmatter fields are `description`, `argument-hint` (or `argumentHint`),
 `display-only` (or `displayOnly`), `allowed-tools`, `delegated-tools`,

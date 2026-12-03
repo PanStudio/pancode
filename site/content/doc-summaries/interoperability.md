@@ -58,8 +58,8 @@ These launch options are the operator's limits; a client can narrow them but nev
 
 `pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](../architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
-## Pi as a peer and library dependency
+## Pi libraries and the optional CLI
 
-PanCode is a full agent harness with its own agent loop, session spine, permissions, workers, run records, and local model server adapters. It depends on `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering, pinned to exact versions like any other dependency. PanCode bundles its patched copy of `pi-tui` so an npm install needs no patch step.
+PanCode runs its own agent loop. It uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering. Both versions are pinned; npm installs include the patched `pi-tui`. See the [library boundary](../architecture/pi-boundary.md) for upgrade checks.
 
-Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading `pi-ai` or `pi-tui` can read the [Pi library boundary](../architecture/pi-boundary.md).
+To use the separate `pi` CLI as a worker, install it, sign in and configure a `pi-cli` connection. For writes, set `trustedUnmediated: true` on that user connection: the peer runs its own tools.

@@ -4,7 +4,7 @@ The [fleet dispatch guide](../guide/fleet-dispatch.md) explains worker context c
 
 PanCode dispatch separates **what a worker inherits** from **how workers are scheduled**. This implements the isolation, fork, and splice patterns discussed in [Organizing context in a multi-agent harness](https://www.langchain.com/blog/organizing-context-in-a-multi-agent-harness), using PanCode's own agent loop and dispatch admission boundary.
 
-The default remains an isolated conversation. A native worker gets its own PanCode agent loop, worker system prompt, admitted tools, dynamic project context, task, and run-local accounting. Context inheritance does not grant additional tools, write roots, or autonomy. Conversation isolation is not a filesystem sandbox; use dispatch worktrees when filesystem isolation is required.
+By default, each worker starts an isolated conversation. A native worker has its own PanCode loop, system prompt, admitted tools, dynamic project context, task and accounting. Context inheritance does not grant additional tools, write roots, or autonomy. Conversation isolation is not a filesystem sandbox; use dispatch worktrees when filesystem isolation is required.
 
 With project-context tier `bounded`, workers also receive up to 2,400 characters of codemap, orientation, and wiki discovery fragments even when no handbook exists. Handbook selection remains separate; when a handbook's invariants overflow the worker budget, part of the budget stays reserved for the worker's own sections and the omitted invariants are named (see [Context engine](context-engine.md)). A repository with no handbook supplies its compiled handbook (see [Project context](project-context.md)) through the same selection; in a task worktree a handbook the source checkout keeps out of git still wins over the worktree's compile, and the source checkout's compiled handbook stands in when the worktree has neither. A task worktree supplies its own structural context when guidance falls back to the source checkout, and the run's project-context provenance includes the orientation message. See [Project context](project-context.md) for freshness and current status retrieval.
 
@@ -23,7 +23,7 @@ A headless peer runtime (`claude-code`, `codex-cli`, `pi-cli`, `opencode-cli`) a
 
 `context` is independent of the top-level scheduling `mode` (`parallel`, `sequential`, `pipeline`, and so on). A batch's `context` is the default for each task; an object task can replace it, for example with `{ "mode": "isolated" }` for a separate check. Ordinary `briefing` and pipeline predecessor outputs remain separate dynamic inputs.
 
-| Context mode | Native worker | ACP and other runtimes | Selection |
+| Context mode | Native HTTP worker | ACP and other runtimes | Selection |
 | --- | --- | --- | --- |
 | `isolated` | Fresh conversation | Fresh runtime conversation | No inherited session messages; existing project context and explicit briefing still apply |
 | `fork` | Existing history seeded into the worker loop | Rejected; use splice | Entire captured model-visible history, without silent trimming |
@@ -43,7 +43,7 @@ Capture occurs synchronously when dispatch arguments are admitted, before asynch
 
 The snapshot is deeply copied. Admission freezes selected requests, and retries and detached execution carry the selected seed rather than rereading the parent. Pipeline steps receive their upstream result separately; later parent turns do not become part of the already admitted seed. Separate dispatch calls have separate capture boundaries. Automatically constructed reviewers and judges retain their own fresh requests; do not use inherited author conclusions when an independent check is the purpose of a separately dispatched worker.
 
-Native forks enter `initialState.messages`. They are not replayed as new events, credited as worker token usage, or counted as reads and tests executed by the worker. The `pi-ai` provider layer converts model-specific messages at the provider boundary. A splice enters once through dynamic prompt messages. The worker's own assignment comes after inherited context and dynamic inputs.
+Native forks enter `initialState.messages`. They are not replayed as new events, credited as worker token usage, or counted as reads and tests executed by the worker. The `pi-ai` adapters convert messages for each provider. A splice enters once through dynamic prompt messages. The worker's own assignment comes after inherited context and dynamic inputs.
 
 The parent session writer is never forked or closed. Human `/tree`, `/fork`, and resume retain their existing semantics. Workers do not append their raw conversations to the parent; dispatch continues to return the normal sealed worker result.
 

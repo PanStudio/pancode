@@ -6,13 +6,11 @@
 
 **One harness for the models and coding agents you already use.**
 
-PanCode is a harness for development work: Panos, its orchestrator agent,
-plans your task, runs it on the models you connect and hands parts of it to
-workers. It exists for what a single agent leaves open: routing across
-providers, checking finished work against what actually ran, sandboxed
-commands, memory that outlives a session, and fleets of agents. It works
-beside the coding agents you already have and brings them under one harness
-through ACP and delegation.
+PanCode is a full coding agent with its own model and tool loop. Panos, its
+orchestrator, can do the work itself or delegate parts to workers, including
+coding agents you already use. PanCode routes requests to the models you
+connect, sandboxes commands, checks work against what ran and keeps memory
+across sessions.
 
 <p align="center">
   <a href="LICENSE"><img alt="PanCode License 1.0" src="https://img.shields.io/badge/license-PanCode%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
@@ -238,12 +236,11 @@ PanCode is written and maintained by Anthony Kougkas
 ([@akougkas](https://github.com/akougkas)). For a commercial license, write
 to `a.kougkas@gmail.com`.
 
-PanCode speaks [ACP](https://agentclientprotocol.com) and
-[MCP](https://modelcontextprotocol.io), and uses
-[pi-ai and pi-tui](https://github.com/earendil-works/pi) for provider adapters
-and terminal rendering. Its panes are powered by
+PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).
+It uses two [Pi libraries](https://github.com/earendil-works/pi): `pi-ai` for
+provider adapters and `pi-tui` for terminal rendering. Its panes use
 [herdr](https://github.com/herdrdev/herdr) (Apache-2.0), whose license ships
-beside the installed binary. Dependency and component notices are in
-[NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+beside the installed binary. See [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+for dependency and component notices.
 
 Copyright 2026 Anthony Kougkas.

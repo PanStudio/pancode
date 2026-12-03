@@ -1,9 +1,8 @@
 # Pi Library Boundary
 
-PanCode owns its own agent loop and harness. It depends on `@earendil-works/pi-ai`
-for provider adapters and `@earendil-works/pi-tui` for terminal rendering, both
-pinned at 1.7.0. This page records what PanCode takes from those libraries and
-what PanCode owns. Review these boundaries when upgrading either dependency.
+PanCode runs its own agent loop. Its two Pi dependencies are `@earendil-works/pi-ai`
+for provider adapters and `@earendil-works/pi-tui` for terminal rendering.
+The tables distinguish library calls from PanCode code and credit the upstream sources of copied helpers.
 
 ## Pins, patches, and API snapshot
 
@@ -76,11 +75,9 @@ what PanCode owns. Review these boundaries when upgrading either dependency.
 
 ## Agent-loop and provider interfaces
 
-The two direct Pi dependencies share the exact 1.7.0 pin. The agent loop and its
-hooks (`finishTurn`, `prepareNextTurn`, the steering and follow-up queues) are
-PanCode's own in [loop.ts](../../src/engine/loop.ts). Pi's AI providers run stock
-JavaScript; only pi-tui carries a PanCode-owned patch.
-The Anthropic thread idle guard is PanCode's own engine code. See
+PanCode implements its loop hooks (`finishTurn`, `prepareNextTurn`) and its steering
+and follow-up queues in [loop.ts](../../src/engine/loop.ts). It runs `pi-ai`
+unpatched: the Anthropic thread idle guard lives in PanCode. Only `pi-tui` needs a patch. See
 [patch ownership and alternatives](https://github.com/PanStudio/pancode/blob/main/patches/README.md).
 
 | Pi surface | PanCode adaptation and reason |
@@ -96,7 +93,7 @@ The rows cover upstream changes from Pi 1.0.0 onward that PanCode consumes or de
 
 | Upstream change | PanCode behavior |
 | --- | --- |
-| No experimental harness | PanCode keeps `Agent`, agent-loop hooks, and public provider adapters. Sessions, compaction, tools, skills, prompts, and safety are owned by PanCode. Only the consumed utility leaves are copied, and they derive from pi-coding-agent's v1.0.0 sources; neither pi-coding-agent nor pi-durable is a dependency. |
+| No experimental harness | PanCode implements `Agent`, its loop hooks, sessions, compaction, tools, skills, prompts and safety. It uses the public `pi-ai` provider adapters. Only the consumed utility leaves are copied, and they derive from pi-coding-agent's v1.0.0 sources; neither pi-coding-agent nor pi-durable is a dependency. |
 | Lightweight `pi-ai/models` | The engine uses the entry point for `createModels`; provider selection stays explicit. |
 | Anthropic federation adapter | Inherited in Pi, but PanCode auth, preflight, and credential discovery are deferred. PanCode exposes no federation setup flow. |
 | Copy-code OAuth flow and OAuth logo update | The copy-code method stays Pi's. Browser login for Anthropic and OpenAI Codex lands on PanCode's own loopback page, so Pi's logo never shows; see the `oauth-browser.ts` row above. |
@@ -138,7 +135,7 @@ a transcript that already contains that baseline. PanCode therefore sends native
 transcripts with `messages` only and builds resolved prompt/tool snapshots only
 where a PanCode-owned consumer needs them.
 
-| Pi surface | PanCode adaptation and reason |
+| Transcript interface | PanCode adaptation and reason |
 | --- | --- |
 | `normalizeContext`, `getCurrentSystemPrompt`, `getCurrentTools` | [context.ts](../../src/engine/context.ts) delegates section patches, prompt concatenation, and tool additions/removals to Pi. Native API dispatch and OpenAI completions preserve the transcript; Ollama's custom wire and worker request projection consume the resolved snapshot. PanCode does not implement its own transcript reducer. |
 | `createInitialSystemMessage`, `toToolDeclaration` | Session replay and prompt recompilation replace PanCode's complete baseline through `replaceEngineMessages` / `setEngineSystemPrompt`. PanCode persists its compiled prompt and conversation separately, so rehydration produces one baseline, not a second prompt appended to the old one. Executable tools remain in `state.tools`; only portable declarations enter messages. |
@@ -171,7 +168,7 @@ compatible with models that do not support strict sampling.
 | `AssistantMessage.providerThinkingLevel` and Anthropic `supportsMidConvoEffort` | PanCode persists historical provider effort with raw assistant content and restores it through rich replay. Pi owns request assembly and signed-thinking recovery. |
 | Scroll styling callbacks and `OverlayHandle.getBounds()` | PanCode uses public track/thumb styling callbacks and delegates bounds to the mounted frame. |
 | Component mouse handling and alt-screen controls | PanCode composes compatible Pi components and supplies mouse wiring for its custom components. `clearOnShrink` defaults to false. |
-| `AgentTool.replay` | PanCode leaves the optional replay policy unset and uses `Agent` with its own durable session spine. |
+| `AgentTool.replay` | PanCode handles replay from its own session records, not through this upstream hook. |
 | pi-tui `PI_TUI_ESC_TIMEOUT` (how long a lone ESC waits for the rest of a key sequence) | pi-tui reads it; per the comment in [interactive-shell.ts](../../src/interactive/interactive-shell.ts) its local default is 10 ms and over SSH it waits 100 ms. Before starting the interactive TUI, `applyEscapeTimeoutDefault` sets it to `50` in `process.env` when it is unset and neither `SSH_CONNECTION` nor `SSH_TTY` is set, so a laggy local terminal does not split an arrow key into Escape (which interrupts the turn) plus `[A` in the composer. An operator-set value always wins. |
 | OpenAI-compatible `vllmPriority` | Available through Pi's compatibility setting; PanCode has no scheduler-priority setting. |
 
@@ -187,8 +184,7 @@ file-list formatter.
 
 ## Thin-wrapper watch list
 
-Review these files first when `pi-ai` or `pi-tui` changes. They intentionally contain little
-behavior and should not duplicate a library primitive.
+Review these wrappers when upgrading either library. They should not duplicate library functions.
 
 - [api-registry.ts](../../src/engine/api-registry.ts) owns PanCode's ordered dispatcher over Pi's public lazy API factories. Dispatch is api-keyed, and the provider catalogs selected in [models.ts](../../src/engine/models.ts) for PanCode's built-in runtimes feed catalog reads only. Its dynamic `pi-ai/compat` bridge (`activateExternalPluginApiBridge`) is the only dynamic compat edge, and it loads only before an out-of-tree runtime is imported; see [the compat bridge](#dynamic-compat-bridge).
 - [env-api-keys.ts](../../src/engine/env-api-keys.ts) keeps synchronous environment-key and ambient-credential discovery because Pi exports that helper only from `pi-ai/compat`, a heavy import, and Pi's provider auth is async, while `bootAuthStatus` runs synchronously before the first frame. Diff its table against Pi's on every upgrade until Pi exports a synchronous helper.
@@ -229,7 +225,7 @@ token displays, telemetry writes and usage records, the composition root, turn
 state, owner capabilities and built-in recipe ids. Rules 19 to 21 keep the
 workspace packages independent of the harness and of each other, rule 22 keeps
 `src/core/views` browser-safe, rule 23 is the function line ceiling, rule 24
-routes every git start through the git runner, and rule 25 holds the layer order. [engine-lifecycle.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/engine-lifecycle.test.ts)
+routes every git start through the git runner, and rule 25 holds the layer order. [engine-lifecycle.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/engine-lifecycle.test.ts)
 covers agent-loop ordering, reset, tool-argument normalization, the keybinding
 table and alt-screen render seams; [tool-boundaries.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/contracts/tool-boundaries.test.ts)
 covers tool schema admission and execution isolation across runtimes.

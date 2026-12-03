@@ -26,7 +26,7 @@
 	"/docs/architecture/worker-dispatch-mechanics.html": "/docs/guide/fleet-dispatch.html#when-a-worker-stops-or-fails",
 	"/docs/architecture/prompt-envelope-and-tools.html": "/docs/guide/tool-usage.html#how-tools-reach-the-model",
 	"/docs/architecture/provider-adapter-cookbook.html": "/docs/guide/configuration-and-connections.html#servers-without-a-built-in-runtime",
-	"/docs/architecture/pi-boundary.html": "/docs/guide/interop.html#pi-as-a-peer-and-library-dependency",
+	"/docs/architecture/pi-boundary.html": "/docs/guide/interop.html#pi-libraries-and-the-optional-cli",
 	"/docs/architecture/acp.html": "/docs/guide/interop.html#connect-an-acp-frontend",
 	"/docs/architecture/architecture.html": "/#what",
 	"/docs/architecture/tui-design.html": "/docs/guide/commands-and-modes.html",

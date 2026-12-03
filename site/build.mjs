@@ -1300,7 +1300,7 @@ Site: ${founder.url}
 GitHub: https://github.com/akougkas
 
 /* THANKS */
-The authors of pi-ai and pi-tui, Schibsted Grotesk, Instrument Sans, IBM Plex Mono and marked.
+The authors of the Pi agent framework, Schibsted Grotesk, Instrument Sans, IBM Plex Mono and marked.
 
 /* SITE */
 Publisher: ${publisher.name}

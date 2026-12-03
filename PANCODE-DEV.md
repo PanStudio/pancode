@@ -1,6 +1,6 @@
 # PanCode
 
-PanCode (`pancode`) is a full coding agent harness, written in TypeScript for Node.js with its own agent loop and terminal, headless, ACP and desktop surfaces. `src/` is authoritative for behavior. This handbook is written by hand for work on this repository and is the contributor contract for code changes; you do not need to read `CONTRIBUTING.md`. A release task reads `scripts/release/README.md`.
+PanCode (`pancode`) is a coding agent written in TypeScript for Node.js. It runs its own agent loop and offers terminal, headless, ACP and desktop interfaces. `src/` is authoritative for behavior. This handbook is written by hand for work on this repository and is the contributor contract for code changes; you do not need to read `CONTRIBUTING.md`. A release task reads `scripts/release/README.md`.
 
 ## Hard invariants
 

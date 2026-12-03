@@ -793,7 +793,7 @@ From the command line, `pancode --resume <id|prefix>` (also `--resume=<id>` and 
 
 Three rules cover every key:
 
-1. **Ctrl edits text and talks to the terminal.** The editing keys use readline-style defaults with a few portable overrides (table below).
+1. **Ctrl edits text and talks to the terminal.** Editing uses the `pi-tui` readline-style defaults with a few portable overrides (table below).
 2. **Alt+letter runs a PanCode action.** `Alt+M` model, `Alt+L` the hub, and so on.
 3. **`Ctrl+G` then the same letter runs the same action anywhere**, including terminals that never deliver Alt (stock macOS Terminal.app, some SSH and multiplexer setups). Actions too rare for a direct key live only in this menu, under their own letter.
 
