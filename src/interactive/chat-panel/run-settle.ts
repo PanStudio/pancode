@@ -6,7 +6,7 @@
  * ending run closes, and the receipt the run's last assistant entry carries.
  */
 
-import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, EXPLORATION_STALLED_REASON } from "../../domains/safety/index.js";
 import type { AgentMessage } from "../../engine/types.js";
 import {
 	classifyTurnEnding,
@@ -188,25 +188,27 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 						run.outcome ??
 						(abortReason === AUTONOMOUS_CAP_REASON
 							? "Paused at YOLO cap"
-							: stop?.stopReason === "error"
-								? "Failed"
-								: stop?.stopReason === "aborted"
-									? isGenerationGuardAbort(stop.pancodeAbortReason)
-										? "Generation stopped"
-										: "Cancelled"
-									: stop?.stopReason === "length"
-										? "Output limit"
-										: ending?.kind === "no_answer"
-											? "No answer"
-											: endedOnCancelledInterview(messages)
-												? "Cancelled"
-												: endedOnToolCallBudget(messages)
-													? "Stopped at call budget"
-													: endedWithFailedChange(messages)
-														? "Done, last change failed"
-														: workersRunning > 0
-															? turnEndedWithWorkers(workersRunning)
-															: "Done"),
+							: abortReason === EXPLORATION_STALLED_REASON
+								? "Paused: exploration stalled"
+								: stop?.stopReason === "error"
+									? "Failed"
+									: stop?.stopReason === "aborted"
+										? isGenerationGuardAbort(stop.pancodeAbortReason)
+											? "Generation stopped"
+											: "Cancelled"
+										: stop?.stopReason === "length"
+											? "Output limit"
+											: ending?.kind === "no_answer"
+												? "No answer"
+												: endedOnCancelledInterview(messages)
+													? "Cancelled"
+													: endedOnToolCallBudget(messages)
+														? "Stopped at call budget"
+														: endedWithFailedChange(messages)
+															? "Done, last change failed"
+															: workersRunning > 0
+																? turnEndedWithWorkers(workersRunning)
+																: "Done"),
 				};
 				// Only the newest failure is one ↑ away; a later turn's prompt sits in front of an older one.
 				if (scope.promptRecallReceipt?.turnUsage) {

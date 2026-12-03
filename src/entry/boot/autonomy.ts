@@ -330,8 +330,8 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				)}`,
 				source: "autonomy",
 				auditReason: `${prefix}: ${halt.detail}`,
-				// A cap lets a started tool call finish and stops before the next request (F-C16); a judge halt is immediate.
-				...(halt.kind === "judge" ? {} : { atToolBoundary: true }),
+				// Cap and exploration-stall halts let a started tool call finish and stop before the next request (F-C16, items 238, 247); a judge halt is immediate.
+				...(prefix === "judge-streak" ? {} : { atToolBoundary: true, abortReason: prefix }),
 			});
 		},
 	});

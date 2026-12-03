@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export { AUTONOMOUS_CAP_REASON } from "./autonomy-window.js";
+export {
+	AUTONOMOUS_CAP_REASON,
+	type AutonomyBoundaryAbortReason,
+	EXPLORATION_STALLED_REASON,
+} from "./autonomy-window.js";
 export type { SafetyContract, SafetyDecision } from "./contract.js";
 export type {
 	FinishContractAssessment,

@@ -20,7 +20,6 @@ import type { CallSettled } from "../../core/telemetry/schemas.js";
 import { calculatePricingCostUsd, resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import { journalAccountQuota, quotaReadingFromMessage } from "../../domains/quota/index.js";
-import { AUTONOMOUS_CAP_REASON } from "../../domains/safety/index.js";
 import { PROMPT_MANIFEST_VERSION } from "../../domains/session/prompt-manifest.js";
 import { cachePhysics, journaledStructure, serverTimedUsage } from "../../domains/telemetry/cache-physics.js";
 import {
@@ -394,13 +393,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				// The repetition guard stopped the generation; the operator did not cancel it (f-repeat).
 				...(state.repetitionAbortReason !== null ? { pancodeAbortReason: "repetition" } : {}),
 			});
-		else if (
-			terminal.stopReason === "aborted" &&
-			state.activeInterruptReason !== null &&
-			state.activeInterruptByAutonomyCap
-		) {
-			Object.assign(message, { pancodeAbortReason: AUTONOMOUS_CAP_REASON });
-		}
 		// An interrupt (the operator's cancel, triage, autonomy) is no route failure either, so it names no route.
 		else if (harnessCause === undefined || harnessCause === "route_moved") {
 			const quota =
