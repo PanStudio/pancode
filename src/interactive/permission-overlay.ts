@@ -105,6 +105,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	/** Terms rows shown since terms opened: Enter answers from terms only once every row of the command was among them. */
 	private readonly termsSeen = new Set<string>();
 	private termsCallSeen = true;
+	private inspectVerdictVisible = true;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
 	private readingOnCard = false;
@@ -135,15 +136,20 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.inspect === undefined) {
 			if (this.invocation !== undefined) this.argumentsOpen = !this.argumentsOpen;
 			this.scroll = 0;
+			this.inspectVerdictVisible = !this.argumentsOpen;
+			if (this.argumentsOpen) this.memo = null;
 			return;
 		}
 		if (this.preview !== null) {
 			this.preview = null;
 			this.scroll = 0;
+			this.inspectVerdictVisible = true;
 			return;
 		}
 		this.preview = this.inspect();
 		this.scroll = 0;
+		this.inspectVerdictVisible = false;
+		this.memo = null;
 	}
 
 	scrollInspect(delta: number): void {
@@ -181,7 +187,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	choicesOutOfView(): boolean {
-		return !this.isInspecting() && (this.terms ? !this.termsCallSeen : !this.face.buttonsShown);
+		if (this.isInspecting()) return !this.inspectVerdictVisible;
+		return this.terms ? !this.termsCallSeen : !this.face.buttonsShown;
 	}
 
 	isCardScrollable(): boolean {
@@ -249,6 +256,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		this.lastLineCount = windowed.lineCount;
 		this.lastVisibleRows = windowed.visibleRows;
 		this.scroll = windowed.start;
+		this.inspectVerdictVisible = windowed.verdictVisible;
 		return windowed.lines;
 	}
 

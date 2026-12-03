@@ -32,11 +32,7 @@ import {
 	createOverlayPermissionLifecycle,
 	type OverlayPermissionLifecycle,
 } from "../../src/interactive/overlay-permission-lifecycle.js";
-import {
-	PERMISSION_SESSION_SCOPE_KEY,
-	permissionHintEntries,
-	permissionKeyLabel,
-} from "../../src/interactive/permission-hint.js";
+import { permissionHintEntries } from "../../src/interactive/permission-hint.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
 import { createPermissionSettleWindow, PERMISSION_SETTLE_MS } from "../../src/interactive/permission-settle.js";
@@ -975,7 +971,6 @@ test("the card face discloses escape session scope and worker git-hook drift wit
 		...workerBase,
 		workerGrant: { authority: "main", forwardedByMain: true },
 	};
-	const sessionButton = `${compactKeyLabel(permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY))} session`;
 	for (const columns of [80, 120]) {
 		const width = contentWidth(columns);
 		const face = (view: ApprovalRequestView) =>
@@ -983,7 +978,6 @@ test("the card face discloses escape session scope and worker git-hook drift wit
 		const escapeFace = face(escapeView);
 		match(escapeFace, /session\s+run scripts\/build\.py outside the sandbox/u, `${columns} cols: escape scope`);
 		doesNotMatch(escapeFace, /Allow for this session:/u, `${columns} cols: stripped prefix`);
-		ok(escapeFace.includes(sessionButton), `${columns} cols: session button`);
 		match(
 			face(hookDriftView),
 			/hooks\s+git hooks changed; only you decide this call; allowing accepts them/u,

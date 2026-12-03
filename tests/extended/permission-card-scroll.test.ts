@@ -140,7 +140,7 @@ function assertBoundedInspect(
 	width: number,
 	rowBudget: number,
 	expected: ReadonlyArray<string>,
-	pinned?: string,
+	verdict: string,
 ): void {
 	const frame = new PancodeOverlayFrame(body, "Permission required", undefined, PERMISSION_OVERLAY_WIDTH);
 	const seen: string[] = [];
@@ -153,14 +153,26 @@ function assertBoundedInspect(
 		ok(dock.length <= rowBudget, `${label} dock: ${dock.length} > ${rowBudget}`);
 		lastText = dock.join("\n");
 		doesNotMatch(lastText, /more rows/u, `${label} overflowed`);
-		match(lastText, /↑↓/u, `${label} step ${step}: missing scroll position cue`);
-		if (pinned !== undefined) ok(lastText.includes(pinned), `${label} step ${step}: lost pinned "${pinned}"`);
+		if (rowBudget >= 6) match(lastText, /↑↓/u, `${label} step ${step}: missing scroll position cue`);
+		const verdictOnScreen = lastText.includes(verdict);
+		if (rowBudget >= 4) ok(verdictOnScreen, `${label} step ${step}: lost pinned "${verdict}"`);
+		// Enter never answers an unnamed call: when a 3-row dock scrolls past the verdict, choicesOutOfView() gates it.
+		strictEqual(body.choicesOutOfView(), !verdictOnScreen, `${label} step ${step}: choicesOutOfView mismatch`);
+		if (!verdictOnScreen) {
+			doesNotMatch(
+				permissionOverlayHint(width, "open", "closed", false, false, undefined, false, true),
+				/\[Enter\] allow/u,
+				`${label} step ${step}: rail offered Enter without verdict`,
+			);
+		}
 		seen.push(...dock);
 		body.scrollInspect(1);
 	}
 	const joined = seen.join("\n");
+	match(joined, /↑↓/u, `${label}: never showed a scroll position cue`);
 	for (const text of expected) ok(joined.includes(text), `${label} missed "${text}"`);
-	if (pinned !== undefined) ok(lastText.includes(pinned), `${label} at end: lost pinned "${pinned}"`);
+	if (rowBudget >= 4) ok(lastText.includes(verdict), `${label} at end: lost pinned "${verdict}"`);
+	else strictEqual(body.choicesOutOfView(), !lastText.includes(verdict), `${label} at end: choicesOutOfView mismatch`);
 }
 
 test("tiny dock budgets fit mutation preview and exact invocation without overflow and keep the verdict pinned", () => {
@@ -220,8 +232,11 @@ test("tiny dock budgets fit mutation preview and exact invocation without overfl
 				mutationBody,
 				width,
 				rowBudget,
-				[...previewLines.map((line) => line.trim()), "Rendered safely:"],
-				rowBudget >= 4 ? "Panos wants to edit a file" : undefined,
+				[
+					...previewLines.map((line) => line.trim()),
+					"Rendered safely: control characters shown as ·, tabs shown as spaces.",
+				],
+				"Panos wants to edit a file",
 			);
 
 			const bashBody = createPermissionOverlayBody(bashView, undefined, () => ({
@@ -234,8 +249,33 @@ test("tiny dock budgets fit mutation preview and exact invocation without overfl
 				width,
 				rowBudget,
 				[...commandLines, "Exact invocation", ...(bashView.consequence ?? [])],
-				rowBudget >= 4 ? "Panos wants to run a command." : undefined,
+				"Panos wants to run a command.",
 			);
 		}
 	}
+
+	// One-row position cue never truncates content at 40c/4r exact view or 80c/3r Terms with a wide command.
+	const narrowBash = createPermissionOverlayBody(bashView, undefined, () => ({
+		command: commandLines.join("\n"),
+	}));
+	narrowBash.toggleInspect();
+	assertBoundedInspect("bash 40c/4r", narrowBash, 36, 4, ["command › echo step-one", ...commandLines], "Panos wants to");
+
+	const wideCommand = "a".repeat(67);
+	const termsBody = createPermissionOverlayBody({ ...NET_VIEW, target: wideCommand });
+	termsBody.toggleTerms();
+	const termsFrame = new PancodeOverlayFrame(termsBody, "Safety-net confirmation", undefined, PERMISSION_OVERLAY_WIDTH);
+	let sawCommand = false;
+	for (let step = 0; step < 25; step++) {
+		const dock = plain(termsFrame.renderDockBody(76, 3));
+		ok(dock.length <= 3, `terms 80c/3r step ${step}: overflowed`);
+		const joined = dock.join("\n");
+		if (joined.includes(wideCommand)) sawCommand = true;
+		doesNotMatch(joined, /a+…/u, `terms 80c/3r step ${step}: wide command was cut by position cue`);
+		if (!sawCommand)
+			strictEqual(termsBody.choicesOutOfView(), true, `terms 80c/3r step ${step}: Enter live before full command`);
+		termsBody.scrollCard(1);
+	}
+	ok(sawCommand, "terms 80c/3r: full wide command row was reached uncut");
+	strictEqual(termsBody.choicesOutOfView(), false, "terms 80c/3r: Enter enabled once uncut command was seen");
 });

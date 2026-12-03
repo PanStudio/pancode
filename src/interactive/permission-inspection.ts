@@ -5,7 +5,7 @@
  * behind the inspect key with its window over the rows.
  */
 
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
@@ -103,7 +103,12 @@ export function permissionInspectionLines(
 	const [v0, t0] = [verdict.slice(0, 1), target.slice(0, 1)];
 	const compact = [...v0, ...t0, rule];
 	const fullNeed = Math.min(wrapped.length, MIN_INSPECTION_ROWS) + (wrapped.length > MIN_INSPECTION_ROWS ? 1 : 0);
-	const extra: PinRung[] = [[fullHead, [], tail, fullNeed], [compact, [], tail], [compact], [[...v0, rule], t0]];
+	const extra: PinRung[] = [
+		{ head: fullHead, tail, minRoom: fullNeed },
+		{ head: compact, tail },
+		{ head: compact },
+		{ head: [...v0, rule], overflow: t0 },
+	];
 	return windowReadingRows(v0, [...t0, rule], wrapped, scroll, bodyRows, content, {
 		unit: "lines",
 		unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
@@ -129,9 +134,14 @@ function previewReason(theme: PancodeTheme, heading: string, width: number): str
 	return wrapTextWithAnsi(theme.fg("warning", heading.slice(open + 2, -1)), width);
 }
 
-type PinRung = readonly [ReadonlyArray<string>, ReadonlyArray<string>?, ReadonlyArray<string>?, number?];
+interface PinRung {
+	head: ReadonlyArray<string>;
+	overflow?: ReadonlyArray<string>;
+	tail?: ReadonlyArray<string>;
+	minRoom?: number;
+}
 
-/** Window a reading view inside `budget` on a verdict-first pin ladder, keeping a position cue even with 1 body row. */
+/** Window a reading view inside `budget` on a verdict-first pin ladder; drops the 1-row cue rather than cutting content. */
 export function windowReadingRows(
 	verdict: ReadonlyArray<string>,
 	sub: ReadonlyArray<string>,
@@ -144,17 +154,25 @@ export function windowReadingRows(
 	const theme = pancodeTheme();
 	const [v0, vRest] = [verdict.slice(0, 1), verdict.slice(1)];
 	const rungs: PinRung[] = [
-		...(opts.extra ?? [[[...verdict, ...sub]], [[...v0, ...sub], vRest], [verdict, sub]]),
-		[v0, [...vRest, ...sub]],
-		[v0, [...vRest, ...sub], [], 1],
-		[[], [...verdict, ...sub]],
+		...(opts.extra ?? [
+			{ head: [...verdict, ...sub] },
+			{ head: [...v0, ...sub], overflow: vRest },
+			{ head: verdict, overflow: sub },
+		]),
+		{ head: v0, overflow: [...vRest, ...sub] },
+		{ head: v0, overflow: [...vRest, ...sub], minRoom: 1 },
+		{ head: [], overflow: [...verdict, ...sub] },
 	];
 	const { tail } = opts;
 	const unbounded = budget <= 0;
-	const fits = ([h, ov = [], tl = [], min]: PinRung) =>
+	const fits = ({ head: h, overflow: ov = [], tail: tl = [], minRoom }: PinRung) =>
 		budget - h.length - tl.length >=
-		(min ?? Math.min(ov.length + body.length + (tail && !tl.length ? tail.length : 0), 2));
-	const [head, overflow = [], pinnedTail = []] = (unbounded ? rungs[0] : rungs.find(fits)) ?? rungs.at(-1) ?? [[]];
+		(minRoom ?? Math.min(ov.length + body.length + (tail && !tl.length ? tail.length : 0), 2));
+	const {
+		head,
+		overflow = [],
+		tail: pinnedTail = [],
+	} = (unbounded ? rungs[0] : rungs.find(fits)) ?? rungs.at(-1) ?? { head: [] };
 	const source = [...overflow, ...body, ...(tail && !pinnedTail.length ? tail : [])];
 	const room = unbounded ? (opts.unboundedRows ?? source.length) : Math.max(1, budget - head.length - pinnedTail.length);
 	const visibleRows = unbounded ? room : source.length <= room ? room : Math.max(1, room - 1);
@@ -164,18 +182,22 @@ export function windowReadingRows(
 	let rows = pane.window;
 	if (pos && !showPos && rows.length === 1) {
 		const cue = theme.fg("annotation", `${pos.start}/${pos.total} ${GLYPH.upDown}`);
-		const limit = width - visibleWidth(cue) - 2;
 		const row = rows[0] ?? "";
-		if (limit > 0) {
-			const cut = visibleWidth(row) <= limit ? row : truncateToWidth(row, limit, GLYPH.ellipsis, false);
-			rows = [`${cut}${" ".repeat(Math.max(2, width - visibleWidth(cut) - visibleWidth(cue)))}${cue}`];
-		}
+		const gap = width - visibleWidth(row) - visibleWidth(cue);
+		// Append the inline cue only when the row stays whole; never cut content that scrolling cannot recover.
+		if (gap >= 2) rows = [`${row}${" ".repeat(gap)}${cue}`];
 	}
-	const posOpts = pos && { ...pos, ...(opts.unit ? { unit: opts.unit } : {}), keys: [`${GLYPH.upDown} scroll`] };
-	const footer = showPos && posOpts ? [positionRow(theme, posOpts, width)] : [];
+	const footer =
+		showPos && pos
+			? [
+					positionRow(theme, { ...pos, ...(opts.unit ? { unit: opts.unit } : {}), keys: [`${GLYPH.upDown} scroll`] }, width),
+				]
+			: [];
+	const shown = [...head, ...pane.window];
 	return {
 		lines: [...head, ...rows, ...footer, ...pinnedTail],
-		shown: [...head, ...pane.window],
+		shown,
+		verdictVisible: verdict[0] === undefined || shown.includes(verdict[0]),
 		lineCount: source.length,
 		visibleRows,
 		start: pane.start,

@@ -151,7 +151,7 @@ export function permissionOverlayHint(
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
-	const unread = terms === "open" && commandUnread;
+	const unread = inspection !== "open" && terms === "open" && commandUnread;
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
 	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).flatMap(
 		(entry) =>
@@ -161,7 +161,9 @@ export function permissionOverlayHint(
 					? [{ key: GLYPH.down, verb: "read command", critical: true }]
 					: unread && entry.key === GLYPH.upDown
 						? []
-						: [entry],
+						: inspection === "open" && commandUnread && entry.key === "Enter"
+							? []
+							: [entry],
 	);
 	const onCard = new Set<string>([
 		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
