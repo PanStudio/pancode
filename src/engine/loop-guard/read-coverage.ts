@@ -30,7 +30,7 @@ export interface LoopGuardReadCoverageDeps {
 }
 
 export function createLoopGuardReadCoverage(options: LoopGuardReadCoverageOptions, deps: LoopGuardReadCoverageDeps) {
-	const eofByTurn = new Map<string, { identity: string; streak: number }>();
+	const eofByTurn = new Map<string, { identity: string; streak: number; batch?: string }>();
 	// Actual returned line coverage, not requested limits. File stamps retire old
 	// coverage after external changes; successful writes/edits clear it as well.
 	const readCoverage = new Map<string, { bytes: number; mtimeMs: number; ranges: Array<[number, number]> }>();
@@ -185,8 +185,12 @@ export function createLoopGuardReadCoverage(options: LoopGuardReadCoverageOption
 		}
 		const identity = JSON.stringify([path, file.bytes, file.mtimeMs, details.totalLines]);
 		const previous = eofByTurn.get(turnKey);
+		// Parallel page reads in one batch were all issued before any returned, so a sibling's
+		// past-end hit repeats nothing the model saw and does not extend the streak (289).
+		const batch = input.correlationId;
+		if (previous?.identity === identity && batch !== undefined && previous.batch === batch) return [];
 		const streak = previous?.identity === identity ? previous.streak + 1 : 1;
-		setBoundedEntry(eofByTurn, turnKey, { identity, streak });
+		setBoundedEntry(eofByTurn, turnKey, { identity, streak, ...(batch !== undefined ? { batch } : {}) });
 		if (streak < 2 || deps.isTurnLockedOut(turnKey)) return [];
 		const reason = `loop detected: ${streak} consecutive reads went past the end of the same unchanged file. Changing offset or limit cannot reveal more content. Reuse the evidence already returned and synthesize the answer.`;
 		return deps
