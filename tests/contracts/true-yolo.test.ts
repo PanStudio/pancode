@@ -2802,6 +2802,23 @@ test("yolo and credential floors honor exported TMPDIR and non-leading pins with
 		['printf x > "$PANCODE_CONFIG_DIR/settings.yaml"', "yolo-floor:pancode-owned-state"],
 		['printf "%s\\n" "$PANCODE_CONFIG_DIR" | xargs grep -r token', "yolo-floor:yolo-floor-pancode-credentials"],
 		['echo "$(cat "$PANCODE_CONFIG_DIR/credentials.yaml")"', "yolo-floor:yolo-floor-pancode-credentials"],
+		// A printer counts only as the builtin expanding plain words: `printf -v`, a format the text does not fix, a value
+		// evaluated as a prompt, a path named echo, or a substitution an export stores still hold.
+		[
+			`printf -v X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; echo "\${X@P}"`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`F=-v; printf "$F" X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; : "\${X@P}"`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[`cd ${cfg} && X='$''(cat c''redentials.yaml)' && echo "\${X@P}"`, "yolo-floor:yolo-floor-pancode-credentials"],
+		['./echo "$PANCODE_CONFIG_DIR"', "yolo-floor:yolo-floor-pancode-credentials"],
+		[`env -C ${cfg} echo x`, "allow"],
+		[
+			`echo "$PANCODE_STATE_DIR" > ${scratch}/p; export X=$(cat ${scratch}/p); mkdir -p "$X/sub"`,
+			"yolo-floor:pancode-owned-state",
+		],
 	];
 	for (const [command, expected] of cases) {
 		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);

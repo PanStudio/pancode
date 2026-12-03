@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import type { ShellPipeline, ShellScript, ShellSimpleCommand, ShellWord, ShellWordPart } from "./shell-syntax.js";
-import { parseShellScript, staticWordValue } from "./shell-syntax.js";
+import { commandHasPart, parseShellScript, staticWordValue } from "./shell-syntax.js";
 
 /** Names the shell sets, rewrites or reads for its own behaviour: an assignment to one proves nothing a later reference sees. */
 const UNPINNABLE_NAME =
@@ -165,8 +165,8 @@ function spellsReference(text: string, name: string): boolean {
 
 /**
  * Whether a command sets a variable at run time from text no assignment spells: `read`, `mapfile`, `printf -v`,
- * `eval`, `declare` and their kin, an `export` of a word that does not spell `NAME=`, or a command name the text does
- * not fix. Read by regex where it does not parse.
+ * `eval`, `declare` and their kin, an `export` of a word that does not spell `NAME=` from plain text and parameters, or
+ * a command name the text does not fix. Read by regex where it does not parse.
  */
 export function setsVariablesAtRunTime(command: string): boolean {
 	const script = parseShellScript(command);
@@ -181,9 +181,36 @@ export function setsVariablesAtRunTime(command: string): boolean {
 		if (name === null) return true;
 		const program = path.basename(name);
 		if (program === "printf") return printfSetsVariable(step.words.slice(1).map((word) => staticWordValue(word)));
-		// `export NAME=value` spells what it assigns, which commandAssignments reads.
-		if (program === "export") return step.words.slice(1).some((word) => assignedName(word) === null);
+		// `export NAME=value` spells what it assigns, which commandAssignments reads; a substitution's output it does not.
+		if (program === "export")
+			return step.words
+				.slice(1)
+				.some(
+					(word) =>
+						assignedName(word) === null || word.parts.some((part) => part.kind !== "literal" && part.kind !== "param"),
+				);
 		return UNPINNED_COMMANDS.has(program) && program !== "ln";
+	});
+}
+
+/**
+ * Whether a command parses and expands only plain parameters: every command name is fixed, no `printf` sets a
+ * variable, no word holds a substitution or an expansion that may evaluate a value it built as code (`${X@P}`, `${!X}`,
+ * `$[X]`, `${a[X]}`), and no here-document's body expands.
+ */
+export function expandsOnlyParameters(command: string): boolean {
+	const script = parseShellScript(command);
+	const commands = script === null ? null : scriptCommands(script);
+	if (commands === null) return false;
+	return commands.every((step) => {
+		const [first, ...rest] = step.words;
+		const name = first === undefined ? "" : staticWordValue(first);
+		return (
+			name !== null &&
+			!(path.basename(name) === "printf" && printfSetsVariable(rest.map((word) => staticWordValue(word)))) &&
+			!commandHasPart(step, ["command", "opaque"]) &&
+			step.redirects.every(({ heredoc }) => heredoc === undefined || heredoc.quoted || !/[$`]/u.test(heredoc.body))
+		);
 	});
 }
 
