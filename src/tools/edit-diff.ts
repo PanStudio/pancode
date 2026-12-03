@@ -417,20 +417,20 @@ function findIndentationRelaxedMatch(
 	const match = matches[0];
 	if (!match) return { found: false, index: -1, matchLength: 0, newText, occurrences: 0 };
 	const oldIndent = leadingWhitespace(oldSequence.lines[0] ?? "");
-	const matchLines =
-		matches.length > 1
-			? linesAtIndexes(
-					content,
-					matches.map((m) => m.index),
-				)
-			: undefined;
 	return {
 		found: true,
 		index: match.index,
 		matchLength: match.matchLength,
 		newText: applyIndentDelta(newText, oldIndent, match.matchedIndent),
 		occurrences: matches.length,
-		...(matchLines ? { matchLines } : {}),
+		...(matches.length > 1
+			? {
+					matchLines: linesAtIndexes(
+						content,
+						matches.map((m) => m.index),
+					),
+				}
+			: {}),
 	};
 }
 
@@ -512,10 +512,9 @@ function duplicateError(
 	occurrences: number,
 	matchLines?: readonly number[],
 ): Error {
-	const atLines =
-		matchLines && matchLines.length > 0
-			? ` at lines ${matchLines.slice(0, MAX_DUPLICATE_LINES).join(", ")}${matchLines.length > MAX_DUPLICATE_LINES ? " and more" : ""}`
-			: "";
+	const atLines = matchLines?.length
+		? ` at lines ${matchLines.slice(0, MAX_DUPLICATE_LINES).join(", ")}${matchLines.length > MAX_DUPLICATE_LINES ? " and more" : ""}`
+		: "";
 	if (totalEdits === 1) {
 		return new Error(
 			`Found ${occurrences} occurrences of the text in ${path}${atLines}. The text must be unique. Please provide more context to make it unique.`,
