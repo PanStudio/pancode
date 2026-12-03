@@ -155,7 +155,7 @@ function observedCheckIdentity(command: string, base: string, cwd: string): stri
 }
 
 /**
- * Action classes whose successful calls write only paths their own arguments
+ * Action classes whose calls write only paths their own arguments
  * name. `read` covers the observe, retrieve, interact, and orchestrate-bookkeeping
  * tools, none of which touch a source-workspace file: `git` is a closed
  * status/diff/log surface, and `tasks`, `ledger`, and `context` write PanCode's own
@@ -166,7 +166,7 @@ function observedCheckIdentity(command: string, base: string, cwd: string): stri
 const ENUMERABLE_ACTION_CLASSES: ReadonlySet<string> = new Set(["read", "write"]);
 
 /**
- * Whether a successful call to this tool can mutate a path its own recorded
+ * Whether an allowed call to this tool (even one that failed) can mutate a path its own recorded
  * arguments do not name.
  *
  * Asked of the classifier rather than of a hand-written list, because
