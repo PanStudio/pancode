@@ -120,6 +120,61 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 	}
 }
 
+export interface CleanCommitCheckout {
+	canonicalRoot: string;
+	path: string;
+	shellSandbox?: MainSandboxPolicy;
+	env?: Record<string, string>;
+}
+
+/**
+ * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, share project dependencies,
+ * build `hostVerificationSandbox(settings, ...)`, run `fn`, and always remove the checkout afterward.
+ */
+export async function withCleanCommitCheckout<T>(
+	options: {
+		root: string;
+		commit: string;
+		settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
+		baseline?: string;
+		restorePaths?: ReadonlyArray<string>;
+	},
+	fn: (checkout: CleanCommitCheckout) => Promise<T>,
+): Promise<T> {
+	const canonicalRoot = realpathSync(options.root);
+	const parent = diskWorktreeParent(canonicalRoot);
+	makeDirectorySync(parent, 0o700);
+	const checkoutPath = join(parent, `measure-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`);
+	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
+		throw new Error("measurement checkout path escapes worktree root");
+	}
+	git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
+	try {
+		if (options.baseline !== undefined && options.restorePaths !== undefined && options.restorePaths.length > 0) {
+			git(checkoutPath, ["checkout", options.baseline, "--", ...options.restorePaths]);
+		}
+		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
+		const baseSandbox = hostVerificationSandbox(options.settings, { path: checkoutPath, root: canonicalRoot });
+		const shellSandbox: MainSandboxPolicy | undefined =
+			baseSandbox === undefined || sharedDeps.readOnlyRoots.length === 0
+				? baseSandbox
+				: {
+						...baseSandbox,
+						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
+						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
+					};
+		const env = sharedDeps.sharedVenv ? sharedVenvEnv() : undefined;
+		return await fn({
+			canonicalRoot,
+			path: checkoutPath,
+			...(shellSandbox !== undefined ? { shellSandbox } : {}),
+			...(env !== undefined ? { env } : {}),
+		});
+	} finally {
+		removeCleanCheckout(canonicalRoot, checkoutPath);
+	}
+}
+
 /**
  * Measure `commit` in a clean, detached scratch checkout under `hostVerificationSandbox(settings, ...)`,
  * ruling out any commit whose diff from `baseline` modifies the check's own files and restoring those files
@@ -141,40 +196,20 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
-	const parent = diskWorktreeParent(canonicalRoot);
-	makeDirectorySync(parent, 0o700);
-	const checkoutPath = join(parent, `measure-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`);
-	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
-		return { ok: false, ran: false, reason: "measurement checkout path escapes worktree root" };
-	}
-	git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, commit]);
-	try {
-		if (ownPaths.baselinePaths.length > 0) {
-			git(checkoutPath, ["checkout", baseline, "--", ...ownPaths.baselinePaths]);
-		}
-		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
-		const baseSandbox = hostVerificationSandbox(settings, { path: checkoutPath, root: canonicalRoot });
-		const effectiveSandbox: MainSandboxPolicy | undefined =
-			baseSandbox === undefined || sharedDeps.readOnlyRoots.length === 0
-				? baseSandbox
-				: {
-						...baseSandbox,
-						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
-						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
-					};
-		const env = sharedDeps.sharedVenv ? sharedVenvEnv() : undefined;
-		const execCommand = remapCheckCommand(canonicalRoot, checkoutPath, check.command);
-		return await measureDeclaredCheck({
-			cwd: checkoutPath,
-			check,
-			...(execCommand !== undefined ? { execCommand } : {}),
-			metric,
-			commit,
-			...(signal !== undefined ? { signal } : {}),
-			...(effectiveSandbox !== undefined ? { shellSandbox: effectiveSandbox } : {}),
-			...(env !== undefined ? { env } : {}),
-		});
-	} finally {
-		removeCleanCheckout(canonicalRoot, checkoutPath);
-	}
+	return await withCleanCommitCheckout(
+		{ root: canonicalRoot, commit, settings, baseline, restorePaths: ownPaths.baselinePaths },
+		async (checkout) => {
+			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
+			return await measureDeclaredCheck({
+				cwd: checkout.path,
+				check,
+				...(execCommand !== undefined ? { execCommand } : {}),
+				metric,
+				commit,
+				...(signal !== undefined ? { signal } : {}),
+				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+				...(checkout.env !== undefined ? { env: checkout.env } : {}),
+			});
+		},
+	);
 }

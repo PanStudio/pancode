@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -418,14 +418,25 @@ function envelopeLimitsFor(
 	};
 }
 
+function hasLocalBranch(gitCwd: string, branch: string): boolean {
+	try {
+		git(gitCwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
 async function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
 	select?: DispatchCompeteSelect,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return;
+	const settingsByRoot = new Map<string, ReturnType<typeof readLayeredSettings>["settings"]>();
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
@@ -455,12 +466,19 @@ async function recordBatchWorktreeSubmissions(
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {
-				const measureCwd = existsSync(worktree.path) ? worktree.path : gitCwd;
-				const shellSandbox = hostVerificationSandbox(
-					undefined,
-					worktree.root !== undefined && existsSync(worktree.root) ? { path: measureCwd, root: worktree.root } : measureCwd,
-				);
-				check = await measureSubmissionSelect(measureCwd, select, commit, shellSandbox);
+				let settings = settingsByRoot.get(gitCwd);
+				if (settings === undefined) {
+					settings = readLayeredSettings(gitCwd).settings;
+					settingsByRoot.set(gitCwd, settings);
+				}
+				check = await measureSubmissionSelect({
+					root: gitCwd,
+					select,
+					commit,
+					baseline: base,
+					settings,
+					...(signal === undefined ? {} : { signal }),
+				});
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
@@ -470,7 +488,7 @@ async function recordBatchWorktreeSubmissions(
 					base,
 					run: run.receipt.runId,
 					end: end.entry,
-					retention: "branch",
+					retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
 					seen: end.seen ?? 0,
 					patch: facts.patch,
 					hunks: facts.hunks,
@@ -622,7 +640,7 @@ export async function runBatch(
 				},
 			),
 		);
-		await recordBatchWorktreeSubmissions(board, runs, select);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -692,7 +710,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		await recordBatchWorktreeSubmissions(board, runs, select);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,

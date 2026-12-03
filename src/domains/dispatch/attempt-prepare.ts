@@ -173,6 +173,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(req.resolvedVerification === undefined ? {} : { resolvedVerification: req.resolvedVerification }),
 					...(req.submissionSelect === undefined ? {} : { select: req.submissionSelect }),
 					settings: lifecycle.settings,
+					...(attempt.preparation?.signal === undefined ? {} : { signal: attempt.preparation.signal }),
 				});
 			}
 			return proposeFromSeat(seat, proposal, carried ?? undefined, lifecycle.cwd);

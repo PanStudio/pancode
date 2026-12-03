@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { Value } from "typebox/value";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -832,6 +833,198 @@ it("compete with select rules out a candidate that rewrites the scoring script a
 		strictEqual(c2?.winner, true);
 		strictEqual(git(root, "worktree", "list", "--porcelain").split("worktree ").length - 1, 1);
 	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("parallel worktree batch with select measures each member commit cleanly, records truthful retention, and applies layered sandbox settings", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-batch-select-clean-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	const previousCwd = process.cwd();
+	const previousApiKey = process.env.OPENAI_API_KEY;
+	process.env.OPENAI_API_KEY = "sk-test-must-be-scrubbed-by-layered-settings";
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Batch Select Contract");
+	git(root, "config", "user.email", "batch@example.invalid");
+	const sandboxBackend = sandboxAvailability().backend;
+	writeFileSync(join(root, "a.txt"), "0\n");
+	writeFileSync(join(root, "b.txt"), "0\n");
+	writeFileSync(
+		join(root, "score.js"),
+		[
+			"const fs = require('node:fs');",
+			...(sandboxBackend !== null
+				? ["if (process.env.OPENAI_API_KEY) { process.stderr.write('secret env leaked\\n'); process.exit(2); }"]
+				: []),
+			"const a = Number(fs.readFileSync('a.txt', 'utf8').trim());",
+			"const b = Number(fs.readFileSync('b.txt', 'utf8').trim());",
+			"const leak = fs.existsSync('uncommitted-leak.txt') ? 100 : 0;",
+			"process.stdout.write(JSON.stringify({ score: a + b + leak }));",
+		].join("\n"),
+	);
+	if (sandboxBackend !== null) {
+		writeFileSync(join(root, ".pancode", "settings.yaml"), "safety:\n  sandbox: required\n");
+	}
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "score.js"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = sandboxBackend !== null ? "required" : "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	// Hold both merge-batch workers until both worktrees are cut from the same baseline commit.
+	let mergeSpawned = 0;
+	let releaseMergeWorkers = () => {};
+	const mergeBarrier = new Promise<void>((resolve) => {
+		releaseMergeWorkers = resolve;
+	});
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const cwd = options?.cwd;
+			ok(cwd);
+			const isA = spec.task.includes("a.txt");
+			const isPreserve = spec.task.includes("preserve-leak");
+			const target = isA ? "a.txt" : "b.txt";
+			writeFileSync(join(cwd, target), isPreserve ? "7\n" : isA ? "10\n" : "20\n");
+			if (isPreserve) {
+				// Unattributed extra file left uncommitted in the preserved worktree must not leak into score.
+				writeFileSync(join(cwd, "uncommitted-leak.txt"), "leak\n");
+			} else {
+				mergeSpawned += 1;
+				if (mergeSpawned === 2) releaseMergeWorkers();
+			}
+			const ready = isPreserve ? Promise.resolve() : mergeBarrier;
+			return {
+				pid: null,
+				promise: ready.then(() => ({ exitCode: 0, signal: null })),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					await ready;
+					yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: target } };
+					yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+					yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: [target],
+								validations: [],
+							}),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const tool = createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "yolo",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+		});
+		// Part 1: default apply="merge" cleans up both worktrees and branches before settlement;
+		// each member must be measured on its own commit (10 and 20, never the merged main checkout's 30)
+		// and record truthful retention="unreferenced".
+		const mergedResult = await withTelemetryContext(
+			{ sessionId: "batch-select-merge", agent: { role: "main", id: "batch-select-merge" } },
+			() =>
+				tool.run({
+					mode: "parallel",
+					select: { check: "score", metric: "score", direction: "min" },
+					tasks: [
+						{
+							agent: "coder",
+							task: "Set a.txt to 10.",
+							worktree: true,
+							intent: { write_roots: ["a.txt"] },
+							cwd: root,
+						},
+						{
+							agent: "coder",
+							task: "Set b.txt to 20.",
+							worktree: true,
+							intent: { write_roots: ["b.txt"] },
+							cwd: root,
+						},
+					],
+				}),
+		);
+		strictEqual(mergedResult.kind, "ok", JSON.stringify(mergedResult));
+		strictEqual(readFileSync(join(root, "a.txt"), "utf8"), "10\n");
+		strictEqual(readFileSync(join(root, "b.txt"), "utf8"), "20\n");
+		const mergeFold = foldLedger(readAgentLedgerFiles("batch-select-merge").entries);
+		const mergeSubs = mergeFold.collectives.flatMap((c) => c.board.submissions ?? []);
+		strictEqual(mergeSubs.length, 2);
+		deepStrictEqual(
+			mergeSubs.map((s) => s.check?.value).sort((x, y) => (x ?? 0) - (y ?? 0)),
+			[10, 20],
+		);
+		deepStrictEqual(
+			mergeSubs.map((s) => s.retention),
+			["unreferenced", "unreferenced"],
+		);
+
+		// Part 2: apply="preserve" keeps the branch (retention="branch") and measures only the committed tree
+		// without leaking uncommitted files in the preserved worktree.
+		const preservedResult = await withTelemetryContext(
+			{ sessionId: "batch-select-preserve", agent: { role: "main", id: "batch-select-preserve" } },
+			() =>
+				tool.run({
+					mode: "parallel",
+					select: { check: "score", metric: "score", direction: "min" },
+					tasks: [
+						{
+							agent: "coder",
+							task: "Set a.txt to 7 (preserve-leak).",
+							worktree: true,
+							apply: "preserve",
+							intent: { write_roots: ["a.txt"] },
+							cwd: root,
+						},
+					],
+				}),
+		);
+		strictEqual(preservedResult.kind, "ok", JSON.stringify(preservedResult));
+		const preserveFold = foldLedger(readAgentLedgerFiles("batch-select-preserve").entries);
+		const preserveSubs = preserveFold.collectives.flatMap((c) => c.board.submissions ?? []);
+		strictEqual(preserveSubs.length, 1);
+		// Operator checkout had a=10, b=20; preserved commit changed a=7 on top of b=20 -> score=27 (not 127).
+		strictEqual(preserveSubs[0]?.check?.value, 27);
+		strictEqual(preserveSubs[0]?.retention, "branch");
+	} finally {
+		if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+		else process.env.OPENAI_API_KEY = previousApiKey;
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
 		env.restore();
