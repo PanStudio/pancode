@@ -49,9 +49,8 @@ export function runGuardScenario(
 	options: Omit<CreateLoopGuardRegistrationOptions, "safety">,
 	calls: ReadonlyArray<GuardCall>,
 ): { admitted: boolean[]; reasons: string[] } {
-	const start = Date.now();
-	let waited = 0;
-	const guard = createLoopGuardRegistration({ safety: loopSafety(), now: () => start + waited, ...options });
+	let clock = Date.now();
+	const guard = createLoopGuardRegistration({ safety: loopSafety(), now: () => clock, ...options });
 	const admitted: boolean[] = [];
 	const reasons: string[] = [];
 	const traitsOf = (call: GuardCall) =>
@@ -84,7 +83,7 @@ export function runGuardScenario(
 		while (batch !== undefined && end < calls.length && calls[end]?.batch === batch) end++;
 		const round = calls.slice(start, end);
 		const verdicts = round.map((call) => {
-			waited += call.waitMs ?? 0;
+			clock += call.waitMs ?? 0;
 			const block = guard
 				.evaluate({
 					...base(call),
