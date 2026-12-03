@@ -338,11 +338,14 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 		};
 	};
 
+	const clearPendingUsage = (): void => {
+		if (pendingUsage === null) return;
+		clearImmediate(pendingUsage);
+		pendingUsage = null;
+	};
+
 	const flushUsage = (emit: boolean): void => {
-		if (pendingUsage !== null) {
-			clearImmediate(pendingUsage);
-			pendingUsage = null;
-		}
+		clearPendingUsage();
 		const frame = usageFrame();
 		if (frame === null) return;
 		const signature = usageSignatureOf(frame);
@@ -467,10 +470,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			accountingRevision = revision;
 			return;
 		}
-		pendingUsage = setImmediate(() => {
-			pendingUsage = null;
-			flushUsage(true);
-		});
+		scheduleUsage();
 	});
 
 	return {
@@ -485,16 +485,9 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 		turnStarted(started) {
 			turn = started;
 		},
-		modelResponded() {
-			// The chat reconciles its context snapshot in its own message_end
-			// listener; reading after the burst sees that and folds several
-			// responses landing in one tick into one frame.
-			scheduleUsage();
-		},
-		contextFolded() {
-			// The fold publishes its view after the event, in the same tick.
-			scheduleUsage();
-		},
+		// Both reconcile/publish on the same tick, so scheduling coalesces bursts into one frame.
+		modelResponded: scheduleUsage,
+		contextFolded: scheduleUsage,
 		toolSettled(mayWrite) {
 			flushPlan(true);
 			if (mayWrite) void refreshWorkspace();
@@ -537,10 +530,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			return workspaceView;
 		},
 		reset() {
-			if (pendingUsage !== null) {
-				clearImmediate(pendingUsage);
-				pendingUsage = null;
-			}
+			clearPendingUsage();
 			usageSignature = null;
 			accountingSignature = null;
 			accountingRevision = undefined;
@@ -554,8 +544,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			disposed = true;
 			for (const waiter of foldWaiters) waiter.release();
 			unsubscribeUsage?.();
-			if (pendingUsage !== null) clearImmediate(pendingUsage);
-			pendingUsage = null;
+			clearPendingUsage();
 		},
 	};
 }

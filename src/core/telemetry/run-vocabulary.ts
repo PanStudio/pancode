@@ -139,6 +139,7 @@ export type HostCheckNotRunReason = (typeof HOST_CHECK_NOT_RUN_REASONS)[number];
 export const VALIDATION_GROUNDING_BASES = [
 	"grounded",
 	"no-command-executed",
+	"stale-after-edit",
 	"unmatched-command",
 	"unattributable-status",
 	"unobserved-lane",

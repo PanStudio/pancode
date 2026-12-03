@@ -60,6 +60,10 @@ export interface AttemptLedgerSeat {
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
 
+/**
+ * Assign the attempt its seat, or take the held one while it is unended. A ledger that cannot be opened leaves the run
+ * without one rather than failing it.
+ */
 export async function seatAttempt(
 	ref: LedgerSeatRef,
 	board = true,

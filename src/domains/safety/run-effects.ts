@@ -177,6 +177,12 @@ export interface CheckFreshness {
 	tools: ReadonlySet<string>;
 	/** Passing `verify` calls that ran on the final tree: the check id and the command it resolved to (bt-9). */
 	verifyRuns: ReadonlyArray<{ check: string; command: string }>;
+	/** Attributable verification commands that ran on the final tree (264b). */
+	verificationCommands: ReadonlySet<string>;
+	/** Passing `verify` calls invalidated by a later edit, with the paths edited after them (264). */
+	staleVerifyRuns?: ReadonlyArray<{ check: string; command: string; editedAfter: ReadonlyArray<string> }>;
+	/** Attributable verification commands invalidated by a later edit, with the paths edited after them (264b). */
+	staleVerificationCommands?: ReadonlyArray<{ command: string; editedAfter: ReadonlyArray<string> }>;
 	/** True once a workspace mutation retired a pass the run had recorded, so some check did run and pass (bt-c17a c). */
 	passRetired?: boolean;
 }
@@ -659,7 +665,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const toolsRanAt = new Map<string, number>();
 	const verifyCallsRanAt = new Map<string, number>();
 	const passedVerifyRuns = new Map<string, { check: string; command: string; revision: number }>();
+	const mutationPathsByRevision = new Map<number, string[]>();
 	const verificationCommands = new Set<string>();
+	const verificationCommandRevisions = new Map<string, number>();
 	const unattributableVerificationCommands = new Set<string>();
 	const checkingCalls = new Map<string, "ok" | "error" | "blocked" | null>();
 	const writeRecordDowngrades = new Map<string, WriteRecordDowngrade>();
@@ -772,6 +780,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				outputTarget.changed(reading.changedPaths);
 				if (validationCommands.size > 0 || [...checkOutcomes.values()].some(Boolean)) passRetired = true;
 				mutationRevision += 1;
+				mutationPathsByRevision.set(mutationRevision, [
+					...(reading.changedPaths.length > 0 ? reading.changedPaths : reading.paths),
+				]);
 				validationOutcomes.clear();
 				checkOutcomes.clear();
 				outcomeSequence.clear();
@@ -878,21 +889,28 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
+			const checkedRevision = (call?.revision ?? effects.mutationRevision) + (checkedAfterOwnMutation ? 1 : 0);
+			const recordVerificationCommand = (cmd: string): void => {
+				verificationCommands.add(cmd);
+				const prev = verificationCommandRevisions.get(cmd);
+				if (prev === undefined || checkedRevision > prev) verificationCommandRevisions.set(cmd, checkedRevision);
+			};
 			if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
 				const split = splitGroundingBashChecks(reading.shellCommand, statusAttributable());
-				for (const cmd of split.attributable) verificationCommands.add(cmd);
+				for (const cmd of split.attributable) recordVerificationCommand(cmd);
 				for (const cmd of split.unattributable) unattributableVerificationCommands.add(cmd);
 			} else if (effects.verificationCommand !== null) {
-				(statusAttributable() ? verificationCommands : unattributableVerificationCommands).add(effects.verificationCommand);
+				if (statusAttributable()) recordVerificationCommand(effects.verificationCommand);
+				else unattributableVerificationCommands.add(effects.verificationCommand);
 			}
 			if (effects.tool === ToolNames.Verify) {
-				verificationCommands.add("tool:verify");
+				recordVerificationCommand("tool:verify");
 				// The check ran its resolved command, so that command grounds as the same text run through bash would.
 				const ran =
 					reading.shellCommand === null || effects.outcome === "blocked" || effects.outcome === "error"
 						? null
 						: validationCommandOf(ToolNames.Bash, { command: reading.shellCommand }, "grounding");
-				if (ran !== null) verificationCommands.add(ran);
+				if (ran !== null) recordVerificationCommand(ran);
 				if (
 					effects.proofCheck !== null &&
 					effects.proofCheck.length > 0 &&
@@ -958,6 +976,20 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 		checkFreshness() {
 			const current = (ranAt: ReadonlyMap<string, number>) =>
 				new Set([...ranAt].filter(([, revision]) => revision === mutationRevision).map(([key]) => key));
+			const editedAfter = (revision: number): string[] => {
+				const edited = new Set<string>();
+				for (const [rev, paths] of mutationPathsByRevision) {
+					if (rev <= revision) continue;
+					for (const p of paths) edited.add((path.relative(cwd, p) || p).replace(/\\/gu, "/"));
+				}
+				return [...edited].sort();
+			};
+			const staleVerifyRuns = [...passedVerifyRuns.values()]
+				.filter((run) => run.revision < mutationRevision)
+				.map(({ check, command, revision }) => ({ check, command, editedAfter: editedAfter(revision) }));
+			const staleVerificationCommands = [...verificationCommandRevisions]
+				.filter(([command, revision]) => command !== "tool:verify" && revision < mutationRevision)
+				.map(([command, revision]) => ({ command, editedAfter: editedAfter(revision) }));
 			return {
 				mutationObserved: mutationRevision > 0,
 				passRetired,
@@ -966,6 +998,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				verifyRuns: [...passedVerifyRuns.values()]
 					.filter((run) => run.revision === mutationRevision)
 					.map(({ check, command }) => ({ check, command })),
+				verificationCommands: current(verificationCommandRevisions),
+				...(staleVerifyRuns.length > 0 ? { staleVerifyRuns } : {}),
+				...(staleVerificationCommands.length > 0 ? { staleVerificationCommands } : {}),
 			};
 		},
 	};

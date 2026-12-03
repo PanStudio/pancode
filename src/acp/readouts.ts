@@ -204,11 +204,8 @@ export function createAcpReadoutsEmitter(options: AcpReadoutsEmitterOptions): Ac
 			const type = fields.type;
 			timing.record(fields as Parameters<typeof timing.record>[0], options.now());
 			const assistant = record(fields.message)?.role === "assistant";
-			if (type === "agent_start") {
-				live = true;
-				flowing = false;
-			} else if (type === "agent_end") {
-				live = false;
+			if (type === "agent_start" || type === "agent_end") {
+				live = type === "agent_start";
 				flowing = false;
 			} else if (type === "message_update" && hasAssistantGenerationDelta(fields.assistantMessageEvent)) {
 				flowing = true;

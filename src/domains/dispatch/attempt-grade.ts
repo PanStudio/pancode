@@ -282,6 +282,7 @@ export async function gradeAttemptResult(
 	// whether *any* command ran rather than the named one. A claim with
 	// no matching execution is not correctness evidence, so it seals
 	// unmeasured and says which claim it was.
+	const freshness = runEffects.checkFreshness();
 	const groundingInput: ValidationGroundingInput = {
 		contractKind: appliedResultContract?.kind ?? null,
 		output: finalText,
@@ -291,10 +292,14 @@ export async function gradeAttemptResult(
 		// false-confidence defect pointed the other way. The strict set
 		// stays where a match opens a gate, in the result contract's
 		// measured judgement above.
-		executedCommands: observedRunEffects.verificationCommands,
+		// Only checks on the final tree ground a passing claim; earlier checks stay in snapshot().verificationCommands
+		// for history readers and surface as stale-after-edit when a later mutation invalidated them (264, 264b).
+		executedCommands: freshness.verificationCommands,
 		unattributableCommands: observedRunEffects.unattributableVerificationCommands,
 		// Only verify runs on the final tree ground a claim by check id or resolved command (bt-9, bt-27c).
-		verifyRuns: runEffects.checkFreshness().verifyRuns,
+		verifyRuns: freshness.verifyRuns,
+		...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
+		...(freshness.staleVerificationCommands !== undefined ? { staleCommands: freshness.staleVerificationCommands } : {}),
 		executedCheckingCalls: countCheckingCalls(toolStats, verifyCalls.calls),
 		toolLaneObserved: gradeContract.toolLaneObserved,
 		// The worker derived the same gates from the same task text.
@@ -352,8 +357,8 @@ export async function gradeAttemptResult(
 		gateVerdict: gateVerdictFactsOf(appliedResultContract, finalText, (claim) =>
 			groundGateCheck(
 				{
-					executedCommands: observedRunEffects.verificationCommands,
-					verifyRuns: runEffects.checkFreshness().verifyRuns,
+					executedCommands: freshness.verificationCommands,
+					verifyRuns: freshness.verifyRuns,
 				},
 				claim,
 			),

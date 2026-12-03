@@ -15,7 +15,7 @@ import { endAttemptSeat } from "./attempt-ledger.js";
 import type { FinalizingAttempt, LandedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteDecision } from "./bundle-support.js";
-import { changedCheckoutPaths } from "./checkout-changes.js";
+import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
 	classifyFailure,
@@ -32,6 +32,7 @@ import { emitTerminalDispatchEvent, sealTaskWorktreeReceipt } from "./run-finish
 import { idleBuilderOutcome } from "./run-outcome-detail.js";
 import { settleRunResult } from "./run-settlement.js";
 import type { RunEnvelope } from "./types.js";
+import { cloneValidationGrounding } from "./validation-grounding.js";
 import type { WriteBoundaryAttributionDowngrade } from "./write-boundary.js";
 import { recordedLimitationsFromEntries } from "./write-root-requests.js";
 
@@ -119,7 +120,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		capturedOutput,
 		steering,
 		sealedResultContractFact,
-		validationGrounding === null ? null : { ...validationGrounding, ungrounded: [...validationGrounding.ungrounded] },
+		validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),
 	);
 	receiptDraft.verdict = runVerdict;
 	// What the run's limitation calls recorded, which its own report can leave out (row 371).
@@ -132,7 +133,15 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		if (checkoutAfter !== null && checkoutAfter.root === checkoutBaseline.root) {
 			receiptDraft.checkoutChanges = {
 				cwd: checkoutBaseline.root,
-				changedPaths: changedCheckoutPaths(checkoutBaseline, checkoutAfter),
+				changedPaths: scopeCheckoutChangedPaths({
+					root: checkoutBaseline.root,
+					changedPaths: changedCheckoutPaths(checkoutBaseline, checkoutAfter),
+					cwd: lifecycle.cwd,
+					runtimeKind: lifecycle.runtimeKind,
+					writeRecordComplete: observedRunEffects.writeRecordComplete,
+					mutatedPaths: observedRunEffects.mutatedPaths,
+					...(req.intent?.writeRoots !== undefined ? { writeRoots: req.intent.writeRoots } : {}),
+				}),
 				attribution: "observed-delta",
 			};
 		}

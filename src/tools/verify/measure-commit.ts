@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { isAbsolute, join, posix, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -230,10 +230,10 @@ async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string):
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 	} catch {
-		// Fall back to direct removal and prune when git worktree remove fails after an aborted or partial checkout.
+		// Fall back to direct removal then retry targeted deregistration on the now-missing path; never run a global prune.
 		await rm(checkoutPath, { recursive: true, force: true });
 		try {
-			await gitAsync(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 		} catch {
 			// Best-effort cleanup; preserve the caller's measurement outcome.
 		}
@@ -242,7 +242,14 @@ async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string):
 
 const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
 
-/** Remove stale `measure-*` scratch checkouts left behind by dead processes on this host. */
+function isStaleMeasureName(name: string): boolean {
+	const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
+	if (match === null || match[1] !== HOST_TAG) return false;
+	const ownerPid = Number.parseInt(match[2] as string, 10);
+	return ownerPid !== process.pid && !processAlive(ownerPid);
+}
+
+/** Remove stale `measure-*` scratch checkouts and prunable registrations left behind by dead processes on this host. */
 async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
 	let entries: string[];
 	try {
@@ -251,13 +258,35 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 		return;
 	}
 	for (const name of entries) {
-		const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
-		if (match === null || match[1] !== HOST_TAG) continue;
-		const ownerPid = Number.parseInt(match[2] as string, 10);
-		if (ownerPid === process.pid || processAlive(ownerPid)) continue;
+		if (!isStaleMeasureName(name)) continue;
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
 		await removeCleanCheckout(canonicalRoot, target);
+	}
+	try {
+		const canonicalParent = realpathSync(parent);
+		const porcelain = await gitAsync(canonicalRoot, ["worktree", "list", "--porcelain"]);
+		for (const stanza of porcelain.split(/\r?\n\r?\n/u)) {
+			const lines = stanza.split(/\r?\n/u);
+			const pathLine = lines.find((line) => line.startsWith("worktree "));
+			if (pathLine === undefined || !lines.some((line) => line === "prunable" || line.startsWith("prunable "))) continue;
+			const worktreePath = pathLine.slice("worktree ".length);
+			if (!isStaleMeasureName(basename(worktreePath))) continue;
+			let entryParent: string;
+			try {
+				entryParent = realpathSync(dirname(worktreePath));
+			} catch {
+				continue;
+			}
+			if (entryParent !== canonicalParent) continue;
+			try {
+				await gitAsync(canonicalRoot, ["worktree", "remove", "--force", worktreePath]);
+			} catch {
+				// Best-effort deregistration of one stale scratch worktree; never run a global prune.
+			}
+		}
+	} catch {
+		// Best-effort sweep of prunable scratch registrations.
 	}
 }
 
