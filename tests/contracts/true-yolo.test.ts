@@ -2783,6 +2783,25 @@ test("yolo and credential floors honor exported TMPDIR and non-leading pins with
 			`export PANCODE_CONFIG_DIR=${basename(cfg)}; popd; rm -rf "$PANCODE_CONFIG_DIR/x"`,
 			"yolo-floor:pancode-owned-state",
 		],
+		// Printing PanCode's variables reads and writes nothing, and a literal `export NAME=value` spells what it assigns;
+		// a printf option, a format the text does not fix, a reader the printed words reach, or a write still hold (311, 312).
+		[
+			`export TMPDIR=${scratch}/rv; mkdir -p "$TMPDIR" && git checkout --detach main && git merge --no-edit v097; printf '%s %s\\n' "$XDG_CONFIG_HOME" "$PANCODE_HOME"`,
+			"allow",
+		],
+		[`export TMPDIR=${scratch}/rv; ln -s a b; printf '%s\\n' "$PANCODE_HOME"; mkdir -p "$TMPDIR"`, "allow"],
+		['printf "%s\\n" "$PANCODE_CONFIG_DIR"', "allow"],
+		['echo "$PANCODE_HOME" $PANCODE_CONFIG_DIR', "allow"],
+		[`cd ${cfg} && echo "$HOME"`, "allow"],
+		[
+			`export TMPDIR=${scratch}/rv; printf -v X "%s" "$PANCODE_STATE_DIR"; mkdir -p "$X/sub"`,
+			"yolo-floor:pancode-owned-state",
+		],
+		[`export TMPDIR=${scratch}/rv; printf "$F" "$PANCODE_HOME"; mkdir -p "$TMPDIR"`, "yolo-floor:pancode-owned-state"],
+		['export X="$PANCODE_STATE_DIR"; mkdir -p "$X/sub"', "yolo-floor:pancode-owned-state"],
+		['printf x > "$PANCODE_CONFIG_DIR/settings.yaml"', "yolo-floor:pancode-owned-state"],
+		['printf "%s\\n" "$PANCODE_CONFIG_DIR" | xargs grep -r token', "yolo-floor:yolo-floor-pancode-credentials"],
+		['echo "$(cat "$PANCODE_CONFIG_DIR/credentials.yaml")"', "yolo-floor:yolo-floor-pancode-credentials"],
 	];
 	for (const [command, expected] of cases) {
 		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);

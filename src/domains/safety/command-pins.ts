@@ -140,6 +140,24 @@ function commandWords(command: ShellSimpleCommand): ShellWord[] {
 	];
 }
 
+/** The `NAME=` or `NAME+=` an assignment word spells in unquoted text, which `export` and its kin assign. */
+function assignedName(word: ShellWord): RegExpExecArray | null {
+	const first = word.parts[0];
+	return first?.kind === "literal" && !first.quoted ? /^([A-Za-z_]\w*)\+?=/u.exec(first.text) : null;
+}
+
+/**
+ * Whether a `printf` may set a variable: its options, the words before its format, hold `-v` or a word the text does
+ * not fix. A word after the format is only printed.
+ */
+function printfSetsVariable(args: ReadonlyArray<string | null>): boolean {
+	for (const arg of args) {
+		if (arg === null || arg.startsWith("-v")) return true;
+		if (arg === "--" || !arg.startsWith("-")) return false;
+	}
+	return false;
+}
+
 /** Whether `text` spells a reference to `name` (`$NAME` or `${NAME...`). */
 function spellsReference(text: string, name: string): boolean {
 	return new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`, "u").test(text);
@@ -147,7 +165,8 @@ function spellsReference(text: string, name: string): boolean {
 
 /**
  * Whether a command sets a variable at run time from text no assignment spells: `read`, `mapfile`, `printf -v`,
- * `eval`, `declare` and their kin, or a command name the text does not fix. Read by regex where it does not parse.
+ * `eval`, `declare` and their kin, an `export` of a word that does not spell `NAME=`, or a command name the text does
+ * not fix. Read by regex where it does not parse.
  */
 export function setsVariablesAtRunTime(command: string): boolean {
 	const script = parseShellScript(command);
@@ -161,7 +180,9 @@ export function setsVariablesAtRunTime(command: string): boolean {
 		const name = staticWordValue(first);
 		if (name === null) return true;
 		const program = path.basename(name);
-		if (program === "printf") return step.words.slice(1).some((word) => staticWordValue(word)?.startsWith("-v") ?? true);
+		if (program === "printf") return printfSetsVariable(step.words.slice(1).map((word) => staticWordValue(word)));
+		// `export NAME=value` spells what it assigns, which commandAssignments reads.
+		if (program === "export") return step.words.slice(1).some((word) => assignedName(word) === null);
 		return UNPINNED_COMMANDS.has(program) && program !== "ln";
 	});
 }
@@ -184,8 +205,7 @@ export function commandAssignments(command: string): Array<{ name: string; text:
 	for (const step of commands) {
 		for (const { name, value } of step.assignments) found.push({ name, text: command.slice(value.start, value.end) });
 		for (const word of step.words.slice(1)) {
-			const first = word.parts[0];
-			const named = first?.kind === "literal" && !first.quoted ? /^([A-Za-z_]\w*)\+?=/u.exec(first.text) : null;
+			const named = assignedName(word);
 			if (named?.[1] !== undefined)
 				found.push({ name: named[1], text: command.slice(word.start + named[0].length, word.end) });
 		}
@@ -261,7 +281,7 @@ function pinsHold(
 			const program = path.basename(name);
 			if (UNPINNED_COMMANDS.has(program)) return false;
 			const args = command.words.slice(1).map((word) => staticWordValue(word, lookup));
-			if (program === "printf" && args.some((arg) => arg === null || arg.startsWith("-v"))) return false;
+			if (program === "printf" && printfSetsVariable(args)) return false;
 			// `cp -s` plants links as `ln -s` does.
 			if (program === "cp" && args.some((arg) => arg === null || /^-[^-]*s|^--symbolic-link$/u.test(arg))) return false;
 			// A dynamic `cd` can move into PanCode's config/state parent, turning a relative pin into a real store path (item 255g).

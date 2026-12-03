@@ -258,10 +258,13 @@ function isDangerousProcGlob(normalized: string): boolean {
 	);
 }
 
-/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-` / `-X`). */
+/**
+ * True when a step only lists names or symlink targets, or prints its own words (never reads file contents, e.g. rejects
+ * `du --files0-from` / `--f` / `--exclude-` / `-X`).
+ */
 function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
 	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-|-[^-]*X)/u.test(arg));
-	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
+	return NAME_LISTERS.has(step.executable) || NON_FILE_READERS.has(step.executable) || step.executable === "readlink";
 }
 
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
@@ -275,21 +278,10 @@ function replaceConfigDirVar(text: string, configDir: string, anchored: boolean)
 }
 
 /** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
-const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set([
-	"grep",
-	"cat",
-	"head",
-	"tail",
-	"wc",
-	"stat",
-	"echo",
-	"printf",
-	"true",
-	"false",
-	":",
-]);
+const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set(["grep", "cat", "head", "tail", "wc", "stat"]);
 
-const NON_FILE_CONFIG_READERS: ReadonlySet<string> = new Set(["echo", "printf", "true", "false", ":"]);
+/** Builtins that print their words or nothing, and read no file or input. */
+const NON_FILE_READERS: ReadonlySet<string> = new Set(["echo", "printf", "true", "false", ":"]);
 
 /**
  * True when a glob pattern carries literal stem characters (so `cred*`, `*cred*`, `c*s.yaml`, `credentials.*` match,
@@ -425,7 +417,6 @@ function unsafeStepInsideConfigDir(
 		if (isSafeListerStep({ executable, args })) continue;
 		if (!SAFE_CONFIG_DIR_READERS.has(executable)) return true;
 		if (args.some((arg) => /[$`]/u.test(arg))) return true;
-		if (NON_FILE_CONFIG_READERS.has(executable)) continue;
 		const operands: string[] = [];
 		let afterEnd = false;
 		let hasExplicitPattern = false;
