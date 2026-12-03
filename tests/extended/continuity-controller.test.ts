@@ -4,7 +4,10 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/st
 import { test } from "node:test";
 import { type AssistantMessage, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { ToolNames } from "../../src/core/tool-names.js";
-import type { ContinuityPersistencePorts } from "../../src/domains/session/continuity/contract.js";
+import {
+	type ContinuityPersistencePorts,
+	HANDOFF_MAX_WINDOW_MS,
+} from "../../src/domains/session/continuity/contract.js";
 import { resolveContinuityProjection } from "../../src/domains/session/continuity/projection.js";
 import { isSessionEntry, type SessionEntry } from "../../src/domains/session/entries.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
@@ -13,6 +16,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import {
 	ContinuityController,
 	type ContinuityReductionHooks,
+	isCancelledBeforeReduction,
 	selfCompactSiblingRefusal,
 } from "../../src/session-control/continuity-controller.js";
 import { resolveAgentTools } from "../../src/tools/agent-tools.js";
@@ -121,6 +125,9 @@ function fixture() {
 		},
 		failFlush: () => {
 			flushFails = true;
+		},
+		advanceClock: (deltaMs: number) => {
+			clock += deltaMs;
 		},
 	};
 }
@@ -477,4 +484,75 @@ test("a self_compact beside a read is refused alone while the read runs, so the 
 	} finally {
 		await registration.close();
 	}
+});
+
+test("pre-delivery cancellation does not block later handoffs, and tool-only continuations survive past 900 s (254)", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	// 1. Operator steer/cancel before reduction starts pauses as operator_cancelled with 0 attempts and does not block
+	//    later self_compact calls; a failed reduction (attemptsSpent >= 1) still requires operator recovery.
+	const f1 = fixture();
+	await f1.controller.request("Cancelled before delivery.", "call-pre-1");
+	await f1.controller.pause();
+	strictEqual(f1.fold()?.phase, "paused");
+	strictEqual(isCancelledBeforeReduction(f1.fold()), true);
+	await f1.controller.request("Fresh handoff after pre-delivery cancel.", "call-pre-2");
+	f1.receipt("call-pre-2");
+	await f1.controller.settle();
+	const adm1 = f1.controller.admission();
+	ok(!adm1.block && adm1.correlationId);
+	const done1 = f1.append("assistant", { text: "Done.", stopReason: "stop", continuityDeliveryId: adm1.correlationId });
+	await f1.controller.response(done1, adm1.correlationId);
+	strictEqual(f1.fold()?.phase, "acknowledged");
+	strictEqual(f1.fold()?.validated, true);
+
+	const fFailedReduce = fixture();
+	fFailedReduce.setReduction(async () => {
+		throw new Error("reduction failed");
+	});
+	await fFailedReduce.controller.request("Fails mid-reduction.", "call-fail-1");
+	fFailedReduce.receipt("call-fail-1");
+	await rejects(fFailedReduce.controller.settle(), /reduction failed/);
+	strictEqual(isCancelledBeforeReduction(fFailedReduce.fold()), false);
+	await rejects(fFailedReduce.controller.request("Must stay blocked.", "call-fail-2"), /operator recovery/);
+
+	// 2. A correlated toolUse response disarms the 900 s automatic deadline so long tool loops stay admitted and
+	//    acknowledge past HANDOFF_MAX_WINDOW_MS; an unanswered delivery still expires at 900 s.
+	const f2 = fixture();
+	await f2.controller.request("Long tool continuation.", "call-long-1");
+	f2.receipt("call-long-1");
+	await f2.controller.settle();
+	const adm2 = f2.controller.admission();
+	ok(!adm2.block && adm2.correlationId);
+	const toolTurn = f2.append("assistant", {
+		text: "Running long build",
+		stopReason: "toolUse",
+		continuityDeliveryId: adm2.correlationId,
+	});
+	await f2.controller.response(toolTurn, adm2.correlationId);
+	strictEqual(f2.fold()?.phase, "delivered");
+	f2.advanceClock(HANDOFF_MAX_WINDOW_MS + 60_000);
+	t.mock.timers.tick(HANDOFF_MAX_WINDOW_MS + 60_000);
+	const admLate = f2.controller.admission();
+	strictEqual(admLate.block, false);
+	strictEqual(!admLate.block ? admLate.correlationId : undefined, adm2.correlationId);
+	f2.append("tool_result", { toolCallId: "build-1", toolName: "bash", isError: false });
+	const finalLate = f2.append("assistant", {
+		text: "Build finished.",
+		stopReason: "stop",
+		continuityDeliveryId: adm2.correlationId,
+	});
+	await f2.controller.response(finalLate, adm2.correlationId);
+	strictEqual(f2.fold()?.phase, "acknowledged");
+	strictEqual(f2.fold()?.validated, true);
+
+	// Unanswered delivery with no toolUse response still expires at HANDOFF_MAX_WINDOW_MS.
+	const f3 = fixture();
+	await f3.controller.request("Hung delivery.", "call-hung-1");
+	f3.receipt("call-hung-1");
+	await f3.controller.settle();
+	f3.advanceClock(HANDOFF_MAX_WINDOW_MS + 1_000);
+	t.mock.timers.tick(HANDOFF_MAX_WINDOW_MS + 1_000);
+	const hungAdm = f3.controller.admission();
+	strictEqual(hungAdm.block, true);
+	match(hungAdm.block ? hungAdm.reason : "", /deadline expired/i);
 });

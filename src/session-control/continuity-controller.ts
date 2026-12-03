@@ -74,6 +74,18 @@ interface ContinuityControllerDeps {
 	id?: () => string;
 }
 
+/** True when a validated handoff was cancelled by the operator before reduction ever began. */
+export function isCancelledBeforeReduction(fold: ContinuityFoldResult | null): boolean {
+	return Boolean(
+		fold?.validated &&
+			fold.phase === "paused" &&
+			fold.state?.event.phase === "paused" &&
+			fold.state.event.reason === "operator_cancelled" &&
+			fold.commit === null &&
+			fold.attemptsSpent === 0,
+	);
+}
+
 interface LiveHandoff {
 	origin: ContinuityOrigin;
 	identity: HandoffIdentity;
@@ -82,6 +94,8 @@ interface LiveHandoff {
 	deadline: number;
 	abort: AbortController;
 	deliveryId?: string;
+	/** Set once a correlated tool-use response proves the model received the delivered handoff. */
+	continuationActive: boolean;
 	uncertain: boolean;
 	deadlineTimer?: ReturnType<typeof setTimeout>;
 }
@@ -118,7 +132,7 @@ export class ContinuityController {
 		live.abort.signal.throwIfAborted();
 		if (this.live !== live || !live.origin.ports.isOriginCurrent()) throw new Error("Handoff ownership changed.");
 		if (live.uncertain) throw new Error("Handoff persistence is unresolved; inspect before recovery.");
-		if (this.now() >= live.deadline) throw new Error("Handoff automatic deadline expired.");
+		if (!live.continuationActive && this.now() >= live.deadline) throw new Error("Handoff automatic deadline expired.");
 	}
 
 	private async persist(
@@ -188,7 +202,7 @@ export class ContinuityController {
 			sessionId: origin.sessionId,
 			nowMs: this.now(),
 		}).current;
-		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged")
+		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged" && !isCancelledBeforeReduction(prior))
 			throw new Error("An earlier handoff requires operator recovery.");
 		const preparedAtMs = this.now();
 		const policy = {
@@ -214,6 +228,7 @@ export class ContinuityController {
 			policy,
 			deadline: policy.automaticDeadlineAtMs,
 			abort: new AbortController(),
+			continuationActive: false,
 			uncertain: false,
 		};
 		this.live = live;
@@ -416,12 +431,35 @@ export class ContinuityController {
 		)
 			return;
 		this.check(live);
+		const entries = this.deps.entries();
 		const evidence = resolveContinuityEvidence({
-			entries: this.deps.entries(),
+			entries,
 			unreadableRecords: 0,
 		}).terminalResponses.find((row) => row.entryId === entryId);
-		if (evidence?.status !== "success") return;
-		await this.transition(live, { phase: "acknowledged", deliveryId: correlationId, terminalResponseEntryId: entryId });
+		if (!evidence) return;
+		if (evidence.status === "empty") {
+			// A correlated tool-use response proves the model received the delivered handoff and is actively
+			// executing tool rounds; disarm the 900 s handoff timer so long tool loops are not aborted.
+			const entry = entries.find((candidate) => candidate.turnId === entryId);
+			const stopReason =
+				entry?.kind === "message" && entry.role === "assistant" && entry.payload && typeof entry.payload === "object"
+					? (entry.payload as { stopReason?: unknown }).stopReason
+					: undefined;
+			if (stopReason === "toolUse") {
+				live.continuationActive = true;
+				if (live.deadlineTimer) {
+					clearTimeout(live.deadlineTimer);
+					delete live.deadlineTimer;
+				}
+			}
+			return;
+		}
+		if (evidence.status !== "success") return;
+		await this.transition(
+			live,
+			{ phase: "acknowledged", deliveryId: correlationId, terminalResponseEntryId: entryId },
+			live.continuationActive,
+		);
 		if (live.deadlineTimer) clearTimeout(live.deadlineTimer);
 		this.live = null;
 	}
@@ -476,6 +514,7 @@ export class ContinuityController {
 				policy: fold.policy,
 				deadline: this.now() + HANDOFF_MAX_WINDOW_MS,
 				abort: new AbortController(),
+				continuationActive: false,
 				uncertain: false,
 			};
 			if (fold.missingCommit) {
@@ -510,6 +549,7 @@ export class ContinuityController {
 			policy: fold.policy,
 			deadline: now + HANDOFF_MAX_WINDOW_MS,
 			abort: new AbortController(),
+			continuationActive: false,
 			uncertain: false,
 		};
 		this.live = live;
