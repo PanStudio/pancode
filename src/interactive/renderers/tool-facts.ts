@@ -254,14 +254,17 @@ function runFactsOf(run: unknown): RunFacts {
 		return stringField(axes, name) ?? (isRecord(nested) ? stringField(nested, "state") : null);
 	};
 	const seal = axis("artifactIntegrity");
+	const grounding = axis("validationGrounding") ?? "";
 	return {
 		agent: stringField(entry, "agentId") ?? "run",
 		origin: "model",
 		outcome,
 		integrity: seal === "verified" ? "verified" : seal === "failed" ? "compromised" : "unverified",
-		// A review's failing verdict is what it found, not a failed validation of the run that gave it.
+		// A succeeded checker's failing check is a finding/caveat, not a failed validation of the checker run.
 		validation:
-			typeof entry.reviewFindings === "number" ? "none" : (RUN_VALIDATION[axis("validationGrounding") ?? ""] ?? "unknown"),
+			(entry.checkerVerdict === true || typeof entry.reviewFindings === "number") && grounding === "failed"
+				? "none"
+				: (RUN_VALIDATION[grounding] ?? "unknown"),
 	};
 }
 

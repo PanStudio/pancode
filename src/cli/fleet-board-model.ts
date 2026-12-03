@@ -554,16 +554,21 @@ function runRecordView(runId: string, stateDir: string): RunRecordView | null {
 	return {
 		outcome: facts.outcome,
 		integrity: integrityInput(integrity?.state),
-		// A review's failing verdict is what it found, not a failed check of its own work.
+		// A succeeded checker's failing check is a finding/caveat, not a failed check of its own work.
 		validationState:
-			facts.reviewFindings !== undefined ? "none" : validationInput(facts.trust?.validationGrounding.state),
+			(facts.checkerVerdict === true || facts.reviewFindings !== undefined) &&
+			facts.trust?.validationGrounding.state === "failed"
+				? "none"
+				: validationInput(facts.trust?.validationGrounding.state),
 		...(facts.outcomeCode !== undefined ? { outcomeCode: facts.outcomeCode } : {}),
 		...(facts.contract !== undefined ? { contract: facts.contract } : {}),
 		...(integrity !== undefined ? { seal: trustStateWord("artifactIntegrity", integrity.state) } : {}),
 		...(facts.trust !== undefined
 			? facts.reviewFindings !== undefined
 				? { validation: reviewFindingsWords(facts.reviewFindings) }
-				: { verdict: trustVerdictWord(facts.trust), validation: validationClause(facts.trust) }
+				: facts.checkerCaveat !== undefined
+					? { validation: facts.checkerCaveat }
+					: { verdict: trustVerdictWord(facts.trust), validation: validationClause(facts.trust) }
 			: {}),
 		...(facts.failureMessage !== undefined ? { failure: facts.failureMessage } : {}),
 

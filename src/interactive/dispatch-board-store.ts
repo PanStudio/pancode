@@ -100,6 +100,8 @@ function toRow(
 		...(entry.trust !== undefined ? { trust: entry.trust } : {}),
 		...(entry.validationFailure !== undefined ? { validationFailure: entry.validationFailure } : {}),
 		...(entry.reviewFindings !== undefined ? { reviewFindings: entry.reviewFindings } : {}),
+		...(entry.checkerVerdict === true ? { checkerVerdict: true as const } : {}),
+		...(entry.checkerCaveat !== undefined ? { checkerCaveat: entry.checkerCaveat } : {}),
 		...(entry.completion !== undefined ? { completion: { ...entry.completion } } : {}),
 		...(entry.rerouteCount !== undefined ? { rerouteCount: entry.rerouteCount } : {}),
 		...(entry.failoverHops !== undefined ? { failoverHops: entry.failoverHops } : {}),

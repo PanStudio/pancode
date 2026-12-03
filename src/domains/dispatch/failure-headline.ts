@@ -248,25 +248,35 @@ export function reviewFindingsWords(found: number): string {
 	return `review found ${found} ${found === 1 ? "issue" : "issues"}`;
 }
 
-/** Whether a completed checker/reviewer run's failing `validationGrounding` is a finding, not a fault of the run (item 237). */
-function isCheckerVerdictExemption(
-	result: Pick<RunResultSummary, "reviewFindings" | "contractKind" | "contract" | "validationFailure">,
-): boolean {
-	if (result.reviewFindings !== undefined) return true;
-	return (
-		(result.contractKind === "review-verdict" || result.contractKind === "verifier-report") &&
-		result.contract === "pass" &&
-		result.validationFailure === undefined
-	);
-}
-
-/** A run's trust record less a review's failing verdict, which is what the review found and no fault of the run. */
+/** A run's trust record less a succeeded checker's failed validationGrounding, which is a finding or caveat, never a failed run. */
 export function trustBesideReviewVerdict(
-	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "contractKind" | "contract" | "validationFailure">,
+	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "checkerVerdict">,
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (result.trust === undefined || !isCheckerVerdictExemption(result)) return result.trust;
+	if (
+		result.trust === undefined ||
+		(result.checkerVerdict !== true && result.reviewFindings === undefined) ||
+		result.trust.validationGrounding.state !== "failed"
+	) {
+		return result.trust;
+	}
 	const { validationGrounding: _verdict, ...rest } = result.trust;
 	return rest;
+}
+
+/** Projected `TrustSummaryProjection` equivalent of `trustBesideReviewVerdict` for board/card/exit surfaces (item 237). */
+export function trustSummaryBesideReviewVerdict<T extends Pick<TrustSummaryProjection, "verdict" | "axes">>(
+	trust: T,
+	result: { checkerVerdict?: true; reviewFindings?: number },
+): T {
+	if (
+		(result.checkerVerdict !== true && result.reviewFindings === undefined) ||
+		trust.axes.validationGrounding !== "failed"
+	) {
+		return trust;
+	}
+	const axes = { ...trust.axes, validationGrounding: "absent" };
+	const anyFailed = Object.values(axes).includes("failed");
+	return { ...trust, axes, verdict: anyFailed ? "compromised" : "unverified" };
 }
 
 /**
@@ -277,15 +287,7 @@ export function trustBesideReviewVerdict(
 export function settledRunCaveat(
 	result: Pick<
 		RunResultSummary,
-		| "outcome"
-		| "trust"
-		| "contract"
-		| "contractKind"
-		| "toolCalls"
-		| "refusedCalls"
-		| "guardedCalls"
-		| "reviewFindings"
-		| "validationFailure"
+		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings" | "checkerVerdict"
 	>,
 	synthesizes = false,
 ): CompletedRunCaveat | null {

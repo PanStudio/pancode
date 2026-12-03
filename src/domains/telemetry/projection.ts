@@ -360,6 +360,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		delete summary.commitPlacement;
 		delete summary.validationFailure;
 		delete summary.reviewFindings;
+		delete summary.checkerVerdict;
+		delete summary.checkerCaveat;
 		delete summary.completion;
 		try {
 			const facts = runReaders.readRunResult?.(summary.runId);
@@ -383,6 +385,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 				summary.trust = runReaders.summarizeTrust(facts.trust);
 			if (facts?.validationFailure !== undefined) summary.validationFailure = facts.validationFailure;
 			if (facts?.reviewFindings !== undefined) summary.reviewFindings = facts.reviewFindings;
+			if (facts?.checkerVerdict === true) summary.checkerVerdict = true;
+			if (facts?.checkerCaveat !== undefined) summary.checkerCaveat = facts.checkerCaveat;
 			if (facts !== null && facts !== undefined) {
 				// The transcript card's rule: a worktree placement's branch, else the task worktree's.
 				const branch = facts.placement?.mode === "worktree" ? facts.placement.branch : facts.taskWorktree?.branch;

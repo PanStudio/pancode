@@ -76,21 +76,14 @@ function isTerminal(row: DispatchBoardRow): boolean {
 	return row.status === "completed" || row.status === "failed" || row.status === "aborted" || row.status === "dead";
 }
 
-function isSucceededChecker(row: DispatchBoardRow): boolean {
-	if (row.status !== "completed" || row.hostVerification === "rejected") return false;
-	if (row.reviewFindings !== undefined) return true;
-	const kind = row.resultContract?.kind;
-	return (
-		(kind === "review-verdict" || kind === "verifier-report") &&
-		row.resultContract?.conformance === "pass" &&
-		row.validationFailure === undefined
-	);
-}
-
 function validationOf(row: DispatchBoardRow): RunValidation {
-	// A checker/reviewer run that succeeded with a conforming verdict did not fail as a run: failing checks it observed are its findings (item 237).
-	if (isSucceededChecker(row)) return "none";
 	if (row.hostVerification === "rejected" || row.validationFailure !== undefined) return "failed";
+	if (
+		(row.checkerVerdict === true || row.reviewFindings !== undefined) &&
+		row.trust?.axes.validationGrounding === "failed"
+	) {
+		return "none";
+	}
 	switch (row.trust?.axes.validationGrounding) {
 		case "validated":
 			return "passed";
@@ -207,22 +200,17 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 		case "failed":
 		case "dead":
 			return { ...base, outcome: "failed", ...(reason === undefined ? {} : { reason }) };
-		case "completed":
+		case "completed": {
+			const note = row.reviewFindings !== undefined ? reviewFindingsWords(row.reviewFindings) : row.checkerCaveat;
 			return {
 				...base,
 				outcome: "succeeded",
 				validation: validationOf(row),
 				integrity: runIntegrityOf(row.trust?.axes.artifactIntegrity),
-				...(row.reviewFindings === undefined
-					? {}
-					: {
-							task:
-								task === undefined
-									? reviewFindingsWords(row.reviewFindings)
-									: `${reviewFindingsWords(row.reviewFindings)} ${GLYPH.sep} ${task}`,
-						}),
+				...(note === undefined ? {} : { task: task === undefined ? note : `${note} ${GLYPH.sep} ${task}` }),
 				...(row.validationFailure === undefined ? {} : { reason: sanitizeCallTargetText(row.validationFailure) }),
 			};
+		}
 		default: {
 			const approval = approvalOf(row, now);
 			return {

@@ -605,3 +605,77 @@ test("only host checks executed for the run validate it; reused, all-skipped and
 		rmSync(stateDir, { recursive: true, force: true });
 	}
 });
+
+test("a succeeded checker whose verdict passed while its own check failed shows a caveat, never a failure (237)", async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), "r3-checker-caveat-"));
+	try {
+		const passDraft = fixtureReceiptDraft(fixtureEnvelope("rev-pass"));
+		passDraft.outcome = "succeeded";
+		passDraft.toolCalls = 1;
+		const passText = JSON.stringify({
+			verdict: "pass",
+			checks: [{ name: "audit", passed: true, evidence: "inspected diff" }],
+		});
+		passDraft.output = { text: passText, truncated: false, state: "final", bytes: Buffer.byteLength(passText) };
+		passDraft.quality = {
+			...passDraft.quality,
+			typedValidations: [{ sourceId: "command:pnpm test", passed: false, validatorDigest: "b".repeat(64) }],
+			resultContract: {
+				sourceId: "agent-result-contract:review-verdict:1",
+				validatorDigest: "a".repeat(64),
+				conformance: "pass",
+				quality: "pass",
+			},
+		};
+		await writeSettledRun(stateDir, passDraft);
+		const passFacts = readRunResultFacts("rev-pass", stateDir);
+		assert.equal(passFacts?.checkerVerdict, true);
+		assert.equal(passFacts?.validationFailure, undefined);
+		assert.equal(passFacts?.checkerCaveat, "review passed, but its own pnpm test failed");
+		const passEntry: WorkerEntryState = {
+			assignmentId: "a",
+			runId: "rev-pass",
+			origin: "agent",
+			agentId: "reviewer",
+			runtime: { kind: "pancode", connectionId: "test", wireModelId: "test" },
+			task: "review diff",
+			text: passText,
+			droppedLines: 0,
+			tools: [],
+			attempts: [],
+			pending: false,
+			result: passFacts ?? undefined,
+		};
+		const rendered = plain(renderWorkerEntryLines(passEntry, 120, {}));
+		assert.ok(rendered.includes("review passed, but its own pnpm test failed"), rendered);
+		assert.ok(!rendered.includes("reviewer failed"), rendered);
+
+		// A fail verdict needs no caveat: the failing check is the finding.
+		const failDraft = fixtureReceiptDraft(fixtureEnvelope("rev-fail"));
+		failDraft.outcome = "succeeded";
+		failDraft.toolCalls = 1;
+		const failText = JSON.stringify({
+			verdict: "fail",
+			checks: [{ name: "bug", passed: false, evidence: "reproduced" }],
+		});
+		failDraft.output = { text: failText, truncated: false, state: "final", bytes: Buffer.byteLength(failText) };
+		failDraft.quality = {
+			...failDraft.quality,
+			typedValidations: [{ sourceId: "command:pnpm test", passed: false, validatorDigest: "b".repeat(64) }],
+			resultContract: {
+				sourceId: "agent-result-contract:review-verdict:1",
+				validatorDigest: "a".repeat(64),
+				conformance: "pass",
+				quality: "fail",
+			},
+		};
+		await writeSettledRun(stateDir, failDraft);
+		const failFacts = readRunResultFacts("rev-fail", stateDir);
+		assert.equal(failFacts?.checkerVerdict, true);
+		assert.equal(failFacts?.validationFailure, undefined);
+		assert.equal(failFacts?.reviewFindings, 1);
+		assert.equal(failFacts?.checkerCaveat, undefined);
+	} finally {
+		rmSync(stateDir, { recursive: true, force: true });
+	}
+});
