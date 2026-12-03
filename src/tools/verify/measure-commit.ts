@@ -35,22 +35,13 @@ import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { TEST_FILE_NAME } from "../../core/test-paths.js";
+import { toPosixPath } from "../path-utils.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, gitAsync, isCanonicalWorktreePathInside } from "../worktree-git.js";
 import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
-
-interface MeasureCommitOptions {
-	root: string;
-	commit: string;
-	check: DeclaredCheck;
-	metric: string;
-	baseline: string;
-	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
-	signal?: AbortSignal;
-}
 
 const SCORER_TOOLING_DIRS = new Set([
 	"test",
@@ -94,10 +85,6 @@ const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 
 /** Above Node's 1 MiB execFile default so a large `--name-status` diff does not ENOBUFS and fail closed on an honest candidate. */
 const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
-
-function toPosix(rel: string): string {
-	return rel.replaceAll("\\", "/");
-}
 
 /** True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment, or a standard build/test config. */
 async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
@@ -193,7 +180,7 @@ function resolveCheckOwnPaths(
 ): { ok: true; allAbsPaths: string[]; baselinePaths: string[] } | { ok: false; reason: string } {
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
-	const relCwd = toPosix(relative(canonicalRoot, execCwd));
+	const relCwd = toPosixPath(relative(canonicalRoot, execCwd));
 	const candidates = pathsNamedByCheck(check, canonicalRoot);
 	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
 	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
@@ -222,7 +209,7 @@ function remapCheckCommand(
 		if (!isAbsolute(value)) return value;
 		const rel = relative(canonicalRoot, resolve(value));
 		if (rel.length === 0 || relativePathEscapes(rel)) return value;
-		const segments = toPosix(rel).split("/");
+		const segments = toPosixPath(rel).split("/");
 		if (segments.includes("node_modules") || segments.includes(".venv")) return value;
 		changed = true;
 		return resolve(checkoutPath, rel);
@@ -263,7 +250,6 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 	} catch {
 		return;
 	}
-	let swept = false;
 	for (const name of entries) {
 		const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
 		if (match === null || match[1] !== HOST_TAG) continue;
@@ -272,22 +258,7 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 		const target = join(parent, name);
 		if (!isCanonicalWorktreePathInside(parent, target)) continue;
 		await removeCleanCheckout(canonicalRoot, target);
-		swept = true;
 	}
-	if (swept) {
-		try {
-			await gitAsync(canonicalRoot, ["worktree", "prune"]);
-		} catch {
-			// Best-effort prune after sweeping crashed checkouts.
-		}
-	}
-}
-
-interface CleanCommitCheckout {
-	canonicalRoot: string;
-	path: string;
-	shellSandbox?: MainSandboxPolicy;
-	env?: Record<string, string>;
 }
 
 /**
@@ -304,7 +275,12 @@ export async function withCleanCommitCheckout<T>(
 		restorePaths?: ReadonlyArray<string>;
 		removeFiles?: ReadonlyArray<string>;
 	},
-	fn: (checkout: CleanCommitCheckout) => Promise<T>,
+	fn: (checkout: {
+		canonicalRoot: string;
+		path: string;
+		shellSandbox?: MainSandboxPolicy;
+		env?: Record<string, string>;
+	}) => Promise<T>,
 ): Promise<T> {
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
@@ -368,9 +344,15 @@ export async function withCleanCommitCheckout<T>(
  * ruling out any commit whose diff from `baseline` modifies the check's own named files and restoring any
  * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones).
  */
-export async function measureCommitInCleanCheckout(
-	options: MeasureCommitOptions,
-): Promise<MeasureDeclaredCheckOutcome> {
+export async function measureCommitInCleanCheckout(options: {
+	root: string;
+	commit: string;
+	check: DeclaredCheck;
+	metric: string;
+	baseline: string;
+	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
+	signal?: AbortSignal;
+}): Promise<MeasureDeclaredCheckOutcome> {
 	const { root, commit, check, metric, baseline, settings, signal } = options;
 	const metricError = validateMeasureMetric(metric);
 	if (metricError !== null) return { ok: false, ran: false, reason: metricError };
@@ -380,19 +362,18 @@ export async function measureCommitInCleanCheckout(
 	if (!ownPaths.ok) return { ok: false, ran: false, reason: ownPaths.reason };
 	const touched = protectedPathsChangedBetween(canonicalRoot, baseline, commit, ownPaths.allAbsPaths);
 	if (touched.length > 0) {
-		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
+		const names = touched.map((path) => toPosixPath(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
 	const overlay = await toolingOverlayForCommit(canonicalRoot, baseline, commit);
 	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
-	const restorePaths = [...new Set([...ownPaths.baselinePaths, ...overlay.restorePaths])];
 	return await withCleanCommitCheckout(
 		{
 			root: canonicalRoot,
 			commit,
 			settings,
 			baseline,
-			restorePaths,
+			restorePaths: [...ownPaths.baselinePaths, ...overlay.restorePaths],
 			removeFiles: overlay.removeFiles,
 		},
 		async (checkout) => {
