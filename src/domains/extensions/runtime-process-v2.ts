@@ -378,7 +378,7 @@ export class ExtensionRuntimeProcessV2 {
 			}
 			cpSync(extension.provenance.canonicalRoot, copy, { recursive: true, dereference: false, verbatimSymlinks: true });
 			const manifestName = path.basename(extension.manifestPath);
-			const verified = extensionContentDigestWithCapture(copy, { capture: [manifestName], portableLinks: true });
+			const verified = extensionContentDigestWithCapture(copy, { capture: [manifestName] });
 			if (verified.digest !== extension.provenance.contentDigest)
 				throw new Error(
 					`runtime copy of ${extension.id} does not match the package digest recorded for ${extension.provenance.canonicalRoot} ` +

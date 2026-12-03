@@ -182,7 +182,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	// manifest symlink is never read and no absolute or escaping link ever reaches `cpSync` (item 228).
 	let sourceDigest: string;
 	try {
-		sourceDigest = extensionContentDigest(source, { portableLinks: true });
+		sourceDigest = extensionContentDigest(source);
 	} catch (error) {
 		return refusal(
 			`extension source cannot be verified: ${error instanceof Error ? error.message : String(error)}`,
@@ -270,7 +270,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		makeDirectorySync(parent);
 		cpSync(source, stagingRoot, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 		// Verify staged symlink containment and digest BEFORE parsing the staged manifest (item 228).
-		if (extensionContentDigest(stagingRoot, { portableLinks: true }) !== sourceDigest)
+		if (extensionContentDigest(stagingRoot) !== sourceDigest)
 			throw new Error("staged extension differs from the verified source tree");
 		const stagedCandidate = loadManifestFromRoot(stagingRoot);
 		if (!stagedCandidate.valid || !stagedCandidate.manifest) {
@@ -286,8 +286,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 			: undefined;
 		if (stagedManifest.version !== manifest.version || stagedEnvelope !== envelope)
 			throw new Error("staged extension differs from the verified source tree");
-		if (extensionContentDigest(source, { portableLinks: true }) !== sourceDigest)
-			throw new Error("extension source changed while staging");
+		if (extensionContentDigest(source) !== sourceDigest) throw new Error("extension source changed while staging");
 		assertUnchangedInstallState(EXTENSION_STATE, scope, cwd, stateResult.bytes);
 		if (stateResult.status === "corrupt" && stateResult.bytes !== undefined) {
 			stateBackup = preserveCorruptState(statePath(scope, cwd), stateResult.bytes);
@@ -299,8 +298,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		}
 		renameSync(stagingRoot, targetRoot);
 		installedReplacement = true;
-		if (extensionContentDigest(targetRoot, { portableLinks: true }) !== sourceDigest)
-			throw new Error("extension changed during publication");
+		if (extensionContentDigest(targetRoot) !== sourceDigest) throw new Error("extension changed during publication");
 		// The staged manifest is the one whose bytes were just digested, so the envelope recorded is the one installed.
 		// An assigned model stays while the package still asks for one: each call checks its route again.
 		const assigned = stagedManifest.runtimeV2?.services?.model ? state.installed[manifest.id]?.services : undefined;

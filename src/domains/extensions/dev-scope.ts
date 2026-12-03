@@ -214,7 +214,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			const before = this.copies.get(source);
 			let sourceDigest: string;
 			try {
-				sourceDigest = extensionContentDigestWithCapture(source, { portableLinks: true }).digest;
+				sourceDigest = extensionContentDigestWithCapture(source).digest;
 			} catch (error) {
 				const problem = `dev folder could not be read: ${message(error)}`;
 				if (before?.record.entry.valid) {
@@ -305,10 +305,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 		let digest: string;
 		let manifestBytes: Buffer | undefined;
 		try {
-			const read = extensionContentDigestWithCapture(root, {
-				capture: manifestName ? [manifestName] : [],
-				portableLinks: true,
-			});
+			const read = extensionContentDigestWithCapture(root, { capture: manifestName ? [manifestName] : [] });
 			digest = read.digest;
 			manifestBytes = manifestName ? read.captured.get(manifestName) : undefined;
 		} catch (error) {

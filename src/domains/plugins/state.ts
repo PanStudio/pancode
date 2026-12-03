@@ -698,8 +698,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 			if (staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
 				throw new Error("staged plugin differs from the verified source tree");
-			if (pluginContentDigest(source, { portableLinks: true }) !== digest)
-				throw new Error("plugin source changed while staging");
+			if (pluginContentDigest(source) !== digest) throw new Error("plugin source changed while staging");
 			assertUnchangedInstallState(PLUGIN_STATE, scope, cwd, bytes);
 			if (existsSync(target)) {
 				renameSync(target, backup);
@@ -707,8 +706,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 			renameSync(staging, target);
 			published = true;
-			if (pluginContentDigest(target, { portableLinks: true }) !== digest)
-				throw new Error("plugin changed during publication");
+			if (pluginContentDigest(target) !== digest) throw new Error("plugin changed during publication");
 			const origin = requestedOrigin;
 			// An import is always foreign. Interop adoption decides per source: the operator's own home installs
 			// trusted on their reviewed approval, a project directory stays foreign (interop adoptedPackageTrust).
