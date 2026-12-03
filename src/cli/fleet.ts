@@ -338,6 +338,8 @@ interface FleetRunTrack {
 	failures: Array<{ stepId: string; reason: string | null }>;
 	/** Steps the plan stopped before, so a mid-plan failure never reads as a plan that ran to its end. */
 	notRunStepIds: string[];
+	/** Each loop check's verdict once the run settled, so a check that rejected the change never reads as succeeded. */
+	checkPassed?: ReadonlyMap<string, boolean>;
 	cleanRun: boolean | null;
 	/** The task worktree a `worktree` run kept for `fleet land`, with its work committed on the task branch. */
 	worktree: FleetKeptWorktree | null;
@@ -859,6 +861,7 @@ async function runFleetTracked(
 	track.totalCost = outcome.totalCost;
 	track.totalUsage = outcome.totalUsage;
 	track.notRunStepIds = outcome.notRunStepIds;
+	track.checkPassed = outcome.result.checkPassed;
 
 	if (structured) {
 		return finishFleetRun(options, reporter, track, settledExitCode(outcome.cleanRun), shutdownSignal?.aborted === true);

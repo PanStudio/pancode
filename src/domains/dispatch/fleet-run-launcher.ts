@@ -388,6 +388,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 					stopCause,
 					cleanRun,
 					notRunStepIds,
+					checkPassed: outcome?.result?.checkPassed,
 					totalCost: outcome?.totalCost ?? null,
 					totalUsage: outcome?.totalUsage ?? null,
 					worktree,

@@ -57,6 +57,8 @@ export interface FleetEndFacts {
 	cleanRun: boolean | null;
 	/** Steps the plan stopped before, so a mid-plan failure never reads as a plan that ran to its end. */
 	notRunStepIds: ReadonlyArray<string>;
+	/** Each loop check's verdict once the run settled: a check that ran but rejected the change did not succeed. */
+	checkPassed?: ReadonlyMap<string, boolean> | undefined;
 	totalCost: FleetRunOutcome["totalCost"] | null;
 	totalUsage: FleetRunOutcome["totalUsage"] | null;
 	/** The task worktree a `worktree` run kept for `fleet land`, with its work committed on the task branch. */
@@ -122,7 +124,13 @@ export function fleetEndDocument(
 		completionState !== "stopped"
 			? null
 			: (facts.stopCause ?? (causes.some((cause) => cause.code === "interrupted") ? "signal" : "step_failed"));
-	const succeeded = facts.steps.filter((step) => step.outcome !== "failed").length;
+	// A check settles before its verdict is decided, so a check that rejected the change is marked here, at seal.
+	const steps = facts.steps.map((step) =>
+		step.outcome === "succeeded" && facts.checkPassed?.get(step.stepId) === false
+			? { ...step, outcome: "rejected" as const }
+			: step,
+	);
+	const succeeded = steps.filter((step) => step.outcome !== "failed" && step.outcome !== "rejected").length;
 	const aggregate = facts.cleanRun === true && exitCode === 0 ? "pass" : succeeded === 0 ? "fail" : "partial";
 	return {
 		type: "fleet_end",
@@ -132,7 +140,7 @@ export function fleetEndDocument(
 		planHash: facts.planHash,
 		exitCode,
 		completion: { state: completionState, stopReason },
-		verdict: { aggregate, steps: facts.steps },
+		verdict: { aggregate, steps },
 		// The step counts, and the settled runs' calls and tokens as sums the coordinator folded (never summed here).
 		usage: {
 			steps: facts.steps.length,
@@ -204,7 +212,7 @@ export function fleetEndLines(document: Readonly<Record<string, unknown>>): stri
 	];
 	const steps = Array.isArray(verdict?.steps) ? verdict.steps.map(recordOf).filter((step) => step !== null) : [];
 	if (steps.length > 0) {
-		const succeeded = steps.filter((step) => step.outcome !== "failed").length;
+		const succeeded = steps.filter((step) => step.outcome !== "failed" && step.outcome !== "rejected").length;
 		lines.push(`steps (${succeeded} of ${steps.length} succeeded):`);
 		for (const step of steps) {
 			const runId = textOf(step.runId);
