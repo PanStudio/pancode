@@ -13,6 +13,7 @@ import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { fleetEndAnswer } from "../../src/tools/monitor-fleet.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
@@ -155,6 +156,23 @@ describe("steer tool", () => {
 			);
 			strictEqual(f.workers[0]?.messages.filter((message) => message.type === "steer").length, 1);
 			strictEqual(f.workers[0]?.aborts(), 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
+	it("marks a guide to a run that is not active and a dispatch refused at admission as refusals (item 342)", async () => {
+		const f = await fixture(scratch);
+		try {
+			const notActive = await f.call(ToolNames.Steer, { run_id: "no-such-run", action: "guide", message: "hello" });
+			match(errorMessage(notActive), /not active/);
+			deepStrictEqual(notActive.details?.refusal, { kind: "run_not_active" });
+			const admission = await createDispatchTool({ dispatch: f.contract, getAgentSpecs: () => [] }).run(
+				{ task: "x", advanced: {} },
+				{},
+			);
+			match(errorMessage(admission), /^dispatch: unknown field advanced/);
+			deepStrictEqual(admission.details?.refusal, { kind: "dispatch_admission" });
 		} finally {
 			await f.stop();
 		}

@@ -465,6 +465,67 @@ describe("failed mutating tool call holds later mutations in the same response (
 		}
 	});
 
+	it("holds nothing after a refusal that changed nothing, and still holds after a failed edit (item 342)", async () => {
+		const ran: string[] = [];
+		const refusals = new Map([
+			["sg", "run_not_active"],
+			["d0", "dispatch_admission"],
+		]);
+		const makeTool = (name: string): AgentTool<typeof anyArgs> => ({
+			name,
+			label: name,
+			description: name,
+			parameters: anyArgs,
+			async execute(id) {
+				ran.push(id);
+				const kind = refusals.get(id);
+				if (kind !== undefined)
+					return { content: [{ type: "text", text: `refused:${id}` }], details: { refusal: { kind } }, isError: true };
+				return id === "e1"
+					? { content: [{ type: "text", text: `failed:${id}` }], details: {}, isError: true }
+					: { content: [{ type: "text", text: `ok:${id}` }], details: {} };
+			},
+		});
+		const run = fixture(
+			[
+				assistant(
+					[
+						call("sg", "steer", { action: "guide", run_id: "settled", message: "narrow to the parser" }),
+						call("d0", "dispatch", { task: "inspect /abs/path" }),
+						call("d1", "dispatch", { task: "land fix" }),
+						call("w1", "write", { path: "b.ts", content: "y" }),
+						call("e1", "edit", { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] }),
+						call("w2", "write", { path: "c.ts", content: "z" }),
+					],
+					"toolUse",
+				),
+				done(),
+			],
+			{
+				initialState: {
+					model: MODEL,
+					thinkingLevel: "off",
+					systemPrompt: "test",
+					tools: [makeTool("steer"), makeTool("dispatch"), makeTool("write"), makeTool("edit")],
+				},
+			},
+		);
+
+		await run.agent.prompt("apply fix");
+		deepStrictEqual(ran, ["sg", "d0", "d1", "w1", "e1"]);
+		const results = new Map(
+			run.agent.state.messages
+				.filter((m) => m.role === "toolResult")
+				.map((m) => [
+					m.toolCallId,
+					{ text: m.content.map((b) => (b.type === "text" ? b.text : "")).join(""), isError: m.isError },
+				]),
+		);
+		deepStrictEqual(results.get("d1"), { text: "ok:d1", isError: false });
+		deepStrictEqual(results.get("w1"), { text: "ok:w1", isError: false });
+		deepStrictEqual(results.get("w2"), { text: "held: an earlier change in this response failed", isError: true });
+	});
+
 	it("runs pure check batches with scratch logs and read-only substitutions in parallel and unheld (item 303)", async () => {
 		const ran: string[] = [];
 		const failing = new Set(["c-red", "e1"]);

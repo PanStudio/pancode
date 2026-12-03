@@ -82,7 +82,12 @@ function guide(deps: SteerToolDeps, runId: string, message: string): ToolResult 
 	try {
 		deps.dispatch.steer(runId, message);
 	} catch (err) {
-		return { kind: "error", message: err instanceof Error ? err.message : String(err) };
+		// Every refusal here comes before delivery, so the loop does not hold the response's later changes for it.
+		return {
+			kind: "error",
+			message: err instanceof Error ? err.message : String(err),
+			details: { action: "guide", runId, refusal: { kind: "run_not_active" } },
+		};
 	}
 	return {
 		kind: "ok",
