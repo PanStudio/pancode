@@ -215,22 +215,17 @@ const EXECUTABLE_TRUST_EXT = /\.(?:sh|bash|zsh|ksh|dash|fish|mk|ps1|bat|cmd|comm
  * `.adoc`, `.ts`, `.yaml`) outside `.pancode`/hooks stay free (decision 52, item 223).
  */
 export function isExecutableTrustTarget(filePath: string, content?: string): boolean {
-	const parts = filePath.split(/[\\/]/u).filter((part) => part.length > 0);
-	const lowerParts = parts.map((part) => part.toLowerCase());
-	if (
-		lowerParts.includes(".pancode") ||
-		lowerParts.includes(".husky") ||
-		lowerParts.some((part, index) => part === ".git" && lowerParts[index + 1] === "hooks")
-	) {
+	const parts = filePath.toLowerCase().split(/[\\/]/u).filter(Boolean);
+	if (parts.some((part, i) => part === ".pancode" || part === ".husky" || (part === ".git" && parts[i + 1] === "hooks")))
 		return true;
-	}
-	const base = (parts.at(-1) ?? "").toLowerCase();
-	if (base.length === 0) return false;
-	if (PROSE_TRUST_EXT.test(base)) return false;
-	if (EXECUTABLE_TRUST_NAMES.has(base) || EXECUTABLE_TRUST_EXT.test(base)) return true;
-	if (content?.trimStart().startsWith("#!")) return true;
-	if (!base.slice(1).includes(".") && !PROSE_EXTENSIONLESS_NAMES.has(base)) return true;
-	return false;
+	const base = parts.at(-1) ?? "";
+	if (base.length === 0 || PROSE_TRUST_EXT.test(base)) return false;
+	return (
+		EXECUTABLE_TRUST_NAMES.has(base) ||
+		EXECUTABLE_TRUST_EXT.test(base) ||
+		content?.trimStart().startsWith("#!") === true ||
+		(!base.slice(1).includes(".") && !PROSE_EXTENSIONLESS_NAMES.has(base))
+	);
 }
 
 /**
@@ -344,7 +339,6 @@ export function withoutDataHeredocBodies(
 		: text;
 }
 
-/** scanShellLike with each substitution's tokens appended after a `;`, for scans that read every word. */
 /**
  * A command with its locale quotes (`$"..."`) read as the plain double quotes
  * bash runs them as when no message catalog translates them, or null (#419).
