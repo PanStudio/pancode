@@ -10,7 +10,7 @@ import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import type { HostVerificationStatus } from "../core/telemetry/run-vocabulary.js";
 import type { AgentAudience } from "../domains/agents/spec.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
-import { completedRunCaveat } from "../domains/dispatch/failure-headline.js";
+import { completedRunCaveat, trustSummaryBesideReviewVerdict } from "../domains/dispatch/failure-headline.js";
 import type { DispatchRequestOrigin, RunKind } from "../domains/dispatch/types.js";
 import { runKindSupportsLiveSteering } from "../domains/dispatch/types.js";
 import type { TrustSummaryProjection, TrustVerdict } from "../domains/evidence/trust-projection.js";
@@ -91,6 +91,7 @@ export interface DispatchBoardRow {
 	validationFailure?: string;
 	/** A completed review's failing checks, so the row reads as a review that found issues, not a failed run. */
 	reviewFindings?: number;
+	checkerVerdict?: true | string;
 	/** How the settled run finished beside its outcome, for the caveat the worker card shows too. */
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	/** Read back from the run ledger because it settled before this PanCode process started (J2-F16). */
@@ -493,14 +494,18 @@ export function boundMark(figure: string): string {
 const COUNCIL_SYNTHESIS_AGENT = "council-synthesis";
 
 export function completedRunFailure(
-	row: Pick<DispatchBoardRow, "status" | "trust" | "completion" | "council" | "agentId">,
+	row: Pick<
+		DispatchBoardRow,
+		"status" | "trust" | "completion" | "council" | "agentId" | "checkerVerdict" | "reviewFindings"
+	>,
 ): CompletedRunCaveat | null {
 	if (row.status !== "completed") return null;
 	// A council or poll answers in prose by design, members and synthesis alike, so no-tools says nothing there.
 	const synthesizes = row.council !== undefined || row.agentId === COUNCIL_SYNTHESIS_AGENT;
 	const { toolCalls, ...completion } = row.completion ?? {};
+	const trust = row.trust !== undefined ? trustSummaryBesideReviewVerdict(row.trust, row) : undefined;
 	return completedRunCaveat({
-		...(row.trust !== undefined ? { trust: row.trust } : {}),
+		...(trust !== undefined ? { trust } : {}),
 		...completion,
 		...(toolCalls !== undefined && !synthesizes ? { toolCalls } : {}),
 	});

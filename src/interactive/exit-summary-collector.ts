@@ -25,6 +25,7 @@ import {
 	reviewFindingsWords,
 	settledRunCaveat,
 	TOOL_GUARD_REASON_CODE,
+	trustSummaryBesideReviewVerdict,
 } from "../domains/dispatch/failure-headline.js";
 import { summarizeTrustStatus, trustFailureWords } from "../domains/evidence/trust-projection.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
@@ -511,9 +512,15 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		receiptsRead.add(runId);
 		const { against: _prior, refusedCalls: _refused, guardedCalls: _guarded, recordFailure: _failure, ...rest } = worker;
 		const caveat = settledRunCaveat(record);
-		// A review's failing verdict is what it found, not a failed validation of the review (settledRunCaveat agrees).
-		const review = record.reviewFindings !== undefined ? reviewFindingsWords(record.reviewFindings) : null;
-		const trust = record.trust && review === null ? summarizeTrustStatus(record.trust) : null;
+		// A succeeded checker's verdict/caveat is what it found, not a failed validation of the checker (settledRunCaveat agrees).
+		const review =
+			record.reviewFindings !== undefined
+				? reviewFindingsWords(record.reviewFindings)
+				: typeof record.checkerVerdict === "string"
+					? record.checkerVerdict
+					: null;
+		const trust =
+			record.trust && review === null ? trustSummaryBesideReviewVerdict(summarizeTrustStatus(record.trust), record) : null;
 		const recordFailure = trust === null ? null : trustFailureWords(trust);
 		workers.set(runId, {
 			...rest,

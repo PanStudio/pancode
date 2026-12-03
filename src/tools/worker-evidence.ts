@@ -546,9 +546,14 @@ function reviewVerdictLabel(status: CanonicalTrustStatus, run: FinishedRun | nul
 }
 
 /** How many checks a review's own failing verdict names; undefined when the failure is not a review verdict. */
-export function reviewFindingCount(status: CanonicalTrustStatus, run: FinishedRun): number | undefined {
+export function reviewFindingCount(
+	status: CanonicalTrustStatus,
+	run: FinishedRun,
+	checkerVerdict?: boolean,
+): number | undefined {
 	const entry = status.validationGrounding;
-	if (entry.state !== "failed" || entry.authority.id !== "result-quality") return undefined;
+	if (entry.state !== "failed") return undefined;
+	if (entry.authority.id !== "result-quality" && checkerVerdict !== true) return undefined;
 	const output = run.delivered?.output;
 	const refusedCalls = (run.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0);
 	return reviewFindings(run.facts.quality?.resultContract?.sourceId, output?.state === "final" ? output.text : null, {
