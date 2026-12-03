@@ -143,6 +143,8 @@ function admissionFailureResult(message: string) {
 	return {
 		kind: "error" as const,
 		message: message.startsWith("dispatch: ") ? message : `dispatch: plan admission failed: ${message}`,
+		// Admission started nothing, so the loop does not hold the response's later changes for it.
+		details: { refusal: { kind: "dispatch_admission" } },
 	};
 }
 

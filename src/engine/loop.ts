@@ -755,7 +755,10 @@ async function executeSequentially(
 				preparation.kind === "immediate"
 					? { toolCall, result: preparation.result, isError: preparation.isError }
 					: await executePrepared(preparation, signal, toolUpdates(toolCall, emit));
-			if (done.isError && mutating && !(preparation.kind === "immediate" && preparation.blockedByHook)) {
+			// A structured refusal (`details.refusal.kind`) changed nothing, so it holds nothing (item 342).
+			const details = done.result.details;
+			const refused = isRecord(details) && isRecord(details.refusal) && typeof details.refusal.kind === "string";
+			if (done.isError && mutating && !refused && !(preparation.kind === "immediate" && preparation.blockedByHook)) {
 				priorMutationFailed = true;
 			}
 		}
