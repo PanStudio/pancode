@@ -19,7 +19,6 @@ import {
 	utimes,
 	writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { Value } from "typebox/value";
@@ -72,6 +71,8 @@ import {
 import { ledgerCallFailureCounts, ledgerUsageCalls } from "../../src/domains/session/usage.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import {
+	type CallJournal,
+	type CallJournalOptions,
 	type CallJournalRead,
 	callJournalHeader,
 	openCallJournal,
@@ -112,18 +113,58 @@ import { checkTelemetryProducer, checkTelemetryWrites } from "../boundaries/chec
 import { fixtureEnvelope, measuredRunSpend } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
-let isolated: IsolatedPancodeEnv | undefined;
+let isolated: IsolatedPancodeEnv;
 beforeEach(async () => {
 	isolated = await isolatePancodeEnv("pancode-telemetry-journal-");
 });
 afterEach(() => {
-	isolated?.restore();
-	isolated = undefined;
+	isolated.restore();
 });
+
+function scratchDirectory() {
+	return mkdtemp(join(isolated.dir, "fixture-"));
+}
 
 const context = { sessionId: "journal-session", agent: { role: "main" as const, id: "journal-session" } };
 const writer = { pancodeVersion: "fixture", piVersion: "fixture" };
+type JournalOptions = Omit<CallJournalOptions, "writer" | "directory" | "context">;
+function journalTest(
+	name: string,
+	run: (journal: CallJournal, directory: string) => Promise<void>,
+	options: JournalOptions = {},
+) {
+	test(name, async () => {
+		const directory = await scratchDirectory();
+		const journal = await openCallJournal({ directory, context, writer, ...options });
+		try {
+			await run(journal, directory);
+		} finally {
+			await journal.close();
+		}
+	});
+}
 const unknown = { kind: "unknown", reason: "not-observed" } as const;
+const testRequest = {
+	connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
+	roundKind: "normal",
+	toolChoice: "auto",
+} as const;
+const callClock = { t: "2026-10-30T12:00:00.000Z", mono: 1 };
+function callStart(attempt = 0, callId: string = newCallId()): CallStarted {
+	return {
+		...testRequest,
+		connection: {
+			connectionId: "target",
+			runtimeId: "fixture",
+			api: "fixture",
+			requestedModel: "model",
+			reportedModel: unknown,
+		},
+		callId,
+		attemptId: newAttemptId(),
+		attempt,
+	};
+}
 const unsent = {
 	disposition: "never_sent" as const,
 	usage: null,
@@ -173,20 +214,7 @@ test("worker forwarding preserves identity and source clocks with bounded deferr
 	const frames: WorkerTelemetryFrame[] = [];
 	const forwarder = createTelemetryForwarder(run, origin, (frame) => frames.push(frame), 2);
 	try {
-		const call = beginCall(
-			{
-				connection: {
-					connectionId: "test",
-					runtimeId: "test",
-					api: "test",
-					requestedModel: "test",
-					reportedModel: unknown,
-				},
-				roundKind: "normal",
-				toolChoice: "auto",
-			},
-			run,
-		);
+		const call = beginCall(testRequest, run);
 		call.settle(unsent);
 		strictEqual(telemetryHub().emit("process.exited", { exitCode: 0 }, run), false);
 		strictEqual(frames.length, 0, "enqueue does not serialize or emit inline");
@@ -214,7 +242,7 @@ test("worker forwarding preserves identity and source clocks with bounded deferr
 		ok(frames.every(isReceiptBearingFrame));
 		strictEqual(readWorkerTelemetryFrame(frames[0], { ...run, runId: "different-run" }), null);
 		strictEqual(readWorkerTelemetryFrame(frames[0], { ...run, sessionId: "different-session" }), null);
-		const directory = await mkdtemp(join(tmpdir(), "telemetry-forwarded-"));
+		const directory = await scratchDirectory();
 		const journal = await openCallJournal({
 			directory,
 			context: run,
@@ -242,7 +270,6 @@ test("worker forwarding preserves identity and source clocks with bounded deferr
 			strictEqual(folded.coverage.droppedRecords, 1);
 		} finally {
 			await journal.close();
-			await rm(directory, { recursive: true, force: true });
 		}
 	} finally {
 		forwarder.close();
@@ -250,7 +277,7 @@ test("worker forwarding preserves identity and source clocks with bounded deferr
 });
 
 test("overlapping work retains its original session and releases ownership only after the last settlement", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-sessions-"));
+	const stateDir = await scratchDirectory();
 	let failures = 0;
 	const journals = createSessionJournals(stateDir, () => {
 		failures += 1;
@@ -315,12 +342,44 @@ test("overlapping work retains its original session and releases ownership only 
 		strictEqual(failures, 1, "failed object capture is reported and never claims a resolvable reference");
 	} finally {
 		await journals.flush();
-		await rm(stateDir, { recursive: true, force: true });
 	}
 });
 
+function cliJson(scratch: string, ...args: string[]): unknown {
+	const cli = new URL("../../dist/cli/index.js", import.meta.url).pathname;
+	const result = spawnSync(process.execPath, [cli, ...args, "--json"], {
+		encoding: "utf8",
+		env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
+	});
+	strictEqual(result.status, 0, result.stderr);
+	return JSON.parse(result.stdout);
+}
+
+function usageFrame(ctx: TelemetryContext, tokens: number, revision = 0) {
+	const none = sumFacts([unknown]);
+	const aggregate: RunUsage = {
+		source: "acp",
+		scope: "run",
+		revision,
+		coverage: "complete",
+		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
+		usage: { input: none, output: none, cacheRead: none, cacheWrite: none, cacheWrite1h: none, reasoning: none },
+		totalTokens: sumFacts([{ kind: "measured", value: tokens, source: "provider" }]),
+		apiCalls: none,
+		unmeteredCalls: none,
+		pricing: { usd: none, pricedBy: "none" },
+	};
+	return {
+		type: "pancode_telemetry" as const,
+		record: {
+			...makeTelemetryRecord("run.usage_reported", aggregate, ctx, { t: new Date().toISOString(), mono: 1 }),
+			origin: { host: "fixture", pid: 1, birthToken: "fixture", monoEpochWallMs: 1 },
+		},
+	};
+}
+
 test("parent replay resolves aggregate-only run references and replaces a partial snapshot on settlement", async () => {
-	const scratch = await mkdtemp(join(tmpdir(), "telemetry-parent-run-"));
+	const scratch = await scratchDirectory();
 	const stateDir = join(scratch, "state");
 	const sessionDirectory = join(stateDir, "sessions", "repo", "parent");
 	const journals = createSessionJournals(stateDir, () => {});
@@ -328,38 +387,7 @@ test("parent replay resolves aggregate-only run references and replaces a partia
 	const context = { sessionId: "parent", runId: "run", agent: { role: "worker" as const, id: "run" } };
 	const run = await openRunTelemetry(context, telemetryRunDirectory(stateDir, "run"));
 	run.linkSession(parent.context);
-	const measured = (value: number) => ({ kind: "measured" as const, value, source: "provider" as const });
-	const none = sumFacts([unknown]);
-	const aggregate = (tokens: number, revision: number): RunUsage => ({
-		source: "acp",
-		scope: "run",
-		revision,
-		coverage: "complete",
-		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
-		usage: {
-			input: none,
-			output: none,
-			cacheRead: none,
-			cacheWrite: none,
-			cacheWrite1h: none,
-			reasoning: none,
-		},
-		totalTokens: sumFacts([measured(tokens)]),
-		apiCalls: none,
-		unmeteredCalls: none,
-		pricing: { usd: none, pricedBy: "none" },
-	});
-	const report = (tokens: number, revision: number) =>
-		run.worker({
-			type: "pancode_telemetry",
-			record: {
-				...makeTelemetryRecord("run.usage_reported", aggregate(tokens, revision), context, {
-					t: new Date().toISOString(),
-					mono: 1,
-				}),
-				origin: { host: "fixture", pid: 1, birthToken: "fixture", monoEpochWallMs: 1 },
-			},
-		});
+	const report = (tokens: number, revision: number) => run.worker(usageFrame(context, tokens, revision));
 	try {
 		ok(report(5, 0));
 		await run.flush();
@@ -370,13 +398,7 @@ test("parent replay resolves aggregate-only run references and replaces a partia
 		strictEqual(snapshot.records.filter(({ record }) => record.k === "run.linked").length, 1);
 		await mkdir(sessionDirectory, { recursive: true });
 		await writeFile(join(sessionDirectory, "current.jsonl"), "");
-		const cli = new URL("../../dist/cli/index.js", import.meta.url).pathname;
-		const cliReport = spawnSync(process.execPath, [cli, "usage", "report", "--json"], {
-			encoding: "utf8",
-			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
-		});
-		strictEqual(cliReport.status, 0, cliReport.stderr);
-		const reportDto = JSON.parse(cliReport.stdout) as ReturnType<
+		const reportDto = cliJson(scratch, "usage", "report") as ReturnType<
 			typeof import("../../src/domains/telemetry/read-model-usage.js").usageReport
 		>;
 		// The report reads the run's aggregate through the read model; the receipt's own 99 tokens are not a second source.
@@ -398,12 +420,11 @@ test("parent replay resolves aggregate-only run references and replaces a partia
 		await parent.release();
 		// The idle hold keeps the session owner registered after release; later tests open "parent" themselves (#434).
 		await journals.closeAll();
-		await rm(scratch, { recursive: true, force: true });
 	}
 });
 
 test("a run counts its workers' sandbox launch records, and a reopened journal counts the ones it holds (P6)", async () => {
-	const scratch = await mkdtemp(join(tmpdir(), "telemetry-run-sandbox-"));
+	const scratch = await scratchDirectory();
 	const context = { sessionId: null, runId: "run_sbx", agent: { role: "worker" as const, id: "run_sbx" } };
 	const directory = telemetryRunDirectory(join(scratch, "state"), "run_sbx");
 	const launched = (data: EventPayload<"sandbox.launched">) => ({
@@ -461,14 +482,13 @@ test("a run counts its workers' sandbox launch records, and a reopened journal c
 		deepStrictEqual(reopened.sandboxLaunches(), expected);
 	} finally {
 		await reopened.close();
-		await rm(scratch, { recursive: true, force: true });
 	}
 });
 
 test("sandbox.launched queues on the deferred call journal writer and attributes concurrent calls (P6)", async () => {
 	const { sandboxLaunch, sandboxLaunchRecord } = await import("../../src/core/sandbox/launch-record.js");
 	const { telemetryContexts } = await import("../../src/core/telemetry/hub.js");
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-sandbox-p6-"));
+	const sessionDirectory = await scratchDirectory();
 	const sessionCtx = { sessionId: "ses_sbx_deferred", agent: { role: "main" as const, id: "ses_sbx_deferred" } };
 	const journal = await openCallJournal({ directory: sessionDirectory, context: sessionCtx, writer });
 	try {
@@ -521,12 +541,11 @@ test("sandbox.launched queues on the deferred call journal writer and attributes
 		ok((clipped.destinations?.[0]?.host.length ?? 0) <= 64);
 	} finally {
 		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
 
 test("a standalone run shares one envelope writer for calls and bounded display history", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "telemetry-run-"));
+	const directory = await scratchDirectory();
 	const run = { sessionId: null, runId: "standalone-run", agent: { role: "worker" as const, id: "standalone-run" } };
 	const journal = await openRunTelemetry(run, join(directory, run.runId));
 	try {
@@ -596,12 +615,11 @@ test("a standalone run shares one envelope writer for calls and bounded display 
 		deepStrictEqual(await readFile(join(directory, run.runId, "journal.jsonl")), before);
 	} finally {
 		await journal.close();
-		await rm(directory, { recursive: true, force: true });
 	}
 });
 
 test("run feed telemetry names every worker frame it keeps and carries feed.jsonl's seq (C-29)", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "telemetry-run-"));
+	const directory = await scratchDirectory();
 	const runId = `feedseq${Date.now().toString(36)}`;
 	const run = { sessionId: null, runId, agent: { role: "worker" as const, id: runId } };
 	const journal = await openRunTelemetry(run, join(directory, runId));
@@ -647,30 +665,16 @@ test("run feed telemetry names every worker frame it keeps and carries feed.json
 		);
 	} finally {
 		await journal.close();
-		await rm(directory, { recursive: true, force: true });
 	}
 });
 
 test("journal owns a session, flushes call attempts once, and keeps retries linked without shared mutable scope", async () => {
-	const stateRoot = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const stateRoot = await scratchDirectory();
 	const sessionDirectory = telemetrySessionDirectory(stateRoot, context.sessionId);
 	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
 	try {
 		await rejects(openCallJournal({ directory: sessionDirectory, context, writer }), /timed out/);
-		const call = beginCall(
-			{
-				connection: {
-					connectionId: "test",
-					runtimeId: "test",
-					api: "test",
-					requestedModel: "test",
-					reportedModel: unknown,
-				},
-				roundKind: "normal",
-				toolChoice: "auto",
-			},
-			context,
-		);
+		const call = beginCall(testRequest, context);
 		strictEqual(call.nextAttempt(), null);
 		call.stage("admission", "start");
 		call.stage("admission", "end", { waitedOn: "budget" });
@@ -744,14 +748,12 @@ test("journal owns a session, flushes call attempts once, and keeps retries link
 		strictEqual(telemetryProducerHealth().unownedRecords, before + 1);
 	} finally {
 		await journal.close();
-		await rm(stateRoot, { recursive: true, force: true });
 	}
 });
 
-test("a flush returns only after the batch a sibling flush started behind the one in flight is written (#434)", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
-	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
-	try {
+journalTest(
+	"a flush returns only after the batch a sibling flush started behind the one in flight is written (#434)",
+	async (journal) => {
 		telemetryHub().emit("session.opened", {}, context);
 		const first = journal.flush();
 		// Queued while the first batch is in flight: the first flush waiting on it writes this one as its own batch.
@@ -763,41 +765,19 @@ test("a flush returns only after the batch a sibling flush started behind the on
 		// microtask drain as the batch's start can have seen, so this holds without depending on timing.
 		deepStrictEqual([journal.health().persisted, journal.health().queueDepth], [2, 0]);
 		await Promise.all([first, second]);
-	} finally {
-		await journal.close();
-	}
-});
+	},
+);
 
-test("journal overflow and invalid records produce gaps, rotation preserves records, and secrets are redacted", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
-	const journal = await openCallJournal({
-		directory: sessionDirectory,
-		context,
-		writer,
-		queueCapacity: 2,
-		segmentBytes: 1,
-	});
-	try {
+journalTest(
+	"journal overflow and invalid records produce gaps, rotation preserves records, and secrets are redacted",
+	async (journal, sessionDirectory) => {
 		for (let n = 0; n < 4; n += 1) telemetryHub().emit("session.opened", {}, context);
 		await journal.flush();
 		strictEqual(journal.health().dropped, 2);
 		telemetryHub().emit("session.opened", { unexpected: "field" }, context);
 		await journal.flush();
 		strictEqual(journal.health().invalid, 1);
-		const call = beginCall(
-			{
-				connection: {
-					connectionId: "test",
-					runtimeId: "test",
-					api: "test",
-					requestedModel: "test",
-					reportedModel: unknown,
-				},
-				roundKind: "normal",
-				toolChoice: "auto",
-			},
-			context,
-		);
+		const call = beginCall(testRequest, context);
 		call.settle({ ...unsent, stop: { ...unsent.stop, detail: `api_key=${"synthetic".repeat(4)}` } });
 		await journal.flush();
 		const rows = (await readCallJournal(sessionDirectory)).records.map(({ record }) => record);
@@ -813,66 +793,41 @@ test("journal overflow and invalid records produce gaps, rotation preserves reco
 		ok(settled?.k === "call.settled");
 		strictEqual(settled.data.stop.detail, "api_key=[redacted:assignment]");
 		ok(rows.some((row) => row.k === "journal.segment_closed"));
-	} finally {
-		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
-	}
-});
+	},
+	{ queueCapacity: 2, segmentBytes: 1 },
+);
 
-test("a line this process wrote reads back unvalidated only while its bytes are unchanged", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
-	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
-	try {
-		telemetryHub().emit("session.opened", {}, context);
-		await journal.flush();
-		const bytes = await readFile(join(sessionDirectory, "journal.jsonl"));
-		const lines = bytes.toString("utf8").split("\n").slice(0, -1);
-		const index = lines.findIndex((line) => line.includes('"k":"session.opened"'));
-		ok(index > 0);
-		strictEqual(scanTelemetrySegment(bytes).rows[index]?.kind, "record");
-		// One byte off the envelope's version, with the CRC recomputed so only schema validation can catch it.
-		const json = (lines[index] as string).slice(0, -10).replace('"v":1', '"v":0');
-		lines[index] = `${json}\t#${crc32(Buffer.from(json, "utf8"))}`;
-		const edited = scanTelemetrySegment(Buffer.from(`${lines.join("\n")}\n`, "utf8"));
-		strictEqual(edited.corruptOffset, null);
-		deepStrictEqual(edited.rows[index], { kind: "skipped", reason: "invalid-record" });
-	} finally {
-		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
-	}
-});
-
-test("a line a reader accepted reads back unvalidated only while its bytes are unchanged, and a rejected one never does", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
-	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
-	try {
-		telemetryHub().emit("session.opened", {}, context);
-		await journal.flush();
-		const lines = (await readFile(join(sessionDirectory, "journal.jsonl"))).toString("utf8").split("\n").slice(0, -1);
-		const index = lines.findIndex((line) => line.includes('"k":"session.opened"'));
-		ok(index > 0);
-		// A text this process never wrote: still valid, so a reader validates and accepts it.
-		const frame = (json: string) => `${json}\t#${crc32(Buffer.from(json, "utf8"))}`;
-		const json = (lines[index] as string).slice(0, -10).replace('"k":"session.opened"', '"k":"session.opened" ');
-		const valid = [...lines];
-		valid[index] = frame(json);
-		const invalid = [...lines];
-		invalid[index] = frame(json.replace('"v":1', '"v":0'));
-		for (let read = 0; read < 2; read += 1) {
-			strictEqual(scanTelemetrySegment(Buffer.from(`${valid.join("\n")}\n`, "utf8")).rows[index]?.kind, "record");
-			deepStrictEqual(scanTelemetrySegment(Buffer.from(`${invalid.join("\n")}\n`, "utf8")).rows[index], {
-				kind: "skipped",
-				reason: "invalid-record",
-			});
-		}
-	} finally {
-		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
-	}
-});
+for (const source of ["writer", "reader"] as const) {
+	journalTest(
+		`a line accepted by the ${source} is reusable only while its validated bytes are unchanged`,
+		async (journal, directory) => {
+			telemetryHub().emit("session.opened", {}, context);
+			await journal.flush();
+			const bytes = await readFile(join(directory, "journal.jsonl"));
+			const lines = bytes.toString("utf8").split("\n").slice(0, -1);
+			const index = lines.findIndex((line) => line.includes('"k":"session.opened"'));
+			ok(index > 0);
+			const original = (lines[index] as string).slice(0, -10);
+			// A spelling the writer did not cache: the first reader must validate it.
+			const json = source === "writer" ? original : original.replace('"k":"session.opened"', '"k":"session.opened" ');
+			const scan = (text: string) => {
+				lines[index] = `${text}\t#${crc32(Buffer.from(text))}`;
+				return scanTelemetrySegment(Buffer.from(`${lines.join("\n")}\n`));
+			};
+			for (let read = 0; read < (source === "reader" ? 2 : 1); read++) {
+				const valid = source === "writer" ? scanTelemetrySegment(bytes) : scan(json);
+				strictEqual(valid.rows[index]?.kind, "record");
+				// Change the envelope version but recompute its checksum: only schema validation can reject it.
+				const edited = scan(json.replace('"v":1', '"v":0'));
+				strictEqual(edited.corruptOffset, null);
+				deepStrictEqual(edited.rows[index], { kind: "skipped", reason: "invalid-record" });
+			}
+		},
+	);
+}
 
 test("a filtered sync read equals a cold read after appends and after an earlier line is rewritten at the same size", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	const live = join(sessionDirectory, "journal.jsonl");
 	const wanted = (read: CallJournalRead) =>
 		read.records.filter(({ record }) => record.k === "session.resumed").map(({ record }) => record);
@@ -883,43 +838,39 @@ test("a filtered sync read equals a cold read after appends and after an earlier
 		deepStrictEqual([filtered.damaged, filtered.modes, filtered.writer], [cold.damaged, cold.modes, cold.writer]);
 		return wanted(filtered);
 	};
+	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
 	try {
-		const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
-		try {
-			telemetryHub().emit("session.opened", {}, context);
-			telemetryHub().emit("session.resumed", { via: "resume" }, context);
-			await journal.flush();
-			readCallJournalSync(sessionDirectory);
-			telemetryHub().emit("session.resumed", { via: "resume" }, context);
-			await journal.flush();
-			strictEqual((await same("after an append to a folded journal")).length, 2);
-		} finally {
-			await journal.close();
-		}
-		// A fold of the whole file, then an earlier record's id rewritten in place: same size, valid checksum, and the
-		// file's last bytes unchanged, so only reading the earlier bytes again can see it.
+		telemetryHub().emit("session.opened", {}, context);
+		telemetryHub().emit("session.resumed", { via: "resume" }, context);
+		await journal.flush();
 		readCallJournalSync(sessionDirectory);
-		const before = await readFile(live);
-		const lines = before.toString("utf8").split("\n");
-		const index = lines.findIndex((line) => line.includes('"k":"session.resumed"'));
-		const line = lines[index] as string;
-		const json = line.slice(0, line.lastIndexOf("\t#"));
-		const at = json.indexOf('"id":"rec_') + 10;
-		const edited = `${json.slice(0, at)}${json[at] === "0" ? "1" : "0"}${json.slice(at + 1)}`;
-		lines[index] = `${edited}\t#${crc32(Buffer.from(edited, "utf8"))}`;
-		const after = Buffer.from(lines.join("\n"), "utf8");
-		strictEqual(after.length, before.length);
-		ok(after.subarray(-64).equals(before.subarray(-64)), "the file's last 64 bytes are unchanged");
-		await writeFile(live, after);
-		const rewritten = await same("after an earlier line is rewritten at the same size");
-		strictEqual(rewritten[0]?.id, JSON.parse(edited).id);
+		telemetryHub().emit("session.resumed", { via: "resume" }, context);
+		await journal.flush();
+		strictEqual((await same("after an append to a folded journal")).length, 2);
 	} finally {
-		await rm(sessionDirectory, { recursive: true, force: true });
+		await journal.close();
 	}
+	// A fold of the whole file, then an earlier record's id rewritten in place: same size, valid checksum, and the
+	// file's last bytes unchanged, so only reading the earlier bytes again can see it.
+	readCallJournalSync(sessionDirectory);
+	const before = await readFile(live);
+	const lines = before.toString("utf8").split("\n");
+	const index = lines.findIndex((line) => line.includes('"k":"session.resumed"'));
+	const line = lines[index] as string;
+	const json = line.slice(0, line.lastIndexOf("\t#"));
+	const at = json.indexOf('"id":"rec_') + 10;
+	const edited = `${json.slice(0, at)}${json[at] === "0" ? "1" : "0"}${json.slice(at + 1)}`;
+	lines[index] = `${edited}\t#${crc32(Buffer.from(edited, "utf8"))}`;
+	const after = Buffer.from(lines.join("\n"), "utf8");
+	strictEqual(after.length, before.length);
+	ok(after.subarray(-64).equals(before.subarray(-64)), "the file's last 64 bytes are unchanged");
+	await writeFile(live, after);
+	const rewritten = await same("after an earlier line is rewritten at the same size");
+	strictEqual(rewritten[0]?.id, JSON.parse(edited).id);
 });
 
 test("a repeated sync read folds only new bytes and still equals a cold read across rotation and truncation", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	const live = join(sessionDirectory, "journal.jsonl");
 	const same = async (label: string) => {
 		const cached = readCallJournalSync(sessionDirectory);
@@ -946,28 +897,24 @@ test("a repeated sync read folds only new bytes and still equals a cold read acr
 	} finally {
 		await journal.close();
 	}
-	try {
-		const bytes = await readFile(live);
-		const lastLine = bytes.lastIndexOf(0x0a, bytes.length - 2) + 1;
-		await appendFile(live, bytes.subarray(lastLine, lastLine + 20));
-		strictEqual((await same("a torn tail")).damaged, 1);
-		await appendFile(live, bytes.subarray(lastLine + 20));
-		strictEqual((await same("the tail completed")).damaged, 0);
-		await writeFile(live, bytes.subarray(0, lastLine));
-		await same("truncated in place");
-		await writeFile(live, bytes);
-		await same("restored");
-		const edited = Buffer.from(bytes);
-		edited[edited.length - 12] = edited[edited.length - 12] === 0x30 ? 0x31 : 0x30;
-		await writeFile(live, edited);
-		strictEqual((await same("the last line rewritten at the same size")).damaged, 1);
-	} finally {
-		await rm(sessionDirectory, { recursive: true, force: true });
-	}
+	const bytes = await readFile(live);
+	const lastLine = bytes.lastIndexOf(0x0a, bytes.length - 2) + 1;
+	await appendFile(live, bytes.subarray(lastLine, lastLine + 20));
+	strictEqual((await same("a torn tail")).damaged, 1);
+	await appendFile(live, bytes.subarray(lastLine + 20));
+	strictEqual((await same("the tail completed")).damaged, 0);
+	await writeFile(live, bytes.subarray(0, lastLine));
+	await same("truncated in place");
+	await writeFile(live, bytes);
+	await same("restored");
+	const edited = Buffer.from(bytes);
+	edited[edited.length - 12] = edited[edited.length - 12] === 0x30 ? 0x31 : 0x30;
+	await writeFile(live, edited);
+	strictEqual((await same("the last line rewritten at the same size")).damaged, 1);
 });
 
 test("a segment header says what its mode admits, and a mode change opens a new segment in place (#434)", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	let capture = STANDARD_CAPTURE;
 	const journal = await openCallJournal({ directory: sessionDirectory, context, writer, capture: () => capture });
 	try {
@@ -989,12 +936,11 @@ test("a segment header says what its mode admits, and a mode change opens a new 
 		deepStrictEqual(header.header.capture, { ...research, content: false }, "content needs workspace consent");
 	} finally {
 		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
 
 test("standard mode writes no content-bearing record; content needs research, the flag and consent, under a cap (#434)", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	const research = { content: true, deltas: true, providerHeaders: true, busTrace: false };
 	let capture = STANDARD_CAPTURE;
 	const journal = await openCallJournal({
@@ -1048,12 +994,11 @@ test("standard mode writes no content-bearing record; content needs research, th
 		strictEqual(fold.coverage.gapRecords, 0, "refused research capture never leaves accounting partial");
 	} finally {
 		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
 
 test("a session stores prompt text only under content capture, once per distinct prompt (#434)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const stateDir = await scratchDirectory();
 	const research = { content: true, deltas: false, providerHeaders: false, busTrace: false };
 	let capture = STANDARD_CAPTURE;
 	const journals = createSessionJournals(stateDir, () => {}, { current: () => capture });
@@ -1083,12 +1028,11 @@ test("a session stores prompt text only under content capture, once per distinct
 		deepStrictEqual(stored.value, { text: "you are a fixture; api_key=[redacted:assignment]" });
 	} finally {
 		await journals.closeAll();
-		await rm(stateDir, { recursive: true, force: true });
 	}
 });
 
 test("memory and observation traces journal content only under research capture with consent (#434)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const stateDir = await scratchDirectory();
 	const research = { content: true, deltas: false, providerHeaders: false, busTrace: false };
 	let capture = STANDARD_CAPTURE;
 	const journals = createSessionJournals(stateDir, () => {}, { current: () => capture });
@@ -1150,7 +1094,6 @@ test("memory and observation traces journal content only under research capture 
 	} finally {
 		unregister();
 		await journals.closeAll();
-		await rm(stateDir, { recursive: true, force: true });
 	}
 });
 
@@ -1181,7 +1124,7 @@ test("session meta and segment headers carry the build that wrote them (C-31)", 
 });
 
 test("process.started is stamped when the process journal is created and leads its first batch (C-30)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const stateDir = await scratchDirectory();
 	const processJournal = createProcessJournal(stateDir, () => {});
 	try {
 		// A boot fact emitted while the writer is still opening must not precede the process's own start.
@@ -1203,12 +1146,11 @@ test("process.started is stamped when the process journal is created and leads i
 		ok(booted && started.mono < booted.mono, "process.started carries the journal's creation time");
 	} finally {
 		await processJournal.close(0);
-		await rm(stateDir, { recursive: true, force: true });
 	}
 });
 
 test("the process journal receives one health window per process, carrying loop lag, RSS and its writers' pressure (#434)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const stateDir = await scratchDirectory();
 	const processJournal = createProcessJournal(stateDir, () => {});
 	const health = createHealthWindows({
 		active: () => journals.openSessions().length > 0,
@@ -1250,12 +1192,11 @@ test("the process journal receives one health window per process, carrying loop 
 		health.stop();
 		await journals.closeAll();
 		await processJournal.close(0);
-		await rm(stateDir, { recursive: true, force: true });
 	}
 });
 
 test("prune removes only idle, unreferenced telemetry past retention and says exactly what (#434)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-prune-"));
+	const stateDir = await scratchDirectory();
 	const sessions = join(stateDir, "sessions", "hash");
 	const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
 	const ended = JSON.stringify({ endedAt: "2026-01-01T00:00:00.000Z", owner: null });
@@ -1277,96 +1218,92 @@ test("prune removes only idle, unreferenced telemetry past retention and says ex
 		return directory;
 	};
 	const age = async (path: string) => utimes(path, old, old);
-	try {
-		const expired = await journal("expired", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
-		await writeFile(join(sessions, "expired", "current.jsonl"), "{}\n");
-		await storeTelemetryObject(expired, "tool-schemas", [{ name: "read" }]);
-		await age(join(expired, "journal.jsonl"));
-		const live = await journal("live", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
-		await age(join(live, "journal.jsonl"));
-		await writeFile(join(live, "journal.jsonl.lock"), "{}");
-		const parent = await journal("parent", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
-		await age(join(parent, "journal.jsonl"));
-		seedForkCallJournal(stateDir, "child", {
-			parentSessionId: "parent",
-			parentCwdHash: "hash",
-			parentTurnId: "t1",
-			parentTurnAt: "2026-01-01T00:00:00.000Z",
-		});
-		await endSession("child");
-		const keptDirectory = telemetrySessionDirectory(stateDir, "kept");
-		await mkdir(keptDirectory, { recursive: true });
-		const structure = await storeTelemetryObject(keptDirectory, "tool-schemas", [{ name: "kept" }]);
-		const text = await storeTelemetryObject(keptDirectory, "prompt-text", { text: "old prompt" });
-		const orphan = await storeTelemetryObject(keptDirectory, "tool-schemas", [{ name: "orphan" }]);
-		const research = { content: true, deltas: false, providerHeaders: false, busTrace: false };
-		const keptJournal = await openCallJournal({
-			directory: keptDirectory,
-			context: { sessionId: "kept", agent: { role: "main", id: "kept" } },
-			writer,
-			capture: () => effectiveTelemetryCapture({ mode: "research", research }, true),
-		});
-		const keptContext = { sessionId: "kept", agent: { role: "main" as const, id: "kept" } };
-		telemetryHub().emit(
-			"prompt.text_captured",
-			{ structure: { ...structure, subject: "prompt-structure" }, text, bytes: 10 },
-			keptContext,
-		);
-		telemetryHub().emit(
-			"call.started",
-			{
-				...{ callId: newCallId(), attemptId: newAttemptId(), attempt: 0 },
-				objects: { toolSchemas: structure },
-				connection: { connectionId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
-				roundKind: "normal",
-				toolChoice: "auto",
-			},
-			keptContext,
-		);
-		telemetryHub().emit("run.linked", { runId: "cited" }, keptContext);
-		await keptJournal.close();
-		await endSession("kept");
-		await age(join(keptDirectory, "objects", `${text.id}.json`));
-		for (const runId of ["unreferenced", "cited"]) {
-			const run = await journal(runId, () => {}, "run");
-			await age(join(run, "journal.jsonl"));
-		}
-
-		const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
-		const relative = (path: string) => path.slice(stateDir.length + 1);
-		deepStrictEqual(
-			plan.remove.map((action) => `${relative(action.path)}:${action.reason}`).sort(),
-			[
-				`telemetry/sessions/expired/journal.jsonl:expired`,
-				`telemetry/sessions/expired/objects/${(await readdir(join(expired, "objects")))[0]}:expired`,
-				`telemetry/runs/unreferenced/journal.jsonl:expired`,
-				`telemetry/sessions/kept/objects/${orphan.id}.json:unreferenced-object`,
-				`telemetry/sessions/kept/objects/${text.id}.json:research-expired`,
-			].sort(),
-		);
-		deepStrictEqual(plan.held.map((hold) => `${relative(hold.path)}:${hold.reason}`).sort(), [
-			"telemetry/runs/cited:referenced-run",
-			"telemetry/sessions/live:live",
-			"telemetry/sessions/parent:fork-parent",
-		]);
-		strictEqual((await readdir(join(keptDirectory, "objects"))).length, 3, "a plan removes nothing");
-		const result = await applyTelemetryPrune(plan);
-		deepStrictEqual(result.removed, plan.remove);
-		deepStrictEqual(result.skipped, []);
-		deepStrictEqual(
-			await readdir(join(sessions, "expired")),
-			["current.jsonl", "meta.json"],
-			"the ledger is not telemetry",
-		);
-		strictEqual(existsSync(expired), false, "the expired session keeps no telemetry, not even its directory");
-		deepStrictEqual(await readdir(join(keptDirectory, "objects")), [`${structure.id}.json`]);
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
+	const expired = await journal("expired", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
+	await writeFile(join(sessions, "expired", "current.jsonl"), "{}\n");
+	await storeTelemetryObject(expired, "tool-schemas", [{ name: "read" }]);
+	await age(join(expired, "journal.jsonl"));
+	const live = await journal("live", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
+	await age(join(live, "journal.jsonl"));
+	await writeFile(join(live, "journal.jsonl.lock"), "{}");
+	const parent = await journal("parent", (ctx) => telemetryHub().emit("session.opened", {}, ctx));
+	await age(join(parent, "journal.jsonl"));
+	seedForkCallJournal(stateDir, "child", {
+		parentSessionId: "parent",
+		parentCwdHash: "hash",
+		parentTurnId: "t1",
+		parentTurnAt: "2026-01-01T00:00:00.000Z",
+	});
+	await endSession("child");
+	const keptDirectory = telemetrySessionDirectory(stateDir, "kept");
+	await mkdir(keptDirectory, { recursive: true });
+	const structure = await storeTelemetryObject(keptDirectory, "tool-schemas", [{ name: "kept" }]);
+	const text = await storeTelemetryObject(keptDirectory, "prompt-text", { text: "old prompt" });
+	const orphan = await storeTelemetryObject(keptDirectory, "tool-schemas", [{ name: "orphan" }]);
+	const research = { content: true, deltas: false, providerHeaders: false, busTrace: false };
+	const keptJournal = await openCallJournal({
+		directory: keptDirectory,
+		context: { sessionId: "kept", agent: { role: "main", id: "kept" } },
+		writer,
+		capture: () => effectiveTelemetryCapture({ mode: "research", research }, true),
+	});
+	const keptContext = { sessionId: "kept", agent: { role: "main" as const, id: "kept" } };
+	telemetryHub().emit(
+		"prompt.text_captured",
+		{ structure: { ...structure, subject: "prompt-structure" }, text, bytes: 10 },
+		keptContext,
+	);
+	telemetryHub().emit(
+		"call.started",
+		{
+			...{ callId: newCallId(), attemptId: newAttemptId(), attempt: 0 },
+			objects: { toolSchemas: structure },
+			connection: { connectionId: "t", runtimeId: "r", api: "a", requestedModel: "m", reportedModel: unknown },
+			roundKind: "normal",
+			toolChoice: "auto",
+		},
+		keptContext,
+	);
+	telemetryHub().emit("run.linked", { runId: "cited" }, keptContext);
+	await keptJournal.close();
+	await endSession("kept");
+	await age(join(keptDirectory, "objects", `${text.id}.json`));
+	for (const runId of ["unreferenced", "cited"]) {
+		const run = await journal(runId, () => {}, "run");
+		await age(join(run, "journal.jsonl"));
 	}
+
+	const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
+	const relative = (path: string) => path.slice(stateDir.length + 1);
+	deepStrictEqual(
+		plan.remove.map((action) => `${relative(action.path)}:${action.reason}`).sort(),
+		[
+			`telemetry/sessions/expired/journal.jsonl:expired`,
+			`telemetry/sessions/expired/objects/${(await readdir(join(expired, "objects")))[0]}:expired`,
+			`telemetry/runs/unreferenced/journal.jsonl:expired`,
+			`telemetry/sessions/kept/objects/${orphan.id}.json:unreferenced-object`,
+			`telemetry/sessions/kept/objects/${text.id}.json:research-expired`,
+		].sort(),
+	);
+	deepStrictEqual(plan.held.map((hold) => `${relative(hold.path)}:${hold.reason}`).sort(), [
+		"telemetry/runs/cited:referenced-run",
+		"telemetry/sessions/live:live",
+		"telemetry/sessions/parent:fork-parent",
+	]);
+	strictEqual((await readdir(join(keptDirectory, "objects"))).length, 3, "a plan removes nothing");
+	const result = await applyTelemetryPrune(plan);
+	deepStrictEqual(result.removed, plan.remove);
+	deepStrictEqual(result.skipped, []);
+	deepStrictEqual(
+		await readdir(join(sessions, "expired")),
+		["current.jsonl", "meta.json"],
+		"the ledger is not telemetry",
+	);
+	strictEqual(existsSync(expired), false, "the expired session keeps no telemetry, not even its directory");
+	deepStrictEqual(await readdir(join(keptDirectory, "objects")), [`${structure.id}.json`]);
 });
 
 test("the daily sweep ages out worker observation archives on the run journals' retention, keyed on their run (D1-5)", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "worker-observations-prune-"));
+	const stateDir = await scratchDirectory();
 	const nowMs = Date.parse("2026-12-01T00:00:00.000Z");
 	const day = 24 * 60 * 60 * 1000;
 	const old = new Date(nowMs - (DEFAULT_PRUNE_POLICY.days + 1) * day);
@@ -1378,256 +1315,228 @@ test("the daily sweep ages out worker observation archives on the run journals' 
 		if (aged) await utimes(file, old, old);
 		return file;
 	};
-	try {
-		await mkdir(join(stateDir, "telemetry"), { recursive: true });
-		const seedHash = (digit: string) => digit.repeat(64);
-		const ended = { ...fixtureEnvelope("run-ended"), workerContext: { contentHash: seedHash("1") } };
-		const live = {
-			...fixtureEnvelope("run-live"),
-			status: "running" as const,
-			endedAt: null,
-			workerContext: { contentHash: seedHash("2") },
-		};
-		const recent = {
-			...fixtureEnvelope("run-recent"),
-			endedAt: new Date(nowMs - day).toISOString(),
-			workerContext: { contentHash: seedHash("3") },
-		};
-		await writeFile(join(stateDir, "runs.json"), JSON.stringify([ended, live, recent]));
-		const endedFresh = await archive(join(root, "run-ended"), "a", false);
-		const liveOld = await archive(join(root, "run-live"), "b", true);
-		const recentOld = await archive(join(root, "run-recent"), "c", true);
-		const unknownOld = await archive(join(root, "run-gone"), "d", true);
-		const unknownFresh = await archive(join(root, "run-gone"), "e", false);
-		const legacyOld = await archive(root, "f", true);
-		const legacyFresh = await archive(root, "0", false);
-		// Worker context seeds follow the same rule, keyed on the runs that used them (FL-8).
-		const seeds = join(stateDir, "context-seeds");
-		const seedEndedOld = await archive(seeds, "1", true);
-		const seedLiveOld = await archive(seeds, "2", true);
-		const seedRecentOld = await archive(seeds, "3", true);
-		const seedUnknownOld = await archive(seeds, "4", true);
-		const seedUnknownFresh = await archive(seeds, "5", false);
-		ok(await sweepTelemetryDaily(stateDir, { nowMs, pruners: retentionPruners }));
-		for (const kept of [liveOld, recentOld, unknownFresh, legacyFresh, seedLiveOld, seedRecentOld, seedUnknownFresh])
-			ok(existsSync(kept), `${kept} kept`);
-		for (const gone of [endedFresh, unknownOld, legacyOld, seedEndedOld, seedUnknownOld])
-			ok(!existsSync(gone), `${gone} removed`);
-		ok(!existsSync(join(root, "run-ended")));
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
-	}
+	await mkdir(join(stateDir, "telemetry"), { recursive: true });
+	const seedHash = (digit: string) => digit.repeat(64);
+	const ended = { ...fixtureEnvelope("run-ended"), workerContext: { contentHash: seedHash("1") } };
+	const live = {
+		...fixtureEnvelope("run-live"),
+		status: "running" as const,
+		endedAt: null,
+		workerContext: { contentHash: seedHash("2") },
+	};
+	const recent = {
+		...fixtureEnvelope("run-recent"),
+		endedAt: new Date(nowMs - day).toISOString(),
+		workerContext: { contentHash: seedHash("3") },
+	};
+	await writeFile(join(stateDir, "runs.json"), JSON.stringify([ended, live, recent]));
+	const endedFresh = await archive(join(root, "run-ended"), "a", false);
+	const liveOld = await archive(join(root, "run-live"), "b", true);
+	const recentOld = await archive(join(root, "run-recent"), "c", true);
+	const unknownOld = await archive(join(root, "run-gone"), "d", true);
+	const unknownFresh = await archive(join(root, "run-gone"), "e", false);
+	const legacyOld = await archive(root, "f", true);
+	const legacyFresh = await archive(root, "0", false);
+	// Worker context seeds follow the same rule, keyed on the runs that used them (FL-8).
+	const seeds = join(stateDir, "context-seeds");
+	const seedEndedOld = await archive(seeds, "1", true);
+	const seedLiveOld = await archive(seeds, "2", true);
+	const seedRecentOld = await archive(seeds, "3", true);
+	const seedUnknownOld = await archive(seeds, "4", true);
+	const seedUnknownFresh = await archive(seeds, "5", false);
+	ok(await sweepTelemetryDaily(stateDir, { nowMs, pruners: retentionPruners }));
+	for (const kept of [liveOld, recentOld, unknownFresh, legacyFresh, seedLiveOld, seedRecentOld, seedUnknownFresh])
+		ok(existsSync(kept), `${kept} kept`);
+	for (const gone of [endedFresh, unknownOld, legacyOld, seedEndedOld, seedUnknownOld])
+		ok(!existsSync(gone), `${gone} removed`);
+	ok(!existsSync(join(root, "run-ended")));
 });
 
 test("prune protects objects covered by current and historical session seals", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-prune-sealed-content-"));
+	const stateDir = await scratchDirectory();
 	const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
-	try {
-		for (const id of ["current", "historical"]) {
-			const meta = join(stateDir, "sessions", "hash", id);
-			await mkdir(meta, { recursive: true });
-			await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
-			const directory = telemetrySessionDirectory(stateDir, id);
-			const ctx: TelemetryContext = { sessionId: id, agent: { role: "main", id } };
-			const options = {
-				directory,
-				context: ctx,
-				writer,
-				capture: () =>
-					effectiveTelemetryCapture(
-						{
-							mode: "research",
-							research: { content: true, deltas: false, providerHeaders: false, busTrace: false },
-						},
-						true,
-					),
-			};
-			const journal = await openCallJournal(options);
-			const text = await journal.storeObject("prompt-text", { text: "retained sealed content" });
-			const orphan = await journal.storeObject("tool-schemas", [{ name: "unreferenced but sealed" }]);
-			telemetryHub().emit("prompt.text_captured", { text, bytes: 23 }, ctx);
-			ok(await journal.sealAndClose());
-			if (id === "historical") await (await openCallJournal(options)).close();
-			for (const ref of [text, orphan]) await utimes(join(directory, "objects", `${ref.id}.json`), old, old);
-		}
-		const plan = await planTelemetryPrune(stateDir, { ...DEFAULT_PRUNE_POLICY, researchMaxBytes: 0 });
-		deepStrictEqual(plan.remove, [], "neither research expiry nor orphan collection may break an earlier seal");
-		ok(plan.researchBytes > 0, "protected content still counts toward the research budget");
-		deepStrictEqual(
-			plan.held.map(({ reason }) => reason),
-			["sealed", "sealed"],
-		);
-		await applyTelemetryPrune(plan);
-		for (const id of ["current", "historical"]) {
-			const directory = telemetrySessionDirectory(stateDir, id);
-			const reopened = await openCallJournal({
-				directory,
-				context: { sessionId: id, agent: { role: "main", id } },
-				writer,
-			});
-			ok(await reopened.sealAndClose());
-			strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
-		}
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
+	for (const id of ["current", "historical"]) {
+		const meta = join(stateDir, "sessions", "hash", id);
+		await mkdir(meta, { recursive: true });
+		await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
+		const directory = telemetrySessionDirectory(stateDir, id);
+		const ctx: TelemetryContext = { sessionId: id, agent: { role: "main", id } };
+		const options = {
+			directory,
+			context: ctx,
+			writer,
+			capture: () =>
+				effectiveTelemetryCapture(
+					{
+						mode: "research",
+						research: { content: true, deltas: false, providerHeaders: false, busTrace: false },
+					},
+					true,
+				),
+		};
+		const journal = await openCallJournal(options);
+		const text = await journal.storeObject("prompt-text", { text: "retained sealed content" });
+		const orphan = await journal.storeObject("tool-schemas", [{ name: "unreferenced but sealed" }]);
+		telemetryHub().emit("prompt.text_captured", { text, bytes: 23 }, ctx);
+		ok(await journal.sealAndClose());
+		if (id === "historical") await (await openCallJournal(options)).close();
+		for (const ref of [text, orphan]) await utimes(join(directory, "objects", `${ref.id}.json`), old, old);
+	}
+	const plan = await planTelemetryPrune(stateDir, { ...DEFAULT_PRUNE_POLICY, researchMaxBytes: 0 });
+	deepStrictEqual(plan.remove, [], "neither research expiry nor orphan collection may break an earlier seal");
+	ok(plan.researchBytes > 0, "protected content still counts toward the research budget");
+	deepStrictEqual(
+		plan.held.map(({ reason }) => reason),
+		["sealed", "sealed"],
+	);
+	await applyTelemetryPrune(plan);
+	for (const id of ["current", "historical"]) {
+		const directory = telemetrySessionDirectory(stateDir, id);
+		const reopened = await openCallJournal({
+			directory,
+			context: { sessionId: id, agent: { role: "main", id } },
+			writer,
+		});
+		ok(await reopened.sealAndClose());
+		strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
 	}
 });
 
 test("whole-session prune retires sealed bundles and bundle-only remnants", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-prune-bundles-"));
+	const stateDir = await scratchDirectory();
 	const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
-	try {
-		for (const id of ["sealed", "bundle-only"]) {
-			const meta = join(stateDir, "sessions", "hash", id);
-			await mkdir(meta, { recursive: true });
-			await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
-			const directory = telemetrySessionDirectory(stateDir, id);
-			const journal = await openCallJournal({
-				directory,
-				context: { sessionId: id, agent: { role: "main", id } },
-				writer,
-			});
-			if (id === "sealed") await journal.storeObject("tool-schemas", [{ name: "expired with its scope" }]);
-			ok(await journal.sealAndClose());
-			for (const name of await readdir(directory)) await utimes(join(directory, name), old, old);
-			if (id === "bundle-only") await rm(join(directory, "journal.jsonl"));
-		}
-		const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
-		for (const id of ["sealed", "bundle-only"])
-			ok(plan.remove.some((action) => action.path === telemetryBundlePath(telemetrySessionDirectory(stateDir, id))));
-		deepStrictEqual((await applyTelemetryPrune(plan)).skipped, []);
-		for (const id of ["sealed", "bundle-only"]) strictEqual(existsSync(telemetrySessionDirectory(stateDir, id)), false);
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
+	for (const id of ["sealed", "bundle-only"]) {
+		const meta = join(stateDir, "sessions", "hash", id);
+		await mkdir(meta, { recursive: true });
+		await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
+		const directory = telemetrySessionDirectory(stateDir, id);
+		const journal = await openCallJournal({
+			directory,
+			context: { sessionId: id, agent: { role: "main", id } },
+			writer,
+		});
+		if (id === "sealed") await journal.storeObject("tool-schemas", [{ name: "expired with its scope" }]);
+		ok(await journal.sealAndClose());
+		for (const name of await readdir(directory)) await utimes(join(directory, name), old, old);
+		if (id === "bundle-only") await rm(join(directory, "journal.jsonl"));
 	}
+	const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
+	for (const id of ["sealed", "bundle-only"])
+		ok(plan.remove.some((action) => action.path === telemetryBundlePath(telemetrySessionDirectory(stateDir, id))));
+	deepStrictEqual((await applyTelemetryPrune(plan)).skipped, []);
+	for (const id of ["sealed", "bundle-only"]) strictEqual(existsSync(telemetrySessionDirectory(stateDir, id)), false);
 });
 
 test("whole-session prune refuses a scope resealed after planning", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-prune-resealed-"));
+	const stateDir = await scratchDirectory();
 	const id = "refreshed";
 	const directory = telemetrySessionDirectory(stateDir, id);
 	const ctx: TelemetryContext = { sessionId: id, agent: { role: "main", id } };
 	const options = { directory, context: ctx, writer };
 	const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
-	try {
-		const meta = join(stateDir, "sessions", "hash", id);
-		await mkdir(meta, { recursive: true });
-		await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
-		const journal = await openCallJournal(options);
-		const object = await journal.storeObject("tool-schemas", [{ name: "unchanged across seals" }]);
-		ok(await journal.sealAndClose());
-		for (const name of ["journal.jsonl", "bundle.json"]) await utimes(join(directory, name), old, old);
-		const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
-		ok(plan.remove.some((action) => action.path === join(directory, "objects", `${object.id}.json`)));
-		const reopened = await openCallJournal(options);
-		ok(telemetryHub().emit("session.resumed", { via: "resume" }, ctx));
-		ok(await reopened.sealAndClose());
-		deepStrictEqual((await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY)).remove, [], "the scope is now fresh");
-		deepStrictEqual((await applyTelemetryPrune(plan)).removed, [], "the stale plan must preserve the new seal's objects");
-		strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
-	}
+	const meta = join(stateDir, "sessions", "hash", id);
+	await mkdir(meta, { recursive: true });
+	await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: old.toISOString(), owner: null }));
+	const journal = await openCallJournal(options);
+	const object = await journal.storeObject("tool-schemas", [{ name: "unchanged across seals" }]);
+	ok(await journal.sealAndClose());
+	for (const name of ["journal.jsonl", "bundle.json"]) await utimes(join(directory, name), old, old);
+	const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
+	ok(plan.remove.some((action) => action.path === join(directory, "objects", `${object.id}.json`)));
+	const reopened = await openCallJournal(options);
+	ok(telemetryHub().emit("session.resumed", { via: "resume" }, ctx));
+	ok(await reopened.sealAndClose());
+	deepStrictEqual((await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY)).remove, [], "the scope is now fresh");
+	deepStrictEqual((await applyTelemetryPrune(plan)).removed, [], "the stale plan must preserve the new seal's objects");
+	strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
 });
 
 test("a prune plan cannot remove objects after their journal is sealed", async () => {
-	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-prune-late-seal-"));
+	const stateDir = await scratchDirectory();
 	const id = "late-seal";
 	const directory = telemetrySessionDirectory(stateDir, id);
 	const options = { directory, context: { sessionId: id, agent: { role: "main" as const, id } }, writer };
-	try {
-		const meta = join(stateDir, "sessions", "hash", id);
-		await mkdir(meta, { recursive: true });
-		await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: new Date().toISOString(), owner: null }));
-		const journal = await openCallJournal(options);
-		await journal.storeObject("tool-schemas", [{ name: "unreferenced" }]);
-		await journal.close();
-		const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
-		strictEqual(plan.remove.length, 1);
-		const sealing = await openCallJournal(options);
-		ok(await sealing.sealAndClose());
-		// Withdrawing the manifest must not hide the historical seal from a plan made before it existed.
-		await (await openCallJournal(options)).close();
-		deepStrictEqual((await applyTelemetryPrune(plan)).removed, []);
-		const reopened = await openCallJournal(options);
-		ok(await reopened.sealAndClose());
-		strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
-	} finally {
-		await rm(stateDir, { recursive: true, force: true });
-	}
+	const meta = join(stateDir, "sessions", "hash", id);
+	await mkdir(meta, { recursive: true });
+	await writeFile(join(meta, "meta.json"), JSON.stringify({ endedAt: new Date().toISOString(), owner: null }));
+	const journal = await openCallJournal(options);
+	await journal.storeObject("tool-schemas", [{ name: "unreferenced" }]);
+	await journal.close();
+	const plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
+	strictEqual(plan.remove.length, 1);
+	const sealing = await openCallJournal(options);
+	ok(await sealing.sealAndClose());
+	// Withdrawing the manifest must not hide the historical seal from a plan made before it existed.
+	await (await openCallJournal(options)).close();
+	deepStrictEqual((await applyTelemetryPrune(plan)).removed, []);
+	const reopened = await openCallJournal(options);
+	ok(await reopened.sealAndClose());
+	strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
 });
 
 test("prune leaves files behind linked ancestors untouched, including links introduced after planning", async () => {
-	const root = await mkdtemp(join(tmpdir(), "telemetry-prune-containment-"));
+	const root = await scratchDirectory();
 	const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
-	try {
-		for (const stage of ["plan", "apply"] as const) {
-			for (const ancestor of [
-				"telemetry",
-				"telemetry/process",
-				"telemetry/process/victim",
-				"telemetry/process/victim/objects",
-			]) {
-				const fixture = join(root, `${stage}-${ancestor.replaceAll("/", "-")}`);
-				const stateDir = join(fixture, "state");
-				const directory = telemetryProcessDirectory(stateDir, "victim");
-				const object = join(directory, "objects", `obj_${"a".repeat(64)}.json`);
-				await mkdir(join(directory, "objects"), { recursive: true });
-				for (const file of [join(directory, "journal.jsonl"), object]) {
-					await writeFile(file, "retained canary\n");
-					await utimes(file, old, old);
-				}
-				const before = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
-				strictEqual(before.remove.length, 2, "ordinary expired telemetry is eligible");
-				const source = join(stateDir, ancestor);
-				const outside = join(fixture, "outside");
-				await rename(source, outside);
-				await symlink(outside, source, "dir");
-				const plan = stage === "plan" ? await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY) : before;
-				const result = await applyTelemetryPrune(plan);
-				strictEqual(await readFile(object, "utf8"), "retained canary\n");
-				if (!ancestor.endsWith("objects")) {
-					strictEqual(await readFile(join(directory, "journal.jsonl"), "utf8"), "retained canary\n");
-					strictEqual(result.removed.length, 0);
-				}
+	for (const stage of ["plan", "apply"] as const) {
+		for (const ancestor of [
+			"telemetry",
+			"telemetry/process",
+			"telemetry/process/victim",
+			"telemetry/process/victim/objects",
+		]) {
+			const fixture = join(root, `${stage}-${ancestor.replaceAll("/", "-")}`);
+			const stateDir = join(fixture, "state");
+			const directory = telemetryProcessDirectory(stateDir, "victim");
+			const object = join(directory, "objects", `obj_${"a".repeat(64)}.json`);
+			await mkdir(join(directory, "objects"), { recursive: true });
+			for (const file of [join(directory, "journal.jsonl"), object]) {
+				await writeFile(file, "retained canary\n");
+				await utimes(file, old, old);
+			}
+			const before = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY);
+			strictEqual(before.remove.length, 2, "ordinary expired telemetry is eligible");
+			const source = join(stateDir, ancestor);
+			const outside = join(fixture, "outside");
+			await rename(source, outside);
+			await symlink(outside, source, "dir");
+			const plan = stage === "plan" ? await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY) : before;
+			const result = await applyTelemetryPrune(plan);
+			strictEqual(await readFile(object, "utf8"), "retained canary\n");
+			if (!ancestor.endsWith("objects")) {
+				strictEqual(await readFile(join(directory, "journal.jsonl"), "utf8"), "retained canary\n");
+				strictEqual(result.removed.length, 0);
 			}
 		}
-	} finally {
-		await rm(root, { recursive: true, force: true });
 	}
 });
 
 test("consent is the operator's, covers a workspace subtree by real path, and revocation ends it (#434)", async () => {
-	const root = await mkdtemp(join(tmpdir(), "telemetry-consent-"));
+	const root = await scratchDirectory();
 	const stateDir = join(root, "state");
 	const workspace = join(root, "workspace");
 	const session = join(stateDir, "sessions", "hash", "consent-session");
-	try {
-		await mkdir(join(workspace, "src", ".pancode"), { recursive: true });
-		await mkdir(session, { recursive: true });
-		await symlink(workspace, join(root, "alias"));
-		await writeFile(join(session, "meta.json"), JSON.stringify({ cwd: join(root, "alias", "src") }));
-		// A file a repository could commit never grants consent.
-		await writeFile(join(workspace, "src", ".pancode", "telemetry-consent.json"), '{"version":1,"workspaces":{}}');
-		const view = createConsentView(stateDir);
-		await view.refresh();
-		const sessionWorkspace = await view.sessionWorkspace(session);
-		strictEqual(view.covers(sessionWorkspace), false);
-		const granted = grantTelemetryConsent(stateDir, resolveConsentWorkspace(join(root, "alias")));
-		strictEqual(granted.entry.workspace, await realpath(workspace));
-		await view.refresh();
-		strictEqual(view.covers(sessionWorkspace), true, "a session under the workspace is covered");
-		deepStrictEqual(
-			readTelemetryConsent(stateDir).entries.map((entry) => entry.workspace),
-			[await realpath(workspace)],
-		);
-		ok(revokeTelemetryConsent(stateDir, granted.entry.workspace));
-		await view.refresh();
-		strictEqual(view.covers(sessionWorkspace), false);
-		strictEqual(revokeTelemetryConsent(stateDir, granted.entry.workspace), null);
-	} finally {
-		await rm(root, { recursive: true, force: true });
-	}
+	await mkdir(join(workspace, "src", ".pancode"), { recursive: true });
+	await mkdir(session, { recursive: true });
+	await symlink(workspace, join(root, "alias"));
+	await writeFile(join(session, "meta.json"), JSON.stringify({ cwd: join(root, "alias", "src") }));
+	// A file a repository could commit never grants consent.
+	await writeFile(join(workspace, "src", ".pancode", "telemetry-consent.json"), '{"version":1,"workspaces":{}}');
+	const view = createConsentView(stateDir);
+	await view.refresh();
+	const sessionWorkspace = await view.sessionWorkspace(session);
+	strictEqual(view.covers(sessionWorkspace), false);
+	const granted = grantTelemetryConsent(stateDir, resolveConsentWorkspace(join(root, "alias")));
+	strictEqual(granted.entry.workspace, await realpath(workspace));
+	await view.refresh();
+	strictEqual(view.covers(sessionWorkspace), true, "a session under the workspace is covered");
+	deepStrictEqual(
+		readTelemetryConsent(stateDir).entries.map((entry) => entry.workspace),
+		[await realpath(workspace)],
+	);
+	ok(revokeTelemetryConsent(stateDir, granted.entry.workspace));
+	await view.refresh();
+	strictEqual(view.covers(sessionWorkspace), false);
+	strictEqual(revokeTelemetryConsent(stateDir, granted.entry.workspace), null);
 });
 
 test("a project layer may lower telemetry capture but never raise it above user settings (#434)", async () => {
@@ -1661,7 +1570,7 @@ test("a project layer may lower telemetry capture but never raise it above user 
 });
 
 test("only the next owner repairs torn tails; future records survive reopening and reads do not repair", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	const path = join(sessionDirectory, "journal.jsonl");
 	let journal = await openCallJournal({ directory: sessionDirectory, context, writer });
 	try {
@@ -1687,12 +1596,11 @@ test("only the next owner repairs torn tails; future records survive reopening a
 		ok(result.records.some(({ record }) => record.k === "journal.gap" && record.data.reason === "torn-tail"));
 	} finally {
 		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
 
 test("a damaged first journal line is retired, not refused as an unsupported header", async () => {
-	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const sessionDirectory = await scratchDirectory();
 	const path = join(sessionDirectory, "journal.jsonl");
 	let journal = await openCallJournal({ directory: sessionDirectory, context, writer });
 	try {
@@ -1706,27 +1614,12 @@ test("a damaged first journal line is retired, not refused as an unsupported hea
 		ok(result.records.some(({ record }) => record.k === "journal.gap" && record.data.reason === "interior-corruption"));
 	} finally {
 		await journal.close();
-		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
 
 test("the call fold deduplicates forks and retries, preserves unknown coverage and never adds token subfields twice", () => {
-	const clock = { t: "2026-10-30T12:00:00.000Z", mono: 1 };
-	const started = (): CallStarted => ({
-		callId: newCallId(),
-		attemptId: newAttemptId(),
-		attempt: 0,
-		connection: {
-			connectionId: "target",
-			runtimeId: "fixture",
-			api: "fixture",
-			requestedModel: "model",
-			reportedModel: unknown,
-		},
-		roundKind: "normal",
-		toolChoice: "auto",
-	});
-	const first = started();
+	const clock = callClock;
+	const first = callStart();
 	const settle = (start: CallStarted, message: unknown, pricing: "connection-rates" | "none" = "none") =>
 		makeTelemetryRecord(
 			"call.settled",
@@ -1749,8 +1642,8 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, pancodeExternal: { tokenUsage: "provider-reported" } },
 		},
 	);
-	const unsent = settle(started(), { stopReason: "aborted", callInvoked: false });
-	const incomplete = makeTelemetryRecord("call.started", started(), context, clock);
+	const unsent = settle(callStart(), { stopReason: "aborted", callInvoked: false });
+	const incomplete = makeTelemetryRecord("call.started", callStart(), context, clock);
 	const missingCall = newCallId();
 	const refs = [first.callId, missingCall].map((callId) =>
 		makeTelemetryRecord("call.linked", { callId, runId: "run" }, context, clock),
@@ -1916,21 +1809,7 @@ test("the call fold deduplicates forks and retries, preserves unknown coverage a
 test("a run's live meter folds each record once and always equals the full fold of what it saw", () => {
 	const run = { sessionId: null, runId: "meter-run", agent: { role: "worker" as const, id: "meter-run" } };
 	const origin = { host: "local", pid: 1, birthToken: "b", monoEpochWallMs: 0 };
-	const clock = { t: "2026-10-30T12:00:00.000Z", mono: 1 };
-	const start = (attempt = 0, callId: string = newCallId()): CallStarted => ({
-		callId,
-		attemptId: newAttemptId(),
-		attempt,
-		connection: {
-			connectionId: "target",
-			runtimeId: "fixture",
-			api: "fixture",
-			requestedModel: "model",
-			reportedModel: unknown,
-		},
-		roundKind: "normal",
-		toolChoice: "auto",
-	});
+	const clock = callClock;
 	const callContext = (started: CallStarted) => ({ ...run, callId: started.callId, attemptId: started.attemptId });
 	const settle = (started: CallStarted, message: unknown, pricing: "connection-rates" | "none" = "none") =>
 		makeTelemetryRecord(
@@ -1943,9 +1822,9 @@ test("a run's live meter folds each record once and always equals the full fold 
 		stopReason: "stop",
 		usage: { input, output: 3, cacheRead: 1, cacheWrite: 0, cost: { total: cost } },
 	});
-	const first = start();
-	const retry = start(1, first.callId);
-	const open = start();
+	const first = callStart();
+	const retry = callStart(1, first.callId);
+	const open = callStart();
 	const priced = settle(first, usage(10, 0.1), "connection-rates");
 	const records = [
 		makeTelemetryRecord("call.started", first, callContext(first), clock),
@@ -1954,10 +1833,10 @@ test("a run's live meter folds each record once and always equals the full fold 
 		settle(retry, usage(7, 0.3), "connection-rates"),
 		priced,
 		{ ...priced, id: makeTelemetryRecord("session.opened", {}, run, clock).id },
-		settle(start(), { stopReason: "aborted", callInvoked: false }),
+		settle(callStart(), { stopReason: "aborted", callInvoked: false }),
 		makeTelemetryRecord("call.started", open, callContext(open), clock),
 		makeTelemetryRecord("journal.gap", { sink: "worker-ndjson", reason: "writer-drop", count: 2 }, run, clock),
-		settle(start(), usage(5, 0.7)),
+		settle(callStart(), usage(5, 0.7)),
 	];
 	const meter = createRunCallUsage(run);
 	const seen: TelemetryRecord[] = [];
@@ -1975,7 +1854,7 @@ test("a run's live meter folds each record once and always equals the full fold 
 });
 
 test("fork lineage resolves the inherited prefix without copying facts or double-counting shared attempts", async () => {
-	const root = await mkdtemp(join(tmpdir(), "telemetry-fork-"));
+	const root = await scratchDirectory();
 	const parentDirectory = telemetrySessionDirectory(root, "parent");
 	const childDirectory = telemetrySessionDirectory(root, "child");
 	const at = Date.parse("2026-10-30T12:00:00.000Z");
@@ -2097,117 +1976,101 @@ test("fork lineage resolves the inherited prefix without copying facts or double
 		);
 	} finally {
 		await parent.close();
-		await rm(root, { recursive: true, force: true });
 	}
 });
 
 test("a run result written as version 2 reads back with its text derived, and the writer still keeps version 1 (C-28)", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "telemetry-run-result-"));
-	try {
-		const data = { findings: [{ claim: "The marker is on line 2." }], needsSplit: false, proposedSubtasks: [] };
-		const text = canonicalJson(data);
-		const result = {
-			version: 1 as const,
-			output: {
-				state: "final" as const,
-				text,
-				bytes: Buffer.byteLength(text),
-				truncated: false,
-				structured: { version: 1 as const, kind: "scout-report", data },
-			},
-			failureMessage: null,
-			outcomeDetail: null,
-			worktree: null,
-			checkoutChanges: null,
-			hostVerification: null,
+	const directory = await scratchDirectory();
+	const data = { findings: [{ claim: "The marker is on line 2." }], needsSplit: false, proposedSubtasks: [] };
+	const text = canonicalJson(data);
+	const result = {
+		version: 1 as const,
+		output: {
+			state: "final" as const,
+			text,
+			bytes: Buffer.byteLength(text),
+			truncated: false,
+			structured: { version: 1 as const, kind: "scout-report", data },
+		},
+		failureMessage: null,
+		outcomeDetail: null,
+		worktree: null,
+		checkoutChanges: null,
+		hostVerification: null,
+	};
+	// Installed binaries without the version 2 reader share the state root, so the writer keeps both forms for now.
+	const ref = await storeTelemetryObject(directory, "run-result", result);
+	const stored = JSON.parse(await readFile(join(directory, "objects", `${ref.id}.json`), "utf8"));
+	strictEqual(stored.version, 1);
+	strictEqual(stored.output.text, text);
+	deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "resolved", value: result });
+	const raw = async (value: unknown) => {
+		const bytes = canonicalJson(value);
+		const id = `obj_${createHash("sha256").update(bytes, "utf8").digest("hex")}`;
+		await writeFile(join(directory, "objects", `${id}.json`), bytes);
+		return {
+			label: "resolvable" as const,
+			function: "sha256" as const,
+			canonicalization: "json-sorted-v1" as const,
+			subject: "run-result" as const,
+			id,
 		};
-		// Installed binaries without the version 2 reader share the state root, so the writer keeps both forms for now.
-		const ref = await storeTelemetryObject(directory, "run-result", result);
-		const stored = JSON.parse(await readFile(join(directory, "objects", `${ref.id}.json`), "utf8"));
-		strictEqual(stored.version, 1);
-		strictEqual(stored.output.text, text);
-		deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "resolved", value: result });
-		const raw = async (value: unknown) => {
-			const bytes = canonicalJson(value);
-			const id = `obj_${createHash("sha256").update(bytes, "utf8").digest("hex")}`;
-			await writeFile(join(directory, "objects", `${id}.json`), bytes);
-			return {
-				label: "resolvable" as const,
-				function: "sha256" as const,
-				canonicalization: "json-sorted-v1" as const,
-				subject: "run-result" as const,
-				id,
-			};
-		};
-		// A version 2 record keeps the answer once, as data; every read derives the text and returns version 1.
-		const { text: _text, ...once } = result.output;
-		const compact = await raw({ ...result, version: 2, output: once });
-		deepStrictEqual(await readTelemetryObject(directory, compact), { kind: "resolved", value: result });
-		deepStrictEqual(readTelemetryObjectSync(directory, compact), { kind: "resolved", value: result });
-		// A malformed version 2 record cannot throw in the reader; the shape check refuses it.
-		const broken = { ...result, version: 2, output: { ...once, structured: null } };
-		deepStrictEqual(await readTelemetryObject(directory, await raw(broken)), { kind: "resolved", value: broken });
-		const brokenRef = await raw(broken);
-		throws(() => readTelemetryObjectSync(directory, brokenRef), /invalid telemetry object shape/);
-	} finally {
-		await rm(directory, { recursive: true, force: true });
-	}
+	};
+	// A version 2 record keeps the answer once, as data; every read derives the text and returns version 1.
+	const { text: _text, ...once } = result.output;
+	const compact = await raw({ ...result, version: 2, output: once });
+	deepStrictEqual(await readTelemetryObject(directory, compact), { kind: "resolved", value: result });
+	deepStrictEqual(readTelemetryObjectSync(directory, compact), { kind: "resolved", value: result });
+	// A malformed version 2 record cannot throw in the reader; the shape check refuses it.
+	const broken = { ...result, version: 2, output: { ...once, structured: null } };
+	deepStrictEqual(await readTelemetryObject(directory, await raw(broken)), { kind: "resolved", value: broken });
+	const brokenRef = await raw(broken);
+	throws(() => readTelemetryObjectSync(directory, brokenRef), /invalid telemetry object shape/);
 });
 
 test("session objects retain canonical redacted preimages, distinguish commitments, and reject damaged objects", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "telemetry-objects-"));
-	try {
-		const secret = "fake-password-value-for-test";
-		const schemas = [{ name: "fixture", parameters: { password: secret, type: "object" } }];
-		const ref = await storeTelemetryObject(directory, "tool-schemas", schemas);
-		deepStrictEqual(
-			await storeTelemetryObject(directory, "tool-schemas", [
-				{ parameters: { type: "object", password: secret }, name: "fixture" },
-			]),
-			ref,
-		);
-		strictEqual(ref.label, "resolvable");
-		const path = join(directory, "objects", `${ref.id}.json`);
-		const bytes = await readFile(path, "utf8");
-		ok(!bytes.includes(secret));
-		strictEqual((await stat(path)).mode & 0o777, 0o600);
-		deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "resolved", value: JSON.parse(bytes) });
-		const commitment = telemetryCommitment("briefing", { text: "private task" });
-		deepStrictEqual(await readTelemetryObject(directory, commitment), { kind: "commitment" });
-		strictEqual((await readdir(join(directory, "objects"))).length, 1);
-		await writeFile(path, "{}");
-		await rejects(readTelemetryObject(directory, ref), /digest mismatch/);
-		await rejects(storeTelemetryObject(directory, "tool-schemas", schemas), /corrupt preimage/);
-		await rm(path);
-		deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "missing" });
-		await symlink(join(directory, "nonexistent"), path);
-		await rejects(readTelemetryObject(directory, ref));
-		await rm(path);
-		const compiled = {
-			systemPrompt: "private prompt",
-			sections: [{ id: "identity", tokenEstimate: 5, contentHash: "a".repeat(64) }],
-			fragmentManifest: [{ id: "identity.base", contentHash: "b".repeat(64), dynamic: false, body: "private prompt" }],
-		};
-		const structure = telemetryPromptStructure(compiled);
-		const prompt = await storeTelemetryObject(directory, "prompt-structure", structure);
-		deepStrictEqual(await readTelemetryObject(directory, prompt), { kind: "resolved", value: structure });
-		await rejects(storeTelemetryObject(directory, "prompt-structure", compiled), /unsupported fields/);
-		await rejects(storeTelemetryObject(directory, "tool-schemas", { invalid: Number.NaN }), /non-finite/);
-	} finally {
-		await rm(directory, { recursive: true, force: true });
-	}
+	const directory = await scratchDirectory();
+	const secret = "fake-password-value-for-test";
+	const schemas = [{ name: "fixture", parameters: { password: secret, type: "object" } }];
+	const ref = await storeTelemetryObject(directory, "tool-schemas", schemas);
+	deepStrictEqual(
+		await storeTelemetryObject(directory, "tool-schemas", [
+			{ parameters: { type: "object", password: secret }, name: "fixture" },
+		]),
+		ref,
+	);
+	strictEqual(ref.label, "resolvable");
+	const path = join(directory, "objects", `${ref.id}.json`);
+	const bytes = await readFile(path, "utf8");
+	ok(!bytes.includes(secret));
+	strictEqual((await stat(path)).mode & 0o777, 0o600);
+	deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "resolved", value: JSON.parse(bytes) });
+	const commitment = telemetryCommitment("briefing", { text: "private task" });
+	deepStrictEqual(await readTelemetryObject(directory, commitment), { kind: "commitment" });
+	strictEqual((await readdir(join(directory, "objects"))).length, 1);
+	await writeFile(path, "{}");
+	await rejects(readTelemetryObject(directory, ref), /digest mismatch/);
+	await rejects(storeTelemetryObject(directory, "tool-schemas", schemas), /corrupt preimage/);
+	await rm(path);
+	deepStrictEqual(await readTelemetryObject(directory, ref), { kind: "missing" });
+	await symlink(join(directory, "nonexistent"), path);
+	await rejects(readTelemetryObject(directory, ref));
+	await rm(path);
+	const compiled = {
+		systemPrompt: "private prompt",
+		sections: [{ id: "identity", tokenEstimate: 5, contentHash: "a".repeat(64) }],
+		fragmentManifest: [{ id: "identity.base", contentHash: "b".repeat(64), dynamic: false, body: "private prompt" }],
+	};
+	const structure = telemetryPromptStructure(compiled);
+	const prompt = await storeTelemetryObject(directory, "prompt-structure", structure);
+	deepStrictEqual(await readTelemetryObject(directory, prompt), { kind: "resolved", value: structure });
+	await rejects(storeTelemetryObject(directory, "prompt-structure", compiled), /unsupported fields/);
+	await rejects(storeTelemetryObject(directory, "tool-schemas", { invalid: Number.NaN }), /non-finite/);
 });
 
 test("a crash-orphaned main call counts only when its user turn is on the active path (#434)", () => {
 	const owner = { ...context, turnId: "user-1" };
-	const call = beginCall(
-		{
-			connection: { connectionId: "test", runtimeId: "test", api: "test", requestedModel: "test", reportedModel: unknown },
-			roundKind: "normal",
-			toolChoice: "auto",
-		},
-		owner,
-	);
+	const call = beginCall(testRequest, owner);
 	const message = {
 		stopReason: "stop",
 		usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
@@ -2238,139 +2101,69 @@ test("a crash-orphaned main call counts only when its user turn is on the active
 });
 
 test("usage report discovers a standalone run journal that has no session and no receipt (#434)", async () => {
-	const scratch = await mkdtemp(join(tmpdir(), "telemetry-standalone-report-"));
+	const scratch = await scratchDirectory();
 	const stateDir = join(scratch, "state");
 	const owner = { sessionId: null, runId: "orphan-run", agent: { role: "worker" as const, id: "orphan-run" } };
 	const run = await openRunTelemetry(owner, telemetryRunDirectory(stateDir, owner.runId));
-	const measured = { kind: "measured" as const, value: 21, source: "provider" as const };
-	const none = sumFacts([unknown]);
-	const usage: RunUsage = {
-		source: "acp",
-		scope: "run",
-		revision: 0,
-		coverage: "complete",
-		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
-		usage: {
-			input: none,
-			output: none,
-			cacheRead: none,
-			cacheWrite: none,
-			cacheWrite1h: none,
-			reasoning: none,
-		},
-		totalTokens: sumFacts([measured]),
-		apiCalls: none,
-		unmeteredCalls: none,
-		pricing: { usd: none, pricedBy: "none" },
-	};
 	try {
-		ok(
-			run.worker({
-				type: "pancode_telemetry",
-				record: {
-					...makeTelemetryRecord("run.usage_reported", usage, owner, { t: new Date().toISOString(), mono: 1 }),
-					origin: { host: "fixture", pid: 1, birthToken: "fixture", monoEpochWallMs: 1 },
-				},
-			}),
-		);
+		ok(run.worker(usageFrame(owner, 21)));
 		await run.close();
 		// Appends never bump the run directory; a run created before the window still settled inside it.
 		const created = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
 		await utimes(telemetryRunDirectory(stateDir, owner.runId), created, created);
-		const cli = new URL("../../dist/cli/index.js", import.meta.url).pathname;
-		const report = spawnSync(process.execPath, [cli, "usage", "report", "--json"], {
-			encoding: "utf8",
-			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
-		});
-		strictEqual(report.status, 0, report.stderr);
-		const reportDto = JSON.parse(report.stdout) as ReturnType<
+		const reportDto = cliJson(scratch, "usage", "report") as ReturnType<
 			typeof import("../../src/domains/telemetry/read-model-usage.js").usageReport
 		>;
 		const cost = reportDto.cost.find((row) => row.groupBy === "role");
 		ok(cost);
 		strictEqual(cost.total.tokens.display, "21");
 		// `telemetry explain` rebuilds the report's repo window from the reference alone (#434 §11.4).
-		const explained = spawnSync(process.execPath, [cli, "telemetry", "explain", cost.total.tokens.ref, "--json"], {
-			encoding: "utf8",
-			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
-		});
-		strictEqual(explained.status, 0, explained.stderr);
-		const explanation = JSON.parse(explained.stdout) as ExplanationV1;
+		const explanation = cliJson(scratch, "telemetry", "explain", cost.total.tokens.ref) as ExplanationV1;
 		strictEqual(explanation.value.display, "21");
 		deepStrictEqual(explanation.from.runIds, [owner.runId]);
 		// `telemetry cost --days` folds the same window under the same reference (#434 §11.3).
-		const windowed = spawnSync(process.execPath, [cli, "telemetry", "cost", "--days", "30", "--json"], {
-			encoding: "utf8",
-			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
-		});
-		strictEqual(windowed.status, 0, windowed.stderr);
-		const windowCost = JSON.parse(windowed.stdout) as CostReportV1;
+		const windowCost = cliJson(scratch, "telemetry", "cost", "--days", "30") as CostReportV1;
 		deepStrictEqual(windowCost.scope, { repo: "all", days: 30 });
 		deepStrictEqual(windowCost.total.tokens, cost?.total.tokens);
 	} finally {
 		await run.close();
-		await rm(scratch, { recursive: true, force: true });
 	}
 });
 
 test("a project's usage window counts its task worktrees' runs and sessions (R2-F13b)", async () => {
-	const scratch = await mkdtemp(join(tmpdir(), "telemetry-worktree-window-"));
+	const scratch = await scratchDirectory();
 	const stateDir = join(scratch, "state");
 	const project = join(scratch, "project");
 	const fleetTree = join(project, ".pancode", "worktrees", "fleet-0123456789ab");
 	const arenaTree = join(project, ".pancode", "worktrees", "arena-1", "candidate-1");
-	const none = sumFacts([unknown]);
-	const usage: RunUsage = {
-		source: "acp",
-		scope: "run",
-		revision: 0,
-		coverage: "complete",
-		connection: { connectionId: "target", runtimeId: "acp", api: "acp", requestedModel: "model", reportedModel: unknown },
-		usage: { input: none, output: none, cacheRead: none, cacheWrite: none, cacheWrite1h: none, reasoning: none },
-		totalTokens: sumFacts([{ kind: "measured", value: 5, source: "provider" }]),
-		apiCalls: none,
-		unmeteredCalls: none,
-		pricing: { usd: none, pricedBy: "none" },
-	};
-	try {
-		for (const runId of ["worktree-run", "elsewhere-run"]) {
-			const owner = { sessionId: null, runId, agent: { role: "worker" as const, id: runId } };
-			const run = await openRunTelemetry(owner, telemetryRunDirectory(stateDir, runId));
-			ok(
-				run.worker({
-					type: "pancode_telemetry",
-					record: {
-						...makeTelemetryRecord("run.usage_reported", usage, owner, { t: new Date().toISOString(), mono: 1 }),
-						origin: { host: "fixture", pid: 1, birthToken: "fixture", monoEpochWallMs: 1 },
-					},
-				}),
-			);
-			await run.close();
-		}
-		await writeFile(
-			join(stateDir, "runs.json"),
-			JSON.stringify([
-				{ id: "worktree-run", cwd: fleetTree },
-				{ id: "elsewhere-run", cwd: join(scratch, "elsewhere") },
-			]),
-		);
-		const session = join(stateDir, "sessions", cwdHash(arenaTree), "arena-session");
-		await mkdir(session, { recursive: true });
-		await writeFile(join(session, "meta.json"), JSON.stringify({ id: "arena-session", cwd: arenaTree }));
-		await writeFile(join(session, "current.jsonl"), "");
-		const { repo } = await usageWindow(stateDir, cwdHash(project), 30, Date.now());
-		deepStrictEqual([...repo.runs.keys()], ["worktree-run"]);
-		deepStrictEqual(
-			repo.sessions.map((source) => source.sessionId),
-			["arena-session"],
-		);
-	} finally {
-		await rm(scratch, { recursive: true, force: true });
+
+	for (const runId of ["worktree-run", "elsewhere-run"]) {
+		const owner = { sessionId: null, runId, agent: { role: "worker" as const, id: runId } };
+		const run = await openRunTelemetry(owner, telemetryRunDirectory(stateDir, runId));
+		ok(run.worker(usageFrame(owner, 5)));
+		await run.close();
 	}
+	await writeFile(
+		join(stateDir, "runs.json"),
+		JSON.stringify([
+			{ id: "worktree-run", cwd: fleetTree },
+			{ id: "elsewhere-run", cwd: join(scratch, "elsewhere") },
+		]),
+	);
+	const session = join(stateDir, "sessions", cwdHash(arenaTree), "arena-session");
+	await mkdir(session, { recursive: true });
+	await writeFile(join(session, "meta.json"), JSON.stringify({ id: "arena-session", cwd: arenaTree }));
+	await writeFile(join(session, "current.jsonl"), "");
+	const { repo } = await usageWindow(stateDir, cwdHash(project), 30, Date.now());
+	deepStrictEqual([...repo.runs.keys()], ["worktree-run"]);
+	deepStrictEqual(
+		repo.sessions.map((source) => source.sessionId),
+		["arena-session"],
+	);
 });
 
 test("fleet status reads unknown journal facts even when the ledger holds token counts (#434 §11.3)", async () => {
-	const scratch = await mkdtemp(join(tmpdir(), "telemetry-fleet-status-"));
+	const scratch = await scratchDirectory();
 	const stateDir = join(scratch, "state");
 	// A whole registry row: the reader refuses a row missing a required field and the ledger reads empty.
 	const row = (id: string) => ({
@@ -2386,33 +2179,23 @@ test("fleet status reads unknown journal facts even when the ledger holds token 
 		sessionId: null,
 		cwd: scratch,
 	});
-	try {
-		await mkdir(stateDir, { recursive: true });
-		await writeFile(
-			join(stateDir, "runs.json"),
-			JSON.stringify([
-				// The ledger's spend facts are live state; without a run journal fleet status holds no journal fact.
-				row("whole"),
-				row("other"),
-			]),
-		);
-		const cli = new URL("../../dist/cli/index.js", import.meta.url).pathname;
-		const status = spawnSync(process.execPath, [cli, "fleet", "status", "--all", "--json"], {
-			encoding: "utf8",
-			env: { ...process.env, ...scratchPancodeEnvVars(scratch) },
-		});
-		strictEqual(status.status, 0, status.stderr);
-		const { runs, totals } = JSON.parse(status.stdout) as {
-			runs: ReadonlyArray<{ runId: string }>;
-			totals: ReturnType<typeof import("../../src/domains/telemetry/read-model-usage.js").fleetTotals>;
-		};
-		deepStrictEqual(runs.map((run) => run.runId).sort(), ["other", "whole"], "fleet status reads both ledger rows");
-		strictEqual(totals.input.fact.measured, 0, "a ledger count supplies no journal fact");
-		ok(totals.input.fact.unknownCount >= 2);
-		ok(totals.total.fact.unknownCount >= 2);
-		match(totals.input.display, /unknown/);
-		match(totals.total.display, /unknown/);
-	} finally {
-		await rm(scratch, { recursive: true, force: true });
-	}
+	await mkdir(stateDir, { recursive: true });
+	await writeFile(
+		join(stateDir, "runs.json"),
+		JSON.stringify([
+			// The ledger's spend facts are live state; without a run journal fleet status holds no journal fact.
+			row("whole"),
+			row("other"),
+		]),
+	);
+	const { runs, totals } = cliJson(scratch, "fleet", "status", "--all") as {
+		runs: ReadonlyArray<{ runId: string }>;
+		totals: ReturnType<typeof import("../../src/domains/telemetry/read-model-usage.js").fleetTotals>;
+	};
+	deepStrictEqual(runs.map((run) => run.runId).sort(), ["other", "whole"], "fleet status reads both ledger rows");
+	strictEqual(totals.input.fact.measured, 0, "a ledger count supplies no journal fact");
+	ok(totals.input.fact.unknownCount >= 2);
+	ok(totals.total.fact.unknownCount >= 2);
+	match(totals.input.display, /unknown/);
+	match(totals.total.display, /unknown/);
 });
