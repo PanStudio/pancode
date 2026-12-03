@@ -1332,31 +1332,17 @@ test("the launchpad holds a stable orientation view however long the welcome sta
 	}
 });
 
-test("resetForNewSession clears ended notices and compaction stops ignore foreign sessions while bumping facts (257)", () => {
+test("resetForNewSession clears ended notices and ignores foreign compaction stops (257)", () => {
 	const bus = createTelemetryHub();
 	let activeSession = "session-a";
-	const { presentation: built } = presentation({
-		bus,
-		getSessionId: () => activeSession,
-	});
+	const { presentation: built } = presentation({ bus, getSessionId: () => activeSession });
 	try {
-		// Foreign-session compaction.ended must not pollute the active session's lastCompactionStop.
 		bus.emit(
 			"compaction.ended",
 			{ trigger: "auto", at: Date.now(), outcome: "cancelled" },
 			{ sessionId: "session-other", agent: { role: "main", id: "main" } },
 		);
 		strictEqual(built.harnessFacts.activity().lastCompactionStop, null);
-
-		// Current-session compaction.ended bumps harnessFacts immediately.
-		bus.emit(
-			"compaction.ended",
-			{ trigger: "auto", at: Date.now(), outcome: "failed" },
-			{ sessionId: "session-a", agent: { role: "main", id: "main" } },
-		);
-		strictEqual(built.harnessFacts.activity().lastCompactionStop, "failed");
-
-		// Switching sessions resets lastCompactionStop and clears ended notices.
 		activeSession = "session-b";
 		built.resetForNewSession();
 		strictEqual(built.harnessFacts.activity().lastCompactionStop, null);

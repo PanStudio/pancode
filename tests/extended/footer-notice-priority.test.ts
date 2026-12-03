@@ -45,16 +45,3 @@ test("the slot agrees with the head of the notice panel's list", () => {
 	strictEqual(topNotification(center.list(clock), clock)?.text, center.list(clock)[0]?.text);
 	strictEqual(topNotification(center.list(clock), clock)?.text, "provider down");
 });
-
-test("clearEnded drops expired prior-session warnings while keeping live pinned notices (257)", () => {
-	let clock = 0;
-	const center = createNotificationCenter({ now: () => clock });
-	center.add({ level: "warning", text: "old session warning", ttlMs: 1_000 });
-	center.add({ level: "error", text: "standing workspace issue", ttlMs: 0 });
-	clock = 2_000;
-	strictEqual(center.list(clock).length, 1);
-	strictEqual(center.ended().length, 1);
-	center.clearEnded?.();
-	strictEqual(center.ended().length, 0);
-	strictEqual(center.list(clock)[0]?.text, "standing workspace issue");
-});

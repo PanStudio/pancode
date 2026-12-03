@@ -271,11 +271,15 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			`route-move:${payload.runId}`,
 		);
 	};
+	const isTrackedByStream = (runId: string, rootRunId?: string): boolean =>
+		workers.get(assignmentOfRun.get(runId) ?? rootRunId ?? runId) !== undefined;
+	// getSessionId() is null after /new until the first message, so the stream's entry check (workers.reset()) is the
+	// real guard in that window; once an active session exists, skip foreign runs unless the stream adopted them.
 	const isForeignSession = (sessionId: string | null | undefined): boolean => {
 		const active = deps.getSessionId?.() ?? null;
 		return active !== null && typeof sessionId === "string" && sessionId.length > 0 && sessionId !== active;
 	};
-	const clearSessionState = (): void => {
+	const clearSessionState = (preserveLive: boolean): void => {
 		if (workerPaintTimer !== null) {
 			clearTimeout(workerPaintTimer);
 			workerPaintTimer = null;
@@ -284,16 +288,22 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		heldRunFailures.clear();
 		pendingWorkers.clear();
 		approvalPainted.clear();
-		cardedRuns.clear();
-		assignmentOfRun.clear();
-		councilRuns.clear();
 		renderedContextResults.clear();
+		if (!preserveLive) {
+			cardedRuns.clear();
+			assignmentOfRun.clear();
+			councilRuns.clear();
+			return;
+		}
+		for (const runId of [...cardedRuns]) if (!isTrackedByStream(runId)) cardedRuns.delete(runId);
+		for (const runId of [...assignmentOfRun.keys()]) if (!isTrackedByStream(runId)) assignmentOfRun.delete(runId);
+		for (const runId of [...councilRuns]) if (!isTrackedByStream(runId)) councilRuns.delete(runId);
 	};
 	// A settled operation can reach the bus more than once (replayed progress); its card renders once.
 	const renderedContextResults = new Set<string>();
 	const unsubscribers = [
-		...(["session.parked", "session.reattached", "session.turn_switched"] as const).map((channel) =>
-			deps.bus.subscribe(channel, clearSessionState),
+		...(["session.parked", "session.reattached"] as const).map((channel) =>
+			deps.bus.subscribe(channel, () => clearSessionState(true)),
 		),
 		deps.bus.subscribe("run.enqueued", repaint),
 		// Every attempt writes its own session entry: a failover is history, and
@@ -342,7 +352,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignSession(payload.sessionId)) {
+			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.lineage?.rootRunId)) {
 				repaint();
 				deps.onDispatchSettled?.();
 				return;
@@ -353,7 +363,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignSession(payload.sessionId)) {
+			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.lineage?.rootRunId)) {
 				repaint();
 				deps.onDispatchSettled?.();
 				return;
@@ -396,7 +406,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			if (disposed) return;
 			disposed = true;
 			for (const unsubscribe of unsubscribers) unsubscribe();
-			clearSessionState();
+			clearSessionState(false);
 		},
 	};
 }

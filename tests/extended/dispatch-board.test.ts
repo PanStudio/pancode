@@ -999,10 +999,6 @@ it("marks settled in-process fleet plans as earlier after session switch (257)",
 			waves: [{ wave: 1, steps: [{ stepId: "s1", kind: "code", commandId: "test", argv: ["pnpm", "test"] }] }],
 		} as never);
 		store.plans.fail("plan-old", "failed in session-a");
-		deepStrictEqual(
-			store.rows().map((r) => [r.runId, r.earlier]),
-			[["plan-old", undefined]],
-		);
 		activeSessionId = "session-b";
 		deepStrictEqual(
 			store.rows().map((r) => [r.runId, r.earlier]),

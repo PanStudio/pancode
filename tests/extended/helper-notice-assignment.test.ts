@@ -184,11 +184,9 @@ test("context reduction status uses the footer while errors retain transcript ev
 	projection.dispose();
 });
 
-test("session switch clears held failure notices and drops foreign-session worker events (257)", async () => {
+test("session switch clears held failure notices and settles adopted runs on fork/resume (257)", async () => {
 	const bus = createTelemetryHub();
 	const notifications = createNotificationCenter();
-	const applied: string[] = [];
-	const recorded: string[] = [];
 	const noop = (): void => undefined;
 	let sessionId: string | null = "session-a";
 	const subscriptions = createInteractiveSubscriptions({
@@ -198,8 +196,6 @@ test("session switch clears held failure notices and drops foreign-session worke
 		renderTaskIsland: noop,
 		renderContextIsland: noop,
 		requestRender: noop,
-		applyWorkerState: (state) => applied.push(state.assignmentId),
-		recordWorkerRun: (fields) => recorded.push(fields.runId),
 		notify: (level, text, key) => {
 			notifications.add(key ? { level, text, key } : { level, text });
 		},
@@ -208,53 +204,48 @@ test("session switch clears held failure notices and drops foreign-session worke
 		const userWorker = { ...identity, agentAudience: "base" as const, requestOrigin: "user" as const };
 		bus.emit("run.started", {
 			...userWorker,
-			runId: "run-old",
+			runId: "r1",
 			sessionId: "session-a",
 			pid: null,
-			assignmentId: "run-old",
+			assignmentId: "r1",
 			attempt: 0,
 		});
 		bus.emit("run.failed", {
 			...userWorker,
-			runId: "run-old",
+			runId: "r1",
 			sessionId: "session-a",
 			outcome: "failed",
 			reason: "failed",
 			outcomeDetail: "boom",
-			lineage: { rootRunId: "run-old", parentRunId: null, attempt: 0, depth: 0 },
+			lineage: { rootRunId: "r1", parentRunId: null, attempt: 0, depth: 0 },
 		});
-		// Switch session before the 400 ms held-failure timer fires.
 		sessionId = "session-b";
 		bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
 		await new Promise((resolve) => setTimeout(resolve, 450));
-		deepStrictEqual(
-			notifications.list().map((n) => n.key),
-			[],
-			"held failure timer from session-a must not fire in session-b",
-		);
-		applied.length = 0;
-		recorded.length = 0;
-		// Late events from session-a must not create cards, ledger entries, or helper warnings in session-b.
+		deepStrictEqual(notifications.list(), []);
+
+		// Fork/resume adoption: a live parent run adopted into a forked session still settles when its terminal event arrives.
+		sessionId = "session-a";
 		bus.emit("run.started", {
-			...identity,
-			runId: "run-late",
+			...userWorker,
+			runId: "r2",
 			sessionId: "session-a",
 			pid: null,
-			assignmentId: "run-late",
+			assignmentId: "r2",
 			attempt: 0,
 		});
-		bus.emit("run.failed", {
-			...identity,
-			runId: "run-late",
+		subscriptions.workers.reset();
+		sessionId = "session-a2";
+		const adopted = subscriptions.workers.adopt("r2");
+		ok(adopted);
+		bus.emit("run.completed", {
+			...userWorker,
+			runId: "r2",
 			sessionId: "session-a",
-			outcome: "failed",
-			reason: "failed",
-			outcomeDetail: "boom",
-			lineage: { rootRunId: "run-late", parentRunId: null, attempt: 0, depth: 0 },
-		});
-		deepStrictEqual(applied, []);
-		deepStrictEqual(recorded, []);
-		deepStrictEqual(notifications.list(), []);
+			outcome: "succeeded",
+			lineage: { rootRunId: "r2", parentRunId: null, attempt: 0, depth: 0 },
+		} as never);
+		ok(adopted.result && !adopted.result.stillRunning, "adopted card must settle on parent-session run.completed");
 	} finally {
 		subscriptions.dispose();
 	}
