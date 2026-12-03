@@ -365,12 +365,6 @@ const WORKER_CHECK_ID = /^(?:test|lint|check|typecheck|build)(?::[\w.-]+)?$/u;
 const WORKER_CHECK_ARG = /^[\w=./:][\w=./:-]*$/u;
 
 /**
- * A dispatched worker's focused check inside the task worktree it owns is its
- * own authority: it runs the project's declared check under the worker's
- * sandbox, so nobody has to answer an ask for it. Arbitrary commands, a cwd
- * outside the attested worktree, `unsandboxed` and a changed manifest keep their asks.
- */
-/**
  * A worker's bash call whose `system_modify` classification comes solely from `bash-cd-outside-workspace:`
  * reasons and runs inside the worker's write-confining OS sandbox is admitted like a main-session contained call
  * (item 75 reopened). Any unsandboxed call or any other `system_modify` reason still cards.
@@ -397,6 +391,12 @@ function isBuildCheck(id: string, tags?: ReadonlyArray<string>): boolean {
 	return id === "build" || id.startsWith("build:") || id.startsWith("build-") || tags?.includes("build") === true;
 }
 
+/**
+ * A dispatched worker's focused check inside the task worktree it owns is its
+ * own authority: it runs the project's declared check under the worker's
+ * sandbox, so nobody has to answer an ask for it. Arbitrary commands, a cwd
+ * outside the attested worktree, `unsandboxed` and a changed manifest keep their asks.
+ */
 function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (decision.classification.actionClass !== "execute") return false;
 	const worktree = input.git?.taskWorktree;
@@ -437,7 +437,7 @@ function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDec
 	if (args.path !== undefined || args.browser !== undefined) return false;
 	if (!hasOnlyPlainVerifyArgs(args.args)) return false;
 	const safetyPolicy = (input.safety as Partial<SafetyContract>).policy;
-	const workspaceRoot = input.cwd ?? safetyPolicy?.metadata().cwd ?? decision.policy?.cwd ?? process.cwd();
+	const workspaceRoot = input.cwd ?? safetyPolicy?.metadata().cwd ?? process.cwd();
 	const resolution = resolveVerifyCall(workspaceRoot, args);
 	if (resolution.kind !== "package" && resolution.kind !== "toolchain" && resolution.kind !== "catalog") return false;
 	if (resolution.kind === "catalog" && (resolution.check.kind === "browser" || resolution.check.kind === "reproduce")) {
