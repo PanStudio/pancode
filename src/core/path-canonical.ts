@@ -57,6 +57,9 @@ export function canonicalizePath(absPath: string, memo?: PathWalkMemo): string |
 export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWalkMemo): string | null {
 	const absBase = path.isAbsolute(base) ? base : `${process.cwd()}${path.sep}${base}`;
 	const joined = path.isAbsolute(rawPath) ? rawPath : `${absBase}${path.sep}${rawPath}`;
+	// Memo keys are always resolved absolute paths (no `.` or `..` segments), so a string hit is exact.
+	const hit = memo?.realpath.get(joined);
+	if (typeof hit === "string") return hit;
 	const { root } = path.parse(joined);
 	const parts = joined
 		.slice(root.length)

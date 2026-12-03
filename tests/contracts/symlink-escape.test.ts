@@ -179,6 +179,14 @@ describe("symlink escape admission", () => {
 		strictEqual(canonicalizePath(join(root, "data", "up", "new", "file.txt")), join(root, "data", "new", "file.txt"));
 		const policy = compilePathPolicy({}, root);
 		strictEqual(evaluatePathPolicy(policy, "read", "data/link.txt").kind, "allow");
+		// Zero-access glob entries with unnormalized `./`, `//`, or `..` segments must still block (273).
+		const dotted = compilePathPolicy(
+			{ zeroAccessPaths: ["data/*/./secret*", "data/*//dup*", "data/*/x/../hidden*"] },
+			root,
+		);
+		for (const target of ["data/sub/secret.txt", "data/sub/dup.key", "data/sub/hidden.env"]) {
+			strictEqual(evaluatePathPolicy(dotted, "read", target, root).kind, "block", target);
+		}
 	});
 
 	// F3: write roots were checked lexically while the typed write followed the

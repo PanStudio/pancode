@@ -1804,6 +1804,18 @@ describe("safety gate boundary", () => {
 		rmSync(join(scratch, "-outside"));
 		writeFileSync(join(scratch, "--files0-from=a.txt"), "");
 		strictEqual(recognition("wc *"), "unrecognized", "a matched file name is judged as the option it becomes");
+		if (process.platform !== "win32" && process.getuid?.() !== 0) {
+			const noperm = join(scratch, "noperm");
+			mkdirSync(noperm);
+			writeFileSync(join(noperm, "f.txt"), "x\n");
+			chmodSync(noperm, 0o444);
+			try {
+				strictEqual(recognition("cat noperm/*"), "unrecognized", "listable non-searchable dir must fail closed");
+			} finally {
+				chmodSync(noperm, 0o755);
+				rmSync(noperm, { recursive: true, force: true });
+			}
+		}
 	});
 
 	it("recognizes a for loop over a read-only find only when every value and body step only reads", () => {

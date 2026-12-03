@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Dirent } from "node:fs";
-import { lstatSync, readdirSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import type { PathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { quotedStep, rgConfigRefusal } from "./policy-command-tables.js";
 import type { ReadScopeExemptRoot } from "./read-scope.js";
 import { readScopeEscape } from "./read-scope.js";
@@ -690,15 +690,29 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 	if (absolute) components.shift();
 	// An empty component (`a//b`, a trailing `/`) changes what bash matches; refuse it.
 	if (components.some((component) => component.length === 0)) return null;
-	let candidates: string[] = [absolute ? "/" : ""];
+	const absRoot = path.resolve(absolute ? "/" : cwd);
+	const realRoot = canonicalizePath(absRoot, readScope.memo);
+	let candidates: Array<{ rel: string; canonical: string | null }> = [
+		{ rel: absolute ? "/" : "", canonical: realRoot === absRoot ? realRoot : null },
+	];
+	let lastWasGlob = false;
 	for (const [index, component] of components.entries()) {
 		const text = component.map((entry) => entry.char).join("");
 		const join = (base: string, name: string): string =>
 			base === "" ? name : base.endsWith("/") ? `${base}${name}` : `${base}/${name}`;
 		if (!component.some((entry) => entry.glob)) {
-			candidates = candidates.map((base) => join(base, text));
+			lastWasGlob = false;
+			const singlePrefix = candidates.length === 1;
+			candidates = candidates.map((base) => {
+				const rel = join(base.rel, text);
+				if (!singlePrefix || base.canonical === null || text === "." || text === "..") return { rel, canonical: null };
+				const absNext = path.join(base.canonical, text);
+				const realNext = canonicalizePath(absNext, readScope.memo);
+				return { rel, canonical: realNext === absNext ? realNext : null };
+			});
 			continue;
 		}
+		lastWasGlob = true;
 		if (component[0]?.char === ".") return null;
 		if (component.some((entry, at) => entry.char === "*" && entry.glob && component[at + 1]?.char === "*")) return null;
 		const pattern = new RegExp(
@@ -710,20 +724,32 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 			"iu",
 		);
 		const last = index === components.length - 1;
-		const next: string[] = [];
+		const next: Array<{ rel: string; canonical: string | null }> = [];
 		for (const base of candidates) {
+			const dirPath = path.resolve(cwd, base.rel === "" ? "." : base.rel);
 			let entries: Dirent[];
 			try {
-				entries = readdirSync(path.resolve(cwd, base === "" ? "." : base), { withFileTypes: true });
+				entries = readdirSync(dirPath, { withFileTypes: true });
 			} catch {
 				// bash matches nothing in a directory it cannot list.
 				continue;
 			}
+			let baseSearchable = false;
 			for (const entry of entries) {
 				readScope.walkBudget.remaining -= 1;
 				if (readScope.walkBudget.remaining < 0) return null;
 				if (!pattern.test(entry.name)) continue;
-				const candidate = join(base, entry.name);
+				const candidate = join(base.rel, entry.name);
+				if (last && !baseSearchable) {
+					// A listable but non-searchable directory (mode 444/644) fails lstat/realpath with EACCES;
+					// confirm X_OK once per matched directory before admitting its entries or seeding memo.realpath.
+					try {
+						accessSync(dirPath, fsConstants.X_OK);
+						baseSearchable = true;
+					} catch {
+						return null;
+					}
+				}
 				if (!last && !entry.isDirectory()) {
 					if (!entry.isSymbolicLink()) continue;
 					try {
@@ -733,17 +759,23 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 						continue;
 					}
 				}
-				next.push(candidate);
+				// Seed memo.realpath only when the parent path is itself canonical and searchable and this Dirent is a known non-symlink.
+				const nonLink = !entry.isSymbolicLink() && (entry.isFile() || entry.isDirectory());
+				const entryCanonical = base.canonical !== null && nonLink ? path.join(base.canonical, entry.name) : null;
+				if (last && entryCanonical !== null) readScope.memo.realpath.set(entryCanonical, entryCanonical);
+				next.push({ rel: candidate, canonical: entryCanonical });
 			}
 		}
 		candidates = next;
 	}
+	if (lastWasGlob) return candidates.map((entry) => entry.rel);
 	// A literal component after a glob matches only when the path exists; an unreadable entry (e.g. EACCES on
 	// /proc/<pid>/root) fails closed as unresolved so evaluation never throws.
 	const existing: string[] = [];
 	for (const candidate of candidates) {
 		try {
-			if (lstatSync(path.resolve(cwd, candidate), { throwIfNoEntry: false }) !== undefined) existing.push(candidate);
+			if (lstatSync(path.resolve(cwd, candidate.rel), { throwIfNoEntry: false }) !== undefined)
+				existing.push(candidate.rel);
 		} catch {
 			return null;
 		}
@@ -804,6 +836,9 @@ export function readOnlyInspectionRule(
 	// hides the real path, so a word carrying one is never recognized.
 	if (hasUnquotedExpansion(source.slice(commandWord.start, commandWord.end))) return null;
 	const args: string[] = [];
+	const verifiedGlobRanges: Array<readonly [number, number]> = [];
+	const isVerifiedGlob = (index: number): boolean =>
+		verifiedGlobRanges.some(([start, end]) => index >= start && index < end);
 	for (const word of argWords) {
 		// A printed `$?` is an integer; see maskPrintedExitStatus.
 		const raw = PRINT_ONLY_COMMANDS.has(command)
@@ -831,7 +866,9 @@ export function readOnlyInspectionRule(
 		// Prove containment before that classification, including names after `--`.
 		if (matches.some((match) => !operandStaysInWorkspace(match, cwd, workspaceRoot, readScope)))
 			return refuse(`\`${raw}\` matches a path outside the workspace`);
+		const start = args.length;
 		args.push(...matches);
+		verifiedGlobRanges.push([start, args.length]);
 	}
 	if (command === "rg" && rgConfigRefusal() !== null) return null;
 	if (command === "date" && !dateOperandsOnlyFormat(args)) return null;
@@ -839,14 +876,18 @@ export function readOnlyInspectionRule(
 	if (command === "sed") {
 		if (!args.includes("-n")) return null;
 		let sawScript = false;
-		for (const arg of args) {
+		for (const [index, arg] of args.entries()) {
 			if (arg === "-n") continue;
 			if (!sawScript) {
 				if (!SED_PRINT_SCRIPT.test(arg)) return null;
 				sawScript = true;
 				continue;
 			}
-			if (arg.startsWith("-") || !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope) || spacedPathOperand(arg))
+			if (
+				arg.startsWith("-") ||
+				(!isVerifiedGlob(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
+				spacedPathOperand(arg)
+			)
 				return null;
 		}
 		return sawScript ? "builtin:read-only:sed" : null;
@@ -863,7 +904,11 @@ export function readOnlyInspectionRule(
 			if (arg.includes("/") || arg.includes("~")) return null;
 			continue;
 		}
-		if (!operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope) || spacedPathOperand(arg)) return null;
+		if (
+			(!isVerifiedGlob(index) && !operandStaysInWorkspace(arg, cwd, workspaceRoot, readScope)) ||
+			spacedPathOperand(arg)
+		)
+			return null;
 	}
 	// Last, so no directory is walked for an operand the workspace hold refuses.
 	if (command === "rg" && !rgSearchStaysReadable(args, cwd, piped, readScope))
