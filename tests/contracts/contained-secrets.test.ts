@@ -424,6 +424,20 @@ test("under bwrap a masked launch dies when its parent is SIGKILLed and falls ba
 	strictEqual(existsSync(survived), false, "inner command must not outlive parent");
 });
 
+test("a root inside another root still walks its untracked directories for secrets", () => {
+	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-enclosed-")));
+	const root = join(scratch, "ws");
+	mkdirSync(join(root, "config"), { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	writeFileSync(join(root, "config", ".env"), "API=fake\n");
+
+	const scan = discoverSecretMasks({ workspaceRoots: [root], scratchRoots: [scratch] });
+	deepStrictEqual(
+		scan.masks.map((mask) => mask.path),
+		[join(root, "config", ".env")],
+	);
+});
+
 test("task worktrees nested in a checkout past the walk budget leave its .env and their own secrets masked", () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worktrees-")));
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });

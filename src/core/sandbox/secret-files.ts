@@ -797,10 +797,8 @@ export function discoverSecretMasks(
 		if (existingDirs.some((dir) => dir === root || isStrictDescendant(root, dir))) continue;
 		// A workspace under /tmp is scanned once, as the workspace; caller-masked
 		// directories are excluded up front so walking them never consumes budget.
-		const exclude = new Set([
-			...allRoots.filter((other) => other !== root),
-			...existingDirs.filter((dir) => isStrictDescendant(dir, root)),
-		]);
+		// Only what lies inside this root is excluded: an enclosing root covers it whole.
+		const exclude = new Set([...allRoots, ...existingDirs].filter((dir) => isStrictDescendant(dir, root)));
 		const isWorkspaceRoot = index < workspaceRoots.length;
 		const rootDeadline = isWorkspaceRoot && siblingRoots?.has(root) ? siblingDeadline : null;
 		const scan = cachedScan(root, isWorkspaceRoot, exclude, now, rootDeadline);
