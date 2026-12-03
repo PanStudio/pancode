@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { selectWorkerContext } from "../../domains/context/worker/select.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	councilJudgeAgentId,
@@ -19,12 +19,14 @@ import {
 	councilSeatDownReason,
 	councilTooFewLiveSeats,
 	JUDGE_GATE_PROMPT,
+	renderCompeteTeamMemberTask,
 	renderCouncilVoteMemberTask,
 } from "../../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
+import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
 	councilVoterPersona,
@@ -54,12 +56,7 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type {
-	DispatchCompeteSelect,
-	DispatchEnvelopeSettings,
-	DispatchMode,
-	DispatchToolDeps,
-} from "../dispatch-types.js";
+import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitLandCall,
@@ -100,7 +97,7 @@ function parseBatchSelect(
 	mode: DispatchMode,
 	review: unknown,
 	requests: ReadonlyArray<DispatchRequest>,
-): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
+): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
 	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
 	const worktreeBatch =
 		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);
@@ -170,6 +167,33 @@ function envelopeSettingsFromArgs(
 	return { ok: true, envelope };
 }
 
+function envelopeRefusalForMode(
+	envelope: DispatchEnvelopeSettings | undefined,
+	mode: DispatchMode,
+	detach: unknown,
+	taskCount: number,
+): string | null {
+	if (envelope === undefined) return null;
+	if (mode !== "parallel" && mode !== "compete")
+		return `dispatch: envelope is supported only for parallel or compete dispatch; got '${mode}'`;
+	if (detach === true) return "dispatch: envelope cannot combine with detach: true";
+	if (mode === "parallel" && envelope.runs !== undefined && envelope.runs < taskCount) {
+		return `dispatch: envelope.runs (${envelope.runs}) must be at least the task count (${taskCount})`;
+	}
+	return null;
+}
+
+function competeRunsRefusal(
+	envelope: DispatchEnvelopeSettings | undefined,
+	compete: { candidates: number; team?: number } | undefined,
+): string | null {
+	if (compete === undefined || envelope?.runs === undefined) return null;
+	const expectedRuns = compete.candidates * (compete.team ?? 1);
+	return envelope.runs < expectedRuns
+		? `dispatch: envelope.runs (${envelope.runs}) must be at least the candidate run count (${expectedRuns})`
+		: null;
+}
+
 export function prepareStrippedArguments(
 	scope: StrippedArgumentScope,
 	args: Record<string, unknown>,
@@ -219,12 +243,13 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "dispatch: apply_winner must be an options object");
 		}
 		const branch = stringArg(args.apply_winner, "branch");
-		const match = branch
-			? /^(?:pancode|pancode)\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)$/.exec(branch)
-			: null;
 		if (branch === undefined) return shapeRejection(args, "dispatch: apply_winner.branch is required");
-		if (match === null) {
-			return shapeRejection(args, "dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> branch");
+		const parsed = parseCompeteBranch(branch);
+		if (parsed === null) {
+			return shapeRejection(
+				args,
+				"dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> or <slot>.<member> branch",
+			);
 		}
 		try {
 			const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
@@ -239,7 +264,7 @@ export function prepareStrippedArguments(
 						tasks: [],
 						costCeilingUsd: resolvedCostCeiling(),
 						deadlineMs: null,
-						confirmation: { branch, group: match[1] ?? "", index: Number.parseInt(match[2] ?? "", 10), cwd },
+						confirmation: { branch, group: parsed.group, index: parsed.index, cwd },
 					}),
 				),
 				{ kind: "apply-winner", branch, cwd },
@@ -320,10 +345,8 @@ export function prepareStrippedArguments(
 	}
 	const envelopeResult = envelopeSettingsFromArgs(args);
 	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
-	if (envelopeResult.envelope !== undefined && mode !== "parallel")
-		return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
-	if (envelopeResult.envelope !== undefined && args.detach === true)
-		return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
+	const envelopeRefusal = envelopeRefusalForMode(envelopeResult.envelope, mode, args.detach, parsed.requests.length);
+	if (envelopeRefusal !== null) return shapeRejection(args, envelopeRefusal);
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
@@ -370,6 +393,8 @@ export function prepareStrippedArguments(
 	const competeResult =
 		mode === "compete" ? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? process.cwd()) : undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
+	const competeRunsError = competeRunsRefusal(envelopeResult.envelope, competeResult?.compete);
+	if (competeRunsError !== null) return shapeRejection(args, competeRunsError);
 	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
 	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
 	if (mode === "council") {
@@ -462,6 +487,7 @@ export function prepareStrippedArguments(
 			if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 			const subjects: Array<{ runId: string; digest: null }> = [];
 			const teamSize = compete.team ?? 1;
+			const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
 			let position = 0;
 			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
 				for (let member = 1; member <= teamSize; member += 1) {
@@ -472,6 +498,7 @@ export function prepareStrippedArguments(
 							withRunRole(
 								{
 									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+									task: candidateTask,
 									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
 								},
 								roleFacts,

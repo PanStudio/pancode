@@ -90,6 +90,23 @@ export function contestIsolationOf(
 	return "enforced";
 }
 
+/** Shared `winner=...` token for contest boards and `fleet view`. */
+export function formatVerdictWinner(verdict: { winner?: string; winnerMember?: number }): string | null {
+	return verdict.winner === undefined
+		? null
+		: `winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`;
+}
+
+/** Shared `scores=[...]` token for contest boards and `fleet view`. */
+export function formatVerdictScores(
+	scores: ReadonlyArray<{ member: string; teamMember?: number; value: number }> | undefined,
+): string | null {
+	if (scores === undefined || scores.length === 0) return null;
+	return `scores=[${scores
+		.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
+		.join(",")}]`;
+}
+
 /**
  * Coordinator-only summary of a contest, council, or review collective. Never sent to candidates, judges, or reviewers.
  * Surfaces `isolation: unenforced` explicitly whenever isolation is unenforced and never calls a collective "sealed".
@@ -121,17 +138,11 @@ function renderCollectiveBoard(
 	}
 	for (const verdict of view.verdicts) {
 		const parts = [`verdict ${verdict.id}: ${verdict.outcome}`, `cycle=${verdict.cycle}`];
-		if (verdict.winner) {
-			parts.push(`winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`);
-		}
+		const winner = formatVerdictWinner(verdict);
+		if (winner !== null) parts.push(winner);
 		parts.push(`packet=${verdict.packet.slice(0, 12)}`);
-		if (verdict.scores !== undefined && verdict.scores.length > 0) {
-			parts.push(
-				`scores=[${verdict.scores
-					.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
-					.join(",")}]`,
-			);
-		}
+		const scores = formatVerdictScores(verdict.scores);
+		if (scores !== null) parts.push(scores);
 		if (verdict.decisions.length > 0) {
 			parts.push(`decisions=[${verdict.decisions.map((d) => d.act).join(",")}]`);
 		}
@@ -193,6 +204,8 @@ interface ContestBoardOptions {
 	candidateCount: number;
 	/** Members per candidate team when `team > 1`; opens one peers collective per slot. */
 	teamSize?: number | undefined;
+	/** Optional collective envelope limits enforced across candidate seats. */
+	limits?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs"> | undefined;
 	writes?: readonly string[] | undefined;
 	title: string;
 	brief: string;
@@ -351,7 +364,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 				confirm: options.confirm,
 				...(options.select === "score" ? { select: "score" as const } : {}),
 			},
-			limits: { workers, writers: workers },
+			limits: { workers, writers: workers, ...(options.limits ?? {}) },
 			origin: clampText(options.origin, 200, "compete"),
 			...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
 			...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
@@ -375,6 +388,18 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 	const teamCollectives = new Map<number, PeerCollective>();
 	if (teamSize > 1) {
 		const writes = options.writes !== undefined ? [...options.writes] : undefined;
+		const teamLimits =
+			options.limits === undefined
+				? undefined
+				: {
+						...(options.limits.deadlineAt !== undefined ? { deadlineAt: options.limits.deadlineAt } : {}),
+						...(options.limits.tokens !== undefined
+							? { tokens: Math.max(1, Math.floor(options.limits.tokens / Math.max(1, options.candidateCount))) }
+							: {}),
+						...(options.limits.runs !== undefined
+							? { runs: Math.max(teamSize, Math.floor(options.limits.runs / Math.max(1, options.candidateCount))) }
+							: {}),
+					};
 		for (let slot = 1; slot <= options.candidateCount; slot += 1) {
 			const peer = await openPeerCollective({
 				ledger: ledgerId,
@@ -382,6 +407,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 				...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
 				...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
 				isolation: options.isolation,
+				...(teamLimits !== undefined ? { limits: teamLimits } : {}),
 				tasks: Array.from({ length: teamSize }, (_, memberIndex) => ({
 					title: `${options.title} (slot ${slot} member ${memberIndex + 1})`,
 					brief: options.brief,

@@ -163,21 +163,36 @@ function classifyBoardSubmissions(entries: ReadonlyArray<BoardEntry>): {
 	return { summary, byId: new Map(summary.items.map((item) => [item.submission.id, item])) };
 }
 
-function submissionSummaryLine(summary: DerivationSummary): string | null {
-	if (summary.total === 0) return null;
-	const grouped = new Map<string, { label: string; members: string[] }>();
-	for (const item of summary.items) {
-		if (item.source === undefined) continue;
+function submissionDerivationLabel(item: ClassifiedSubmission, form: "summary" | "line"): string | null {
+	if (item.classification === undefined) return null;
+	if (item.source === undefined || item.classification === "distinct") return "distinct";
+	const ref = `${item.source.member}#${item.source.id}`;
+	if (form === "summary") {
 		const verb =
 			item.classification === "reuse"
 				? "reused after exposure"
 				: item.classification === "derived"
 					? "derived after exposure"
 					: "independently reproduced without exposure";
-		const key = `${item.source.member}#${item.source.id}\0${verb}`;
-		const group = grouped.get(key) ?? { label: `${item.source.member}#${item.source.id} ${verb} by`, members: [] };
+		return `${ref} ${verb} by`;
+	}
+	return item.classification === "reuse"
+		? `reuse of ${ref} (after cursor exposure)`
+		: item.classification === "derived"
+			? `derived from ${ref} (after cursor exposure)`
+			: `independent reproduction of ${ref} (without cursor exposure)`;
+}
+
+function submissionSummaryLine(summary: DerivationSummary): string | null {
+	if (summary.total === 0) return null;
+	const grouped = new Map<string, { label: string; members: string[] }>();
+	for (const item of summary.items) {
+		if (item.source === undefined) continue;
+		const label = submissionDerivationLabel(item, "summary");
+		if (label === null) continue;
+		const group = grouped.get(label) ?? { label, members: [] };
 		group.members.push(item.submission.member);
-		grouped.set(key, group);
+		grouped.set(label, group);
 	}
 	const clauses = [...grouped.values()].map((group) => `${group.label} ${group.members.join(", ")}`);
 	const note =
@@ -312,17 +327,10 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 				body.check === undefined
 					? "check none"
 					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : ` ${body.check.metric ?? "value"}=${body.check.value}`}`;
-			const tag =
-				classified === undefined || classified.classification === "distinct" || classified.source === undefined
-					? "distinct"
-					: classified.classification === "reuse"
-						? `reuse of ${classified.source.member}#${classified.source.id} (after cursor exposure)`
-						: classified.classification === "derived"
-							? `derived from ${classified.source.member}#${classified.source.id} (after cursor exposure)`
-							: `independent reproduction of ${classified.source.member}#${classified.source.id} (without cursor exposure)`;
+			const tag = classified === undefined ? null : submissionDerivationLabel(classified, "line");
 			const prefix = body.midRun === true ? "mid-run submission" : "submission";
 			const retention = body.retention === undefined ? "" : ` (${body.retention})`;
-			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check} [${tag}]`;
+			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check}${tag === null ? "" : ` [${tag}]`}`;
 		}
 		default:
 			return null;
@@ -416,8 +424,12 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	);
 	const assignments = options.assignments ?? [];
 	const findings = [...(options.runFindings ?? [])];
-	const { summary: submissionSummary, byId: classifiedSubmissions } = classifyBoardSubmissions(ordered);
-	const submissionLine = submissionSummaryLine(submissionSummary);
+	const classificationSource =
+		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : ordered;
+	const { summary: submissionSummary, byId: classifiedSubmissions } = classifyBoardSubmissions(classificationSource);
+	const submissionLine = visible.some((entry) => entry.body.kind === "submission")
+		? submissionSummaryLine(submissionSummary)
+		: null;
 	const seats = new Map<string, string>();
 	if (options.roster !== undefined) {
 		const titles = new Map<string, string>();

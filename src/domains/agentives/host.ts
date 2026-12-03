@@ -235,8 +235,9 @@ export interface SubmissionGitFacts {
 	hunks: string[];
 }
 
-function runSubmissionGitBytes(cwd: string, args: string[]): Buffer {
+function runSubmissionGit(cwd: string, args: string[]): string {
 	return gitExecFileSync(["-C", cwd, ...args], {
+		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 		timeout: 30_000,
 		...TOOL_SESSION_SPAWN,
@@ -263,21 +264,18 @@ function stableSubmissionPatchId(diffText: string): string {
  * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
  */
 export function submissionGitFacts(gitCwd: string, base: string, commit: string): SubmissionGitFacts | null {
-	const tree = runSubmissionGitBytes(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`])
-		.toString("utf8")
-		.trim();
-	const baseTree = runSubmissionGitBytes(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`])
-		.toString("utf8")
-		.trim();
+	const tree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).trim();
+	const baseTree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).trim();
 	if (tree === baseTree) return null;
-	const diffText = runSubmissionGitBytes(gitCwd, [
+	const diffText = runSubmissionGit(gitCwd, [
 		"diff",
+		"-U0",
 		"--no-color",
 		"--no-ext-diff",
 		"--src-prefix=a/",
 		"--dst-prefix=b/",
 		`${base}..${commit}`,
-	]).toString("utf8");
+	]);
 	return { tree, patch: stableSubmissionPatchId(diffText), hunks: extractPatchHunks(diffText) };
 }
 

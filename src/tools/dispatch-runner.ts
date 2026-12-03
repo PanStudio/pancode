@@ -43,6 +43,7 @@ import {
 	describeDispatchPlan,
 	provenancePlanSource,
 	RESOLVED_DISPATCH_PLAN_ARGUMENT,
+	type ResolvedDispatchPlanArtifact,
 	sourceExecutionPlanHash,
 	withResolvedPlanTaskPin,
 } from "./dispatch-plan.js";
@@ -54,7 +55,9 @@ import type {
 	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
 	DispatchEnvelopeSummary,
+	DispatchExecutionSnapshot,
 	DispatchLandExecutionSnapshot,
+	DispatchResultForm,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -346,6 +349,54 @@ async function approveExternalReadRoots(
 		permitted.push(nextRequest);
 	}
 	return { permitted, rejectedExternal, approvedExternal };
+}
+
+async function runCompeteMode(input: {
+	deps: RegisteredDispatchToolDeps;
+	requests: ReadonlyArray<DispatchRequest>;
+	review: unknown;
+	snapshot: Extract<DispatchExecutionSnapshot, { kind: "dispatch" }>;
+	resolvedPlan: ResolvedDispatchPlanArtifact | null;
+	autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
+	timeoutMs: number | undefined;
+	signal: AbortSignal | undefined;
+	gateTelemetry: TelemetryContext | undefined;
+	sessionId: string | null | undefined;
+	maxOutputBytes: number;
+	resultForm: DispatchResultForm;
+}): Promise<ToolResult> {
+	const { deps, requests, review, snapshot, resolvedPlan, autonomy, timeoutMs, signal, gateTelemetry, sessionId } =
+		input;
+	if (requests.length !== 1 || requests[0] === undefined) return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
+	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
+	if (snapshot.compete === undefined)
+		return { kind: "error", message: "dispatch: trusted compete settings are unavailable" };
+	let compete = structuredClone(snapshot.compete);
+	if (resolvedPlan !== null) {
+		const judge = resolvedPlan.tasks.find((task) => task.role === "judge");
+		if (judge === undefined) return { kind: "error", message: "dispatch: resolved compete plan has no judge task" };
+		compete = {
+			...compete,
+			judge: { agent: judge.agent, connection: judge.connection, model: judge.model, node: judge.node },
+			resolvedTasks: resolvedPlan.tasks,
+		};
+	}
+	try {
+		const outcome = await runCompete(
+			deps,
+			requests[0],
+			compete,
+			autonomy,
+			timeoutMs,
+			signal,
+			gateTelemetry,
+			sessionId,
+			snapshot.envelope,
+		);
+		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
+	} catch (err) {
+		return { kind: "error", message: dispatchErrorMessage(err) };
+	}
 }
 
 export async function runDispatchTool(
@@ -697,42 +748,20 @@ export async function runDispatchTool(
 		}
 
 		if (mode === "compete") {
-			if (requests.length !== 1 || requests[0] === undefined) {
-				return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
-			}
-			if (review !== undefined) {
-				return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
-			}
-			if (snapshot.compete === undefined) {
-				return { kind: "error", message: "dispatch: trusted compete settings are unavailable" };
-			}
-			let compete = structuredClone(snapshot.compete);
-			if (resolvedPlan !== null) {
-				const judge = resolvedPlan.tasks.find((task) => task.role === "judge");
-				if (judge === undefined) {
-					return { kind: "error", message: "dispatch: resolved compete plan has no judge task" };
-				}
-				compete = {
-					...compete,
-					judge: { agent: judge.agent, connection: judge.connection, model: judge.model, node: judge.node },
-					resolvedTasks: resolvedPlan.tasks,
-				};
-			}
-			try {
-				const outcome = await runCompete(
-					deps,
-					requests[0],
-					compete,
-					autonomy,
-					timeoutMs,
-					options?.signal,
-					gateTelemetry,
-					sessionId,
-				);
-				return competeResult(deps, outcome, autonomy, maxOutputBytes, resultForm);
-			} catch (err) {
-				return { kind: "error", message: dispatchErrorMessage(err) };
-			}
+			return runCompeteMode({
+				deps,
+				requests,
+				review,
+				snapshot,
+				resolvedPlan,
+				autonomy,
+				timeoutMs,
+				signal: options?.signal,
+				gateTelemetry,
+				sessionId,
+				maxOutputBytes,
+				resultForm,
+			});
 		}
 
 		if (mode === "council") {

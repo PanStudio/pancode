@@ -91,14 +91,23 @@ function toArg(args: Record<string, unknown>): string[] | undefined {
 	return to.length === 0 ? undefined : to;
 }
 
-function builtOnArg(args: Record<string, unknown>): string[] | undefined {
-	const value = args.builtOn;
-	const raw = Array.isArray(value)
-		? value.filter((entry): entry is string => typeof entry === "string")
-		: typeof value === "string"
-			? [value]
-			: [];
-	const ids = raw.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+function normalizeBuiltOn(value: unknown): string[] | undefined {
+	const raw =
+		typeof value === "number" && Number.isFinite(value)
+			? [`e${value}`]
+			: typeof value === "string"
+				? value.split(",")
+				: Array.isArray(value)
+					? value
+					: [];
+	const ids = raw
+		.map((entry) => {
+			if (typeof entry === "number" && Number.isFinite(entry)) return `e${entry}`;
+			if (typeof entry !== "string") return "";
+			const trimmed = entry.trim();
+			return /^\d+$/.test(trimmed) ? `e${trimmed}` : trimmed;
+		})
+		.filter((entry) => entry.length > 0);
 	return ids.length === 0 ? undefined : ids;
 }
 
@@ -173,7 +182,7 @@ function draftFromArgs(args: Record<string, unknown>): ProposalDraft | { error: 
 			return { body: { kind: "graph.propose", tasks } as ProposedBody };
 		}
 		case "submit": {
-			const builtOn = builtOnArg(args);
+			const builtOn = normalizeBuiltOn(args.builtOn);
 			return { body: { kind: "submit", ...(builtOn === undefined ? {} : { builtOn }) } };
 		}
 		default:
@@ -310,20 +319,10 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 					}
 				}
 			}
-			if (typeof prepared.builtOn === "number" && Number.isFinite(prepared.builtOn)) {
-				prepared.builtOn = [`e${prepared.builtOn}`];
-			} else if (typeof prepared.builtOn === "string") {
-				prepared.builtOn = prepared.builtOn
-					.split(",")
-					.map((entry) => entry.trim())
-					.filter((entry) => entry.length > 0);
-			}
-			if (Array.isArray(prepared.builtOn)) {
-				prepared.builtOn = prepared.builtOn.map((entry) => {
-					if (typeof entry === "number" && Number.isFinite(entry)) return `e${entry}`;
-					if (typeof entry === "string" && /^\d+$/.test(entry.trim())) return `e${entry.trim()}`;
-					return entry;
-				});
+			if (prepared.builtOn !== undefined) {
+				const builtOn = normalizeBuiltOn(prepared.builtOn);
+				if (builtOn !== undefined) prepared.builtOn = builtOn;
+				else delete prepared.builtOn;
 			}
 			return prepared;
 		},

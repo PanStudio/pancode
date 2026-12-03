@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isRecord } from "../../core/type-guards.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
 import { stringArg } from "../dispatch-arguments.js";
 import type { DependencyPlanAdmission } from "../dispatch-dependency-plan.js";
 import type {
-	DispatchCompeteSelect,
 	DispatchCompeteSettings,
 	DispatchCouncilSettings,
 	DispatchReviewSettings,
@@ -171,7 +170,7 @@ export function reviewSettingsFromArgs(
 export function competeSelectFromArgs(
 	args: Record<string, unknown>,
 	cwd: string | undefined,
-): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
+): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
 	const raw = args.select;
 	if (raw === undefined) return { ok: true, select: undefined };
 	if (cwd === undefined) return { ok: false, message: "dispatch: select requires a workspace cwd" };

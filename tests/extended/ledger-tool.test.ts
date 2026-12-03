@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -617,6 +617,129 @@ describe("ledger tool", () => {
 				reason: "m2's runtime cannot post to the ledger",
 			});
 			strictEqual(ledger.collective("c1")?.board.submissions?.length, 1);
+		} finally {
+			await ledger.close();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("mid-run submit measures snapshot.commit in a clean checkout, ignores live gitignored edits, and tolerates check-written files", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-s3b-clean-submit-"));
+		const repo = join(root, "repo");
+		const ledgerRoot = join(root, "ledger");
+		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		const ledger = await AgentLedger.open({ ledger: "s3b-clean-submit", root: ledgerRoot, owned: () => true });
+		try {
+			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+			git(["config", "user.name", "Test"]);
+			git(["config", "user.email", "test@example.com"]);
+			mkdirSync(join(repo, ".pancode"), { recursive: true });
+			writeFileSync(join(repo, ".gitignore"), "ignored.txt\n", "utf8");
+			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+			writeFileSync(
+				join(repo, "score.js"),
+				[
+					"const fs = require('node:fs');",
+					"fs.writeFileSync('check-artifact.tmp', 'written during measurement\\n');",
+					"const base = Number(fs.readFileSync('score.txt', 'utf8').trim());",
+					"const leak = fs.existsSync('ignored.txt') ? 1000 : 0;",
+					"process.stdout.write(JSON.stringify({ score: base + leak }));",
+				].join("\n"),
+				"utf8",
+			);
+			writeFileSync(
+				join(repo, ".pancode", "verifiers.yaml"),
+				JSON.stringify({
+					version: 2,
+					checks: [
+						{
+							id: "bench",
+							description: "bench",
+							kind: "command",
+							command: [process.execPath, "score.js"],
+							cwd: ".",
+							timeoutMs: 10_000,
+							tags: [],
+						},
+					],
+				}),
+				"utf8",
+			);
+			git(["add", ".gitignore", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
+			git(["commit", "-q", "-m", "base"]);
+			const base = git(["rev-parse", "HEAD"]);
+			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
+			strictEqual(resolvedBench.kind, "catalog");
+			writeFileSync(join(repo, "score.txt"), "11\n", "utf8");
+			writeFileSync(join(repo, "ignored.txt"), "must not leak into clean checkout\n", "utf8");
+
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "collective.open",
+					form: "peers",
+					audience: "all",
+					carry: "none",
+					failure: "continue",
+					isolation: "unenforced",
+					limits: { workers: 1, writers: 1 },
+					origin: "s3b clean submit test",
+					settle: { kind: "all" },
+				},
+			});
+			ledger.record({
+				collective: "c1",
+				body: {
+					kind: "graph.revise",
+					add: [{ task: "t1", def: { title: "native", dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) } }],
+					revise: [],
+					rewire: [],
+					cancel: [],
+				},
+			});
+			ledger.record({ collective: "c1", task: "t1", body: { kind: "task.assign", member: "m1", attempt: "a1" } });
+
+			const m1Seat: AttemptLedgerSeat = {
+				ledger,
+				ref: { id: "s3b-clean-submit", collective: "c1", task: "t1" },
+				member: "m1",
+				attempt: "a1",
+				board: true,
+				ingress: null,
+				run: null,
+				joinedAt: 0,
+				confirmedCursor: () => 2,
+			};
+			ok(
+				joinAttemptSeat(m1Seat, {
+					agent: "coder",
+					role: "builder",
+					run: "run-m1",
+					node: "local",
+					route: { connection: "copilot", model: "claude-haiku-5.5" },
+					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
+					worktree: true,
+				}),
+			);
+			const answer = await submitFromSeat(m1Seat, { collective: "c1", task: "t1", body: { kind: "submit" } }, undefined, {
+				projectCwd: repo,
+				taskWorktree: {
+					root: repo,
+					runId: "run-m1",
+					path: repo,
+					branch: "main",
+					base,
+					ownerToken: "tok",
+				},
+				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
+			});
+			ok("id" in answer, JSON.stringify(answer));
+			const submissions = ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(submissions.length, 1);
+			strictEqual(submissions[0]?.check?.status, "passed");
+			strictEqual(submissions[0]?.check?.value, 11);
+			strictEqual(existsSync(join(repo, "check-artifact.tmp")), false);
+			strictEqual(git(["worktree", "list", "--porcelain"]).split("worktree ").length - 1, 1);
 		} finally {
 			await ledger.close();
 			rmSync(root, { recursive: true, force: true });

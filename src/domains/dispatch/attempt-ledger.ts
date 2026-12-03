@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import type { PancodeSettings } from "../../core/config.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
-import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { relativePathEscapes } from "../../core/path-containment.js";
+import { readLayeredSettings } from "../../core/settings-layers.js";
 import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
-import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
-import { measureDeclaredCheck } from "../../tools/verify/measure.js";
+import { measureCommitInCleanCheckout, withCleanCommitCheckout } from "../../tools/verify/measure-commit.js";
 import {
 	type AgentLedger,
 	type AttemptEnd,
@@ -29,13 +30,13 @@ import {
 } from "../agentives/index.js";
 import { type AgentLedgerPostView, recordAgentLedgerDispute } from "../claims/index.js";
 import { AdmissionTimedOutError } from "./admission-error.js";
-import type { DispatchRequest } from "./contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { runHostVerification } from "./host-verification.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
-import { captureWorkspaceSnapshot } from "./workspace-checkpoint.js";
+import { captureCommitSnapshot } from "./workspace-checkpoint.js";
 
 /**
  * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
@@ -163,21 +164,28 @@ export function proposeFromSeat(
 	return { id: admitted.entry.id };
 }
 
-export type SubmissionSelectRule = NonNullable<DispatchRequest["submissionSelect"]>;
+export interface MeasureSubmissionSelectOptions {
+	root: string;
+	select: DispatchSelectRule;
+	commit: string;
+	baseline: string;
+	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
+	signal?: AbortSignal;
+}
 
-/** Measure one worktree submission against a batch's `select` rule through S1's scalar measurement core. */
+/** Measure one worktree submission commit against a batch's `select` rule in a clean, sandboxed checkout. */
 export async function measureSubmissionSelect(
-	cwd: string,
-	select: SubmissionSelectRule,
-	commit: string,
-	shellSandbox?: MainSandboxPolicy,
+	options: MeasureSubmissionSelectOptions,
 ): Promise<NonNullable<SubmissionFact["check"]>> {
-	const measured = await measureDeclaredCheck({
-		cwd,
+	const { root, select, commit, baseline, settings, signal } = options;
+	const measured = await measureCommitInCleanCheckout({
+		root,
+		commit,
 		check: select.resolved,
 		metric: select.metric,
-		commit,
-		...(shellSandbox !== undefined ? { shellSandbox } : {}),
+		baseline,
+		settings,
+		...(signal !== undefined ? { signal } : {}),
 	});
 	return {
 		id: select.check.slice(0, 128),
@@ -192,16 +200,19 @@ export async function measureSubmissionSelect(
 export interface SubmitFromSeatContext {
 	projectCwd: string;
 	taskWorktree?: DispatchRequest["taskWorktree"];
+	candidateWorktree?: DispatchRequest["candidateWorktree"];
 	resolvedVerification?: DispatchRequest["resolvedVerification"];
-	select?: SubmissionSelectRule;
+	select?: DispatchSelectRule;
 	settings?: EffectiveSettings;
+	signal?: AbortSignal;
 }
 
 /**
  * Answer a member's mid-run `submit` proposal: validate eligibility via the ledger's admission rules, require an
- * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, measure via S1's
- * `measureDeclaredCheck` when `select` is declared (or run declared host checks), admit the `submit` entry through
- * `proposeFromSeat`, and synchronously append the host-stamped `submission` whose exposure entry is that `submit`.
+ * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, measure
+ * `snapshot.commit` in a clean, sandboxed checkout (via `measureCommitInCleanCheckout` when `select` is declared or
+ * `runHostVerification` for declared host checks), admit the `submit` entry through `proposeFromSeat`, and
+ * synchronously append the host-stamped `submission` whose exposure entry is that `submit`.
  */
 export async function submitFromSeat(
 	seat: AttemptLedgerSeat,
@@ -213,49 +224,63 @@ export async function submitFromSeat(
 	if ("refusal" in ingress) return ingress;
 	const precheck = seat.ledger.validateProposal(ingress, proposal);
 	if (precheck !== null) return { refusal: precheck.code, reason: precheck.reason };
-	const worktree = context.taskWorktree;
+	const worktree = context.taskWorktree ?? context.candidateWorktree;
 	if (worktree === undefined || !existsSync(worktree.path)) {
 		return { refusal: "invalid", reason: "mid-run submit requires a member running in its own worktree" };
 	}
 	const runId = seat.run ?? seat.attempt;
 	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
-	const snapshot = captureWorkspaceSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
+	const snapshot = captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
 	const facts = submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
 	}
 	let check: ReturnType<typeof submissionCheckSummary>;
-	let measured = false;
-	const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
 	const resolvedVerification = context.resolvedVerification;
 	if (context.select !== undefined) {
-		check = await measureSubmissionSelect(worktree.path, context.select, snapshot.commit, shellSandbox);
-		measured = true;
-	} else if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
-		const sharedVenv = hasSharedWorktreeVenv(worktree);
-		const hv = await runHostVerification({
-			runId: `${runId}-submit-${snapshot.commit.slice(0, 12)}`,
-			request: { resolvedVerification, taskWorktree: worktree },
-			workerSuccessful: true,
-			...(shellSandbox !== undefined ? { shellSandbox } : {}),
-			...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
-			onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`mid-run submit host checks for ${runId}`, error),
+		const settings = context.settings ?? readLayeredSettings(worktree.root).settings;
+		check = await measureSubmissionSelect({
+			root: worktree.root,
+			select: context.select,
+			commit: snapshot.commit,
+			baseline: worktree.base,
+			settings,
+			...(context.signal !== undefined ? { signal: context.signal } : {}),
 		});
+	} else if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
+		const settings = context.settings ?? readLayeredSettings(worktree.root).settings;
+		const hv = await withCleanCommitCheckout(
+			{ root: worktree.root, commit: snapshot.commit, settings },
+			async (checkout) => {
+				const remapped = resolvedVerification.map((entry) => {
+					const rel = relative(worktree.path, entry.cwd);
+					return {
+						...entry,
+						argv: [...entry.argv],
+						cwd: relativePathEscapes(rel) ? entry.cwd : resolve(checkout.path, rel),
+					};
+				});
+				return await runHostVerification({
+					runId: `${runId}-submit-${snapshot.commit.slice(0, 12)}`,
+					request: {
+						resolvedVerification: remapped,
+						...(context.taskWorktree !== undefined
+							? { taskWorktree: { ...context.taskWorktree, path: checkout.path } }
+							: { candidateWorktree: { ...worktree, path: checkout.path } }),
+					},
+					workerSuccessful: true,
+					...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+					...(checkout.env !== undefined ? { env: checkout.env } : {}),
+					onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`mid-run submit host checks for ${runId}`, error),
+				});
+			},
+		);
 		check = submissionCheckSummary(hv);
-		measured = true;
-	}
-	if (measured) {
-		const after = captureWorkspaceSnapshot(worktree.path, `pancode mid-run submission verify ${runId}`);
-		if (after.tree !== snapshot.tree) {
-			return {
-				refusal: "invalid",
-				reason: "the worktree changed while it was being measured; submit again once your edits are done",
-			};
-		}
 	}
 	const admitted = proposeFromSeat(seat, proposal, flow, context.projectCwd);
 	if ("refusal" in admitted) return admitted;
 	const builtOn = proposal.body.kind === "submit" ? proposal.body.builtOn : undefined;
+	const seen = seat.confirmedCursor?.();
 	const submissionId = recordSubmission(
 		{ ledger: seat.ledger, collective: seat.ref.collective, member: seat.member },
 		{
@@ -266,7 +291,7 @@ export async function submitFromSeat(
 			end: admitted.id,
 			midRun: true,
 			retention: "unreferenced",
-			seen: seat.confirmedCursor?.() ?? 0,
+			...(seen === undefined ? {} : { seen }),
 			patch: facts.patch,
 			hunks: facts.hunks,
 			...(check === undefined ? {} : { check }),

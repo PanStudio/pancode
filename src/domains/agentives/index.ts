@@ -9,6 +9,8 @@ export { memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "./capabiliti
 export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js";
 export {
 	contestIsolationOf,
+	formatVerdictScores,
+	formatVerdictWinner,
 	ledgerOutcomeOf,
 	normalizeLedgerId,
 	openContestBoard,

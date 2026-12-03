@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -21,7 +21,7 @@ import {
 } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
-import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
@@ -43,13 +43,8 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type {
-	DispatchCompeteSelect,
-	DispatchEnvelopeSettings,
-	DispatchEnvelopeSummary,
-	DispatchToolDeps,
-} from "./dispatch-types.js";
-import { discardTaskLand, planTaskLand } from "./task-land.js";
+import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
@@ -418,14 +413,25 @@ function envelopeLimitsFor(
 	};
 }
 
+function hasLocalBranch(gitCwd: string, branch: string): boolean {
+	try {
+		git(gitCwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
 async function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return;
+	const settingsByRoot = new Map<string, ReturnType<typeof readLayeredSettings>["settings"]>();
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
@@ -442,25 +448,28 @@ async function recordBatchWorktreeSubmissions(
 			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
 			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
 			if (commit.length === 0) continue;
-			let base = worktree.base;
-			if (base === undefined || base.length === 0) {
-				try {
-					base = git(gitCwd, ["config", "--get", `branch.${worktree.branch}.pancode-base`]);
-				} catch {
-					base = undefined;
-				}
-			}
+			const base =
+				worktree.base !== undefined && worktree.base.length > 0
+					? worktree.base
+					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
 			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
 			const facts = submissionGitFacts(gitCwd, base, commit);
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {
-				const measureCwd = existsSync(worktree.path) ? worktree.path : gitCwd;
-				const shellSandbox = hostVerificationSandbox(
-					undefined,
-					worktree.root !== undefined && existsSync(worktree.root) ? { path: measureCwd, root: worktree.root } : measureCwd,
-				);
-				check = await measureSubmissionSelect(measureCwd, select, commit, shellSandbox);
+				let settings = settingsByRoot.get(gitCwd);
+				if (settings === undefined) {
+					settings = readLayeredSettings(gitCwd).settings;
+					settingsByRoot.set(gitCwd, settings);
+				}
+				check = await measureSubmissionSelect({
+					root: gitCwd,
+					select,
+					commit,
+					baseline: base,
+					settings,
+					...(signal === undefined ? {} : { signal }),
+				});
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
@@ -470,8 +479,8 @@ async function recordBatchWorktreeSubmissions(
 					base,
 					run: run.receipt.runId,
 					end: end.entry,
-					retention: "branch",
-					seen: end.seen ?? 0,
+					retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
+					...(end.seen === undefined ? {} : { seen: end.seen }),
 					patch: facts.patch,
 					hunks: facts.hunks,
 					...(check === undefined ? {} : { check }),
@@ -545,7 +554,7 @@ export async function runBatch(
 	background: BackgroundSwitch,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
@@ -622,7 +631,7 @@ export async function runBatch(
 				},
 			),
 		);
-		await recordBatchWorktreeSubmissions(board, runs, select);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -647,7 +656,7 @@ export async function runWriterLimitedBatch(
 	signal: AbortSignal | undefined,
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
-	select?: DispatchCompeteSelect,
+	select?: DispatchSelectRule,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
@@ -692,7 +701,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		await recordBatchWorktreeSubmissions(board, runs, select);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,

@@ -17,11 +17,14 @@ export interface MeasureDeclaredCheckOptions {
 	cwd: string;
 	/** Catalog check id (resolved from `cwd`) or an admission-resolved `DeclaredCheck` whose `cwd` is remapped into `cwd`. */
 	check: string | DeclaredCheck;
+	/** Optional execution argv override (e.g. absolute repo paths remapped into a clean checkout); receipt still hashes `check.command`. */
+	execCommand?: ReadonlyArray<string>;
 	metric: string;
 	/** Commit SHA bound into the measurement receipt (e.g. a candidate branch HEAD). */
 	commit?: string;
 	signal?: AbortSignal;
 	shellSandbox?: MainSandboxPolicy;
+	env?: Record<string, string>;
 }
 
 export type MeasureDeclaredCheckOutcome =
@@ -64,12 +67,16 @@ function measureTail(stdout: string, stderr: string): string {
 	return tail.length > 0 ? `: ${tail}` : "";
 }
 
+/** Validate a scalar measurement metric key; returns an error message or null when valid. */
+export function validateMeasureMetric(metric: unknown): string | null {
+	return typeof metric !== "string" || metric.length === 0 || metric.length > 200 ? "a metric is a non-empty key" : null;
+}
+
 /** Run one declared catalog check in `cwd`, extract `metric`, and return its value and sha256 receipt. */
 export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions): Promise<MeasureDeclaredCheckOutcome> {
-	const { cwd, check: target, metric, commit, signal, shellSandbox } = options;
-	if (metric.length === 0 || metric.length > 200) {
-		return { ok: false, ran: false, reason: "a metric is a non-empty key" };
-	}
+	const { cwd, check: target, execCommand, metric, commit, signal, shellSandbox, env } = options;
+	const metricError = validateMeasureMetric(metric);
+	if (metricError !== null) return { ok: false, ran: false, reason: metricError };
 	let check: DeclaredCheck;
 	if (typeof target === "string") {
 		const resolution = resolveVerifyCall(cwd, { check: target });
@@ -82,7 +89,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 		}
 		check = resolution.check;
 	} else check = target;
-	const [file, ...args] = check.command;
+	const [file, ...args] = execCommand ?? check.command;
 	if (file === undefined) return { ok: false, ran: false, reason: `check '${check.id}' has an empty argv` };
 	const at = resolveProjectVerifierExecutionCwd(check.cwd, cwd);
 	if (at instanceof Error) return { ok: false, ran: false, reason: at.message };
@@ -93,6 +100,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 		maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
 		...(signal !== undefined ? { signal } : {}),
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
+		...(env !== undefined ? { env } : {}),
 	});
 	const measured = result.aborted
 		? ({ ok: false, reason: "aborted" } as const)

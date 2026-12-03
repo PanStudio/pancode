@@ -497,14 +497,12 @@ export function settleCompeteGroupRun(ownership: CompeteGroupOwnership, runId: s
 }
 
 export function markCompeteGroupCleanupReady(ownership: CompeteGroupOwnership): CompeteGroupOwnership {
-	const current = assertOwnership(ownership);
+	const { winnerIndex: _winnerIndex, winnerMember: _winnerMember, ...rest } = assertOwnership(ownership);
 	const next: CompeteGroupManifest = {
-		...current,
+		...rest,
 		state: "cleanup-ready",
 		updatedAt: new Date().toISOString(),
 	};
-	Reflect.deleteProperty(next, "winnerIndex");
-	Reflect.deleteProperty(next, "winnerMember");
 	replaceManifest(ownership, next);
 	return ownershipFromManifest(next);
 }
@@ -515,15 +513,14 @@ export function markCompeteGroupWinnerPreserved(
 	winnerMember?: number,
 ): CompeteGroupOwnership {
 	competeBranch(ownership.group, winnerIndex, winnerMember);
-	const current = assertOwnership(ownership);
+	const { winnerMember: _previousMember, ...rest } = assertOwnership(ownership);
 	const next: CompeteGroupManifest = {
-		...current,
+		...rest,
 		state: "winner-preserved",
 		winnerIndex,
 		...(winnerMember !== undefined ? { winnerMember } : {}),
 		updatedAt: new Date().toISOString(),
 	};
-	if (winnerMember === undefined) Reflect.deleteProperty(next, "winnerMember");
 	replaceManifest(ownership, next);
 	return ownershipFromManifest(next);
 }
@@ -697,7 +694,7 @@ function exactGroupBranches(root: string, group: string): string[] {
 }
 
 /** The branch of a group's candidate (or team member). */
-export function competeBranchForCandidate(_root: string, group: string, index: number, member?: number): string {
+function competeBranchForCandidate(_root: string, group: string, index: number, member?: number): string {
 	return competeBranch(group, index, member);
 }
 
