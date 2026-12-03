@@ -228,17 +228,14 @@ function findCredentialLinks(
 	return links;
 }
 
-/** `/proc/<id>/cwd` resolves to the shell's cwd (`base`); `/proc/<id>/root` resolves to `/`. */
-const PROC_MAGIC_PREFIX =
-	/^\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/(cwd|root)(?=\/|\$|$)/u;
+/** `/proc/<id>/root` resolves to `/`. */
+const PROC_ROOT_PREFIX = /^\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/root(?=\/|\$|$)/u;
 
 /** Paths under `/proc`, `/dev/fd`, `/dev/stdin`, or `/dev/std*` that alias cwd/root/open descriptors. */
 const UNSAFE_CONFIG_CD_PREFIX = /^\/(?:proc|dev\/(?:fd|stdin|std[^/]*))(?:\/|$)/u;
 
-const collapseSlashes = (raw: string): string => raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
-
 const normalizeProcPath = (raw: string): string =>
-	raw.startsWith("/") ? path.posix.normalize(raw) : collapseSlashes(raw);
+	raw.startsWith("/") ? path.posix.normalize(raw) : raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
 
 /** True when a normalized `/proc/` token uses a glob/brace to reach a `cwd` or `root` segment. */
 function isDangerousProcGlob(normalized: string): boolean {
@@ -246,6 +243,17 @@ function isDangerousProcGlob(normalized: string): boolean {
 		/^\/proc\/.*[*?[{].*\/(?:cwd|root)(?=\/|\$|$)/u.test(normalized) ||
 		/^\/proc\/(?:self|thread-self|\d+)\/(?:task\/[^/]+\/)?[^/]*[*?[{][^/]*\//u.test(normalized)
 	);
+}
+
+/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from`). */
+function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
+	if (step.executable === "du") {
+		return !step.args.some(
+			(arg) =>
+				arg.startsWith("--files0-from") || arg.startsWith("--exclude-from") || (/^-[^-]/u.test(arg) && arg.includes("X")),
+		);
+	}
+	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
 }
 
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
@@ -349,50 +357,80 @@ function unsafeStepInsideConfigDir(
 	isSafeOutsideConfigOperand: (arg: string) => boolean,
 ): boolean {
 	if (/\$\(|`|[<>]\(|</u.test(command)) return true;
-	for (const step of steps) {
-		if (SHELL_MOVES.has(step.executable)) {
-			if (step.executable === "popd") return true;
-			if (step.executable === "cd" || step.executable === "pushd") {
-				let afterEnd = false;
-				for (const arg of step.args) {
-					if (!afterEnd && arg === "--") {
-						afterEnd = true;
-						continue;
-					}
-					if (!afterEnd && arg.startsWith("-") && arg !== "-") continue;
-					if (!isConfigDirTarget(arg) && !isSafeOutsideConfigOperand(arg)) return true;
+	for (const rawStep of steps) {
+		let executable = rawStep.executable;
+		let args = rawStep.args;
+		// Unwrap `env [-C DIR ...] [NAME=VAL ...] <cmd> <args...>` so the wrapped command is checked too.
+		while (executable === "env") {
+			let i = 0;
+			for (; i < args.length; i += 1) {
+				const arg = args[i] ?? "";
+				if (arg === "--") {
+					i += 1;
+					break;
 				}
-			} else if (step.executable === "env") {
-				for (let i = 0; i < step.args.length; i += 1) {
-					const arg = step.args[i] ?? "";
-					const target =
-						arg === "-C" || arg === "--chdir"
-							? (step.args[++i] ?? "")
-							: arg.startsWith("--chdir=")
-								? arg.slice("--chdir=".length)
-								: arg.startsWith("-C") && arg.length > 2
-									? arg.slice(2)
-									: null;
-					if (target !== null && !isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
+				if (arg === "-C" || arg === "--chdir") {
+					const target = args[++i] ?? "";
+					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
+					continue;
 				}
+				if (arg.startsWith("--chdir=")) {
+					const target = arg.slice("--chdir=".length);
+					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
+					continue;
+				}
+				if (arg.startsWith("-C") && arg.length > 2) {
+					const target = arg.slice(2);
+					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
+					continue;
+				}
+				if (arg === "-u" || arg === "--unset" || arg === "-S" || arg === "--split-string") {
+					if (arg === "-S" || arg === "--split-string") return true;
+					i += 1;
+					continue;
+				}
+				if (arg.startsWith("--split-string=")) return true;
+				if (arg.startsWith("-") || /^[A-Za-z_]\w*=/u.test(arg)) continue;
+				break;
+			}
+			const next = args[i];
+			if (next === undefined) {
+				executable = "";
+				args = [];
+				break;
+			}
+			executable = path.posix.basename(next);
+			args = args.slice(i + 1);
+		}
+		if (executable === "") continue;
+		if (SHELL_MOVES.has(executable)) {
+			if (executable === "popd") return true;
+			let afterEnd = false;
+			for (const arg of args) {
+				if (!afterEnd && arg === "--") {
+					afterEnd = true;
+					continue;
+				}
+				if (!afterEnd && arg.startsWith("-") && arg !== "-") continue;
+				if (!isConfigDirTarget(arg) && !isSafeOutsideConfigOperand(arg)) return true;
 			}
 			continue;
 		}
-		if (NAME_LISTERS.has(step.executable) || step.executable === "readlink") continue;
-		if (!SAFE_CONFIG_DIR_READERS.has(step.executable)) return true;
-		if (step.args.some((arg) => /[$`]/u.test(arg))) return true;
-		if (NON_FILE_CONFIG_READERS.has(step.executable)) continue;
+		if (isSafeListerStep({ executable, args })) continue;
+		if (!SAFE_CONFIG_DIR_READERS.has(executable)) return true;
+		if (args.some((arg) => /[$`]/u.test(arg))) return true;
+		if (NON_FILE_CONFIG_READERS.has(executable)) continue;
 		const operands: string[] = [];
 		let afterEnd = false;
 		let hasExplicitPattern = false;
-		for (let i = 0; i < step.args.length; i += 1) {
-			const arg = step.args[i] ?? "";
+		for (let i = 0; i < args.length; i += 1) {
+			const arg = args[i] ?? "";
 			if (!afterEnd && arg === "--") {
 				afterEnd = true;
 				continue;
 			}
 			if (!afterEnd && arg.startsWith("-") && arg !== "-") {
-				if (step.executable === "grep") {
+				if (executable === "grep") {
 					if (
 						arg.startsWith("--rec") ||
 						arg.startsWith("--deref") ||
@@ -408,14 +446,16 @@ function unsafeStepInsideConfigDir(
 					} else if (arg.startsWith("-e") || arg.startsWith("--regexp=")) {
 						hasExplicitPattern = true;
 					}
-				} else if ((step.executable === "head" || step.executable === "tail") && (arg === "-n" || arg === "-c")) {
+				} else if (executable === "wc" && arg.startsWith("--files0-from")) {
+					return true;
+				} else if ((executable === "head" || executable === "tail") && (arg === "-n" || arg === "-c")) {
 					i += 1;
 				}
 				continue;
 			}
 			operands.push(arg);
 		}
-		const fileOperands = step.executable === "grep" && !hasExplicitPattern ? operands.slice(1) : operands;
+		const fileOperands = executable === "grep" && !hasExplicitPattern ? operands.slice(1) : operands;
 		if (fileOperands.length === 0 || fileOperands.some((operand) => !isSafeOutsideConfigOperand(operand))) return true;
 	}
 	return false;
@@ -449,11 +489,9 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		const collapsed = collapseSlashes(raw);
-		const proc = PROC_MAGIC_PREFIX.exec(collapsed);
-		const procTail = proc === null ? "" : collapsed.slice(proc[0].length);
-		const rewritten =
-			proc === null ? raw : proc[1] === "cwd" ? `${base}${procTail}` : procTail.replace(/^\/(?=\$)/u, "") || "/";
+		const normalized = normalizeProcPath(raw);
+		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
+		const rewritten = procRoot === null ? raw : normalized.slice(procRoot[0].length).replace(/^\/(?=\$)/u, "") || "/";
 		let target = replaceConfigDirVar(
 			rewritten
 				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
@@ -521,16 +559,14 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	if (command === null) return null;
 	// Naming the directory reads the store unless every step only lists names/links (with no command/process substitutions).
 	const steps = shellCommandSteps(command);
-	const listsOnly =
-		!/\$\(|`|[<>]\(/u.test(command) &&
-		steps.length > 0 &&
-		steps.every((step) => NAME_LISTERS.has(step.executable) || step.executable === "readlink");
+	const listsOnly = !/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every(isSafeListerStep);
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
 	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);
 	const walkMoves = (extractCommandPathWalks(expandedCommand)[0] ?? []).filter((event) => event.kind === "cd");
-	let entersConfigDir = bases?.some((base) => dirs.has(base)) === true;
-	if (!entersConfigDir && bases === null) {
+	// Gate only on an actual cd/pushd/env -C landing in a config dir, never on the session's starting cwd.
+	let entersConfigDir = walkMoves.length > 0 && bases?.slice(1).some((base) => dirs.has(base)) === true;
+	if (!entersConfigDir && walkMoves.length > 0) {
 		let cur = callCwd;
 		const home = homedir();
 		for (const event of walkMoves) {
@@ -556,7 +592,6 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	};
 	const isSafeOutsideConfigOperand = (raw: string): boolean => {
 		if (/[*?[{}$`~]/u.test(raw) || !raw.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/u.test(raw)) return false;
-		if (UNSAFE_CONFIG_CD_PREFIX.test(collapseSlashes(raw))) return false;
 		const normalized = path.posix.normalize(raw);
 		if (!normalized.startsWith("/") || UNSAFE_CONFIG_CD_PREFIX.test(normalized) || underConfigDir(normalized)) {
 			return false;
@@ -607,7 +642,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		}
 		if (
 			bases.some((base) => lands(token, !listsOnly, base)) ||
-			(isProc && storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
+			(/^\/proc\/.*\/root(?=\/|\$)/u.test(normalized) &&
+				storeNames.has(path.posix.basename(normalized.replace(/\/+$/u, ""))))
 		) {
 			return hit(token);
 		}

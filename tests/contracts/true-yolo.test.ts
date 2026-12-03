@@ -3201,6 +3201,12 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
 	for (const cmd of [
+		`cd ${cfg} && du --files0-from=/dev/fd/../cwd/credentials.yaml`,
+		`cd ${cfg} && du --files0-from /../proc/self/cwd/cred*`,
+		`env -C ${cfg} du --files0-from=/dev/fd/../cwd/credentials.yaml`,
+		`cd ${cfg} && cat /dev/fd/../cwd/*`,
+		`cd ${cfg} && cd /proc/*/cwd && cat *`,
+		`cd ${cfg} && cat /proc/self/fd/3`,
 		`cd "$X" && cat c${bigBrace}`,
 		`cd "$X" && cat c${steppedBrace}`,
 		`cat ${cfgParent}/{${cfgBase},x}/credentials.yaml${"{,}".repeat(6)}`,
@@ -3226,9 +3232,6 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${cfg} && cat /../proc/*/cwd/*`,
 		`cd ${cfg} && cat /tmp/../proc/*/cwd/cred*`,
 		`cd ${cfg} && cat /usr/../proc/*/cwd/*`,
-		`cd ${cfg} && cat /dev/fd/../cwd/*`,
-		`cd ${cfg} && cd /proc/*/cwd && cat *`,
-		`cd ${cfg} && cat /proc/self/fd/3`,
 		`cd ${cfg} && cat /proc/self/root/proc/self/cwd/credentials.yaml`,
 		`cat /proc/1/root${cfg}/credentials.yaml`,
 		`cat /proc/*/root${cfg}/credentials.yaml`,
@@ -3247,4 +3250,18 @@ test("credential floor resolves tokens against cd landings while allowing extens
 			`worker yolo: ${cmd}`,
 		);
 	}
+	// A session whose starting cwd is the config dir still allows non-store reads like settings.yaml and git status (review-14).
+	const cfgEngine = engineFor(cfg);
+	for (const cmd of ["cat settings.yaml", "git status"]) {
+		strictEqual(cfgEngine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `start cwd=cfg: ${cmd}`);
+		notStrictEqual(
+			cfgEngine.evaluate(bashCall(cmd), undefined).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`start cwd=cfg default: ${cmd}`,
+		);
+	}
+	strictEqual(
+		cfgEngine.evaluate(bashCall("cat credentials.yaml"), "yolo", OPERATOR_YOLO).reasonCode,
+		"yolo-floor:yolo-floor-pancode-credentials",
+	);
 });
