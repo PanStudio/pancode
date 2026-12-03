@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,26 +21,40 @@ import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import type { RuntimeDescriptor } from "../../src/domains/providers/types/runtime-descriptor.js";
 
-function isolatedEnv(): {
-	root: string;
-	configDir: string;
-	settingsFile: string;
-	env: Record<string, string>;
-	cleanup: () => void;
-} {
-	const rand = Math.random().toString(36).slice(2, 8);
-	const root = join(tmpdir(), `pancode-test-configure-${rand}`);
+function configureHome() {
+	const root = mkdtempSync(join(tmpdir(), "pancode-test-configure-"));
 	const configDir = join(root, ".config", "pancode");
 	const dataDir = join(root, ".local", "share", "pancode");
 	const stateDir = join(root, ".local", "state", "pancode");
 	const cacheDir = join(root, ".cache", "pancode");
-
 	mkdirSync(configDir, { recursive: true });
-	mkdirSync(dataDir, { recursive: true });
-	mkdirSync(stateDir, { recursive: true });
-	mkdirSync(cacheDir, { recursive: true });
+	const env = {
+		HOME: root,
+		PANCODE_HOME: "",
+		PANCODE_CONFIG_DIR: configDir,
+		PANCODE_DATA_DIR: dataDir,
+		PANCODE_STATE_DIR: stateDir,
+		PANCODE_CACHE_DIR: cacheDir,
+		PATH: "",
+	};
 
-	const settingsFile = join(configDir, "settings.yaml");
+	return {
+		root,
+		configDir,
+		settingsFile: join(configDir, "settings.yaml"),
+		env,
+		cleanup: () => {
+			resetXdgCache();
+			rmSync(root, { recursive: true, force: true });
+		},
+	};
+}
+
+function isolatedEnv() {
+	const home = configureHome();
+	for (const path of [home.env.PANCODE_DATA_DIR, home.env.PANCODE_STATE_DIR, home.env.PANCODE_CACHE_DIR]) {
+		mkdirSync(path, { recursive: true });
+	}
 	const initialSettings = `version: 2
 connections:
   - id: test-target
@@ -89,26 +103,50 @@ integrations:
     sync: false
     trustProjectImports: false
 `;
-	writeFileSync(settingsFile, initialSettings, "utf8");
+	writeFileSync(home.settingsFile, initialSettings, "utf8");
 
-	const env: Record<string, string> = {
-		HOME: root,
-		PANCODE_HOME: "",
-		PANCODE_CONFIG_DIR: configDir,
-		PANCODE_DATA_DIR: dataDir,
-		PANCODE_STATE_DIR: stateDir,
-		PANCODE_CACHE_DIR: cacheDir,
-		PATH: "",
+	return home;
+}
+
+/** The number the plain menu of top-menu entry `area` gives the first entry whose label contains `label`, as an answer line. */
+async function menuNumber(env: Record<string, string>, area: number, label: string): Promise<string> {
+	const shown = await captureConfigure([], env, [`${area}\n`, "b\n", "q\n"]);
+	const line = shown.stdout.split("\n").find((text) => /\d+\. /u.test(text) && text.includes(label));
+	const number = line?.match(/(\d+)\. /u)?.[1];
+	if (!number) throw new Error(`No "${label}" entry in menu ${area}:\n${shown.stdout}`);
+	return `${number}\n`;
+}
+
+function useEnvironment(env: Record<string, string>) {
+	const saved = new Map(Object.keys(env).map((key) => [key, process.env[key]]));
+	for (const [key, value] of Object.entries(env)) {
+		if (value === "") delete process.env[key];
+		else process.env[key] = value;
+	}
+	resetXdgCache();
+	return () => {
+		// Assigning process.env wholesale detaches Node's env proxy and freezes os.homedir().
+		for (const [key, value] of saved) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		resetXdgCache();
 	};
+}
 
+function captureStderr(env: Record<string, string>) {
+	const restoreEnv = useEnvironment(env);
+	const write = process.stderr.write;
+	let text = "";
+	process.stderr.write = ((chunk: unknown) => {
+		text += String(chunk);
+		return true;
+	}) as typeof process.stderr.write;
 	return {
-		root,
-		configDir,
-		settingsFile,
-		env,
-		cleanup: () => {
-			resetXdgCache();
-			rmSync(root, { recursive: true, force: true });
+		text: () => text,
+		restore() {
+			process.stderr.write = write;
+			restoreEnv();
 		},
 	};
 }
@@ -122,37 +160,13 @@ integrations:
  * writes the prompt, so a write ending in ": " is the cue that the next line is
  * wanted.
  */
-/** The number the plain menu of top-menu entry `area` gives the first entry whose label contains `label`, as an answer line. */
-async function menuNumber(env: Record<string, string>, area: number, label: string): Promise<string> {
-	const shown = await captureConfigure([], env, [`${area}\n`, "b\n", "q\n"]);
-	const line = shown.stdout.split("\n").find((text) => /\d+\. /u.test(text) && text.includes(label));
-	const number = line?.match(/(\d+)\. /u)?.[1];
-	if (!number) throw new Error(`No "${label}" entry in menu ${area}:\n${shown.stdout}`);
-	return `${number}\n`;
-}
-
 async function captureConfigure(
 	argv: ReadonlyArray<string>,
 	extraEnv: Record<string, string> = {},
 	inputLines: ReadonlyArray<string> = ["b\n"],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-	const saved = new Map(Object.keys(extraEnv).map((key) => [key, process.env[key]]));
-	const origStderrWrite = process.stderr.write;
-
+	const stderr = captureStderr(extraEnv);
 	let stdout = "";
-	let stderr = "";
-
-	for (const [key, value] of Object.entries(extraEnv)) {
-		if (value === "") delete process.env[key];
-		else process.env[key] = value;
-	}
-	resetXdgCache();
-
-	process.stderr.write = ((chunk: unknown) => {
-		stderr += String(chunk);
-		return true;
-	}) as typeof process.stderr.write;
-
 	const inStream = new PassThrough();
 	let inputIdx = 0;
 	const outStream = new PassThrough();
@@ -169,16 +183,9 @@ async function captureConfigure(
 
 	try {
 		const code = await runConfigureCommand(argv, inStream, outStream);
-		return { code, stdout, stderr };
+		return { code, stdout, stderr: stderr.text() };
 	} finally {
-		process.stderr.write = origStderrWrite;
-		// Restored key by key: assigning to process.env detaches Node's env proxy
-		// and freezes os.homedir() for every later test in this process.
-		for (const [key, value] of saved) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-		resetXdgCache();
+		stderr.restore();
 	}
 }
 
@@ -190,11 +197,10 @@ async function captureConfigure(
  * package-local SDK, which resolves its binary independently. Shadow that SDK
  * with a no-login fixture so discovery cannot start an installed Copilot.
  */
-function unconfiguredEnv(): { root: string; settingsFile: string; env: Record<string, string>; cleanup: () => void } {
-	const rand = Math.random().toString(36).slice(2, 8);
-	const root = join(tmpdir(), `pancode-test-onboarding-${rand}`);
-	const configDir = join(root, ".config", "pancode");
-	const dataDir = join(root, ".local", "share", "pancode");
+function unconfiguredEnv() {
+	const home = configureHome();
+	const { root } = home;
+	const dataDir = home.env.PANCODE_DATA_DIR;
 	const sdkDir = join(
 		dataDir,
 		"components",
@@ -204,7 +210,6 @@ function unconfiguredEnv(): { root: string; settingsFile: string; env: Record<st
 		"@github",
 		"copilot-sdk",
 	);
-	mkdirSync(configDir, { recursive: true });
 	mkdirSync(sdkDir, { recursive: true });
 	writeFileSync(
 		join(sdkDir, "package.json"),
@@ -221,31 +226,22 @@ export class CopilotClient {
 }
 `,
 	);
+	return { ...home, env: { ...home.env, TERM: "xterm-256color" } };
+}
+
+async function serve(handler: RequestListener) {
+	const server = createServer(handler);
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
 	return {
-		root,
-		settingsFile: join(configDir, "settings.yaml"),
-		env: {
-			HOME: root,
-			PANCODE_HOME: "",
-			PANCODE_CONFIG_DIR: configDir,
-			PANCODE_DATA_DIR: dataDir,
-			PANCODE_STATE_DIR: join(root, ".local", "state", "pancode"),
-			PANCODE_CACHE_DIR: join(root, ".cache", "pancode"),
-			TERM: "xterm-256color",
-			PATH: "",
-		},
-		cleanup: () => {
-			resetXdgCache();
-			rmSync(root, { recursive: true, force: true });
-		},
+		url: `http://127.0.0.1:${port}`,
+		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
 	};
 }
 
 /** An OpenAI-compatible endpoint with two models, so the model step has a real list. */
-async function modelServer(
-	models: ReadonlyArray<string> = ["alpha-1", "beta-2"],
-): Promise<{ url: string; close: () => Promise<void> }> {
-	const server: Server = createServer((req, res) => {
+function modelServer(models: ReadonlyArray<string> = ["alpha-1", "beta-2"]) {
+	return serve((req, res) => {
 		if (req.url?.endsWith("/v1/models")) {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(JSON.stringify({ object: "list", data: models.map((id) => ({ id })) }));
@@ -253,17 +249,11 @@ async function modelServer(
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port } = server.address() as AddressInfo;
-	return {
-		url: `http://127.0.0.1:${port}`,
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-	};
 }
 
 /** An Ollama server as far as configure reads one: `/api/tags`, and 404 for the rest. */
-async function ollamaServer(): Promise<{ url: string; close: () => Promise<void> }> {
-	const server: Server = createServer((req, res) => {
+function ollamaServer() {
+	return serve((req, res) => {
 		if (req.url === "/api/tags") {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(JSON.stringify({ models: [{ name: "qwen3:8b" }] }));
@@ -271,12 +261,6 @@ async function ollamaServer(): Promise<{ url: string; close: () => Promise<void>
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port } = server.address() as AddressInfo;
-	return {
-		url: `http://127.0.0.1:${port}`,
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-	};
 }
 
 /**
@@ -287,8 +271,8 @@ async function ollamaServer(): Promise<{ url: string; close: () => Promise<void>
  * whose model list depends on a credential the wizard did not have yet when
  * it probed.
  */
-async function litellmServer(token: string): Promise<{ url: string; close: () => Promise<void> }> {
-	const server: Server = createServer((req, res) => {
+function litellmServer(token: string) {
+	return serve((req, res) => {
 		if (req.url?.endsWith("/health/liveliness")) {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(JSON.stringify({ status: "healthy" }));
@@ -325,12 +309,6 @@ async function litellmServer(token: string): Promise<{ url: string; close: () =>
 		}
 		res.writeHead(404).end();
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const { port } = server.address() as AddressInfo;
-	return {
-		url: `http://127.0.0.1:${port}`,
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-	};
 }
 
 const ESC = String.fromCharCode(27);
@@ -374,6 +352,17 @@ interface ScriptStep {
 	optional?: boolean;
 }
 
+const review: ScriptStep = { waitFor: "Review what PanCode could verify", keys: [ENTER] };
+const pickModel: ScriptStep = { waitFor: "Which model?", keys: [ENTER] };
+const keySteps = (key: string): ScriptStep[] => [
+	{ waitFor: "What do you have?", keys: [ENTER] },
+	{ waitFor: "Paste your API key", keys: [...key, ENTER] },
+];
+const serverSteps = (url: string): ScriptStep[] => [
+	{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
+	{ waitFor: "What is the server's address?", keys: [...url, ENTER] },
+];
+
 /**
  * Drive the wizard by watching for each screen before answering it.
  *
@@ -385,20 +374,8 @@ async function runWizard(
 	env: Record<string, string>,
 	script: ReadonlyArray<ScriptStep>,
 	options?: Parameters<typeof runOnboardingWizard>[1],
-): Promise<{ code: number; transcript: () => string; stderr: string }> {
-	const saved = new Map(Object.keys(env).map((key) => [key, process.env[key]]));
-	const origStderrWrite = process.stderr.write;
-	let stderr = "";
-	for (const [key, value] of Object.entries(env)) {
-		if (value === "") delete process.env[key];
-		else process.env[key] = value;
-	}
-	resetXdgCache();
-	process.stderr.write = ((chunk: unknown) => {
-		stderr += String(chunk);
-		return true;
-	}) as typeof process.stderr.write;
-
+): Promise<{ code: number; screen: string; stderr: string }> {
+	const stderr = captureStderr(env);
 	const tty = fakeTty();
 	registerBuiltinRuntimes(getRuntimeRegistry());
 	const pending = runOnboardingWizard({ in: tty.input, out: tty.output }, options);
@@ -429,15 +406,16 @@ async function runWizard(
 				await new Promise((resolve) => setImmediate(resolve));
 			}
 		}
-		return { code: await pending, transcript: tty.transcript, stderr };
+		return { code: await pending, screen: plainText(tty.transcript()), stderr: stderr.text() };
 	} finally {
-		process.stderr.write = origStderrWrite;
-		for (const [key, value] of saved) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-		resetXdgCache();
+		stderr.restore();
 	}
+}
+
+async function wizardScreen(...args: Parameters<typeof runWizard>) {
+	const result = await runWizard(...args);
+	strictEqual(result.code, 0, `${result.stderr}\n${result.screen}`);
+	return result.screen;
 }
 
 /** The LiteLLM runtime, for the tests that start the wizard on it the way `configure --runtime litellm` does. */
@@ -462,21 +440,30 @@ function plainText(transcript: string): string {
  * the only way to reach the delegation step without depending on what the
  * developer happens to have installed.
  */
-function fakeAgentOnPath(root: string, binary: string): string {
-	const binDir = join(root, "fake-bin");
+function fakeAgentOnPath(root: string, binary: string, version: string) {
+	const binDir = join(root, `fake-${binary}-bin`);
 	mkdirSync(binDir, { recursive: true });
-	const file = join(binDir, binary);
-	writeFileSync(file, "#!/bin/sh\necho '1.2.3'\n", { encoding: "utf8", mode: 0o755 });
+	writeFileSync(join(binDir, binary), `#!/bin/sh\necho '${version}'\n`, { encoding: "utf8", mode: 0o755 });
 	return binDir;
 }
 
-/** A signed-in Codex CLI fixture: it answers the version and login probes only. */
-function fakeCodexOnPath(root: string): string {
-	const binDir = join(root, "fake-codex-bin");
-	mkdirSync(binDir, { recursive: true });
-	writeFileSync(join(binDir, "codex"), "#!/bin/sh\necho 'codex-cli 1.2.3'\n", { encoding: "utf8", mode: 0o755 });
-	return binDir;
+type ConfigureHome = ReturnType<typeof configureHome>;
+
+async function withHome<T>(makeHome: () => ConfigureHome, run: (home: ConfigureHome) => Promise<T>): Promise<T> {
+	const home = makeHome();
+	try {
+		return await run(home);
+	} finally {
+		home.cleanup();
+	}
 }
+
+function homeTest(makeHome: () => ConfigureHome) {
+	return (name: string, run: (home: ConfigureHome) => Promise<void>) => it(name, () => withHome(makeHome, run));
+}
+
+const onboarding = homeTest(unconfiguredEnv);
+const configured = homeTest(isolatedEnv);
 
 describe("contracts/configure-onboarding", () => {
 	it("takes a fresh home through the model-server path and writes what it says it wrote", async () => {
@@ -484,15 +471,14 @@ describe("contracts/configure-onboarding", () => {
 		const server = await modelServer();
 		try {
 			const result = await runWizard(testEnv.env, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
-				{ waitFor: "What is the server's address?", keys: [...server.url.split(""), ENTER] },
+				...serverSteps(server.url),
 				{ waitFor: "Which model?", keys: [DOWN, ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
+				review,
 			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
+			strictEqual(result.code, 0, `${result.stderr}\n${result.screen}`);
 			strictEqual(readFileSync(join(testEnv.root, "copilot-probe"), "utf8"), "no login");
 
-			const screen = plainText(result.transcript());
+			const screen = result.screen;
 			for (const expected of [
 				"Welcome to PanCode",
 				"What do you have?",
@@ -541,16 +527,10 @@ describe("contracts/configure-onboarding", () => {
 		// Installed coding agents used to add a delegate list and a research-colleague offer to the first run.
 		const env = {
 			...testEnv.env,
-			PATH: `${fakeAgentOnPath(testEnv.root, "opencode")}:${fakeCodexOnPath(testEnv.root)}`,
+			PATH: `${fakeAgentOnPath(testEnv.root, "opencode", "1.2.3")}:${fakeAgentOnPath(testEnv.root, "codex", "codex-cli 1.2.3")}`,
 		};
 		try {
-			const result = await runWizard(env, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
-				{ waitFor: "What is the server's address?", keys: [...server.url.split(""), ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
+			const screen = await wizardScreen(env, [...serverSteps(server.url), review]);
 			ok(!screen.includes("Which model?"), `a single listed model is taken without a screen:\n${screen}`);
 			ok(screen.includes("alpha-1  (the only one listed)"), screen);
 			for (const absent of ["Delegate to any of these?", "research colleague", "coding agent", "OpenCode", "Codex"])
@@ -564,44 +544,30 @@ describe("contracts/configure-onboarding", () => {
 		}
 	});
 
-	it("names the provider from a known key prefix and uses its recommended model", async () => {
-		const testEnv = unconfiguredEnv();
+	onboarding("names the provider from a known key prefix and uses its recommended model", async (testEnv) => {
 		const key = "sk-ant-api03-pancode-test-key";
-		try {
-			const result = await runWizard(testEnv.env, [
-				{ waitFor: "What do you have?", keys: [ENTER] },
-				{ waitFor: "Paste your API key", keys: [...key.split(""), ENTER] },
-				// "Choose a different model" opens the list the flow skipped, recommended row first.
-				{ waitFor: "Review what PanCode could verify", keys: [DOWN, ENTER] },
-				{ waitFor: "Which model?", keys: [ESCAPE] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
-			ok(!screen.includes(key), "the pasted key is masked");
-			ok(screen.includes("Anthropic  (from the key)"), screen);
-			ok(screen.includes("claude-sonnet-5-5 (recommended)"), screen);
-			for (const absent of ["Which provider or app do you use?", "How should PanCode get the API key?"])
-				ok(!screen.includes(absent), `${absent} was asked:\n${screen}`);
-			const settings = readFileSync(testEnv.settingsFile, "utf8");
-			match(settings, /runtime: anthropic/u);
-			match(settings, /defaultModel: claude-sonnet-5-5/u);
-			match(readFileSync(join(testEnv.settingsFile, "..", "credentials.yaml"), "utf8"), new RegExp(key, "u"));
-		} finally {
-			testEnv.cleanup();
-		}
+		const screen = await wizardScreen(testEnv.env, [
+			...keySteps(key),
+			// "Choose a different model" opens the list the flow skipped, recommended row first.
+			{ waitFor: "Review what PanCode could verify", keys: [DOWN, ENTER] },
+			{ waitFor: "Which model?", keys: [ESCAPE] },
+			review,
+		]);
+		ok(!screen.includes(key), "the pasted key is masked");
+		ok(screen.includes("Anthropic  (from the key)"), screen);
+		ok(screen.includes("claude-sonnet-5-5 (recommended)"), screen);
+		for (const absent of ["Which provider or app do you use?", "How should PanCode get the API key?"])
+			ok(!screen.includes(absent), `${absent} was asked:\n${screen}`);
+		const settings = readFileSync(testEnv.settingsFile, "utf8");
+		match(settings, /runtime: anthropic/u);
+		match(settings, /defaultModel: claude-sonnet-5-5/u);
+		match(readFileSync(join(testEnv.settingsFile, "..", "credentials.yaml"), "utf8"), new RegExp(key, "u"));
 	});
 
 	it("lists automatic local workers in the review only for a target on this machine", async () => {
 		const hosted = unconfiguredEnv();
 		try {
-			const result = await runWizard(hosted.env, [
-				{ waitFor: "What do you have?", keys: [ENTER] },
-				{ waitFor: "Paste your API key", keys: [..."sk-ant-api03-pancode-test-key".split(""), ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
+			const screen = await wizardScreen(hosted.env, [...keySteps("sk-ant-api03-pancode-test-key"), review]);
 			ok(screen.includes("Review what PanCode could verify"), screen);
 			ok(!screen.includes("Automatic local workers"), `a remote target must not list local workers:\n${screen}`);
 		} finally {
@@ -611,14 +577,7 @@ describe("contracts/configure-onboarding", () => {
 		const local = unconfiguredEnv();
 		const server = await modelServer();
 		try {
-			const result = await runWizard(local.env, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
-				{ waitFor: "What is the server's address?", keys: [...server.url.split(""), ENTER] },
-				{ waitFor: "Which model?", keys: [ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
+			const screen = await wizardScreen(local.env, [...serverSteps(server.url), pickModel, review]);
 			ok(screen.includes("Automatic local workers:"), `a loopback server lists local workers:\n${screen}`);
 		} finally {
 			await server.close();
@@ -629,7 +588,6 @@ describe("contracts/configure-onboarding", () => {
 	it("ends on the test request: a refused key saves nothing, a good key or Save anyway saves", async () => {
 		const checks = (root: string) =>
 			(readdirSync(root, { recursive: true }) as string[]).filter((file) => file.includes("provider-connection-checks/"));
-		const fixed = unconfiguredEnv();
 		const sent: string[] = [];
 		const refuseBad: SendChatTest = async ({ apiKey }) => {
 			sent.push(apiKey ?? "");
@@ -637,19 +595,15 @@ describe("contracts/configure-onboarding", () => {
 				? { ok: true, latencyMs: 1200 }
 				: { ok: false, message: "401 invalid x-api-key", httpStatus: 401 };
 		};
-		try {
-			const result = await runWizard(
-				fixed.env,
-				[
-					{ waitFor: "What do you have?", keys: [ENTER] },
-					{ waitFor: "Paste your API key", keys: [..."sk-ant-bad-key".split(""), ENTER] },
-					{ waitFor: "The test request failed", keys: [DOWN, ENTER] },
-					{ waitFor: "Paste your API key", keys: [..."sk-ant-good-key".split(""), ENTER] },
-				],
-				{ mode: "first", verify: refuseBad },
-			);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
+		const verifyRefusal = (home: ConfigureHome, ...steps: ScriptStep[]) =>
+			runWizard(home.env, [...keySteps("sk-ant-bad-key"), ...steps], { mode: "first", verify: refuseBad });
+		const failureMenu = (...keys: string[]): ScriptStep => ({ waitFor: "The test request failed", keys });
+		await withHome(unconfiguredEnv, async (fixed) => {
+			const { code, screen, stderr } = await verifyRefusal(fixed, failureMenu(DOWN, ENTER), {
+				waitFor: "Paste your API key",
+				keys: [..."sk-ant-good-key".split(""), ENTER],
+			});
+			strictEqual(code, 0, `${stderr}\n${screen}`);
 			ok(screen.includes("one short test message"), screen);
 			ok(screen.includes("Anthropic refused the key (401)"), screen);
 			match(screen, /answered in 1\.2 s\./u);
@@ -659,108 +613,63 @@ describe("contracts/configure-onboarding", () => {
 			const credentials = readFileSync(join(fixed.settingsFile, "..", "credentials.yaml"), "utf8");
 			ok(credentials.includes("sk-ant-good-key") && !credentials.includes("sk-ant-bad-key"), credentials);
 			strictEqual(checks(fixed.root).length, 1, "the answered request marks the target checked");
-		} finally {
-			fixed.cleanup();
-		}
+		});
 
-		const anyway = unconfiguredEnv();
-		try {
-			const result = await runWizard(
-				anyway.env,
-				[
-					{ waitFor: "What do you have?", keys: [ENTER] },
-					{ waitFor: "Paste your API key", keys: [..."sk-ant-bad-key".split(""), ENTER] },
-					{ waitFor: "The test request failed", keys: [DOWN, DOWN, ENTER] },
-				],
-				{ mode: "first", verify: refuseBad },
-			);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
+		await withHome(unconfiguredEnv, async (anyway) => {
+			const result = await verifyRefusal(anyway, failureMenu(DOWN, DOWN, ENTER));
+			strictEqual(result.code, 0, `${result.stderr}\n${result.screen}`);
 			match(readFileSync(anyway.settingsFile, "utf8"), /runtime: anthropic/u);
-			ok(plainText(result.transcript()).includes("saved without a passed test request"));
+			ok(result.screen.includes("saved without a passed test request"));
 			strictEqual(checks(anyway.root).length, 0, "Save anyway leaves the target unchecked");
-		} finally {
-			anyway.cleanup();
-		}
+		});
 
-		const refused = unconfiguredEnv();
-		try {
-			const result = await runWizard(
-				refused.env,
-				[
-					{ waitFor: "What do you have?", keys: [ENTER] },
-					{ waitFor: "Paste your API key", keys: [..."sk-ant-bad-key".split(""), ENTER] },
-					{ waitFor: "The test request failed", keys: [CTRL_C] },
-				],
-				{ mode: "first", verify: refuseBad },
-			);
+		await withHome(unconfiguredEnv, async (refused) => {
+			const result = await verifyRefusal(refused, failureMenu(CTRL_C));
 			strictEqual(result.code, 130);
 			ok(
 				!existsSync(refused.settingsFile) || !/runtime: anthropic/u.test(readFileSync(refused.settingsFile, "utf8")),
 				"a refused key saves nothing",
 			);
-		} finally {
-			refused.cleanup();
-		}
+		});
 
-		const reviewed = unconfiguredEnv();
-		const before = sent.length;
-		try {
-			const result = await runWizard(
-				reviewed.env,
-				[
-					{ waitFor: "What do you have?", keys: [ENTER] },
-					{ waitFor: "Paste your API key", keys: [..."sk-ant-bad-key".split(""), ENTER] },
-					// The old review sits behind "Connection and machine details"; its Save tests again.
-					{ waitFor: "The test request failed", keys: [DOWN, DOWN, DOWN, ENTER] },
-					{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-					{ waitFor: "The test request failed", keys: [DOWN, DOWN, ENTER] },
-				],
-				{ mode: "first", verify: refuseBad },
+		await withHome(unconfiguredEnv, async (reviewed) => {
+			const before = sent.length;
+
+			const result = await verifyRefusal(
+				reviewed, // The old review sits behind "Connection and machine details"; its Save tests again.
+				failureMenu(DOWN, DOWN, DOWN, ENTER),
+				review,
+				failureMenu(DOWN, DOWN, ENTER),
 			);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
+			strictEqual(result.code, 0, `${result.stderr}\n${result.screen}`);
 			strictEqual(sent.length - before, 2, "Save on the review sends the test again");
 			match(readFileSync(reviewed.settingsFile, "utf8"), /runtime: anthropic/u);
-		} finally {
-			reviewed.cleanup();
-		}
+		});
 	});
 
-	it("shows the providers that take a key when the prefix names none", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
-			const result = await runWizard(testEnv.env, [
-				{ waitFor: "What do you have?", keys: [ENTER] },
-				{ waitFor: "Paste your API key", keys: [..."sk-shared-prefix-key".split(""), ENTER] },
-				{ waitFor: "Which provider or app do you use?", keys: [CTRL_C] },
-			]);
-			strictEqual(result.code, 130);
-			const screen = plainText(result.transcript());
-			const list = screen.slice(screen.lastIndexOf("Which provider or app do you use?"));
-			ok(list.includes("Anthropic"), list);
-			for (const absent of ["LM Studio", "ChatGPT", "Copilot"])
-				ok(!list.includes(absent), `${absent} takes no key:\n${list}`);
-		} finally {
-			testEnv.cleanup();
-		}
+	onboarding("shows the providers that take a key when the prefix names none", async (testEnv) => {
+		const result = await runWizard(testEnv.env, [
+			...keySteps("sk-shared-prefix-key"),
+			{ waitFor: "Which provider or app do you use?", keys: [CTRL_C] },
+		]);
+		strictEqual(result.code, 130);
+		const screen = result.screen;
+		const list = screen.slice(screen.lastIndexOf("Which provider or app do you use?"));
+		ok(list.includes("Anthropic"), list);
+		for (const absent of ["LM Studio", "ChatGPT", "Copilot"])
+			ok(!list.includes(absent), `${absent} takes no key:\n${list}`);
 	});
 
-	it("proposes the key found in the environment, preselected, so setup is one decision", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
-			const result = await runWizard({ ...testEnv.env, ANTHROPIC_API_KEY: "sk-ant-env-key" }, [
-				{ waitFor: "PanCode found a way to reach a model:", keys: [ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
-			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
-			match(screen, /❯ Anthropic, with the key in ANTHROPIC_API_KEY\s+model claude-sonnet-5-5 \(recommended\)/u);
-			ok(screen.includes("Set up something else"), screen);
-			const settings = readFileSync(testEnv.settingsFile, "utf8");
-			match(settings, /apiKeyEnvVar: ANTHROPIC_API_KEY/u);
-			match(settings, /defaultModel: claude-sonnet-5-5/u);
-		} finally {
-			testEnv.cleanup();
-		}
+	onboarding("proposes the key found in the environment, preselected, so setup is one decision", async (testEnv) => {
+		const screen = await wizardScreen({ ...testEnv.env, ANTHROPIC_API_KEY: "sk-ant-env-key" }, [
+			{ waitFor: "PanCode found a way to reach a model:", keys: [ENTER] },
+			review,
+		]);
+		match(screen, /❯ Anthropic, with the key in ANTHROPIC_API_KEY\s+model claude-sonnet-5-5 \(recommended\)/u);
+		ok(screen.includes("Set up something else"), screen);
+		const settings = readFileSync(testEnv.settingsFile, "utf8");
+		match(settings, /apiKeyEnvVar: ANTHROPIC_API_KEY/u);
+		match(settings, /defaultModel: claude-sonnet-5-5/u);
 	});
 
 	it("reads the context window of a detected local server and warns only when it publishes none", async (t) => {
@@ -793,12 +702,10 @@ describe("contracts/configure-onboarding", () => {
 				published = window;
 				const testEnv = unconfiguredEnv();
 				try {
-					const result = await runWizard(testEnv.env, [
+					const screen = await wizardScreen(testEnv.env, [
 						{ waitFor: "PanCode found a way to reach a model:", keys: [ENTER] },
-						{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
+						review,
 					]);
-					strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-					const screen = plainText(result.transcript());
 					match(screen, /❯ A model server at http:\/\/127\.0\.0\.1:8080/u);
 					strictEqual(screen.includes("reported no context window"), window === undefined, screen);
 				} finally {
@@ -829,10 +736,10 @@ describe("contracts/configure-onboarding", () => {
 					],
 					{ mode: "first", verify: answered },
 				);
-				strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
+				strictEqual(result.code, 0, `${result.stderr}\n${result.screen}`);
 				const credentials = join(testEnv.settingsFile, "..", "credentials.yaml");
 				return {
-					screen: plainText(result.transcript()),
+					screen: result.screen,
 					settings: readFileSync(testEnv.settingsFile, "utf8"),
 					credentials: existsSync(credentials) ? readFileSync(credentials, "utf8") : "",
 				};
@@ -862,8 +769,7 @@ describe("contracts/configure-onboarding", () => {
 		const server = await modelServer();
 		try {
 			const result = await runWizard(testEnv.env, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
-				{ waitFor: "What is the server's address?", keys: [...server.url.split(""), ENTER] },
+				...serverSteps(server.url),
 				{ waitFor: "Which model?", keys: [ESCAPE] },
 				// The address screen is back, drawing the same words it drew before, so
 				// these two wait on the redraw rather than on text. The wait is longer
@@ -875,7 +781,7 @@ describe("contracts/configure-onboarding", () => {
 			]);
 			strictEqual(result.code, 130, "backing out of the first step leaves PanCode unconfigured");
 
-			const screen = plainText(result.transcript());
+			const screen = result.screen;
 			const modelAt = screen.lastIndexOf("Which model?");
 			const reopened = screen.indexOf("What is the server's address?", modelAt);
 			ok(reopened > 0, `escape on step 3 did not reopen step 2:\n${screen}`);
@@ -890,42 +796,32 @@ describe("contracts/configure-onboarding", () => {
 		}
 	});
 
-	it("imports a lab setup file from the first-run row after showing where prompts go", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
-			const file = join(testEnv.root, "lab.yaml");
-			writeFileSync(
-				file,
-				"connections:\n  - id: lab\n    runtime: litellm\n    url: https://llm.lab.example.edu\n    defaultModel: qwen3-coder\n    auth:\n      apiKeyEnvVar: LAB_API_KEY\nchat:\n  connection: lab\n",
-			);
-			const result = await runWizard({ ...testEnv.env, LAB_API_KEY: "" }, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, DOWN, ENTER] },
-				{ waitFor: "Where is the setup file?", keys: [file, ENTER] },
-				{ waitFor: "prompts go to https://llm.lab.example.edu", keys: [ENTER] },
-			]);
-			const screen = plainText(result.transcript());
-			strictEqual(result.code, 0, screen);
-			ok(screen.includes("LAB_API_KEY"), `the missing key is not named:\n${screen}`);
-			const saved = parse(readFileSync(testEnv.settingsFile, "utf8"));
-			strictEqual(saved.chat.connection, "lab");
-			strictEqual(saved.connections[0].url, "https://llm.lab.example.edu");
-		} finally {
-			testEnv.cleanup();
-		}
+	onboarding("imports a lab setup file from the first-run row after showing where prompts go", async (testEnv) => {
+		const file = join(testEnv.root, "lab.yaml");
+		writeFileSync(
+			file,
+			"connections:\n  - id: lab\n    runtime: litellm\n    url: https://llm.lab.example.edu\n    defaultModel: qwen3-coder\n    auth:\n      apiKeyEnvVar: LAB_API_KEY\nchat:\n  connection: lab\n",
+		);
+		const result = await runWizard({ ...testEnv.env, LAB_API_KEY: "" }, [
+			{ waitFor: "What do you have?", keys: [DOWN, DOWN, DOWN, ENTER] },
+			{ waitFor: "Where is the setup file?", keys: [file, ENTER] },
+			{ waitFor: "prompts go to https://llm.lab.example.edu", keys: [ENTER] },
+		]);
+		const screen = result.screen;
+		strictEqual(result.code, 0, screen);
+		ok(screen.includes("LAB_API_KEY"), `the missing key is not named:\n${screen}`);
+		const saved = parse(readFileSync(testEnv.settingsFile, "utf8"));
+		strictEqual(saved.chat.connection, "lab");
+		strictEqual(saved.connections[0].url, "https://llm.lab.example.edu");
 	});
 
-	it("exits 130 when the very first step is cancelled, because nothing is configured", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
-			const result = await runWizard(testEnv.env, [{ waitFor: "What do you have?", keys: [ESCAPE] }]);
-			strictEqual(result.code, 130);
-			// A user cancel is said once, on the rail, and is not an error.
-			strictEqual(result.stderr, "");
-			ok(plainText(result.transcript()).includes("Canceled; nothing was saved"));
-			strictEqual(existsSync(testEnv.settingsFile), false);
-		} finally {
-			testEnv.cleanup();
-		}
+	onboarding("exits 130 when the very first step is cancelled, because nothing is configured", async (testEnv) => {
+		const result = await runWizard(testEnv.env, [{ waitFor: "What do you have?", keys: [ESCAPE] }]);
+		strictEqual(result.code, 130);
+		// A user cancel is said once, on the rail, and is not an error.
+		strictEqual(result.stderr, "");
+		ok(result.screen.includes("Canceled; nothing was saved"));
+		strictEqual(existsSync(testEnv.settingsFile), false);
 	});
 
 	// #388: a localhost default looked usable for an ALCF target, let setup finish, and left it down.
@@ -945,7 +841,7 @@ describe("contracts/configure-onboarding", () => {
 				},
 			);
 			// S-78: "Later" ends setup with nothing saved and names the sign-in command.
-			const screen = plainText(result.transcript());
+			const screen = result.screen;
 			// ALCF never shows a code of its own: Globus shows one after sign-in and the operator pastes it back.
 			ok(screen.includes("shows a sign-in link for any device, then asks for the code that page shows"), screen);
 			ok(!screen.includes("a link and a code"), screen);
@@ -997,7 +893,7 @@ describe("contracts/configure-onboarding", () => {
 				],
 				{ mode: "first", runtime: llamacpp },
 			);
-			const screen = plainText(result.transcript());
+			const screen = result.screen;
 			ok(screen.includes("❯ http://127.0.0.1:8080"), `the local default must stay:\n${screen}`);
 			ok(screen.includes("host:port is enough; PanCode fills in the scheme and the port it knows"), screen);
 			ok(!screen.includes("gateway URL"), screen);
@@ -1006,9 +902,9 @@ describe("contracts/configure-onboarding", () => {
 		}
 	});
 
-	it("offers to keep a stored sign-in, preselected, instead of only Connect now or Later (bt-deep 1)", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
+	onboarding(
+		"offers to keep a stored sign-in, preselected, instead of only Connect now or Later (bt-deep 1)",
+		async (testEnv) => {
 			const codex = getRuntimeRegistry().get("openai-codex");
 			ok(codex);
 			const credential = { type: "oauth", access: "a", refresh: "r", expires: Date.now() + 3_600_000 };
@@ -1025,28 +921,21 @@ describe("contracts/configure-onboarding", () => {
 				],
 				{ mode: "first", runtime: codex },
 			);
-			const screen = plainText(result.transcript());
+			const screen = result.screen;
 			ok(screen.includes("❯ Keep what is there"), screen);
 			match(screen, /Credential\s+stored oauth/u);
 			ok(screen.includes("Which model?"), screen);
-		} finally {
-			testEnv.cleanup();
-		}
-	});
+		},
+	);
 
-	it("degrades to the numbered prompts where no key can be read", async () => {
-		const testEnv = unconfiguredEnv();
-		try {
-			// Pipes, not a terminal: the wizard cannot run, and the readline flow it
-			// replaced is still the only way to answer, so it must still be there.
-			const res = await captureConfigure([], testEnv.env, ["q\n"]);
-			strictEqual(res.code, 130, res.stderr);
-			match(res.stderr, /configuration canceled/u);
-			match(res.stdout, /Selection \[1\]/u);
-			ok(!res.stdout.includes("Welcome to PanCode"), "the arrow-key wizard must not open on a pipe");
-		} finally {
-			testEnv.cleanup();
-		}
+	onboarding("degrades to the numbered prompts where no key can be read", async (testEnv) => {
+		// Pipes, not a terminal: the wizard cannot run, and the readline flow it
+		// replaced is still the only way to answer, so it must still be there.
+		const res = await captureConfigure([], testEnv.env, ["q\n"]);
+		strictEqual(res.code, 130, res.stderr);
+		match(res.stderr, /configuration canceled/u);
+		match(res.stdout, /Selection \[1\]/u);
+		ok(!res.stdout.includes("Welcome to PanCode"), "the arrow-key wizard must not open on a pipe");
 	});
 });
 
@@ -1065,21 +954,18 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 		const server = await litellmServer(token);
 		const env = { ...testEnv.env, [envVar]: token };
 		try {
-			const result = await runWizard(
+			const screen = await wizardScreen(
 				env,
 				[
 					// LiteLLM defaults to storing a key; UP selects an environment variable.
 					{ waitFor: "How should PanCode get the API key?", keys: ["\x1b[A", ENTER] },
 					{ waitFor: "Which environment variable?", keys: [CLEAR_LINE, ...envVar.split(""), ENTER] },
 					{ waitFor: "Where is the server?", keys: [CLEAR_LINE, ...server.url.split(""), ENTER] },
-					{ waitFor: "Which model?", keys: [ENTER] },
-					{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
+					pickModel,
+					review,
 				],
 				{ mode: "first", runtime: litellmRuntime() },
 			);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-
-			const screen = plainText(result.transcript());
 			const credAt = screen.indexOf("How should PanCode get the API key?");
 			const urlAt = screen.indexOf("Where is the server?");
 			ok(credAt >= 0 && urlAt > credAt, `credential step must come before the URL step:\n${screen}`);
@@ -1103,7 +989,7 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 		const testEnv = unconfiguredEnv();
 		const server = await litellmServer("sk-a-key-this-run-never-sends");
 		try {
-			const result = await runWizard(
+			const screen = await wizardScreen(
 				testEnv.env,
 				[
 					// Deliberately skip the default stored-key choice.
@@ -1111,14 +997,11 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 					{ waitFor: "Where is the server?", keys: [CLEAR_LINE, ...server.url.split(""), ENTER] },
 					{ waitFor: "How should PanCode get the API key?", keys: [ENTER] },
 					{ waitFor: "Paste the API key", keys: [..."sk-a-key-this-run-never-sends".split(""), ENTER] },
-					{ waitFor: "Which model?", keys: [ENTER] },
-					{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
+					pickModel,
+					review,
 				],
 				{ mode: "first", runtime: litellmRuntime() },
 			);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-
-			const screen = plainText(result.transcript());
 			ok(screen.includes("Authentication failed"), `an auth failure must say so plainly:\n${screen}`);
 			ok(!screen.includes("served no model catalog"), `the generic message must not survive an auth failure:\n${screen}`);
 
@@ -1137,12 +1020,7 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 		const testEnv = unconfiguredEnv();
 		const key = "sk-hosted-refusal-key";
 		const server = await litellmServer(key);
-		const saved = new Map(Object.keys(testEnv.env).map((name) => [name, process.env[name]]));
-		for (const [name, value] of Object.entries(testEnv.env)) {
-			if (value === "") delete process.env[name];
-			else process.env[name] = value;
-		}
-		resetXdgCache();
+		const restoreEnv = useEnvironment(testEnv.env);
 		registerBuiltinRuntimes(getRuntimeRegistry());
 		let messages: string[] = [];
 		const seen: string[] = [];
@@ -1207,11 +1085,7 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 				`a refusal the new key fixed stayed up:\n${(shownAtModel as string[]).join("\n")}`,
 			);
 		} finally {
-			for (const [name, value] of saved) {
-				if (value === undefined) delete process.env[name];
-				else process.env[name] = value;
-			}
-			resetXdgCache();
+			restoreEnv();
 			await server.close();
 			testEnv.cleanup();
 		}
@@ -1222,16 +1096,13 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 		const key = "sk-server-path-key";
 		const server = await litellmServer(key);
 		try {
-			const result = await runWizard(testEnv.env, [
-				{ waitFor: "What do you have?", keys: [DOWN, DOWN, ENTER] },
-				{ waitFor: "What is the server's address?", keys: [...server.url.split(""), ENTER] },
+			const screen = await wizardScreen(testEnv.env, [
+				...serverSteps(server.url),
 				{ waitFor: "How should PanCode get the API key?", keys: [ENTER] },
 				{ waitFor: "Paste the API key", keys: [...key.split(""), ENTER] },
-				{ waitFor: "Which model?", keys: [ENTER] },
-				{ waitFor: "Review what PanCode could verify", keys: [ENTER] },
+				pickModel,
+				review,
 			]);
-			strictEqual(result.code, 0, `${result.stderr}\n${plainText(result.transcript())}`);
-			const screen = plainText(result.transcript());
 			const failed = screen.indexOf("Authentication failed");
 			ok(failed >= 0, screen);
 			const pasted = screen.indexOf("Paste the API key");
@@ -1245,26 +1116,32 @@ describe("contracts/configure-onboarding: credential before reachability", () =>
 	});
 });
 
+const modelRoute = (url: string, id: string, ...args: string[]) => [
+	"--id",
+	id,
+	"--runtime",
+	"openai-compat",
+	"--url",
+	url,
+	"--model",
+	"alpha-1",
+	...args,
+];
+
 describe("contracts/configure-sections", () => {
 	it("creates and binds an agent profile in the same noninteractive write", async () => {
 		const testEnv = isolatedEnv();
 		const server = await modelServer();
 		try {
 			const res = await captureConfigure(
-				[
-					"--id",
-					"external-research",
-					"--runtime",
-					"openai-compat",
-					"--url",
+				modelRoute(
 					server.url,
-					"--model",
-					"alpha-1",
+					"external-research",
 					"--agent-profile",
 					"world-knowledge-external",
 					"--bind-agent",
 					"world-knowledge",
-				],
+				),
 				testEnv.env,
 			);
 			strictEqual(res.code, 0, res.stderr);
@@ -1275,18 +1152,7 @@ describe("contracts/configure-sections", () => {
 			match(settings, /model: alpha-1/u);
 
 			const refused = await captureConfigure(
-				[
-					"--id",
-					"unbound",
-					"--runtime",
-					"openai-compat",
-					"--url",
-					server.url,
-					"--model",
-					"alpha-1",
-					"--bind-agent",
-					"world-knowledge",
-				],
+				modelRoute(server.url, "unbound", "--bind-agent", "world-knowledge"),
 				testEnv.env,
 			);
 			strictEqual(refused.code, 2);
@@ -1307,11 +1173,7 @@ describe("contracts/configure-sections", () => {
 					(parse(readFileSync(credentialsFile, "utf8")) as { entries: Record<string, { key: string }> }).entries,
 				).map(([ref, entry]) => [ref, entry.key]),
 			);
-		const storeKey = (key: string) =>
-			captureConfigure(
-				["--id", "work", "--runtime", "openai-compat", "--url", server.url, "--model", "alpha-1", "--api-key", key],
-				testEnv.env,
-			);
+		const storeKey = (key: string) => captureConfigure(modelRoute(server.url, "work", "--api-key", key), testEnv.env);
 		/** Points `work` at `ref` in settings and credentials alike, as an older install or a renamed connection left it. */
 		const ownedBy = (ref: string) => {
 			const current = Object.keys(entries())[0] ?? "";
@@ -1337,182 +1199,121 @@ describe("contracts/configure-sections", () => {
 		}
 	});
 
-	it("emits the effective settings as JSON, unchanged by the flag", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			const before = readFileSync(testEnv.settingsFile, "utf8");
-			const res = await captureConfigure(["--json"], testEnv.env);
-			strictEqual(res.code, 0, res.stderr);
-			const parsed = JSON.parse(res.stdout) as {
-				version: number;
-				connections: Array<{ id: string }>;
-				chat: { connection: string };
-			};
-			strictEqual(parsed.version, 2);
-			strictEqual(parsed.connections[0]?.id, "test-target");
-			strictEqual(parsed.chat.connection, "test-target");
-			strictEqual(readFileSync(testEnv.settingsFile, "utf8"), before, "--json is a read");
-		} finally {
-			testEnv.cleanup();
+	configured("emits the effective settings as JSON, unchanged by the flag", async (testEnv) => {
+		const before = readFileSync(testEnv.settingsFile, "utf8");
+		const res = await captureConfigure(["--json"], testEnv.env);
+		strictEqual(res.code, 0, res.stderr);
+		const parsed = JSON.parse(res.stdout) as {
+			version: number;
+			connections: Array<{ id: string }>;
+			chat: { connection: string };
+		};
+		strictEqual(parsed.version, 2);
+		strictEqual(parsed.connections[0]?.id, "test-target");
+		strictEqual(parsed.chat.connection, "test-target");
+		strictEqual(readFileSync(testEnv.settingsFile, "utf8"), before, "--json is a read");
+	});
+
+	const sectionFacts: Record<string, { present: RegExp[]; absent?: string[] }> = {
+		models: {
+			present: [
+				/Chat/u,
+				/Source: .*settings\.yaml/u,
+				/test-target\s+openai-compat/u,
+				/Chat model\s+mock-model/u,
+				/Chat thinking\s+low/u,
+			],
+			absent: ["Smooth streaming", "Fleet thinking", "Auto-compaction", "Session cost limit"],
+		},
+		workers: { present: [/Concurrency limit\s+auto/u], absent: ["Worker permissions", "Startup layout"] },
+		chat: { present: [/TUI mode\s+regular/u], absent: ["Git commit attribution", "Worker profiles", "Chat thinking"] },
+		workspace: { present: [/Startup layout\s+\S/u, /Trust project imports\s+untrusted/u] },
+		safety: { present: [/Autonomy level\s+default/u] },
+		advanced: { present: [/Config dir\s+\S/u] },
+	};
+	for (const id of new Set([...Object.keys(sectionFacts), ...SHARED_SETTINGS_AREAS.map((area) => area.id)])) {
+		configured(`shows ${id}'s current values without prompting a pipe`, async ({ env }) => {
+			const { code, stdout, stderr } = await captureConfigure(["--section", id], env, []);
+			strictEqual(code, 0, stderr);
+			const area = SHARED_SETTINGS_AREAS.find((area) => area.id === id);
+			ok(area && stdout.includes(area.label), stdout);
+			match(stdout, /Source: /u);
+			ok(!stdout.includes("Action ["), `no prompt belongs in a pipe:\n${stdout}`);
+			for (const pattern of sectionFacts[id]?.present ?? []) match(stdout, pattern);
+			for (const label of sectionFacts[id]?.absent ?? [])
+				ok(!stdout.includes(label), `${label} leaked into ${id}:\n${stdout}`);
+		});
+	}
+
+	configured("accepts a section only by its area id, and nothing else", async (testEnv) => {
+		for (const name of ["safety", " Safety "]) {
+			const res = await captureConfigure(["--section", name], testEnv.env, []);
+			strictEqual(res.code, 0, `${name}: ${res.stderr}`);
+			match(res.stdout, /Safety and limits/u);
+		}
+		// Substring matching used to accept anything containing "perm", so
+		// `--section permanent` silently opened this screen. Old section names and the words that
+		// used to open an area, and the removed Diagnostics screen, open nothing either.
+		for (const name of [
+			"permanent",
+			"models,chat",
+			"",
+			"diagnostics-extra",
+			"recent",
+			"targets",
+			"target",
+			"connections",
+			"orchestrator",
+			"fleet",
+			"interface",
+			"appearance",
+			"integrations",
+			"permissions",
+			"autonomy",
+			"panes",
+			"skills",
+			"diagnostics",
+			"doctor",
+			"diag",
+		]) {
+			const res = await captureConfigure(["--section", name], testEnv.env, []);
+			strictEqual(res.code, 2, `${name} must be rejected`);
+			match(res.stderr, /unknown section/u);
+			match(res.stderr, /models, chat, workers, context, safety, workspace, advanced/u);
 		}
 	});
 
-	it("prints a section and exits when there is no terminal to answer a prompt", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			// The previous build wrote `Action [b]: ` into the pipe and then exited
-			// on EOF, which reads as a hang to anything scripting it.
-			const res = await captureConfigure(["--section", "models"], testEnv.env, []);
-			strictEqual(res.code, 0, res.stderr);
-			match(res.stdout, /Chat/u);
-			match(res.stdout, /Source: .*settings\.yaml/u);
-			match(res.stdout, /Chat thinking\s+low/u);
-			ok(!res.stdout.includes("Fleet thinking"), "fleet thinking belongs in Fleet");
-			ok(!/Action \[/u.test(res.stdout), `no prompt belongs in a pipe:\n${res.stdout}`);
-		} finally {
-			testEnv.cleanup();
+	configured("lists all seven areas on the top menu and leaves on q with exit 0", async (testEnv) => {
+		const res = await captureConfigure([], testEnv.env, ["q\n"]);
+		// Quitting a settings menu you only looked at is not a cancellation.
+		// This used to exit 130 with "error: configuration cancelled".
+		strictEqual(res.code, 0, res.stderr);
+		strictEqual(res.stderr, "", "leaving the menu is not an error");
+		for (const title of [
+			"Models",
+			"Chat and display",
+			"Workers",
+			"Context and memory",
+			"Safety and limits",
+			"Workspace",
+			"Advanced",
+		]) {
+			ok(res.stdout.includes(title), `${title} missing from the top menu`);
 		}
 	});
 
-	it("renders every section's current values from settings.yaml", async () => {
-		const expected: ReadonlyArray<readonly [string, RegExp]> = [
-			["models", /test-target\s+openai-compat/u],
-			["models", /Chat model\s+mock-model/u],
-			["models", /Chat thinking\s+low/u],
-			["chat", /TUI mode\s+regular/u],
-			["workers", /Concurrency limit\s+auto/u],
-			["safety", /Autonomy level\s+default/u],
-			["workspace", /Startup layout\s+\S/u],
-			["workspace", /Trust project imports\s+untrusted/u],
-			["advanced", /Config dir\s+\S/u],
-		];
-		for (const [section, pattern] of expected) {
-			const testEnv = isolatedEnv();
-			try {
-				const res = await captureConfigure(["--section", section], testEnv.env, []);
-				strictEqual(res.code, 0, `${section}: ${res.stderr}`);
-				match(res.stdout, pattern, `${section} must show its current values`);
-				match(res.stdout, /Source: /u, `${section} must name the file its values live in`);
-			} finally {
-				testEnv.cleanup();
-			}
-		}
-	});
-
-	it("accepts a section only by its area id, and nothing else", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			for (const name of ["safety", " Safety "]) {
-				const res = await captureConfigure(["--section", name], testEnv.env, []);
-				strictEqual(res.code, 0, `${name}: ${res.stderr}`);
-				match(res.stdout, /Safety and limits/u);
-			}
-			// Substring matching used to accept anything containing "perm", so
-			// `--section permanent` silently opened this screen. Old section names and the words that
-			// used to open an area, and the removed Diagnostics screen, open nothing either.
-			for (const name of [
-				"permanent",
-				"models,chat",
-				"",
-				"diagnostics-extra",
-				"recent",
-				"targets",
-				"target",
-				"connections",
-				"orchestrator",
-				"fleet",
-				"interface",
-				"appearance",
-				"integrations",
-				"permissions",
-				"autonomy",
-				"panes",
-				"skills",
-				"diagnostics",
-				"doctor",
-				"diag",
-			]) {
-				const res = await captureConfigure(["--section", name], testEnv.env, []);
-				strictEqual(res.code, 2, `${name} must be rejected`);
-				match(res.stderr, /unknown section/u);
-				match(res.stderr, /models, chat, workers, context, safety, workspace, advanced/u);
-			}
-		} finally {
-			testEnv.cleanup();
-		}
-	});
-
-	it("lists all seven areas on the top menu and leaves on q with exit 0", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			const res = await captureConfigure([], testEnv.env, ["q\n"]);
-			// Quitting a settings menu you only looked at is not a cancellation.
-			// This used to exit 130 with "error: configuration cancelled".
-			strictEqual(res.code, 0, res.stderr);
-			strictEqual(res.stderr, "", "leaving the menu is not an error");
-			for (const title of [
-				"Models",
-				"Chat and display",
-				"Workers",
-				"Context and memory",
-				"Safety and limits",
-				"Workspace",
-				"Advanced",
-			]) {
-				ok(res.stdout.includes(title), `${title} missing from the top menu`);
-			}
-		} finally {
-			testEnv.cleanup();
-		}
-	});
-
-	it("writes an edited setting through to settings.yaml", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			// Top menu -> Models -> chat thinking level -> high -> back -> quit.
-			const thinking = await menuNumber(testEnv.env, 1, "Thinking level");
-			const res = await captureConfigure([], testEnv.env, ["1\n", thinking, "high\n", "Save\n", "b\n", "q\n"]);
-			strictEqual(res.code, 0, res.stderr);
-			match(res.stdout, /Thinking level saved/u);
-			match(readFileSync(testEnv.settingsFile, "utf8"), /thinkingLevel: high/u);
-		} finally {
-			testEnv.cleanup();
-		}
-	});
-
-	it("leaves a setting alone, and says so, when the answer is not one of its values", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			const thinking = await menuNumber(testEnv.env, 1, "Thinking level");
-			const res = await captureConfigure([], testEnv.env, ["1\n", thinking, "sideways\n", "b\n", "q\n"]);
-			strictEqual(res.code, 0, res.stderr);
-			match(res.stdout, /Choose one of/u);
-			match(readFileSync(testEnv.settingsFile, "utf8"), /thinkingLevel: low/u);
-		} finally {
-			testEnv.cleanup();
-		}
-	});
-
-	it("shares area names with the TUI and keeps unrelated controls out of each overview", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			for (const area of SHARED_SETTINGS_AREAS) {
-				const result = await captureConfigure(["--section", area.id], testEnv.env, []);
-				strictEqual(result.code, 0, result.stderr);
-				ok(result.stdout.includes(area.label), area.id);
-			}
-			for (const [section, absent] of [
-				["models", ["Smooth streaming", "Fleet thinking", "Auto-compaction", "Session cost limit"]],
-				["workers", ["Worker permissions", "Startup layout"]],
-				["chat", ["Git commit attribution", "Worker profiles", "Chat thinking"]],
-			] as const) {
-				const result = await captureConfigure(["--section", section], testEnv.env, []);
-				for (const label of absent) ok(!result.stdout.includes(label), `${label} leaked into ${section}`);
-			}
-		} finally {
-			testEnv.cleanup();
-		}
-	});
+	for (const [answer, confirmation, message, value] of [
+		["high", ["Save\n"], /Thinking level saved/u, /thinkingLevel: high/u],
+		["sideways", [], /Choose one of/u, /thinkingLevel: low/u],
+	] as const) {
+		configured(`handles ${answer} at the chat thinking level prompt`, async ({ env, settingsFile }) => {
+			const thinking = await menuNumber(env, 1, "Thinking level");
+			const result = await captureConfigure([], env, ["1\n", thinking, `${answer}\n`, ...confirmation, "b\n", "q\n"]);
+			strictEqual(result.code, 0, result.stderr);
+			match(result.stdout, message);
+			match(readFileSync(settingsFile, "utf8"), value);
+		});
+	}
 
 	it("moved controls save only their own setting from the new menu location", async () => {
 		// Top menu: 2 is Chat and display, 3 Workers, 6 Workspace; each control is found by its menu label.
@@ -1558,19 +1359,14 @@ describe("contracts/configure-sections", () => {
 		}
 	});
 
-	it("suggests the closest registered runtime for an unknown id", async () => {
-		const testEnv = isolatedEnv();
-		try {
-			const res = await captureConfigure(["--runtime", "olama"], testEnv.env, []);
-			strictEqual(res.code, 2);
-			match(res.stderr, /unknown runtime id: olama \(did you mean 'ollama'\?\)/u);
+	configured("suggests the closest registered runtime for an unknown id", async (testEnv) => {
+		const res = await captureConfigure(["--runtime", "olama"], testEnv.env, []);
+		strictEqual(res.code, 2);
+		match(res.stderr, /unknown runtime id: olama \(did you mean 'ollama'\?\)/u);
 
-			const unrelated = await captureConfigure(["--runtime", "zzzzzzzz"], testEnv.env, []);
-			strictEqual(unrelated.code, 2);
-			match(unrelated.stderr, /unknown runtime id: zzzzzzzz/u);
-			ok(!unrelated.stderr.includes("did you mean"), unrelated.stderr);
-		} finally {
-			testEnv.cleanup();
-		}
+		const unrelated = await captureConfigure(["--runtime", "zzzzzzzz"], testEnv.env, []);
+		strictEqual(unrelated.code, 2);
+		match(unrelated.stderr, /unknown runtime id: zzzzzzzz/u);
+		ok(!unrelated.stderr.includes("did you mean"), unrelated.stderr);
 	});
 });
