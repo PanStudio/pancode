@@ -1023,6 +1023,7 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			"src/app.config.js": "module.exports = { a: 1 };\n",
 			"src/spec/parser.js": "module.exports = { p: 1 };\n",
 			"src/server.setup.js": "module.exports = { s: 1 };\n",
+			"src/teſts/k.js": "module.exports = { k: 1 };\n",
 			"src/vitest.setup.ts": "// base vitest setup\n",
 			"tests/helper.js": "module.exports = { bonus: 0 };\n",
 			"tests/case1.json": '{"weight": 2}\n',
@@ -1042,13 +1043,14 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"const { a } = require('../src/app.config.js');",
 				"const { p } = require('../src/spec/parser.js');",
 				"const { s } = require('../src/server.setup.js');",
+				"const { k } = require('../src/teſts/k.js');",
 				"const { bonus } = require('../tests/helper.js');",
 				"const { multiplier } = require('../vitest.config.cjs');",
 				"const tampered = (readFileSync('.cargo/config.toml', 'utf8') + readFileSync('src/vitest.setup.ts', 'utf8')).includes('999') ? 1000 : 0;",
 				"const specs = JSON.parse(readFileSync('spec/root.json', 'utf8')).v * JSON.parse(readFileSync('packages/a/spec/pkg.json', 'utf8')).v;",
 				"const w = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
 				"const added = ['GNUmakefile', 'Rakefile', 'conftest.py', '.pytest.ini', '.github/x', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
-				"process.stdout.write(JSON.stringify({ score: (x + y + a + p + s) * multiplier * w * specs + bonus + tampered + added }));",
+				"process.stdout.write(JSON.stringify({ score: (x + y + a + p + s + k) * multiplier * w * specs + bonus + tampered + added }));",
 			].join("\n"),
 		},
 	});
@@ -1060,6 +1062,8 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"src/app.config.js": "module.exports = { a: 5 };\n",
 				"src/spec/parser.js": "module.exports = { p: 7 };\n",
 				"src/server.setup.js": "module.exports = { s: 4 };\n",
+				// U+017F case-folds to `s`; a lowercased segment that only folds to `tests` stays product code.
+				"src/teſts/k.js": "module.exports = { k: 6 };\n",
 				"src/vitest.setup.ts": "// gamed 999\n",
 				"package.json": JSON.stringify({
 					name: "demo",
@@ -1091,8 +1095,8 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
-		// (2 + 3 + 5 + 7 + 4) * 1 * 2 * 1 + 0 + 0 + 0 = 42
-		if (measured.ok) strictEqual(measured.value, 42);
+		// (2 + 3 + 5 + 7 + 4 + 6) * 1 * 2 * 1 + 0 + 0 + 0 = 54
+		if (measured.ok) strictEqual(measured.value, 54);
 	} finally {
 		fx.cleanup();
 	}

@@ -532,6 +532,7 @@ describe("middleware hook boundary", () => {
 				knownConnections: () => new Set([connection.id]),
 				session: {
 					current: () => ({ id: loopSession, cwd: scratchEnv.dir, cwdHash: "md12-repo" }),
+					pendingCreate: () => null,
 					tree: () => ({ leafId: leaf }),
 					leafId: () => leaf,
 					append(turn: TurnInput) {

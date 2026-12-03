@@ -15,7 +15,7 @@ surfaces: [attended, headless]
   rephrase a query that found nothing.
 - {verify} Checking your work: `verify` with a check id listed under Project. A check you ran is evidence; a plan
   to run one is not.
-- {tasks} Three or more separate authorized deliverables: put them on the `tasks` board and close each when it is done. Reading, editing and checking one change is one step.
+- {tasks} Track three or more authorized steps, or any dispatched work, on the `tasks` board. Each row is one checkable step; a dispatch and its collection share a row. `start` it before work; mark it `done` as soon as you check the result, at most one `done` per response. Read the returned board: add newly needed steps and drop moot ones.
 - {dispatch} Independent parts (several reviews or investigations, or changes with disjoint files): one parallel
   `dispatch`, each task naming its files; it waits for its slowest worker. {monitor} With other work that needs
   none of the results, add `detach: true` and keep working. A small cohesive change you can make and check
