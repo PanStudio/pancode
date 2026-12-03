@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
-import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
 import { ToolNames } from "../core/tool-names.js";
 import { LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "../domains/agentives/index.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { StringEnum } from "../engine/ai.js";
-import type { LedgerProposal, LedgerWireEntry, ProposedBody } from "../lib/worker-wire/agentives.js";
+import type { LedgerProposal, ProposedBody } from "../lib/worker-wire/agentives.js";
 import { LEDGER_POSTS_PER_ATTEMPT, parseLedgerProposal } from "../lib/worker-wire/agentives.js";
-import type { AgentLedgerBoard, AgentLedgerPort } from "../lib/worker-wire/protocol.js";
+import type { AgentLedgerPort } from "../lib/worker-wire/protocol.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
@@ -30,8 +29,6 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
  */
 
 const LEDGER_ACTIONS = ["post", "read"] as const;
-type LedgerAction = (typeof LEDGER_ACTIONS)[number];
-
 const LEDGER_KINDS = ["claim", "release", "finding", "review", "message", "graph.propose", "submit"] as const;
 
 export interface LedgerToolDeps {
@@ -42,24 +39,21 @@ export interface LedgerToolDeps {
 
 const NO_LEDGER = "There is no coordination ledger for this run: no peers are running alongside it.";
 
+const REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
+	budget: `this run has used all ${LEDGER_POSTS_PER_ATTEMPT} of its ledger posts; nothing further is postable`,
+	"no-ledger": NO_LEDGER,
+	invalid: "that entry does not fit the ledger",
+	closed: "the ledger is closed; nothing further is postable",
+	full: "the ledger is full; nothing further is postable",
+	unavailable: "the orchestrator could not append the entry; it was not posted",
+	"channel-closed": "the orchestrator channel is closed; the entry was not posted",
+	"outcome-unknown": "the orchestrator channel closed before it answered; the entry may or may not be on the board",
+};
+
 /** Turn one refusal token from the port into a sentence a model can act on, with the host's reason when it gave one. */
 function refusalMessage(reason: string, detail: string | undefined): string {
-	const sentence = refusalSentence(reason);
+	const sentence = REFUSAL_SENTENCES[reason] ?? reason;
 	return detail === undefined ? sentence : `${sentence}: ${detail}`;
-}
-
-function refusalSentence(reason: string): string {
-	if (reason === "budget")
-		return `this run has used all ${LEDGER_POSTS_PER_ATTEMPT} of its ledger posts; nothing further is postable`;
-	if (reason === "no-ledger") return NO_LEDGER;
-	if (reason === "invalid") return "that entry does not fit the ledger";
-	if (reason === "closed") return "the ledger is closed; nothing further is postable";
-	if (reason === "full") return "the ledger is full; nothing further is postable";
-	if (reason === "unavailable") return "the orchestrator could not append the entry; it was not posted";
-	if (reason === "channel-closed") return "the orchestrator channel is closed; the entry was not posted";
-	if (reason === "outcome-unknown")
-		return "the orchestrator channel closed before it answered; the entry may or may not be on the board";
-	return reason;
 }
 
 function stringArg(args: Record<string, unknown>, key: string): string | null {
@@ -91,23 +85,17 @@ function toArg(args: Record<string, unknown>): string[] | undefined {
 	return to.length === 0 ? undefined : to;
 }
 
+function normalizeEntryId(value: unknown): string | null {
+	if (typeof value === "number" && Number.isFinite(value)) return `e${value}`;
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	if (trimmed.length === 0) return null;
+	return /^\d+$/.test(trimmed) ? `e${trimmed}` : trimmed;
+}
+
 function normalizeBuiltOn(value: unknown): string[] | undefined {
-	const raw =
-		typeof value === "number" && Number.isFinite(value)
-			? [`e${value}`]
-			: typeof value === "string"
-				? value.split(",")
-				: Array.isArray(value)
-					? value
-					: [];
-	const ids = raw
-		.map((entry) => {
-			if (typeof entry === "number" && Number.isFinite(entry)) return `e${entry}`;
-			if (typeof entry !== "string") return "";
-			const trimmed = entry.trim();
-			return /^\d+$/.test(trimmed) ? `e${trimmed}` : trimmed;
-		})
-		.filter((entry) => entry.length > 0);
+	const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [value];
+	const ids = raw.map(normalizeEntryId).filter((entry): entry is string => entry !== null);
 	return ids.length === 0 ? undefined : ids;
 }
 
@@ -190,30 +178,12 @@ function draftFromArgs(args: Record<string, unknown>): ProposalDraft | { error: 
 	}
 }
 
-function filterEntries(
-	entries: ReadonlyArray<LedgerWireEntry>,
-	kinds: ReadonlyArray<string>,
-	since: number | undefined,
-): ReadonlyArray<LedgerWireEntry> {
-	return entries.filter((entry) => {
-		if (since !== undefined && entry.seq <= since) return false;
-		if (kinds.length > 0 && !kinds.includes(entry.body.kind)) return false;
-		return true;
-	});
-}
-
-/** The flow sets the board's entries cite: reading them carries their restrictions into this run. */
-function boardFlow(board: AgentLedgerBoard | null): FlowRestrictionSet | null {
-	if (board === null) return null;
-	return mergeFlowRestrictions(
-		...board.entries.map((entry) => (entry.flow === undefined ? undefined : board.flows.get(entry.flow))),
-	);
-}
-
 function boardOutput(port: AgentLedgerPort, kinds: ReadonlyArray<string>, since: number | undefined): string | null {
 	const board = port.read();
 	if (board === null) return null;
-	const visible = filterEntries(board.entries, kinds, since);
+	const visible = board.entries.filter(
+		(entry) => (since === undefined || entry.seq > since) && (kinds.length === 0 || kinds.includes(entry.body.kind)),
+	);
 	return `${renderLedgerBoard(visible, {
 		maxChars: LEDGER_BOARD_MAX_CHARS,
 		roster: { self: board.self, entries: board.entries },
@@ -302,12 +272,8 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 			const prepared = { ...args };
 			// Weak-model shapes: a bare entry number becomes "eN", a JSON-string
 			// array is parsed back, and a single scope string becomes a one-entry list.
-			if (typeof prepared.target === "number" && Number.isFinite(prepared.target)) {
-				prepared.target = `e${prepared.target}`;
-			}
-			if (typeof prepared.target === "string" && /^\d+$/.test(prepared.target.trim())) {
-				prepared.target = `e${prepared.target.trim()}`;
-			}
+			const target = normalizeEntryId(prepared.target);
+			if (target !== null) prepared.target = target;
 			if (typeof prepared.to === "string") prepared.to = prepared.to.split(",").map((entry) => entry.trim());
 			for (const key of ["scope", "kinds", "tasks", "builtOn"] as const) {
 				const value = prepared[key];
@@ -339,12 +305,17 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 					message: "ledger: select an owned dispatch run with runId; automatic selection requires exactly one active board",
 				};
 			const flowDetails = () => {
-				const set = boardFlow(port?.read() ?? null);
+				const board = port?.read() ?? null;
+				const set =
+					board === null
+						? null
+						: mergeFlowRestrictions(
+								...board.entries.map((entry) => (entry.flow === undefined ? undefined : board.flows.get(entry.flow))),
+							);
 				return set ? { [FLOW_RESTRICTIONS_DETAIL]: set } : {};
 			};
-			const typedAction = action as LedgerAction;
 
-			if (typedAction === "read") {
+			if (action === "read") {
 				const kinds = Array.isArray(args.kinds)
 					? args.kinds.filter((entry): entry is string => typeof entry === "string")
 					: [];
