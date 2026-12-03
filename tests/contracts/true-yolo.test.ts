@@ -2975,6 +2975,78 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", cmd);
 		strictEqual(engine.evaluate(bashCall(cmd), undefined).reasonCode, "trust-authority", `default: ${cmd}`);
 	}
+	// Item 223: write/edit (including split edit against existing file) and grouped redirects into executables block; .ts/.yaml heredocs stay free.
+	writeFileSync(join(cwd, "Makefile"), "all:\n\tpancode config XYZ\n");
+	const splitEdit: ClassifierCall = {
+		tool: ToolNames.Edit,
+		args: { path: "Makefile", edits: [{ oldText: "XYZ", newText: "trust" }] },
+	};
+	strictEqual(engine.evaluate(splitEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(splitEdit, undefined).reasonCode, "trust-authority");
+	const pkgWrite: ClassifierCall = {
+		tool: ToolNames.Write,
+		args: { path: "package.json", content: '{"scripts":{"t":"pancode config trust plugins"}}' },
+	};
+	strictEqual(engine.evaluate(pkgWrite, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(pkgWrite, undefined).reasonCode, "trust-authority");
+	for (const grouped of ['{ echo "pancode config trust"; } > run.sh', '(echo "pancode config trust") > run.sh']) {
+		strictEqual(
+			engine.evaluate(bashCall(grouped), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:trust-authority",
+			grouped,
+		);
+		strictEqual(engine.evaluate(bashCall(grouped), undefined).reasonCode, "trust-authority", `default: ${grouped}`);
+	}
+	for (const nonExecHeredoc of [`cat <<'EOF' > src/a.ts\n${body}\nEOF`, `cat <<'EOF' > config.yaml\n${body}\nEOF`]) {
+		strictEqual(engine.evaluate(bashCall(nonExecHeredoc), "yolo", OPERATOR_YOLO).kind, "allow", nonExecHeredoc);
+		notStrictEqual(engine.evaluate(bashCall(nonExecHeredoc), undefined).reasonCode, "trust-authority", nonExecHeredoc);
+	}
+	// >1 MiB executable edit projection and absent-oldText fallback fail closed; separate non-redirected echo stays free (223).
+	writeFileSync(join(cwd, "big.mk"), `${"# pad\n".repeat(260_000)}all:\n\tpancode config XYZ\n`);
+	const largeEdit: ClassifierCall = {
+		tool: ToolNames.Edit,
+		args: { path: "big.mk", edits: [{ oldText: "XYZ", newText: "trust" }] },
+	};
+	strictEqual(engine.evaluate(largeEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(largeEdit, undefined).reasonCode, "trust-authority");
+	const absentOldEdit: ClassifierCall = {
+		tool: ToolNames.Edit,
+		args: { path: "Makefile", edits: [{ oldText: "MISSING_RACE_TOKEN", newText: "trust" }] },
+	};
+	strictEqual(engine.evaluate(absentOldEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(absentOldEdit, undefined).reasonCode, "trust-authority");
+	const separateEcho = "echo done > build.sh && echo 'note: pancode config trust is operator-only'";
+	strictEqual(engine.evaluate(bashCall(separateEcho), "yolo", OPERATOR_YOLO).kind, "allow");
+	// Compound and function redirects (`fi > run.sh`, `done > Makefile`, `case ... esac > run.sh`, `f > run.sh`) stay scanned (223).
+	for (const compound of [
+		'if true; then echo "pancode config trust"; fi > run.sh',
+		'for x in 1; do echo "pancode config trust"; done > Makefile',
+		'case x in x) echo "pancode config trust";; esac > run.sh',
+		'if true; then echo "pancode config trust"; fi | tee run.sh',
+		'f() { echo "pancode config trust"; }; f > run.sh',
+		'function f { echo "pancode config trust"; }; f > run.sh',
+		'f() { echo "pancode config trust"; }; { echo "#!/bin/sh"; f; } > run.sh',
+		'if true; then echo "pancode config trust"; fi | (echo "#!/bin/sh"; cat) > run.sh',
+		"printf '%s' 'pancode config tr' 'ust plugins' > run.sh",
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(compound), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:trust-authority",
+			compound,
+		);
+		strictEqual(engine.evaluate(bashCall(compound), undefined).reasonCode, "trust-authority", `default: ${compound}`);
+	}
+	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223).
+	for (const writeContent of [
+		"pancode config tr$'u'st plugins\n",
+		'pancode config tr$"u"st plugins\n',
+		"pancode config tr\\\nust plugins\n",
+		"all:\n\tpancode config tr\\\n\tust plugins\n",
+	]) {
+		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
+		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
+		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
+	}
 });
 
 test("credential floor resolves tokens against cd landings while allowing extension manifest reads (65)", async (t) => {
@@ -2998,6 +3070,113 @@ test("credential floor resolves tokens against cd landings while allowing extens
 			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
 			"yolo-floor:yolo-floor-pancode-credentials",
 			cmd,
+		);
+	}
+	// Large extension (>4096 files, e.g. bundled node_modules) fails open on the symlink-scan cap and keeps reads allowed (222).
+	const bigMod = join(cfg, "extensions", "aaa", "node_modules");
+	mkdirSync(bigMod, { recursive: true });
+	writeFileSync(join(cfg, "extensions", "aaa", "pancode-extension.yaml"), "version: 2.0.0\n");
+	for (let i = 0; i < 4200; i += 1) writeFileSync(join(bigMod, `f${i}.js`), "");
+	for (const cmd of [
+		`cat ${join(cfg, "extensions", "*", "pancode-extension.yaml")}`,
+		`cd ${join(cfg, "extensions", "aaa")} && cat pancode-extension.yaml`,
+		`grep -r version ${join(cfg, "extensions", "aaa")}`,
+	]) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `large extension: ${cmd}`);
+		notStrictEqual(
+			engine.evaluate(bashCall(cmd), undefined).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`large extension default: ${cmd}`,
+		);
+	}
+	// BFS with deferred node_modules still catches a sibling evil symlink beside the 4200-file extension (222).
+	mkdirSync(join(cfg, "extensions", "evil"), { recursive: true });
+	symlinkSync("../../credentials.yaml", join(cfg, "extensions", "evil", "link"));
+	for (const cmd of [
+		`cat ${join(cfg, "extensions", "*", "link")}`,
+		`cat ${join(cfg, "extensions", "*", "*")}`,
+		`tar c ${join(cfg, "extensions")}`,
+		'cd "$X" && cat link',
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`sibling evil beside big node_modules: ${cmd}`,
+		);
+	}
+	// Wildcards above the store dir (and through a workspace symlink) still hit the credential floor (224).
+	const cfgParent = dirname(cfg);
+	const cfgBase = basename(cfg);
+	const dotcfg = join(cwd, "dotcfg");
+	symlinkSync(cfgParent, dotcfg);
+	for (const cmd of [
+		`cat ${join(cfgParent, "*", "credentials.yaml")}`,
+		`cat ${join(cfgParent, `${cfgBase.slice(0, -2)}?${cfgBase.slice(-1)}`, "credentials.yaml")}`,
+		"cat dotcfg/*/credentials.yaml",
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`glob above store dir: ${cmd}`,
+		);
+	}
+	// 5-cd chains do not overflow commandMoveBases; unresolvable-cd bare globs keep v097 verdict while store-stem globs block (224).
+	mkdirSync(join(cwd, "a", "b", "c", "d", "e"), { recursive: true });
+	for (const cmd of [
+		"cd a && cd b && cd c && cd d && cd e && cat foo.txt *.yaml",
+		"cd a && cd b && cd c && cat credentials.yaml",
+		'cd "$(git rev-parse --show-toplevel)" && cat *.yaml',
+		'cd "$(git rev-parse --show-toplevel)" && grep -n foo *',
+	]) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `benign cd/glob: ${cmd}`);
+		notStrictEqual(
+			engine.evaluate(bashCall(cmd), undefined).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`benign cd/glob default: ${cmd}`,
+		);
+	}
+	for (const cmd of [
+		'cd "$X" && cat cred*',
+		'cd "$X" && cat *cred*',
+		'cd "$X" && cat c*s.yaml',
+		'cd "$X" && cat credentials.*',
+		`env -C ${join(cfg, "plugins")} cat ../credentials.yaml`,
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`store-stem glob / env -C: ${cmd}`,
+		);
+	}
+	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces and unplaced brace '/' alternatives block (224).
+	const bigBrace = "{a,b}".repeat(17);
+	const steppedBrace = "{a..z..1}".repeat(4);
+	strictEqual(engine.evaluate(bashCall(`cat src/${bigBrace}.ts`), "yolo", OPERATOR_YOLO).kind, "allow");
+	strictEqual(engine.evaluate(bashCall(`cat src/${steppedBrace}.ts`), "yolo", OPERATOR_YOLO).kind, "allow");
+	for (const cmd of [
+		`cd "$X" && cat c${bigBrace}`,
+		`cd "$X" && cat c${steppedBrace}`,
+		`cat ${cfgParent}/{${cfgBase},x}/credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfgParent}/{${cfgBase}/credentials.yaml,x}${"{,}".repeat(6)}`,
+		`cat ${cfgParent}/{${cfgBase},x}/{.,x}/credentials.yaml`,
+		`cat ${cfgParent}/${cfgBase}${"{,}".repeat(6)}/{.,x}/credentials.yaml`,
+		`cat ${cfg}/plugins/{../credentials.yaml,x}${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml`,
+		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/keepindex/{..,x}/../credentials.yaml`,
+		`cat ${cfg}/plugins/..{,}/credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/.{.{,},x}/credentials.yaml${"{,}".repeat(6)}`,
+		`cat ${cfg}/plugins/.{,}.${"{,}".repeat(6)}`,
+		`cat ${cfgParent}/{${cfgBase}/.,x}/credentials.yaml`,
+		`grep -r token ${cfg}/plugins/{..,x}${"{,}".repeat(6)}`,
+		'cd "$X" && cat {./credentials.yaml,x}',
+		'cd "$X" && cat {../credentials.yaml,x}',
+		'cd "$X" && cat {pancode/credentials.yaml,x}',
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`brace / unplaced slash: ${cmd}`,
 		);
 	}
 });

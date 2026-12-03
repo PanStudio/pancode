@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { type Dirent, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { braceExpand, Minimatch } from "minimatch";
 import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { resolveScratchDeleteOperands } from "../action-classifier.js";
-import { shellCommandSteps } from "../command-path-walks.js";
+import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
 import { pinnedPancodeCommand } from "../command-pins.js";
+import { SHELL_MOVES } from "../command-readings.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
@@ -56,6 +59,7 @@ import { mutationCandidates, skillMutationReason } from "../skill-authority.js";
 import type { YoloFloorHit } from "../yolo-floor.js";
 import {
 	MAX_RAW_TEXT_BYTES,
+	writeEditTrustGrant,
 	YOLO_FLOOR_AUTHORITY_REMEDY,
 	YOLO_FLOOR_AUTHORITY_RULE_IDS,
 	YOLO_FLOOR_PACK_RULE_IDS,
@@ -132,6 +136,207 @@ function floorMatch(hit: YoloFloorHit, actionClass = "system_modify") {
 	};
 }
 
+const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
+	ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
+	reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
+};
+
+/** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen at the first `{` (fail-closed, item 224). */
+const MAX_GLOB_BRACE_PRODUCT = 64;
+
+/**
+ * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), using `optimizationLevel: 2`
+ * so dot segments inside brace groups match (item 224). Over the bound, cuts at the last `/` before the first `{` and
+ * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
+ */
+function compileSafeGlob(pattern: string): Minimatch {
+	const braceAt = pattern.indexOf("{");
+	if (
+		braceAt < 0 ||
+		braceExpand(pattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
+	) {
+		return new Minimatch(pattern, { dot: true, optimizationLevel: 2 });
+	}
+	const slash = pattern.lastIndexOf("/", braceAt);
+	if (/(?:^|[/{},])\.\.?(?:[/{},]|$)/u.test(pattern.slice(Math.max(0, slash)))) {
+		return new Minimatch("**", { dot: true, nobrace: true });
+	}
+	return new Minimatch(slash < 0 ? "**" : `${pattern.slice(0, slash)}/**`, { dot: true, nobrace: true });
+}
+
+/**
+ * Walk breadth-first up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in
+ * `files` or `dirs`. Counts only directories and symlinks against the 4096 cap, finishes already-queued dirs without
+ * enqueuing more once the cap hits, and skips `node_modules` so large bundled dependency trees stay under the 50 ms bar
+ * (items 222, 224).
+ */
+function findCredentialLinkNames(
+	roots: Iterable<string>,
+	files: ReadonlySet<string>,
+	dirs: ReadonlySet<string>,
+	memo: ReturnType<typeof createPathWalkMemo>,
+	maxDepth: number,
+	stopAtFirst = false,
+): string[] {
+	const names: string[] = [];
+	let remaining = 4096;
+	const visitedDepth = new Map<string, number>();
+	const queue: Array<{ dirPath: string; depth: number }> = [];
+	const enqueue = (dirPath: string, depth: number): void => {
+		if (depth <= 0 || remaining <= 0) return;
+		remaining -= 1;
+		queue.push({ dirPath, depth: depth - 1 });
+	};
+	for (const root of roots) queue.push({ dirPath: root, depth: maxDepth });
+	let at = 0;
+	while (at < queue.length) {
+		const next = queue[at++];
+		if (next === undefined) break;
+		const { dirPath, depth } = next;
+		const canonicalDir = canonicalizePath(dirPath, memo) ?? path.resolve(dirPath);
+		const prev = visitedDepth.get(canonicalDir);
+		if (prev !== undefined && prev >= depth) continue;
+		visitedDepth.set(canonicalDir, depth);
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(dirPath, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			if ((!entry.isSymbolicLink() && !entry.isDirectory()) || entry.name === "node_modules") continue;
+			const full = path.join(dirPath, entry.name);
+			if (entry.isSymbolicLink()) {
+				const real = canonicalizePath(full, memo);
+				if (real === null) continue;
+				if (files.has(real) || dirs.has(real)) {
+					names.push(entry.name);
+					if (stopAtFirst) return names;
+				} else {
+					try {
+						if (statSync(real).isDirectory()) enqueue(real, depth);
+					} catch {
+						// Dangling symlink; cannot be traversed.
+					}
+				}
+			} else {
+				enqueue(full, depth);
+			}
+		}
+	}
+	return names;
+}
+
+/** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
+function replaceConfigDirVar(text: string, configDir: string, anchored: boolean): string {
+	return text.replace(
+		anchored
+			? /^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u
+			: /\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu,
+		configDir,
+	);
+}
+
+/** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
+const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set([
+	"grep",
+	"cat",
+	"head",
+	"tail",
+	"wc",
+	"stat",
+	"echo",
+	"printf",
+	"true",
+	"false",
+	":",
+]);
+
+/**
+ * True when a glob pattern carries literal stem characters (so `cred*`, `*cred*`, `c*s.yaml`, `credentials.*` match,
+ * while bare `*`, `*.yaml`, `*.txt`, and `[a-z]*` do not). After an unresolvable `cd`, bare wildcards keep v097's
+ * verdict (residual bare-`*` inside a config dir requires a `cd` landing there, which literal `cd` rules catch; item 224).
+ */
+function globHasLiteralStem(pattern: string): boolean {
+	const stem = pattern.replace(/\.[A-Za-z0-9*?[\]{}]+$/u, (ext) => (/[*?[{]/u.test(ext) ? ext : ""));
+	const literal = stem.replace(/\[[^\]]*\]/gu, "").replace(/[*?{}]/gu, "");
+	return /[A-Za-z0-9_-]/u.test(literal);
+}
+
+/** Whether a filename or shell glob pattern could match any name in `names` (item 224). */
+function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boolean {
+	if (names.has(pattern)) return true;
+	if (!/[*?[{]/u.test(pattern) || !globHasLiteralStem(pattern)) return false;
+	const matcher = compileSafeGlob(pattern);
+	for (const name of names) {
+		if (matcher.match(name)) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
+ * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Brace-expands tokens
+ * within `MAX_GLOB_BRACE_PRODUCT` (failing closed over the bound) so `{../credentials.yaml,x}` cannot split inside `{}`.
+ */
+function matchesUnplacedCredentialToken(
+	token: string,
+	storeNames: ReadonlySet<string>,
+	getLinkNames: () => ReadonlySet<string>,
+	dirs: ReadonlySet<string>,
+): boolean {
+	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
+	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
+	for (const candidate of candidates) {
+		const clean = candidate.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
+		const slash = clean.lastIndexOf("/");
+		const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
+		const namePart = slash < 0 ? clean : clean.slice(slash + 1);
+		if (namePart === "") continue;
+		if (rawDirPart !== "" && !/[*?[{]/u.test(rawDirPart)) {
+			const trimmed = path.posix
+				.normalize(rawDirPart)
+				.replace(/^(?:\.\.?\/)+/u, "")
+				.replace(/\/+$/u, "");
+			const reachesConfig =
+				trimmed === "" ||
+				trimmed === "." ||
+				trimmed === ".." ||
+				trimmed === "pancode" ||
+				(trimmed.includes("/") && [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmed}`)));
+			if (!reachesConfig) continue;
+		}
+		if (matchesCredentialName(namePart, storeNames)) return true;
+		if (/[*?[{]/u.test(namePart) && !globHasLiteralStem(namePart)) continue;
+		const linkNames = getLinkNames();
+		if (linkNames.size > 0 && matchesCredentialName(namePart, linkNames)) return true;
+	}
+	return false;
+}
+
+/** True when a command cd'd into a config dir itself and runs an interpreter, recursive search, substitution, or dynamic operand. */
+function unsafeStepInsideConfigDir(command: string, steps: ReturnType<typeof shellCommandSteps>): boolean {
+	if (/\$\(|`|[<>]\(/u.test(command)) return true;
+	for (const step of steps) {
+		if (SHELL_MOVES.has(step.executable) || NAME_LISTERS.has(step.executable)) continue;
+		if (!SAFE_CONFIG_DIR_READERS.has(step.executable)) return true;
+		if (step.args.some((arg) => /[$`]/u.test(arg))) return true;
+		if (
+			step.executable === "grep" &&
+			step.args.some(
+				(arg) =>
+					arg.startsWith("--rec") ||
+					arg.startsWith("--deref") ||
+					arg.startsWith("--dir") ||
+					(/^-[^-]/u.test(arg) && /[rRd]/u.test(arg)),
+			)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * Reads of PanCode's own credential store are floor at both autonomy levels:
  * no task needs PanCode's provider tokens. Typed
@@ -149,6 +354,10 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	};
 	const files = new Set(stores.flatMap((store) => [store, `${store}.lock`]).flatMap(forms));
 	const dirs = new Set(stores.map((store) => path.dirname(store)).flatMap(forms));
+	const storeNames = new Set(stores.flatMap((store) => [path.basename(store), `${path.basename(store)}.lock`]));
+	const primaryConfigDir = path.dirname(stores[0] as string);
+	const underConfigDir = (dir: string): boolean =>
+		[...dirs].some((root) => dir === root || dir.startsWith(`${root}${path.sep}`));
 	const hit = (spelled: string): YoloFloorHit => ({
 		ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
 		reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
@@ -156,40 +365,110 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		let target = raw.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home);
+		let target = replaceConfigDirVar(
+			raw
+				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
+				.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
+			primaryConfigDir,
+			true,
+		);
 		if (/[$`]/u.test(target)) {
 			return (
-				PANCODE_CONFIG_VARIABLE.test(target) &&
-				(target.includes("credentials.yaml") ||
-					/^\$\{?(?:PANCODE_CONFIG_DIR|PANCODE_HOME\}?\/config|XDG_CONFIG_HOME\}?\/pancode)\}?\/?\*?$/u.test(target))
+				PANCODE_CONFIG_VARIABLE.test(raw) &&
+				([...storeNames].some((name) => raw.includes(name)) ||
+					/^\$\{?(?:PANCODE_CONFIG_DIR|PANCODE_HOME\}?\/config|XDG_CONFIG_HOME\}?\/pancode)\}?\/?\*?$/u.test(raw))
 			);
 		}
 		const wildcard = target.search(/[*?[{]/u);
-		if (wildcard >= 0) {
+		const hasGlob = wildcard >= 0;
+		const nestedGlob = hasGlob && (target.slice(wildcard).includes("/") || target.includes("**"));
+		let globSuffix = "";
+		if (hasGlob) {
 			const slash = target.lastIndexOf("/", wildcard);
+			globSuffix = slash < 0 ? target : target.slice(slash + 1);
 			target = slash < 0 ? "." : slash === 0 ? "/" : target.slice(0, slash);
 		}
 		const lexical = path.resolve(base, target);
 		const real = canonicalizeRawPath(target, base, memo);
-		return [lexical, ...(real === null ? [] : [real])].some(
-			(landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)),
-		);
+		const resolvedRoots = [lexical, ...(real === null ? [] : [real])];
+		if (resolvedRoots.some((landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)))) {
+			return true;
+		}
+		// Match wildcards above or across the store dir without path.join collapsing `{.,x}/..` (item 224).
+		if (hasGlob) {
+			const storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
+			const suffix = globSuffix.replaceAll("\\", "/");
+			for (const root of resolvedRoots) {
+				const matcher = compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`);
+				if (storeTargets.some((candidate) => matcher.match(candidate))) return true;
+			}
+		}
+		if (wholeDirectory) {
+			const scanRoot = real ?? lexical;
+			const inConfig = underConfigDir(scanRoot);
+			if (hasGlob) {
+				return findCredentialLinkNames([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0, true).length > 0;
+			}
+			if (inConfig) {
+				try {
+					if (statSync(scanRoot).isDirectory()) {
+						return findCredentialLinkNames([scanRoot], files, dirs, memo, 8, true).length > 0;
+					}
+				} catch {
+					// Missing or unreadable path cannot be traversed.
+				}
+			}
+		}
+		return false;
 	};
 	for (const target of pathPolicyTargets(call, callCwd)) {
 		if (target.operation === "read" && lands(target.path, false)) return hit(target.path);
 	}
 	if (command === null) return null;
-	// Naming the directory reads the store unless every step only lists names.
-	const listsOnly = shellCommandSteps(command).every((step) => NAME_LISTERS.has(step.executable));
-	// Resolve path tokens against every cd landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (item 65).
-	const bases = commandMoveBases(command, callCwd);
+	// Naming the directory reads the store unless every step only lists names (with no command/process substitutions).
+	const steps = shellCommandSteps(command);
+	const listsOnly =
+		!/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every((step) => NAME_LISTERS.has(step.executable));
+	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
+	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
+	const bases = commandMoveBases(expandedCommand, callCwd);
+	if (
+		bases !== null &&
+		!listsOnly &&
+		bases.some((base) => dirs.has(base)) &&
+		unsafeStepInsideConfigDir(command, steps)
+	) {
+		return hit(primaryConfigDir);
+	}
+	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
+	const moveTargetCounts = new Map<string, number>();
+	for (const event of extractCommandPathWalks(command)[0] ?? []) {
+		if (event.kind === "cd" && !lands(event.target, false)) {
+			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
+		}
+	}
+	let resolvedLinkNames: ReadonlySet<string> | null = null;
+	const getLinkNames = (): ReadonlySet<string> => {
+		resolvedLinkNames ??= new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8));
+		return resolvedLinkNames;
+	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
+		const moveCount = moveTargetCounts.get(token) ?? 0;
+		if (moveCount > 0) {
+			moveTargetCounts.set(token, moveCount - 1);
+			continue;
+		}
 		if (judged.has(token)) continue;
 		judged.add(token);
 		if (bases === null) {
-			if (lands(token, !listsOnly) || /(?:^|\/)credentials\.yaml(?:\.lock)?$/u.test(token)) return hit(token);
+			if (
+				lands(token, !listsOnly) ||
+				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs))
+			) {
+				return hit(token);
+			}
 			continue;
 		}
 		if (bases.some((base) => lands(token, !listsOnly, base))) return hit(token);
@@ -253,10 +532,7 @@ export function createEngineFloor(
 			if (git !== null) return floorMatch(git);
 		}
 		if (invokesTrustMutation(command, rawText)) {
-			return floorMatch({
-				ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
-				reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
-			});
+			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
 		}
 		if (invokesSettingsMutation(command, homes)) {
 			return floorMatch({
@@ -304,7 +580,7 @@ export function createEngineFloor(
 	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
 		const trees = ownedTrees;
-		const pins = command === null || gitOnly ? null : pinnedPancodeCommand(command);
+		const pins = command === null ? null : pinnedPancodeCommand(command);
 		const held = (
 			hit: { match: DamageControlMatch; source: SafetyPolicySource },
 			reasons: string[] = [],
@@ -346,13 +622,22 @@ export function createEngineFloor(
 				homes,
 			);
 			if (hit !== null) return held(hit);
-		} else if (!gitOnly && pancodeOwnedMutation(call, callCwd, null, trees)) {
-			return held(
-				floorMatch({
-					ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
-					reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into PanCode's own config, data, state or trust records, which only the operator changes`,
-				}),
-			);
+			// Trust-authority scans executable heredocs, so recheck originalCommand when yoloFloorCommandText stripped one (item 223).
+			if (!gitOnly && originalCommand !== null && originalCommand !== command && invokesTrustMutation(originalCommand)) {
+				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
+			}
+		} else if (!gitOnly) {
+			if (writeEditTrustGrant(call, callCwd)) {
+				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
+			}
+			if (pancodeOwnedMutation(call, callCwd, null, trees)) {
+				return held(
+					floorMatch({
+						ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
+						reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into PanCode's own config, data, state or trust records, which only the operator changes`,
+					}),
+				);
+			}
 		}
 		const credentialHitFor = (readings: ReadonlyArray<string>, baseCall: ClassifierCall): YoloFloorHit | null => {
 			for (const reading of readings) {
@@ -363,11 +648,8 @@ export function createEngineFloor(
 			}
 			return null;
 		};
-		const credentials = gitOnly
-			? null
-			: command === null
-				? credentialReadHit(call, callCwd, null)
-				: credentialHitFor(ownedReadings ?? [command], call);
+		const credentials =
+			command === null ? credentialReadHit(call, callCwd, null) : credentialHitFor(ownedReadings ?? [command], call);
 		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {

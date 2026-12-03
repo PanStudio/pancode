@@ -167,6 +167,8 @@ export type CommandPathEvent =
 			kind: "cd";
 			target: string;
 			unmodeled: boolean;
+			/** True when emitted from `env -C` / `--chdir` rather than a plain `cd`/`pushd`. */
+			viaEnv?: true;
 	  }
 	| { kind: "write"; target: string }
 	| {
@@ -390,7 +392,7 @@ function collectSegmentPathEvents(segment: ReadonlyArray<ShellToken>, depth: num
 	const chdirs = env?.chdirs ?? [];
 	if (chdirs.length > 0) {
 		walk.events.push({ kind: "subshell", open: true });
-		for (const target of chdirs) walk.events.push({ kind: "cd", target, unmodeled });
+		for (const target of chdirs) walk.events.push({ kind: "cd", target, unmodeled, viaEnv: true });
 	}
 	const writes: string[] = [];
 	collectRedirectTargets(segment, writes);

@@ -327,6 +327,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 			walkMemo,
 			resort === undefined ? paths.pathPolicy : paths.operatorDeletePolicy(),
 			homes,
+			resort !== undefined,
 		);
 		if (authority !== null) {
 			const blockInput: DeferredAsk = { ruleId: authority.reasonCode, ...authority };
