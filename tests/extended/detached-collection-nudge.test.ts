@@ -36,6 +36,27 @@ test("finished detached batches retain ownership filtering and request continuat
 		effects?.map((effect) => effect.kind),
 		["request_continuation"],
 	);
+	// A headless run ends with the reply, so a batch still running carries the turn on once to wait for it; a session
+	// that lives on collects it in a later turn and is asked nothing.
+	const stillRunning = (endsWithTurn: boolean) => {
+		const hook = createDetachedDispatchNudgeRegistration({
+			getOpenBatches: () => [{ id: "slow", total: 2, terminal: 1 }],
+			endsWithTurn,
+		});
+		const end = () =>
+			hook.evaluate?.({
+				hook: "turn_end",
+				metadata: { stopReason: "stop", activeCapabilityNames: "monitor", userTurnId: "u1" },
+			}) ?? [];
+		return [end(), end()].map((round) => round.map((effect) => ("message" in effect ? effect.message : effect.kind)));
+	};
+	assert.deepEqual(stillRunning(false), [[], []]);
+	const [asked, again] = stillRunning(true);
+	assert.match(
+		asked?.[0] ?? "",
+		/this run ends with your reply\. Wait for them now with monitor\(mode="wait", batch_id="slow"\)/,
+	);
+	assert.deepEqual(again, []);
 });
 
 test("the tool-boundary notice names a settled batch once, never a collected one, and reads nothing unwatched", () => {

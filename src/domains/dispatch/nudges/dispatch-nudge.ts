@@ -513,6 +513,8 @@ export interface CreateDetachedDispatchNudgeRegistrationOptions {
 	 * uncollected fleet root, read without the machine-wide scan.
 	 */
 	getOpenBatches: (only?: Iterable<string>) => ReadonlyArray<DetachedBatchNudgeView>;
+	/** The process ends with the turn (a headless run), so no later turn collects a batch that is still running. */
+	endsWithTurn?: boolean;
 }
 
 const isReady = (view: DetachedBatchNudgeView): boolean =>
@@ -531,6 +533,7 @@ export function createDetachedDispatchNudgeRegistration(
 	// Batches this session detached that are still running, and the settled ones a tool boundary already named.
 	const watching = new Set<string>();
 	const told = new Set<string>();
+	let askedToWaitIn: string | undefined;
 	const settledSinceLastCall = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
 		const started = input.toolResultDetails;
 		if (started?.mode === "detached" && typeof started.batchId === "string") watching.add(started.batchId);
@@ -590,6 +593,23 @@ export function createDetachedDispatchNudgeRegistration(
 					note: "finished detached batches are waiting",
 					toolFree: true,
 					message: `PanCode will collect ${ready.length} finished detached batch(es) before the next model call.`,
+					fact: "uncollected_run",
+				});
+				return effects;
+			}
+			// A headless reply over a batch still running ended the run: the process waited for the workers and
+			// exited, and their results reached nobody. The turn goes on once to wait for them; a second ask would
+			// loop against a model that will not.
+			const turn = input.metadata?.userTurnId ?? input.turnId ?? input.runId;
+			if (options.endsWithTurn === true && running.length > 0 && askedToWaitIn !== turn) {
+				askedToWaitIn = typeof turn === "string" ? turn : undefined;
+				const calls = running.map(
+					(view) => `monitor(mode="wait", ${isFleetRootId(view.id) ? "run_id" : "batch_id"}="${view.id}")`,
+				);
+				effects.push({
+					kind: "request_continuation",
+					note: "detached batches are still running at a headless turn end",
+					message: `[PanCode] ${running.length} detached dispatch batch(es) are still running, and this run ends with your reply. Wait for them now with ${calls.join(", ")}, then answer from their results.`,
 					fact: "uncollected_run",
 				});
 				return effects;
