@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Type } from "typebox";
+import { normalizeGatewayArguments } from "../../src/core/gateway-envelope.js";
 import { mcpToolName, ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { validateEngineToolArguments } from "../../src/engine/ai.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { invokeRegisteredTool, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
+import { invokeRegisteredTool, resolveAgentTools, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { runGatewayChain } from "../../src/tools/gateway/chain.js";
 import { createDataTool } from "../../src/tools/gateway/data-tool.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
@@ -283,7 +285,7 @@ describe("gateway correction contracts", () => {
 	it("reads a stringified chain step args object, numbers unlinked steps, and names the failing step field", async () => {
 		const calls: Array<[string, Record<string, unknown>]> = [];
 		const chain = (steps: unknown) =>
-			runGatewayChain(steps, {
+			runGatewayChain(normalizeGatewayArguments({ op: "chain", steps }).steps, {
 				getSpec: () => undefined,
 				call: async (capability, args) => {
 					calls.push([capability, args]);
@@ -305,10 +307,7 @@ describe("gateway correction contracts", () => {
 		);
 
 		for (const [steps, error] of [
-			[
-				[{ id: "a", capability: "ls", args: "[1]" }],
-				"steps[0].args must be an object (got a string that is not a JSON object)",
-			],
+			[[{ id: "a", capability: "ls", args: "[1]" }], "steps[0].args must be an object (got string)"],
 			[[{ id: "a", capability: "ls", args: 7 }], "steps[0].args must be an object (got number)"],
 			[[{ id: "a", capability: "ls" }], "steps[0].args is missing"],
 			[
@@ -354,6 +353,37 @@ describe("gateway correction contracts", () => {
 			JSON.stringify(unknownKeyWithNullArg),
 		);
 		strictEqual(calls.length, 2);
+	});
+
+	it("attaches typed chain step items, and the loop's validation still reads a stringified step args (306)", () => {
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: pancodeStateDir() }), autonomy: () => "yolo" });
+		registry.register(createGatewayTool({ registry }));
+		const gateway = resolveAgentTools({ registry }).find((tool) => tool.name === ToolNames.Gateway);
+		ok(gateway);
+		// Untyped items left a Gemini route nothing to fill, and it sent every step's args as null (mining-9).
+		const items = (gateway.parameters as { properties: { steps: { items: Record<string, unknown> } } }).properties.steps
+			.items;
+		strictEqual(items.type, "object");
+		deepStrictEqual(items.required, ["capability", "args"]);
+		strictEqual((items.properties as Record<string, { type?: string }>).args?.type, "object");
+		// The engine validates the attached schema after the normalizer, as its loop does.
+		const validate = (args: Record<string, unknown>) =>
+			validateEngineToolArguments(gateway, {
+				type: "toolCall",
+				id: "c",
+				name: ToolNames.Gateway,
+				arguments: (gateway.prepareArguments?.(args) ?? args) as Record<string, unknown>,
+			}) as Record<string, unknown>;
+		deepStrictEqual(validate({ op: "chain", steps: [{ id: 1, capability: "tasks", args: '{"action":"list"}' }] }).steps, [
+			{ id: "1", capability: "tasks", args: { action: "list" } },
+		]);
+		// A chain valid before typed items still is, and coercion leaves its step args as sent.
+		const steps = [
+			{ id: "e", capability: "edit", args: { path: "a", edits: [{ oldText: "x", newText: null }] } },
+			{ id: "v", capability: "verify", args: { check: "5", ref: { $from: "e", path: ["output"] } }, after: ["e"] },
+		];
+		deepStrictEqual(validate({ op: "chain", steps }).steps, steps);
+		throws(() => validate({ op: "chain", steps: [{ capability: "tasks", args: null }] }), /steps\.0\.args/);
 	});
 
 	it("repairs the chain envelopes models send, so the steps run instead of a refused round (C-8)", async () => {

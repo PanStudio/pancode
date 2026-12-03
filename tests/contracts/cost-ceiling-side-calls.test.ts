@@ -225,6 +225,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	const sessionId = "side-parity";
 	const session = {
 		current: () => ({ id: sessionId, cwd: env.dir, cwdHash: "side-parity-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: null }),
 		leafId: () => null,
 		append: () => ({ id: "turn-1" }),

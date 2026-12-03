@@ -86,7 +86,7 @@ export interface TaskLandPlan {
 	refusal: string | null;
 }
 
-export interface TaskLandResult {
+interface TaskLandResult {
 	/** The commit the destination now points at; null when nothing new landed. */
 	landed: string | null;
 	cleaned: boolean;
@@ -156,12 +156,6 @@ export function configuredBranchBase(root: string, branch: string): string | nul
 
 const PATHSPEC_BATCH = 256;
 
-function runIdOf(ref: string): string {
-	const runId = ref.startsWith("pancode/task/") ? ref.slice("pancode/task/".length) : ref;
-	if (!SAFE_TASK_RUN_ID.test(runId)) throw new Error(`'${ref}' is not a task run id or pancode/task/<run id> branch`);
-	return runId;
-}
-
 /**
  * The tree the kept worktree would commit, written through a copy of its index
  * so neither the worktree's index nor its HEAD changes while only previewing.
@@ -196,7 +190,9 @@ export function planTaskLand(input: {
 	allowedParents?: ReadonlyArray<string>;
 }): TaskLandPlan {
 	const root = git(input.root, ["rev-parse", "--show-toplevel"]);
-	const runId = runIdOf(input.ref);
+	const runId = input.ref.startsWith("pancode/task/") ? input.ref.slice("pancode/task/".length) : input.ref;
+	if (!SAFE_TASK_RUN_ID.test(runId))
+		throw new Error(`'${input.ref}' is not a task run id or pancode/task/<run id> branch`);
 	const loaded = loadKeptTaskWorktree(root, runId, input.allowedParents);
 	if (loaded?.kind === "running")
 		throw new Error(`task ${runId} is still running; wait for it to settle or cancel it first`);
@@ -429,7 +425,7 @@ export type PlannedDiscardTarget =
 	| { kind: "compete"; ref: string; plan: CompeteDiscardPlan; label: string; pin: string }
 	| { kind: "task"; ref: string; plan: TaskLandPlan; label: string; pin: string; ignoredPaths: string[] };
 
-export type DiscardResult = { ok: true; summary: string } | { ok: false; partial: boolean; reason: string };
+type DiscardResult = { ok: true; summary: string } | { ok: false; partial: boolean; reason: string };
 
 function foreignWorktreeForBranches(
 	root: string,
@@ -479,7 +475,7 @@ export function planDiscardTarget(
 	}
 	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents ? { allowedParents } : {}) });
 	if (!task.worktree) {
-		if (!configured(task.root, `branch.${task.branch}.pancode-base`))
+		if (!configuredBranchBase(task.root, task.branch))
 			throw new Error(
 				`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
 			);
@@ -576,7 +572,7 @@ export function hostLandRefusal(plan: TaskLandPlan, protectedPaths: ReadonlyArra
 }
 
 /** What a Land card showed: the branch tip, and the destination branch and its head the operator agreed to. */
-export interface LandCardPin {
+interface LandCardPin {
 	tip: string;
 	destination: string;
 	destinationHead: string;
@@ -635,7 +631,7 @@ export function landHeldTaskBranch(input: {
 	return { landed: executeTaskLand(plan, { keep: true }).landed, destination: plan.destination };
 }
 
-export interface LandableTask {
+interface LandableTask {
 	runId: string;
 	branch: string;
 	/** `branch only` is a task branch whose claim was released. */
@@ -668,8 +664,7 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 		const runId = branch.slice("pancode/task/".length);
 		// A live run's claim is not listed as kept; its branch is not landable either.
 		if (!SAFE_TASK_RUN_ID.test(runId) || loadKeptTaskWorktree(top, runId, allowedParents)?.kind === "running") continue;
-		const base =
-			configured(top, `branch.${branch}.pancode-base`) ?? run(top, ["merge-base", "HEAD", branch]).stdout.trim();
+		const base = configuredBranchBase(top, branch) ?? run(top, ["merge-base", "HEAD", branch]).stdout.trim();
 		out.push({
 			runId,
 			branch,
