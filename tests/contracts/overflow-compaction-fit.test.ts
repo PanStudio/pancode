@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
+import { compactionFailureOf } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import type { CompactionCallObservation } from "../../src/domains/memory/compaction/types.js";
-import { COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE } from "../../src/domains/memory/compaction-prompts.js";
+import {
+	buildUserText,
+	COMPACTION_SYSTEM_PROMPT,
+	COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE,
+} from "../../src/domains/memory/compaction-prompts.js";
+import { serializeConversation } from "../../src/domains/session/compaction/branch-summary.js";
+import { findCutPoint } from "../../src/domains/session/compaction/cut-point.js";
 import { estimateTokens } from "../../src/domains/session/compaction/tokens.js";
+import { estimateAgentContextTokens } from "../../src/domains/session/context-accounting.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
@@ -301,5 +309,524 @@ describe("split fold summaries on a capacity-two route", () => {
 		const done = charged.calls.find((call) => call.outcome === "success");
 		ok(done, "the completed sibling reports its call");
 		ok(((done.usage as { totalTokens?: number }).totalTokens ?? 0) > 0, "and is charged its usage");
+	});
+});
+
+// Item 253(a): bounded-prefix summary fallback when the compaction model has a
+// smaller context window than the full history span.
+describe("bounded-prefix compaction when compaction model window is smaller than span", () => {
+	let faux: ReturnType<typeof registerEngineFauxProvider>;
+	let calls: number;
+	let capturedPrompts: Array<{ systemPrompt: string; userText: string }>;
+
+	beforeEach(() => {
+		calls = 0;
+		capturedPrompts = [];
+		faux = registerEngineFauxProvider({
+			api: "bounded-prefix-fixture",
+			models: [{ id: "small-summarizer" }],
+			tokensPerSecond: 0,
+		});
+		faux.setResponses(
+			Array.from({ length: 4 }, () => (context, _options, _state, resolved) => {
+				calls += 1;
+				const textOf = (msg: (typeof context.messages)[number] | undefined): string => {
+					if (!msg || !("content" in msg)) return "";
+					if (typeof msg.content === "string") return msg.content;
+					if (!Array.isArray(msg.content)) return "";
+					return msg.content
+						.filter((block): block is { type: "text"; text: string } => block.type === "text")
+						.map((block) => block.text)
+						.join("\n");
+				};
+				const sysMsg = context.messages.find((msg) => msg.role === "system");
+				const userMsg = context.messages.find((msg) => msg.role === "user");
+				capturedPrompts.push({
+					systemPrompt: textOf(sysMsg),
+					userText: textOf(userMsg),
+				});
+				return {
+					role: "assistant",
+					content: [{ type: "text", text: syntheticCompactionSummary("Bounded prefix summary") }],
+					api: resolved.api,
+					provider: resolved.provider,
+					model: resolved.id,
+					stopReason: "stop",
+					timestamp: Date.now(),
+					usage: {
+						input: 100,
+						output: 40,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 140,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+			}),
+		);
+	});
+	afterEach(() => faux.unregister());
+
+	function smallModel(contextWindow: number, maxTokens = 2048) {
+		const resolved = faux.getModel("small-summarizer");
+		ok(resolved);
+		return { ...resolved, contextWindow, maxTokens };
+	}
+
+	function oversizedHistoryWithTools(turnCount: number): SessionEntry[] {
+		const raw: SessionEntry[] = [];
+		for (let i = 0; i < turnCount; i++) {
+			if (i > 0) {
+				raw.push({
+					kind: "modelChange",
+					turnId: `mc-${i}`,
+					parentTurnId: null,
+					timestamp,
+					connection: "p",
+					provider: "p",
+					modelId: "m",
+				});
+			}
+			raw.push(
+				message(`u-${i}`, "user", {
+					text: `TURN-${i}-USER ${`user detail for turn ${i}. `.repeat(120)}`,
+				}),
+				message(`a-${i}-call`, "assistant", {
+					content: [
+						{ type: "text", text: `TURN-${i}-CALL ${`inspecting module ${i}. `.repeat(100)}` },
+						{ type: "toolCall", id: `call_${i}`, name: "read", arguments: { path: `src/mod_${i}.ts` } },
+					],
+				}),
+				message(`r-${i}-res`, "tool_result", {
+					toolCallId: `call_${i}`,
+					toolName: "read",
+					result: { content: [{ type: "text", text: `export const mod_${i} = ${i};\n`.repeat(150) }] },
+					isError: false,
+				}),
+				message(`a-${i}-done`, "assistant", {
+					content: [{ type: "text", text: `TURN-${i}-DONE ${`completed analysis ${i}. `.repeat(120)}` }],
+				}),
+			);
+		}
+		return chain(raw);
+	}
+
+	function assertToolBatchesUnsplit(entries: ReadonlyArray<SessionEntry>, cutIndex: number): void {
+		const firstKept = entries[cutIndex];
+		ok(firstKept, "bounded cut leaves a retained suffix");
+		ok(
+			!(firstKept.kind === "message" && (firstKept.role === "tool_result" || firstKept.role === "tool_call")),
+			"bounded cut never lands on a tool_result or tool_call",
+		);
+		const prefixCalls = new Set<string>();
+		const prefixResults = new Set<string>();
+		for (const entry of entries.slice(0, cutIndex)) {
+			if (entry.kind !== "message") continue;
+			if (entry.role === "assistant") {
+				const content = (entry.payload as { content?: unknown } | null)?.content;
+				if (Array.isArray(content)) {
+					for (const block of content) {
+						if (block?.type === "toolCall" && typeof block.id === "string") prefixCalls.add(block.id);
+					}
+				}
+			} else if (entry.role === "tool_result") {
+				const id = (entry.payload as { toolCallId?: unknown } | null)?.toolCallId;
+				if (typeof id === "string") prefixResults.add(id);
+			}
+		}
+		for (const id of prefixCalls) {
+			ok(prefixResults.has(id), `toolCall ${id} in summarized prefix has its tool_result in prefix`);
+		}
+		for (const entry of entries.slice(cutIndex)) {
+			if (entry.kind === "message" && entry.role === "tool_result") {
+				const id = (entry.payload as { toolCallId?: unknown } | null)?.toolCallId;
+				ok(typeof id !== "string" || !prefixCalls.has(id), `kept suffix does not hold tool_result for prefix call ${id}`);
+			}
+		}
+	}
+
+	it("summarizes the oldest fitting contiguous prefix in one call without splitting tool batches", async () => {
+		const entries = oversizedHistoryWithTools(10);
+		const keepRecentTokens = 2000;
+		const fullCut = findCutPoint(entries, keepRecentTokens, { startIndex: 0 });
+		ok(fullCut.firstKeptEntryIndex > 20, `expected large full span, got cut ${fullCut.firstKeptEntryIndex}`);
+
+		const contextWindow = 10000;
+		const maxTokens = 2048;
+		const result = await compact({
+			entries,
+			model: smallModel(contextWindow, maxTokens),
+			keepRecentTokens,
+			reserveTokens: maxTokens,
+		});
+
+		strictEqual(calls, 1, "runs strictly one bounded summary call");
+		strictEqual(result.usage?.apiCalls, 1);
+		strictEqual(result.isSplitTurn, false);
+		ok(result.firstKeptEntryIndex > 0, "advances past the summarized oldest prefix");
+		ok(
+			result.firstKeptEntryIndex < fullCut.firstKeptEntryIndex,
+			`bounded cut ${result.firstKeptEntryIndex} leaves middle turns intact before full cut ${fullCut.firstKeptEntryIndex}`,
+		);
+		strictEqual(result.firstKeptTurnId, entries[result.firstKeptEntryIndex]?.turnId);
+		strictEqual(result.messagesSummarized, result.firstKeptEntryIndex);
+		ok(
+			entries[result.firstKeptEntryIndex - 1]?.kind !== "modelChange",
+			"widens bounded cut over bookkeeping so modelChange rides with the retained suffix",
+		);
+		assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
+
+		const prompt = capturedPrompts[0];
+		ok(prompt);
+		ok(
+			prompt.userText.includes("TURN-0-USER"),
+			`includes the oldest prefix (got ${prompt.userText.length} chars: ${prompt.userText.slice(0, 120)})`,
+		);
+		ok(!prompt.userText.includes("TURN-9-USER"), "leaves recent turns out of the bounded summary");
+		ok(!prompt.userText.includes("TURN-7-DONE"), "leaves middle turns out of the bounded summary");
+		const requestTokens = estimateAgentContextTokens({
+			systemPrompt: prompt.systemPrompt,
+			messages: [{ role: "user", content: [{ type: "text", text: prompt.userText }], timestamp: Date.now() }],
+		});
+		const hardLimit = contextWindow - Math.min(maxTokens, 1024);
+		ok(requestTokens <= hardLimit, `bounded prompt ${requestTokens} fits hard limit ${hardLimit}`);
+		ok(result.summary.includes("src/mod_0.ts"), "exact facts include files from the summarized prefix");
+		ok(!result.summary.includes("src/mod_7.ts"), "exact facts exclude files from the retained middle turns");
+	});
+
+	it("falls back to a window failure with zero calls when even the minimal valid unsplit prefix exceeds the window", async () => {
+		const entries = chain([
+			message("a0", "assistant", {
+				content: [
+					{ type: "text", text: `First batch. ${"context detail ".repeat(80)}` },
+					{ type: "toolCall", id: "c1", name: "read", arguments: { path: "src/big_1.ts" } },
+					{ type: "toolCall", id: "c2", name: "read", arguments: { path: "src/big_2.ts" } },
+					{ type: "toolCall", id: "c3", name: "read", arguments: { path: "src/big_3.ts" } },
+				],
+			}),
+			message("r1", "tool_result", {
+				toolCallId: "c1",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const alpha = 1;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r2", "tool_result", {
+				toolCallId: "c2",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const beta = 2;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r3", "tool_result", {
+				toolCallId: "c3",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const gamma = 3;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("a1", "assistant", {
+				content: [
+					{ type: "text", text: `Second batch. ${"more detail ".repeat(80)}` },
+					{ type: "toolCall", id: "c4", name: "read", arguments: { path: "src/big_4.ts" } },
+					{ type: "toolCall", id: "c5", name: "read", arguments: { path: "src/big_5.ts" } },
+					{ type: "toolCall", id: "c6", name: "read", arguments: { path: "src/big_6.ts" } },
+				],
+			}),
+			message("r4", "tool_result", {
+				toolCallId: "c4",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const delta = 4;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r5", "tool_result", {
+				toolCallId: "c5",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const epsilon = 5;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r6", "tool_result", {
+				toolCallId: "c6",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const zeta = 6;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("u-recent", "user", { text: "Wrap up the recent work." }),
+			message("a-recent", "assistant", { content: [{ type: "text", text: "Recent reply. ".repeat(180) }] }),
+		]);
+
+		let caught: unknown;
+		await rejects(
+			() =>
+				compact({
+					entries,
+					model: smallModel(2500, 1024),
+					keepRecentTokens: 500,
+					reserveTokens: 1024,
+				}),
+			(error: unknown) => {
+				caught = error;
+				return true;
+			},
+		);
+		strictEqual(compactionFailureOf(caught, false).cause, "window");
+		strictEqual(calls, 0, "makes zero summary calls when the minimal unsplit prefix cannot fit");
+	});
+
+	it("accepts the minimal unsplit prefix when it exceeds the 80% preferred budget but fits hardLimit", async () => {
+		const entries = chain([
+			message("a0", "assistant", {
+				content: [
+					{ type: "text", text: `First batch. ${"context detail ".repeat(80)}` },
+					{ type: "toolCall", id: "c1", name: "read", arguments: { path: "src/big_1.ts" } },
+					{ type: "toolCall", id: "c2", name: "read", arguments: { path: "src/big_2.ts" } },
+					{ type: "toolCall", id: "c3", name: "read", arguments: { path: "src/big_3.ts" } },
+				],
+			}),
+			message("r1", "tool_result", {
+				toolCallId: "c1",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const alpha = 1;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r2", "tool_result", {
+				toolCallId: "c2",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const beta = 2;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r3", "tool_result", {
+				toolCallId: "c3",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const gamma = 3;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("a1", "assistant", {
+				content: [
+					{ type: "text", text: `Second batch. ${"more detail ".repeat(80)}` },
+					{ type: "toolCall", id: "c4", name: "read", arguments: { path: "src/big_4.ts" } },
+					{ type: "toolCall", id: "c5", name: "read", arguments: { path: "src/big_5.ts" } },
+					{ type: "toolCall", id: "c6", name: "read", arguments: { path: "src/big_6.ts" } },
+				],
+			}),
+			message("r4", "tool_result", {
+				toolCallId: "c4",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const delta = 4;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r5", "tool_result", {
+				toolCallId: "c5",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const epsilon = 5;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("r6", "tool_result", {
+				toolCallId: "c6",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "const zeta = 6;\n".repeat(200) }] },
+				isError: false,
+			}),
+			message("u-recent", "user", { text: "Wrap up the recent work." }),
+			message("a-recent", "assistant", { content: [{ type: "text", text: "Recent reply. ".repeat(180) }] }),
+		]);
+
+		// With contextWindow=4000, maxTokens=1024: hardLimit=2976, preferredBudget=2380.
+		// The first unsplit batch [a0..r3] (~2700 tokens) sits between preferredBudget and hardLimit,
+		// while the full two-batch span (~4600 tokens) exceeds hardLimit.
+		const result = await compact({
+			entries,
+			model: smallModel(4000, 1024),
+			keepRecentTokens: 500,
+			reserveTokens: 1024,
+		});
+
+		strictEqual(calls, 1);
+		strictEqual(result.firstKeptEntryIndex, 4);
+		strictEqual(result.firstKeptTurnId, "a1");
+		strictEqual(result.isSplitTurn, false);
+		assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
+	});
+
+	it("prefers a clean turn start over a later fitting mid-turn assistant cut", async () => {
+		const raw: SessionEntry[] = [];
+		for (let i = 0; i < 5; i++) {
+			if (i > 0) {
+				raw.push({
+					kind: "modelChange",
+					turnId: `mc-${i}`,
+					parentTurnId: null,
+					timestamp,
+					connection: "p",
+					provider: "p",
+					modelId: "m",
+				});
+			}
+			raw.push(
+				message(`u-${i}`, "user", {
+					text: `TURN-${i}-USER ${"user requirement detail. ".repeat(55)}`,
+				}),
+				message(`a-${i}-step1`, "assistant", {
+					content: [
+						{ type: "text", text: `TURN-${i}-STEP1 ${"first step analysis. ".repeat(55)}` },
+						{ type: "toolCall", id: `call_${i}_1`, name: "read", arguments: { path: `src/step_${i}_1.ts` } },
+					],
+				}),
+				message(`r-${i}-step1`, "tool_result", {
+					toolCallId: `call_${i}_1`,
+					toolName: "read",
+					result: { content: [{ type: "text", text: "export const s1_val = 12345;\n".repeat(50) }] },
+					isError: false,
+				}),
+				message(`a-${i}-step2`, "assistant", {
+					content: [
+						{ type: "text", text: `TURN-${i}-STEP2 ${"second step analysis. ".repeat(55)}` },
+						{ type: "toolCall", id: `call_${i}_2`, name: "read", arguments: { path: `src/step_${i}_2.ts` } },
+					],
+				}),
+				message(`r-${i}-step2`, "tool_result", {
+					toolCallId: `call_${i}_2`,
+					toolName: "read",
+					result: { content: [{ type: "text", text: "export const s2_val = 67890;\n".repeat(50) }] },
+					isError: false,
+				}),
+				message(`a-${i}-done`, "assistant", {
+					content: [{ type: "text", text: `TURN-${i}-DONE ${"finished turn summary. ".repeat(55)}` }],
+				}),
+			);
+		}
+		const entries = chain(raw);
+		const keepRecentTokens = 1500;
+		const fullCut = findCutPoint(entries, keepRecentTokens, { startIndex: 0 });
+		const contextWindow = 6200;
+		const maxTokens = 1024;
+		const preferredBudget = Math.floor((contextWindow - maxTokens) * 0.8);
+
+		const midTurnIndex = entries.findIndex((entry) => entry.turnId === "a-1-step1");
+		const twoTurnsIndex = entries.findIndex((entry) => entry.turnId === "mc-2");
+		ok(midTurnIndex > 0 && twoTurnsIndex > midTurnIndex && twoTurnsIndex < fullCut.firstKeptEntryIndex);
+		const midTurnTokens = estimateAgentContextTokens({
+			systemPrompt: COMPACTION_SYSTEM_PROMPT,
+			messages: [
+				{
+					role: "user",
+					content: [{ type: "text", text: buildUserText(serializeConversation(entries.slice(0, midTurnIndex))) }],
+					timestamp: Date.now(),
+				},
+			],
+		});
+		const twoTurnsTokens = estimateAgentContextTokens({
+			systemPrompt: COMPACTION_SYSTEM_PROMPT,
+			messages: [
+				{
+					role: "user",
+					content: [{ type: "text", text: buildUserText(serializeConversation(entries.slice(0, twoTurnsIndex))) }],
+					timestamp: Date.now(),
+				},
+			],
+		});
+		ok(midTurnTokens <= preferredBudget, `mid-turn cut (${midTurnTokens}) fits preferred budget (${preferredBudget})`);
+		ok(
+			twoTurnsTokens > preferredBudget,
+			`two full turns (${twoTurnsTokens}) exceed preferred budget (${preferredBudget})`,
+		);
+
+		const result = await compact({
+			entries,
+			model: smallModel(contextWindow, maxTokens),
+			keepRecentTokens,
+			reserveTokens: maxTokens,
+		});
+
+		strictEqual(calls, 1, "runs strictly one bounded summary call");
+		strictEqual(result.usage?.apiCalls, 1);
+		strictEqual(result.isSplitTurn, false);
+		strictEqual(result.firstKeptTurnId, "mc-1", "lands on the turn-1 boundary (widened to its leading bookkeeping)");
+		const firstMessageKept = entries.slice(result.firstKeptEntryIndex).find((entry) => entry.kind === "message");
+		ok(
+			firstMessageKept?.kind === "message" && firstMessageKept.role === "user" && firstMessageKept.turnId === "u-1",
+			"first retained message is a clean user turn start, never a mid-turn assistant message",
+		);
+		assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
+
+		const prompt = capturedPrompts[0];
+		ok(prompt);
+		ok(prompt.userText.includes("TURN-0-USER"), "summarizes turn 0 completely");
+		ok(prompt.userText.includes("TURN-0-DONE"), "includes turn 0 completion");
+		ok(!prompt.userText.includes("TURN-1-USER"), "leaves turn 1 completely intact in the retained suffix");
+	});
+
+	it("falls back to a single split-turn summary call when a single oversized turn exceeds the window", async () => {
+		const activeDetail = "Detailed constraints for the refactor. ".repeat(30);
+		const raw: SessionEntry[] = [
+			message("u-0", "user", {
+				text: `ACTIVE-REQ-MARKER-742: Refactor all pipeline modules and verify invariants. ${activeDetail}`,
+			}),
+		];
+		for (let step = 0; step < 6; step++) {
+			raw.push(
+				message(`a-step-${step}`, "assistant", {
+					content: [
+						{ type: "text", text: `STEP-${step}-CALL ${`inspecting pipeline stage ${step}. `.repeat(35)}` },
+						{ type: "toolCall", id: `step_call_${step}`, name: "read", arguments: { path: `src/stage_${step}.ts` } },
+					],
+				}),
+				message(`r-step-${step}`, "tool_result", {
+					toolCallId: `step_call_${step}`,
+					toolName: "read",
+					result: { content: [{ type: "text", text: `export const stage_${step} = ${step};\n`.repeat(45) }] },
+					isError: false,
+				}),
+			);
+		}
+		raw.push(
+			message("a-final", "assistant", {
+				content: [{ type: "text", text: `FINAL-STEP ${"wrapping up the pipeline refactor. ".repeat(40)}` }],
+			}),
+		);
+		const entries = chain(raw);
+		const keepRecentTokens = 800;
+		const fullCut = findCutPoint(entries, keepRecentTokens, { startIndex: 0 });
+		ok(fullCut.isSplitTurn, "single oversized turn starts as a split turn");
+		ok(fullCut.firstKeptEntryIndex > 5, `expected deep full cut, got ${fullCut.firstKeptEntryIndex}`);
+
+		const contextWindow = 4000;
+		const maxTokens = 1024;
+		const result = await compact({
+			entries,
+			model: smallModel(contextWindow, maxTokens),
+			keepRecentTokens,
+			reserveTokens: maxTokens,
+		});
+
+		strictEqual(calls, 1, "runs strictly one split-turn bounded summary call");
+		strictEqual(result.usage?.apiCalls, 1);
+		strictEqual(result.isSplitTurn, true, "marks mid-turn bounded fallback as a split turn");
+		ok(
+			result.firstKeptEntryIndex > 0 && result.firstKeptEntryIndex < fullCut.firstKeptEntryIndex,
+			`bounded split cut ${result.firstKeptEntryIndex} stays before full cut ${fullCut.firstKeptEntryIndex}`,
+		);
+		const firstKept = entries[result.firstKeptEntryIndex];
+		ok(
+			firstKept?.kind === "message" && firstKept.role === "assistant",
+			"falls back to a valid mid-turn assistant boundary",
+		);
+		assertToolBatchesUnsplit(entries, result.firstKeptEntryIndex);
+
+		const prompt = capturedPrompts[0];
+		ok(prompt);
+		ok(prompt.userText.includes(COMPACTION_TURN_PREFIX_PROMPT_TEMPLATE), "uses the split-turn prompt template");
+		ok(prompt.userText.includes("ACTIVE-REQ-MARKER-742"), "preserves the active request in the split-turn prompt");
+		ok(!prompt.userText.includes("STEP-4-CALL"), "leaves later steps of the turn in the retained suffix");
+		const requestTokens = estimateAgentContextTokens({
+			systemPrompt: prompt.systemPrompt,
+			messages: [{ role: "user", content: [{ type: "text", text: prompt.userText }], timestamp: Date.now() }],
+		});
+		const hardLimit = contextWindow - Math.min(maxTokens, 1024);
+		ok(requestTokens <= hardLimit, `bounded split prompt ${requestTokens} fits hard limit ${hardLimit}`);
+		ok(result.summary.startsWith("**Turn Context (split turn):**"), "formats summary as a split-turn checkpoint");
+		ok(
+			result.userContext?.turnId === "u-0" && result.userContext.text.includes("ACTIVE-REQ-MARKER-742"),
+			"preserves verbatim active userContext on split-turn bounded fallback",
+		);
+		ok(result.summary.includes("src/stage_0.ts"), "exact facts include files from the summarized turn prefix");
+		ok(!result.summary.includes("src/stage_4.ts"), "exact facts exclude files from the retained turn suffix");
 	});
 });

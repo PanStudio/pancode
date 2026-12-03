@@ -15,7 +15,14 @@ export {
 	serializeConversation,
 	TOOL_RESULT_MAX_CHARS,
 } from "./compaction/branch-summary.js";
-export { findCutPoint } from "./compaction/cut-point.js";
+export {
+	type CutPointResult,
+	classifyCutPoint,
+	findCutPoint,
+	findValidCutPoints,
+	isTurnStart,
+	widenCutForBookkeeping,
+} from "./compaction/cut-point.js";
 export { DEFAULT_KEEP_RECENT_TOKENS, DEFAULT_RESERVE_TOKENS } from "./compaction/defaults.js";
 export {
 	type FileOperations,

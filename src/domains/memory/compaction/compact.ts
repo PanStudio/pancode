@@ -17,6 +17,7 @@ import { ceilChars } from "../../../core/token-split.js";
 import { outputClampMargin } from "../../../engine/ai.js";
 import { foldWorkingSet, lazyCodeSkeleton, projectWorkingSet, recallableRefs } from "../../context/index.js";
 import {
+	type CutPointResult,
 	calculateContextTokens,
 	codeReadSkeletons,
 	DEFAULT_KEEP_RECENT_TOKENS,
@@ -39,6 +40,7 @@ import {
 import { buildLivePrefixUserText, COMPACTION_SYSTEM_PROMPT } from "../compaction-prompts.js";
 import type { MemoryCompactionOffer } from "../contract.js";
 import { observationTracing, traceObservation } from "../observation-events.js";
+import { selectBoundedPrefixCut } from "./bounded-prefix.js";
 import { checkedHistorySummary, tagCompactionFailure } from "./checkpoint-validation.js";
 import {
 	carriedUserContext,
@@ -154,67 +156,39 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	const lastUsage = getLastAssistantUsage(usageEntries);
 	const tokensBefore = calculateContextTokens(usageEntries, lastUsage, input.continuityNote);
 	const rawCut = findCutPoint(entries, keepRecentTokens, { startIndex: boundaryStart });
-	const cut =
+	const initialCut =
 		protectedStart !== null && rawCut.firstKeptEntryIndex > protectedStart
 			? { firstKeptEntryIndex: protectedStart, turnStartIndex: -1, isSplitTurn: false }
 			: rawCut;
-	const historyEnd = cut.isSplitTurn ? cut.turnStartIndex : cut.firstKeptEntryIndex;
-	const splitTurnStart = cut.isSplitTurn ? entries[cut.turnStartIndex] : undefined;
-	const activeRequest = splitTurnStart === undefined ? undefined : (operatorMessageText(splitTurnStart) ?? undefined);
-	const preRange = [boundaryStart, Math.max(boundaryStart, historyEnd)] as const;
-	const prefixRange = [Math.max(boundaryStart, cut.turnStartIndex), cut.firstKeptEntryIndex] as const;
-	// A slice of bookkeeping alone counts as empty, so no call is paid for it.
-	const pre = hasConversation(entries.slice(...preRange)) ? entries.slice(...preRange) : [];
-	const turnPrefix =
-		cut.isSplitTurn && hasConversation(entries.slice(...prefixRange)) ? entries.slice(...prefixRange) : [];
-	// The projection keeps every ledger position, so the same ranges over
-	// `input.entries` are the raw slices memory prepared its observations from.
-	const rawPre = pre.length > 0 ? input.entries.slice(...preRange) : [];
-	const rawTurnPrefix = turnPrefix.length > 0 ? input.entries.slice(...prefixRange) : [];
 	const previousContextEntries = priorCompactionContextEntries(entries, prevCompactionIndex);
 	const rawPriorSuffix = priorCompactionContextEntries(input.entries, prevCompactionIndex).slice(1);
-	const compactedEntries = [
-		...priorCompactionContextEntries(input.entries, prevCompactionIndex),
-		...input.entries.slice(boundaryStart, cut.firstKeptEntryIndex),
-	];
-	const fileOps = extractFileOps(compactedEntries);
-	const firstKept = input.entries[cut.firstKeptEntryIndex] ?? null;
-	// The newest complete exchange can begin immediately after the checkpoint.
-	// Its earlier retained suffix is still live context, even though it sits
-	// before boundaryStart in the append-only ledger. Summarize that suffix
-	// with the canonical prior summary instead of declaring nothing to compact.
-	// Never use this path to cross a protected cut or to re-summarize a bare
-	// checkpoint with no retained work. An automatic pass rewrites only a suffix
-	// at least twice the checkpoint, so one small exchange is not worth a paid
-	// call; a pass the pending request needs to fit rewrites any retained work,
-	// because the alternative is refusing that request.
-	const priorSuffix = previousContextEntries.slice(1);
-	const summarizePriorSuffix =
-		pre.length === 0 &&
-		turnPrefix.length === 0 &&
-		firstKept !== null &&
-		cut.firstKeptEntryIndex >= boundaryStart &&
-		hasConversation(priorSuffix) &&
-		(input.requireFit === true ||
-			priorSuffix.reduce((tokens, entry) => tokens + estimateTokens(entry), 0) >=
-				2 * (priorCheckpoint?.kind === "compactionSummary" ? estimateTokens(priorCheckpoint) : 0));
+	let slices = buildCutSlices({
+		input,
+		entries,
+		cut: initialCut,
+		prevCompactionIndex,
+		boundaryStart,
+		priorCheckpoint,
+		previousContextEntries,
+		allowPriorSuffix: true,
+	});
 
 	const emptyResult = (emptyReason: CompactEmptyReason): CompactResult => ({
 		summary: "",
-		firstKeptEntryIndex: cut.firstKeptEntryIndex,
-		firstKeptTurnId: firstKept?.turnId ?? null,
+		firstKeptEntryIndex: slices.cut.firstKeptEntryIndex,
+		firstKeptTurnId: slices.firstKept?.turnId ?? null,
 		tokensBefore,
 		messagesSummarized: 0,
 		conversationMessagesSummarized: 0,
-		isSplitTurn: cut.isSplitTurn,
+		isSplitTurn: slices.cut.isSplitTurn,
 		emptyReason,
 	});
-	if (pre.length === 0 && turnPrefix.length === 0 && !summarizePriorSuffix) {
-		return emptyResult(cut === rawCut ? "protected-recent" : "protected-skill");
+	if (slices.pre.length === 0 && slices.turnPrefix.length === 0 && !slices.summarizePriorSuffix) {
+		return emptyResult(slices.cut === rawCut ? "protected-recent" : "protected-skill");
 	}
 	if (input.automatic === true && input.requireFit !== true) {
 		const preservedTurnId = preservedOperatorTurnId(input, entries);
-		const span = (summarizePriorSuffix ? priorSuffix : [...pre, ...turnPrefix]).filter(
+		const span = (slices.summarizePriorSuffix ? slices.priorSuffix : [...slices.pre, ...slices.turnPrefix]).filter(
 			(entry) => entry.turnId !== preservedTurnId,
 		);
 		if (!hasConversation(span)) return emptyResult("nothing-to-summarize");
@@ -229,9 +203,6 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			return { ...emptyResult("below-summary-room"), noGain: true };
 	}
 
-	// The instructions also ride verbatim as an operator note, so they survive
-	// a summarizer that ignores them and carry into later checkpoints (DF-7).
-	const compactInstructions = input.instructions?.trim();
 	// Notes pinned with "remember ... for this session" stand for the whole session, wherever their entry sits;
 	// one the operator undid or retracted leaves the block even when an earlier checkpoint carried it.
 	const pinned = standingOperatorNotes(input.entries);
@@ -242,98 +213,129 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 			return typeof data?.text === "string" && !pinned.some((note) => note.id === data.id) ? [data.text.trim()] : [];
 		}),
 	);
-	const operatorNotes = [
-		...extractOperatorNotes(
-			[
-				...priorCompactionContextEntries(entries, prevCompactionIndex),
-				...entries.slice(boundaryStart, cut.firstKeptEntryIndex),
-			],
-			compactInstructions ? `/compact: ${compactInstructions}` : undefined,
-			// "Remember that X" is kept as typed, so an undone pin's text inside it drops the sentence too.
-		).filter((note) => ![...unpinned].some((text) => note.includes(text))),
-		...pinned.map((note) => note.text.trim()),
-	]
-		.filter((note, index, all) => all.indexOf(note) === index)
-		.slice(-OPERATOR_NOTE_MAX_COUNT);
-	// PanCode's own blocks follow the model's text; they are built before the calls so the checkpoint's room counts them.
-	const hidden = recallableRefs(input.entries, workingSet, { keptFrom: cut.firstKeptEntryIndex });
-	const trailer = `${formatOperatorNotes(operatorNotes)}${formatExactFacts(fileOps, compactedEntries, input.cwd, hidden)}`;
 	const systemPrompt = input.systemPrompt ?? COMPACTION_SYSTEM_PROMPT;
 	if (!Number.isFinite(reserveTokens) || reserveTokens <= 0) {
 		throw new Error("compaction requires a positive finite reserve token budget");
 	}
-	// A cumulative checkpoint told nothing of its room outgrew a small window's history space a little more each cycle,
-	// while the retained suffix could shrink no further than the newest tool batch, so each cut landed closer to the
-	// trigger (bt-18). The request names what the target leaves once the kept suffix and PanCode's blocks are counted.
-	// A capped summary on a small window always names its budget, the tighter of that and its own room (item 8).
 	const capped = input.summaryOutputCap !== undefined;
-	const retainedRoom = (() => {
-		if (input.retainedTargetTokens === undefined) return undefined;
-		const kept = entries.slice(cut.firstKeptEntryIndex).reduce((tokens, entry) => tokens + estimateTokens(entry), 0);
-		return Math.max(
-			CHECKPOINT_ROOM_FLOOR,
-			Math.floor(input.retainedTargetTokens / 3),
-			input.retainedTargetTokens - kept - ceilChars(trailer.length),
-		);
-	})();
-	// A fixed cap let reasoning consume it and the summary was never saved (pi upstream #9512); summaryOutputBudget
-	// sizes it per route. Under a cap each send is sized at the thinking level it runs at: a capped summary with
-	// thinking off keeps no reasoning room, whatever the model could do (CTX-3). An uncapped one keys on the model.
-	const sendBudget = (thinking: ThinkingLevel | undefined) => {
-		const outputBudget = summaryOutputBudget(input.model, reserveTokens, input.summaryOutputCap, thinking);
-		const { summaryRoom } = outputBudget;
-		const checkpointRoom =
-			retainedRoom !== undefined && retainedRoom < summaryRoom ? retainedRoom : capped ? summaryRoom : undefined;
-		// The stated budget is the request's too: the output cap leaves it past the send's reasoning share.
-		const maxTokens =
-			capped && checkpointRoom !== undefined && outputBudget.maxTokens !== undefined
-				? Math.min(outputBudget.maxTokens, summaryOutputForRoom(input.model, checkpointRoom, thinking))
-				: outputBudget.maxTokens;
-		return { summaryRoom, checkpointRoom, maxTokens };
-	};
-	const { summaryRoom, checkpointRoom, maxTokens } = sendBudget(input.summaryThinkingLevel);
-	// A split turn's summary is the smaller part of the checkpoint, so it gets a third of the room.
-	const historyRoom =
-		checkpointRoom === undefined || turnPrefix.length === 0 ? checkpointRoom : Math.ceil((checkpointRoom * 2) / 3);
-	const prefixRoom =
-		checkpointRoom === undefined || (pre.length === 0 && !summarizePriorSuffix)
-			? checkpointRoom
-			: checkpointRoom - (historyRoom ?? 0);
+	let presentation = buildCutPresentation({
+		input,
+		entries,
+		workingSet,
+		prevCompactionIndex,
+		boundaryStart,
+		reserveTokens,
+		pinned,
+		unpinned,
+		slices,
+	});
 	// The previous context (the prior checkpoint and the suffix it kept live) shares the slice's tool-result cap and is
 	// priced with it: at the fixed floor a read the model last saw whole reached the next summary as its head and tail
 	// alone (CTX-6). Message clipping stays on the slice.
 	// A code read that would be clipped goes in as its signatures instead (CTX-17); one that fits stays whole.
-	const skeletons = await codeReadSkeletonsOf([...previousContextEntries, ...pre, ...turnPrefix]);
-	const { represent, offersFailed } = createFoldOffers(
+	const skeletons = await codeReadSkeletonsOf([...previousContextEntries, ...slices.pre, ...slices.turnPrefix]);
+	let { represent, offersFailed } = createFoldOffers(
 		{
 			input,
 			entries,
 			systemPrompt,
 			skeletons,
-			maxTokens,
-			summaryRoom,
-			historyRoom,
-			prefixRoom,
-			activeRequest,
-			firstKept,
+			maxTokens: presentation.maxTokens,
+			summaryRoom: presentation.summaryRoom,
+			historyRoom: presentation.historyRoom,
+			prefixRoom: presentation.prefixRoom,
+			activeRequest: slices.activeRequest,
+			firstKept: slices.firstKept,
 		},
 		fold,
 	);
-	const historyText =
-		pre.length > 0 || summarizePriorSuffix
+	let historyText =
+		slices.pre.length > 0 || slices.summarizePriorSuffix
 			? represent(
-					summarizePriorSuffix ? priorSuffix : pre,
-					summarizePriorSuffix ? rawPriorSuffix : rawPre,
-					summarizePriorSuffix ? previousContextEntries.slice(0, 1) : previousContextEntries,
+					slices.summarizePriorSuffix ? slices.priorSuffix : slices.pre,
+					slices.summarizePriorSuffix ? rawPriorSuffix : slices.rawPre,
+					slices.summarizePriorSuffix ? previousContextEntries.slice(0, 1) : previousContextEntries,
 					false,
 				)
 			: undefined;
 	// The previous context rides only one request. When the history summary carries it, a split-turn summary that
 	// carried it too wrote the prior checkpoint twice, so each checkpoint grew by a copy of the last (bt-18).
-	const prefixText =
-		turnPrefix.length > 0
-			? represent(turnPrefix, rawTurnPrefix, historyText === undefined ? previousContextEntries : [], true)
+	let prefixText =
+		slices.turnPrefix.length > 0
+			? represent(slices.turnPrefix, slices.rawTurnPrefix, historyText === undefined ? previousContextEntries : [], true)
 			: undefined;
+	const boundedCut = selectBoundedPrefixCut({
+		entries,
+		boundaryStart,
+		cut: slices.cut,
+		summarizePriorSuffix: slices.summarizePriorSuffix,
+		previousEntries: previousContextEntries,
+		skeletons,
+		model: input.model,
+		systemPrompt,
+		instructions: input.instructions,
+		maxTokens: presentation.maxTokens,
+		summaryRoom: presentation.summaryRoom,
+		summaryOutputCap: input.summaryOutputCap,
+		roomTokens:
+			presentation.checkpointRoom ??
+			(input.retainedTargetTokens !== undefined
+				? Math.max(CHECKPOINT_ROOM_FLOOR, Math.floor(input.retainedTargetTokens / 3))
+				: undefined),
+		historyText,
+		prefixText,
+	});
+	if (boundedCut !== null) {
+		offersFailed();
+		fold.memoryOffer = null;
+		fold.commitMemoryOffer = undefined;
+		fold.declineMemoryOffer = undefined;
+		slices = buildCutSlices({
+			input,
+			entries,
+			cut: boundedCut,
+			prevCompactionIndex,
+			boundaryStart,
+			priorCheckpoint,
+			previousContextEntries,
+			allowPriorSuffix: false,
+		});
+		presentation = buildCutPresentation({
+			input,
+			entries,
+			workingSet,
+			prevCompactionIndex,
+			boundaryStart,
+			reserveTokens,
+			pinned,
+			unpinned,
+			slices,
+		});
+		({ represent, offersFailed } = createFoldOffers(
+			{
+				input,
+				entries,
+				systemPrompt,
+				skeletons,
+				maxTokens: presentation.maxTokens,
+				summaryRoom: presentation.summaryRoom,
+				historyRoom: presentation.historyRoom,
+				prefixRoom: presentation.prefixRoom,
+				activeRequest: slices.activeRequest,
+				firstKept: slices.firstKept,
+			},
+			fold,
+		));
+		if (boundedCut.isSplitTurn && slices.turnPrefix.length > 0) {
+			historyText = undefined;
+			prefixText = represent(slices.turnPrefix, slices.rawTurnPrefix, previousContextEntries, true);
+		} else {
+			historyText = represent(slices.pre, slices.rawPre, previousContextEntries, false);
+			prefixText = undefined;
+		}
+	}
+	const { cut, activeRequest, pre, turnPrefix, firstKept, priorSuffix, summarizePriorSuffix } = slices;
+	const { trailer, sendBudget, checkpointRoom, maxTokens } = presentation;
 	// T4: the live request is chosen only when its cached price is below the portable requests' plain input, and it
 	// fits the window with the whole transcript in it.
 	const chooseLivePrefix = async (): Promise<
@@ -528,6 +530,163 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		...(skillContext !== undefined ? { skillContext } : {}),
 		...(userContext !== undefined ? { userContext } : {}),
 	};
+}
+
+/** Slice ranges, file operations, and retained boundary derived from a chosen cut point. */
+function buildCutSlices({
+	input,
+	entries,
+	cut,
+	prevCompactionIndex,
+	boundaryStart,
+	priorCheckpoint,
+	previousContextEntries,
+	allowPriorSuffix,
+}: {
+	input: CompactInput;
+	entries: ReadonlyArray<SessionEntry>;
+	cut: CutPointResult;
+	prevCompactionIndex: number;
+	boundaryStart: number;
+	priorCheckpoint: SessionEntry | undefined;
+	previousContextEntries: ReadonlyArray<SessionEntry>;
+	allowPriorSuffix: boolean;
+}) {
+	const historyEnd = cut.isSplitTurn ? cut.turnStartIndex : cut.firstKeptEntryIndex;
+	const splitTurnStart = cut.isSplitTurn ? entries[cut.turnStartIndex] : undefined;
+	const activeRequest = splitTurnStart === undefined ? undefined : (operatorMessageText(splitTurnStart) ?? undefined);
+	const preRange = [boundaryStart, Math.max(boundaryStart, historyEnd)] as const;
+	const prefixRange = [Math.max(boundaryStart, cut.turnStartIndex), cut.firstKeptEntryIndex] as const;
+	// A slice of bookkeeping alone counts as empty, so no call is paid for it.
+	const pre = hasConversation(entries.slice(...preRange)) ? entries.slice(...preRange) : [];
+	const turnPrefix =
+		cut.isSplitTurn && hasConversation(entries.slice(...prefixRange)) ? entries.slice(...prefixRange) : [];
+	// The projection keeps every ledger position, so the same ranges over
+	// `input.entries` are the raw slices memory prepared its observations from.
+	const rawPre = pre.length > 0 ? input.entries.slice(...preRange) : [];
+	const rawTurnPrefix = turnPrefix.length > 0 ? input.entries.slice(...prefixRange) : [];
+	const compactedEntries = [
+		...priorCompactionContextEntries(input.entries, prevCompactionIndex),
+		...input.entries.slice(boundaryStart, cut.firstKeptEntryIndex),
+	];
+	const fileOps = extractFileOps(compactedEntries);
+	const firstKept = input.entries[cut.firstKeptEntryIndex] ?? null;
+	// The newest complete exchange can begin immediately after the checkpoint.
+	// Its earlier retained suffix is still live context, even though it sits
+	// before boundaryStart in the append-only ledger. Summarize that suffix
+	// with the canonical prior summary instead of declaring nothing to compact.
+	// Never use this path to cross a protected cut or to re-summarize a bare
+	// checkpoint with no retained work. An automatic pass rewrites only a suffix
+	// at least twice the checkpoint, so one small exchange is not worth a paid
+	// call; a pass the pending request needs to fit rewrites any retained work,
+	// because the alternative is refusing that request.
+	const priorSuffix = previousContextEntries.slice(1);
+	const summarizePriorSuffix =
+		allowPriorSuffix &&
+		pre.length === 0 &&
+		turnPrefix.length === 0 &&
+		firstKept !== null &&
+		cut.firstKeptEntryIndex >= boundaryStart &&
+		hasConversation(priorSuffix) &&
+		(input.requireFit === true ||
+			priorSuffix.reduce((tokens, entry) => tokens + estimateTokens(entry), 0) >=
+				2 * (priorCheckpoint?.kind === "compactionSummary" ? estimateTokens(priorCheckpoint) : 0));
+	return {
+		cut,
+		activeRequest,
+		pre,
+		turnPrefix,
+		rawPre,
+		rawTurnPrefix,
+		compactedEntries,
+		fileOps,
+		firstKept,
+		priorSuffix,
+		summarizePriorSuffix,
+	};
+}
+
+/** Operator notes, exact-facts trailer, and per-send output budgets derived from a chosen cut. */
+function buildCutPresentation({
+	input,
+	entries,
+	workingSet,
+	prevCompactionIndex,
+	boundaryStart,
+	reserveTokens,
+	pinned,
+	unpinned,
+	slices,
+}: {
+	input: CompactInput;
+	entries: ReadonlyArray<SessionEntry>;
+	workingSet: ReturnType<typeof foldWorkingSet>;
+	prevCompactionIndex: number;
+	boundaryStart: number;
+	reserveTokens: number;
+	pinned: ReturnType<typeof standingOperatorNotes>;
+	unpinned: ReadonlySet<string>;
+	slices: ReturnType<typeof buildCutSlices>;
+}) {
+	// The instructions also ride verbatim as an operator note, so they survive
+	// a summarizer that ignores them and carry into later checkpoints (DF-7).
+	const compactInstructions = input.instructions?.trim();
+	const operatorNotes = [
+		...extractOperatorNotes(
+			[
+				...priorCompactionContextEntries(entries, prevCompactionIndex),
+				...entries.slice(boundaryStart, slices.cut.firstKeptEntryIndex),
+			],
+			compactInstructions ? `/compact: ${compactInstructions}` : undefined,
+			// "Remember that X" is kept as typed, so an undone pin's text inside it drops the sentence too.
+		).filter((note) => ![...unpinned].some((text) => note.includes(text))),
+		...pinned.map((note) => note.text.trim()),
+	]
+		.filter((note, index, all) => all.indexOf(note) === index)
+		.slice(-OPERATOR_NOTE_MAX_COUNT);
+	// PanCode's own blocks follow the model's text; they are built before the calls so the checkpoint's room counts them.
+	const hidden = recallableRefs(input.entries, workingSet, { keptFrom: slices.cut.firstKeptEntryIndex });
+	const trailer = `${formatOperatorNotes(operatorNotes)}${formatExactFacts(slices.fileOps, slices.compactedEntries, input.cwd, hidden)}`;
+	// A cumulative checkpoint told nothing of its room outgrew a small window's history space a little more each cycle,
+	// while the retained suffix could shrink no further than the newest tool batch, so each cut landed closer to the
+	// trigger (bt-18). The request names what the target leaves once the kept suffix and PanCode's blocks are counted.
+	// A capped summary on a small window always names its budget, the tighter of that and its own room (item 8).
+	const capped = input.summaryOutputCap !== undefined;
+	const retainedRoom = (() => {
+		if (input.retainedTargetTokens === undefined) return undefined;
+		const kept = entries
+			.slice(slices.cut.firstKeptEntryIndex)
+			.reduce((tokens, entry) => tokens + estimateTokens(entry), 0);
+		return Math.max(
+			CHECKPOINT_ROOM_FLOOR,
+			Math.floor(input.retainedTargetTokens / 3),
+			input.retainedTargetTokens - kept - ceilChars(trailer.length),
+		);
+	})();
+	// A fixed cap let reasoning consume it and the summary was never saved (pi upstream #9512); summaryOutputBudget
+	// sizes it per route. Under a cap each send is sized at the thinking level it runs at: a capped summary with
+	// thinking off keeps no reasoning room, whatever the model could do (CTX-3). An uncapped one keys on the model.
+	const sendBudget = (thinking: ThinkingLevel | undefined) => {
+		const outputBudget = summaryOutputBudget(input.model, reserveTokens, input.summaryOutputCap, thinking);
+		const { summaryRoom } = outputBudget;
+		const checkpointRoom =
+			retainedRoom !== undefined && retainedRoom < summaryRoom ? retainedRoom : capped ? summaryRoom : undefined;
+		// The stated budget is the request's too: the output cap leaves it past the send's reasoning share.
+		const maxTokens =
+			capped && checkpointRoom !== undefined && outputBudget.maxTokens !== undefined
+				? Math.min(outputBudget.maxTokens, summaryOutputForRoom(input.model, checkpointRoom, thinking))
+				: outputBudget.maxTokens;
+		return { summaryRoom, checkpointRoom, maxTokens };
+	};
+	const { summaryRoom, checkpointRoom, maxTokens } = sendBudget(input.summaryThinkingLevel);
+	// A split turn's summary is the smaller part of the checkpoint, so it gets a third of the room.
+	const historyRoom =
+		checkpointRoom === undefined || slices.turnPrefix.length === 0 ? checkpointRoom : Math.ceil((checkpointRoom * 2) / 3);
+	const prefixRoom =
+		checkpointRoom === undefined || (slices.pre.length === 0 && !slices.summarizePriorSuffix)
+			? checkpointRoom
+			: checkpointRoom - (historyRoom ?? 0);
+	return { trailer, sendBudget, summaryRoom, checkpointRoom, maxTokens, historyRoom, prefixRoom };
 }
 
 /** How the first retained message opens, as the live transcript shows it, so the summarizer can find the cut. */

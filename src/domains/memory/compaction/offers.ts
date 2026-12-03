@@ -10,7 +10,39 @@ import { buildUserMessage } from "./summary-stream.js";
 import type { CompactInput, FoldScope } from "./types.js";
 
 /** Floor for the per-message cap applied when a span only fits with user and assistant text clipped. */
-const MESSAGE_MIN_CHARS = 2000;
+export const MESSAGE_MIN_CHARS = 2000;
+
+interface Serialized {
+	text: string;
+	previous: string;
+	options: SerializeConversationOptions;
+}
+
+/**
+ * Target input token budget for a summary request, leaving output room,
+ * clamp margin (when capped), and an 0.8 margin for chars/4 estimation drift.
+ */
+export function computeSummaryInputBudget(
+	model: Pick<CompactInput["model"], "contextWindow" | "api">,
+	maxTokens: number | undefined,
+	summaryRoom: number,
+	summaryOutputCap: number | undefined,
+): number {
+	const summaryWindow = model.contextWindow;
+	if (!(summaryWindow > 0)) return 0;
+	const clampMargin = summaryOutputCap !== undefined ? outputClampMargin(model.api) : 0;
+	return Math.floor(
+		(summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2)) - clampMargin) * 0.8,
+	);
+}
+
+/**
+ * Hard input token ceiling enforced by `runSummaryRequest`:
+ * `estimatedInput + Math.min(maxTokens ?? 1024, 1024) <= contextWindow`.
+ */
+export function summaryHardInputLimit(contextWindow: number, maxTokens: number | undefined): number {
+	return contextWindow > 0 ? contextWindow - Math.min(maxTokens ?? 1024, 1024) : 0;
+}
 
 /** A slice cut before the assistant message that followed it still holds results a model call read. */
 function seenBy(
@@ -18,8 +50,37 @@ function seenBy(
 	slice: ReadonlyArray<SessionEntry>,
 ): { assistantFollows: boolean } {
 	const last = slice.length > 0 ? entries.lastIndexOf(slice[slice.length - 1] as SessionEntry) : -1;
+	if (last < 0) return { assistantFollows: false };
+	for (let i = last + 1; i < entries.length; i++) {
+		const entry = entries[i];
+		if (entry?.kind === "message" && entry.role === "assistant") return { assistantFollows: true };
+	}
+	return { assistantFollows: false };
+}
+
+/** Serialize a history slice and its prior context under the supplied tool-result and message caps. */
+export function serializeSummarySlice(
+	entries: ReadonlyArray<SessionEntry>,
+	slice: ReadonlyArray<SessionEntry>,
+	previousEntries: ReadonlyArray<SessionEntry>,
+	skeletons: Awaited<ReturnType<typeof codeReadSkeletons>>,
+	toolResultMaxChars?: number,
+	messageMaxChars?: number,
+): Serialized {
+	const seen = seenBy(entries, slice);
+	const previousSeen = seenBy(entries, previousEntries);
+	const caps = toolResultMaxChars === undefined ? {} : { toolResultMaxChars };
+	const options: SerializeConversationOptions = {
+		...seen,
+		skeletons,
+		...caps,
+		...(messageMaxChars === undefined ? {} : { messageMaxChars }),
+	};
 	return {
-		assistantFollows: last >= 0 && entries.slice(last + 1).some((e) => e.kind === "message" && e.role === "assistant"),
+		text: serializeConversation(slice, options),
+		previous:
+			previousEntries.length > 0 ? serializeConversation(previousEntries, { ...previousSeen, skeletons, ...caps }) : "",
+		options,
 	};
 }
 
@@ -86,34 +147,14 @@ export function createFoldOffers(
 	// running under real tokenization of code. A capped summary on a small window
 	// also leaves the room Pi's clamp keeps past the input: sized to the window's
 	// edge, the wire cut its output below the budget the request names.
-	const summaryWindow = input.model.contextWindow;
-	const clampMargin = input.summaryOutputCap !== undefined ? outputClampMargin(input.model.api) : 0;
-	const summaryInputBudget =
-		summaryWindow > 0
-			? Math.floor((summaryWindow - Math.min(maxTokens ?? summaryRoom, Math.floor(summaryWindow / 2)) - clampMargin) * 0.8)
-			: 0;
-	interface Serialized {
-		text: string;
-		previous: string;
-		options: SerializeConversationOptions;
-	}
+	const summaryInputBudget = computeSummaryInputBudget(input.model, maxTokens, summaryRoom, input.summaryOutputCap);
 	const serializeWithinBudget = (
 		slice: readonly SessionEntry[],
 		previousEntries: readonly SessionEntry[],
 		build: (text: string, previous: string) => string,
 	): Serialized => {
-		const seen = seenBy(entries, slice);
-		const previousSeen = seenBy(entries, previousEntries);
-		const render = (toolResultMaxChars?: number, messageMaxChars?: number): Serialized => {
-			const caps = toolResultMaxChars === undefined ? {} : { toolResultMaxChars };
-			const options = { ...seen, skeletons, ...caps, ...(messageMaxChars === undefined ? {} : { messageMaxChars }) };
-			return {
-				text: serializeConversation(slice, options),
-				previous:
-					previousEntries.length > 0 ? serializeConversation(previousEntries, { ...previousSeen, skeletons, ...caps }) : "",
-				options,
-			};
-		};
+		const render = (toolResultMaxChars?: number, messageMaxChars?: number): Serialized =>
+			serializeSummarySlice(entries, slice, previousEntries, skeletons, toolResultMaxChars, messageMaxChars);
 		const capped = render();
 		if (summaryInputBudget <= 0) return capped;
 		const price = (serialized: Serialized) =>
