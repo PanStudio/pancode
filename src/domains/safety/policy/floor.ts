@@ -760,6 +760,7 @@ export function createEngineFloor(
 	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
 		const trees = ownedTrees;
+		// Compute pins even when gitOnly is true (worker yolo) so credentialReadHit below judges pinned scratch homes consistently.
 		const pins = command === null ? null : pinnedPancodeCommand(command);
 		const held = (
 			hit: { match: DamageControlMatch; source: SafetyPolicySource },

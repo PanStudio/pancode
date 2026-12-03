@@ -193,6 +193,10 @@ export function commandAssignments(command: string): Array<{ name: string; text:
 	return found;
 }
 
+function isAnchoredPinValue(value: string): boolean {
+	return value.startsWith("/") || value.startsWith("~") || value.startsWith("${");
+}
+
 function isUnquotedTilde(word: ShellWord): boolean {
 	const first = word.parts[0];
 	return (
@@ -209,6 +213,9 @@ function pinsHold(
 ): boolean {
 	const names = [...pins.keys()];
 	const homePin = pins.get("HOME");
+	const hasRelativePin = [...pins.values()].some(
+		(pin) => !isAnchoredPinValue(pin.fresh) || (pin.failed !== "" && !isAnchoredPinValue(pin.failed)),
+	);
 	// A pin whose value a failed mktemp moves is not a fixed word.
 	const lookup = (name: string): string | undefined => {
 		const pin = pins.get(name);
@@ -260,6 +267,14 @@ function pinsHold(
 			if (program === "printf" && args.some((arg) => arg === null || arg.startsWith("-v"))) return false;
 			// `cp -s` plants links as `ln -s` does.
 			if (program === "cp" && args.some((arg) => arg === null || /^-[^-]*s|^--symbolic-link$/u.test(arg))) return false;
+			// A dynamic `cd` can move into PanCode's config/state parent, turning a relative pin into a real store path (item 255g).
+			if (
+				hasRelativePin &&
+				(program === "popd" ||
+					((program === "cd" || program === "pushd") && args.some((arg) => arg === null || arg === "-")))
+			) {
+				return false;
+			}
 		}
 	}
 	return true;
