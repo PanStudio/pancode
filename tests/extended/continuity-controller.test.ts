@@ -79,7 +79,7 @@ function fixture() {
 		now: () => ++clock,
 		id: () => `id-${++serial}`,
 	});
-	const append = (role: "assistant" | "tool_result", payload: unknown) => {
+	const append = (role: "user" | "assistant" | "tool_result", payload: unknown) => {
 		const id = `message-${++serial}`;
 		entries.push({
 			kind: "message",
@@ -477,4 +477,107 @@ test("a self_compact beside a read is refused alone while the read runs, so the 
 	} finally {
 		await registration.close();
 	}
+});
+
+test("terminal-tool completion and in-run queued steering acknowledge a delivered handoff while recovery refusals name id and command (252)", async () => {
+	// 1. A turn ended via a terminal tool (e.g. finish: empty text, terminalToolResult: true) acknowledges on response()
+	//    and on pause() at agent_end, unblocking subsequent self_compact calls.
+	const f1 = fixture();
+	await f1.controller.request("Keep after finish.", "call-1");
+	f1.receipt("call-1");
+	await f1.controller.settle();
+	const adm1 = f1.controller.admission();
+	ok(!adm1.block && adm1.correlationId);
+	strictEqual(f1.controller.activeDeliveryId(), adm1.correlationId);
+	f1.append("assistant", { text: "Running tool", stopReason: "toolUse", continuityDeliveryId: adm1.correlationId });
+	f1.append("tool_result", { toolCallId: "fin-1", toolName: "finish", isError: false });
+	const terminalToolTurn = f1.append("assistant", {
+		text: "",
+		stopReason: "stop",
+		terminalToolResult: true,
+		toolCallId: "fin-1",
+		toolName: "finish",
+		continuityDeliveryId: adm1.correlationId,
+	});
+	// Even if agent_end calls pause() before response(), a delivered handoff with a matching terminal response resolves to acknowledged.
+	await f1.controller.pause();
+	strictEqual(f1.fold()?.phase, "acknowledged");
+	strictEqual(f1.fold()?.validated, true);
+	const ackEvent = f1.fold()?.state?.event;
+	strictEqual(ackEvent?.phase === "acknowledged" ? ackEvent.terminalResponseEntryId : null, terminalToolTurn);
+	await f1.controller.request("Second cycle after finish.", "call-2");
+	strictEqual(f1.fold()?.phase, "prepared");
+
+	// 2. An in-run queued steer stays within the delivered continuation so its terminal response acknowledges;
+	//    a new top-level operator user turn (no queued field) still ends delivery authority.
+	const f2 = fixture();
+	await f2.controller.request("Keep across steer.", "call-s1");
+	f2.receipt("call-s1");
+	await f2.controller.settle();
+	const adm2 = f2.controller.admission();
+	ok(!adm2.block && adm2.correlationId);
+	f2.append("assistant", { text: "Checking", stopReason: "toolUse", continuityDeliveryId: adm2.correlationId });
+	f2.append("tool_result", { toolCallId: "bash-1", toolName: "bash", isError: false });
+	f2.append("user", { text: "also check foo", queued: "steer" });
+	const steeredFinal = f2.append("assistant", {
+		text: "Checked foo as well.",
+		stopReason: "stop",
+		continuityDeliveryId: adm2.correlationId,
+	});
+	await f2.controller.response(steeredFinal, adm2.correlationId);
+	strictEqual(f2.fold()?.phase, "acknowledged");
+	strictEqual(f2.fold()?.validated, true);
+
+	// Top-level user turn (not queued) breaks authority and leaves the delivery unacknowledged.
+	const f3 = fixture();
+	await f3.controller.request("Top-level breaks delivery.", "call-t1");
+	f3.receipt("call-t1");
+	await f3.controller.settle();
+	const adm3 = f3.controller.admission();
+	ok(!adm3.block && adm3.correlationId);
+	f3.append("user", { text: "brand new prompt" });
+	const unrelated = f3.append("assistant", {
+		text: "Answering new prompt.",
+		stopReason: "stop",
+		continuityDeliveryId: adm3.correlationId,
+	});
+	await f3.controller.response(unrelated, adm3.correlationId);
+	strictEqual(f3.fold()?.phase, "delivered");
+
+	// 3. Genuine recovery refusal names the handoff id and exact /context recover <id> reduce|deliver command.
+	const idDelivered = f3.fold()?.identity?.handoffId;
+	ok(idDelivered);
+	await f3.controller.pause();
+	strictEqual(f3.fold()?.phase, "paused");
+	await rejects(
+		f3.controller.request("Blocked after delivery pause.", "call-t2"),
+		new RegExp(`${idDelivered}.*/context recover ${idDelivered} deliver`),
+	);
+
+	const f4 = fixture();
+	await f4.controller.request("Paused before reduce.", "call-r1");
+	const idPrepared = f4.fold()?.identity?.handoffId;
+	ok(idPrepared);
+	await f4.controller.pause();
+	strictEqual(f4.fold()?.phase, "paused");
+	await rejects(
+		f4.controller.request("Blocked after prepare pause.", "call-r2"),
+		new RegExp(`${idPrepared}.*/context recover ${idPrepared} reduce`),
+	);
+
+	// Exhausted reduction attempts must not suggest `/context recover ... reduce` (which would fail).
+	const f5 = fixture();
+	f5.setReduction(async () => {
+		throw new Error("summary failed");
+	});
+	await f5.controller.request("Exhaust attempts.", "call-e1");
+	f5.receipt("call-e1");
+	await rejects(f5.controller.settle(), /summary failed/);
+	const idExhausted = f5.fold()?.identity?.handoffId;
+	ok(idExhausted);
+	await rejects(f5.controller.recover(idExhausted, "reduce"), /summary failed/);
+	await rejects(f5.controller.request("Blocked after attempts exhausted.", "call-e2"), (err: unknown) => {
+		const msg = err instanceof Error ? err.message : String(err);
+		return msg.includes(idExhausted) && !msg.includes("/context recover") && /no recovery action remains/i.test(msg);
+	});
 });
