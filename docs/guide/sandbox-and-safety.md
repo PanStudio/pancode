@@ -36,10 +36,14 @@ acceptance. A short floor still blocks wiping `/`, your home directory or a
 system tree, formatting disks, fork bombs, and writes into PanCode's own
 settings, user `mcp.yaml`, `hooks.yaml`, user `PANCODE.md` handbook, credentials
 and workspace trust records, as well as shell calls that run mutating PanCode
-CLI commands (such as `configure`, `config set|unset|trust`, `interop adopt -y`,
+CLI commands (such as `configure`, `config set|unset|trust|import`, `interop adopt -y`,
 `fleet nodes`, `verifiers ... -y`, `doctor --fix`, `programs` and `upgrade`).
 The floor also reads the shell scripts a command runs by path, through `exec`
-or with `source`. Operator-only settings confirmations (`configure_pancode`,
+or with `source`. It recognizes literal and brace-expanded spellings only. A
+spelling assembled at run time, such as one built from a variable, piped into
+a second shell, run through an interpreter, matched by an extglob pattern or
+reached through a link the same command plants, is stopped only by the
+sandbox, and unconfined yolo runs without one. Operator-only settings confirmations (`configure_pancode`,
 project `.pancode/{settings*.yaml,mcp.yaml,hooks*.yaml}` edits, hub mutations
 and MCP skill approvals) still ask you on an approval card at both `default`
 and `yolo` (auto-denying if unanswered) and are denied for workers. A change
@@ -57,15 +61,24 @@ for the full comparison.
 
 At `default`, and at contained yolo, the main session's `bash`, `run_script`
 and command-running `verify` calls run inside the sandbox. A contained command
-can read the filesystem, reach the network through PanCode's egress proxy (see
+can read the filesystem (`safety.homeReads`, below, can hide your home),
+reach the network through PanCode's egress proxy (see
 [Shell network](#shell-network)) and write only to:
 
 - the workspace;
 - the scratch roots: the temp directories (`$TMPDIR`, `/tmp`, `/var/tmp`, and
   `/var/folders` on macOS) and any directory listed in `safety.scratchRoots`;
-- a private tool cache that `XDG_CACHE_HOME`, `npm_config_cache`,
-  `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`,
-  `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR` point at;
+- a private tool cache that `XDG_CACHE_HOME`, `COREPACK_HOME`,
+  `npm_config_cache`, `BUN_INSTALL_CACHE_DIR`, `PIP_CACHE_DIR`,
+  `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, `JUPYTER_CONFIG_DIR`,
+  `IPYTHONDIR` and `MPLCONFIGDIR` point at. `PNPM_HOME` and pnpm's store go
+  there too, unless you set a store directory or your `PNPM_HOME` is already
+  writable. With the session's egress `off`, `COREPACK_HOME` instead points at
+  your existing Corepack cache, read-only, when that directory does not hold
+  your home and does not overlap the workspace or another writable root.
+  `safety.sandboxCacheMaxGiB` (default `4`, `0` for no
+  cap) bounds the cache: once a day at startup and on `pancode doctor --fix`,
+  its least recently used tool directories are removed until it fits;
 - the repository's git directories, so `git commit`, `fetch` and `checkout`
   work.
 
@@ -80,7 +93,9 @@ stay read-only in every writable root, present or absent: `.vscode`, `.idea`,
 `.cursor`, `.zed`, `.devcontainer`, `.husky`, `.claude`, `.codex`, `.gemini`,
 `.envrc`, `.mcp.json`, `.gitmodules`, `.gitconfig` and `.ripgreprc`, and the
 shell startup files such as `.bashrc` and `.profile` when your home directory
-is a writable root. A shell command that edits one needs `unsandboxed: true`,
+is a writable root. Because `~/.npmrc` is masked, npm and pnpm get a stand-in
+user config through `NPM_CONFIG_USERCONFIG` unless you set
+`npm_config_userconfig` yourself. A shell command that edits one needs `unsandboxed: true`,
 `unsandboxed_reason` and your approval; a typed `write`, `edit` or `artifact`
 call targeting the same paths goes straight to the operator approval card
 (never silent, never the safety judge), and headless runs and dispatched
@@ -93,7 +108,8 @@ says what is missing, and `required` treats it as no sandbox.
 
 ## What the sandbox hides
 
-A contained command can read the rest of the filesystem, but the known
+A contained command can read the rest of the filesystem, unless
+`safety.homeReads` is `listed`, but the known
 credential paths and value shapes are masked. Hidden are, among others:
 
 - SSH and GPG keys, the SSH agent, and Kerberos ticket caches;
@@ -203,7 +219,8 @@ Once a question lapses with no key pressed since, later questions wait at most
 - `required`: workers' commands are refused on a host without a sandbox, and a
   partial sandbox counts as none. The main session at
   `default` still runs uncontained, with the approval rails, on a host without
-  a sandbox.
+  a sandbox. Contained yolo does what `default` does; unconfined yolo runs
+  commands unsandboxed whatever `safety.sandbox` says.
 - `off`: never sandbox. More commands then ask first.
 
 Other user settings:
@@ -211,6 +228,21 @@ Other user settings:
 - `safety.scratchRoots`: absolute directories a contained command and the
   file tools may write without asking, such as `/scratch/$USER` on a cluster.
 - `safety.sandboxPassEnv`: variable names to keep in the sandbox.
+- `safety.homeReads.main` and `safety.homeReads.workers`: `open` (the default)
+  lets sandboxed commands read your whole home; `listed` hides your home, and
+  on WSL2 the Windows drives, and shows back read-only only the roots the
+  sandbox already admits, PanCode's own files, the paths in
+  `safety.homeReads.roots` and the installs named in
+  `safety.homeReads.toolchains` (`nvm`, `pyenv`, `rustup`, `cargo`, `go`,
+  `uv`). A command is not run when the workspace or a listed root contains
+  your whole home, or when its working directory would be hidden. A project
+  can only move a mode to `listed`.
+- `safety.confine`: host-launched integrations to run in the sandbox. See
+  [What the sandbox does not cover](#what-the-sandbox-does-not-cover).
+- `safety.workerIsolation`: `children` (the default) sandboxes a native
+  worker's commands. `process` also routes the worker's model calls through
+  this host, so the worker holds no provider credential, and refuses SDK, CLI,
+  ACP, SSH and other launches that cannot work that way.
 - `safety.judge.environment`, `allow` and `deny`: facts and rules for the
   judge in your own words. See
   [Telling the safety judge about your environment](commands-and-modes.md#telling-the-safety-judge-about-your-environment).
@@ -353,6 +385,12 @@ says otherwise, whatever web tools the worker holds; an MCP server it starts
 reaches the network only with its own grant
 (`pancode mcp trust <id> --network`). Ordinary asks go to the same safety
 judge by default, and a worker cannot raise its own level.
+
+A read-only worker's `verify` of a declared project check runs inside its
+read-only sandbox without asking, except for `build` checks and catalog
+browser or reproduce checks. Its arguments may be plain paths or words, or a
+single-token numeric option such as `--test-timeout=120000`; `--inspect*`,
+`--debug*` and every other option shape still ask.
 See [Workers at each level](../architecture/safety-model.md#workers-at-each-level).
 
 ## What the sandbox does not cover
@@ -363,14 +401,26 @@ your own operating-system permissions:
 
 - typed tools such as `write`, `edit` and `artifact`, which run inside
   PanCode under their own path and admission rules;
-- the MCP servers the main session starts. A server's `read` class is your
-  classification, not proof of what the server does;
+- the MCP servers the main session starts, unless `safety.confine` names
+  `mcp:<id>`. A server's `read` class is your classification, not proof of
+  what the server does;
 - the commands a project's `.pancode/hooks.yaml` and
-  `.pancode/hooks.local.yaml` declare;
-- git hooks run by the typed `git` tool or by a command outside the sandbox;
+  `.pancode/hooks.local.yaml` and extension hooks declare, unless
+  `safety.confine` names `hooks`. Your own user `hooks.yaml` always runs on
+  the host;
+- git hooks run by the typed `git` tool, unless `safety.confine` names `git`,
+  and git hooks run by a command outside the sandbox;
+- scheduled job commands, unless `safety.confine` names `jobs`, and an
+  extension's own programs, unless it names `extension:<id>`;
 - external coding agents, which apply their own policy. For a read-only run
   PanCode admits only the runtimes it mediates or that confine themselves,
   such as `codex-cli`, which starts with `--sandbox read-only`.
+
+An integration that `safety.confine` names runs in the main-session sandbox
+with network off (an MCP server keeps the network its trust grants, such as
+`pancode mcp trust <id> --allow <host:port>`), and on a host with no sandbox
+backend it does not start. Any other one runs on the host, labelled
+`unconfined`. A project can only add entries.
 
 An api 2 extension runs inside the sandbox when the host has a backend, and
 under Node permission flags alone when it has none. Provider calls send only

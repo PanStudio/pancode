@@ -237,7 +237,10 @@ workspace script named like a client (`./sbatch`, `bin/ssh`) is not one and
 stays inside the sandbox.
 `/loop --command` and job poll commands get the environment `bash` gets, with
 credentials scrubbed and `safety.sandboxPassEnv` honored, and a failing poll
-shows its first stderr line. With the sandbox active, `pancode doctor` adds a
+shows its first stderr line. When `safety.confine` names `jobs`, job commands
+run inside the sandbox with network off, where a scheduler client cannot reach
+its daemon's socket, so leave `jobs` out of that list for a job that polls
+the scheduler. With the sandbox active, `pancode doctor` adds a
 `scheduler commands` row when a scheduler client is on `PATH`.
 
 ## Shared login nodes
@@ -276,6 +279,12 @@ home is on.
   container its own `PANCODE_HOME`, or run it without `--pid` and
   `--containall` (the Apptainer default shares the host's pid namespace,
   which needs nothing).
+- **Workers on other nodes.** To run dispatched workers on another login
+  node or a workstation reachable over key-based SSH, register it with
+  `pancode fleet nodes setup <id> --host <host>`; see
+  [Node setup](fleet-dispatch.md#node-setup). A node that reports no OS
+  sandbox refuses native workers unless its `fleet.nodes` entry sets
+  `allowUnsandboxed: true` in your user settings.
 
 ## Airgapped and mirrored sites
 
