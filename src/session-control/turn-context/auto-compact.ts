@@ -113,7 +113,7 @@ export interface AutoCompactPass {
 	preSummaryStageActed: boolean;
 	evictionSkipNotice: string | null;
 	rememberEmptyAutomaticAttempt: () => void;
-	operationCwd: string;
+	ownershipChanged: () => boolean;
 	skipUnpaidNoChangeRecord: () => void;
 }
 
@@ -528,7 +528,7 @@ export function createTurnContextAutoCompact(
 			preSummaryStageActed,
 			evictionSkipNotice,
 			rememberEmptyAutomaticAttempt,
-			operationCwd,
+			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		});
 	};
@@ -584,7 +584,7 @@ export function createAutoCompactSummary(
 			decision,
 			preSummaryStageActed,
 			rememberEmptyAutomaticAttempt,
-			operationCwd,
+			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		} = pass;
 		let { evictionSkipNotice } = pass;
@@ -892,12 +892,7 @@ export function createAutoCompactSummary(
 				...(recordId !== undefined ? { recordId } : {}),
 			});
 		}
-		if (
-			originSession !== deps.session?.current()?.id ||
-			originNavigation !== shared.navigationEpoch ||
-			operationCwd !== process.cwd()
-		)
-			throw new Error("Context ownership changed during compaction.");
+		if (ownershipChanged()) throw new Error("Context ownership changed during compaction.");
 		// The summarizer checks the signal before it saves, so a summary in hand is already on disk. A stop arriving now
 		// would report `cancelled` over a changed context and leave the runtime replaying the old history (J2-F04).
 		if (result === null || result.summary.length === 0) summarySignal?.throwIfAborted();
