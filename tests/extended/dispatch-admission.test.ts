@@ -41,7 +41,7 @@ import {
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
 import type { FleetRunLauncher, FleetRunLaunchInput } from "../../src/domains/dispatch/fleet-run-launcher.js";
-import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
+import { compileFleetRunPreview, fleetRouteResolver } from "../../src/domains/dispatch/fleet-run-preview.js";
 import {
 	isBoundedGateRolePrompt,
 	REVIEWER_GATE_PROMPT,
@@ -851,16 +851,26 @@ describe("dispatch admission boundary", () => {
 				} as unknown as FleetRunLauncher,
 				workspaceRoot: () => root,
 				detachable: true,
-				preview: (name, vars) =>
+				preview: (name, vars, intent) =>
 					compileFleetRunPreview({
 						workspaceRoot: root,
 						name,
 						vars,
+						...(intent !== undefined ? { intent } : {}),
 						getAgentSpec: (id) => agents.getSpec(id),
 						roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
+						// The request a step's route preflight sends, which is the one its run sends.
+						resolveRoute: fleetRouteResolver(
+							(request) => {
+								previewed.push(request);
+								return null as never;
+							},
+							agentRoleFactsResolver((id) => agents.getSpec(id)),
+						),
 						load: () => ({ playbook: book, commands: null }),
 					}),
 			};
+			const previewed: DispatchRequest[] = [];
 			let autonomy: AutonomyLevel = "default";
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => autonomy });
 			registry.register(
@@ -922,6 +932,29 @@ describe("dispatch admission boundary", () => {
 			autonomy = "yolo";
 			ok((await call({})).kind === "ok");
 			deepStrictEqual([asks.length, launched.length], [3, 2]);
+
+			// The call's intent is every step's declared scope, sealed with the plan, so no step reads its scope out of
+			// the task prose. The playbook keeps its own write boundary, checks and outputs: write roots arrive as scope
+			// and a named check is refused.
+			const scoped = (intent: Record<string, unknown>, playbook: Record<string, unknown> = {}) =>
+				registry.invoke({
+					tool: "dispatch",
+					args: { playbook: { name: "survey", vars: { task: "the parser" }, ...playbook }, intent },
+				});
+			strictEqual(previewed.at(-1)?.intent, undefined);
+			ok((await scoped({ read_roots: ["docs"], write_roots: ["src"], relevant_paths: ["src/parser"] })).kind === "ok");
+			deepStrictEqual(launched[2]?.preview.intent?.writeRoots, ["src"]);
+			const sent = previewed.at(-1)?.intent;
+			deepStrictEqual([sent?.readRoots, sent?.writeRoots, sent?.relevantPaths], [["docs"], [], ["src", "src/parser"]]);
+			match(JSON.stringify(await scoped({ verification: [{ check: "test" }] })), /so omit verification/u);
+			strictEqual(launched.length, 3);
+			// An intent naming no path leaves the step its inferred scope: an empty declaration would switch inference off.
+			ok((await scoped({ verification: [] })).kind === "ok");
+			strictEqual(previewed.at(-1)?.intent, undefined);
+			// The intent is part of the card, so a preview's start call names it.
+			const shown = await scoped({ read_roots: ["docs"] }, { preview: true });
+			ok(shown.kind === "ok" && shown.result.kind === "ok");
+			match(shown.result.output, /\) and this call's intent;/u);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			await bundle.extension.stop?.();
@@ -1930,6 +1963,29 @@ describe("dispatch admission boundary", () => {
 				const { request, notices } = normalized(task);
 				deepStrictEqual(notices, [], task);
 				throws(() => resolveDispatchPathScope(request), /scope_path_absolute/u);
+			}
+			// A rule sentence names the path it forbids, which the run does not read, so it refuses nothing (318). The negation
+			// must govern the token: a clause break, a newline, another token or a word that hands the path back as a target
+			// between them keeps it refused.
+			for (const task of [
+				"fix paper/method.md. Never write /tmp, never push",
+				"Do not touch `/etc/passwd`; fix paper/method.md",
+				"fix paper/method.md; never at a literal `/tmp/...` path, don’t write C:\\Temp",
+			]) {
+				deepStrictEqual(resolveDispatchPathScope(normalized(task).request).workingContextPaths, ["paper/method.md"], task);
+			}
+			for (const [task, token] of [
+				["Never write /tmp; write scratch under /var/scratch", "/var/scratch"],
+				["do not stop: read /etc/x", "/etc/x"],
+				["never push\n/etc/x is the target", "/etc/x"],
+				["not only /etc/a but /etc/b", "/etc/a"],
+				["not only C:\\a but D:\\b", "C:\\a"],
+				["Never write outside /var/out", "/var/out"],
+				["Don't forget to read /etc/x", "/etc/x"],
+				["never land without reading /etc/x", "/etc/x"],
+				["never read ~/.x and write /etc/y", "/etc/y"],
+			] as const) {
+				throws(() => resolveDispatchPathScope(normalized(task).request), { code: "scope_path_absolute", token }, task);
 			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });

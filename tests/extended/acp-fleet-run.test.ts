@@ -25,6 +25,7 @@ import {
 	compileFleetRunPreview,
 	type FleetRunPreview,
 } from "../../src/domains/dispatch/index.js";
+import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
 import type { FleetRunRecord } from "../../src/domains/dispatch/state.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -321,6 +322,15 @@ test("a resume id compiles the replayed prefix into every surface's approval", a
 		ok(projected.status === "ready");
 		deepStrictEqual(projected.resume, { fromRunId: "fleet-0123456789ab", replayed: ["survey"] });
 		ok(Value.Check(AcpFleetPreviewSchema, projected), "the wire schema carries the replayed prefix");
+		// A resume runs on the scope its run's caller declared (dispatch playbook intent), sealed into the approval.
+		const scope = declaredScopeIntent({ readRoots: ["docs"] });
+		const prior = records.get("fleet-0123456789ab");
+		ok(scope.ok && prior);
+		prior.intent = scope.intent;
+		const scoped = compile({ site: "plot-7" }, "fleet-0123456789ab");
+		ok(scoped.ok);
+		deepStrictEqual(scoped.preview.intent, scope.intent);
+		notStrictEqual(scoped.preview.planHash, resumed.preview.planHash);
 		const drifted = compile({ site: "plot-8" }, "fleet-0123456789ab");
 		ok(!drifted.ok);
 		deepStrictEqual(drifted.diagnostics, ["resume run 'fleet-0123456789ab' used different --var values"]);

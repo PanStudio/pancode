@@ -83,13 +83,12 @@ export async function runFleetAgentStep(
 	// playbook's own paths into project-rule selection and worker context,
 	// where prose tokens scraped from the rendered prompt were standing in for
 	// a declaration the playbook had already made.
-	const stepIntent = fleetStepIntent(step.writes);
 	const request: DispatchRequest = {
 		agentId: step.agentId,
 		executionRole: step.executionRole,
 		task: step.task,
 		cwd: workspaceRoot,
-		...(stepIntent === null ? {} : { intent: stepIntent }),
+		...fleetStepIntent(step.writes, input.intent),
 		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 		predecessorHandoffs: handoffs,
 		...stepRequestOrigin(input),

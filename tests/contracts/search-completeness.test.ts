@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -621,6 +622,19 @@ test("diagnostic and retained stderr caps preserve UTF-8 code-point boundaries",
 		assert.equal(Buffer.byteLength(lines[0] ?? ""), SEARCH_STDERR_CAP_BYTES);
 		assert.equal(decoder.oversizedLines, 0);
 	}
+});
+
+test("concurrent searches plan and start in separate loop turns, in call order, so a heartbeat fires between plans", async () => {
+	const spawned = mock.method(childProcess, "spawn");
+	syncBuiltinESMExports();
+	const searches = ["1", "2"].map((code) => spawnLineStream(process.execPath, ["-e", code], { onLine() {} }));
+	assert.equal(spawned.mock.callCount(), 0);
+	assert.equal(await new Promise((resolve) => setImmediate(() => resolve(spawned.mock.callCount()))), 1);
+	await Promise.all(searches);
+	assert.deepEqual(
+		spawned.mock.calls.map((call) => call.arguments[1]?.at(-1)),
+		["1", "2"],
+	);
 });
 
 test("grep reports the file lines it showed so a worker can ground a citation in them", async () => {
