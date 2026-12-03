@@ -70,6 +70,7 @@ import {
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
 import { protectedInside } from "./worker-policy.js";
 import {
+	hostCorepackHome,
 	pancodeConfigDirMask,
 	physicalSandboxPath,
 	privateHomeCacheMask,
@@ -810,6 +811,7 @@ function mainSandboxCacheEnv(
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
 	policy?: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	corepackHome?: string,
 ): Record<string, string> {
 	const pnpmHome = env.PNPM_HOME;
 	const storeChosen =
@@ -819,6 +821,7 @@ function mainSandboxCacheEnv(
 	const home = path.join(cache, "pnpm");
 	return {
 		XDG_CACHE_HOME: cache,
+		...(corepackHome !== undefined ? { COREPACK_HOME: corepackHome } : {}),
 		npm_config_cache: path.join(cache, "npm"),
 		BUN_INSTALL_CACHE_DIR: path.join(cache, "bun"),
 		...(storeChosen ? {} : { PNPM_HOME: home, pnpm_config_store_dir: path.join(home, "store") }),
@@ -1108,6 +1111,7 @@ export function mainSandboxInvocationSpec(
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
 	tmpBind?: string,
+	corepackHome?: string,
 ): SandboxInvocationSpec {
 	return {
 		command,
@@ -1126,6 +1130,7 @@ export function mainSandboxInvocationSpec(
 						TMP: "/tmp",
 						TEMP: "/tmp",
 						XDG_CACHE_HOME: "/tmp/cache",
+						...(corepackHome !== undefined ? { COREPACK_HOME: corepackHome } : {}),
 						UV_CACHE_DIR: "/tmp/uv-cache",
 						PIP_CACHE_DIR: "/tmp/pip-cache",
 						npm_config_cache: "/tmp/npm-cache",
@@ -1137,7 +1142,7 @@ export function mainSandboxInvocationSpec(
 					...(tmpBind !== undefined ? { tmpBind } : {}),
 					...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
 					...(policy.sandboxCache !== undefined
-						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy) }
+						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy, corepackHome) }
 						: {}),
 				}),
 	};
@@ -1387,11 +1392,12 @@ function planMainSandboxLaunch(
 			message: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
 		};
 	}
+	const corepackHome = hostCorepackHome();
 	const npmUserConfig =
 		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
 			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
 			: undefined;
-	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig);
+	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig, corepackHome);
 	if (homeReads instanceof Error) return { kind: "refused", message: `sandbox: ${homeReads.message}` };
 	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
 	// run writes only its own fresh scratch directory, which no editor opens.
@@ -1412,18 +1418,29 @@ function planMainSandboxLaunch(
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
 					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
-					revealReadOnly: npmUserConfig !== undefined ? [npmUserConfig] : [],
+					revealReadOnly: [
+						...(npmUserConfig !== undefined ? [npmUserConfig] : []),
+						...(corepackHome !== undefined ? [corepackHome] : []),
+					],
 				})
 			: null;
 	const base: SandboxInvocationSpec = {
 		...mainSandboxInvocationSpec(
-			{ ...physicalPolicy, readOnlyPaths: [...physicalPolicy.readOnlyPaths, ...startup.readOnlyPaths] },
+			{
+				...physicalPolicy,
+				readOnlyPaths: [
+					...physicalPolicy.readOnlyPaths,
+					...startup.readOnlyPaths,
+					...(corepackHome !== undefined ? [corepackHome] : []),
+				],
+			},
 			command,
 			physicalSandboxPath(cwd),
 			[...aliased, ...startup.masks, ...(homeReads?.masks ?? []), ...(homeCacheMask !== null ? [homeCacheMask] : [])],
 			npmUserConfig,
 			process.env,
 			tmpBind,
+			corepackHome,
 		),
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
@@ -1481,11 +1498,15 @@ function mainHomeReadPlan(
 	cwd: string,
 	backend: SandboxBackend,
 	npmUserConfig: string | undefined,
+	corepackHome: string | undefined,
 ): HomeReadPlan | Error | undefined {
 	if (policy.homeReads === undefined) return undefined;
 	const workspace = policy.secretRoots.workspace;
 	const readGitDirs = policy.readOnly === true ? (mainSandboxGitLayout(workspace)?.mountDirs ?? []) : [];
-	const ownFiles = npmUserConfig !== undefined ? [npmUserConfig] : [];
+	const ownFiles = [
+		...(npmUserConfig !== undefined ? [npmUserConfig] : []),
+		...(corepackHome !== undefined ? [corepackHome] : []),
+	];
 	return planHomeReads({
 		list: policy.homeReads,
 		backend,
