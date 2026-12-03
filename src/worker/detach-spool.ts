@@ -350,9 +350,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 	try {
 		assertOwnedSpoolDir(paths.dir);
 		meta = readMeta(paths.meta);
-	} catch {
-		// Missing, non-directory, or foreign-owned spool dir leaves meta null so the refusal below handles it uniformly.
-	}
+	} catch {}
 	if (meta === null) return refuse(`no spool found for run '${runId}'`);
 	if (!tokensMatch(token, meta.tokenSha256)) return refuse("invalid token");
 
