@@ -189,7 +189,7 @@ export async function measureSubmissionSelect(
 	});
 	return {
 		id: select.check.slice(0, 128),
-		status: measured.ok ? "passed" : "failed",
+		status: measured.ok ? "passed" : signal?.aborted ? "skipped" : "failed",
 		metric: select.metric,
 		direction: select.direction,
 		...(measured.ok ? { value: measured.value } : {}),
@@ -234,7 +234,6 @@ export async function submitFromSeat(
 	const runId = seat.run ?? seat.attempt;
 	// Capture exposure cursor before snapshotting/measuring so entries posted during measurement cannot count as exposed.
 	const seen = seat.confirmedCursor?.();
-	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
 	const snapshot = await captureCommitSnapshotAsync(worktree.path, `pancode mid-run submission ${runId}`);
 	const facts = await submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {

@@ -771,7 +771,7 @@ export async function runDispatchTool(
 				snapshot,
 				resolvedPlan,
 				autonomy,
-				timeoutMs,
+				timeoutMs: effectiveTimeoutMs,
 				deadlineAt,
 				signal: options?.signal,
 				gateTelemetry,
@@ -839,8 +839,27 @@ export async function runDispatchTool(
 			} else {
 				const batch =
 					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId, envelope, select)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId, envelope, select);
+						? await runWriterLimitedBatch(
+								deps,
+								requests,
+								effectiveTimeoutMs,
+								options?.signal,
+								sessionId,
+								envelope,
+								select,
+								deadlineAt,
+							)
+						: await runBatch(
+								deps,
+								requests,
+								effectiveTimeoutMs,
+								options?.signal,
+								background,
+								sessionId,
+								envelope,
+								select,
+								deadlineAt,
+							);
 				({ runs, board, envelope: envelopeSummary } = batch);
 			}
 			runs = await withNotRetried(deps, runs);

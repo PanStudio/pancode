@@ -1435,4 +1435,35 @@ describe("S3a submission derivation classifier", () => {
 		].join("\n");
 		assert.notEqual(digestSubmissionDiff(wsA).patch, digestSubmissionDiff(wsB).patch);
 	});
+
+	it("submissionGitFacts distinguishes CRLF vs LF and distinct non-UTF-8 bytes verbatim", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "f.txt"), Buffer.from("base\n"));
+		runGit(["add", "f.txt"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+
+		const commitBytes = (content: Buffer, name: string): string => {
+			runGit(["checkout", "-q", "--detach", base]);
+			writeFileSync(path.join(repo, "f.txt"), content);
+			runGit(["add", "f.txt"]);
+			runGit(["commit", "-q", "-m", name]);
+			return runGit(["rev-parse", "HEAD"]);
+		};
+		const lf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\n"), "lf"));
+		const crlf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\r\n"), "crlf"));
+		assert.ok(lf !== null && crlf !== null);
+		assert.notEqual(lf.patch, crlf.patch);
+		assert.notDeepEqual(lf.hunks, crlf.hunks);
+
+		const bE9 = await submissionGitFacts(repo, base, commitBytes(Buffer.from([0x61, 0xe9, 0x0a]), "e9"));
+		const bE8 = await submissionGitFacts(repo, base, commitBytes(Buffer.from([0x61, 0xe8, 0x0a]), "e8"));
+		assert.ok(bE9 !== null && bE8 !== null);
+		assert.notEqual(bE9.patch, bE8.patch);
+		assert.notDeepEqual(bE9.hunks, bE8.hunks);
+	});
 });

@@ -469,28 +469,19 @@ async function recordBatchWorktreeSubmissions(
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {
-				if (measureSignal?.aborted) {
-					check = {
-						id: select.check.slice(0, 128),
-						status: "skipped",
-						metric: select.metric,
-						direction: select.direction,
-					};
-				} else {
-					let settings = settingsByRoot.get(gitCwd);
-					if (settings === undefined) {
-						settings = readLayeredSettings(gitCwd).settings;
-						settingsByRoot.set(gitCwd, settings);
-					}
-					check = await measureSubmissionSelect({
-						root: gitCwd,
-						select,
-						commit,
-						baseline: base,
-						settings,
-						...(measureSignal === undefined ? {} : { signal: measureSignal }),
-					});
+				let settings = settingsByRoot.get(gitCwd);
+				if (settings === undefined) {
+					settings = readLayeredSettings(gitCwd).settings;
+					settingsByRoot.set(gitCwd, settings);
 				}
+				check = await measureSubmissionSelect({
+					root: gitCwd,
+					select,
+					commit,
+					baseline: base,
+					settings,
+					...(measureSignal === undefined ? {} : { signal: measureSignal }),
+				});
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
@@ -576,6 +567,7 @@ export async function runBatch(
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
 	select?: DispatchSelectRule,
+	deadlineAt?: number,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
@@ -658,7 +650,7 @@ export async function runBatch(
 			runs,
 			select,
 			signal,
-			effectiveMs === undefined ? undefined : startedAtMs + effectiveMs,
+			deadlineAt ?? (effectiveMs === undefined ? undefined : startedAtMs + effectiveMs),
 		);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
@@ -685,6 +677,7 @@ export async function runWriterLimitedBatch(
 	sessionId: string | null | undefined,
 	envelope?: DispatchEnvelopeSettings,
 	select?: DispatchSelectRule,
+	deadlineAt?: number,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
@@ -735,7 +728,7 @@ export async function runWriterLimitedBatch(
 			runs,
 			select,
 			signal,
-			effectiveMs === undefined ? undefined : startedAtMs + effectiveMs,
+			deadlineAt ?? (effectiveMs === undefined ? undefined : startedAtMs + effectiveMs),
 		);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {

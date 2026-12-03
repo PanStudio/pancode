@@ -87,11 +87,7 @@ function captureCommitSnapshot(cwd: string, message: string, ref?: string): Work
 }
 
 /** Async variant of {@link captureCommitSnapshot} so mid-run submits do not block the orchestrator event loop. */
-export async function captureCommitSnapshotAsync(
-	cwd: string,
-	message: string,
-	ref?: string,
-): Promise<WorkspaceCommitSnapshot> {
+export async function captureCommitSnapshotAsync(cwd: string, message: string): Promise<WorkspaceCommitSnapshot> {
 	const directory = await mkdtemp(join(tmpdir(), "pancode-checkpoint-index-"));
 	const env = checkpointEnv(directory);
 	const config = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
@@ -105,15 +101,6 @@ export async function captureCommitSnapshotAsync(
 			})
 		).stdout.trim();
 	try {
-		if (ref !== undefined) {
-			try {
-				const existing = await git(["rev-parse", "--verify", `${ref}^{commit}`]);
-				const existingTree = await git(["rev-parse", "--verify", `${existing}^{tree}`]);
-				return { commit: existing, tree: existingTree };
-			} catch {
-				/* First capture owns this immutable reference. */
-			}
-		}
 		// A repository with no commits checkpoints as a parentless commit from an
 		// empty index rather than failing on rev-parse (D4).
 		let head: string | null;
@@ -134,7 +121,6 @@ export async function captureCommitSnapshotAsync(
 			"-m",
 			message,
 		]);
-		if (ref !== undefined) await git(["update-ref", ref, commit, ""]);
 		return { commit, tree };
 	} finally {
 		await rm(directory, { recursive: true, force: true });

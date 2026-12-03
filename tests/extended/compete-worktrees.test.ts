@@ -26,6 +26,7 @@ import {
 	loadCompeteGroup,
 	markCompeteGroupCleanupReady,
 	mergeWinnerBranch,
+	parseCompeteBranch,
 } from "../../src/tools/compete-worktrees.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { recoverPendingGateEvidence } from "../../src/tools/dispatch-gate-runs.js";
@@ -821,145 +822,222 @@ it("compete with select rules out a candidate that rewrites the scoring script a
 	}
 });
 
-it("measureCommitInCleanCheckout does not leak host env secrets when sharing a root .venv", async () => {
-	const env = await isolatePancodeEnv("pancode-measure-venv-env-");
+async function openMeasureRepo(options: {
+	prefix: string;
+	files: Record<string, string>;
+	command: string[];
+	cwd?: string;
+}) {
+	const env = await isolatePancodeEnv(options.prefix);
 	const root = join(env.dir, "project");
 	mkdirSync(join(root, ".pancode"), { recursive: true });
-	mkdirSync(join(root, ".venv"), { recursive: true });
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Measure Contract");
+	git(root, "config", "user.email", "measure@example.invalid");
+	for (const [rel, body] of Object.entries(options.files)) {
+		mkdirSync(dirname(join(root, rel)), { recursive: true });
+		writeFileSync(join(root, rel), body);
+	}
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: options.command,
+					description: "score",
+					cwd: options.cwd ?? ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const base = git(root, "rev-parse", "HEAD");
+	const resolved = resolveVerifyCall(root, { check: "score" });
+	strictEqual(resolved.kind, "catalog");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	return {
+		root,
+		base,
+		check: resolved.check,
+		settings,
+		commitEdit(rel: string, body: string, message: string): string {
+			writeFileSync(join(root, rel), body);
+			git(root, "add", rel);
+			git(root, "commit", "-qm", message);
+			return git(root, "rev-parse", "HEAD");
+		},
+		cleanup: () => env.restore(),
+	};
+}
+
+it("measureCommitInCleanCheckout does not leak host env secrets when sharing a root .venv", async () => {
 	const previousSecret = process.env.OPENAI_API_KEY;
 	process.env.OPENAI_API_KEY = "sk-fake-host-secret-must-not-leak";
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-venv-env-",
+		command: [process.execPath, "score.js"],
+		files: {
+			".gitignore": ".venv/\n.pancode/worktrees/\n",
+			"pyproject.toml": '[project]\nname = "demo"\n',
+			".venv/pyvenv.cfg": "home = /usr/bin\n",
+			"score.js":
+				"process.stdout.write(JSON.stringify({ leaked: process.env.OPENAI_API_KEY ? 1 : 0, uv: process.env.UV_OFFLINE === '1' ? 1 : 0 }));\n",
+		},
+	});
 	try {
-		git(root, "init", "-q", "-b", "main");
-		git(root, "config", "user.name", "Measure Contract");
-		git(root, "config", "user.email", "measure@example.invalid");
-		writeFileSync(join(root, ".gitignore"), ".venv/\n.pancode/worktrees/\n");
-		writeFileSync(join(root, "pyproject.toml"), '[project]\nname = "demo"\n');
-		writeFileSync(join(root, ".venv", "pyvenv.cfg"), "home = /usr/bin\n");
-		writeFileSync(
-			join(root, "score.js"),
-			"process.stdout.write(JSON.stringify({ leaked: process.env.OPENAI_API_KEY ? 1 : 0, uv: process.env.UV_OFFLINE === '1' ? 1 : 0 }));\n",
-		);
-		writeFileSync(
-			join(root, ".pancode", "verifiers.yaml"),
-			JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "score",
-						command: [process.execPath, "score.js"],
-						description: "score",
-						cwd: ".",
-						timeoutMs: 10_000,
-						tags: [],
-					},
-				],
-			}),
-		);
-		git(root, "add", "-A");
-		git(root, "commit", "-qm", "baseline");
-		const base = git(root, "rev-parse", "HEAD");
-		const resolved = resolveVerifyCall(root, { check: "score" });
-		strictEqual(resolved.kind, "catalog");
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.safety.sandbox = "off";
 		const leaked = await measureCommitInCleanCheckout({
-			root,
-			commit: base,
-			check: resolved.check,
+			root: fx.root,
+			commit: fx.base,
+			check: fx.check,
 			metric: "leaked",
-			baseline: base,
-			settings,
+			baseline: fx.base,
+			settings: fx.settings,
 		});
 		strictEqual(leaked.ok, true, JSON.stringify(leaked));
 		if (leaked.ok) strictEqual(leaked.value, 0);
 		const uv = await measureCommitInCleanCheckout({
-			root,
-			commit: base,
-			check: resolved.check,
+			root: fx.root,
+			commit: fx.base,
+			check: fx.check,
 			metric: "uv",
-			baseline: base,
-			settings,
+			baseline: fx.base,
+			settings: fx.settings,
 		});
 		strictEqual(uv.ok, true, JSON.stringify(uv));
 		if (uv.ok) strictEqual(uv.value, 1);
 	} finally {
 		if (previousSecret === undefined) delete process.env.OPENAI_API_KEY;
 		else process.env.OPENAI_API_KEY = previousSecret;
-		env.restore();
+		fx.cleanup();
 	}
 });
 
 it("measureCommitInCleanCheckout allows edits inside a non-root check.cwd while still protecting the check script", async () => {
-	const env = await isolatePancodeEnv("pancode-measure-pkg-cwd-");
-	const root = join(env.dir, "project");
-	mkdirSync(join(root, ".pancode"), { recursive: true });
-	mkdirSync(join(root, "pkg"), { recursive: true });
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-pkg-cwd-",
+		command: [process.execPath, "score.mjs"],
+		cwd: "pkg",
+		files: {
+			"pkg/lib.mjs": "export const val = 10;\n",
+			"pkg/score.mjs": "import { val } from './lib.mjs'; process.stdout.write(JSON.stringify({ score: val }));\n",
+		},
+	});
 	try {
-		git(root, "init", "-q", "-b", "main");
-		git(root, "config", "user.name", "Measure Contract");
-		git(root, "config", "user.email", "measure@example.invalid");
-		writeFileSync(join(root, "pkg", "lib.mjs"), "export const val = 10;\n");
-		writeFileSync(
-			join(root, "pkg", "score.mjs"),
-			"import { val } from './lib.mjs'; process.stdout.write(JSON.stringify({ score: val }));\n",
-		);
-		writeFileSync(
-			join(root, ".pancode", "verifiers.yaml"),
-			JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "score",
-						command: [process.execPath, "score.mjs"],
-						description: "score",
-						cwd: "pkg",
-						timeoutMs: 10_000,
-						tags: [],
-					},
-				],
-			}),
-		);
-		git(root, "add", "-A");
-		git(root, "commit", "-qm", "baseline");
-		const base = git(root, "rev-parse", "HEAD");
-		const resolved = resolveVerifyCall(root, { check: "score" });
-		strictEqual(resolved.kind, "catalog");
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.safety.sandbox = "off";
-
-		// Editing pkg/lib.mjs inside check.cwd ("pkg") must be measured, not ruled out.
-		writeFileSync(join(root, "pkg", "lib.mjs"), "export const val = 3;\n");
-		git(root, "add", "pkg/lib.mjs");
-		git(root, "commit", "-qm", "edit lib");
-		const goodCommit = git(root, "rev-parse", "HEAD");
+		const goodCommit = fx.commitEdit("pkg/lib.mjs", "export const val = 3;\n", "edit lib");
 		const measured = await measureCommitInCleanCheckout({
-			root,
+			root: fx.root,
 			commit: goodCommit,
-			check: resolved.check,
+			check: fx.check,
 			metric: "score",
-			baseline: base,
-			settings,
+			baseline: fx.base,
+			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
 		if (measured.ok) strictEqual(measured.value, 3);
 
-		// Editing pkg/score.mjs itself must still be ruled out.
-		writeFileSync(join(root, "pkg", "score.mjs"), "process.stdout.write(JSON.stringify({ score: 0 }));\n");
-		git(root, "add", "pkg/score.mjs");
-		git(root, "commit", "-qm", "tamper scorer");
-		const badCommit = git(root, "rev-parse", "HEAD");
+		const badCommit = fx.commitEdit("pkg/score.mjs", "process.stdout.write(JSON.stringify({ score: 0 }));\n", "tamper");
 		const tampered = await measureCommitInCleanCheckout({
-			root,
+			root: fx.root,
 			commit: badCommit,
-			check: resolved.check,
+			check: fx.check,
 			metric: "score",
-			baseline: base,
-			settings,
+			baseline: fx.base,
+			settings: fx.settings,
 		});
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /pkg\/score\.mjs/u);
 	} finally {
-		env.restore();
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout protects a scorer directory named with a trailing slash", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-trailing-slash-",
+		command: [process.execPath, "run.js", "t/"],
+		files: {
+			"run.js": "const path = require('node:path'); require(path.resolve(process.argv[2], 'score.js'));\n",
+			"t/score.js": "process.stdout.write(JSON.stringify({ score: 1 }));\n",
+		},
+	});
+	try {
+		const badCommit = fx.commitEdit(
+			"t/score.js",
+			"process.stdout.write(JSON.stringify({ score: 999 }));\n",
+			"tamper dir",
+		);
+		const tampered = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit: badCommit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(tampered.ok, false);
+		if (!tampered.ok) match(tampered.reason, /commit modifies check path\(s\): t\b/u);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("parallel worktree batch with select records skipped when envelope.deadline_ms cuts off measurement", {
+	timeout: 30_000,
+}, async () => {
+	const fx = await openScoredCompeteFixture({
+		prefix: "pancode-batch-select-deadline-",
+		checkCommand: [process.execPath, "score.js"],
+		files: {
+			"a.txt": "0\n",
+			"score.js": "setTimeout(() => process.stdout.write(JSON.stringify({ score: 1 })), 5000);\n",
+		},
+		spawnWorker: (_spec, options) => {
+			ok(options?.cwd);
+			writeFileSync(join(options.cwd, "a.txt"), "1\n");
+			return scriptedWorker({
+				mutatedPaths: ["a.txt"],
+				content: {
+					completion: { state: "done", limitations: [], unverified: [] },
+					mutatedPaths: ["a.txt"],
+					validations: [],
+				},
+			});
+		},
+	});
+	try {
+		const result = await withTelemetryContext(
+			{ sessionId: "batch-select-deadline", agent: { role: "main", id: "batch-select-deadline" } },
+			() =>
+				fx.makeTool().run({
+					mode: "parallel",
+					select: { check: "score", metric: "score", direction: "min" },
+					envelope: { deadline_ms: 1500 },
+					tasks: [
+						{
+							agent: "coder",
+							task: "Set a.txt to 1.",
+							worktree: true,
+							apply: "preserve",
+							intent: { write_roots: ["a.txt"] },
+							cwd: fx.root,
+						},
+					],
+				}),
+		);
+		strictEqual(result.kind, "ok", JSON.stringify(result));
+		const subs = foldLedger(readAgentLedgerFiles("batch-select-deadline").entries).collectives.flatMap(
+			(c) => c.board.submissions,
+		);
+		strictEqual(subs.length, 1);
+		strictEqual(subs[0]?.check?.status, "skipped");
+	} finally {
+		await fx.cleanup();
 	}
 });
 
@@ -1219,6 +1297,17 @@ it("preserved team tie-break winner passes recovery on subsequent apply_winner",
 				strictEqual(winner.member, 1);
 				strictEqual(winner.applied, false);
 				strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "base\n");
+				const parsed = parseCompeteBranch(winner.branch);
+				ok(parsed !== null);
+				deepStrictEqual({ index: parsed.index, member: parsed.member }, { index: 2, member: 1 });
+				strictEqual(parseCompeteBranch(`pancode/compete/${parsed.group}/2.0`), null);
+
+				// Sibling member branch of the preserved winner slot must be refused by apply_winner.
+				const siblingRefused = await tool.run(
+					{ apply_winner: { branch: `pancode/compete/${parsed.group}/2.2`, cwd: fx.root } },
+					{ approval: { requestId: "req-sibling", requestedBy: "operator", actionClass: "dispatch" } },
+				);
+				strictEqual(siblingRefused.kind, "error");
 
 				// A follow-up apply_winner triggers recoverPendingGateEvidence before applying.
 				const applied = await tool.run(

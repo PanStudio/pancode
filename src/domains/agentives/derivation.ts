@@ -8,7 +8,7 @@
  * where `exposureSeq` is `e.seq` for mid-run submissions and `seq(e.end)` for settlement submissions) records cursor
  * exposure, never proof that the member read the entry. When `seen` is absent, no exposure or discovery class is claimed.
  */
-import { sha256Hex } from "../../core/hash.js";
+import { createHash } from "node:crypto";
 import { type BodyOf, SUBMISSION_MAX_HUNKS } from "../../lib/worker-wire/agentives.js";
 
 export type SubmissionRecord = Omit<BodyOf<"submission">, "kind"> & {
@@ -25,15 +25,15 @@ export interface DerivationSource {
 	seq: number;
 }
 
-export interface ClassifiedSubmission {
-	submission: SubmissionRecord;
-	/** Omitted when `submission.seen` is absent so no exposure or discovery class is claimed. */
-	classification?: DerivationClass;
-	/** Present when `classification === "derived"`: distinguishes claimed `builtOn` from a measured shared hunk. */
-	basis?: DerivationBasis;
-	/** Earliest verified submission that established `reuse`, `derived` or `independent reproduction`. */
-	source?: DerivationSource;
-}
+export type ClassifiedSubmission =
+	| { submission: SubmissionRecord; classification?: undefined; source?: undefined }
+	| { submission: SubmissionRecord; classification: "distinct"; source?: undefined }
+	| { submission: SubmissionRecord; classification: "reuse" | "independent reproduction"; source: DerivationSource }
+	| {
+			submission: SubmissionRecord;
+			classification: "derived";
+			source: DerivationSource & { basis: DerivationBasis };
+	  };
 
 export interface BestSubmission {
 	id: string;
@@ -100,9 +100,7 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 	for (const candidate of ordered) {
 		const verified = isVerifiedSubmission(candidate);
 		const candidateEndSeq = exposureSeq(candidate);
-		let classification: DerivationClass | undefined;
-		let basis: DerivationBasis | undefined;
-		let source: DerivationSource | undefined;
+		let item: ClassifiedSubmission = { submission: candidate };
 
 		if (candidate.seen !== undefined) {
 			let reuseMatch: SubmissionRecord | undefined;
@@ -128,27 +126,26 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 				}
 			}
 			if (reuseMatch !== undefined) {
-				classification = "reuse";
-				source = toSource(reuseMatch);
+				item = { submission: candidate, classification: "reuse", source: toSource(reuseMatch) };
 			} else if (derivedMatch !== undefined) {
-				classification = "derived";
-				basis = derivedMatch.basis;
-				source = toSource(derivedMatch.record);
+				item = {
+					submission: candidate,
+					classification: "derived",
+					source: { ...toSource(derivedMatch.record), basis: derivedMatch.basis },
+				};
 			} else if (independentMatch !== undefined) {
-				classification = "independent reproduction";
-				source = toSource(independentMatch);
+				item = {
+					submission: candidate,
+					classification: "independent reproduction",
+					source: toSource(independentMatch),
+				};
 			} else {
-				classification = "distinct";
+				item = { submission: candidate, classification: "distinct" };
 				if (verified) discoveries += 1;
 			}
 		}
 
-		items.push({
-			submission: candidate,
-			...(classification === undefined ? {} : { classification }),
-			...(basis === undefined ? {} : { basis }),
-			...(source === undefined ? {} : { source }),
-		});
+		items.push(item);
 		if (verified) {
 			earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
 			const check = candidate.check;
@@ -182,82 +179,104 @@ const DIFF_META_PREFIXES = [
 	"new file mode ",
 	"deleted file mode ",
 	"Binary files ",
-	"GIT binary patch",
 ];
 
+export interface SubmissionDiffDigester {
+	pushLine(line: string): void;
+	finish(): { patch: string; hunks: string[] };
+}
+
 /**
- * Compute a whitespace-preserving patch id (sha256 over file paths, rename/mode/binary headers, and verbatim `+/-`
- * lines in order, ignoring `@@` line numbers) and bounded position-independent hunk digests from a `git diff -U0`.
+ * Incremental verbatim diff digester for `git diff -U0 --full-index` (decoded as `latin1`, split on `\n` so CR and
+ * arbitrary non-UTF-8 bytes are preserved). Streams into one sha256 hash without buffering the whole diff body.
  */
-export function digestSubmissionDiff(
-	diffText: string,
-	maxHunks = SUBMISSION_MAX_HUNKS,
-): { patch: string; hunks: string[] } {
+export function createSubmissionDiffDigester(maxHunks = SUBMISSION_MAX_HUNKS): SubmissionDiffDigester {
 	const digests: string[] = [];
 	const seen = new Set<string>();
-	const patchParts: string[] = [];
+	const patchHash = createHash("sha256");
+	let hasPatchContent = false;
 	let currentFile = "";
 	let sectionIndex = "";
 	let sectionMeta: string[] = [];
 	let sectionBinary = false;
-	let sectionBody: string[] = [];
-	let hunkLines: string[] = [];
+	let sectionHeaderWritten = false;
+	let hunkHash: ReturnType<typeof createHash> | null = null;
 	let inHunk = false;
 
+	const emitSectionHeader = (): void => {
+		if (sectionHeaderWritten || currentFile.length === 0) return;
+		if (hasPatchContent) patchHash.update("\0", "latin1");
+		patchHash.update(`file\0${currentFile}`, "latin1");
+		if (sectionBinary && sectionIndex.length > 0) patchHash.update(`\n${sectionIndex}`, "latin1");
+		for (const meta of sectionMeta) patchHash.update(`\n${meta}`, "latin1");
+		sectionHeaderWritten = true;
+		hasPatchContent = true;
+	};
+
 	const flushHunk = (): void => {
-		if (hunkLines.length === 0 || digests.length >= maxHunks) {
-			hunkLines = [];
-			return;
-		}
-		const digest = sha256Hex(`${currentFile}\0${hunkLines.join("\n")}`).slice(0, 32);
-		hunkLines = [];
-		if (seen.has(digest)) return;
+		if (hunkHash === null) return;
+		const digest = hunkHash.digest("hex").slice(0, 32);
+		hunkHash = null;
+		if (digests.length >= maxHunks || seen.has(digest)) return;
 		seen.add(digest);
 		digests.push(digest);
 	};
 
 	const flushSection = (): void => {
 		flushHunk();
-		if (currentFile.length === 0) return;
-		if (sectionMeta.length === 0 && sectionBody.length === 0) return;
-		patchParts.push(
-			[
-				`file\0${currentFile}`,
-				...(sectionBinary && sectionIndex.length > 0 ? [sectionIndex] : []),
-				...sectionMeta,
-				...sectionBody,
-			].join("\n"),
-		);
+		if (currentFile.length > 0 && sectionMeta.length > 0 && !sectionHeaderWritten) emitSectionHeader();
 		sectionIndex = "";
 		sectionMeta = [];
 		sectionBinary = false;
-		sectionBody = [];
+		sectionHeaderWritten = false;
 	};
 
-	for (const line of diffText.split(/\r?\n/u)) {
-		if (line.startsWith("diff --git ")) {
-			flushSection();
-			inHunk = false;
-			const match = /^diff --git a\/(.+?) b\/(.+)$/u.exec(line);
-			currentFile = match?.[2] ?? line;
-		} else if (line.startsWith("@@ ")) {
-			flushHunk();
-			inHunk = true;
-		} else if (!inHunk) {
-			if (line.startsWith("index ")) {
-				sectionIndex = line;
-			} else if (DIFF_META_PREFIXES.some((prefix) => line.startsWith(prefix))) {
-				if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) sectionBinary = true;
-				sectionMeta.push(line);
-			}
-		} else if (line.startsWith("+") || line.startsWith("-") || line === "\\ No newline at end of file") {
-			hunkLines.push(line);
-			sectionBody.push(line);
-		}
-	}
-	flushSection();
 	return {
-		patch: patchParts.length === 0 ? "" : sha256Hex(patchParts.join("\0")),
-		hunks: digests,
+		pushLine(line: string): void {
+			if (line.startsWith("diff --git ")) {
+				flushSection();
+				inHunk = false;
+				const match = /^diff --git a\/(.+?) b\/(.+)$/u.exec(line);
+				currentFile = match?.[2] ?? line;
+			} else if (line.startsWith("@@ ")) {
+				flushHunk();
+				inHunk = true;
+			} else if (!inHunk) {
+				if (line.startsWith("index ")) {
+					sectionIndex = line;
+				} else if (DIFF_META_PREFIXES.some((prefix) => line.startsWith(prefix))) {
+					if (line.startsWith("Binary files ")) sectionBinary = true;
+					sectionMeta.push(line);
+				}
+			} else if (line.startsWith("+") || line.startsWith("-") || line === "\\ No newline at end of file") {
+				emitSectionHeader();
+				patchHash.update(`\n${line}`, "latin1");
+				if (digests.length < maxHunks) {
+					if (hunkHash === null) {
+						hunkHash = createHash("sha256");
+						hunkHash.update(`${currentFile}\0${line}`, "latin1");
+					} else {
+						hunkHash.update(`\n${line}`, "latin1");
+					}
+				}
+			}
+		},
+		finish(): { patch: string; hunks: string[] } {
+			flushSection();
+			return { patch: hasPatchContent ? patchHash.digest("hex") : "", hunks: digests };
+		},
 	};
+}
+
+/**
+ * Compute a verbatim patch id (sha256 over file paths, rename/mode/binary headers, and verbatim `+/-` lines in order,
+ * ignoring `@@` line numbers) and bounded position-independent hunk digests from a `git diff -U0 --full-index`.
+ */
+export function digestSubmissionDiff(
+	diffText: string,
+	maxHunks = SUBMISSION_MAX_HUNKS,
+): { patch: string; hunks: string[] } {
+	const digester = createSubmissionDiffDigester(maxHunks);
+	for (const line of diffText.split("\n")) digester.pushLine(line);
+	return digester.finish();
 }
