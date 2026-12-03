@@ -111,7 +111,12 @@ function transport(
 		const parsed = JSON.parse(raw) as { max_tokens?: number; max_completion_tokens?: number };
 		requests.push({ maxTokens: parsed.max_completion_tokens ?? parsed.max_tokens ?? -1, chars: raw.length, body: raw });
 		const encoder = new TextEncoder();
-		const chunk = (payload: Record<string, unknown>) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+		const call = (index: number, id: string, name: string, args: Record<string, unknown>) => ({
+			index,
+			id,
+			type: "function",
+			function: { name, arguments: JSON.stringify(args) },
+		});
 		const choice = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
 			id: "fixture",
 			object: "chat.completion.chunk",
@@ -130,52 +135,32 @@ function transport(
 		const prompt = Math.ceil(raw.length / charsPerToken);
 		const stream = new ReadableStream<Uint8Array>({
 			start(controller) {
-				if (tool)
-					controller.enqueue(
-						chunk(
-							choice({
-								role: "assistant",
-								reasoning_content: `The next file in the operator's order is ${next}; one read, in full. `.repeat(4),
-							}),
-						),
+				const send = (payload: Record<string, unknown>) =>
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+				if (tool) {
+					send(
+						choice({
+							role: "assistant",
+							reasoning_content: `The next file in the operator's order is ${next}; one read, in full. `.repeat(4),
+						}),
 					);
-				controller.enqueue(
-					chunk(
-						choice(
-							tool
-								? {
-										role: "assistant",
-										tool_calls: batch
-											? Array.from({ length: recalls }, (_, index) => ({
-													index,
-													id: `recall_${index + 1}`,
-													type: "function",
-													function: {
-														name: ToolNames.Context,
-														arguments: JSON.stringify({ scope: "recall", ref: `r${index + 1}` }),
-													},
-												}))
-											: round.map((path, index) => ({
-													index,
-													id: `call_${called.length - round.length + index + 1}`,
-													type: "function",
-													function: { name: "read", arguments: JSON.stringify({ path }) },
-												})),
-									}
-								: { role: "assistant", content: "done" },
-						),
-					),
-				);
-				controller.enqueue(chunk(choice({}, tool ? "tool_calls" : "stop")));
-				controller.enqueue(
-					chunk({
-						id: "fixture",
-						object: "chat.completion.chunk",
-						model: model.id,
-						choices: [],
-						usage: { prompt_tokens: prompt, completion_tokens: 20, total_tokens: prompt + 20 },
-					}),
-				);
+					const calls = batch
+						? Array.from({ length: recalls }, (_, i) =>
+								call(i, `recall_${i + 1}`, ToolNames.Context, { scope: "recall", ref: `r${i + 1}` }),
+							)
+						: round.map((path, i) => call(i, `call_${called.length - round.length + i + 1}`, "read", { path }));
+					send(choice({ role: "assistant", tool_calls: calls }));
+				} else {
+					send(choice({ role: "assistant", content: "done" }));
+				}
+				send(choice({}, tool ? "tool_calls" : "stop"));
+				send({
+					id: "fixture",
+					object: "chat.completion.chunk",
+					model: model.id,
+					choices: [],
+					usage: { prompt_tokens: prompt, completion_tokens: 20, total_tokens: prompt + 20 },
+				});
 				controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 				controller.close();
 			},
@@ -357,10 +342,19 @@ function harness(
 		await loop.whenSettled();
 		await session.close();
 	};
+	const submit = async (prompt: string) => {
+		await loop.submit(prompt);
+		await loop.whenSettled();
+	};
+	const resume = (id: string) => {
+		session.resume(id);
+		replayCurrentSession({ session, chat: loop, readEntries: () => session.readEntries() }, id);
+	};
 	return {
 		settings,
 		session,
-		loop,
+		submit,
+		resume,
 		events,
 		notices,
 		close,
@@ -393,7 +387,7 @@ function assertAdmitted(
 	piCounts: ReadonlyArray<number>,
 	published: ReadonlyArray<number | null>,
 ): number {
-	for (const request of wire.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
+	assertOutputRoom(wire.requests);
 	const last = wire.requests.at(-1);
 	ok(last);
 	// Below the model ceiling the wire's max_tokens is the window less the input Pi's clamp read and its 4096 margin.
@@ -415,6 +409,25 @@ function assertSummaryFit(live: ReturnType<typeof harness>, wire: ReturnType<typ
 	ok(next.includes(JSON.stringify(FILES["bignotes/manual.md"]).slice(1, -1)), "the next request carries the manual");
 }
 
+type Fixture = ReturnType<typeof harness>;
+
+async function withHarness<T>(live: Fixture, run: (live: Fixture) => Promise<T>): Promise<T> {
+	try {
+		return await run(live);
+	} finally {
+		await live.close();
+	}
+}
+
+function assertDone(entries: ReturnType<Fixture["session"]["readEntries"]>) {
+	const answer = entries.at(-2);
+	strictEqual(answer?.kind === "message" ? (answer.payload as { text?: string }).text : undefined, "done");
+}
+
+function assertOutputRoom(requests: WireRequest[]) {
+	for (const request of requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
+}
+
 const refusals = (notices: ReadonlyArray<string>) =>
 	notices.filter((text) => /refused this request|overflow persisted|exceeds the available context window/.test(text));
 
@@ -425,8 +438,7 @@ it("bt-r2 finding 1: a --max-context-tokens window below the fixed prompt and a 
 	const live = harness(wire, FILES, { window: 3_000 });
 	process.env.PANCODE_RUN_OVERRIDES = JSON.stringify({ maxContextTokens: 3_000 });
 	try {
-		await live.loop.submit("Say done.");
-		await live.loop.whenSettled();
+		await live.submit("Say done.");
 		strictEqual(wire.requests.length, 0, "no model call");
 		const floor = live.notices().filter((text) => text.includes("--max-context-tokens 3000 is below"));
 		strictEqual(floor.length, 1, live.notices().join("\n"));
@@ -442,10 +454,8 @@ it("drv-cf3a D-A: an overflow fit admits the next request on the figure it fitte
 	timeout: 30_000,
 }, async () => {
 	const wire = transport(READS);
-	const live = harness(wire);
-	try {
-		await live.loop.submit(A1_ASK);
-		await live.loop.whenSettled();
+	await withHarness(harness(wire), async (live) => {
+		await live.submit(A1_ASK);
 		deepStrictEqual(refusals(live.notices()), [], "no refusal and no retry");
 		deepStrictEqual(
 			live.folds
@@ -460,75 +470,59 @@ it("drv-cf3a D-A: an overflow fit admits the next request on the figure it fitte
 			"a low-yield plan writes no eviction and the same overflow checkpoint commits a summary",
 		);
 		assertSummaryFit(live, wire);
+		deepStrictEqual(
+			live.folds.flatMap((fold) => fold.stages.filter(({ stage }) => stage === "batch_cut")),
+			[],
+			"o7: a batch an empty history would hold keeps the summary first",
+		);
 		strictEqual(wire.requests.length, READS.length + 1);
 		assertAdmitted(wire, live.piCounts, live.published);
 		const entries = live.session.readEntries();
 		strictEqual(entries.filter((entry) => JSON.stringify(entry).includes("admission_refused")).length, 0);
-		const answer = entries.at(-2);
-		strictEqual(answer?.kind === "message" ? (answer.payload as { text?: string }).text : undefined, "done");
+		assertDone(entries);
 		// b1: the next ask, refused twice on the old build, goes out on the same session.
-		await live.loop.submit(B1_ASK);
-		await live.loop.whenSettled();
+		await live.submit(B1_ASK);
 		deepStrictEqual(refusals(live.notices()), [], "the next ask is not refused");
 		strictEqual(wire.requests.length, READS.length + 2);
-		for (const request of wire.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
-	} finally {
-		await live.close();
-	}
+		assertOutputRoom(wire.requests);
+	});
 });
 
 it("a refused overflow summary falls back to an eviction-only fit and the turn finishes, naming why", {
 	timeout: 30_000,
 }, async () => {
 	const wire = transport(READS);
-	const live = harness(wire, FILES, {
-		summaryError: "Invalid prompt: your prompt was flagged as potentially violating our usage policy",
-	});
-	try {
-		await live.loop.submit(A1_ASK);
-		await live.loop.whenSettled();
+	const summaryError = "Invalid prompt: your prompt was flagged as potentially violating our usage policy";
+	await withHarness(harness(wire, FILES, { summaryError }), async (live) => {
+		await live.submit(A1_ASK);
 		strictEqual(live.summaries(), 1, "the overflow summary was asked for once and refused");
 		ok(
 			live.notices().some((text) => /overflow summary failed \(.*usage policy\); .*without a summary/.test(text)),
 			"a notice names the refusal",
 		);
-		const answer = live.session.readEntries().at(-2);
-		strictEqual(answer?.kind === "message" ? (answer.payload as { text?: string }).text : undefined, "done");
+		assertDone(live.session.readEntries());
 		strictEqual(wire.requests.length, READS.length + 1);
-		for (const request of wire.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
-	} finally {
-		await live.close();
-	}
+		assertOutputRoom(wire.requests);
+	});
 });
 
 it("drv-cf3a A4 addendum: the format 7 ledger reopens after the overflow summary and sends the same next request (bt-47)", {
 	timeout: 30_000,
 }, async () => {
 	const first = transport(READS);
-	const live = harness(first);
-	let id: string | undefined;
-	try {
-		await live.loop.submit(A1_ASK);
-		await live.loop.whenSettled();
+	const id = await withHarness(harness(first), async (live) => {
+		await live.submit(A1_ASK);
 		assertSummaryFit(live, first);
-		id = live.session.current()?.id;
-	} finally {
-		await live.close();
-	}
+		return live.session.current()?.id;
+	});
 	ok(id);
 	const header = JSON.parse(readFileSync(sessionCurrentPath(id), "utf8").split("\n")[0] as string) as Row;
 	strictEqual(header.version, 7);
 
 	const wire = transport([]);
-	const second = harness(wire);
-	try {
-		second.session.resume(id);
-		replayCurrentSession(
-			{ session: second.session, chat: second.loop, readEntries: () => second.session.readEntries() },
-			id,
-		);
-		await second.loop.submit("Say done.");
-		await second.loop.whenSettled();
+	await withHarness(harness(wire), async (second) => {
+		second.resume(id);
+		await second.submit("Say done.");
 		strictEqual(second.summaries(), 0);
 		deepStrictEqual(refusals(second.notices()), []);
 		strictEqual(wire.requests.length, 1, "one request, nothing refused or retried");
@@ -537,9 +531,7 @@ it("drv-cf3a A4 addendum: the format 7 ledger reopens after the overflow summary
 		const before = toolMessages(first.requests.at(-1)?.body ?? "{}");
 		const after = toolMessages(wire.requests[0]?.body ?? "{}");
 		deepStrictEqual(after, before, "the resumed request replays the observations the live one sent");
-	} finally {
-		await second.close();
-	}
+	});
 });
 
 type Row = Record<string, unknown>;
@@ -717,15 +709,10 @@ it("drv-cf3a D-A: a session the old build wedged resumes and is admitted on the 
 	timeout: 30_000,
 }, async () => {
 	// The rows up to the manual read are what either build writes; the run past it is replaced by the old build's.
-	const first = harness(transport(READS));
-	let id: string | undefined;
-	try {
-		await first.loop.submit(A1_ASK);
-		await first.loop.whenSettled();
-		id = first.session.current()?.id;
-	} finally {
-		await first.close();
-	}
+	const id = await withHarness(harness(transport(READS)), async (first) => {
+		await first.submit(A1_ASK);
+		return first.session.current()?.id;
+	});
 	ok(id);
 	const file = sessionCurrentPath(id);
 	const lines = readFileSync(file, "utf8").trim().split("\n");
@@ -740,15 +727,9 @@ it("drv-cf3a D-A: a session the old build wedged resumes and is admitted on the 
 	writeFileSync(file, `${[header, ...sliced, ...tail].map((row) => JSON.stringify(row)).join("\n")}\n`);
 
 	const wire = transport([]);
-	const second = harness(wire);
-	try {
-		second.session.resume(id);
-		replayCurrentSession(
-			{ session: second.session, chat: second.loop, readEntries: () => second.session.readEntries() },
-			id,
-		);
-		await second.loop.submit("Reply with the first entry of station BIRCH, then say done.");
-		await second.loop.whenSettled();
+	await withHarness(harness(wire), async (second) => {
+		second.resume(id);
+		await second.submit("Reply with the first entry of station BIRCH, then say done.");
 		deepStrictEqual(refusals(second.notices()), [], "the resumed turn is not refused");
 		ok(
 			second.notices().some((text) => /working set: \d+ items? evicted/.test(text)),
@@ -758,9 +739,7 @@ it("drv-cf3a D-A: a session the old build wedged resumes and is admitted on the 
 		assertAdmitted(wire, second.piCounts, second.published);
 		const added = second.session.readEntries().slice(sliced.length + tail.length);
 		strictEqual(added.filter((entry) => JSON.stringify(entry).includes("admission_refused")).length, 0);
-	} finally {
-		await second.close();
-	}
+	});
 });
 
 // Astra #1: at 65,536 with a 32,768 ceiling, 160,000 characters cost 40,000 tokens in PanCode and 45,715 in Pi. At
@@ -774,8 +753,7 @@ for (const via of ["submit", "post-tool guard"] as const) {
 		const live = harness(wire, { "notes/survey.md": text }, { window: 65_536 });
 		live.settings.context.toolResultMaxBytes = 262_144;
 		try {
-			await live.loop.submit(via === "submit" ? text : "Read notes/survey.md in full, then say done.");
-			await live.loop.whenSettled();
+			await live.submit(via === "submit" ? text : "Read notes/survey.md in full, then say done.");
 			deepStrictEqual(refusals(live.notices()), []);
 			strictEqual(live.summaries(), 0, "nothing compacts a request that fits");
 			strictEqual(wire.requests.length, via === "submit" ? 1 : 2);
@@ -798,16 +776,11 @@ for (const endpoint of ["same", "moved"] as const) {
 			return text.slice(0, chars);
 		};
 		const first = transport([], { charsPerToken: 5 });
-		const live = harness(first, FILES, { window: 65_536 });
-		let id: string | undefined;
-		try {
-			await live.loop.submit(prose("Field notes part one", 142_000));
-			await live.loop.whenSettled();
+		const id = await withHarness(harness(first, FILES, { window: 65_536 }), async (live) => {
+			await live.submit(prose("Field notes part one", 142_000));
 			deepStrictEqual(refusals(live.notices()), []);
-			id = live.session.current()?.id;
-		} finally {
-			await live.close();
-		}
+			return live.session.current()?.id;
+		});
 		ok(id);
 		const wire = transport([], { charsPerToken: 5 });
 		const second = harness(wire, FILES, {
@@ -815,13 +788,8 @@ for (const endpoint of ["same", "moved"] as const) {
 			...(endpoint === "moved" ? { baseUrl: "http://elsewhere.invalid:4000" } : {}),
 		});
 		try {
-			second.session.resume(id);
-			replayCurrentSession(
-				{ session: second.session, chat: second.loop, readEntries: () => second.session.readEntries() },
-				id,
-			);
-			await second.loop.submit(prose("Field notes part two", 51_872));
-			await second.loop.whenSettled();
+			second.resume(id);
+			await second.submit(prose("Field notes part two", 51_872));
 			if (endpoint === "moved") {
 				// Another endpoint under the same model id measured nothing here, so the request is priced whole (CTX-9).
 				ok(refusals(second.notices()).length > 0 || second.summaries() > 0, "the moved endpoint does not reuse the anchor");
@@ -837,23 +805,33 @@ for (const endpoint of ["same", "moved"] as const) {
 	});
 }
 
+function withOversizedManual(
+	manual: string,
+	run: (live: Fixture, wire: ReturnType<typeof transport>) => Promise<void>,
+) {
+	const files = { ...FILES, "bignotes/manual.md": manual };
+	const wire = transport(["notes/station-1.md", "bignotes/manual.md"]);
+	return withHarness(harness(wire, files), async (live) => {
+		// The default 64 KB result cap would shape the read below the window; an operator can raise it.
+		live.settings.context.toolResultMaxBytes = 262_144;
+		await live.submit("Read notes/station-1.md, then bignotes/manual.md in full, then say done.");
+		await run(live, wire);
+	});
+}
+
+function assistantErrors(live: Fixture) {
+	return live.events.flatMap((event) =>
+		event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error"
+			? [event.message.errorMessage ?? ""]
+			: [],
+	);
+}
+
 it("drv-cf3a D-A: a protected read larger than the window is cut to fit and the turn goes on (bt-47)", {
 	timeout: 30_000,
 }, async () => {
-	const files = { ...FILES, "bignotes/manual.md": body("Operations manual", 140_000) };
-	const wire = transport(["notes/station-1.md", "bignotes/manual.md"]);
-	const live = harness(wire, files);
-	// The default 64 KB result cap would shape the read below the window; an operator can raise it.
-	live.settings.context.toolResultMaxBytes = 262_144;
-	try {
-		await live.loop.submit("Read notes/station-1.md, then bignotes/manual.md in full, then say done.");
-		await live.loop.whenSettled();
-		const stops = live.events.flatMap((event) =>
-			event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error"
-				? [event.message.errorMessage ?? ""]
-				: [],
-		);
-		deepStrictEqual(stops, [], "the guard bounds the read instead of ending the turn");
+	await withOversizedManual(body("Operations manual", 140_000), async (live, wire) => {
+		deepStrictEqual(assistantErrors(live), [], "the guard bounds the read instead of ending the turn");
 		deepStrictEqual(refusals(live.notices()), []);
 		strictEqual(wire.requests.length, 3, "both reads and the answer reach the provider");
 		const last = wire.requests.at(-1);
@@ -889,21 +867,13 @@ it("drv-cf3a D-A: a protected read larger than the window is cut to fit and the 
 			.readEntries()
 			.some((entry) => entry.kind === "message" && entry.role === "tool_result" && JSON.stringify(entry).length > 140_000);
 		ok(kept, "the session keeps the full result");
-	} finally {
-		await live.close();
-	}
+	});
 });
 
 it("a cut result with no line ends to cut on keeps its start and end by characters and says so", {
 	timeout: 30_000,
 }, async () => {
-	const files = { ...FILES, "bignotes/manual.md": "0123456789".repeat(14_000) };
-	const wire = transport(["notes/station-1.md", "bignotes/manual.md"]);
-	const live = harness(wire, files);
-	live.settings.context.toolResultMaxBytes = 262_144;
-	try {
-		await live.loop.submit("Read notes/station-1.md, then bignotes/manual.md in full, then say done.");
-		await live.loop.whenSettled();
+	await withOversizedManual("0123456789".repeat(14_000), async (live, wire) => {
 		const told =
 			/\[PanCode cut this read bignotes\/manual\.md result from 140000 to (\d+) characters, keeping its start and end, so the request fits the 32768-token context window\. Nothing was refused: ask for the part you need in narrower ranges \(an offset and limit, or filtered output\) in your next calls instead of repeating this call\. Any counts or next offset below describe the result before this cut\.\]/u.exec(
 				wire.requests.at(-1)?.body ?? "",
@@ -911,9 +881,7 @@ it("a cut result with no line ends to cut on keeps its start and end by characte
 		ok(told && Number(told[1]) < 140_000, "the model is told the characters kept");
 		const [settled] = await live.settledTurns();
 		strictEqual(settled?.stopReason, "stop");
-	} finally {
-		await live.close();
-	}
+	});
 });
 
 it("bt-r5 R4: one batch of 8 parallel reads larger than a 25000-token window is cut to fit and the turn goes on", {
@@ -922,16 +890,9 @@ it("bt-r5 R4: one batch of 8 parallel reads larger than a 25000-token window is 
 	const files: Record<string, string> = {};
 	for (let part = 1; part <= 8; part += 1) files[`part_0${part}.py`] = body(`Part ${part}`, 15_700);
 	const wire = transport(Object.keys(files), { parallel: true });
-	const live = harness(wire, files, { window: 25_000 });
-	try {
-		await live.loop.submit("Read all eight part files at once, then say done.");
-		await live.loop.whenSettled();
-		const stops = live.events.flatMap((event) =>
-			event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error"
-				? [event.message.errorMessage ?? ""]
-				: [],
-		);
-		deepStrictEqual(stops, [], "the guard bounds the batch instead of ending the turn");
+	await withHarness(harness(wire, files, { window: 25_000 }), async (live) => {
+		await live.submit("Read all eight part files at once, then say done.");
+		deepStrictEqual(assistantErrors(live), [], "the guard bounds the batch instead of ending the turn");
 		strictEqual(wire.requests.length, 2, "the batch and the answer reach the provider");
 		const cut = Object.keys(files).filter((path) =>
 			wire.requests.at(-1)?.body.includes(`out of this read ${path} result, keeping `),
@@ -939,9 +900,7 @@ it("bt-r5 R4: one batch of 8 parallel reads larger than a 25000-token window is 
 		ok(cut.length > 4, `more than four reads cut: ${cut.join(", ")}`);
 		const [settled] = await live.settledTurns();
 		strictEqual(settled?.stopReason, "stop");
-	} finally {
-		await live.close();
-	}
+	});
 });
 
 /**
@@ -953,6 +912,20 @@ it("bt-r5 R4: one batch of 8 parallel reads larger than a 25000-token window is 
 const M3A_SIZES = [8_102, 8_066, 8_010, 8_097, 8_006, 8_104, 8_109, 8_053, 8_084, 8_133, 8_086, 8_173];
 const M3A_PAD = 1_550;
 const M3A_LARGE = { pad: 2_700, scale: 1.5 };
+
+function designNotes(count: number, small: boolean) {
+	const files: Record<string, string> = {};
+	M3A_SIZES.slice(0, count).forEach((size, index) => {
+		files[`docs/part${index + 1}.md`] = body(
+			`Design note part ${index + 1}`,
+			small ? size : Math.round(size * M3A_LARGE.scale),
+		);
+	});
+	const reads = Object.keys(files);
+	const ask = `Read ${reads.join(", ")} in order, one read per round, each in full, then say done.\n\n${"Read guidance for the design notes. ".repeat(small ? M3A_PAD : M3A_LARGE.pad)}`;
+	return { files, reads, ask };
+}
+
 // The 12-read rows are drv-f1's F1b shape. The drv-f1r rows rerun both, and after the reads the model recalls r1..rN
 // in one batch, as Haiku did on r8b and r12b. A summary leaves no rN alias, so these protect one step and S1 mints them.
 for (const [count, recalls, window] of [
@@ -970,21 +943,10 @@ for (const [count, recalls, window] of [
 	it(`${title} (bt-47)`, {
 		timeout: 60_000,
 	}, async () => {
-		const files: Record<string, string> = {};
-		M3A_SIZES.slice(0, count).forEach((size, index) => {
-			files[`docs/part${index + 1}.md`] = body(
-				`Design note part ${index + 1}`,
-				small ? size : Math.round(size * M3A_LARGE.scale),
-			);
-		});
-		const reads = Object.keys(files);
+		const { files, reads, ask } = designNotes(count, small);
 		const wire = transport(reads, { recalls });
-		const live = harness(wire, files, { window, protectLastSteps, recall: recalls > 0 });
-		try {
-			await live.loop.submit(
-				`Read ${reads.join(", ")} in order, one read per round, each in full, then say done.\n\n${"Read guidance for the design notes. ".repeat(small ? M3A_PAD : M3A_LARGE.pad)}`,
-			);
-			await live.loop.whenSettled();
+		await withHarness(harness(wire, files, { window, protectLastSteps, recall: recalls > 0 }), async (live) => {
+			await live.submit(ask);
 			// cf-x6 r2's m3a residual: an unpinned request admitted at 20310 met Pi's anchor clamp at 20575, whose answer
 			// room fell below the usable floor; the local refusal's reactive retry paid one summary per row. Admission now
 			// hands Pi's clamp its own figure on every main request (CF-6 r2 item 2).
@@ -1017,15 +979,15 @@ for (const [count, recalls, window] of [
 			);
 			if (recalls > 0) {
 				// drv-f1r: the batch readmitted about 2020 tokens a recall past the fit line, and the guard stopped the run.
-				const results = entries.flatMap((entry) =>
+				const results = entries.flatMap((entry, index) =>
 					entry.kind === "message" &&
 					entry.role === "tool_result" &&
 					String((entry.payload as { toolCallId?: string }).toolCallId).startsWith("recall_")
-						? [JSON.stringify(entry.payload)]
+						? [{ index, text: JSON.stringify(entry.payload) }]
 						: [],
 				);
 				strictEqual(results.length, recalls);
-				const stubbed = results.filter((text) => text.includes("not recalled: no room in the context window now"));
+				const stubbed = results.filter(({ text }) => text.includes("not recalled: no room in the context window now"));
 				ok(stubbed.length > 0, "the recalls past the room return the stub");
 				strictEqual(
 					entries.filter((entry) => entry.kind === "contextRecall").length,
@@ -1033,21 +995,12 @@ for (const [count, recalls, window] of [
 					"a stubbed recall appends no contextRecall entry",
 				);
 				// Siblings share one room: no summary follows the batch, and the next request carries every admitted body.
-				const last =
-					entries.length -
-					1 -
-					[...entries]
-						.reverse()
-						.findIndex(
-							(entry) =>
-								entry.kind === "message" &&
-								entry.role === "tool_result" &&
-								String((entry.payload as { toolCallId?: string }).toolCallId).startsWith("recall_"),
-						);
+				const last = results.at(-1);
+				ok(last, "the recall batch is in the ledger");
 				// An automatic pass may follow once the trigger prices the bodies at the route's measured rate (CTX-1); an
 				// overflow pass would mean a recall was readmitted past the fit line.
 				ok(
-					!entries.slice(last).some((entry) => entry.kind === "compactionSummary" && entry.trigger === "overflow"),
+					!entries.slice(last.index).some((entry) => entry.kind === "compactionSummary" && entry.trigger === "overflow"),
 					"the admitted recalls fit",
 				);
 				const sent = (
@@ -1062,11 +1015,8 @@ for (const [count, recalls, window] of [
 					"the next request carries every admitted body",
 				);
 			}
-			const answer = entries.at(-2);
-			strictEqual(answer?.kind === "message" ? (answer.payload as { text?: string }).text : undefined, "done");
-		} finally {
-			await live.close();
-		}
+			assertDone(entries);
+		});
 	});
 }
 
@@ -1161,26 +1111,18 @@ it("drv-r4a: on copilot-sdk evicted reads leave the provider's held input, and t
 		JSON.stringify({ name: "@github/copilot-sdk", type: "module", exports: "./index.js" }),
 	);
 	writeFileSync(path.join(dir, "index.js"), HELD_HISTORY_SDK);
-	const files: Record<string, string> = {};
-	M3A_SIZES.forEach((size, index) => {
-		files[`docs/part${index + 1}.md`] = body(`Design note part ${index + 1}`, Math.round(size * M3A_LARGE.scale));
-	});
-	const reads = Object.keys(files);
+	const { files, reads, ask } = designNotes(M3A_SIZES.length, false);
 	const held = { calls: [] as Array<{ held: string }>, script: reads, next: 0 };
 	(globalThis as { __pancodeCopilotHeld?: unknown }).__pancodeCopilotHeld = held;
 	// With one protected step the age horizon evicts the older reads, and the fold fits the turn without a summary.
 	const live = harness(transport([]), files, { window: 64_000, protectLastSteps: 1, api: "copilot-sdk" });
 	try {
-		await live.loop.submit(
-			`Read ${reads.join(", ")} in order, one read per round, each in full, then say done.\n\n${"Read guidance for the design notes. ".repeat(M3A_LARGE.pad)}`,
-		);
-		await live.loop.whenSettled();
+		await live.submit(ask);
 		ok(!live.notices().some((text) => text.includes("post-tool context guard")), "no guard stop");
 		strictEqual(live.summaries(), 0, "the provider honored every eviction, so no overflow summary was paid");
 		strictEqual(held.calls.length, reads.length + 1, "every read answered, then the answer");
 		const entries = live.session.readEntries();
-		const answer = entries.at(-2);
-		strictEqual(answer?.kind === "message" ? (answer.payload as { text?: string }).text : undefined, "done");
+		assertDone(entries);
 		const callIds = new Map(
 			entries.flatMap((entry) =>
 				entry.kind === "message" && entry.role === "tool_result"
@@ -1215,12 +1157,10 @@ const LOG_FILES: Record<string, string> = {
 };
 async function logBatchReplay(window: number) {
 	const wire = transport([], { rounds: [["notes/station-1.md"], ["notes/station-2.md"], LOG_BATCH] });
-	const live = harness(wire, LOG_FILES, { window, protectLastSteps: 1 });
-	try {
-		await live.loop.submit(
+	return withHarness(harness(wire, LOG_FILES, { window, protectLastSteps: 1 }), async (live) => {
+		await live.submit(
 			`Read notes/station-1.md, then notes/station-2.md, then the four incident logs at once, then say done.\n\n${"Read guidance for the incident fixture. ".repeat(300)}`,
 		);
-		await live.loop.whenSettled();
 		const last = wire.requests.at(-1);
 		const kept = Object.fromEntries(
 			LOG_BATCH.map((path) => {
@@ -1246,9 +1186,7 @@ async function logBatchReplay(window: number) {
 			requests: wire.requests,
 			settled: await live.settledTurns(),
 		};
-	} finally {
-		await live.close();
-	}
+	});
 }
 const keptLine = (kept: Record<string, number>) =>
 	LOG_BATCH.map((path) => `${path.slice(5, 15)} ${kept[path]}`).join(", ");
@@ -1265,7 +1203,7 @@ for (const window of [WINDOW, 65_536] as const) {
 		const sizes = Object.values(cut.kept);
 		ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
 		strictEqual(cut.requests.length, 4, "the request after the batch reaches the model");
-		for (const request of cut.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
+		assertOutputRoom(cut.requests);
 		strictEqual(cut.settled.at(-1)?.stopReason, "stop");
 	});
 }
@@ -1288,10 +1226,8 @@ it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earli
 			["logs/incident-1.log", "logs/incident-2.log", "logs/incident-3.log"],
 		],
 	});
-	const live = harness(wire, files, { window, protectLastSteps: 1 });
-	try {
-		await live.loop.submit("Read notes/station-1.md, then read both incident logs, then say done.");
-		await live.loop.whenSettled();
+	await withHarness(harness(wire, files, { window, protectLastSteps: 1 }), async (live) => {
+		await live.submit("Read notes/station-1.md, then read both incident logs, then say done.");
 		const cutFold = live.folds.find((fold) => fold.stages.some((entry) => entry.stage === "batch_cut"));
 		ok(
 			cutFold,
@@ -1323,26 +1259,7 @@ it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earli
 			cutOperation.tokens.after,
 			`context.fold tokensAfter (${cutFold.tokensAfter}) must equal batch_cut's cutAfter (${cutOperation.tokens.after}), not the earlier eviction stage's tokensAfter`,
 		);
-	} finally {
-		await live.close();
-	}
-});
-
-it("o7 overflow shrink: a batch an empty history would hold keeps the summary first", { timeout: 30_000 }, async () => {
-	// drv-cf3a's shape: a 40 KB manual fits the window once the reads before it are summarized.
-	const wire = transport(READS);
-	const live = harness(wire);
-	try {
-		await live.loop.submit(A1_ASK);
-		await live.loop.whenSettled();
-		assertSummaryFit(live, wire);
-		deepStrictEqual(
-			live.folds.flatMap((fold) => fold.stages.filter(({ stage }) => stage === "batch_cut")),
-			[],
-		);
-	} finally {
-		await live.close();
-	}
+	});
 });
 
 it("batchOutgrowsRoom: the batch alone against the room past the fixed request and reserve", () => {
