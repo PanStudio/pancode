@@ -88,10 +88,14 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		set.add(idx);
 	}
 	for (const list of symbolsByIdx) {
-		list.sort((a, b) => a.line - b.line || compareCodepoints(a.name, b.name) || compareCodepoints(a.kind, b.kind));
+		list.sort((a, b) => a.line - b.line || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind));
 	}
 	const symNames = [...symbolToIdxSets.keys()].sort(compareCodepoints);
-	const symFileLists = symNames.map((name) => [...(symbolToIdxSets.get(name) as Set<number>)].sort((a, b) => a - b));
+	const symFileLists = symNames.map((name) =>
+		[...(symbolToIdxSets.get(name) as Set<number>)].sort((a, b) =>
+			(files[a] as CodewikiFile).id.localeCompare((files[b] as CodewikiFile).id),
+		),
+	);
 
 	const internalSets: Set<number>[] = Array.from({ length: fileCount }, () => new Set());
 	const externalSets: Set<string>[] = Array.from({ length: fileCount }, () => new Set());
@@ -108,9 +112,13 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 			(externalSets[fromIdx] as Set<string>).add(edge.externalModule);
 		}
 	}
-	const intDepsLists = internalSets.map((set) => [...set].sort((a, b) => a - b));
-	const extDepsJson = externalSets.map((set) => JSON.stringify([...set].sort(compareCodepoints)));
-	const depLists = dependentSets.map((set) => [...set].sort((a, b) => a - b));
+	const intDepsLists = internalSets.map((set) =>
+		[...set].sort((a, b) => (files[a] as CodewikiFile).path.localeCompare((files[b] as CodewikiFile).path)),
+	);
+	const extDepsJson = externalSets.map((set) => JSON.stringify([...set].sort((a, b) => a.localeCompare(b))));
+	const depLists = dependentSets.map((set) =>
+		[...set].sort((a, b) => (files[a] as CodewikiFile).path.localeCompare((files[b] as CodewikiFile).path)),
+	);
 
 	const idOrder = Array.from({ length: fileCount }, (_, i) => i).sort((a, b) =>
 		compareCodepoints((files[a] as CodewikiFile).id, (files[b] as CodewikiFile).id),
@@ -280,7 +288,7 @@ export function unpackNavIndex(bytes: Uint8Array): NavIndex {
 		pathCount: fileCount,
 		get paths(): readonly string[] {
 			if (decodedPaths === null) {
-				decodedPaths = Array.from({ length: fileCount }, (_, i) => pathAt(i));
+				decodedPaths = Array.from({ length: fileCount }, (_, i) => pathAt(i)).sort((a, b) => a.localeCompare(b));
 			}
 			return decodedPaths;
 		},

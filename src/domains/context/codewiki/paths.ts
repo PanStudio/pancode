@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { SourceProjectType } from "../../session/workspace/project-type.js";
 import { EXCLUDED_DIRS } from "../excluded-dirs.js";
 import type { CodewikiLanguage } from "./schema.js";
@@ -120,4 +121,18 @@ export function streamFile(path: string): StreamedFile {
 		closeSync(fd);
 	}
 	return { digest: hash.digest("hex"), bytes, newlines, endsWithNewline: last === 10 };
+}
+
+export function packageRootResolvedPath(packageRoot: string, indexedPath: string): string {
+	const resolved = resolve(packageRoot, indexedPath);
+	const rel = relative(packageRoot, resolved);
+	if (
+		rel.length === 0 ||
+		rel === ".." ||
+		rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
+		isAbsolute(rel)
+	) {
+		throw new Error(`invalid package-root-relative path in bundled code map: ${indexedPath}`);
+	}
+	return resolved;
 }

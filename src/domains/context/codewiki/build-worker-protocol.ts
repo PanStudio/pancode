@@ -35,8 +35,6 @@ export type CodewikiBuildWorkerRequest =
 			language?: Codewiki["language"];
 			current: Codewiki | CodewikiArtifactRef | null;
 			previous: Fingerprint | null;
-			/** Build and transfer a compact NavIndex buffer instead of structured-cloning the full Codewiki graph. */
-			navOnly?: boolean;
 	  }
 	| {
 			kind: "incremental";
@@ -47,10 +45,34 @@ export type CodewikiBuildWorkerRequest =
 			previous?: Fingerprint | null;
 	  };
 
-/** What a build worker starts with. */
-export interface CodewikiBuildWorkerData {
-	request: CodewikiBuildWorkerRequest;
+/** What a build worker starts with: a one-shot request or a resident nav worker. */
+export type CodewikiBuildWorkerData = { resident: true } | { request: CodewikiBuildWorkerRequest };
+
+export type NavWorkerArtifactSummary = Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
+
+export type NavWorkerRequest =
+	| {
+			kind: "nav";
+			cwd: string;
+			language?: Codewiki["language"];
+			diskIdentity: string | null;
+			cachedArtifact: NavWorkerArtifactSummary | null;
+			previous: Fingerprint | null;
+	  }
+	| { kind: "pancode"; packageRoot: string };
+
+export interface NavWorkerOutcome {
+	navIndex: Uint8Array | null;
+	artifact?: NavWorkerArtifactSummary;
+	fingerprint?: Fingerprint;
+	changed?: boolean;
 }
+
+export type NavWorkerCall = { id: number; request: NavWorkerRequest };
+
+export type NavWorkerResponse =
+	| { id: number; ok: true; result: NavWorkerOutcome }
+	| { id: number; ok: false; error: string; stack?: string };
 
 export interface CodewikiBuildWorkerResult {
 	codewiki: Codewiki;
@@ -68,10 +90,6 @@ export interface CodewikiBuildWorkerResult {
  */
 export interface CodewikiBuildWorkerOutcome {
 	codewiki: Codewiki | null;
-	/** Packed NavIndex buffer transferred zero-copy when `navOnly` was requested. */
-	navIndex?: Uint8Array;
-	/** Artifact summary when `codewiki` was omitted by `navOnly`, for subsequent freshness checks. */
-	artifact?: Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
 	fingerprint: Fingerprint;
 	changed: boolean;
 }

@@ -1,25 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { promisify } from "node:util";
-import { gunzip } from "node:zlib";
-import { compareCodepoints } from "../../core/ordering.js";
+import { join, normalize } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { parseCodewikiRaw } from "../../domains/context/codewiki/artifact.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
 import {
 	indexSingleFile,
-	isReadablePath,
 	listIndexedPaths,
 	resolveSingleFileDeps,
 	roleFor,
 	summarizeIndexedFile,
 } from "../../domains/context/codewiki/indexer.js";
-import { type NavIndex, packNavIndex, unpackNavIndex } from "../../domains/context/codewiki/nav-index.js";
-import { languageForPath } from "../../domains/context/codewiki/paths.js";
-import type { Codewiki, CodewikiFile, CodewikiSymbol } from "../../domains/context/codewiki/schema.js";
+import type { NavIndex } from "../../domains/context/codewiki/nav-index.js";
+import { languageForPath, packageRootResolvedPath } from "../../domains/context/codewiki/paths.js";
+import type { CodewikiFile, CodewikiSymbol } from "../../domains/context/codewiki/schema.js";
 import { computeFingerprint } from "../../domains/context/fingerprint.js";
 import { readWikiPage } from "../../domains/context/wiki/frontmatter.js";
 import { listWikiPages } from "../../domains/context/wiki/layout.js";
@@ -44,31 +39,10 @@ import {
 	CODE_NAV_DEFAULT_RELATED_LIMIT as DEFAULT_RELATED_LIMIT,
 	CODE_NAV_MAX_LIMIT as MAX_LIMIT,
 } from "./code-nav-surface.js";
-import { loadNavIndexForTool, renderJson } from "./shared.js";
+import { loadNavIndexForTool, loadPancodeNavIndex, renderJson } from "./shared.js";
 
 const REGEX_SYNTAX_HINTS = /\.\*|\.\+|\^|\$|\\[dDwWsSbB]|\(\?:|\(\?=|\(\?!/;
 const PANCODE_CODEWIKI_RELATIVE_PATH = join("dist", "assets", "codemap.json.gz");
-// A dist built before the map shipped gzipped carries one of these plain names instead.
-const PANCODE_CODEWIKI_PLAIN_PATHS = [join("dist", "assets", "codemap.json"), join("dist", "assets", "codewiki.json")];
-
-const gunzipAsync = promisify(gunzip);
-
-async function readPancodeCodewikiText(packageRoot: string): Promise<string> {
-	const gzipped = join(packageRoot, PANCODE_CODEWIKI_RELATIVE_PATH);
-	try {
-		return (await gunzipAsync(await readFile(gzipped))).toString("utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	for (const candidate of PANCODE_CODEWIKI_PLAIN_PATHS) {
-		try {
-			return await readFile(join(packageRoot, candidate), "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-	}
-	return await readFile(gzipped, "utf8");
-}
 
 type CodeNavSource = "workspace" | "pancode";
 
@@ -89,30 +63,6 @@ interface NavPayload {
 
 let pancodeNavCache: { packageRoot: string; index: NavIndex } | null = null;
 
-function packageRootResolvedPath(packageRoot: string, indexedPath: string): string {
-	const resolved = resolve(packageRoot, indexedPath);
-	const rel = relative(packageRoot, resolved);
-	if (
-		rel.length === 0 ||
-		rel === ".." ||
-		rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
-		isAbsolute(rel)
-	) {
-		throw new Error(`invalid package-root-relative path in bundled code map: ${indexedPath}`);
-	}
-	return resolved;
-}
-
-function packageRootResolvedCodewiki(packageRoot: string, codewiki: Codewiki): Codewiki {
-	return {
-		...codewiki,
-		files: codewiki.files.map((file) => ({
-			...file,
-			path: packageRootResolvedPath(packageRoot, file.path),
-		})),
-	};
-}
-
 async function loadPancodeCodewikiForTool(): Promise<
 	{ ok: true; loaded: LoadedNavSource } | { ok: false; message: string }
 > {
@@ -121,10 +71,7 @@ async function loadPancodeCodewikiForTool(): Promise<
 		if (pancodeNavCache?.packageRoot === packageRoot) {
 			return { ok: true, loaded: { index: pancodeNavCache.index, entryRoot: packageRoot } };
 		}
-		const parsed = parseCodewikiRaw(await readPancodeCodewikiText(packageRoot));
-		if (!parsed) throw new Error("bundled artifact is not a valid codemap");
-		const codewiki = packageRootResolvedCodewiki(packageRoot, parsed);
-		const index = unpackNavIndex(packNavIndex(codewiki));
+		const index = await loadPancodeNavIndex(packageRoot);
 		pancodeNavCache = { packageRoot, index };
 		return { ok: true, loaded: { index, entryRoot: packageRoot } };
 	} catch (err) {
@@ -209,7 +156,7 @@ function normalizeEntryPath(value: string): string {
 }
 
 function comparePath(a: { path: string }, b: { path: string }): number {
-	return compareCodepoints(a.path, b.path);
+	return a.path.localeCompare(b.path);
 }
 
 function fileSummary(file: CodewikiFile): Record<string, unknown> {
@@ -357,9 +304,9 @@ function runSymbol(index: NavIndex, query: string, limit: number, fit: NavFit): 
 	}
 	matched.sort(
 		(a, b) =>
-			compareCodepoints(a.file.path, b.file.path) ||
+			a.file.path.localeCompare(b.file.path) ||
 			a.symbol.line - b.symbol.line ||
-			compareCodepoints(a.symbol.kind, b.symbol.kind),
+			a.symbol.kind.localeCompare(b.symbol.kind),
 	);
 	files.sort(comparePath);
 	const missNext = matched.length === 0 ? `mode=path query=${query}` : undefined;
@@ -389,11 +336,9 @@ function runPath(
 	query: string,
 	limit: number,
 	fit: NavFit,
-	isReadable?: (path: string) => boolean,
 ): NavPayload {
 	const regex = regexFromPattern(query);
-	const candidates = allPaths.filter((path) => (regex ? regex.test(path) : path.includes(query)));
-	const matchedPaths = isReadable ? candidates.filter(isReadable) : candidates;
+	const matchedPaths = allPaths.filter((path) => (regex ? regex.test(path) : path.includes(query)));
 	const how = regex ? `the pattern ${query}` : `the substring "${query}"`;
 	const missNext = matchedPaths.length === 0 ? "mode=entries" : undefined;
 	return fitList(matchedPaths.length, limit, fit, (rows, more) => {
@@ -425,16 +370,14 @@ async function runEntries(
 	limit: number,
 	entryRoot: string | null,
 	fit: NavFit,
-	isReadable?: (path: string) => boolean,
 ): Promise<NavPayload> {
 	const packageEntries = await readPackageEntryPaths(entryRoot ?? process.cwd(), entryRoot !== null);
-	const candidates = allPaths.filter((path) => {
-		const info = roleOf(path);
-		return info !== undefined && info.lang !== "config" && (info.role === "entry" || packageEntries.has(path));
-	});
-	const rankedPaths = (isReadable ? candidates.filter(isReadable) : candidates).sort(
-		(a, b) => Number(!packageEntries.has(a)) - Number(!packageEntries.has(b)) || a.localeCompare(b),
-	);
+	const rankedPaths = allPaths
+		.filter((path) => {
+			const info = roleOf(path);
+			return info !== undefined && info.lang !== "config" && (info.role === "entry" || packageEntries.has(path));
+		})
+		.sort((a, b) => Number(!packageEntries.has(a)) - Number(!packageEntries.has(b)) || a.localeCompare(b));
 	const missNext = rankedPaths.length === 0 ? "mode=path query=src/" : undefined;
 	return fitList(rankedPaths.length, limit, fit, (rows, more) => {
 		const shown = rankedPaths
@@ -449,6 +392,13 @@ async function runEntries(
 			...(typeof tail.next === "string" ? { next: tail.next } : {}),
 		};
 	});
+}
+
+function notIndexedPathError(query: string): string {
+	return (
+		`path '${query}' is not an indexed file path. deps/dependents/outline take file paths; ` +
+		`for a symbol name use mode=symbol query=${query}, or use grep/read on the workspace directly.`
+	);
 }
 
 function resolveIndexedPath(paths: readonly string[], query: string): string | { error: string } {
@@ -476,11 +426,7 @@ function resolveIndexedPath(paths: readonly string[], query: string): string | {
 	// fed to deps mode ("mean", "median") returned a bare not-found that gave
 	// the model nothing to pivot on, and it retried the same call into the
 	// loop guard. Name the working alternatives instead.
-	return {
-		error:
-			`path '${query}' is not an indexed file path. deps/dependents/outline take file paths; ` +
-			`for a symbol name use mode=symbol query=${query}, or use grep/read on the workspace directly.`,
-	};
+	return { error: notIndexedPathError(query) };
 }
 
 function resolveFile(index: NavIndex, query: string): CodewikiFile | { error: string } {
@@ -539,16 +485,8 @@ function pathRole(
 	return lang ? { lang, role: roleFor(path, lang, singleSource) } : undefined;
 }
 
-function isSingleSource(cwd: string, paths: readonly string[]): boolean {
-	let count = 0;
-	for (const path of paths) {
-		if (languageForPath(path) === "config") continue;
-		if (!isReadablePath(join(cwd, path))) continue;
-		count += 1;
-		if (count >= 2) return false;
-	}
-	return count === 1;
-}
+const isSingleSource = (paths: readonly string[]): boolean =>
+	paths.filter((path) => languageForPath(path) !== "config").length === 1;
 
 function lazyFileLookup(cwd: string, singleSource: boolean): (path: string) => CodewikiFile | undefined {
 	const cache = new Map<string, CodewikiFile | undefined>();
@@ -565,10 +503,8 @@ async function loadWorkspaceFileLazy(
 	const paths = await listIndexedPaths(cwd);
 	const target = resolveIndexedPath(paths, query);
 	if (typeof target !== "string") return { kind: "error", message: `code_nav: ${target.error}` };
-	const built = await indexSingleFile(cwd, target, isSingleSource(cwd, paths));
-	return built
-		? { paths, ...built }
-		: { kind: "error", message: `code_nav: path '${query}' is not an indexed file path.` };
+	const built = await indexSingleFile(cwd, target, isSingleSource(paths));
+	return built ? { paths, ...built } : { kind: "error", message: `code_nav: ${notIndexedPathError(query)}` };
 }
 
 async function runWorkspaceProjectLazy(cwd: string): Promise<NavPayload> {
@@ -576,7 +512,7 @@ async function runWorkspaceProjectLazy(cwd: string): Promise<NavPayload> {
 	try {
 		const paths = await listIndexedPaths(cwd);
 		const fingerprint = computeFingerprint(cwd, null);
-		const singleSource = isSingleSource(cwd, paths);
+		const singleSource = isSingleSource(paths);
 		const files = paths.flatMap((path) => {
 			const info = pathRole(path, singleSource);
 			return info ? [{ path, ...info }] : [];
@@ -1031,16 +967,15 @@ export const codeNavTool: ToolSpec = {
 			if (mode === "wiki") return close(await runWiki(process.cwd(), query));
 			if (source === "workspace") {
 				const cwd = process.cwd();
-				const readable = (path: string) => isReadablePath(join(cwd, path));
 				if (mode === "project") return close(await runWorkspaceProjectLazy(cwd));
 				if (mode === "path") {
 					if (query.length === 0) return { kind: "error", message: "code_nav: mode=path requires query" };
 					const paths = await listIndexedPaths(cwd);
-					return close(runPath(paths, lazyFileLookup(cwd, isSingleSource(cwd, paths)), query, limit, fit, readable));
+					return close(runPath(paths, lazyFileLookup(cwd, isSingleSource(paths)), query, limit, fit));
 				}
 				if (mode === "entries") {
 					const paths = await listIndexedPaths(cwd);
-					const singleSource = isSingleSource(cwd, paths);
+					const singleSource = isSingleSource(paths);
 					return close(
 						await runEntries(
 							paths,
@@ -1049,7 +984,6 @@ export const codeNavTool: ToolSpec = {
 							limit,
 							null,
 							fit,
-							readable,
 						),
 					);
 				}

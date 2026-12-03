@@ -19,7 +19,7 @@ import { createContextBundle } from "../../src/domains/context/extension.js";
 import { computeFingerprint } from "../../src/domains/context/fingerprint.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
 import { readPancodeState, statePath, writePancodeState } from "../../src/domains/context/state.js";
-import { loadCodewikiForTool } from "../../src/tools/codewiki/shared.js";
+import { loadNavIndexForTool } from "../../src/tools/codewiki/shared.js";
 import { ensureCodewikiOnDisk } from "../harness/codewiki-ensure.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -69,13 +69,13 @@ describe("codewiki global freshness", () => {
 	it("read-only navigation builds and refreshes without creating workspace artifacts", async () => {
 		const cwd = isolated.dir;
 		writeFileSync(join(cwd, "a.ts"), "export const before = 1;\n");
-		const first = await loadCodewikiForTool(cwd);
+		const first = await loadNavIndexForTool(cwd);
 		ok(first.ok);
-		ok(first.codewiki.symbols.some((symbol) => symbol.name === "before"));
+		ok(first.navIndex.fileIdsForSymbol("before").length > 0);
 		writeFileSync(join(cwd, "a.ts"), "export const afterChange = 2;\n");
-		const second = await loadCodewikiForTool(cwd);
+		const second = await loadNavIndexForTool(cwd);
 		ok(second.ok);
-		ok(second.codewiki.symbols.some((symbol) => symbol.name === "afterChange"));
+		ok(second.navIndex.fileIdsForSymbol("afterChange").length > 0);
 		strictEqual(existsSync(join(cwd, ".pancode")), false);
 	});
 
