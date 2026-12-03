@@ -4,8 +4,10 @@ import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:a
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -251,6 +253,26 @@ describe("task worktree root", () => {
 		ok(shared.readOnlyRoots.includes(root));
 		ok(shared.readOnlyRoots.includes(join(root, "node_modules")));
 		ok(shared.readOnlyRoots.includes(join(root, ".venv")));
+		strictEqual(git(task.path, "status", "--porcelain"), "");
+		cleanupTaskWorktree(task, true);
+	});
+
+	it("returns to every step sharing one worktree only after its node_modules holds every link", async () => {
+		writeFileSync(join(root, ".gitignore"), ".pancode/\nnode_modules/\n");
+		writeFileSync(join(root, "package.json"), '{"name":"shared"}\n');
+		git(root, "add", ".");
+		git(root, "commit", "-q", "-m", "shared deps");
+		const deps = Array.from({ length: 200 }, (_, index) => `dep-${index}`).sort();
+		for (const dep of deps) mkdirSync(join(root, "node_modules", dep), { recursive: true });
+		mkdirSync(join(root, "node_modules", ".tmp"), { recursive: true });
+		const task = await createTaskWorktree(root, "run-shared", undefined, "merge");
+		const destination = join(task.path, "node_modules");
+		// Each step reads the directory the moment its own call resolves, before any other fill can progress.
+		const seen = await Promise.all(
+			Array.from({ length: 4 }, () => shareWorktreeDependencies(task).then(() => readdirSync(destination).sort())),
+		);
+		for (const entries of seen) deepStrictEqual(entries, deps);
+		for (const dep of deps) ok(lstatSync(join(destination, dep)).isSymbolicLink(), dep);
 		strictEqual(git(task.path, "status", "--porcelain"), "");
 		cleanupTaskWorktree(task, true);
 	});

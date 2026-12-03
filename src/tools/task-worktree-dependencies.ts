@@ -124,6 +124,28 @@ export interface SharedWorktreeDependencies {
 	sharedVenv: boolean;
 }
 
+/** Fills in progress by destination: steps of one playbook share a worktree and wait for the same fill. */
+const pendingFills = new Map<string, Promise<void>>();
+
+/** Creates `destination` and links every non-ephemeral entry of `source` into it, removing it again on failure. */
+function fillDependencyDir(source: string, destination: string): Promise<void> {
+	const fill = (async () => {
+		// A real ignored directory keeps links out of commits even with a `node_modules/` rule.
+		await mkdir(destination);
+		try {
+			for (const entry of await readdir(source)) {
+				if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
+				await symlink(join(source, entry), join(destination, entry));
+			}
+		} catch (error) {
+			await rm(destination, { recursive: true, force: true });
+			throw error;
+		}
+	})().finally(() => pendingFills.delete(destination));
+	pendingFills.set(destination, fill);
+	return fill;
+}
+
 /**
  * Reuse installed environments (`node_modules`, `.venv`) from `worktree.root` inside an isolated worktree
  * (task or compete), only when the caller enforces `readOnlyRoots` as read-only.
@@ -177,20 +199,11 @@ export async function shareWorktreeDependencies(worktree: {
 			throw error;
 		}
 		const destination = join(worktree.path, name);
-		if (!existsSync(destination)) {
+		const pending = pendingFills.get(destination);
+		if (pending !== undefined) await pending;
+		else if (!existsSync(destination)) {
 			if (!existsSync(dirname(destination))) continue;
-			// A real ignored directory keeps links out of commits even with a `node_modules/` rule. Steps of one playbook
-			// share a worktree: of two that start together, the one that creates the directory fills it.
-			if ((await mkdir(destination, { recursive: true })) !== undefined)
-				try {
-					for (const entry of await readdir(source)) {
-						if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
-						await symlink(join(source, entry), join(destination, entry));
-					}
-				} catch (error) {
-					await rm(destination, { recursive: true, force: true });
-					throw error;
-				}
+			await fillDependencyDir(source, destination);
 		}
 		readOnlyRoots.add(worktree.root);
 		readOnlyRoots.add(sourceRoot);
