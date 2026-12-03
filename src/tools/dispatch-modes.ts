@@ -300,10 +300,7 @@ export async function runPipeline(
 				) {
 					advanceChainedBase(receipt);
 					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
-					const rawText = appendUnrunPackageChecksNote(
-						receipt.output?.state === "final" ? receipt.output.text : "",
-						receipt.refusedPackageChecks,
-					);
+					const rawText = appendUnrunPackageChecksNote(receipt);
 					previous = {
 						runId: receipt.runId,
 						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
@@ -328,10 +325,7 @@ export async function runPipeline(
 			advanceChainedBase(receipt);
 			previous = {
 				runId: receipt.runId,
-				text: appendUnrunPackageChecksNote(
-					receipt.output?.state === "final" ? receipt.output.text : "",
-					receipt.refusedPackageChecks,
-				),
+				text: appendUnrunPackageChecksNote(receipt),
 			};
 		}
 		// Writing stages default to preserve so intermediate commits never land mid-pipeline;

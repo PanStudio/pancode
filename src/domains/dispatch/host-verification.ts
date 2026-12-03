@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import { REFUSED_PACKAGE_CHECK_PREFIX } from "../../core/host-verification.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { PATH_BOUNDARY_MAX_ENTRIES, resolvePathBoundary, writeRootsCover } from "../../core/path-boundary.js";
@@ -100,13 +99,9 @@ export async function compareHostVerificationBase(input: {
 		check.baseComparison = { status: "not_compared", reason: "no isolated task base available" };
 	if (worktree === undefined) return;
 	const candidates = failures.flatMap((check) => {
-		const declared: ResolvedCheck | undefined =
-			(input.request.resolvedVerification ?? [])
-				.flatMap((entry) => [entry, ...lintScriptFollowUpChecks(entry)])
-				.find((entry) => entry.check === check.check) ??
-			(check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX) && check.notRun === undefined
-				? { check: check.check, argv: check.argv, cwd: check.cwd, timeoutMs: 120_000, kind: "command" }
-				: undefined);
+		const declared = (input.request.resolvedVerification ?? [])
+			.flatMap((entry) => [entry, ...lintScriptFollowUpChecks(entry)])
+			.find((entry) => entry.check === check.check);
 		const reason =
 			declared === undefined
 				? "declared check unavailable"

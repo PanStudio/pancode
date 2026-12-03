@@ -304,10 +304,7 @@ export async function runFleetAgentStep(
 				assignmentId: handle.runId,
 				terminalRunId: receipt.runId,
 				runDigest: receipt.digest,
-				output: appendUnrunPackageChecksNote(
-					receipt.output?.state === "final" ? receipt.output.text : "",
-					receipt.refusedPackageChecks,
-				),
+				output: appendUnrunPackageChecksNote(receipt),
 				succeeded: stepSucceeded,
 				integrityValid,
 				...(receipt.decisionRefs !== undefined ? { decisionRefs: receipt.decisionRefs } : {}),

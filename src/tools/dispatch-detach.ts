@@ -262,10 +262,7 @@ async function runDetachedCollective(
 					assignmentId: handle.runId,
 					terminalRunId: receipt.runId,
 					runDigest: receipt.digest,
-					output: appendUnrunPackageChecksNote(
-						receipt.output?.state === "final" ? receipt.output.text : "",
-						receipt.refusedPackageChecks,
-					),
+					output: appendUnrunPackageChecksNote(receipt),
 					succeeded: receipt.exitCode === 0 && (receipt.outcome === undefined || receipt.outcome === "succeeded"),
 					integrityValid: true,
 				})),

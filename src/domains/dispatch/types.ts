@@ -1004,6 +1004,7 @@ export interface RunHostVerification {
 export interface RunRefusedPackageCheck {
 	command: string;
 	status: "run" | "skipped" | "unattended";
+	reason?: string;
 }
 
 export interface RunResultCostCap {

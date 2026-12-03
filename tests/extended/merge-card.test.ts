@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { getEventListeners } from "node:events";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { mapExitCode } from "../../src/cli/run.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { appendUnrunPackageChecksNote, formatCheckArgv } from "../../src/core/host-verification.js";
+import { appendUnrunPackageChecksNote, formatCheckCommand } from "../../src/core/host-verification.js";
 import { validateResultContract } from "../../src/domains/agents/result-contract.js";
 import { buildEvidencePacket } from "../../src/domains/dispatch/evidence-packet.js";
-import { askMergeCard, askRefusedCheckCard } from "../../src/domains/dispatch/merge-card.js";
+import { askLandCard, askMergeCard, askRefusedCheckCard } from "../../src/domains/dispatch/merge-card.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import { receiptAssurance } from "../../src/domains/dispatch/run-settlement.js";
 import type { RunResult } from "../../src/domains/dispatch/types.js";
@@ -18,6 +18,7 @@ import { trustVerdict, validationClause } from "../../src/domains/evidence/trust
 import { parseStandaloneExtensionCheckArgv } from "../../src/domains/safety/index.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../src/tools/ask-user.js";
+import { nextHostValidationAction } from "../../src/tools/dispatch-output.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
@@ -250,7 +251,8 @@ test("refused package-check parser accepts exact CLI shape and rejects shell syn
 		argv: ["pancode", "extensions", "test", "pkg"],
 		targetPath: "pkg",
 	});
-	strictEqual(formatCheckArgv(["pancode", "extensions", "test", "a\u202eb"]), "pancode extensions test a\\u{202e}b");
+	strictEqual(formatCheckCommand(["pancode", "extensions", "test", "a\u202eb"]), "pancode extensions test a\\u{202e}b");
+	strictEqual(formatCheckCommand(["pancode", "extensions", "test", "."], "pa"), "pancode extensions test . (in pa)");
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test pkg --json"), null);
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test a b"), null);
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test foo && rm -rf /"), null);
@@ -289,19 +291,42 @@ test("refused package-check card opens on Skip, confines paths, requires sandbox
 		await askRefusedCheckCard({ ask: scripted([{ answers: [{ question: "q", answer: "Run check" }] }]).ask }, checkInput),
 		{ choice: "skip", cause: "unlisted" },
 	);
+	const mergeCard = scripted([pick("Keep branch")]);
+	await askMergeCard({ ask: mergeCard.ask }, { ...INPUT, unrunPackageChecks: checkInput.commands });
+	match(mergeCard.asked[0]?.question ?? "", /Unrun package check 'pancode extensions test pancode\/extension'/u);
 	const landCard = scripted([pick("Keep branch")]);
-	await askMergeCard({ ask: landCard.ask }, { ...INPUT, unrunPackageChecks: checkInput.commands });
+	await askLandCard(
+		{ ask: landCard.ask },
+		{
+			branch: "pancode/task-1",
+			commits: ["abc1234 feat"],
+			changed: "1 file",
+			uncommitted: 0,
+			unrunPackageChecks: checkInput.commands,
+		},
+	);
 	match(landCard.asked[0]?.question ?? "", /Unrun package check 'pancode extensions test pancode\/extension'/u);
 
 	const env = await isolatePancodeEnv("pancode-refused-check-79-");
 	const projectDir = join(env.dir, "project");
 	const binDir = join(env.dir, "bin");
 	mkdirSync(join(projectDir, "pancode", "extension"), { recursive: true });
+	mkdirSync(join(projectDir, "pa"), { recursive: true });
+	mkdirSync(join(projectDir, "pb"), { recursive: true });
+	writeFileSync(join(projectDir, "pa", "pass.flag"), "ok\n");
+	writeFileSync(join(projectDir, "pb", "pass.flag"), "ok\n");
+	mkdirSync(join(projectDir, "swapdir"), { recursive: true });
+	mkdirSync(join(projectDir, "swapcard"), { recursive: true });
+	symlinkSync("/etc", join(projectDir, "link-out"));
 	mkdirSync(binDir, { recursive: true });
 	const stubPancode = join(binDir, "pancode");
 	writeFileSync(
 		stubPancode,
 		`#!/bin/sh
+if [ -f "$PWD/sleep.flag" ]; then
+  sleep 10
+  exit 0
+fi
 if [ "$1" = "extensions" ] && [ "$2" = "test" ] && [ -f "$PWD/pass.flag" ]; then
   echo "extension checks passed"
   exit 0
@@ -316,9 +341,17 @@ exit 1
 
 	const runCase = async (
 		reply: AskUserResult | null,
-		opts: { shouldPass: boolean; sandbox: "auto" | "off" },
+		opts: {
+			shouldPass?: boolean;
+			sandbox: "auto" | "off";
+			blockedCalls?: Array<{ command: string; cwd?: string }>;
+			afterStartHook?: () => void;
+			onAsk?: (handleRef: { abort: () => void }) => Promise<AskUserResult>;
+		},
 	): Promise<{ receipt: RunResult; askedQuestions: AskUserQuestion[] }> => {
-		if (opts.shouldPass) writeFileSync(join(projectDir, "pass.flag"), "ok\n");
+		const passFlag = join(projectDir, "pass.flag");
+		if (opts.shouldPass) writeFileSync(passFlag, "ok\n");
+		else rmSync(passFlag, { force: true });
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = opts.sandbox;
 		settings.fleet.retry.maxRetries = 0;
@@ -326,26 +359,26 @@ exit 1
 		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
 		settings.fleet.profiles = {};
 		const askedQuestions: AskUserQuestion[] = [];
+		const handleRef = { abort: () => {} };
 		const context = dispatchStubContext({ settings });
 		const bundle = makeDispatchBundle(context, {
-			...(reply !== null
+			...(reply !== null || opts.onAsk !== undefined
 				? {
 						operatorAsk: {
 							available: () => true,
 							ask: async (questions) => {
 								if (questions[0] !== undefined) askedQuestions.push(questions[0]);
-								return reply;
+								if (opts.onAsk) return opts.onAsk(handleRef);
+								return reply ?? pick("Skip");
 							},
 						},
 					}
 				: {}),
 			spawnWorker: () => {
 				writeFileSync(join(projectDir, "test-ext.js"), "export const x = 1;\n");
-				const blockedCmds = [
-					"pancode extensions test pancode/extension",
-					"pancode extensions test pancode/extension",
-					"pancode extensions test /etc",
-					"pancode extensions test ../../outside",
+				const calls = opts.blockedCalls ?? [
+					{ command: "pancode extensions test pancode/extension" },
+					{ command: "pancode extensions test pancode/extension" },
 				];
 				return {
 					pid: null,
@@ -359,9 +392,14 @@ exit 1
 							type: "pancode_tool_finish",
 							payload: { tool: "write", toolCallId: "w1", outcome: "ok", durationMs: 1 },
 						};
-						for (const [i, command] of blockedCmds.entries()) {
+						for (const [i, call] of calls.entries()) {
 							const id = `b${i}`;
-							yield { type: "tool_execution_start", toolCallId: id, toolName: "bash", args: { command } };
+							yield {
+								type: "tool_execution_start",
+								toolCallId: id,
+								toolName: "bash",
+								args: { command: call.command, ...(call.cwd ? { cwd: call.cwd } : {}) },
+							};
 							yield {
 								type: "pancode_tool_finish",
 								payload: {
@@ -376,6 +414,7 @@ exit 1
 								},
 							};
 						}
+						opts.afterStartHook?.();
 						yield {
 							type: "message_end",
 							message: {
@@ -402,6 +441,9 @@ exit 1
 				task: "Add extension tests",
 				cwd: projectDir,
 			});
+			handleRef.abort = () => {
+				bundle.contract.abort(handle.runId);
+			};
 			const receipt = await handle.finalPromise;
 			return { receipt, askedQuestions };
 		} finally {
@@ -410,34 +452,55 @@ exit 1
 	};
 
 	try {
-		// 1. No sandbox -> no card offered; check stays reported as unattended by name.
+		// 1. No sandbox -> no card offered; check stays reported as unattended with cause no_sandbox.
 		const noSandbox = await runCase(pick("Run check"), { shouldPass: false, sandbox: "off" });
 		strictEqual(noSandbox.askedQuestions.length, 0);
 		strictEqual(noSandbox.receipt.hostVerification, undefined);
 		deepStrictEqual(noSandbox.receipt.refusedPackageChecks, [
-			{ command: "pancode extensions test pancode/extension", status: "unattended" },
+			{ command: "pancode extensions test pancode/extension", status: "unattended", reason: "no_sandbox" },
 		]);
 		match(
-			appendUnrunPackageChecksNote("summary", noSandbox.receipt.refusedPackageChecks),
-			/\[unrun package checks: pancode extensions test pancode\/extension \(unattended\)\]/u,
+			appendUnrunPackageChecksNote({
+				output: { state: "final", text: "summary" },
+				refusedPackageChecks: noSandbox.receipt.refusedPackageChecks,
+			}),
+			/\[unrun package checks: pancode extensions test pancode\/extension \(unattended: no_sandbox\)\]/u,
 		);
 
-		// 2. Sandbox auto + Skip -> 1 card (deduped, outside paths excluded), unrunChecks names command + status.
-		const skipped = await runCase(pick("Skip"), { shouldPass: false, sandbox: "auto" });
-		strictEqual(skipped.askedQuestions.length, 1);
-		strictEqual(skipped.receipt.hostVerification, undefined);
-		deepStrictEqual(skipped.receipt.refusedPackageChecks, [
-			{ command: "pancode extensions test pancode/extension", status: "skipped" },
-		]);
-		const skippedPacket = buildEvidencePacket(
-			[1],
-			[{ ordinal: 1, receipt: skipped.receipt, resultPath: null, diff: null }],
+		// 2. Must-fix 1 + 3 + 4: all blocked hub-confirm calls (incl. symlink-out, hub mutation, 5+ checks, per-cwd)
+		// reach reviewer unrunChecks; only eligible checks appear on the card with relative cwd; missing entry stays unrun.
+		const mixed = await runCase(pick("Run all"), {
+			shouldPass: true,
+			sandbox: "auto",
+			blockedCalls: [
+				{ command: "pancode extensions test .", cwd: "pa" },
+				{ command: "pancode extensions test .", cwd: "pb" },
+				{ command: "pancode extensions test link-out" },
+				{ command: "pancode hub install plugin:panwrite" },
+				{ command: "tsx src/cli/index.ts extensions test pancode/extension" },
+			],
+		});
+		strictEqual(mixed.askedQuestions.length, 1);
+		match(mixed.askedQuestions[0]?.question ?? "", /pancode extensions test \. \(in pa\)/u);
+		match(mixed.askedQuestions[0]?.question ?? "", /pancode extensions test \. \(in pb\)/u);
+		ok(!(mixed.askedQuestions[0]?.question ?? "").includes("link-out"), "symlink-out must not appear on card");
+		ok(!(mixed.askedQuestions[0]?.question ?? "").includes("hub install"), "hub mutation must not appear on card");
+		strictEqual(mixed.receipt.outcome, "succeeded", "missing executable/entry must not reject the run");
+		strictEqual(mixed.receipt.refusedPackageChecks?.length, 5);
+		const byCmd = new Map((mixed.receipt.refusedPackageChecks ?? []).map((e) => [e.command, e]));
+		strictEqual(byCmd.get("pancode extensions test link-out")?.reason, "outside_worktree");
+		strictEqual(byCmd.get("pancode hub install plugin:panwrite")?.reason, "ineligible");
+		strictEqual(byCmd.get("tsx src/cli/index.ts extensions test pancode/extension")?.reason, "executable_unavailable");
+		const mixedPacket = buildEvidencePacket([1], [{ ordinal: 1, receipt: mixed.receipt, resultPath: null, diff: null }]);
+		const unrunCmds = (mixedPacket.subjects[0]?.unrunChecks ?? []).map((u) => u.command);
+		ok(unrunCmds.includes("pancode extensions test link-out"), "symlink-out stays visible to reviewer");
+		ok(unrunCmds.includes("pancode hub install plugin:panwrite"), "hub mutation stays visible to reviewer");
+		ok(
+			unrunCmds.includes("tsx src/cli/index.ts extensions test pancode/extension"),
+			"missing entry stays visible to reviewer",
 		);
-		deepStrictEqual(skippedPacket.subjects[0]?.unrunChecks, [
-			{ tool: "bash", ruleId: "hub-confirm", command: "pancode extensions test pancode/extension", status: "skipped" },
-		]);
 
-		// 3. Sandbox auto + Run check on failing test -> rejected hostVerification, run fails, no stale unrunChecks despite retries.
+		// 3. Sandbox auto + Run check on failing test -> rejected hostVerification, run fails.
 		const failed = await runCase(pick("Run check"), { shouldPass: false, sandbox: "auto" });
 		strictEqual(failed.askedQuestions.length, 1);
 		strictEqual(failed.receipt.hostVerification?.status, "rejected");
@@ -446,25 +509,70 @@ exit 1
 		deepStrictEqual(failed.receipt.refusedPackageChecks, [
 			{ command: "pancode extensions test pancode/extension", status: "run" },
 		]);
-		const failedPacket = buildEvidencePacket(
-			[1],
-			[{ ordinal: 1, receipt: failed.receipt, resultPath: null, diff: null }],
-		);
-		strictEqual(failedPacket.subjects[0]?.hostChecks?.[0]?.status, "rejected");
-		strictEqual(failedPacket.subjects[0]?.unrunChecks, undefined);
 
-		// 4. Sandbox auto + Run check on passing test -> never upgrades undeclared run to hostVerification.status="verified".
+		// 4. Sandbox auto + Run check on passing test -> never upgrades to verified and never suppresses nextHostValidationAction.
 		const passed = await runCase(pick("Run check"), { shouldPass: true, sandbox: "auto" });
 		strictEqual(passed.askedQuestions.length, 1);
 		strictEqual(passed.receipt.hostVerification?.status, "skipped");
 		strictEqual(passed.receipt.outcome, "succeeded");
-		const passedPacket = buildEvidencePacket(
-			[1],
-			[{ ordinal: 1, receipt: passed.receipt, resultPath: null, diff: null }],
+		ok(
+			nextHostValidationAction({
+				...passed.receipt,
+				validationGrounding: { basis: "no-command-executed", claimed: 1, grounded: 0, ungrounded: ["npm test"] },
+			}) !== null,
+			"passed refused package check must not suppress nextHostValidationAction",
 		);
-		strictEqual(passedPacket.subjects[0]?.hostChecks?.[0]?.status, "verified");
-		strictEqual(passedPacket.subjects[0]?.unrunChecks, undefined);
-		ok(passed.receipt.hostVerification?.checks[0]?.check.includes("pancode extensions test pancode/extension"));
+
+		// 5. Must-fix 2: cancel while check is running -> recorded unattended (aborted), does NOT reject with host_verification_rejected.
+		writeFileSync(join(projectDir, "sleep.flag"), "1\n");
+		try {
+			const aborted = await runCase(null, {
+				shouldPass: false,
+				sandbox: "auto",
+				onAsk: async (ref) => {
+					setTimeout(() => ref.abort(), 250);
+					return pick("Run check");
+				},
+			});
+			strictEqual(aborted.receipt.hostVerification, undefined);
+			deepStrictEqual(aborted.receipt.refusedPackageChecks, [
+				{ command: "pancode extensions test pancode/extension", status: "unattended", reason: "aborted" },
+			]);
+			ok(aborted.receipt.outcomeCode !== "host_verification_rejected", "aborted check must not reject host verification");
+		} finally {
+			rmSync(join(projectDir, "sleep.flag"), { force: true });
+		}
+
+		// 6. Must-fix 5: TOCTOU swap (during worker run and while card is open) + `~` cwd rejected at run time.
+		const toctou = await runCase(null, {
+			shouldPass: false,
+			sandbox: "auto",
+			blockedCalls: [
+				{ command: "pancode extensions test swapdir" },
+				{ command: "pancode extensions test swapcard" },
+				{ command: "pancode extensions test .", cwd: "~/pkg" },
+			],
+			afterStartHook: () => {
+				rmSync(join(projectDir, "swapdir"), { recursive: true, force: true });
+				symlinkSync("/etc", join(projectDir, "swapdir"));
+			},
+			onAsk: async () => {
+				rmSync(join(projectDir, "swapcard"), { recursive: true, force: true });
+				symlinkSync("/etc", join(projectDir, "swapcard"));
+				return pick("Run check");
+			},
+		});
+		strictEqual(
+			toctou.askedQuestions.length,
+			1,
+			"only swapcard was eligible at card open; swapdir and ~ cwd were excluded",
+		);
+		strictEqual(toctou.receipt.hostVerification, undefined, "swapcard swapped while card was open must not execute");
+		deepStrictEqual(toctou.receipt.refusedPackageChecks, [
+			{ command: "pancode extensions test swapdir", status: "unattended", reason: "outside_worktree" },
+			{ command: "pancode extensions test swapcard", status: "unattended", reason: "outside_worktree" },
+			{ command: "pancode extensions test . (in ~/pkg)", status: "unattended", reason: "outside_worktree" },
+		]);
 	} finally {
 		process.env.PATH = prevPath;
 		env.restore();

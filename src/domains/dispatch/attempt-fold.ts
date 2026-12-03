@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { resolve as resolvePath } from "node:path";
+import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { formatCheckCommand, MAX_REFUSED_PACKAGE_CHECKS } from "../../core/host-verification.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkillActivation } from "../../core/skill-activation.js";
@@ -63,28 +64,30 @@ function foldProviderFailure(
 	attempt.providerErrorMessage = null;
 }
 
-/** Parse and confine a worker's standalone extension check at start time so only verified `{ argv, cwd }` survives. */
+/** Confine a check's cwd and target path inside `baseCwd`, rejecting `~` home expansion and symlink escapes. */
+export function confinePackageCheck(
+	baseCwd: string,
+	rawCwd: string | undefined,
+	targetPath: string,
+): { cwd: string; relCwd: string } | null {
+	if (rawCwd?.startsWith("~")) return null;
+	const realBase = canonicalizePath(baseCwd);
+	const resolvedCwd = rawCwd && rawCwd.length > 0 ? resolvePath(baseCwd, rawCwd) : baseCwd;
+	const realCwd = canonicalizePath(resolvedCwd);
+	const realTarget = realCwd ? canonicalizePath(resolvePath(realCwd, targetPath)) : null;
+	if (!realBase || !realCwd || !realTarget) return null;
+	if (!isSameOrDescendant(realCwd, realBase) || !isSameOrDescendant(realTarget, realBase)) return null;
+	return { cwd: realCwd, relCwd: relative(realBase, realCwd) || "." };
+}
+
 function trackPackageCheckStart(attempt: SpawnedAttempt, callId: string, toolName: string, args: unknown): void {
 	const eff = effectiveToolCall(toolName, args);
 	attempt.pendingCapabilities.set(callId, eff.toolName);
 	if (eff.toolName !== ToolNames.Bash || !isRecord(eff.args) || typeof eff.args.command !== "string") return;
-	const parsed = parseStandaloneExtensionCheckArgv(eff.args.command);
-	if (parsed === null) return;
-	const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
-	const realBase = canonicalizePath(base);
-	const realCwd = canonicalizePath(
-		typeof eff.args.cwd === "string" && eff.args.cwd ? resolvePath(base, eff.args.cwd) : base,
-	);
-	const realTarget = realCwd ? canonicalizePath(resolvePath(realCwd, parsed.targetPath)) : null;
-	if (
-		realBase &&
-		realCwd &&
-		realTarget &&
-		isSameOrDescendant(realCwd, realBase) &&
-		isSameOrDescendant(realTarget, realBase)
-	) {
-		attempt.pendingPackageChecks.set(callId, { argv: parsed.argv, cwd: realCwd });
-	}
+	attempt.pendingBashCalls.set(callId, {
+		command: eff.args.command,
+		...(typeof eff.args.cwd === "string" && eff.args.cwd.length > 0 ? { cwd: eff.args.cwd } : {}),
+	});
 }
 
 function captureRefusedPackageCheck(
@@ -92,12 +95,26 @@ function captureRefusedPackageCheck(
 	callId: string,
 	payload: { outcome?: unknown; ruleId?: unknown },
 ): void {
-	const check = attempt.pendingPackageChecks.get(callId);
-	attempt.pendingPackageChecks.delete(callId);
-	if (!check || payload.outcome !== "blocked" || payload.ruleId !== HUB_CONFIRM_RULE_ID) return;
+	const pending = attempt.pendingBashCalls.get(callId);
+	attempt.pendingBashCalls.delete(callId);
+	if (!pending || payload.outcome !== "blocked" || payload.ruleId !== HUB_CONFIRM_RULE_ID) return;
 	const list = attempt.refusedPackageChecks;
-	if (list.length < 4 && !list.some((e) => e.cwd === check.cwd && e.argv.join("\0") === check.argv.join("\0")))
-		list.push(check);
+	if (list.length >= MAX_REFUSED_PACKAGE_CHECKS) return;
+	const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+	const parsed = parseStandaloneExtensionCheckArgv(pending.command);
+	const confined = parsed ? confinePackageCheck(base, pending.cwd, parsed.targetPath) : null;
+	const command = parsed
+		? formatCheckCommand(parsed.argv, confined ? confined.relCwd : pending.cwd)
+		: formatCheckCommand(pending.command, pending.cwd);
+	if (list.some((entry) => entry.command === command)) return;
+	list.push(
+		parsed && confined
+			? {
+					command,
+					eligible: { argv: parsed.argv, targetPath: parsed.targetPath, ...(pending.cwd ? { rawCwd: pending.cwd } : {}) },
+				}
+			: { command, eligible: null, ineligibleReason: parsed ? "outside_worktree" : "ineligible" },
+	);
 }
 
 export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {

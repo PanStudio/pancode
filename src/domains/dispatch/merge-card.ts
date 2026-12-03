@@ -281,6 +281,8 @@ export interface LandCardInput {
 	changed: string;
 	/** Paths in the kept worktree that Land commits onto the branch first. */
 	uncommitted: number;
+	/** Refused `hub-confirm` package checks from the run that were never run on the host (79). */
+	unrunPackageChecks?: ReadonlyArray<string>;
 }
 
 /**
@@ -320,11 +322,15 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
 				]
 			: []),
+		...(input.unrunPackageChecks ?? []).map(
+			(cmd) => `Unrun package check '${boundedCheck(cmd)}': refused in worker and not run on host.`,
+		),
 	].join("\n");
 	return askBinaryCard(
 		deps,
 		{
 			header: "Land task branch?",
+			// Opens on Keep branch: an Enter that lands as the card appears must not merge.
 			defaultOption: 1,
 			question: prompt,
 			options: [
@@ -366,7 +372,7 @@ export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCard
 			question: [
 				`Worker ${input.agentId} (${input.runId}) tried operator-only package ${many ? "checks" : "check"}, which workers cannot run:`,
 				...input.commands.map((cmd) => `  ${boundedCheck(cmd)}`),
-				`Working directory: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
+				`Worktree root: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
 			].join("\n"),
 			options: [
 				{ label: runLabel, description: "Run once on the host inside the verification sandbox and record the verdict." },

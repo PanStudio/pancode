@@ -32,6 +32,7 @@ import {
 	type RefusedCheckCardInput,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
+import { runResultReader } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
 
 export function createGrantDesk(rt: DispatchRuntime) {
@@ -57,7 +58,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		if (operator === undefined || !operator.available()) return null;
 		// Contained yolo never waits on a card: behave as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
-		// A run canceled before its turn never shows a card.
+		// A run canceled before its turn never shows a card; the watch below polls
+		// once a second and would let one flash up first.
 		if (run.aborted) return null;
 		if (releaseSlotWhenAlone) {
 			// Release an idle lone slot while waiting on an operator card, but keep it when a sibling shares the checkout.
@@ -73,7 +75,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			if (run.aborted) canceled.abort();
 		}, 1000);
 		watch.unref?.();
-		// Worker exited: mark awaitingOperator and vouch with orchestrator pid so watchdog/peers do not reap it.
+		// The worker has exited, so its heartbeat and pid say nothing about this run. Mark the run as waiting on the
+		// operator and vouch for it with the orchestrator pid so the watchdog and peers do not treat it as stale or dead.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
 		run.awaitingOperator = true;
 		rt.runs.ledger?.update(run.runId, {
@@ -84,8 +87,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		});
 		try {
 			return await mergeCardQueue(async () => {
+				// A card queued behind others can outlive its run.
 				if (run.aborted) return null;
-				// Attended cards have no deadline; Esc and run cancel settle on the safe default (Keep branch / Skip).
+				// An attended operator decides in their own time: no deadline; Esc and run cancel settle on the safe default.
 				return open({ ask: operator.ask, signal: canceled.signal });
 			});
 		} catch (error) {
@@ -135,6 +139,13 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
+		const runRecord = runResultReader()(plan.runId).record;
+		const unrunPackageChecks =
+			runRecord?.result?.state === "resolved"
+				? (runRecord.result.value.refusedPackageChecks ?? [])
+						.filter((entry) => entry.status !== "run")
+						.map((entry) => entry.command)
+				: [];
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>
@@ -146,6 +157,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						commits: plan.commits,
 						changed: plan.changed,
 						uncommitted: plan.uncommitted,
+						...(unrunPackageChecks.length > 0 ? { unrunPackageChecks } : {}),
 					},
 				),
 			);

@@ -328,19 +328,11 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 			`refused_cause=approval_timeout:${timedOut} (${timedOut === 1 ? "a call waited" : "calls waited"} for approval and no one answered in time)`,
 		);
 	}
-	const pkgChecks = run.delivered?.refusedPackageChecks ?? [];
-	const unrunPkg = pkgChecks.filter((entry) => entry.status !== "run");
+	const unrunPkg = (run.delivered?.refusedPackageChecks ?? []).filter((entry) => entry.status !== "run");
 	if (unrunPkg.length > 0) {
 		labels.push(
-			`unrun_package_checks=${unrunPkg.length} (${unrunPkg.map((entry) => `${entry.command} [${entry.status}]`).join("; ")})`,
+			`unrun_package_checks=${unrunPkg.length} (${unrunPkg.map((entry) => `${entry.command} [${entry.reason ? `${entry.status}: ${entry.reason}` : entry.status}]`).join("; ")})`,
 		);
-	} else if (pkgChecks.length === 0) {
-		const hubConfirmBlocked = (run.facts.blockedAttempts ?? []).filter((attempt) => attempt.ruleId === "hub-confirm");
-		if (hubConfirmBlocked.length > 0) {
-			labels.push(
-				`unrun_package_checks=${hubConfirmBlocked.length} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
-			);
-		}
 	}
 	const assessment = run.assessment;
 	if (assessment !== null) {

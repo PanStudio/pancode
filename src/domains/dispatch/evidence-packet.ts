@@ -79,6 +79,7 @@ export interface PacketUnrunCheck {
 	reasonCode?: string;
 	command?: string;
 	status?: "skipped" | "unattended";
+	reason?: string;
 }
 
 export interface PacketSubject {
@@ -195,12 +196,18 @@ function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunChec
 	const pkgChecks = input?.receipt.refusedPackageChecks ?? [];
 	for (const entry of pkgChecks) {
 		if (entry.status !== "run") {
-			items.push({ tool: "bash", ruleId: "hub-confirm", command: entry.command, status: entry.status });
+			items.push({
+				tool: "bash",
+				ruleId: "hub-confirm",
+				command: entry.command,
+				status: entry.status,
+				...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+			});
 			if (items.length >= 8) return items;
 		}
 	}
 	for (const attempt of input?.receipt.safety?.blockedAttempts ?? []) {
-		if (attempt.ruleId === "hub-confirm" && pkgChecks.length > 0) continue;
+		if (attempt.ruleId === "hub-confirm" && attempt.tool === "bash" && pkgChecks.length > 0) continue;
 		if (attempt.ruleId === "hub-confirm" || attempt.tool === "verify" || attempt.actionClass === "execute") {
 			items.push({
 				tool: attempt.tool,
