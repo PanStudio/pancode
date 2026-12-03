@@ -245,14 +245,9 @@ function isDangerousProcGlob(normalized: string): boolean {
 	);
 }
 
-/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from`). */
+/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-f` / `-X`). */
 function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
-	if (step.executable === "du") {
-		return !step.args.some(
-			(arg) =>
-				arg.startsWith("--files0-from") || arg.startsWith("--exclude-from") || (/^-[^-]/u.test(arg) && arg.includes("X")),
-		);
-	}
+	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-f|-[^-]*X)/u.test(arg));
 	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
 }
 
@@ -357,6 +352,7 @@ function unsafeStepInsideConfigDir(
 	isSafeOutsideConfigOperand: (arg: string) => boolean,
 ): boolean {
 	if (/\$\(|`|[<>]\(|</u.test(command)) return true;
+	const allowedMoveTarget = (target: string): boolean => isConfigDirTarget(target) || isSafeOutsideConfigOperand(target);
 	for (const rawStep of steps) {
 		let executable = rawStep.executable;
 		let args = rawStep.args;
@@ -369,27 +365,23 @@ function unsafeStepInsideConfigDir(
 					i += 1;
 					break;
 				}
-				if (arg === "-C" || arg === "--chdir") {
-					const target = args[++i] ?? "";
-					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
+				const chdir =
+					arg === "-C" || arg === "--chdir"
+						? (args[++i] ?? "")
+						: arg.startsWith("--chdir=")
+							? arg.slice("--chdir=".length)
+							: arg.startsWith("-C") && arg.length > 2
+								? arg.slice(2)
+								: null;
+				if (chdir !== null) {
+					if (!allowedMoveTarget(chdir)) return true;
 					continue;
 				}
-				if (arg.startsWith("--chdir=")) {
-					const target = arg.slice("--chdir=".length);
-					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
-					continue;
-				}
-				if (arg.startsWith("-C") && arg.length > 2) {
-					const target = arg.slice(2);
-					if (!isConfigDirTarget(target) && !isSafeOutsideConfigOperand(target)) return true;
-					continue;
-				}
-				if (arg === "-u" || arg === "--unset" || arg === "-S" || arg === "--split-string") {
-					if (arg === "-S" || arg === "--split-string") return true;
+				if (arg === "-S" || arg.startsWith("--split-string")) return true;
+				if (arg === "-u" || arg === "--unset") {
 					i += 1;
 					continue;
 				}
-				if (arg.startsWith("--split-string=")) return true;
 				if (arg.startsWith("-") || /^[A-Za-z_]\w*=/u.test(arg)) continue;
 				break;
 			}
@@ -412,7 +404,7 @@ function unsafeStepInsideConfigDir(
 					continue;
 				}
 				if (!afterEnd && arg.startsWith("-") && arg !== "-") continue;
-				if (!isConfigDirTarget(arg) && !isSafeOutsideConfigOperand(arg)) return true;
+				if (!allowedMoveTarget(arg)) return true;
 			}
 			continue;
 		}
@@ -446,7 +438,7 @@ function unsafeStepInsideConfigDir(
 					} else if (arg.startsWith("-e") || arg.startsWith("--regexp=")) {
 						hasExplicitPattern = true;
 					}
-				} else if (executable === "wc" && arg.startsWith("--files0-from")) {
+				} else if (executable === "wc" && arg.startsWith("--f")) {
 					return true;
 				} else if ((executable === "head" || executable === "tail") && (arg === "-n" || arg === "-c")) {
 					i += 1;
@@ -563,22 +555,6 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
 	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);
-	const walkMoves = (extractCommandPathWalks(expandedCommand)[0] ?? []).filter((event) => event.kind === "cd");
-	// Gate only on an actual cd/pushd/env -C landing in a config dir, never on the session's starting cwd.
-	let entersConfigDir = walkMoves.length > 0 && bases?.slice(1).some((base) => dirs.has(base)) === true;
-	if (!entersConfigDir && walkMoves.length > 0) {
-		let cur = callCwd;
-		const home = homedir();
-		for (const event of walkMoves) {
-			if (/[$`*?[{]/u.test(event.target)) break;
-			cur = path.resolve(cur, event.target.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home));
-			const realCur = canonicalizePath(cur, memo);
-			if (dirs.has(cur) || (realCur !== null && dirs.has(realCur))) {
-				entersConfigDir = true;
-				break;
-			}
-		}
-	}
 	const isConfigDirTarget = (raw: string): boolean => {
 		const expanded = replaceConfigDirVar(
 			raw.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, homedir()),
@@ -590,9 +566,16 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		const real = canonicalizePath(resolved, memo);
 		return dirs.has(resolved) || (real !== null && dirs.has(real));
 	};
+	const walkMoves = (extractCommandPathWalks(expandedCommand)[0] ?? []).filter((event) => event.kind === "cd");
+	// Gate only on an actual cd/pushd/env -C landing in a config dir, never on the session's starting cwd.
+	const entersConfigDir =
+		walkMoves.length > 0 &&
+		(bases !== null
+			? bases.slice(1).some((base) => dirs.has(base))
+			: walkMoves.some((event) => isConfigDirTarget(event.target)));
 	const isSafeOutsideConfigOperand = (raw: string): boolean => {
 		if (/[*?[{}$`~]/u.test(raw) || !raw.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/u.test(raw)) return false;
-		const normalized = path.posix.normalize(raw);
+		const normalized = normalizeProcPath(raw);
 		if (!normalized.startsWith("/") || UNSAFE_CONFIG_CD_PREFIX.test(normalized) || underConfigDir(normalized)) {
 			return false;
 		}
@@ -606,10 +589,10 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	) {
 		return hit(primaryConfigDir);
 	}
-	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files or /proc globs).
+	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
 	const moveTargetCounts = new Map<string, number>();
 	for (const event of extractCommandPathWalks(command)[0] ?? []) {
-		if (event.kind === "cd" && !lands(event.target, false) && !isDangerousProcGlob(normalizeProcPath(event.target))) {
+		if (event.kind === "cd" && !lands(event.target, false)) {
 			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
 		}
 	}
