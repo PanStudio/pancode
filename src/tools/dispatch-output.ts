@@ -812,6 +812,7 @@ export function dispatchDetails(
 				contract: receipt.quality?.resultContract?.conformance,
 				contractSourceId: receipt.quality?.resultContract?.sourceId,
 				grounding: trustStatus.validationGrounding,
+				hostStatus: receipt.hostVerification?.status,
 				text: receipt.output?.state === "final" ? receipt.output.text : null,
 				refusedCalls: (view.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0),
 			});

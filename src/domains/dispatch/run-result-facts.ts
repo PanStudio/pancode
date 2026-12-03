@@ -143,11 +143,17 @@ export function isSucceededCheckerVerdict(input: {
 	contract: RunResultContract | undefined;
 	contractSourceId: string | undefined;
 	grounding: CanonicalTrustStatus["validationGrounding"];
+	hostStatus: string | undefined;
 	text: string | null | undefined;
 	refusedCalls: number;
 }): boolean {
 	if (input.outcome !== "succeeded" || input.executionRole === "builder" || input.contract !== "pass") return false;
-	if (input.grounding.state === "failed" && input.grounding.authority.id === "host-verification") return false;
+	if (
+		input.hostStatus === "rejected" ||
+		("authority" in input.grounding && input.grounding.authority.id === "host-verification")
+	) {
+		return false;
+	}
 	const kind = contractKindOf(input.contractSourceId);
 	if (kind !== "review-verdict" && kind !== "verifier-report") return false;
 	return (
@@ -213,6 +219,7 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 		contract,
 		contractSourceId: quality?.resultContract?.sourceId,
 		grounding,
+		hostStatus: settled.hostVerification?.status,
 		text,
 		refusedCalls,
 	});
