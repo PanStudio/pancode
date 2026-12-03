@@ -533,6 +533,55 @@ test("scoped secret scan invalidation clears only the worker's own root while si
 	);
 });
 
+test("when slow git exhausts the shared budget, later sibling worktrees fail closed at the depth-cap frontier while own roots keep git", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-depth7-")));
+	const repo = join(root, "repo");
+	const deepRel = join("d1", "d2", "d3", "d4", "d5", "d6", "d7");
+	mkdirSync(join(repo, deepRel), { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: repo });
+	execFileSync("git", ["config", "user.email", "t@t"], { cwd: repo });
+	execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
+	writeFileSync(join(repo, deepRel, "tracked.txt"), "ok\n");
+	execFileSync("git", ["add", join(deepRel, "tracked.txt")], { cwd: repo });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
+
+	const siblings: string[] = [];
+	for (let i = 0; i < 22; i += 1) {
+		const wt = join(root, `wt-${i}`);
+		execFileSync("git", ["worktree", "add", "-q", "-b", `b${i}`, wt], { cwd: repo });
+		writeFileSync(join(wt, deepRel, ".env"), `S=${i}\n`);
+		siblings.push(wt);
+	}
+	const own = join(root, "own");
+	execFileSync("git", ["worktree", "add", "-q", "-b", "own", own], { cwd: repo });
+	writeFileSync(join(own, deepRel, ".env"), "OWN=1\n");
+
+	const shimDir = join(root, "shim");
+	mkdirSync(shimDir);
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const shimGit = join(shimDir, "git");
+	writeFileSync(shimGit, `#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`, {
+		mode: 0o755,
+	});
+
+	const prevPath = process.env.PATH ?? "";
+	process.env.PATH = `${shimDir}:${prevPath}`;
+	try {
+		const scan = discoverSecretMasks({ workspaceRoots: [own, ...siblings] });
+		const covers = (target: string): boolean =>
+			scan.masks.some((m) => m.path === target || (m.kind === "directory" && target.startsWith(`${m.path}/`)));
+		// Own root got git first: its deep untracked .env is masked while its tracked sibling file stays readable.
+		strictEqual(covers(join(own, deepRel, ".env")), true);
+		strictEqual(covers(join(own, deepRel, "tracked.txt")), false);
+		// Every one of the 22 sibling depth-7 secrets is masked (directly via git or via depth-cap frontier).
+		for (const wt of siblings) {
+			strictEqual(covers(join(wt, deepRel, ".env")), true, `sibling ${wt} depth-7 .env must be masked`);
+		}
+	} finally {
+		process.env.PATH = prevPath;
+	}
+});
+
 test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-toplevel-")));
 	const outside = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-outside-")));

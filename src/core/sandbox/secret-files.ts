@@ -265,11 +265,20 @@ function gitProbeEnv(): NodeJS.ProcessEnv {
 
 interface ScanBudget {
 	gitRemainingMs: number;
+	gitExhausted: boolean;
 	walkRemainingMs: number;
 }
 
+function isTimeoutError(error: unknown): boolean {
+	const err = error as { code?: unknown; signal?: unknown; killed?: unknown } | null;
+	return err?.code === "ETIMEDOUT" || err?.killed === true || err?.signal === "SIGTERM";
+}
+
 function git(root: string, args: ReadonlyArray<string>, budget: ScanBudget): string[] | null {
-	if (budget.gitRemainingMs <= 0) return null;
+	if (budget.gitExhausted || budget.gitRemainingMs <= 0) {
+		budget.gitExhausted = true;
+		return null;
+	}
 	const started = performance.now();
 	try {
 		const output = gitExecFileSync(["--literal-pathspecs", ...args], {
@@ -283,10 +292,12 @@ function git(root: string, args: ReadonlyArray<string>, budget: ScanBudget): str
 			.toString("utf8")
 			.split("\0")
 			.filter((entry) => entry.length > 0);
-	} catch {
+	} catch (error) {
+		if (isTimeoutError(error)) budget.gitExhausted = true;
 		return null;
 	} finally {
 		budget.gitRemainingMs = Math.max(0, budget.gitRemainingMs - (performance.now() - started));
+		if (budget.gitRemainingMs <= 0) budget.gitExhausted = true;
 	}
 }
 
@@ -389,7 +400,11 @@ function maskUnscannedDirectory(
 	}
 }
 
-/** Mask only the exact remaining unscanned folders in `buckets` (BFS guarantees they never overlap). */
+/**
+ * Mask only the exact remaining unscanned folders in `buckets` (BFS guarantees they never overlap).
+ * When the walk ran without git, remaining tracked subdirectories reached later in BFS are masked
+ * here too: without a git listing the scan cannot distinguish tracked from untracked subtrees.
+ */
 function maskUnscannedBuckets(
 	root: string,
 	buckets: ReadonlyArray<ReadonlyArray<{ relative: string; out: SecretCandidate[] }>>,
@@ -415,7 +430,13 @@ function maskUnscannedBuckets(
 }
 
 /** Bounded breadth-first walk below `seeds`; links are tested by name and never followed. */
-function walk(root: string, seeds: ReadonlyArray<WalkSeed>, state: WalkState, budget: ScanBudget): void {
+function walk(
+	root: string,
+	seeds: ReadonlyArray<WalkSeed>,
+	state: WalkState,
+	budget: ScanBudget,
+	failClosedDepthCap = false,
+): void {
 	const started = performance.now();
 	const deadlineMs = started + Math.min(WALK_ROOT_TIME_BUDGET_MS, budget.walkRemainingMs);
 	const buckets: Array<Array<{ relative: string; out: SecretCandidate[] }>> = Array.from(
@@ -431,7 +452,8 @@ function walk(root: string, seeds: ReadonlyArray<WalkSeed>, state: WalkState, bu
 		if (level === undefined) continue;
 		for (let head = 0; head < level.length; head += 1) {
 			// Count caps keep v097's contract (report cappedRoots without masking arbitrary project trees);
-			// the wall-clock deadline fails closed by masking only the remaining unscanned folders.
+			// the wall-clock deadline fails closed by masking only the remaining unscanned folders
+			// (including tracked subdirectories when no git listing is available).
 			if (state.directories >= WALK_DIRECTORY_BUDGET || state.visited >= WALK_ENTRY_BUDGET) {
 				state.capped = true;
 				break outer;
@@ -464,8 +486,19 @@ function walk(root: string, seeds: ReadonlyArray<WalkSeed>, state: WalkState, bu
 					if (state.exclude.has(childAbsolute)) continue;
 					if (named && secretPathKind(relative, true) !== null)
 						frame.out.push({ path: childAbsolute, kind: "secret", anyKind: true });
-					else if (!isSkippedSecretScanDirectory(entry.name) && depth + 1 < SCAN_DEPTH) {
-						buckets[depth + 1]?.push({ relative, out: frame.out });
+					else if (!isSkippedSecretScanDirectory(entry.name)) {
+						if (depth + 1 < SCAN_DEPTH) {
+							buckets[depth + 1]?.push({ relative, out: frame.out });
+						} else if (failClosedDepthCap) {
+							// A root that lost `git ls-files` to the shared budget cannot see past SCAN_DEPTH;
+							// mask its depth-cap frontier fail-closed so deeper secrets stay hidden.
+							state.capped = true;
+							if (hasExcludedDescendant(childAbsolute, state.exclude)) {
+								maskUnscannedDirectory(childAbsolute, state.exclude, frame.out, budget);
+							} else {
+								frame.out.push({ path: childAbsolute, kind: "secret", anyKind: true });
+							}
+						}
 					}
 					continue;
 				}
@@ -513,7 +546,7 @@ function scanRoot(root: string, exclude: ReadonlySet<string>, budget: ScanBudget
 	const state: WalkState = { directories: 0, visited: 0, capped: false, exclude };
 	const listing = gitListing(root, budget);
 	if (listing === null) {
-		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget);
+		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget, budget.gitExhausted);
 		return { candidates, capped: state.capped };
 	}
 	// A clean tracked file stays readable: its committed content is readable
@@ -739,10 +772,10 @@ function physicalPath(entry: string): string | null {
 /**
  * Drop cached workspace scans when one of PanCode's own tools may have written
  * in the workspace, so a secret the agent just created is never served from a
- * scan the 60 s reuse would otherwise keep. When `roots` is given (a worker's
- * own writable/readable roots), only those roots are cleared so sibling
- * worktrees keep their cached scans and refresh on their normal TTL and stamp
- * checks.
+ * scan the 10 s (60 s with unchanged git index) reuse would otherwise keep.
+ * When `roots` is given (a worker's own writable/readable roots), only those
+ * roots are cleared so sibling worktrees keep their cached scans and refresh
+ * on their normal TTL and stamp checks.
  */
 export function invalidateWorkspaceSecretScans(roots?: ReadonlyArray<string>): void {
 	const targets = roots === undefined ? null : new Set(roots.map((entry) => physicalPath(entry) ?? path.resolve(entry)));
@@ -843,7 +876,11 @@ export function discoverSecretMasks(
 	const cappedWorkspaceRoots: string[] = [];
 	const candidates: SecretCandidate[] = [];
 	const allRoots = [...workspaceRoots, ...scratchRoots];
-	const budget: ScanBudget = { gitRemainingMs: GIT_SCAN_BUDGET_MS, walkRemainingMs: WALK_TOTAL_TIME_BUDGET_MS };
+	const budget: ScanBudget = {
+		gitRemainingMs: GIT_SCAN_BUDGET_MS,
+		gitExhausted: false,
+		walkRemainingMs: WALK_TOTAL_TIME_BUDGET_MS,
+	};
 	for (const [index, root] of allRoots.entries()) {
 		// A root already hidden by an existing directory mask holds nothing left to discover.
 		if (existingDirs.some((dir) => dir === root || isStrictDescendant(root, dir))) continue;
