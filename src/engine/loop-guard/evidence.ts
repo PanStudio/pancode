@@ -250,12 +250,15 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	// Diagnostic-only coverage for tools that accept a substantive argument but
 	// ignore it. Track one consecutive same-tool/result streak per turn and
 	// annotate the third distinct argument shape. Short generic outputs and
-	// zero-item cap stubs are deliberately excluded; this path never blocks.
+	// zero-item cap stubs are deliberately excluded, and so are empty searches
+	// (shownCount 0): a zero-match notice never echoes the pattern, so every
+	// pattern returns the same text (288). This path never blocks.
 	const crossArgumentResultEffects = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
 		const turnKey = input.turnId ?? NO_TURN_BUCKET;
 		const tool = input.toolName;
 		const resultFingerprint = input.metadata?.resultFingerprint;
 		const resultBytes = input.metadata?.resultBytes;
+		const observation = input.toolResultDetails?.observation as { shownCount?: unknown } | null | undefined;
 		if (
 			typeof tool !== "string" ||
 			tool.length === 0 ||
@@ -264,7 +267,8 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			typeof resultFingerprint !== "string" ||
 			typeof resultBytes !== "number" ||
 			resultBytes < CROSS_ARGUMENT_RESULT_MIN_BYTES ||
-			!resultCarriesEvidence(input.toolResultDetails)
+			!resultCarriesEvidence(input.toolResultDetails) ||
+			observation?.shownCount === 0
 		) {
 			crossArgumentResultsByTurn.delete(turnKey);
 			return [];
