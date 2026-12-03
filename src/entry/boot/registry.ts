@@ -379,7 +379,9 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	// live until it finalizes either way. attach/detach are no-ops when no board
 	// is declared, so an ambient dispatch never forces a board into existence.
 	bus.subscribe("run.started", (payload) => {
-		if (typeof payload?.runId === "string") taskBoard.attachRun(payload.runId, payload.agentId);
+		if (typeof payload?.runId === "string") {
+			taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId);
+		}
 	});
 	// The receipt's flow label is absorbed the moment a run settles (its landed record, then its live end), so any
 	// later injection of its output (a collect, a continuation, a resume) already finds the session ledger carrying it.
