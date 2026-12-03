@@ -28,11 +28,12 @@ import {
 } from "./permission-card-rows.js";
 import {
 	MUTATION_PREVIEW_KEY,
+	PERMISSION_SESSION_SCOPE_KEY,
 	PERMISSION_STOP_KEY,
 	PERMISSION_TERMS_KEY,
 	permissionKeyLabel,
 } from "./permission-hint.js";
-import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } from "./permission-inspection.js";
+import { permissionInspectionLines, permissionTermsRows, windowInspectionLines } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
 import { isWorkerWindow } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
@@ -225,6 +226,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			mainTurn,
 			settling,
 			permissionKeyLabel(PERMISSION_STOP_KEY),
+			permissionKeyLabel(PERMISSION_TERMS_KEY),
+			permissionKeyLabel(MUTATION_PREVIEW_KEY),
+			permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
 			skinEpoch(),
 			// A held card redraws at the new tier on the next frame (3.1).
 			tierRevision(),
@@ -282,23 +286,17 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					sectionRule(theme, content, "Exact invocation"),
 				);
 			}
-			this.lastLineCount = rows.length;
 			const head = [
 				...verdictRows(theme, this.view, content),
 				sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
 					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
 				}),
 			];
-			this.lastVisibleRows = inspectionWindowRows(this.innerRows(), head.length);
-			const pane = windowRows(rows, this.scroll, this.lastVisibleRows);
-			this.scroll = pane.start;
-			return [
-				...head,
-				...pane.window,
-				...(pane.position === null
-					? []
-					: [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)]),
-			];
+			const windowed = windowInspectionLines(theme, head, rows, [], this.scroll, this.innerRows(), content);
+			this.lastLineCount = windowed.lineCount;
+			this.lastVisibleRows = windowed.visibleRows;
+			this.scroll = windowed.start;
+			return windowed.lines;
 		}
 		// Prose stops at the callout width while the island itself takes the dock width so commands do not fold early.
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
@@ -311,6 +309,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const rendered = permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows());
 		this.lastLineCount = rendered.wrappedLineCount;
 		this.lastVisibleRows = rendered.visibleRows;
+		this.scroll = rendered.start;
 		return rendered.lines;
 	}
 

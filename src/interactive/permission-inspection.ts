@@ -78,7 +78,7 @@ export function permissionInspectionLines(
 	width: number,
 	scroll: number,
 	bodyRows: number,
-): { lines: string[]; wrappedLineCount: number; visibleRows: number } {
+): { lines: string[]; wrappedLineCount: number; visibleRows: number; start: number } {
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
 	const diff = preview.heading.startsWith("Effective diff") || preview.heading.startsWith("Requested replacements");
@@ -123,19 +123,13 @@ export function permissionInspectionLines(
 				}),
 			]
 		: fullHead;
-	const visibleRows = compact
-		? Math.max(1, bodyRows - head.length - tail.length - 1)
-		: inspectionWindowRows(bodyRows, head.length + tail.length);
-	const pane = windowRows(wrapped, scroll, visibleRows);
-	const lines = [
-		...head,
-		...pane.window,
-		...(pane.position === null
-			? []
-			: [positionRow(theme, { ...pane.position, unit: "lines", keys: [`${GLYPH.upDown} scroll`] }, content)]),
-		...tail,
-	];
-	return { lines, wrappedLineCount: wrapped.length, visibleRows };
+	const windowed = windowInspectionLines(theme, head, wrapped, tail, scroll, bodyRows, content, "lines");
+	return {
+		lines: windowed.lines,
+		wrappedLineCount: windowed.lineCount,
+		visibleRows: windowed.visibleRows,
+		start: windowed.start,
+	};
 }
 
 /**
@@ -156,11 +150,45 @@ function previewReason(theme: PancodeTheme, heading: string, width: number): str
 }
 
 /**
- * Rows an inspection window may use: the frame's budget less the rows around
- * it and the position row, never under four, and the fixed preview height
- * when the budget is not known yet.
+ * Window an inspection view (`head`, scrollable `body`, `tail`) inside `bodyRows`.
+ * When the budget is unknown (`bodyRows <= 0`), keeps the fixed preview height;
+ * otherwise pins `head` and `tail` only while at least one body row remains,
+ * folding unpinned sections into the scrollable source so tiny docks never drop
+ * lines or overflow `bodyRows`.
  */
-export function inspectionWindowRows(bodyRows: number, surroundingRows: number): number {
-	if (bodyRows <= 0) return MUTATION_PREVIEW_VISIBLE_ROWS;
-	return Math.max(4, bodyRows - surroundingRows - 1);
+export function windowInspectionLines(
+	theme: PancodeTheme,
+	head: ReadonlyArray<string>,
+	body: ReadonlyArray<string>,
+	tail: ReadonlyArray<string>,
+	scroll: number,
+	bodyRows: number,
+	width: number,
+	unit?: string,
+): { lines: string[]; lineCount: number; visibleRows: number; start: number } {
+	const unbounded = bodyRows <= 0;
+	const pinTail = unbounded || (tail.length > 0 && head.length + tail.length + 1 <= bodyRows);
+	const pinHead = unbounded || (head.length > 0 && head.length + (pinTail ? tail.length : 0) + 1 <= bodyRows);
+	const pinnedHead = pinHead ? head : [];
+	const pinnedTail = pinTail ? tail : [];
+	const source = [...(pinHead ? [] : head), ...body, ...(pinTail ? [] : tail)];
+	const room = Math.max(1, bodyRows - pinnedHead.length - pinnedTail.length);
+	const visibleRows = unbounded ? MUTATION_PREVIEW_VISIBLE_ROWS : source.length <= room ? room : Math.max(1, room - 1);
+	const pane = windowRows(source, scroll, visibleRows);
+	const position =
+		pane.position !== null && (unbounded || room >= 2)
+			? [
+					positionRow(
+						theme,
+						{ ...pane.position, ...(unit !== undefined ? { unit } : {}), keys: [`${GLYPH.upDown} scroll`] },
+						width,
+					),
+				]
+			: [];
+	return {
+		lines: [...pinnedHead, ...pane.window, ...position, ...pinnedTail],
+		lineCount: source.length,
+		visibleRows,
+		start: pane.start,
+	};
 }

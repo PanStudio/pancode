@@ -3,6 +3,7 @@
 import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
+import type { MutationPreview } from "../../src/interactive/mutation-preview.js";
 import { PancodeOverlayFrame } from "../../src/interactive/overlay-frame.js";
 import { routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
@@ -131,4 +132,108 @@ test("arrows and pages reach the card's scroll while it owns the keys, and the f
 
 	match(permissionOverlayHint(100, "none", "open", true), /\[↑↓\] scroll/u);
 	doesNotMatch(permissionOverlayHint(100, "none", "open", false), /scroll/u);
+});
+
+test("tiny dock budgets fit mutation preview and exact invocation without overflow and reach every line", () => {
+	const mutationFacts = { kind: "edit" as const, bytes: 128, replacements: 1, digest: "1234567890abcdef" };
+	const mutationView: ApprovalRequestView = {
+		requestId: "req-tiny-mutation",
+		tool: "edit",
+		actionClass: "write",
+		axis: { kind: "autonomy", level: "default" },
+		origin: { kind: "main" },
+		reach: "workspace",
+		reason: "edit blocked: write",
+		target: "src/app.ts",
+		mutation: mutationFacts,
+	};
+	const previewLines = [
+		"@@ -1,4 +1,4 @@",
+		" const alpha = 1;",
+		"-const beta = 'old';",
+		"+const beta = 'new';",
+		" const gamma = 3;",
+		" const delta = 4;",
+	];
+	const preview: MutationPreview = {
+		facts: mutationFacts,
+		heading: "Effective diff for src/app.ts",
+		body: previewLines,
+		neutralized: true,
+		tabsExpanded: true,
+	};
+	const commandLines = [
+		"echo step-one",
+		"echo step-two",
+		"echo step-three",
+		"echo step-four",
+		"echo step-five",
+		"echo step-six",
+	];
+	const bashView: ApprovalRequestView = {
+		requestId: "req-tiny-bash",
+		tool: "bash",
+		actionClass: "execute",
+		axis: { kind: "autonomy", level: "default" },
+		origin: { kind: "main" },
+		reason: "bash blocked: execute",
+		target: commandLines.join(" && "),
+	};
+
+	for (const columns of [80, 120]) {
+		const width = Math.min(PERMISSION_OVERLAY_WIDTH, columns) - 4;
+		for (const rowBudget of [6, 4, 3]) {
+			// Mutation preview with neutralized + tabsExpanded tail note
+			const mutationBody = createPermissionOverlayBody(mutationView, () => preview);
+			mutationBody.toggleInspect();
+			const mutationFrame = new PancodeOverlayFrame(
+				mutationBody,
+				"Permission required",
+				undefined,
+				PERMISSION_OVERLAY_WIDTH,
+			);
+			const mutationSeen: string[] = [];
+			for (let step = 0; step < 30; step++) {
+				mutationBody.setBodyRows(rowBudget);
+				const direct = plain(mutationBody.render(width));
+				ok(direct.length <= rowBudget, `mutation ${columns}c/${rowBudget}r direct: ${direct.length} > ${rowBudget}`);
+				const dock = plain(mutationFrame.renderDockBody(width, rowBudget));
+				ok(dock.length <= rowBudget, `mutation ${columns}c/${rowBudget}r dock: ${dock.length} > ${rowBudget}`);
+				doesNotMatch(dock.join("\n"), /more rows/u, `mutation ${columns}c/${rowBudget}r overflowed`);
+				mutationSeen.push(...dock);
+				mutationBody.scrollInspect(1);
+			}
+			const mutationJoined = mutationSeen.join("\n");
+			for (const line of previewLines) {
+				ok(mutationJoined.includes(line.trim()), `mutation ${columns}c/${rowBudget}r missed "${line}"`);
+			}
+			ok(
+				mutationJoined.includes("tabs shown as spaces"),
+				`mutation ${columns}c/${rowBudget}r missed neutralized/tabs tail note`,
+			);
+
+			// Exact invocation on bash call
+			const bashBody = createPermissionOverlayBody(bashView, undefined, () => ({
+				command: commandLines.join("\n"),
+			}));
+			bashBody.toggleInspect();
+			const bashFrame = new PancodeOverlayFrame(bashBody, "Permission required", undefined, PERMISSION_OVERLAY_WIDTH);
+			const bashSeen: string[] = [];
+			for (let step = 0; step < 30; step++) {
+				bashBody.setBodyRows(rowBudget);
+				const direct = plain(bashBody.render(width));
+				ok(direct.length <= rowBudget, `bash ${columns}c/${rowBudget}r direct: ${direct.length} > ${rowBudget}`);
+				const dock = plain(bashFrame.renderDockBody(width, rowBudget));
+				ok(dock.length <= rowBudget, `bash ${columns}c/${rowBudget}r dock: ${dock.length} > ${rowBudget}`);
+				doesNotMatch(dock.join("\n"), /more rows/u, `bash ${columns}c/${rowBudget}r overflowed`);
+				bashSeen.push(...dock);
+				bashBody.scrollInspect(1);
+			}
+			const bashJoined = bashSeen.join("\n");
+			for (const line of commandLines) {
+				ok(bashJoined.includes(line), `bash ${columns}c/${rowBudget}r missed "${line}"`);
+			}
+			ok(bashJoined.includes("Exact invocation"), `bash ${columns}c/${rowBudget}r missed invocation header`);
+		}
+	}
 });
