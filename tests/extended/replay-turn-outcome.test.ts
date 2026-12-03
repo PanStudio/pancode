@@ -40,7 +40,7 @@ import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/ses
 import { createTurnPersistence } from "../../src/session-control/turn-persistence.js";
 import type { ChatTurnState } from "../../src/session-control/turn-state.js";
 import type { WorkerEntryState, WorkerRunResultFacts } from "../../src/session-control/worker-stream.js";
-import { FINISH_WITHOUT_REPLY_REFUSAL } from "../../src/tools/finish.js";
+import { finishSiblingRefusal } from "../../src/tools/finish.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
@@ -445,7 +445,10 @@ test("a finish the completion protocol refused leaves no transcript row, live or
 		promptCachePayloadForAssistant: () => ({}),
 	});
 	const args = { state: "done" };
-	const result = { content: [{ type: "text", text: FINISH_WITHOUT_REPLY_REFUSAL }], details: {} };
+	const refusal =
+		finishSiblingRefusal({ name: "finish", arguments: args }, { content: [{ type: "toolCall" }, { type: "toolCall" }] })
+			?.reason ?? "";
+	const result = { content: [{ type: "text", text: refusal }], details: {} };
 	const end = {
 		type: "tool_execution_end" as const,
 		toolCallId: "finish-1",
@@ -1755,7 +1758,13 @@ test("a finish declaring partly_done or not_done settles that receipt, live and 
 			{ role: "tool_result", payload: result },
 			{ role: "assistant", payload: { text: "", stopReason: "stop", terminalToolResult: true, toolName: "finish" } },
 		]);
-		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed])
+		const delayed = replay([
+			{ role: "user", payload: { text: "work" } },
+			{ role: "assistant", payload: { ...call, content: call.content.slice(1) } },
+			{ role: "tool_result", payload: { ...result, result: { details: { completion: { state }, replyPending: true } } } },
+			success,
+		]);
+		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed, delayed])
 			assert.match(rendered, new RegExp(`^${receipt}`, "mu"), rendered);
 	}
 });

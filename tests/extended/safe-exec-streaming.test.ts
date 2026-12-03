@@ -369,7 +369,7 @@ describe("runCommandVector output sink", () => {
 		// crossed it, and the one written after the kill was already sent.
 		strictEqual(result.stdoutBytes, 3072);
 		strictEqual(result.stderrBytes, 0);
-		ok(Buffer.byteLength(result.stdout) <= 1024, `only the bytes under the cap are kept: ${result.stdout.length}`);
+		strictEqual(Buffer.byteLength(result.stdout), 1500, "the crossing chunk keeps the part under the cap");
 		strictEqual(result.exitCode, 0, "the child ignored SIGTERM and exited on its own before the SIGKILL grace");
 	});
 

@@ -38,7 +38,7 @@ import {
 	turnNoAnswerSentence,
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { completionOfToolResult } from "../../tools/finish.js";
+import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
 import { TOOL_PLANES } from "../../tools/policy.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
@@ -180,7 +180,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 	if (event.type === "tool_execution_end") {
 		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
 		const terminate = result?.terminate === true && !event.isError;
-		const completion = event.isError ? null : completionOfToolResult(event.toolName, event.result);
+		const completion = terminate ? completionOfToolResult(event.toolName, event.result) : null;
 		return {
 			...current,
 			...(completion !== null ? { completion } : {}),
@@ -228,6 +228,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			...current,
 			// A model turn ran, so a remember statement beside it is not the run's result.
 			operatorMemory: null,
+			completion: closingCompletion(messages.at(-1), messages.at(-2)) ?? current.completion,
 			// The written calls are stated on stderr; the answer already holds only the prose before them.
 			text: answer.text,
 			narration: answer.narration,
@@ -242,7 +243,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 	// keeps the turn it checks.
 	if (message?.role === "user") {
 		if (current.answerEntries.at(-1)?.kind === "citation_check") return current;
-		return withAnswerEntries({ ...current, citationCheckedAnswer: null }, []);
+		return withAnswerEntries({ ...current, completion: null, citationCheckedAnswer: null }, []);
 	}
 	if (message?.role !== "assistant") return current;
 	current = {

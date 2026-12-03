@@ -20,7 +20,7 @@ import {
 	endedWithFailedChange,
 } from "../../session-control/chat-loop/messages.js";
 import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
-import { completionOfToolResult } from "../../tools/finish.js";
+import { closingCompletion } from "../../tools/finish.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
 	lastAssistantIndex,
@@ -189,9 +189,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
 					options.recordTurnTiming?.({ turnId, elapsedMs, ...(humanWaitMs > 0 ? { humanWaitMs } : {}) });
 				}
-				// A run `finish` closed ends on its result, the declaration events.ts reads.
-				const closing = messages.at(-1) as { toolName?: string } | undefined;
-				const declared = completionOfToolResult(closing?.toolName ?? "", closing)?.state;
+				const declared = closingCompletion(messages.at(-1), messages.at(-2))?.state;
 				target.turnUsage = {
 					...(turnId === undefined ? {} : { turnId }),
 					...(callIds.length > 0 ? { callIds } : {}),
