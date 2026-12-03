@@ -179,17 +179,18 @@ export async function shareWorktreeDependencies(worktree: {
 		const destination = join(worktree.path, name);
 		if (!existsSync(destination)) {
 			if (!existsSync(dirname(destination))) continue;
-			// A real ignored directory keeps links out of commits even with a `node_modules/` rule.
-			await mkdir(destination);
-			try {
-				for (const entry of await readdir(source)) {
-					if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
-					await symlink(join(source, entry), join(destination, entry));
+			// A real ignored directory keeps links out of commits even with a `node_modules/` rule. Steps of one playbook
+			// share a worktree: of two that start together, the one that creates the directory fills it.
+			if ((await mkdir(destination, { recursive: true })) !== undefined)
+				try {
+					for (const entry of await readdir(source)) {
+						if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
+						await symlink(join(source, entry), join(destination, entry));
+					}
+				} catch (error) {
+					await rm(destination, { recursive: true, force: true });
+					throw error;
 				}
-			} catch (error) {
-				await rm(destination, { recursive: true, force: true });
-				throw error;
-			}
 		}
 		readOnlyRoots.add(worktree.root);
 		readOnlyRoots.add(sourceRoot);

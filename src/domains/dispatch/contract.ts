@@ -149,6 +149,12 @@ export interface DispatchRequest extends JobSpec {
 	 * model-authored.
 	 */
 	candidateWorktree?: { root: string; path: string; base: string };
+	/**
+	 * The task worktree a `worktree` playbook runs every step in, and the checkout it was cut from. The step does not
+	 * own it, so nothing lands through this: a sandboxed step borrows that checkout's installed dependencies, as a
+	 * dispatch's own task worktree does. Set by the fleet run only; never model-authored.
+	 */
+	fleetWorktree?: { root: string; path: string };
 	/** Run identity allocated before task worktree creation. Model arguments cannot author it. */
 	runIdHint?: string;
 	/**

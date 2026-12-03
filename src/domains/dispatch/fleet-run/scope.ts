@@ -115,5 +115,7 @@ export interface FleetRunScope {
 	>;
 	validationFresh: boolean;
 	readonly workspaceRoot: string;
+	/** The checkout `workspaceRoot` was cut from when the run works in its own task worktree. */
+	readonly worktreeSource: string | undefined;
 	readonly writeManifest: () => Promise<string>;
 }

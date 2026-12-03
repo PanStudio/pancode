@@ -548,6 +548,17 @@ test("workerSandboxForAsync shares task worktree dependencies only when the plac
 	assert.equal(existsSync(join(sandboxedWorktree.path, "node_modules", "dep")), true);
 	assert.equal(sandboxed.spec?.backendExpected, true);
 	assert.equal(sandboxed.spec?.readableRoots.includes(root), true);
+	// A playbook step works in a worktree its run does not own, and borrows the same view.
+	const path = unsandboxedWorktree.path;
+	const step = await workerSandboxForAsync({
+		runtimeKind: "http",
+		req: { agentId: "coder", executionRole: "builder", task: "edit", cwd: path, fleetWorktree: { root, path } },
+		pathScope: emptyScope(path),
+		envelope: baseEnvelope("bwrap"),
+		settings: undefined,
+	});
+	assert.equal(existsSync(join(path, "node_modules", "dep")), true);
+	assert.equal(step.spec?.readOnlyPaths.includes(join(root, "node_modules")), true);
 });
 
 /** A fake home with a project, its sibling, a listed tool reached through a link, and a git identity. */

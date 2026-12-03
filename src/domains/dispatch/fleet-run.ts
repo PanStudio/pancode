@@ -134,7 +134,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 	const keptRun = { runId: worktree.runId, recordWritten: false, commitMessage: `fleet ${input.playbookName}` };
 	let completedClean = false;
 	try {
-		const outcome = await executeFleetRunIn(input, { root: worktree.path, taskWorktree: keptRun });
+		const outcome = await executeFleetRunIn(input, { root: worktree.path, source: worktree.root, taskWorktree: keptRun });
 		completedClean = outcome.cleanRun;
 		return outcome;
 	} finally {
@@ -158,6 +158,8 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 /** Where a run executes: the checkout it was started in, or its task worktree. */
 interface FleetRunPlace {
 	root: string;
+	/** The checkout a task worktree was cut from. */
+	source?: string;
 	/** State needed to keep the worktree even when the run throws. */
 	taskWorktree?: { runId: string; recordWritten: boolean; commitMessage: string };
 }
@@ -614,6 +616,7 @@ async function runFleetHoldingWorkspace(
 			validationFresh = value;
 		},
 		workspaceRoot,
+		worktreeSource: place.source,
 		writeManifest,
 	};
 	try {
