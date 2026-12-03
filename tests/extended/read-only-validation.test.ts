@@ -28,7 +28,11 @@ import {
 } from "../../src/domains/dispatch/run-findings.js";
 import { receiptAssurance } from "../../src/domains/dispatch/run-settlement.js";
 import type { RunResult } from "../../src/domains/dispatch/types.js";
-import { groundClaimedValidations, readOnlyObservationNote } from "../../src/domains/dispatch/validation-grounding.js";
+import {
+	groundClaimedValidations,
+	groundGateCheck,
+	readOnlyObservationNote,
+} from "../../src/domains/dispatch/validation-grounding.js";
 import { type CallVerdict, classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
 import { echoedCheckStatus } from "../../src/domains/safety/check-command-shape.js";
 import { setValidationWrappers } from "../../src/domains/safety/check-prefix.js";
@@ -190,6 +194,70 @@ it("a reviewer's inspection claim rests on its reads, gateway git included; a co
 				"no-command-executed",
 				`${contractKind}: ${name}`,
 			);
+});
+it("read-only reviewer inspection prose (slash pairs, regression test, symbol necessity) needs no command while scripts and run claims still do (344)", () => {
+	const verdict = (name: string, evidence = "read src/domains/dispatch/bundle-contract.ts") =>
+		JSON.stringify({ verdict: "pass", checks: [{ name, passed: true, evidence }] });
+	const inspectionProse = [
+		"no caller relies on limit/tail 0",
+		"limit/tail",
+		"read/write",
+		"enforces read/write boundary",
+		"regression test",
+		"the test is a real regression test",
+		"regression test covers edge case",
+		"necessity: src/domains/dispatch/bundle-contract.ts getStored guard",
+		"necessity: src/test-run/errors.ts runTests guard",
+	];
+	for (const contractKind of ["review-verdict", "verifier-report"] as const)
+		for (const name of inspectionProse) {
+			strictEqual(
+				groundClaimedValidations({
+					contractKind,
+					readOnly: true,
+					output: verdict(name),
+					executedCommands: new Set(),
+					executedCheckingCalls: 0,
+				}),
+				null,
+				`${contractKind}: ${name}`,
+			);
+			deepStrictEqual(
+				groundGateCheck({ executedCommands: new Set(), verifyRuns: [] }, { name }),
+				{ command: false, ran: false },
+				`gate ${name}`,
+			);
+		}
+	const commandClaims = [
+		"npm test",
+		"pnpm run check",
+		"./gradlew",
+		"verify test:file tests/extended/read-only-validation.test.ts",
+		"typecheck",
+		"lint",
+		"unit tests pass",
+		"scripts/check.sh",
+		"./bin/test",
+		"bin/test",
+		"regression test passed",
+		"regression tests pass",
+		"necessity: scripts/check.sh run",
+		"necessity: ./bin/test",
+		"necessity: src/domains/dispatch/bundle-contract.ts tests pass",
+		"necessity: test/lint pass",
+	];
+	for (const contractKind of ["review-verdict", "mutation-report", "verifier-report"] as const)
+		for (const name of commandClaims) {
+			const result = groundClaimedValidations({
+				contractKind,
+				readOnly: true,
+				output: verdict(name, "exit 0"),
+				executedCommands: new Set(),
+				executedCheckingCalls: 0,
+			});
+			strictEqual(result?.grounded, 0, `${contractKind}: ${name}`);
+			strictEqual(result?.basis, "no-command-executed", `${contractKind}: ${name}`);
+		}
 });
 it("mutation reports accept omitted denied checks as an empty array without asserting validation", () => {
 	const contract = mutationContract;
