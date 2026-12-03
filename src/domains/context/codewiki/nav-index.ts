@@ -29,39 +29,23 @@ const decoder = new TextDecoder();
 const localeCompare = new Intl.Collator().compare;
 const FETCHED_LANGS = new Set<string>(FETCHED_GRAMMARS.map((g) => g.lang));
 
-function align4(n: number): number {
-	return (n + 3) & ~3;
-}
-
 function encodeStrings(values: readonly string[]): { offsets: Uint32Array; utf8: Uint8Array } {
 	const offsets = new Uint32Array(values.length + 1);
-	let total = 0;
 	for (let i = 0; i < values.length; i += 1) {
-		offsets[i] = total;
-		total += Buffer.byteLength(values[i] as string);
+		offsets[i + 1] = (offsets[i] as number) + Buffer.byteLength(values[i] as string);
 	}
-	offsets[values.length] = total;
-	const utf8 = Buffer.allocUnsafe(total);
+	const utf8 = Buffer.allocUnsafe(offsets[values.length] as number);
 	for (let i = 0; i < values.length; i += 1) utf8.write(values[i] as string, offsets[i] as number, "utf8");
 	return { offsets, utf8 };
 }
 
 function packCsr(lists: readonly (readonly number[])[]): { ptr: Uint32Array; idx: Uint32Array } {
 	const ptr = new Uint32Array(lists.length + 1);
-	let total = 0;
 	for (let i = 0; i < lists.length; i += 1) {
-		ptr[i] = total;
-		total += (lists[i] as readonly number[]).length;
+		ptr[i + 1] = (ptr[i] as number) + (lists[i] as readonly number[]).length;
 	}
-	ptr[lists.length] = total;
-	const idx = new Uint32Array(total);
-	let pos = 0;
-	for (const list of lists) {
-		for (const item of list) {
-			idx[pos] = item;
-			pos += 1;
-		}
-	}
+	const idx = new Uint32Array(ptr[lists.length] as number);
+	for (let i = 0; i < lists.length; i += 1) idx.set(lists[i] as readonly number[], ptr[i]);
 	return { ptr, idx };
 }
 
@@ -85,18 +69,14 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		const idx = idToIdx.get(symbol.fileId);
 		if (idx === undefined) continue;
 		(symbolsByIdx[idx] as CodewikiSymbol[]).push(symbol);
-		let set = symbolToIdxSets.get(symbol.name);
-		if (set === undefined) {
-			set = new Set<number>();
-			symbolToIdxSets.set(symbol.name, set);
-		}
-		set.add(idx);
+		const set = symbolToIdxSets.get(symbol.name);
+		if (set === undefined) symbolToIdxSets.set(symbol.name, new Set([idx]));
+		else set.add(idx);
 	}
 	for (const list of symbolsByIdx) {
 		list.sort((a, b) => a.line - b.line || localeCompare(a.name, b.name) || localeCompare(a.kind, b.kind));
 	}
 	const symNames = [...symbolToIdxSets.keys()].sort(compareCodepoints);
-	const symFileLists = symNames.map((name) => [...(symbolToIdxSets.get(name) as Set<number>)]);
 
 	const internalSets: Set<number>[] = Array.from({ length: fileCount }, () => new Set());
 	const externalSets: Set<string>[] = Array.from({ length: fileCount }, () => new Set());
@@ -133,7 +113,7 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 		),
 	);
 	const symNamesTable = encodeStrings(symNames);
-	const symFilesCsr = packCsr(symFileLists);
+	const symFilesCsr = packCsr(symNames.map((name) => [...(symbolToIdxSets.get(name) as Set<number>)]));
 	const fileSymsTable = encodeStrings(
 		symbolsByIdx.map((list) =>
 			JSON.stringify(
@@ -189,9 +169,8 @@ export function packNavIndex(codewiki: Codewiki): Uint8Array<ArrayBuffer> {
 	];
 	let totalBytes = HEADER_BYTES;
 	const offsets = sections.map((sec) => {
-		totalBytes = align4(totalBytes);
-		const at = totalBytes;
-		totalBytes += sec.byteLength;
+		const at = (totalBytes + 3) & ~3;
+		totalBytes = at + sec.byteLength;
 		return at;
 	});
 	const buffer = new ArrayBuffer(totalBytes);
@@ -280,9 +259,7 @@ export function unpackNavIndex(bytes: Uint8Array): NavIndex {
 
 	return {
 		get paths(): readonly string[] {
-			if (decodedPaths === null) {
-				decodedPaths = Array.from({ length: fileCount }, (_, i) => paths.at(i)).sort(localeCompare);
-			}
+			decodedPaths ??= Array.from({ length: fileCount }, (_, i) => paths.at(i)).sort(localeCompare);
 			return decodedPaths;
 		},
 		missingGrammarFiles,

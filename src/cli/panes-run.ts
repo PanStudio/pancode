@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { bashSecretValues, runBashCommand } from "../core/bash-exec.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { deserializeMainSandboxPolicy, sandboxWriteRefused } from "../core/sandbox/main-session.js";
-import type { ResourceLimits } from "../core/sandbox/types.js";
+import { RESOURCE_LIMIT_KEYS, type ResourceLimits } from "../core/sandbox/types.js";
 import {
 	AUTONOMY_CEILING_ENV,
 	applyInheritedToolControlEnv,
@@ -19,6 +19,7 @@ import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { maskCommandOutput, maskOutputWindow } from "../lib/output-mask/output-mask.js";
+import { utf8Suffix } from "../tools/truncate-utf8.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
@@ -35,16 +36,11 @@ interface BoundedExitTail {
 function boundExitTail(text: string, truncated: boolean): BoundedExitTail | undefined {
 	const lines = text.replaceAll("\r", "").split("\n");
 	while (lines.length > 0 && (lines.at(-1)?.trim().length ?? 0) === 0) lines.pop();
+	if (lines.length === 0) return undefined;
 	const trimmed = lines.join("\n");
-	if (trimmed.trim().length === 0) return undefined;
-	const buf = Buffer.from(trimmed, "utf8");
-	if (buf.byteLength > MAX_EXIT_TAIL_BYTES) {
-		let start = buf.byteLength - MAX_EXIT_TAIL_BYTES;
-		while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) start += 1;
-		const kept = buf.subarray(start).toString("utf8");
-		return { text: kept, truncated: true, omittedBytes: buf.byteLength - Buffer.byteLength(kept, "utf8") };
-	}
-	return { text: trimmed, truncated, omittedBytes: 0 };
+	const tail = utf8Suffix(trimmed, MAX_EXIT_TAIL_BYTES);
+	const omittedBytes = Buffer.byteLength(trimmed, "utf8") - Buffer.byteLength(tail, "utf8");
+	return { text: tail, truncated: truncated || omittedBytes > 0, omittedBytes };
 }
 
 async function readOwnPaneTail(): Promise<BoundedExitTail | undefined> {
@@ -86,7 +82,7 @@ function parseRunnerArgs(argv: ReadonlyArray<string>): { dirs?: CliDirs; specPat
 function parseResourceLimits(raw: unknown): ResourceLimits | null {
 	if (!isRecord(raw)) return null;
 	const limits: ResourceLimits = {};
-	for (const key of ["memoryMiB", "tasks", "cpuPercent"] as const) {
+	for (const key of RESOURCE_LIMIT_KEYS) {
 		const value = raw[key];
 		if (value === undefined) continue;
 		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
