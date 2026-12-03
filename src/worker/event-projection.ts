@@ -32,10 +32,22 @@
  * This projection drops the two per-delta cumulative snapshots and keeps the
  * incremental `delta` plus the structural discriminants (`type`,
  * `contentIndex`), collapsing worker stdout back to linear size while
- * preserving every consumer contract. Every non-`message_update` event
- * (including the load-bearing `message_end`/`agent_end` transcripts and every
- * `pancode_*` event) passes through byte-identical, so unknown-event passthrough
- * and terminal reconstruction are unaffected.
+ * preserving every consumer contract.
+ *
+ * Three boundary frames repeat what `message_end` and `tool_execution_end`
+ * already carried, and `agent_end` repeats the whole transcript: it is a
+ * worker's last frame and stood unsent when the exit drain began (444 KB after
+ * twelve tool rounds), failing the run on a busy host (#425). They cross
+ * without that content, keeping every field a host reader takes from them:
+ *   - `message_start` keeps its message's role and stop reason, which the
+ *     `--agent --json` URL scrub reads (src/cli/modes/json-stream.ts),
+ *   - `turn_end` keeps its reply, the `run --agent` answer
+ *     (src/cli/run-failure.ts), and drops only `toolResults`, and
+ *   - `agent_end` keeps each message, which the dispatch `--json` segment
+ *     account counts and sums (src/cli/modes/json-stream.ts).
+ * A message keeps its thinking text, from which that account estimates
+ * reasoning when a provider counts none (src/domains/telemetry/call-facts.ts).
+ * Every other event passes through byte-identical.
  */
 
 import type { AgentEvent } from "../engine/types.js";
@@ -45,14 +57,36 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
+/** A message whose content is only its thinking text, without the signature. */
+function withoutContent(message: unknown): unknown {
+	if (!isRecord(message) || !("content" in message)) return message;
+	const blocks: unknown[] = Array.isArray(message.content) ? message.content : [];
+	const content = blocks.flatMap((block) =>
+		isRecord(block) && block.type === "thinking" ? [{ type: "thinking", thinking: block.thinking }] : [],
+	);
+	return { ...message, content };
+}
+
 export function projectWorkerEventForStdout(event: AgentEvent | PancodeWorkerEvent): unknown {
-	if (!isRecord(event) || event.type !== "message_update") return event;
-	// Drop the top-level cumulative AgentMessage snapshot.
-	const { message: _message, assistantMessageEvent, ...rest } = event as Record<string, unknown>;
-	if (!isRecord(assistantMessageEvent)) return rest;
-	// Drop the nested cumulative AssistantMessage snapshot, keep the rest
-	// (`type`, `contentIndex`, `delta`, and any once-per-block fields such as
-	// `content`/`toolCall` that are not re-emitted per delta).
-	const { partial: _partial, ...slimAssistantMessageEvent } = assistantMessageEvent;
-	return { ...rest, assistantMessageEvent: slimAssistantMessageEvent };
+	if (!isRecord(event)) return event;
+	const frame: Record<string, unknown> = event;
+	switch (frame.type) {
+		case "message_update": {
+			const { message: _message, assistantMessageEvent, ...rest } = frame;
+			if (!isRecord(assistantMessageEvent)) return rest;
+			// Drop the nested cumulative snapshot; `delta` and the once-per-block fields stay.
+			const { partial: _partial, ...slim } = assistantMessageEvent;
+			return { ...rest, assistantMessageEvent: slim };
+		}
+		case "message_start":
+			return { ...frame, message: withoutContent(frame.message) };
+		case "turn_end": {
+			const { toolResults: _toolResults, ...rest } = frame;
+			return rest;
+		}
+		case "agent_end":
+			return Array.isArray(frame.messages) ? { ...frame, messages: frame.messages.map(withoutContent) } : event;
+		default:
+			return event;
+	}
 }

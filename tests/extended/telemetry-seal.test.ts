@@ -293,7 +293,9 @@ test("an open run's card reuses its DTO across polls and views, advancing only i
 	const sealed = journal([...grown.records, sealing as unknown as TelemetryRecord]);
 	const closing = poll(sealed);
 	t.mock.timers.tick(60_000);
-	deepStrictEqual([elapsed(closing), elapsed(poll(sealed))], [14_000, 14_000], "a sealed run's clock stops at its seal");
+	const held = poll(sealed);
+	strictEqual(held.row, closing.row, "a run whose seal has not verified yet is held, not refolded on every frame");
+	deepStrictEqual([elapsed(closing), elapsed(held)], [14_000, 14_000], "a sealed run's clock stops at its seal");
 });
 
 test("an open run sealed by another process stops advancing on the next view, with no record in this session", async (t) => {
