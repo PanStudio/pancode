@@ -5,6 +5,7 @@ import { freeClaim, type PricingSum, sumFacts, sumRunSpend } from "../../core/te
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readSealedScopeRecords, readVerifiedRun } from "../telemetry/run-record.js";
 import type { CodeStepRecord } from "./code-step.js";
+import type { DispatchRequest } from "./contract.js";
 import type { ExecutionPlan, ExecutionPlanStep } from "./execution-plan.js";
 import { gateRouteCorrelation } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
@@ -134,21 +135,22 @@ export function fleetGateCorrelation(subject: StepRun, decider: StepRun): GateDe
 }
 
 /**
- * Typed scope for one fleet step, drawn from the boundary its playbook already
- * declared. Returns null when the playbook declared nothing for this position,
- * which is every step of a playbook below version 4 and every readonly step: those keep
- * the prose inference path rather than being handed an empty declaration that
- * would silently switch off path-scoped rule selection for them.
- *
- * A playbook whose declared paths do not survive the boundary grammar is a
- * compile-time authoring bug, not a dispatch-time one, so a malformed entry
- * falls back to inference here rather than aborting a run mid-wave; the
- * playbook loader is the surface that refuses it.
+ * Typed scope for one fleet step: the boundary its playbook declared (`writes:`) and the scope the run's caller
+ * declared for every step. Both arrive as scope, write roots included: the playbook holds the write boundary, and a
+ * call cannot move it. A step neither names a path for (a playbook below version 4 or a readonly step, under a call
+ * that declared nothing or an empty intent) keeps the prose inference path: any declaration, even an empty one,
+ * switches it off (path-scope.ts). A malformed playbook path falls back to inference too; the playbook loader is the
+ * surface that refuses it, not a run mid-wave.
  */
-export function fleetStepIntent(writes: ReadonlyArray<string> | undefined): DispatchIntent | null {
-	if (writes === undefined || writes.length === 0) return null;
-	const built = declaredScopeIntent({ relevantPaths: writes });
-	return built.ok ? built.intent : null;
+export function fleetStepIntent(
+	writes: ReadonlyArray<string> = [],
+	declared?: DispatchIntent,
+): Pick<DispatchRequest, "intent"> {
+	const readRoots = declared?.readRoots ?? [];
+	const relevantPaths = [...(declared?.relevantPaths ?? []), ...(declared?.writeRoots ?? []), ...writes];
+	if (readRoots.length === 0 && relevantPaths.length === 0) return {};
+	const built = declaredScopeIntent({ readRoots, relevantPaths });
+	return built.ok ? { intent: built.intent } : {};
 }
 
 /**

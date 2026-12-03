@@ -4,6 +4,7 @@ import type { DispatchPlanTaskResolution, DispatchRequest } from "../contract.js
 import { type ExecutionPlan, executionPlanWaves } from "../execution-plan.js";
 import { withRunRole } from "../execution-role.js";
 import type { ExecutionPlanAdmission } from "../execution-scheduler.js";
+import { fleetStepIntent } from "../fleet-step-run.js";
 import { type FleetRunScope, NO_WORKER_RESERVATION, stepRequestOrigin } from "./scope.js";
 
 export function reserveFleetMembers(
@@ -34,6 +35,7 @@ export function reserveFleetMembers(
 						task: step.task,
 						cwd: workspaceRoot,
 						...stepRequestOrigin(input),
+						...fleetStepIntent(step.writes, input.intent),
 						...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 						readOnly: true,
 						lineage: { parentRunId: fleetRootId, rootRunId: fleetRootId, attempt: 0, depth: 1 },
@@ -58,6 +60,7 @@ export function reserveFleetMembers(
 				agentId: step.agentId,
 				executionRole: step.executionRole,
 				task: step.task,
+				...fleetStepIntent(step.writes, input.intent),
 				...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 				...(step.connection !== undefined ? { connection: step.connection } : {}),
 				...(step.profile !== undefined ? { workerProfile: step.profile } : {}),
