@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { Context } from "@earendil-works/pi-ai";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { isPlanOnlyRequest, stripPlanCloseOptions } from "../../src/core/plan-request.js";
+import { isPlanOnlyRequest, isPlanRequest, stripPlanCloseOptions } from "../../src/core/plan-request.js";
 import type { TelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createPlanCloseRegistration } from "../../src/domains/dispatch/nudges/plan-close.js";
@@ -170,6 +170,41 @@ it("does not arm on a long pasted document that mentions planning", () => {
 	strictEqual(armed(`Summarize the risks in this design doc in five bullets.\n\n${doc}`), false);
 	// Positive control: a short operator request for a plan still arms.
 	strictEqual(armed("Write a plan for adding a cache in front of the index."), true);
+	// Item 287: only a request for a plan arms, never a refusal, an approval, a reference or an identifier.
+	for (const text of [
+		"don't plan, just do it",
+		"no planning, just fix it",
+		"skip the plan and implement",
+		"plan approved, go",
+		"Plan approved, but don't implement yet.",
+		"Plan LGTM",
+		"implement step 2 of the plan",
+		"Per the plan we agreed on, add the cache",
+		"Write the tests per the plan",
+		"discard planning in task-land",
+		"Fix the plan close nudge",
+		"the 227 PLAN is OK",
+		"fleet-plan-runs.ts",
+		"PLAN.md",
+		"src/plan.ts",
+	])
+		strictEqual(armed(text), false, text);
+	for (const text of [
+		"plan the migration",
+		"make a plan for X",
+		"can you plan this out",
+		"write up the plan",
+		"Plan: split the parser.",
+		"planning only, don't edit",
+		"give me a plan before coding",
+		"Refactor auth, plan-only.",
+	])
+		strictEqual(armed(text), true, text);
+	for (const text of ["Only a plan, no edits.", "Don't implement yet, just plan.", "This is plan only."])
+		ok(armed(text) && isPlanOnlyRequest(text), text);
+	// Linear time: quadratic forms took 4.3 s at 64 KiB of newlines and would stall this test at 1 MiB.
+	for (const text of ["\n".repeat(1 << 20), `don't${"\n".repeat(1 << 20)}plan`, "x plan ".repeat(1 << 17)])
+		strictEqual(isPlanRequest(text), false);
 });
 
 describe("turn_end effects inside one chat-loop run", () => {

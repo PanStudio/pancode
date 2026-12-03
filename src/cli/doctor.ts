@@ -27,8 +27,6 @@ import {
 	mainSandboxWritableRoots,
 	mainShellContained,
 	secretFilesWarn,
-	yoloScriptSandboxState,
-	yoloShellState,
 } from "../core/sandbox/main-session.js";
 import { hostResourceStatus, resourceStatusLine, resourceStatusRefuses } from "../core/sandbox/resource-limits.js";
 import { discoverSecretMasks } from "../core/sandbox/secret-files.js";
@@ -245,7 +243,8 @@ function resourceLimitsFinding(safety: SafetySettings): DoctorFinding {
 /**
  * How the main session's shell calls run on this host: contained in the
  * main-session sandbox at autonomy default when a backend exists, and where a
- * contained call may write; and whether yolo sandboxes its commands (#419).
+ * contained call may write; and how yolo runs them: contained yolo as default
+ * does, unconfined yolo unsandboxed whatever safety.sandbox says.
  */
 export function shellSandboxFinding(
 	workspaceRoot: string,
@@ -288,11 +287,7 @@ export function shellSandboxFinding(
 		ok: true,
 		name: "shell sandbox",
 		level:
-			uncontained ||
-			secretsWarn ||
-			socketFallback ||
-			availability.degraded !== undefined ||
-			yoloShellState(confinement, mode, availability) === "refused"
+			uncontained || secretsWarn || socketFallback || availability.degraded !== undefined
 				? "warn"
 				: secretsScratchOnlyCap
 					? "info"
@@ -444,7 +439,6 @@ async function deepFindings(
 		workspaceRoot,
 		autonomy: deep.autonomy ?? safety.autonomy,
 		scratchRoots: safety.scratchRoots,
-		scriptSandbox: yoloScriptSandboxState(safety.sandbox, sandboxAvailability()),
 		containment: {
 			sandbox: mainShellContained(safety.sandbox, sandboxAvailability()),
 			snapshots: safety.snapshots !== "off" && workspaceSnapshotRepositoryPresent(workspaceRoot),

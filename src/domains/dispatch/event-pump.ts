@@ -184,7 +184,7 @@ const WORKER_OUTPUT_TRUNCATION_MARKER = "\n[worker output truncated]";
  * allowance cannot be sealed in 8 KB, and clipping it produced a receipt whose
  * only readable fact was "result must be valid JSON" for a result that was
  * valid (#350). The contract's own whole-result bound wins when it is larger;
- * structured helpers share their acceptance ceiling; other contracts keep the floor.
+ * structured contracts share the helper acceptance ceiling; prose contracts keep the floor.
  */
 export function workerOutputCaptureBytes(contract: ResultContract | null | undefined): number {
 	return Math.max(WORKER_OUTPUT_MAX_BYTES, resultContractOutputBytes(contract) ?? 0);

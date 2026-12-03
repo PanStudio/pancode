@@ -418,6 +418,25 @@ function validateArchitect(
 }
 
 export function validateResultContract(input: ResultContractValidationInput): ResultContractValidation {
+	const maxBytes = input.contract.kind === "mutation-report" ? null : resultContractOutputBytes(input.contract);
+	if (maxBytes !== null) {
+		const quality =
+			input.contract.kind === "verifier-report" || input.contract.kind === "review-verdict" ? "fail" : "unmeasured";
+		if (input.outputTruncated) {
+			return failure(
+				input.contract,
+				quality,
+				`${input.contract.kind} was truncated at ${maxBytes} bytes; shorten the report`,
+			);
+		}
+		if (input.output !== null && Buffer.byteLength(input.output, "utf8") > maxBytes) {
+			return failure(
+				input.contract,
+				quality,
+				`${input.contract.kind} must fit within ${maxBytes} UTF-8 bytes; shorten the report`,
+			);
+		}
+	}
 	switch (input.contract.kind) {
 		case "architect-plan":
 			return validateArchitect(input.contract, input);
@@ -439,22 +458,10 @@ export function validateResultContract(input: ResultContractValidationInput): Re
 				: failure(input.contract, "fail", citations.reason);
 		}
 		case "verifier-report":
-			if (input.outputTruncated)
-				return failure(
-					input.contract,
-					"fail",
-					`Verifier report was truncated at ${STRUCTURED_HELPER_RESULT_MAX_BYTES} bytes; shorten the report`,
-				);
 			return validateVerifier(input.contract, input.output, true, input.observedRunEffects?.proofs);
 		case "judge-verdict":
 			return validateJudgeVerdict(input.contract, input.output);
 		case "review-verdict":
-			if (input.outputTruncated)
-				return failure(
-					input.contract,
-					"fail",
-					`Review verdict was truncated at ${STRUCTURED_HELPER_RESULT_MAX_BYTES} bytes; shorten the report`,
-				);
 			return validateVerifier(input.contract, input.output);
 		case "council-report": {
 			const report = parseCouncilReport(input.output);

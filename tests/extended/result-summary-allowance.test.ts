@@ -25,6 +25,8 @@ import { createWorkerOutputCapture, workerOutputCaptureBytes } from "../../src/d
 import { dispatchResultContract } from "../../src/domains/dispatch/execution-role.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
+import type { AgentMessage } from "../../src/engine/types.js";
+import { terminalContractViolation } from "../../src/engine/worker-result-contract.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { createMonitorTool } from "../../src/tools/monitor.js";
@@ -279,6 +281,80 @@ it("seals a conforming report larger than the receipt floor without truncation, 
 		{ provider: "fixture", api: "openai-completions", model: "fixture" },
 	)[1].content[0].text;
 	match(repair, /summary allows at most 2048 UTF-8 bytes/u);
+});
+
+it("gives every structured non-mutation contract the 32 KiB capture bound and in-worker shorten gate", () => {
+	const structuredKinds = [
+		{ kind: "judge-verdict" as const, candidates: 2 },
+		{ kind: "debugger-report" as const },
+		{ kind: "council-report" as const },
+		{ kind: "council-ballot" as const },
+		{ kind: "delegation-plan" as const },
+		{ kind: "artifact-report" as const },
+		{ kind: "review-verdict" as const },
+		{ kind: "verifier-report" as const },
+		{ kind: "code-report" as const },
+	];
+	for (const contract of structuredKinds) {
+		strictEqual(resultContractOutputBytes(contract), STRUCTURED_HELPER_RESULT_MAX_BYTES, contract.kind);
+		strictEqual(workerOutputCaptureBytes(contract), STRUCTURED_HELPER_RESULT_MAX_BYTES, contract.kind);
+	}
+	for (const prose of [
+		{ kind: "architect-plan" as const, path: "docs/plan.md" },
+		{ kind: "external-delegation" as const },
+		{ kind: "text-report" as const },
+	]) {
+		strictEqual(resultContractOutputBytes(prose), null, prose.kind);
+		strictEqual(workerOutputCaptureBytes(prose), WORKER_OUTPUT_MAX_BYTES, prose.kind);
+	}
+	const emptyEffects = {
+		mutatedPaths: new Set<string>(),
+		failedMutationPaths: new Set<string>(),
+		validationCommands: new Set<string>(),
+	};
+	const cases = [
+		{
+			contract: { kind: "judge-verdict" as const, candidates: 2 },
+			mid: JSON.stringify({
+				winner: 1,
+				checks: [{ name: "diff review", passed: true, evidence: "e".repeat(12_000) }],
+			}),
+			over: JSON.stringify({
+				winner: 1,
+				checks: [{ name: "diff review", passed: true, evidence: "e".repeat(STRUCTURED_HELPER_RESULT_MAX_BYTES) }],
+			}),
+		},
+		{
+			contract: { kind: "debugger-report" as const },
+			mid: JSON.stringify({
+				diagnosis: "d".repeat(12_000),
+				reproduction: "reproduced",
+				evidence: ["trace line 1"],
+			}),
+			over: JSON.stringify({
+				diagnosis: "d".repeat(STRUCTURED_HELPER_RESULT_MAX_BYTES),
+				reproduction: "reproduced",
+				evidence: ["trace line 1"],
+			}),
+		},
+	];
+	for (const { contract, mid, over } of cases) {
+		const midBytes = Buffer.byteLength(mid, "utf8");
+		ok(midBytes > WORKER_OUTPUT_MAX_BYTES && midBytes < STRUCTURED_HELPER_RESULT_MAX_BYTES);
+		const capture = createWorkerOutputCapture({ maxBytes: workerOutputCaptureBytes(contract) });
+		capture.observe({ type: "message_end", message: { role: "assistant", content: mid, stopReason: "stop" } });
+		strictEqual(capture.snapshot()?.truncated, false, contract.kind);
+		strictEqual(capture.snapshot()?.text, mid, contract.kind);
+		strictEqual(validate(mid, contract).conformance, "pass", contract.kind);
+		const midMsg = { role: "assistant", content: [{ type: "text", text: mid }], stopReason: "stop" } as AgentMessage;
+		strictEqual(terminalContractViolation(contract, midMsg, process.cwd(), new Map(), emptyEffects), null, contract.kind);
+		const overMsg = { role: "assistant", content: [{ type: "text", text: over }], stopReason: "stop" } as AgentMessage;
+		const violation = terminalContractViolation(contract, overMsg, process.cwd(), new Map(), emptyEffects);
+		match(violation ?? "", /must fit within 32768 UTF-8 bytes; shorten the report/u);
+		const truncated = validate(mid, contract, true);
+		strictEqual(truncated.conformance, "fail", contract.kind);
+		match(truncated.reason ?? "", /was truncated at 32768 bytes; shorten the report/u);
+	}
 });
 
 function setup(outputs: readonly string[]) {
