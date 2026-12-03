@@ -263,6 +263,8 @@ export interface ChatTurnState {
 	activeInterruptByTriage: boolean;
 	/** Whether the autonomy window halted the run at a cap or a judge streak (bt-26 N2d). Written with the reason. */
 	activeInterruptByAutonomy: boolean;
+	/** Whether the autonomy halt was specifically a YOLO cap (`AUTONOMOUS_CAP_REASON`, item 238). Written with the reason. */
+	activeInterruptByAutonomyCap: boolean;
 	/** Whether a scheduled job's own clock ended the run (SC-2), as opposed to a person or the host. Written with the reason. */
 	activeInterruptByJobClock: boolean;
 	/** Whether the loop guard stopped the run mid-tool (C-10), so the refused next call names it. Written with the reason. */
@@ -371,6 +373,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "activeInterruptByOperator"
 	| "activeInterruptByTriage"
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptReason"
@@ -473,6 +476,7 @@ export type TurnPrewarmState = TurnStateView<"lastTurnId" | "streaming">;
 /** chat-loop/composition: builds the turn modules and hands each its own view; reads and writes what they do. */
 export type ChatLoopCompositionState = TurnStateView<
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -589,6 +593,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "synthesisToolLock"
 	| "toolBudgetLock"
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -627,6 +632,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnToolCalls"
 	| "turnToolNames",
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -694,6 +700,7 @@ export type ChatLoopToolOptionsState = TurnStateView<
 /** chat-loop/cancel: stops the running turn and records which cause asked. */
 export type ChatLoopCancelState = TurnStateView<
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -703,6 +710,7 @@ export type ChatLoopCancelState = TurnStateView<
 	| "runtime"
 	| "streaming",
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -720,6 +728,7 @@ export type ChatLoopRouteMoveState = TurnStateView<
 export type ChatLoopContextCommandsState = TurnStateView<
 	"activeUserTurnId" | "lastTurnId" | "streaming" | "turnPreparation",
 	| "activeInterruptByAutonomy"
+	| "activeInterruptByAutonomyCap"
 	| "activeInterruptByJobClock"
 	| "activeInterruptByLoopGuard"
 	| "activeInterruptByOperator"
@@ -789,6 +798,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		activeInterruptByOperator: false,
 		activeInterruptByTriage: false,
 		activeInterruptByAutonomy: false,
+		activeInterruptByAutonomyCap: false,
 		activeInterruptByJobClock: false,
 		activeInterruptByLoopGuard: false,
 		interruptedAssistantMessage: null,
@@ -846,6 +856,7 @@ export function clearActiveInterrupt(
 		| "activeInterruptByOperator"
 		| "activeInterruptByTriage"
 		| "activeInterruptByAutonomy"
+		| "activeInterruptByAutonomyCap"
 		| "activeInterruptByJobClock"
 		| "activeInterruptByLoopGuard"
 	>,
@@ -854,6 +865,7 @@ export function clearActiveInterrupt(
 	state.activeInterruptByOperator = false;
 	state.activeInterruptByTriage = false;
 	state.activeInterruptByAutonomy = false;
+	state.activeInterruptByAutonomyCap = false;
 	state.activeInterruptByJobClock = false;
 	state.activeInterruptByLoopGuard = false;
 }

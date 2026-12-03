@@ -14,6 +14,7 @@ import { markHostAuthored } from "../core/message-accounting.js";
 import { compactionCut } from "../domains/context/working-set/visible.js";
 import { captureSkillContext } from "../domains/memory/compaction/skill-context.js";
 import { toContextOverflowError } from "../domains/providers/errors.js";
+import { AUTONOMOUS_CAP_REASON } from "../domains/safety/index.js";
 import { foldDecisionBoard } from "../domains/session/decision-board.js";
 import type {
 	BashExecutionEntry,
@@ -287,7 +288,11 @@ export function richMessageFromEntry(entry: MessageEntry, maxTextChars?: number)
 	if (entry.role === "assistant") {
 		const failure = messageFailure(entry);
 		message.stopReason = failure?.stopReason ?? stopReason ?? "stop";
-		if (obj?.pancodeAbortReason === "tool_argument_generation" || obj?.pancodeAbortReason === "repetition")
+		if (
+			obj?.pancodeAbortReason === "tool_argument_generation" ||
+			obj?.pancodeAbortReason === "repetition" ||
+			obj?.pancodeAbortReason === AUTONOMOUS_CAP_REASON
+		)
 			message.pancodeAbortReason = obj.pancodeAbortReason;
 		if (failure) message.errorMessage = failure.errorMessage;
 		for (const key of [
