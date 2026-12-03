@@ -186,8 +186,6 @@ export interface PancodeSessionWriter {
 	 */
 	fence(): void;
 	readonly fenced: boolean;
-	/** True once `close()` has started or completed, so late background meta writes never overwrite `endedAt`. */
-	readonly closing: boolean;
 	/**
 	 * Fence as soon as `probe` answers true, checked before every append,
 	 * rewrite, checkpoint and close, so a write queued behind a stopped or
@@ -225,10 +223,7 @@ export function noteSessionDeleted(id: string): void {
 
 export const SESSION_FILE_MODE = 0o600;
 
-export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
-	// Transcripts hold every prompt and tool result: owner-only, like credentials.
-	makeDirectorySync(dir, 0o700);
+function sessionFiles(dir: string): PancodeSessionFile {
 	return {
 		current: join(dir, "current.jsonl"),
 		tree: join(dir, "tree.json"),
@@ -236,14 +231,17 @@ export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
 	};
 }
 
-export async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<PancodeSessionFile> {
+export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
+	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
+	// Transcripts hold every prompt and tool result: owner-only, like credentials.
+	makeDirectorySync(dir, 0o700);
+	return sessionFiles(dir);
+}
+
+async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<PancodeSessionFile> {
 	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
 	await makeDirectory(dir, 0o700);
-	return {
-		current: join(dir, "current.jsonl"),
-		tree: join(dir, "tree.json"),
-		meta: join(dir, "meta.json"),
-	};
+	return sessionFiles(dir);
 }
 
 // meta.json and tree.json rewrites delegate to the canonical writer. Neither
@@ -1368,9 +1366,6 @@ function createWriter(
 		},
 		get fenced(): boolean {
 			return isFenced();
-		},
-		get closing(): boolean {
-			return closed || closing !== null;
 		},
 		fenceWhen(probe: () => boolean): void {
 			fenceProbe = probe;

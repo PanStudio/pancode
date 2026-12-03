@@ -143,35 +143,46 @@ export function createAppOverlays(scope: ApplicationScope) {
 		tui.requestRender();
 	};
 
-	let newSessionInFlight: Promise<void> | null = null;
+	let newSessionInFlight: Promise<boolean> | null = null;
 	const startNewSession = async (): Promise<void> => {
 		if (!deps.onNewSessionAsync) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
 			return;
 		}
-		if (newSessionInFlight !== null) return newSessionInFlight;
+		if (newSessionInFlight !== null) {
+			await newSessionInFlight;
+			return;
+		}
 		const createNew = deps.onNewSessionAsync;
-		const run = (async () => {
-			// A busy /new cancels the run first. Say so, and give back any message typed
-			// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-			const wasBusy = deps.chat.isStreaming();
-			if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
-			const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
-			const settlement = settleChatBeforeSessionSwitch(deps.chat);
-			if (settlement) await settlement;
-			unsent.push(...deps.chat.clearQueuedFollowUps());
-			await createNew();
-			presentation.resetForNewSession();
-			exitSummary.sessionChanged();
-			resetTranscript();
-			deps.chat.resetForSession(null);
-			if (unsent.length > 0) {
-				const current = editor.getExpandedText();
-				editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
-				notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+		const run = (async (): Promise<boolean> => {
+			try {
+				// A busy /new cancels the run first. Say so, and give back any message typed
+				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
+				const wasBusy = deps.chat.isStreaming();
+				if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
+				const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
+				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				if (settlement) await settlement;
+				unsent.push(...deps.chat.clearQueuedFollowUps());
+				await createNew();
+				presentation.resetForNewSession();
+				exitSummary.sessionChanged();
+				resetTranscript();
+				deps.chat.resetForSession(null);
+				if (unsent.length > 0) {
+					const current = editor.getExpandedText();
+					editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
+					notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+				}
+				footer.refresh();
+				tui.requestRender();
+				return true;
+			} catch (error) {
+				notify("error", `/new failed: ${error instanceof Error ? error.message : String(error)}`, "session:new");
+				footer.refresh();
+				tui.requestRender();
+				return false;
 			}
-			footer.refresh();
-			tui.requestRender();
 		})();
 		newSessionInFlight = run;
 		try {
@@ -212,6 +223,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		steerSelectedDispatch,
 		cancelActiveRun,
 		startNewSession,
+		pendingNewSession: () => newSessionInFlight,
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	};

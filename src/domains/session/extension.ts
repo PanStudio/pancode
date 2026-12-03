@@ -28,10 +28,8 @@ import {
 	appendEntry,
 	appendTurn,
 	buildInitialThinkingEntries,
-	drainSessionMetaPersist,
 	newTurnId,
 	persistSessionMeta,
-	persistSessionMetaAsync,
 	readCurrentEntries,
 	replaceEntries,
 	resumeSessionState,
@@ -211,8 +209,8 @@ function createBackgroundClosers(clearMetaPersistTimer: () => void) {
 		closeInBackground(prior: SessionManagerState): Promise<void> {
 			clearMetaPersistTimer();
 			const id = prior.meta.id;
-			const done = drainSessionMetaPersist(prior)
-				.then(() => prior.writer.close())
+			const done = prior.writer
+				.close()
 				.catch(() => {
 					// Best-effort background close; stop() awaits every pending close.
 				})
@@ -282,7 +280,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	function scheduleWorkspaceProbe(target: SessionManagerState, cwd: string): void {
 		void probeWorkspaceAsync(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS })
 			.then((snapshot) => {
-				if (state !== target || target.writer.fenced || target.writer.closing) return;
+				if (state !== target || target.writer.fenced) return;
 				target.meta.workspace = snapshot;
 				persistMetaSoon();
 			})
@@ -296,26 +294,35 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		const target = state;
 		metaPersistTimer = setTimeout(() => {
 			metaPersistTimer = null;
-			if (!target || state !== target || target.writer.fenced || target.writer.closing) return;
-			void persistSessionMetaAsync(target).catch(() => {
+			if (!target || state !== target || target.writer.fenced) return;
+			try {
+				persistSessionMeta(target);
+			} catch {
 				// The writer persists the same meta object on close and on the next metadata write.
-			});
+			}
 		}, SKILL_META_PERSIST_DEBOUNCE_MS);
 		metaPersistTimer.unref?.();
+	}
+
+	function parkCurrent(reason: ParkReason): SessionManagerState | null {
+		const prior = state;
+		if (!prior) return null;
+		emitPark(prior.meta.id, reason, prior.meta);
+		state = null;
+		binding = null;
+		currentTurnId = null;
+		return prior;
+	}
+
+	function assertNotCreating(caller: string): void {
+		if (activeCreate !== null) throw new Error(`session.${caller}: a new session is already being created`);
 	}
 
 	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
 		clearMetaPersistTimer();
 		await createChain;
-		if (state) {
-			const s = state;
-			emitPark(s.meta.id, reason, s.meta);
-			state = null;
-			binding = null;
-			currentTurnId = null;
-			await drainSessionMetaPersist(s);
-			await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
-		}
+		const s = parkCurrent(reason);
+		if (s) await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
 		await closers.drainAll();
 	}
 
@@ -350,15 +357,10 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		readEntries: () => (state ? readCurrentEntries(state) : []),
 		pendingCreate: () => activeCreate,
 		create(input) {
-			if (activeCreate !== null) throw new Error("session.create: a new session is already being created");
+			assertNotCreating("create");
 			const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
-			if (state) {
-				const prior = state;
-				emitPark(prior.meta.id, "create_new", prior.meta);
-				state = null;
-				binding = null;
-				void closeInBackground(prior);
-			}
+			const prior = parkCurrent("create_new");
+			if (prior) void closeInBackground(prior);
 			return finishCreate(startSession(startInput), cwd, needsProbe);
 		},
 		createAsync(input) {
@@ -368,14 +370,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				// Close and seal the prior session via closeInBackground before creating the successor so a crash
 				// mid-/new leaves the old session sealed, a prior flush failure never drops the successor, and stop()
 				// always tracks and awaits the close.
-				if (state) {
-					const prior = state;
-					emitPark(prior.meta.id, "create_new", prior.meta);
-					state = null;
-					binding = null;
-					currentTurnId = null;
-					await closeInBackground(prior);
-				}
+				const prior = parkCurrent("create_new");
+				if (prior) await closeInBackground(prior);
 				const next = await startSessionAsync(startInput);
 				return finishCreate(next, cwd, needsProbe);
 			});
@@ -454,6 +450,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			state.writer.flushAppends();
 		},
 		resume(sessionId) {
+			assertNotCreating("resume");
 			if (state && state.meta.id === sessionId) return presented(state.meta);
 			fenceBackgroundClose(sessionId);
 			// Open the target before touching the current session: resumeSessionState
@@ -481,6 +478,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			return resumed.state.meta;
 		},
 		fork(parentTurnId, input) {
+			assertNotCreating("fork");
 			if (!state) throw new Error("session.fork: no current session to fork from");
 			const prior = state;
 			// forkFromState reads and validates the parent's own ancestry chain
@@ -512,6 +510,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			return next.meta;
 		},
 		forkFrom(sessionId, input) {
+			assertNotCreating("forkFrom");
 			// The parent is read from its file and never written; it may be open elsewhere (SPEC L3, 6.7).
 			// A pending `run --name` is part of the fork's creation, so a named fork never exists unnamed.
 			const name = input?.name ?? pendingName ?? undefined;
@@ -556,6 +555,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			return snapshotForSession(id, state ? presented(state.meta) : null, currentTurnId).leafId;
 		},
 		switchBranch(sessionId) {
+			assertNotCreating("switchBranch");
 			// /tree-driven branch switch delegates to resume. Kept as a distinct
 			// contract method so telemetry or chat-loop rewiring can be layered on
 			// without changing resume's semantics. Same open-before-close ordering

@@ -139,9 +139,8 @@ describe("session durability boundary", () => {
 		strictEqual(tree.length, 1);
 	});
 
-	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, folds thinkingLevel, and guards late meta writes", async () => {
+	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, guards switching/forking, and folds thinkingLevel", async () => {
 		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
-		const { persistSessionMetaAsync } = await import("../../src/domains/session/manager.js");
 		const bundle = createSessionBundle({
 			bus: {
 				emit: () => {},
@@ -155,14 +154,14 @@ describe("session durability boundary", () => {
 			model: "gemini-4-neon",
 			thinkingLevel: { level: "high", effectiveLevel: "medium" },
 		});
-		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
+		const firstTurn = bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
 
-		// Prove ordering: at the moment the successor's meta.json is published, the prior meta already carries endedAt.
+		// Prove ordering on the second session's first meta.json publish only (never overwritten by the third).
 		const origRename = fsPromises.rename;
-		let firstEndedBeforeSecondMeta = false;
+		let firstEndedBeforeSecondMeta: boolean | null = null;
 		fsPromises.rename = async (oldPath, newPath) => {
 			const dst = String(newPath);
-			if (dst.endsWith("/meta.json") && !dst.includes(first.id)) {
+			if (firstEndedBeforeSecondMeta === null && dst.endsWith("/meta.json") && !dst.includes(first.id)) {
 				const priorMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
 				firstEndedBeforeSecondMeta = typeof priorMeta.endedAt === "string";
 			}
@@ -184,8 +183,12 @@ describe("session durability boundary", () => {
 				model: "gemini-4-neon",
 				thinkingLevel: { level: "low", effectiveLevel: "low" },
 			});
-			// Synchronous create() must not mint an orphan session while createAsync is in flight.
+			// No sync lifecycle switch may mint or open another session while createAsync is in flight.
 			throws(() => bundle.contract.create({ cwd: scratch.dir }), /already being created/u);
+			throws(() => bundle.contract.resume(first.id), /already being created/u);
+			throws(() => bundle.contract.switchBranch(first.id), /already being created/u);
+			throws(() => bundle.contract.fork(firstTurn.id), /already being created/u);
+			throws(() => bundle.contract.forkFrom(first.id), /already being created/u);
 			[second, third] = await Promise.all([p2, p3]);
 		} finally {
 			fsPromises.rename = origRename;
@@ -202,15 +205,6 @@ describe("session durability boundary", () => {
 		strictEqual(firstThinking?.thinkingLevel, "medium");
 		strictEqual(firstThinking?.requestedThinkingLevel, "high");
 		strictEqual(firstThinking?.configurationInitial, true);
-
-		// Late persistSessionMetaAsync racing with close() must never overwrite endedAt.
-		const standalone = createSession({ cwd: scratch.dir });
-		await Promise.all([
-			persistSessionMetaAsync({ meta: standalone.meta, writer: standalone.writer }),
-			standalone.writer.close(),
-		]);
-		const sealed = JSON.parse(readFileSync(sessionPaths(standalone.meta).meta, "utf8")) as Record<string, unknown>;
-		strictEqual(typeof sealed.endedAt, "string");
 		await bundle.extension.stop?.();
 	});
 
