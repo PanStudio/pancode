@@ -3,7 +3,7 @@
 
 import type { EgressCallerSettings } from "../../core/defaults.js";
 import type { ModelRunInfo } from "../../core/model-tier.js";
-import type { MainSandboxPolicy, YoloScriptSandboxState } from "../../core/sandbox/main-session.js";
+import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import type {
 	HomeReadList,
 	ResourceLimits,
@@ -83,8 +83,6 @@ export interface RegistryDeps {
 	 * yolo as the operator's own (#419): workers, grants and jobs never carry it.
 	 */
 	scratchRoots?: () => ReadonlyArray<string>;
-	/** How the operator's yolo runs a script on this host, from `safety.sandbox` and the probed backend (#419). */
-	scriptSandbox?: () => YoloScriptSandboxState;
 	/**
 	 * The operator's containment at autonomy default, read per admission:
 	 * whether this session's bash and run_script calls run in the main-session

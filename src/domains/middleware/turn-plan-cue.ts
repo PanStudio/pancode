@@ -26,7 +26,7 @@ import { type MiddlewareEffect, type MiddlewareHookInput, metadataNumber, metada
  *   silent for that turn.
  *   The dispatch is named only where such a plan runs (`dispatchRuns`: yolo, or an operator who can approve it);
  *   elsewhere, as at headless default where the writing tasks would be refused, the note keeps the board part only
- *   (lab D, wave 78), as numbered calls: the plan first, then done with a note per part before the turn ends.
+ *   (lab D, wave 78) for work of three or more steps.
  * - Pre-edit priming: once per session, while nothing in the workspace has been read, edited or mapped, on a
  *   substantive request the turn can edit and map (`code_nav` or `context`). The note names the map calls to make
  *   before the first edit.
@@ -85,41 +85,39 @@ function callForm(capability: string, args: string, attached: Set<string> | null
 	return attached?.has(capability) === false ? `gateway(op="call", capability="${capability}", args=${args})` : direct;
 }
 
+/** Both multi-step cues must teach the same board actions, through a route the turn can actually call. */
+export function taskBoardPlacement(input: MiddlewareHookInput): "direct" | "gateway" | null {
+	if (!turnCanCallTool(input, ToolNames.Tasks)) return null;
+	if (reported(input, "activeToolNames")?.has(ToolNames.Tasks) !== false) return "direct";
+	return turnCanCallTool(input, ToolNames.Gateway) ? "gateway" : null;
+}
+
+export function taskBoardSteps(placement: "direct" | "gateway"): string {
+	const plan =
+		placement === "gateway"
+			? 'gateway(op="call", capability="tasks", args={action:"plan", title:"<board>", tasks:["<step>"]}); use that route for every board action'
+			: 'tasks action="plan" with a title and checkable steps';
+	return (
+		`Before work, reuse the current task board; if none exists, call ${plan}. ` +
+		'Use action="start" before work, then action="done" as soon as you check the result, with id and note naming what you observed and any failed or unrun checks. ' +
+		"At most one done per model response. Read the returned board: add newly needed authorized steps and drop moot ones."
+	);
+}
+
 function parallelPartsMessage(
 	count: number,
 	attached: Set<string> | null,
-	board: boolean,
+	board: string,
 	dispatchRuns: boolean,
 	finish: boolean,
 ): string {
 	// One instruction for the turn: the board reminder stays silent when this note fires (`parallelPartsCount`), so
 	// the board and the dispatch are steps of one plan and never two notes to choose between (lab L7: with both in
 	// one block Sonnet followed the dispatch note and dropped the board, 4/4/4 tasks calls to 0/0/1).
-	const plan = callForm(
-		ToolNames.Tasks,
-		'{action:"plan", title:"<board>", tasks:["<one per part>"]}',
-		attached,
-		'`tasks` action="plan" with a title and one task per part',
-	);
+	const intro = `[PanCode] The operator's request lists ${count} parts. `;
 	if (!dispatchRuns) {
-		// Only the board calls measured to hold: the plan first and a done per part before the turn ends (lab D: Sonnet
-		// at its default thinking planned the board, then fixed every part in one command and finished with each part
-		// still open). Start is left to the model; measured runs went from pending straight to done.
-		const done = callForm(
-			ToolNames.Tasks,
-			'{action:"done", id:"<its id>", note:"<what you observed>"}',
-			attached,
-			'`tasks` action="done" id="<its id>" note="<what you observed>"',
-		);
-		// Partly done is the host's assessment of a turn declared through finish (min(claimed, facts)), so only there.
-		const close = finish
-			? `before you call finish: ${done}, failed or unrun checks included. A part still open on the board when ` +
-				"you call finish leaves the run assessed as partly done."
-			: `before you end the turn: ${done}, failed or unrun checks included.`;
-		return (
-			`[PanCode] The operator's request lists ${count} parts; keep them on the task board as you work. ` +
-			`1. Your first tool call, before any read or command: ${plan}. 2. After checking each part, ${close}`
-		);
+		const threshold = count < 3 ? "If local work takes three or more steps, use this board procedure: " : "";
+		return intro + threshold + board + (finish ? " An open row at finish leaves the run at most partly done." : "");
 	}
 	const dispatch = callForm(
 		ToolNames.Dispatch,
@@ -127,22 +125,13 @@ function parallelPartsMessage(
 		attached,
 		"`dispatch` with one `tasks` entry per part",
 	);
-	const first = board ? `First declare the task board: ${plan}. Then the parts` : "Parts";
-	const track = board
-		? ' Mark a part "start" on the board when its worker or your own work on it begins, and "done" with a note of ' +
-			"what was observed, failed or unrun checks included, once you have checked the result."
-		: " Check each worker's result before reporting it.";
+	const first = board ? `${board} Track the parallel dispatch and its collection as one board step. ` : "";
 	return (
-		`[PanCode] The operator's request lists ${count} parts. ${first} that are separate deliverables (none needs ` +
-		`another's result; no two change the same file) go to workers: start one parallel ${dispatch} before reading or ` +
-		"implementing them yourself. Independence is the test, not size: a part that would be quick to do here still " +
-		"goes out, because each worker takes its own part, workers can run concurrently where capacity allows, and " +
-		"this conversation then carries their results instead of every file. Each task names its part's area and expected " +
-		"output, with a read-only recipe for a report and a writing recipe for a change. You have not read the files " +
-		"yet, so give each writing task `intent.write_roots` covering its part's whole area (its directory or module, " +
-		"and the tests that cover it), with paths taken from one listing of the tree, not guessed single files its " +
-		"worker would have to ask to widen. Keep here only a part that needs another part's result or shares an area " +
-		`with one.${track}`
+		`${intro}${first}Send independent deliverables in one parallel ${dispatch} before reading or implementing them yourself. ` +
+		"Keep a part local only if it needs another part's result or changes the same files, not because it is small. " +
+		"Name each part's area and expected output; use a read-only recipe for a report, a writing recipe for a change. " +
+		"From one tree listing, give each writing task `intent.write_roots` covering its part's whole area (its directory or module, and the tests that cover it). " +
+		"Check each worker's result before reporting it."
 	);
 }
 
@@ -266,11 +255,14 @@ export function createTurnPlanCueRegistration(
 			const notes: string[] = [];
 			const parallel = parallelPartsCount(input);
 			if (parallel > 0) {
-				// The board clause names tasks and gateway bookkeeping, so it needs both, as the board reminder does.
-				const board = turnCanCallTool(input, ToolNames.Tasks) && turnCanCallTool(input, ToolNames.Gateway);
+				const placement = taskBoardPlacement(input);
 				const dispatchRuns = deps.dispatchRuns?.() ?? true;
-				const finish = turnCanCallTool(input, ToolNames.Finish);
-				if (dispatchRuns || board) notes.push(parallelPartsMessage(parallel, attached, board, dispatchRuns, finish));
+				if (dispatchRuns || placement) {
+					const board = placement ? taskBoardSteps(placement) : "";
+					notes.push(
+						parallelPartsMessage(parallel, attached, board, dispatchRuns, turnCanCallTool(input, ToolNames.Finish)),
+					);
+				}
 			}
 			const canEdit = capabilities.has(ToolNames.Edit) || capabilities.has(ToolNames.Write);
 			const canMap = capabilities.has(ToolNames.CodeNav) || capabilities.has(ToolNames.Context);
