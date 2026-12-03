@@ -114,7 +114,7 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 			return task !== null ? `${subject} on: ${task}; ${picker}` : `${subject} on the same task; ${picker}`;
 		}
 		case "sequential":
-			return `${workers} run one after another`;
+			return `${workers} run in sequence, chaining each passed stage and stopping on failure`;
 		case "pipeline":
 			return `${workers} run as a pipeline, each taking the last one's result`;
 		case "review":
