@@ -1722,7 +1722,7 @@ it("host dispatch discard archives winner-preserved compete group tips and refus
 		const opTip = git(sc1.path, "rev-parse", "HEAD");
 		await rejects(
 			() => cleanupCompeteGroup(stale),
-			/archive ref refs\/pancode\/compete\/.*does not contain pancode\/compete\/compete-stale78\/1/u,
+			new RegExp(`archive ref ${staleRef} does not contain ${sc1.branch}.*git update-ref -d ${staleRef}`, "u"),
 		);
 		strictEqual(git(root, "rev-parse", sc1.branch), opTip);
 	} finally {

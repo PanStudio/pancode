@@ -812,7 +812,9 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 			try {
 				git(ownership.root, ["merge-base", "--is-ancestor", tip, ref]);
 			} catch {
-				throw new Error(`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch}`);
+				throw new Error(
+					`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch} (inspect ${branch}, then run \`git update-ref -d ${ref}\` to re-archive and retry)`,
+				);
 			}
 		}
 		git(ownership.root, ["branch", "-D", branch]);
