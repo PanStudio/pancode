@@ -44,10 +44,6 @@ function example(op: GitOp): string {
 	return `gateway({op:"call",capability:"git",args:${JSON.stringify(OP_EXAMPLES[op])}})`;
 }
 
-function opList(): string {
-	return `${GIT_OPS.slice(0, -1).join(", ")}, or ${GIT_OPS[GIT_OPS.length - 1]}`;
-}
-
 function revPartError(part: string): string | null {
 	if (part.startsWith("-")) return "starts with -";
 	if (part.includes(":")) return "contains ':' (to read a file at a revision use bash `git show <rev>:<path>`)";
@@ -166,40 +162,31 @@ function foldArgv(op: GitOp, args: Record<string, unknown>): Folded {
 	return { ok: true, args: { ...rest, ...fields } };
 }
 
-function foldSpellings(op: GitOp, input: Record<string, unknown>): Folded {
-	let folded: Folded = foldArgv(op, input);
-	for (const [alias, fields] of FIELD_ALIASES) {
-		if (!folded.ok) return folded;
-		folded = foldAlias(op, folded.args, alias, fields);
-	}
-	return folded;
-}
-
-/** An inspection op an argv array names first, when no op field does (`args:["log","-5"]`). */
-function argvOp(input: Record<string, unknown>): string[] {
-	const first = stringArray(input.args)?.[0];
-	return first === "status" || first === "diff" || first === "log" || first === "show" ? [first] : [];
-}
-
 /** The op the call names, and every field checked against what that op takes. */
 export function checkGitFields(input: Record<string, unknown>): GitFieldCheck {
 	const named = OP_ALIASES.flatMap((key) => (typeof input[key] === "string" ? [input[key] as string] : []));
-	const op = named[0] ?? argvOp(input)[0] ?? "";
+	const firstArgv = stringArray(input.args)?.[0];
+	const op = named[0] ?? (isGitInspectOp(firstArgv) ? firstArgv : "");
 	const unexpected = Object.keys(input).find(
 		(key) => !COMMON_FIELDS.has(key) && !Object.values(OP_FIELDS).some((fields) => fields.includes(key)),
 	);
 	if (!(GIT_OPS as ReadonlyArray<string>).includes(op)) {
+		const ops = `${GIT_OPS.slice(0, -1).join(", ")}, or ${GIT_OPS[GIT_OPS.length - 1]}`;
 		return {
 			ok: false,
 			op,
-			error: `git: expected args.op to be ${opList()}; got ${JSON.stringify(op)}${unexpected ? `; unrecognized field ${JSON.stringify(unexpected)}` : ""}. Example: ${example("log")}`,
+			error: `git: expected args.op to be ${ops}; got ${JSON.stringify(op)}${unexpected ? `; unrecognized field ${JSON.stringify(unexpected)}` : ""}. Example: ${example("log")}`,
 		};
 	}
 	const gitOp = op as GitOp;
 	if (new Set(named).size > 1) {
 		return { ok: false, op, error: `git: op, mode and action name different ops (${named.join(", ")}); nothing ran` };
 	}
-	const folded = foldSpellings(gitOp, input);
+	let folded: Folded = foldArgv(gitOp, input);
+	for (const [alias, fields] of FIELD_ALIASES) {
+		if (!folded.ok) break;
+		folded = foldAlias(gitOp, folded.args, alias, fields);
+	}
 	if (!folded.ok) return { ok: false, op, error: folded.error };
 	const args = folded.args;
 	const accepted = OP_FIELDS[gitOp];
@@ -225,7 +212,7 @@ export function checkGitFields(input: Record<string, unknown>): GitFieldCheck {
 	return { ok: true, op: gitOp, args };
 }
 
-export function isGitInspectOp(op: GitOp): op is GitInspectOp {
+export function isGitInspectOp(op: string | undefined): op is GitInspectOp {
 	return op === "status" || op === "diff" || op === "log" || op === "show";
 }
 
@@ -239,10 +226,10 @@ export function isGitInspectOp(op: GitOp): op is GitInspectOp {
 export function gitInspectArgv(op: GitInspectOp, args: Record<string, unknown>): string[] {
 	const path = typeof args.path === "string" && args.path.length > 0 ? args.path : null;
 	const rev = typeof args.rev === "string" ? args.rev : null;
-	const tail = [...(rev !== null ? ["--end-of-options", rev] : []), "--", ...(path !== null ? [path] : [])];
 	if (op === "status") return ["status", "--short", "--branch", ...(path !== null ? ["--", path] : [])];
+	const tail = [...(rev !== null ? ["--end-of-options", rev] : []), "--", ...(path !== null ? [path] : [])];
+	const vector = [op, "--no-ext-diff", "--no-textconv"];
 	if (op === "diff") {
-		const vector = ["diff", "--no-ext-diff", "--no-textconv"];
 		if (args.cached === true) vector.push("--cached");
 		if (args.stat === true) vector.push("--stat");
 		if (args.name_only === true) vector.push("--name-only");
@@ -250,13 +237,12 @@ export function gitInspectArgv(op: GitInspectOp, args: Record<string, unknown>):
 	}
 	if (op === "log") {
 		const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(200, Math.floor(args.limit)) : 20;
-		const vector = ["log", "--no-ext-diff", "--no-textconv", "--oneline", "-n", String(limit)];
+		vector.push("--oneline", "-n", String(limit));
 		// A merge has no stat by default, and the newest commits of a branch are
 		// often merges; the first-parent diff is what the merge brought in.
 		if (args.stat === true) vector.push("--stat", "--diff-merges=first-parent");
 		return [...vector, ...tail];
 	}
-	const vector = ["show", "--no-ext-diff", "--no-textconv"];
 	if (args.stat === true) vector.push("--stat");
 	if (args.name_only === true) vector.push("--name-only");
 	if (args.stat !== true && args.name_only !== true) vector.push("--stat", "--patch");
