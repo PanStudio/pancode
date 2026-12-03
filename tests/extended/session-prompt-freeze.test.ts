@@ -236,6 +236,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 			? ({
 					current: () => state.meta,
 					tree: () => ({ leafId: leaf }),
+					pendingCreate: () => null,
 					leafId: () => leaf,
 					append: (turn: Parameters<typeof appendTurn>[1]) => {
 						const record = appendTurn(state, turn);

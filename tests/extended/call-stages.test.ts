@@ -104,6 +104,7 @@ it("a main call journals its stages in Pi's order and its cache physics, a budge
 	const session = {
 		current: () => ({ id: "stages-session", cwd: env.dir, cwdHash: "stages-repo" }),
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		pendingCreate: () => null,
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {
 			const id = `turn-${entries.length + 1}`;
@@ -537,6 +538,7 @@ it("a main call journals the model change and the Codex transport resets the hos
 	const session = {
 		current: () => ({ id: "cold-session", cwd: env.dir, cwdHash: "cold-repo" }),
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		pendingCreate: () => null,
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {
 			const id = `turn-${entries.length + 1}`;
@@ -670,6 +672,7 @@ it("a turn after a tool call holds no request until its own goes out, so nothing
 	const session = {
 		current: () => ({ id: "turn-request-session", cwd: env.dir, cwdHash: "turn-request-repo" }),
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		pendingCreate: () => null,
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {
 			const id = `turn-${entries.length + 1}`;
@@ -802,6 +805,7 @@ it("admission sizes each main request on one history walk, as one publication do
 	const session = {
 		current: () => ({ id: "admission-walk-session", cwd: env.dir, cwdHash: "admission-walk-repo" }),
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		pendingCreate: () => null,
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {
 			const id = `turn-${entries.length + 1}`;
@@ -946,6 +950,7 @@ it("a Gemini call is observed at fetch: its open response marks the first byte a
 	const session = {
 		current: () => ({ id: "google-session", cwd: env.dir, cwdHash: "google-repo" }),
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
+		pendingCreate: () => null,
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {
 			const id = `turn-${entries.length + 1}`;
