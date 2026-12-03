@@ -23,6 +23,7 @@ import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { describeCallTarget } from "../lib/call-target/call-target.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import { COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import { islandButtons, islandVerdict, wordCut } from "./decision-island.js";
 import {
 	type PlanScope,
@@ -307,37 +308,28 @@ export function islandParts(
 	if (plan !== null) {
 		const routeSources = planRouteSources(plan);
 		// Council plans include one entry per round plus the synthesis judge; count distinct debating seats only (#62).
-		const comparedMembers =
+		const councilSeats =
 			plan.topology === "council"
 				? [
 						...new Map(
 							plan.members
-								.filter((member) => member.label !== "synthesis")
+								.filter((member) => member.label !== COUNCIL_SYNTHESIS_LABEL)
 								.map((member) => [member.label ?? member.agent, member]),
 						).values(),
 					]
-				: plan.members;
-		const resolvedRoutes = comparedMembers.map(planRoute).filter((route) => route.length > 0);
+				: [];
+		const resolvedRoutes = councilSeats.map(planRoute).filter((route) => route.length > 0);
 		const allSameModel =
-			comparedMembers.length > 1 && resolvedRoutes.length === comparedMembers.length && new Set(resolvedRoutes).size === 1;
+			councilSeats.length > 1 && resolvedRoutes.length === councilSeats.length && new Set(resolvedRoutes).size === 1;
 		if (allSameModel) {
-			const sameModelNote = `all ${comparedMembers.length} ${plan.topology === "council" ? "seats" : "tasks"} resolve to the same model (${resolvedRoutes[0]})`;
-			if (routeSources.shared !== null) {
-				facts.push({
-					label: "route",
-					value: `${sameModelNote}; ${routeSources.shared}`,
-					...(plan.topology === "council" ? { tone: "warning" as const } : {}),
-				});
-			} else {
-				facts.push({
-					label: "route",
-					value: sameModelNote,
-					...(plan.topology === "council" ? { tone: "warning" as const } : {}),
-				});
-				// Keep per-task route provenance (including the F17 fleet-routing note) when sources differ.
-				pushPlanSeries(facts, "route", routeSources);
-			}
-		} else {
+			const sameModelNote = `all ${councilSeats.length} seats resolve to the same model (${resolvedRoutes[0]})`;
+			facts.push({
+				label: "route",
+				value: routeSources.shared !== null ? `${sameModelNote}; ${routeSources.shared}` : sameModelNote,
+				tone: "warning",
+			});
+		}
+		if (!allSameModel || routeSources.shared === null) {
 			pushPlanSeries(facts, "route", routeSources);
 		}
 		pushPlanSeries(facts, "limits", planLimits(plan));
