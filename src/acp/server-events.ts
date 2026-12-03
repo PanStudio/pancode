@@ -73,6 +73,61 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	const dispatchProgress = new Map<string, DispatchRunTrack>();
 	/** The newest record seen per job, so a turn bracket reuses the controller's own figures. Bounded. */
 	const lastJobs = new Map<string, JobRecord>();
+	/** Owning session id per run from `run.enqueued`/`run.started`, so late frames stay session-scoped across close and reload. */
+	const runSessions = new Map<string, string>();
+	const setBounded = <V>(map: Map<string, V>, key: string, value: V, max: number): void => {
+		map.delete(key);
+		map.set(key, value);
+		if (map.size > max) {
+			const oldest = map.keys().next();
+			if (!oldest.done) map.delete(oldest.value);
+		}
+	};
+	const currentSessionId = (): string | null => scope.activeSessionId ?? scope.boundSessionId;
+	const matchesSession = (eventSessionId: string | null | undefined): boolean => {
+		const current = currentSessionId();
+		return current !== null && (eventSessionId == null || eventSessionId === current);
+	};
+	const matchesRun = (runId: string, eventSessionId?: string | null): boolean =>
+		matchesSession(eventSessionId ?? runSessions.get(runId));
+	const startRun = (
+		phase: "enqueued" | "started",
+		payload: DispatchEnqueuedPayload | DispatchStartedPayload,
+		context: { sessionId?: string | null } | undefined,
+	) => {
+		const identity = dispatchIdentity(payload);
+		if (identity === null) return null;
+		const owner = payload.sessionId ?? context?.sessionId;
+		if (typeof owner === "string" && owner.length > 0) setBounded(runSessions, identity.runId, owner, 512);
+		if (!matchesRun(identity.runId, owner)) return null;
+		return trackDispatchRun(dispatchProgress, lifecycleFrame(phase, identity.runId)) ? identity : null;
+	};
+	const finishRun = (
+		kind: "run.completed" | "run.failed",
+		payload: DispatchCompletedPayload | DispatchFailedPayload,
+		context: { sessionId?: string | null } | undefined,
+	): void => {
+		const identity = dispatchIdentity(payload);
+		if (identity === null || !matchesRun(identity.runId, payload.sessionId ?? context?.sessionId)) return;
+		runSessions.delete(identity.runId);
+		trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
+		forwardEvent(
+			kind,
+			null,
+			true,
+			{
+				runId: identity.runId,
+				agentId: identity.agentId,
+				outcome: safeStoredIdentifier(payload.outcome, 64),
+				...(kind === "run.failed" ? { reason: safeStoredIdentifier((payload as DispatchFailedPayload).reason, 64) } : {}),
+				outcomeCode: safeStoredIdentifier(payload.outcomeCode, 64),
+				outcomeDetail: safeStoredString(payload.outcomeDetail, 2048) || null,
+				durationMs: safeCount(payload.durationMs),
+				...(payload.spend ? runTokenCoverage(payload.spend) : {}),
+			},
+			runResultMeta(identity.runId, readResult(identity.runId, false)),
+		);
+	};
 	/**
 	 * Sends one frame of the opt-in stream. Every forwarded channel goes through
 	 * here so the envelope, the sequence, and the opt-in check cannot drift per
@@ -86,7 +141,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		payload: Record<string, unknown>,
 		meta?: Record<string, unknown>,
 	): void => {
-		const sessionId = scope.activeSessionId ?? scope.boundSessionId;
+		const sessionId = currentSessionId();
 		if (!scope.handshake.initialized || !scope.handshake.enabledEventKinds.has(kind) || sessionId === null) return;
 		eventSequence += 1;
 		try {
@@ -117,7 +172,23 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			},
 		}),
 	);
-	const noticeSession = () => (scope.handshake.initialized ? (scope.activeSessionId ?? scope.boundSessionId) : null);
+	const noticeSession = () => (scope.handshake.initialized ? currentSessionId() : null);
+	/** True only while this job's scheduled turn has sent its first frame and not yet released. */
+	const jobTurnOpen = (jobId: string): boolean =>
+		scope.machineLease !== null &&
+		scope.machineLease.jobId === jobId &&
+		scope.machineLease.active.scheduled?.opened === true;
+	/** Sends one job's canonical record. */
+	const forwardJob = (job: JobRecord, complete: boolean): void => {
+		const projected = jobEventPayload(job, complete, jobTurnOpen(job.id), options.commands?.jobSpend?.(job.id) ?? null);
+		if (projected === null) return;
+		forwardEvent("job.changed", null, complete, projected);
+	};
+	/** Re-sends the held record to open or close the turn bracket; the controller's own change follows when it commits. */
+	const forwardJobTurn = (jobId: string): void => {
+		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
+		if (job !== undefined) forwardJob(job, jobIsComplete(job));
+	};
 	if (options.mcpCapabilities?.onPromptsChanged !== undefined) {
 		unsubscribeEvents.push(
 			options.mcpCapabilities.onPromptsChanged(() => {
@@ -137,7 +208,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			});
 		};
 		unsubscribeEvents.push(
-			bus.subscribe("context.pruned", () => scope.telemetry.contextFolded()),
+			bus.subscribe("context.pruned", (_payload, context) => {
+				if (matchesSession(context?.sessionId)) scope.telemetry.contextFolded();
+			}),
 			subscribeAcpNotices(bus, runtimeNotices, noticeSession, (sessionId) => scope.commands.announceCommands(sessionId)),
 			bus.subscribe("session.eggs_changed", (event) =>
 				sessionMeta(event.sessionId, { [ACP_EGGS_META_KEY]: event.active }),
@@ -150,7 +223,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				// as that prompt's notice chunk, figures beside the text (#424). Between
 				// prompts nothing is parked and the alert has no turn to belong to.
 				const active = scope.activePromptState;
-				const sessionId = scope.activeSessionId ?? scope.boundSessionId;
+				const sessionId = currentSessionId();
 				if (active === null || active.cancelled || sessionId === null) return;
 				const frame = budgetBlockFrame(payload);
 				if (frame === null) return;
@@ -189,22 +262,18 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					shape: null,
 				});
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.enqueued", (payload: DispatchEnqueuedPayload) => {
-				const identity = dispatchIdentity(payload);
-				if (identity === null || !trackDispatchRun(dispatchProgress, lifecycleFrame("enqueued", identity.runId))) return;
+			bus.subscribe("run.enqueued", (payload: DispatchEnqueuedPayload, context) => {
+				const identity = startRun("enqueued", payload, context);
+				if (identity === null) return;
 				forwardEvent("run.enqueued", null, false, {
 					...identity,
 					origin: safeStoredIdentifier(payload.requestOrigin, 64),
 					attempt: null,
 				});
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.started", (payload: DispatchStartedPayload) => {
-				const identity = dispatchIdentity(payload);
-				if (identity === null || !trackDispatchRun(dispatchProgress, lifecycleFrame("started", identity.runId))) return;
+			bus.subscribe("run.started", (payload: DispatchStartedPayload, context) => {
+				const identity = startRun("started", payload, context);
+				if (identity === null) return;
 				// A run started by a tool call this turn already put on the wire is
 				// the one place the harness knows which agent produced a tool
 				// segment. Record it and re-announce the call so a client can label
@@ -216,11 +285,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					attempt: safeCount(payload.attempt),
 				});
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.progressed", (payload: DispatchProgressPayload) => {
+			bus.subscribe("run.progressed", (payload: DispatchProgressPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
+				if (identity === null || !matchesRun(identity.runId, context?.sessionId)) return;
 				const state = trackDispatchRun(dispatchProgress, lifecycleFrame("progressed", identity.runId));
 				if (state === null || state.capped) return;
 				state.count += 1;
@@ -236,60 +303,17 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					truncated: capped,
 				});
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.completed", (payload: DispatchCompletedPayload) => {
-				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
-				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
-				forwardEvent(
-					"run.completed",
-					null,
-					true,
-					{
-						runId: identity.runId,
-						agentId: identity.agentId,
-						outcome: safeStoredIdentifier(payload.outcome, 64),
-						outcomeCode: safeStoredIdentifier(payload.outcomeCode, 64),
-						outcomeDetail: safeStoredString(payload.outcomeDetail, 2048) || null,
-						durationMs: safeCount(payload.durationMs),
-						...runTokenCoverage(payload.spend),
-					},
-					runResultMeta(identity.runId, readResult(identity.runId, false)),
-				);
-			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.failed", (payload: DispatchFailedPayload) => {
-				const identity = dispatchIdentity(payload);
-				if (identity === null) return;
-				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
-				forwardEvent(
-					"run.failed",
-					null,
-					true,
-					{
-						runId: identity.runId,
-						agentId: identity.agentId,
-						outcome: safeStoredIdentifier(payload.outcome, 64),
-						reason: safeStoredIdentifier(payload.reason, 64),
-						outcomeCode: safeStoredIdentifier(payload.outcomeCode, 64),
-						outcomeDetail: safeStoredString(payload.outcomeDetail, 2048) || null,
-						durationMs: safeCount(payload.durationMs),
-						...(payload.spend ? runTokenCoverage(payload.spend) : {}),
-					},
-					runResultMeta(identity.runId, readResult(identity.runId, false)),
-				);
-			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("evidence.assessed", (payload: EvidenceAssessedPayload) => {
+			bus.subscribe("run.completed", (payload: DispatchCompletedPayload, context) =>
+				finishRun("run.completed", payload, context),
+			),
+			bus.subscribe("run.failed", (payload: DispatchFailedPayload, context) => finishRun("run.failed", payload, context)),
+			bus.subscribe("evidence.assessed", (payload: EvidenceAssessedPayload, context) => {
 				// The run's journal owner assesses it before sealing, so this arrives ahead of the run's
 				// run.completed or run.failed and is not terminal (#434). Only the summary counters cross;
 				// the finding prose stays in the run scope, and the tags are filtered to bounded identifiers
 				// rather than truncated into new ones.
 				const runId = safeStoredIdentifier(payload.runId, ACP_MAX_DISPATCH_ID_BYTES);
-				if (runId === null) return;
+				if (runId === null || !matchesRun(runId, context?.sessionId)) return;
 				const findings = Array.isArray(payload.findings) ? payload.findings : [];
 				const tags = [...new Set(findings.map((finding) => finding.tag))]
 					.map((tag) => safeStoredIdentifier(tag, ACP_MAX_EVIDENCE_TAG_BYTES))
@@ -302,8 +326,6 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					tags,
 				});
 			}),
-		);
-		unsubscribeEvents.push(
 			bus.subscribe("context.activity_changed", (payload) => {
 				if (
 					!payload.operation ||
@@ -328,9 +350,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				};
 				forwardEvent("context.activity_changed", null, operation.outcome !== undefined, { ...scope.contextActivity });
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("compaction.ended", (payload: CompactionPayload) => {
+			bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+				if (!matchesSession(context?.sessionId)) return;
 				const trigger = safeStoredIdentifier(payload.trigger, 64);
 				if (trigger === null) return;
 				forwardEvent("compaction.ended", null, false, {
@@ -338,22 +359,20 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					...(payload.outcome !== undefined ? { outcome: payload.outcome } : {}),
 				});
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("context.warning_raised", (payload: ContextWarningPayload) => {
+			bus.subscribe("context.warning_raised", (payload: ContextWarningPayload, context) => {
 				// Transition-only upstream, so this is a level edge, not a poll:
 				// `warning: null` is the clear and has to cross as itself rather than
 				// be dropped, or a client's banner never comes down.
+				if (!matchesSession(context?.sessionId)) return;
 				if (payload.warning !== null && typeof payload.warning !== "string") return;
 				const warning = payload.warning === null ? null : safeStoredString(payload.warning, ACP_MAX_EVENT_TEXT_BYTES);
 				forwardEvent("context.warning_raised", null, false, { warning: warning === "" ? null : warning });
 			}),
-		);
-		unsubscribeEvents.push(
-			bus.subscribe("run.scope_notice_raised", (payload) => {
+			bus.subscribe("run.scope_notice_raised", (payload, context) => {
 				// The same fields every other surface draws. The message is host-authored
 				// prose about what a dispatch's scope entry did, so it crosses bounded;
 				// the paths a prose-inferred notice lists stay behind.
+				if (!matchesSession(context?.sessionId)) return;
 				const notice = readDispatchScopeNotice(payload);
 				if (notice === null) return;
 				forwardEvent("run.scope_notice_raised", null, false, {
@@ -362,8 +381,6 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					message: safeStoredString(notice.message, ACP_MAX_SCOPE_NOTICE_BYTES),
 				});
 			}),
-		);
-		unsubscribeEvents.push(
 			bus.subscribe("safety.tool_budget_exceeded", (payload: ToolBudgetExceededPayload) => {
 				// Bound to the turn that is running, like `safety.loop_blocked`: the
 				// budget it names is per-turn and means nothing outside one.
@@ -380,8 +397,6 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					{ tool, callsThisTurn, softBudget, hardCeiling, interrupted: payload.interrupted === true },
 				);
 			}),
-		);
-		unsubscribeEvents.push(
 			bus.subscribe("provider.health_changed", (payload: ProviderHealthPayload) => {
 				// `status.lastError` is provider prose that legitimately quotes URLs,
 				// response bodies, and credentials-adjacent detail, so it stays behind
@@ -402,52 +417,25 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 					latencyMs: safeCount(payload.status.health.latencyMs),
 				});
 			}),
-		);
-	}
-	/** True only while this job's scheduled turn has sent its first frame and not yet released. */
-	const jobTurnOpen = (jobId: string): boolean =>
-		scope.machineLease !== null &&
-		scope.machineLease.jobId === jobId &&
-		scope.machineLease.active.scheduled?.opened === true;
-	/** Sends one job's canonical record. */
-	const forwardJob = (job: JobRecord, complete: boolean): void => {
-		const projected = jobEventPayload(job, complete, jobTurnOpen(job.id), options.commands?.jobSpend?.(job.id) ?? null);
-		if (projected === null) return;
-		forwardEvent("job.changed", null, complete, projected);
-	};
-	/** Re-sends the held record to open or close the turn bracket; the controller's own change follows when it commits. */
-	const forwardJobTurn = (jobId: string): void => {
-		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
-		if (job !== undefined) forwardJob(job, jobIsComplete(job));
-	};
-	if (options.bus !== undefined) {
-		unsubscribeEvents.push(
-			options.bus.subscribe("job.changed", (payload) => {
+			bus.subscribe("job.changed", (payload) => {
 				// A job belongs to the session and workspace that created it. The bus is
 				// process-wide, so a frame for any other owner is not this client's.
 				const owner = payload.job?.owner;
-				if (
-					owner === undefined ||
-					owner.sessionId !== (scope.activeSessionId ?? scope.boundSessionId) ||
-					owner.cwd !== scope.canonicalCwd
-				) {
-					return;
-				}
-				lastJobs.delete(payload.job.id);
-				lastJobs.set(payload.job.id, payload.job);
-				for (const oldest of lastJobs.keys()) {
-					if (lastJobs.size <= ACP_MAX_JOBS * 2) break;
-					lastJobs.delete(oldest);
-				}
+				if (owner === undefined || owner.sessionId !== currentSessionId() || owner.cwd !== scope.canonicalCwd) return;
+				setBounded(lastJobs, payload.job.id, payload.job, ACP_MAX_JOBS * 2);
 				forwardJob(payload.job, payload.complete === true);
 			}),
 		);
 	}
+	const resetForSession = (): void => {
+		dispatchProgress.clear();
+		lastJobs.clear();
+	};
 	const unsubscribeEventStream = (): void => {
 		for (const unsubscribe of unsubscribeEvents) unsubscribe();
 		unsubscribeEvents.length = 0;
-		dispatchProgress.clear();
-		lastJobs.clear();
+		resetForSession();
+		runSessions.clear();
 	};
 
 	/**
@@ -492,7 +480,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			toolCallUpdateMeta(snapshot),
 		);
 	}
-	return { forwardEvent, forwardJobTurn, jobTurnOpen, runtimeNotices, unsubscribeEventStream };
+	return { forwardEvent, forwardJobTurn, jobTurnOpen, resetForSession, runtimeNotices, unsubscribeEventStream };
 }
 
 export type AcpServerEvents = ReturnType<typeof createAcpServerEvents>;

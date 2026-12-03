@@ -409,12 +409,17 @@ function grounding(value: Sealed["validationGrounding"]): CheckRow {
 					"fail",
 					"The result claimed a passing check, and the run executed no command that could have produced it. Its quality label does not rest on these claims.",
 				]
-			: basis === "unmatched-command"
+			: basis === "stale-after-edit"
 				? [
 						"warn",
-						"The run executed commands the detector does not recognise, so these claims could not be matched. This is reported and not held against the run.",
+						`These checks passed before a later edit${value.staleEditedPaths?.length ? ` to ${value.staleEditedPaths.join(", ")}` : ""} and need a rerun.`,
 					]
-				: ["warn", `Some claims have no matching command. Recorded basis: ${basis ?? "none"}.`];
+				: basis === "unmatched-command"
+					? [
+							"warn",
+							"The run executed commands the detector does not recognise, so these claims could not be matched. This is reported and not held against the run.",
+						]
+					: ["warn", `Some claims have no matching command. Recorded basis: ${basis ?? "none"}.`];
 	return { key: "grounding", label: "Claimed checks", tone, word, meaning, source: GROUNDING_SOURCE, items };
 }
 

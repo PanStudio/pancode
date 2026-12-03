@@ -20,6 +20,7 @@ import type { CallStarted } from "../../src/core/telemetry/schemas.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, openPeerCollective, readCollective } from "../../src/domains/agentives/index.js";
 import { createAdmissionQueue } from "../../src/domains/dispatch/admission-queue.js";
+import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { resolveRunWall, runWallCapMs, wallClockMessage } from "../../src/domains/dispatch/run-limits.js";
 import type { RunNodeIdentity } from "../../src/domains/dispatch/types.js";
 import anthropic from "../../src/domains/providers/runtimes/cloud/anthropic.js";
@@ -564,6 +565,86 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 			deepStrictEqual(receipt.checkoutChanges?.changedPaths, ["src/partial.ts"]);
 			ok(JSON.stringify(receipt).includes("11 modules remain"), "the receipt keeps the handback report");
 			match(receipt.outcomeDetail ?? "", /wall clock/u);
+		} finally {
+			await bundle.extension.stop?.();
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	it("scopes shared-checkout changedPaths to the run's own writes or write_roots instead of crediting parallel peer edits (263)", {
+		timeout: 20_000,
+	}, async () => {
+		const repo = checkout();
+		const bundle = makeDispatchBundle(dispatchStubContext(), {
+			spawnWorker: (spec) => {
+				if (spec.agentId === "coder") {
+					mkdirSync(join(repo, "src"), { recursive: true });
+					mkdirSync(join(repo, "tests"), { recursive: true });
+					writeFileSync(join(repo, "src/own.ts"), "export const own = 1;\n");
+					// Concurrent sibling edit outside this run's writes and write_roots.
+					writeFileSync(join(repo, "tests/peer.test.ts"), "export const peer = 1;\n");
+				} else {
+					mkdirSync(join(repo, "tests"), { recursive: true });
+					writeFileSync(join(repo, "tests/peer-ro.test.ts"), "export const ro = 1;\n");
+				}
+				return {
+					pid: null,
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					events: (async function* () {
+						if (spec.agentId === "coder") {
+							yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "src/own.ts" } };
+							yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
+							yield {
+								type: "pancode_tool_finish",
+								payload: { tool: "write", toolCallId: "w1", outcome: "ok", durationMs: 1 },
+							};
+						}
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content:
+									spec.agentId === "coder"
+										? JSON.stringify({
+												mutatedPaths: ["src/own.ts"],
+												validations: [],
+												summary: "updated src/own.ts",
+												completion: { state: "done", limitations: [], unverified: [] },
+											})
+										: "inspected repo",
+							},
+						};
+					})(),
+					abort() {},
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const coderIntent = normalizeDispatchIntent(
+				{ version: 2, read_roots: ["src/own.ts"], write_roots: ["src/own.ts"], expected_outputs: ["src/own.ts"] },
+				new Map(),
+			);
+			const coderRun = await bundle.contract.dispatch({
+				...coder(repo),
+				...(coderIntent.ok ? { intent: coderIntent.intent } : {}),
+			});
+			const coderReceipt = await coderRun.finalPromise;
+			deepStrictEqual(coderReceipt.checkoutChanges?.changedPaths, ["src/own.ts"]);
+
+			const roIntent = normalizeDispatchIntent({ version: 2, read_roots: ["src/own.ts"], write_roots: [] }, new Map());
+			const scoutRun = await bundle.contract.dispatch({
+				agentId: "scout",
+				executionRole: "explorer",
+				task: "Inspect src/own.ts",
+				cwd: repo,
+				readOnly: true,
+				...(roIntent.ok ? { intent: roIntent.intent } : {}),
+			});
+			const scoutReceipt = await scoutRun.finalPromise;
+			deepStrictEqual(scoutReceipt.checkoutChanges?.changedPaths, []);
 		} finally {
 			await bundle.extension.stop?.();
 			rmSync(repo, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { boundString, requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./server-bounds.js";
 import { requireBranches, successorCeiling } from "./server-branches.js";
-import { checkpointBeforeClose } from "./server-catalog.js";
+import { checkpointBeforeClose, resetBoundSessionState } from "./server-catalog.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertParamKeys } from "./server-guards.js";
 import { modelsResultMeta, sessionConfig } from "./server-models.js";
 import type { AcpHandoffControl, PancodeAcpServerOptions } from "./server-options.js";
@@ -47,13 +47,10 @@ function requireHandoff(options: PancodeAcpServerOptions) {
 
 /** Reviewed text keeps its line structure; any other control character is refused. */
 function handoffDocument(value: unknown): string {
-	if (typeof value !== "string" || utf8Bytes(value) > ACP_MAX_HANDOFF_DOCUMENT_BYTES) {
-		throw new AcpRequestError(-32602, "document is invalid", { code: "invalid_params" });
-	}
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: a control character other than a line break is the refusal.
-	if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
+	const invalidControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
+	if (typeof value !== "string" || utf8Bytes(value) > ACP_MAX_HANDOFF_DOCUMENT_BYTES || invalidControl.test(value))
 		throw new AcpRequestError(-32602, "document is invalid", { code: "invalid_params" });
-	}
 	return value;
 }
 
@@ -120,26 +117,20 @@ export function registerAcpServerHandoff(scope: AcpServerScope): void {
 		const ceiling = successorCeiling(options, bound, request);
 		const handoffId = requireBoundedClientString(request.handoffId, "handoffId", ACP_MAX_SESSION_ID_BYTES);
 		const document = handoffDocument(request.document);
-		const pending = scope.pendingHandoff;
-		if (pending === null || pending.handoffId !== handoffId || pending.sessionId !== bound.id) {
-			return handoffRefusal(
+		const staleDocument = () =>
+			handoffRefusal(
 				"warn",
 				"stale",
 				"this document no longer describes the conversation; draw it up again. Nothing was written",
 			);
-		}
+		const pending = scope.pendingHandoff;
+		if (pending === null || pending.handoffId !== handoffId || pending.sessionId !== bound.id) return staleDocument();
 		// The successor replaces the bound session, whose ledger closes. An empty review changes nothing.
 		if (document.trim().length > 0) {
 			await checkpointBeforeClose(options, bound.id, "handoff");
 			scope.guards.requireStillIdle(bound, "hand off");
 		}
-		if (scope.pendingHandoff !== pending) {
-			return handoffRefusal(
-				"warn",
-				"stale",
-				"this document no longer describes the conversation; draw it up again. Nothing was written",
-			);
-		}
+		if (scope.pendingHandoff !== pending) return staleDocument();
 		const outcome = control.commit(pending.draft, document);
 		if (!outcome.ok) {
 			// An empty review is the reviewer's to fix; every other refusal ends the draft.
@@ -160,6 +151,7 @@ export function registerAcpServerHandoff(scope: AcpServerScope): void {
 			...(ceiling !== undefined ? { ceiling } : {}),
 		};
 		scope.sessions.delete(bound.id);
+		resetBoundSessionState(scope);
 		let replay: PreparedAcpReplay | undefined;
 		try {
 			const restore = scope.open.prepareRestore(toSessionId, null, "leaf", true);

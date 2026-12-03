@@ -7,7 +7,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
-import type { LedgerEntry, LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
+import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import { measureCommitInCleanCheckout, withCleanCommitCheckout } from "../../tools/verify/measure-commit.js";
 import {
 	type AgentLedger,
@@ -60,8 +60,6 @@ export interface AttemptLedgerSeat {
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
 
-type HeldAttempt = NonNullable<DispatchRequest["heldAttempt"]>;
-
 /**
  * Assign the attempt its seat, or take the held one while it is unended. A ledger that cannot be opened leaves the run
  * without one rather than failing it.
@@ -69,7 +67,7 @@ type HeldAttempt = NonNullable<DispatchRequest["heldAttempt"]>;
 export async function seatAttempt(
 	ref: LedgerSeatRef,
 	board = true,
-	held?: HeldAttempt,
+	held?: DispatchRequest["heldAttempt"],
 ): Promise<AttemptLedgerSeat | null> {
 	try {
 		const ledger = await hostLedger(ref.id);
@@ -164,19 +162,15 @@ export function proposeFromSeat(
 	return { id: admitted.entry.id };
 }
 
-interface MeasureSubmissionSelectOptions {
+/** Measure one worktree submission commit against a batch's `select` rule in a clean, sandboxed checkout. */
+export async function measureSubmissionSelect(options: {
 	root: string;
 	select: DispatchSelectRule;
 	commit: string;
 	baseline: string;
 	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
 	signal?: AbortSignal;
-}
-
-/** Measure one worktree submission commit against a batch's `select` rule in a clean, sandboxed checkout. */
-export async function measureSubmissionSelect(
-	options: MeasureSubmissionSelectOptions,
-): Promise<NonNullable<SubmissionFact["check"]>> {
+}): Promise<NonNullable<SubmissionFact["check"]>> {
 	const { root, select, commit, baseline, settings, signal } = options;
 	const measured = await measureCommitInCleanCheckout({
 		root,
@@ -197,16 +191,6 @@ export async function measureSubmissionSelect(
 	};
 }
 
-interface SubmitFromSeatContext {
-	projectCwd: string;
-	taskWorktree?: DispatchRequest["taskWorktree"];
-	candidateWorktree?: DispatchRequest["candidateWorktree"];
-	resolvedVerification?: DispatchRequest["resolvedVerification"];
-	select?: DispatchSelectRule;
-	settings?: EffectiveSettings;
-	signal?: AbortSignal;
-}
-
 /**
  * Answer a member's mid-run `submit` proposal: validate eligibility via the ledger's admission rules, require an
  * isolated worktree with changes relative to base, snapshot without modifying HEAD or the index, measure
@@ -218,7 +202,15 @@ export async function submitFromSeat(
 	seat: AttemptLedgerSeat,
 	proposal: LedgerProposal,
 	flow: FlowRestrictionSet | undefined,
-	context: SubmitFromSeatContext,
+	context: {
+		projectCwd: string;
+		taskWorktree?: DispatchRequest["taskWorktree"];
+		candidateWorktree?: DispatchRequest["candidateWorktree"];
+		resolvedVerification?: DispatchRequest["resolvedVerification"];
+		select?: DispatchSelectRule;
+		settings?: EffectiveSettings;
+		signal?: AbortSignal;
+	},
 ): Promise<LedgerProposalAnswer> {
 	const ingress = seatIngress(seat);
 	if ("refusal" in ingress) return ingress;
@@ -305,32 +297,26 @@ export async function submitFromSeat(
 }
 
 function recordDispute(seat: AttemptLedgerSeat, review: LedgerViewEntry, projectCwd: string): void {
-	const entries = visibleEntries(seat.ledger.source, { role: "coord", flowAdmits: () => true });
 	const view = seat.ledger.collective(seat.ref.collective);
-	const agentOf = (member: string | undefined): string =>
-		view?.members.find((seat) => seat.id === member)?.join?.agent ?? member ?? "main";
-	const posts = entries.flatMap((entry) => {
-		const post = postView(entry, agentOf);
-		return post === null ? [] : [post];
-	});
+	const posts: AgentLedgerPostView[] = [];
+	for (const entry of visibleEntries(seat.ledger.source, { role: "coord", flowAdmits: () => true })) {
+		const { body } = entry;
+		if (body.kind !== "claim" && body.kind !== "finding" && body.kind !== "review" && body.kind !== "message") continue;
+		const member = entry.author.member;
+		posts.push({
+			id: entry.id,
+			runId: entry.author.run ?? entry.author.principal,
+			agentId: view?.members.find((m) => m.id === member)?.join?.agent ?? member ?? "main",
+			...(entry.refs === undefined ? {} : { refs: entry.refs }),
+			body,
+			...(entry.flow === undefined ? {} : { restricted: true }),
+		});
+	}
 	const reviewPost = posts.find((post) => post.id === review.id);
 	if (reviewPost === undefined) return;
 	void recordAgentLedgerDispute({ ledgerId: seat.ref.id, review: reviewPost, entries: posts, projectCwd }).catch(
 		(error) => reportDispatchDiagnostic(`record agent ledger dispute for ${seat.run ?? seat.attempt}`, error),
 	);
-}
-
-function postView(entry: LedgerEntry, agentOf: (member: string | undefined) => string): AgentLedgerPostView | null {
-	const body = entry.body;
-	if (body.kind !== "claim" && body.kind !== "finding" && body.kind !== "review" && body.kind !== "message") return null;
-	return {
-		id: entry.id,
-		runId: entry.author.run ?? entry.author.principal,
-		agentId: agentOf(entry.author.member),
-		...(entry.refs === undefined ? {} : { refs: entry.refs }),
-		body,
-		...(entry.flow === undefined ? {} : { restricted: true }),
-	};
 }
 
 /**

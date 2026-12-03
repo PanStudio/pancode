@@ -208,20 +208,25 @@ it("grounds a verify-only run's claim by its check id or resolved command, and n
 		effects.start("verify-2", "verify", { check: "python-unittest" });
 		effects.checkOutcome("verify-2", "ok");
 		effects.finish("verify-2", false);
-		const bt9 = (name: string, evidence: string) =>
-			groundClaimedValidations({
+		const bt9 = (name: string, evidence: string) => {
+			const freshness = effects.checkFreshness();
+			return groundClaimedValidations({
 				contractKind: "mutation-report",
 				output: JSON.stringify({ validations: [{ name, passed: true, evidence }] }),
 				executedCommands: new Set(["tool:verify"]),
-				verifyRuns: effects.checkFreshness().verifyRuns,
+				verifyRuns: freshness.verifyRuns,
+				...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
 				executedCheckingCalls: 1,
-			})?.grounded;
-		strictEqual(bt9("test check (python3 -m unittest, after change)", "exit 0"), 1);
-		strictEqual(bt9("unit tests, after change", "verify check 'python-unittest'"), 1);
-		strictEqual(bt9("test check (pytest -q, after change)", "exit 0"), 0);
+			});
+		};
+		strictEqual(bt9("test check (python3 -m unittest, after change)", "exit 0")?.grounded, 1);
+		strictEqual(bt9("unit tests, after change", "verify check 'python-unittest'")?.grounded, 1);
+		strictEqual(bt9("test check (pytest -q, after change)", "exit 0")?.grounded, 0);
 		effects.start("write-1", "write", { path: "later.py", content: "" });
 		effects.finish("write-1", false);
-		strictEqual(bt9("test check (python3 -m unittest, after change)", "verify check 'python-unittest'"), 0);
+		const stale = bt9("test check (python3 -m unittest, after change)", "verify check 'python-unittest'");
+		deepStrictEqual([stale?.grounded, stale?.basis, stale?.staleEditedPaths], [0, "stale-after-edit", ["later.py"]]);
+		ok(stale && describeUngroundedValidations(stale).includes("passed before an edit to later.py; rerun it"));
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

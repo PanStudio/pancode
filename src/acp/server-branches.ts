@@ -9,7 +9,7 @@ import { replayCurrentSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { requireBoundedClientString, safeStoredIdentifier } from "./server-bounds.js";
-import { checkpointBeforeClose } from "./server-catalog.js";
+import { checkpointBeforeClose, resetBoundSessionState } from "./server-catalog.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertCeilingEnforceable, assertParamKeys } from "./server-guards.js";
 import { assertNoAdditionalDirectories, parseClientMcpServers } from "./server-handshake.js";
 import { modelsResultMeta, sessionConfig } from "./server-models.js";
@@ -292,6 +292,7 @@ export function registerAcpServerBranches(scope: AcpServerScope): void {
 		scope.closedSessionIds.add(bound.id);
 		scope.replacedSessions.delete(meta.id);
 		scope.replacedSessions.set(bound.id, meta.id);
+		resetBoundSessionState(scope);
 		options.transport.notify("session/update", {
 			sessionId: bound.id,
 			update: {

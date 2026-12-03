@@ -87,11 +87,9 @@ export function resolveAgentLedgerId(
 }
 
 function filterSnapshot(snapshot: CollectivesSnapshot, collectiveId?: string): CollectivesSnapshot {
-	if (collectiveId === undefined) return snapshot;
-	return {
-		...snapshot,
-		collectives: snapshot.collectives.filter((c) => c.id === collectiveId),
-	};
+	return collectiveId === undefined
+		? snapshot
+		: { ...snapshot, collectives: snapshot.collectives.filter((c) => c.id === collectiveId) };
 }
 
 function formatAuthor(author: LedgerViewEntry["author"]): string {
@@ -114,16 +112,10 @@ function formatSettle(policy: ScopedCollectiveView["policy"]): string {
 	}
 }
 
+const CAP_KEYS = ["hostFacts", "readBoard", "propose", "peerData", "directive", "abort"] as const;
+
 function formatCaps(caps: NonNullable<ScopedCollectiveView["members"][number]["join"]>["capabilities"]): string {
-	const flag = (name: string, ok: boolean): string => `${name}=${ok ? "yes" : "no"}`;
-	return [
-		flag("hostFacts", caps.hostFacts),
-		flag("readBoard", caps.readBoard),
-		flag("propose", caps.propose),
-		flag("peerData", caps.peerData),
-		flag("directive", caps.directive),
-		flag("abort", caps.abort),
-	].join(" ");
+	return CAP_KEYS.map((name) => `${name}=${caps[name] ? "yes" : "no"}`).join(" ");
 }
 
 function renderBoard(collective: ScopedCollectiveView, columns: number): string[] {
@@ -304,17 +296,15 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 	if (collective.verdicts.length > 0) {
 		lines.push(`verdicts (${collective.verdicts.length}):`);
 		for (const verdict of collective.verdicts) {
-			const winnerToken = formatVerdictWinner(verdict);
-			const winner = winnerToken !== null ? ` ${winnerToken}` : "";
+			const winner = formatVerdictWinner(verdict);
 			const task = verdict.task !== undefined ? ` task=${verdict.task}` : "";
-			const scoresToken = formatVerdictScores(verdict.scores);
-			const scores = scoresToken !== null ? ` ${scoresToken}` : "";
+			const scores = formatVerdictScores(verdict.scores);
 			const decisions =
 				verdict.decisions.length > 0 ? ` decisions=[${verdict.decisions.map((d) => `${d.id}:${d.act}`).join(",")}]` : "";
 			lines.push(
 				...wrapViewerValue(
 					`  ${verdict.id} [${verdict.outcome}] `,
-					`cycle=${verdict.cycle}${task}${winner}${scores} ${sanitizeBounded(verdict.decision, DETAIL_MAX_WIDTH)}${decisions}`,
+					`cycle=${verdict.cycle}${task}${winner !== null ? ` ${winner}` : ""}${scores !== null ? ` ${scores}` : ""} ${sanitizeBounded(verdict.decision, DETAIL_MAX_WIDTH)}${decisions}`,
 					columns,
 				),
 			);

@@ -402,6 +402,8 @@ export interface RunValidationGrounding {
 	 * `grounded` means every claim matched an executed command.
 	 */
 	basis: ValidationGroundingBasis;
+	/** Paths edited after a matching check passed when `basis === "stale-after-edit"` (264). */
+	staleEditedPaths?: string[];
 }
 
 /**

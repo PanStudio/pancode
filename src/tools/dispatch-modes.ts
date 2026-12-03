@@ -432,9 +432,7 @@ async function recordBatchWorktreeSubmissions(
 	const deadlineSignal =
 		deadlineAt === undefined ? undefined : AbortSignal.timeout(Math.max(0, deadlineAt - Date.now()));
 	const measureSignal =
-		deadlineSignal !== undefined && signal !== undefined
-			? AbortSignal.any([signal, deadlineSignal])
-			: (deadlineSignal ?? signal);
+		deadlineSignal && signal ? AbortSignal.any([signal, deadlineSignal]) : (deadlineSignal ?? signal);
 	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
@@ -545,12 +543,7 @@ async function closeBatchCollective(
 	const closeEnvelope: CloseEnvelope = { spend, ...(endedBy === undefined ? {} : { endedBy }) };
 	await closeCollective(board.ledger, board.collective, canceled, undefined, closeEnvelope);
 	return {
-		limits: {
-			...(envelope.deadlineMs !== undefined ? { deadlineMs: envelope.deadlineMs } : {}),
-			...(deadlineAt !== undefined ? { deadlineAt } : {}),
-			...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-			...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-		},
+		limits: { ...envelope, ...(deadlineAt !== undefined ? { deadlineAt } : {}) },
 		...closeEnvelope,
 	};
 }
@@ -652,9 +645,7 @@ export async function runBatch(
 	} finally {
 		if (timer) clearTimeout(timer);
 		if (onSignalAbort) signal?.removeEventListener("abort", onSignalAbort);
-		if (!backgrounded) {
-			await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, []);
-		}
+		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, []);
 	}
 }
 
@@ -708,10 +699,9 @@ export async function runWriterLimitedBatch(
 		const readerPromises = readers.map((request) => start(request));
 		for (const writer of writers) await start(writer);
 		await Promise.all(readerPromises);
-		const runs = requests.flatMap((request) => {
-			const run = completed.get(request);
-			return run === undefined ? [] : [run];
-		});
+		const runs = requests
+			.map((request) => completed.get(request))
+			.filter((run): run is CompletedRun => run !== undefined);
 		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
