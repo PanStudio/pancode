@@ -64,6 +64,11 @@ function fleetSettledNotice(
 	};
 }
 
+/** A plan's footer notices carry its root, so plans running side by side never replace or retire each other's. */
+export function fleetRunNoticeKey(kind: "started" | "settled" | "failed" | "refused" | "in-flight", rootId: string) {
+	return `fleet-run:${kind}:${rootId}`;
+}
+
 export function fleetRunBoardSurface(deps: FleetRunBoardSurfaceDeps): FleetRunSurface {
 	return ({ rootId, preview, origin }): FleetRunWatch => {
 		const name = preview.name;
@@ -90,7 +95,7 @@ export function fleetRunBoardSurface(deps: FleetRunBoardSurfaceDeps): FleetRunSu
 				deps.notify(
 					"info",
 					`plan ${name} started ${GLYPH.sep} ${shape} ${GLYPH.sep} /fleet follows it`,
-					"fleet-run:started",
+					fleetRunNoticeKey("started", rootId),
 				);
 			},
 			stepDispatched: (_rootId, event) => {
@@ -103,15 +108,19 @@ export function fleetRunBoardSurface(deps: FleetRunBoardSurfaceDeps): FleetRunSu
 			notice: (text, kind) =>
 				(kind === "gate" || kind === "progress" ? (deps.stdout ?? deps.stderr) : deps.stderr)(`plan ${name}: ${text}\n`),
 			settled: (settlement) => {
-				deps.dismissNotification?.("fleet-run:started");
-				// A stop asked for from the board, and a refusal that said this plan runs, are over once it settles.
-				for (const key of [...progressNoticeKeys(rootId), "fleet-run:in-flight"]) deps.dismissNotification?.(key);
+				// Its start, a stop asked for from the board, and a refusal that said this plan runs are over once it settles.
+				for (const key of [
+					fleetRunNoticeKey("started", rootId),
+					...progressNoticeKeys(rootId),
+					fleetRunNoticeKey("in-flight", rootId),
+				])
+					deps.dismissNotification?.(key);
 				if (settlement.ok) {
 					const { outcome } = settlement;
 					const plan = deps.fleetPlans?.settle(rootId, outcome);
 					const warned = plan ? planWarnedStepCount(appendPlanCard(plan)) : 0;
 					const settled = fleetSettledNotice(name, outcome, plan, warned);
-					deps.notify(settled.level, settled.text, "fleet-run:settled");
+					deps.notify(settled.level, settled.text, fleetRunNoticeKey("settled", rootId));
 					return;
 				}
 				const { error } = settlement;
@@ -119,14 +128,14 @@ export function fleetRunBoardSurface(deps: FleetRunBoardSurfaceDeps): FleetRunSu
 				const failed = deps.fleetPlans?.fail(rootId, message);
 				if (failed?.state === "cancelled") {
 					appendPlanCard(failed);
-					deps.notify("info", `plan ${name}: canceled before every step settled`, "fleet-run:settled");
+					deps.notify("info", `plan ${name}: canceled before every step settled`, fleetRunNoticeKey("settled", rootId));
 					return;
 				}
 				if (error instanceof WriterSetBusyError) {
-					deps.notify("warning", `plan ${name}: ${message}`, "fleet-run:refused");
+					deps.notify("warning", `plan ${name}: ${message}`, fleetRunNoticeKey("refused", rootId));
 					return;
 				}
-				deps.notify("error", `plan ${name}: ${message}`, "fleet-run:failed");
+				deps.notify("error", `plan ${name}: ${message}`, fleetRunNoticeKey("failed", rootId));
 			},
 		};
 	};

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * One session's fleet runs, whoever starts them: the terminal's `/fleet run`, an ACP session's, or the main agent's
- * `dispatch(playbook=...)`. A launch takes the session's single-run guard, records a durable fleet root (so `fleet
+ * `dispatch(playbook=...)`. A launch passes the session's checkout guard, records a durable fleet root (so `fleet
  * wait`, `fleet stop` and `monitor` reach it from any process), runs the approved plan, and seals the root with its
  * fleet_end document. Surfaces only observe: none of them mints a root or writes its result.
  */
@@ -124,6 +124,8 @@ export interface FleetRunInFlight {
 	readonly name: string;
 	readonly rootId: string;
 	readonly origin: FleetRunOrigin;
+	/** The plan runs in a task worktree of its own and never writes the session's checkout. */
+	readonly isolated: boolean;
 }
 
 /** A detached root whose outcome the main agent has not read yet. */
@@ -153,7 +155,7 @@ export interface FleetRunLauncherDeps {
 }
 
 export interface FleetRunLauncher {
-	/** The run this session started and has not seen settle. */
+	/** The earliest run this session started and has not seen settle. */
 	inFlight(): FleetRunInFlight | null;
 	launch(input: FleetRunLaunchInput): FleetRunLaunch;
 	/** Detached roots, running or sealed, that nothing has collected. */
@@ -204,17 +206,22 @@ export function fleetPlaybookCeilingRefusal(
 }
 
 export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLauncher {
-	let running: FleetRunInFlight | null = null;
+	const running = new Map<string, FleetRunInFlight>();
 	const uncollected = new Map<string, FleetRunUncollected>();
 	const surfaces = new Set<FleetRunSurface>();
 
 	const launch = (input: FleetRunLaunchInput): FleetRunLaunch => {
 		const { preview } = input;
-		// No root is minted for a run that never starts; the running root is named in the reason.
-		if (running !== null) {
+		// A worktree plan writes only its own task worktree, so it starts beside any running plan. Two plans in the
+		// session's checkout would queue on its writer set for the first one's whole run, which leaves a detached launch
+		// unanswered that long, so the second is refused. No root is minted for a run that never starts; the reason names
+		// the running root.
+		const isolated = preview.plan.isolation === "worktree";
+		const holder = isolated ? undefined : [...running.values()].find((run) => !run.isolated);
+		if (holder !== undefined) {
 			return {
 				status: "refused",
-				reason: `plan ${running.name} (root=${running.rootId}) is still running; a new plan is refused until it settles. Nothing was dispatched`,
+				reason: `plan ${holder.name} (root=${holder.rootId}) is still running in this checkout; another plan that runs in the checkout is refused until it settles, and one with worktree isolation can start now. Nothing was dispatched`,
 			};
 		}
 		const admissionRefusal = fleetAdmissionRefusal();
@@ -234,7 +241,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				reason: `cannot record fleet root ${rootId}: ${errorText(error)}. Nothing was dispatched`,
 			};
 		}
-		// Attach surfaces before taking the single-run guard; a faulty surface must never wedge later launches.
+		// Attach surfaces before the run counts as in flight; a faulty surface must never wedge later launches.
 		const watches: FleetRunWatch[] = [];
 		for (const surface of surfaces) {
 			try {
@@ -244,7 +251,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				input.observer?.notice?.(`a fleet surface failed to attach to ${rootId}: ${errorText(error)}`);
 			}
 		}
-		running = { name: preview.name, rootId, origin: input.origin };
+		running.set(rootId, { name: preview.name, rootId, origin: input.origin, isolated });
 		if (input.detached === true) uncollected.set(rootId, { rootId, name: preview.name, sealed: false });
 		const observer = joinedObserver([...(input.observer !== undefined ? [input.observer] : []), ...watches]);
 
@@ -408,7 +415,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 			} catch {
 				// A read-only or full state dir may reject cancel-request cleanup; never throw out of settlement.
 			}
-			running = null;
+			running.delete(rootId);
 			const pending = uncollected.get(rootId);
 			if (pending !== undefined) {
 				uncollected.set(
@@ -461,7 +468,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 	};
 
 	return {
-		inFlight: () => running,
+		inFlight: () => running.values().next().value ?? null,
 		launch,
 		uncollected: () => [...uncollected.values()],
 		markCollected: (rootId) => {

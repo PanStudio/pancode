@@ -9,7 +9,7 @@ import type { BootSurfaceInput } from "./surface.js";
 /** What acpFleetControl reads from runAcpSurface. */
 export type AcpFleetControlInput = Pick<BootSurfaceInput, "chat" | "dispatch" | "result"> & {
 	agents: NonNullable<BootSurfaceInput["agents"]>;
-	/** The session's fleet runs: its single-run guard, root record and sealed result. */
+	/** The session's fleet runs: its checkout guard, root record and sealed result. */
 	launcher: FleetRunLauncher;
 };
 

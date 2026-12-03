@@ -55,7 +55,7 @@ export function launchSessionId(session: SessionContract | undefined, settings: 
 }
 
 /**
- * The session's fleet runs: one launcher holds the single-run guard, the durable root and the sealed result for the
+ * The session's fleet runs: one launcher holds the checkout guard, the durable root and the sealed result for the
  * operator's `/fleet run` on any surface and the main agent's `dispatch(playbook=...)`. Absent without agents.
  */
 export function createSessionFleetRuns(input: SessionFleetRunsInput): SessionFleetRuns | null {

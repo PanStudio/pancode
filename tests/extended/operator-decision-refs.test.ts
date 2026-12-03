@@ -145,8 +145,8 @@ describe("active decisions on actual operator dispatch paths", () => {
 								transitions.state = "closed";
 							},
 							notify: (_level, text, key) => {
-								if (key === "fleet-run:settled") resolveSettled();
-								if (key === "fleet-run:failed") rejectSettled(new Error(text));
+								if (key?.startsWith("fleet-run:settled:")) resolveSettled();
+								if (key?.startsWith("fleet-run:failed:")) rejectSettled(new Error(text));
 							},
 							loadFleetSources: () => ({
 								commands: null,
