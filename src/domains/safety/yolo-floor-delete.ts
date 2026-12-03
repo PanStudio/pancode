@@ -41,11 +41,8 @@ const SYSTEM_TREE_EXEMPT: ReadonlyArray<string> = [
 
 function inSystemTree(abs: string): boolean {
 	if (SYSTEM_TREE_EXEMPT.some((exempt) => isSameOrDescendantResolved(abs, exempt))) return false;
-	if (SYSTEM_TREES.some((tree) => isSameOrDescendantResolved(abs, tree))) return true;
 	// `/lib*`: /lib, /lib32, /lib64, /libx32 and their kin.
-	const secondSlash = abs.indexOf("/", 1);
-	const top = secondSlash === -1 ? abs.slice(1) : abs.slice(1, secondSlash);
-	return abs.startsWith("/") && top.startsWith("lib");
+	return SYSTEM_TREES.some((tree) => isSameOrDescendantResolved(abs, tree)) || abs.startsWith("/lib");
 }
 
 /** The operator's account name and passwd home, which `~name` expands to; null when the host has none. */
@@ -145,19 +142,12 @@ export function yoloFloorDeleteHit(
 	const workspaceIsFloor =
 		resolvedWorkspace === "/" || homes.some((home) => isSameOrDescendantResolved(home, resolvedWorkspace));
 	const hit = (abs: string): string | null => floorTargetReason(abs, homes, resolvedWorkspace, workspaceIsFloor);
-	const place = (target: string, bases: ReadonlyArray<string> | null): string[] => {
-		if (path.isAbsolute(target)) {
-			const lexical = path.resolve(target);
-			const real = canonicalizeRawPath(target, "/", memo);
-			return real === null || real === lexical ? [lexical] : [lexical, real];
-		}
-		if (bases === null) return [];
-		return bases.flatMap((base) => {
+	const place = (target: string, bases: ReadonlyArray<string> | null): string[] =>
+		(path.isAbsolute(target) ? ["/"] : (bases ?? [])).flatMap((base) => {
 			const lexical = path.resolve(base, target);
 			const real = canonicalizeRawPath(target, base, memo);
 			return real === null || real === lexical ? [lexical] : [lexical, real];
 		});
-	};
 	const roots = [...homes.flatMap(ancestors), ...SYSTEM_TREES];
 	/** Why a relative target is a hit from a directory the floor cannot place: it may name a protected root. */
 	const unplaced = (target: string): string | null => {
@@ -382,13 +372,11 @@ function findExcludesGit(written: ReadonlyArray<string>): boolean {
 	return expression.some((word, index) => {
 		const pattern = expression[index + 1];
 		if (pattern === undefined) return false;
-		const fold = word.startsWith("-i");
-		const name = fold ? ".git" : ".git";
-		const value = fold ? pattern.toLowerCase() : pattern;
-		if (word === "-name" || word === "-iname") return !segmentNames(value, name, true);
+		const value = word.startsWith("-i") ? pattern.toLowerCase() : pattern;
+		if (word === "-name" || word === "-iname") return !segmentNames(value, ".git", true);
 		if (/^-i?(?:path|wholename)$/u.test(word)) {
 			const last = value.split("/").at(-1) ?? "";
-			return !value.includes(".git") && !segmentNames(last, name, true) && !/\*\*?$|\*\/?$/u.test(value);
+			return !value.includes(".git") && !segmentNames(last, ".git", true) && !/\*\*?$|\*\/?$/u.test(value);
 		}
 		return false;
 	});
