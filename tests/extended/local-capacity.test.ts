@@ -66,9 +66,16 @@ describe("fleet.concurrency auto resolution", () => {
 	});
 
 	it("reports the cap on a host that fits it", () => {
+		strictEqual(AUTO_MAX_WORKERS, 16);
 		const capacity = resolveLocalConcurrency("auto", host());
-		strictEqual(capacity.limit, AUTO_MAX_WORKERS);
+		strictEqual(capacity.limit, 16);
 		strictEqual(capacity.bound, "cap");
+	});
+
+	it("still caps mid-sized hosts by available memory below the higher cap", () => {
+		const capacity = resolveLocalConcurrency("auto", host({ availableMemoryBytes: 10 * GiB }));
+		strictEqual(capacity.limit, 8);
+		strictEqual(capacity.bound, "memory");
 	});
 
 	it("keeps a numeric setting exact regardless of host facts", () => {
@@ -268,15 +275,15 @@ describe("fleet.concurrency auto placement surfaces", () => {
 			{
 				id: "local",
 				kind: "local",
-				maxWorkers: 8,
+				maxWorkers: AUTO_MAX_WORKERS,
 				activeWorkers: 1,
 				queued: 0,
 				capacityBound: "cap",
 			} as never,
 		]);
 		const text = (rows[0]?.valueSegments ?? []).map((segment) => segment.text).join("");
-		strictEqual(/cap 8 · cap\b/u.test(text), false);
-		match(text, /1\/8 busy/u);
+		strictEqual(/cap 16 · cap\b/u.test(text), false);
+		match(text, /1\/16 busy/u);
 	});
 });
 
