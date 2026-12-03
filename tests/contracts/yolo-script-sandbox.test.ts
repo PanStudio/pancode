@@ -174,7 +174,7 @@ test("the sandbox write hint points a read-only tool cache at the run's writable
 	assert.equal(noTemp.includes("UV_CACHE_DIR"), false, noTemp);
 });
 
-test("under bwrap a yolo script writes its workspace and scratch roots, sees the host's /tmp and writes nothing else", async (t) => {
+test("under bwrap a contained script writes its workspace and scratch roots, sees the host's /tmp and writes nothing else", async (t) => {
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -231,8 +231,8 @@ function git(cwd: string, ...args: string[]): string {
 	});
 }
 
-// #419: git inside a yolo script writes objects, refs and the index but never hooks, config or commondir.
-test("the yolo script sandbox makes the repository's git dirs writable and keeps their hooks, config and commondir read-only", () => {
+// #419: git inside a contained script writes objects, refs and the index but never hooks, config or commondir.
+test("the main-session sandbox makes the repository's git dirs writable and keeps their hooks, config and commondir read-only", () => {
 	const policy = resolveMainSandboxPolicy({
 		workspace: "/w",
 		scratchRoots: ["/tmp"],
@@ -281,7 +281,7 @@ test("the git layout of a linked worktree covers its .git file, its git dir and 
 	assert.ok(layout.absentFiles.includes(join(common, "commondir")));
 });
 
-test("under bwrap git commits from a yolo script while hooks, config, commondir and module git dirs stay put", async (t) => {
+test("under bwrap git commits from a contained script while hooks, config, commondir and module git dirs stay put", async (t) => {
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
@@ -405,8 +405,8 @@ test("under bwrap editor and agent startup files stay read-only, present or abse
 	}
 });
 
-// #419: worker parity. The host's /tmp must not hand a yolo script the operator's ssh-agent.
-test("under bwrap a yolo script runs in its own PID namespace and cannot reach an ssh-agent socket", async (t) => {
+// #419: worker parity. The host's /tmp must not hand a contained script the operator's ssh-agent.
+test("under bwrap a contained script runs in its own PID namespace and cannot reach an ssh-agent socket", async (t) => {
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);

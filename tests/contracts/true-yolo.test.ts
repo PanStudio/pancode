@@ -200,7 +200,7 @@ test("execution telemetry distinguishes risky YOLO auto-approval from Default an
 	strictEqual(events[0]?.autoApproved, undefined);
 });
 
-// An outward line stays inside until the login profile's PATH is known.
+// The floor places a bare sourced name only once the login profile's PATH is known.
 before(async () => {
 	const warmup = await isolatePancodeEnv("pancode-true-yolo-warmup-");
 	try {
@@ -2053,9 +2053,9 @@ test("the yolo floor places a top-level delete after a literal cd, and judges on
 	}
 });
 
-// #419: an admitted yolo script commits through git, fills its own package cache,
+// #419: a contained script commits through git, fills its own package cache,
 // and leaves no commondir behind to redirect the host's next git command.
-test("a yolo script run through bash commits in the workspace repository and its planted commondir is swept", async (t) => {
+test("a contained script run through bash commits in the workspace repository and its planted commondir is swept", async (t) => {
 	const availability = sandboxAvailability();
 	if (!availability.available || availability.backend !== "bwrap") {
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
