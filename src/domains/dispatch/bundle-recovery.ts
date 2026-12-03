@@ -66,7 +66,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					const node = configuredNodes.find((entry) => entry.id === orphan.nodeId);
 					if (!node) continue;
 					void trackDurableWrite(
-						killRemoteWorkerGroup(node, orphan.pid, orphan.processGroupId).then((err) => {
+						killRemoteWorkerGroup(node, orphan.pid, orphan.processGroupId, "ssh", true).then((err) => {
 							if (err !== null) reportDispatchDiagnostic(`reap remote orphan ${orphan.runId}`, new Error(err));
 						}),
 					);

@@ -47,7 +47,7 @@ export function installStderrErrorGuard(): void {
 	});
 }
 
-/** Route subsequent stderr writes to `sink` and stop emitting control frames to the dead stderr pipe. */
+/** Route subsequent stderr writes and non-heartbeat control frames to `sink` instead of the closed stderr pipe. */
 export function detachControlLane(sink: (text: string) => void): void {
 	installStderrErrorGuard();
 	detachedStderrSink = sink;
@@ -60,18 +60,25 @@ export function guardControlLane(): void {
 	rawStderrWrite = (chunk) => raw(chunk);
 	process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
 		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-		if (detachedStderrSink !== null) {
-			detachedStderrSink(text);
-			return true;
-		}
 		const safe = neutralizeControlPrefix(text, stderrAtLineStart);
 		if (text.length > 0) stderrAtLineStart = text.endsWith("\n");
+		if (detachedStderrSink !== null) {
+			detachedStderrSink(safe);
+			return true;
+		}
 		return raw(safe, ...rest);
 	}) as typeof process.stderr.write;
 }
 
 export function emitControlFrame(frame: WorkerControlFrame): void {
-	if (detachedStderrSink !== null) return;
+	if (detachedStderrSink !== null) {
+		// Heartbeats are synthesized by `--attach` from meta.json mtime; carry all other control frames over stderr.log.
+		if (frame.kind === "heartbeat") return;
+		const encoded = encodeControlFrame(frame);
+		detachedStderrSink(stderrAtLineStart ? encoded : `\n${encoded}`);
+		stderrAtLineStart = true;
+		return;
+	}
 	try {
 		const encoded = encodeControlFrame(frame);
 		if (rawStderrWrite === null) process.stderr.write(encoded);

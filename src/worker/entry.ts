@@ -61,6 +61,7 @@ import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
 import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
 import {
+	disableStdoutSpool,
 	emitEvent,
 	exitAfterDrain,
 	hasSpoolOnlyFrames,
@@ -89,7 +90,7 @@ import {
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
 import { detachControlLane, emitControlFrame, guardControlLane, installStderrErrorGuard } from "./control-lane.js";
-import { openWorkerDetachSpool, sweepStaleSpools, type WorkerDetachSpool } from "./detach-spool.js";
+import { openWorkerDetachSpool, type WorkerDetachSpool } from "./detach-spool.js";
 import { projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
@@ -274,7 +275,19 @@ async function main(): Promise<number> {
 	setProtectedModelsProvider(() => spec.protectedModels ?? []);
 	let detachSpool: WorkerDetachSpool | null = null;
 	let channelDetached = false;
-	const stopHeartbeat = startWorkerHeartbeat(1000, () => detachSpool?.touchHeartbeat());
+	let detachedSinceMs: number | null = null;
+	let detachedCapMs = DETACHED_ORPHAN_CAP_MS;
+	let triggerDetachedCap: (() => void) | null = null;
+	const stopHeartbeat = startWorkerHeartbeat(1000, () => {
+		detachSpool?.touchHeartbeat();
+		if (!channelDetached || detachedSinceMs === null || detachSpool === null) return;
+		// Keep resetting the orphan clock while an orchestrator `--attach` is live so long reattached runs never abort.
+		if (detachSpool.isAttachLive()) {
+			detachedSinceMs = Date.now();
+			return;
+		}
+		if (Date.now() - detachedSinceMs >= detachedCapMs) triggerDetachedCap?.();
+	});
 
 	// A grant from another host names the store by ids; nothing starts unless this node's store is that store.
 	let sharedStoreDirs: string[] = [];
@@ -336,14 +349,8 @@ async function main(): Promise<number> {
 	} catch {
 		// An unresolvable root is sent as given; only the mapping of a landing under it is lost.
 	}
-	const requestHook: WorkerHookTransport = (request, timeoutMs) => {
-		if (channelDetached) {
-			// Control frames cannot reach the orchestrator after SSH detach; fail closed visibly.
-			const msg = "extension hook failed closed: SSH channel detached";
-			detachSpool?.appendStderr(`[worker] ${msg}\n`);
-			return Promise.reject(new Error(msg));
-		}
-		return new Promise((resolve, reject) => {
+	const requestHook: WorkerHookTransport = (request, timeoutMs) =>
+		new Promise((resolve, reject) => {
 			const requestId = randomUUID();
 			const timer = setTimeout(() => {
 				pendingHooks.delete(requestId);
@@ -365,7 +372,6 @@ async function main(): Promise<number> {
 				payload: { ...request, workspaceRoot: hookWorkspaceRoot, requestId },
 			});
 		});
-	};
 
 	const input: WorkerRunInput = {
 		systemPrompt: spec.systemPrompt,
@@ -475,15 +481,26 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
-	let detachedCapTimer: ReturnType<typeof setTimeout> | null = null;
+	let abortOnceRef: WorkerRunHandle["abort"] | null = null;
+	let armForceExitRef: (() => void) | null = null;
 	if (spec.detach !== undefined) {
 		installStderrErrorGuard();
-		sweepStaleSpools();
 		try {
 			detachSpool = openWorkerDetachSpool({
 				runId: spec.detach.runId,
 				token: spec.detach.token,
 				pid: process.pid,
+				onSpoolError: (err) => {
+					const msg = err instanceof Error ? err.message : String(err);
+					disableStdoutSpool();
+					detachSpool = null;
+					if (channelDetached) {
+						abortOnceRef?.("internal");
+						armForceExitRef?.();
+					} else {
+						process.stderr.write(`[worker] detach spool write failed (${msg}); detach disabled\n`);
+					}
+				},
 			});
 			setStdoutSpool((line) => detachSpool?.appendBulk(line));
 		} catch (err) {
@@ -542,41 +559,48 @@ async function main(): Promise<number> {
 		emitControlFrame({ kind: "cancel_ack", at: Date.now() });
 		handle.abort(cause);
 	};
-	demux.onChannelClose(() => {
-		for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
-		pendingHooks.clear();
-		ledgerPort.channelClosed();
-		if (runSettled) return;
-		if (detachSpool !== null) {
-			// Keep running autonomously in spool-only mode; orchestrator reconnects via `pancode worker --attach`.
-			// Guard stderr first so heartbeat or diagnostic writes never hit EPIPE after the SSH pipe closes.
-			channelDetached = true;
-			detachControlLane((text) => detachSpool?.appendStderr(text));
-			setStdoutDetached();
-			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
-			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
-			if (detachedCapTimer === null) {
-				const specRemaining =
-					typeof spec.limits.time?.deadlineAt === "number"
-						? Math.max(1_000, spec.limits.time.deadlineAt - Date.now())
-						: DETACHED_ORPHAN_CAP_MS;
-				const capMs = Math.min(specRemaining, DETACHED_ORPHAN_CAP_MS);
-				detachedCapTimer = setTimeout(() => {
-					detachSpool?.appendStderr("[worker] detached orphan cap reached; aborting run\n");
-					abortOnce("internal");
-				}, capMs);
-				detachedCapTimer.unref?.();
-			}
-			return;
-		}
-		process.stderr.write("[worker] control channel closed; aborting run\n");
-		abortOnce("owner_channel_closed");
+	const armForceExit = (): void => {
 		if (forceExit !== null) return;
 		forceExit = setTimeout(() => {
 			killLiveCommandGroups();
 			process.exit(1);
 		}, CHANNEL_CLOSE_EXIT_GRACE_MS);
 		forceExit.unref?.();
+	};
+	abortOnceRef = abortOnce;
+	armForceExitRef = armForceExit;
+	triggerDetachedCap = () => {
+		if (runSettled) return;
+		detachedSinceMs = null;
+		detachSpool?.appendStderr("[worker] detached orphan cap reached; aborting run\n");
+		abortOnce("internal");
+		armForceExit();
+	};
+	demux.onChannelClose(() => {
+		for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
+		pendingHooks.clear();
+		if (runSettled) return;
+		if (detachSpool !== null) {
+			// Keep running autonomously in spool-only mode; orchestrator reconnects via `pancode worker --attach`.
+			// Reopen demux so control frames arriving via inbox.ndjson reach steers, permission decisions and hooks.
+			channelDetached = true;
+			detachControlLane((text) => detachSpool?.appendStderr(text));
+			setStdoutDetached();
+			demux.reopen();
+			detachSpool.appendStderr("[worker] control channel closed; continuing detached in spool mode\n");
+			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
+			const specRemaining =
+				typeof spec.limits.time?.deadlineAt === "number"
+					? Math.max(1_000, spec.limits.time.deadlineAt - Date.now())
+					: DETACHED_ORPHAN_CAP_MS;
+			detachedCapMs = Math.min(specRemaining, DETACHED_ORPHAN_CAP_MS);
+			detachedSinceMs = Date.now();
+			return;
+		}
+		ledgerPort.channelClosed();
+		process.stderr.write("[worker] control channel closed; aborting run\n");
+		abortOnce("owner_channel_closed");
+		armForceExit();
 	});
 	// A gap in the bulk trail cannot seal as a complete run, so the run stops
 	// through the same owner as a cancel and exitAfterDrain refuses a clean code.
@@ -601,7 +625,6 @@ async function main(): Promise<number> {
 	} finally {
 		runSettled = true;
 		if (forceExit !== null) clearTimeout(forceExit);
-		if (detachedCapTimer !== null) clearTimeout(detachedCapTimer);
 		stopHeartbeat();
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);

@@ -23,22 +23,20 @@
  *     announced, so no remote process is stranded.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import {
-	isControlLine,
-	parseBulkFrame,
-	parseControlFrame,
-	WORKER_BULK_FRAME_MAX_BYTES,
-} from "../../lib/worker-wire/protocol.js";
-import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
+import type { WorkerAttestation } from "../../lib/worker-wire/protocol.js";
+import { DETACH_RUN_ID_RE, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { RunNodeIdentity } from "./types.js";
-import { createLineReader } from "./worker-channel/line-reader.js";
-import { type SpawnedWorker, spawnWorkerProcess, type WorkerProcessOptions } from "./worker-spawn.js";
+import {
+	type SpawnedWorker,
+	type SpawnedWorkerResult,
+	spawnWorkerProcess,
+	type WorkerProcessOptions,
+} from "./worker-spawn.js";
 
 export type WorkerTransportKind = "local" | "ssh";
 
@@ -114,7 +112,6 @@ const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 2_000;
 const MAX_RECONNECT_DELAY_MS = 15_000;
 const ATTACH_CONNECT_TIMEOUT_MS = 15_000;
 const RECONNECT_SUSPEND_GAP_MS = 15_000;
-const ATTACH_STDERR_TAIL_BYTES = 4096;
 
 /** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
 const SSH_LINK_LOSS_STDERR =
@@ -207,11 +204,15 @@ export function killRemoteWorkerGroup(
 	pid: number | null,
 	processGroupId: number | null,
 	sshBinary = "ssh",
+	verifyPancode = false,
 ): Promise<string | null> {
 	const target = processGroupId !== null ? -processGroupId : pid !== null ? pid : null;
 	if (target === null) return Promise.resolve(null);
+	const identityGuard =
+		verifyPancode && pid !== null ? [`ps -o args= -p ${pid} 2>/dev/null | grep -q 'pancode' || exit 0`] : [];
 	const command = [
 		`kill -0 ${target} 2>/dev/null || exit 0`,
+		...identityGuard,
 		`kill -TERM ${target} 2>/dev/null || exit 1`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
@@ -230,163 +231,34 @@ export function killRemoteWorkerGroup(
 	);
 }
 
-/** Splice an initial worker bulk stream with frames replayed across one or more SSH reattach attempts. */
-function createSplicedEventStream(initial: AsyncIterable<unknown>) {
-	let delivered = 0;
-	let initialStarted = false;
-	let resolveInitial!: () => void;
-	const initialDrained = new Promise<void>((resolve) => {
-		resolveInitial = resolve;
-	});
-	const queue: unknown[] = [];
-	let ended = false;
-	let wake: (() => void) | null = null;
-	const notify = (): void => {
-		wake?.();
-		wake = null;
-	};
-	const events: AsyncIterableIterator<unknown> = (async function* () {
-		initialStarted = true;
-		try {
-			for await (const frame of initial) {
-				delivered += 1;
-				yield frame;
-			}
-		} finally {
-			resolveInitial();
-		}
-		while (true) {
-			if (queue.length > 0) {
-				yield queue.shift();
-				continue;
-			}
-			if (ended) return;
-			await new Promise<void>((resolve) => {
-				wake = resolve;
-			});
-		}
-	})();
+/** Remove one detached spool directory on the remote node after the run settles (best-effort). */
+function removeRemoteSpoolDir(sshBinary: string, node: SshNodeEndpoint, runId: string): Promise<void> {
+	if (!DETACH_RUN_ID_RE.test(runId)) return Promise.resolve();
+	const cmd = `rm -rf "\${XDG_STATE_HOME:-$HOME/.local/state}/pancode/runs/remote-${runId}"`;
+	return runCommandVector(sshBinary, buildSshArgs(node, cmd), { timeoutMs: 10_000, maxOutputBytes: 1024 }).then(
+		() => undefined,
+		() => undefined,
+	);
+}
+
+function linkLossResult(
+	node: SshNodeEndpoint,
+	result: SpawnedWorkerResult,
+	cleanupFailure: string | null,
+	label: string,
+	extraStderr?: string,
+): SpawnedWorkerResult {
+	const note =
+		cleanupFailure === null
+			? `[worker] SSH link to node '${node.id}' (${node.host}) ${label}; remote worker group terminated`
+			: `[worker] SSH link to node '${node.id}' (${node.host}) ${label}; ${cleanupFailure} (remote worker may still be running)`;
 	return {
-		events,
-		delivered: () => delivered,
-		awaitInitialDrain: () => (initialStarted ? initialDrained : Promise.resolve()),
-		push(frame: unknown): void {
-			delivered += 1;
-			queue.push(frame);
-			notify();
-		},
-		end(): void {
-			ended = true;
-			notify();
-		},
+		...result,
+		exitCode: result.exitCode === 0 ? 1 : result.exitCode,
+		channelFailure: result.channelFailure ?? ("ssh_link" as const),
+		...(cleanupFailure !== null ? { remoteCleanupIncomplete: true } : {}),
+		stderrTail: [result.stderrTail, extraStderr, note].filter(Boolean).join("\n"),
 	};
-}
-
-interface AttachAttemptResult {
-	exitCode: number | null;
-	signal: NodeJS.Signals | null;
-	stderr: string;
-}
-
-function runRemoteAttachAttempt(opts: {
-	sshBinary: string;
-	node: SshNodeEndpoint;
-	cwd: string;
-	detach: { runId: string; token: string };
-	fromSeq: number;
-	connectTimeoutMs: number;
-	onChild: (child: ChildProcess | null) => void;
-	onBulkFrame: (frame: unknown) => void;
-	onHeartbeat: () => void;
-	onControl?: (frame: { kind: "heartbeat" | "cancel_ack" }) => void;
-}): Promise<AttachAttemptResult> {
-	return new Promise((resolve) => {
-		const child = spawn(opts.sshBinary, buildSshArgs(opts.node, buildRemoteAttachCommand(opts.node, opts.cwd)), {
-			stdio: ["pipe", "pipe", "pipe"],
-			env: process.env,
-		});
-		opts.onChild(child);
-		let stderr = "";
-		let done = false;
-		let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-			connectTimer = null;
-			appendErr(`[worker] reattach attempt timed out waiting for worker response (${opts.connectTimeoutMs} ms)\n`);
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// Already exited.
-			}
-			finish(255, null);
-		}, opts.connectTimeoutMs);
-		connectTimer.unref?.();
-		const clearConnectTimer = (): void => {
-			if (connectTimer === null) return;
-			clearTimeout(connectTimer);
-			connectTimer = null;
-		};
-		const appendErr = (text: string): void => {
-			stderr = (stderr + text).slice(-ATTACH_STDERR_TAIL_BYTES);
-		};
-		const stdoutReader = createLineReader(
-			WORKER_BULK_FRAME_MAX_BYTES,
-			(line) => {
-				const trimmed = line.trim();
-				if (trimmed.length === 0) return;
-				const parsed = parseBulkFrame(trimmed);
-				if (!parsed.ok) return;
-				clearConnectTimer();
-				opts.onHeartbeat();
-				opts.onBulkFrame(parsed.value);
-			},
-			() => appendErr("[worker] dropped an oversized bulk frame during reattach\n"),
-		);
-		const stderrReader = createLineReader(
-			WORKER_BULK_FRAME_MAX_BYTES,
-			(line) => {
-				if (isControlLine(line)) {
-					const parsed = parseControlFrame(line);
-					if (parsed.ok) {
-						clearConnectTimer();
-						opts.onHeartbeat();
-						if (parsed.value.kind === "heartbeat" || parsed.value.kind === "cancel_ack") {
-							opts.onControl?.({ kind: parsed.value.kind });
-						}
-					}
-					return;
-				}
-				appendErr(`${line}\n`);
-			},
-			() => undefined,
-		);
-		child.stdout?.on("data", (chunk: Buffer) => stdoutReader.write(chunk));
-		child.stderr?.on("data", (chunk: Buffer) => stderrReader.write(chunk));
-		child.stdin?.on("error", () => undefined);
-		child.stdin?.write(
-			`${JSON.stringify({ type: "attach", runId: opts.detach.runId, token: opts.detach.token, fromSeq: opts.fromSeq })}\n`,
-		);
-		const finish = (exitCode: number | null, signal: NodeJS.Signals | null): void => {
-			if (done) return;
-			done = true;
-			clearConnectTimer();
-			opts.onChild(null);
-			const outRem = stdoutReader.takeRemainder()?.trim();
-			if (outRem) {
-				const parsed = parseBulkFrame(outRem);
-				if (parsed.ok) {
-					opts.onHeartbeat();
-					opts.onBulkFrame(parsed.value);
-				}
-			}
-			const rem = stderrReader.takeRemainder();
-			if (rem && !isControlLine(rem)) appendErr(rem);
-			resolve({ exitCode, signal, stderr: stderr.trim() });
-		};
-		child.once("error", (err) => {
-			appendErr(`[worker] reattach spawn error: ${err.message}\n`);
-			finish(255, null);
-		});
-		child.once("close", (code, signal) => finish(code, signal));
-	});
 }
 
 export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransportOptions): WorkerTransport {
@@ -400,17 +272,24 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const detachRunId = spec.telemetryContext?.runId;
 			const detach =
 				detachRunId !== undefined ? { runId: detachRunId, token: randomBytes(16).toString("hex") } : undefined;
+			const sshSpec = workerSpecForSshNode(node, spec, detach);
 			const reconnectBudgetMs = opts?.reconnectBudgetMs ?? DEFAULT_RECONNECT_BUDGET_MS;
 			const reconnectInitialDelayMs = opts?.reconnectInitialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS;
-			const remote: { pid: number | null; processGroupId: number | null } = { pid: null, processGroupId: null };
+			const remote: { pid: number | null; processGroupId: number | null; attestation: WorkerAttestation | null } = {
+				pid: null,
+				processGroupId: null,
+				attestation: null,
+			};
 			let remoteCleanup: Promise<string | null> | null = null;
 			let cancellationRequested = false;
 			let abortedByHost = false;
 			let channelFailureTriggeredCleanup = false;
 			let settled = false;
 			let detachedReconnecting = false;
-			let activeAttachChild: ChildProcess | null = null;
+			let activeAttachWorker: SpawnedWorker | null = null;
 			let cancelSleep: (() => void) | null = null;
+			let bulkSeq = 0;
+			let controlSeq = 0;
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
 				cancellationRequested = true;
@@ -418,34 +297,33 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				remoteCleanup = killRemoteWorkerGroup(node, remote.pid, remote.processGroupId, sshBinary);
 			};
 			const { cwd: _consumedCwd, onAnnounce, onForcedKill, onChannelFailure, ...forwarded } = spawnOpts ?? {};
-			const worker = spawnWorkerProcess(
-				sshBinary,
-				buildSshArgs(node, buildRemoteWorkerCommand(node, cwd)),
-				workerSpecForSshNode(node, spec, detach),
-				{
-					...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
-					...forwarded,
-					env: process.env,
-					onAnnounce: (attestation) => {
-						remote.pid = attestation.pid;
-						remote.processGroupId = attestation.processGroupId;
-						if (cancellationRequested) killRemote();
-						onAnnounce?.(attestation);
-					},
-					onForcedKill: () => {
-						abortedByHost = true;
-						killRemote();
-						onForcedKill?.();
-					},
-					onChannelFailure: (fact) => {
-						if (!fact.afterExit) {
-							channelFailureTriggeredCleanup = true;
-							killRemote();
-						}
-						onChannelFailure?.(fact);
-					},
+			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(node, buildRemoteWorkerCommand(node, cwd)), sshSpec, {
+				...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
+				...forwarded,
+				env: process.env,
+				onBulkLine: () => {
+					bulkSeq += 1;
 				},
-			);
+				onAnnounce: (attestation) => {
+					remote.pid = attestation.pid;
+					remote.processGroupId = attestation.processGroupId;
+					remote.attestation = attestation;
+					if (cancellationRequested) killRemote();
+					onAnnounce?.(attestation);
+				},
+				onForcedKill: () => {
+					abortedByHost = true;
+					killRemote();
+					onForcedKill?.();
+				},
+				onChannelFailure: (fact) => {
+					if (!fact.afterExit) {
+						channelFailureTriggeredCleanup = true;
+						killRemote();
+					}
+					onChannelFailure?.(fact);
+				},
+			});
 
 			const now = spawnOpts?.now ?? Date.now;
 			const monotonicNow = spawnOpts?.monotonicNow ?? (() => performance.now());
@@ -453,24 +331,53 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				worker.heartbeatAt.monotonic = monotonicNow();
 				worker.heartbeatAt.current = now();
 			};
-			const stream = createSplicedEventStream(worker.events);
-
-			const abortableSleep = (ms: number): Promise<void> =>
-				new Promise<void>((resolve) => {
-					if (abortedByHost || ms <= 0) {
-						resolve();
-						return;
-					}
-					const timer = setTimeout(() => {
-						cancelSleep = null;
-						resolve();
-					}, ms);
-					cancelSleep = () => {
-						clearTimeout(timer);
-						cancelSleep = null;
-						resolve();
-					};
+			// Direct zero-copy handoff across bounded worker queues: backpressure flows straight into spawnWorkerProcess.
+			let nextEvents: AsyncIterable<unknown> | null = worker.events;
+			let wakeNext: ((iter: AsyncIterable<unknown> | null) => void) | null = null;
+			let firstDrained: Promise<void> | null = null;
+			const handoffEvents = (iter: AsyncIterable<unknown> | null): void => {
+				if (wakeNext === null) nextEvents = iter;
+				else {
+					const fn = wakeNext;
+					wakeNext = null;
+					fn(iter);
+				}
+			};
+			const splicedEvents: AsyncIterableIterator<unknown> = (async function* () {
+				let resolveFirst!: () => void;
+				firstDrained = new Promise<void>((resolve) => {
+					resolveFirst = resolve;
 				});
+				let first = true;
+				while (nextEvents !== null) {
+					const iter = nextEvents;
+					nextEvents = null;
+					try {
+						for await (const frame of iter) yield frame;
+					} finally {
+						if (first) {
+							first = false;
+							resolveFirst();
+						}
+					}
+					if (settled) return;
+					nextEvents = await new Promise<AsyncIterable<unknown> | null>((resolve) => {
+						wakeNext = resolve;
+					});
+				}
+			})();
+			const abortableSleep = (ms: number): Promise<void> =>
+				abortedByHost || ms <= 0
+					? Promise.resolve()
+					: new Promise<void>((resolve) => {
+							const done = (): void => {
+								clearTimeout(timer);
+								cancelSleep = null;
+								resolve();
+							};
+							const timer = setTimeout(done, ms);
+							cancelSleep = done;
+						});
 
 			const promise = worker.promise.then(async (result) => {
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
@@ -480,166 +387,126 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					remote.pid !== null &&
 					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")));
 
-				if (linkLost && detach !== undefined) {
+				let lastAttachErr = "";
+				if (linkLost && detach !== undefined && remote.attestation !== null) {
 					detachedReconnecting = true;
-					await stream.awaitInitialDrain();
-					// Window starts only after the first failed post-wake reconnect so a multi-hour host sleep never
-					// exhausts the budget before attempting recovery.
+					await firstDrained;
 					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
-					let attempt = 0;
-					let lastErr = "";
-					while (!abortedByHost) {
+					for (let attempt = 0; !abortedByHost; attempt += 1) {
 						if (attempt > 0) {
 							if (deadline !== null && monotonicNow() >= deadline) break;
 							const waitMs = deadline === null ? delayMs : Math.min(delayMs, Math.max(0, deadline - monotonicNow()));
-							const beforeSleep = monotonicNow();
+							const before = monotonicNow();
 							await abortableSleep(waitMs);
 							if (abortedByHost) break;
-							const sleepGap = monotonicNow() - beforeSleep - waitMs;
-							if (deadline !== null && sleepGap > RECONNECT_SUSPEND_GAP_MS) deadline += sleepGap;
+							const gap = monotonicNow() - before - waitMs;
+							if (deadline !== null && gap > RECONNECT_SUSPEND_GAP_MS) deadline += gap;
 						}
-						attempt += 1;
 						stampHeartbeat();
-						let sawLiveActivity = false;
-						const markReattachedLive = (): void => {
-							sawLiveActivity = true;
-							detachedReconnecting = false;
-							stampHeartbeat();
-						};
-						const reattached = await runRemoteAttachAttempt({
+						let sawLive = false;
+						const attachWorker = spawnWorkerProcess(
 							sshBinary,
-							node,
-							cwd,
-							detach,
-							fromSeq: stream.delivered(),
-							connectTimeoutMs: Math.min(ATTACH_CONNECT_TIMEOUT_MS, reconnectBudgetMs),
-							onChild: (child) => {
-								activeAttachChild = child;
+							buildSshArgs(node, buildRemoteAttachCommand(node, cwd)),
+							sshSpec,
+							{
+								...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
+								...forwarded,
+								env: process.env,
+								announceDeadlineMs: Math.min(ATTACH_CONNECT_TIMEOUT_MS, reconnectBudgetMs),
+								attachHandshake: {
+									initialFrame: {
+										type: "attach",
+										runId: detach.runId,
+										token: detach.token,
+										fromSeq: bulkSeq,
+										fromControlSeq: controlSeq,
+									},
+									attestation: remote.attestation,
+								},
+								onBulkLine: () => {
+									bulkSeq += 1;
+								},
+								onControlLine: () => {
+									controlSeq += 1;
+								},
+								onActivity: () => {
+									sawLive = true;
+									detachedReconnecting = false;
+									stampHeartbeat();
+								},
 							},
-							onBulkFrame: (frame) => {
-								markReattachedLive();
-								stream.push(frame);
-							},
-							onHeartbeat: markReattachedLive,
-							...(forwarded.onControl !== undefined ? { onControl: forwarded.onControl } : {}),
-						});
-						if (reattached.stderr) lastErr = reattached.stderr;
-						if (abortedByHost) break;
-						if (reattached.exitCode === 2) break;
+						);
+						activeAttachWorker = attachWorker;
+						handoffEvents(attachWorker.events);
+						const reattached = await attachWorker.promise;
+						activeAttachWorker = null;
+						if (reattached.stderrTail) lastAttachErr = reattached.stderrTail;
+						if (abortedByHost || reattached.exitCode === 2) break;
 						if (reattached.exitCode === 255 || reattached.signal !== null) {
 							detachedReconnecting = true;
-							if (sawLiveActivity) {
+							if (sawLive) {
 								deadline = null;
 								delayMs = reconnectInitialDelayMs;
-							} else if (deadline === null) {
-								deadline = monotonicNow() + reconnectBudgetMs;
-							} else {
-								delayMs = Math.min(MAX_RECONNECT_DELAY_MS, delayMs * 2);
-							}
+							} else if (deadline === null) deadline = monotonicNow() + reconnectBudgetMs;
+							else delayMs = Math.min(MAX_RECONNECT_DELAY_MS, delayMs * 2);
 							continue;
 						}
 						detachedReconnecting = false;
 						settled = true;
-						stream.end();
+						handoffEvents(null);
+						void removeRemoteSpoolDir(sshBinary, node, detach.runId);
 						const { channelFailure: _cf, evidenceIncomplete: _ei, ...kept } = result;
-						const combinedStderr = [result.stderrTail, reattached.stderr].filter(Boolean).join("\n");
+						const combinedStderr = [result.stderrTail, reattached.stderrTail].filter(Boolean).join("\n");
 						return {
 							...kept,
+							...reattached,
 							exitCode: reattached.exitCode ?? 1,
 							signal: null,
 							...(combinedStderr ? { stderrTail: combinedStderr } : {}),
 						};
 					}
 					detachedReconnecting = false;
-					if (!abortedByHost) killRemote();
-					settled = true;
-					stream.end();
-					const cleanupFailure = await remoteCleanup;
-					if (abortedByHost) {
-						return {
-							...result,
-							exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-							...(cleanupFailure !== null
-								? {
-										remoteCleanupIncomplete: true,
-										stderrTail: [result.stderrTail, `[worker] ${cleanupFailure}`].filter(Boolean).join("\n"),
-									}
-								: {}),
-						};
-					}
-					const note =
-						cleanupFailure === null
-							? `[worker] SSH link to node '${node.id}' (${node.host}) lost and reattach failed; remote worker group terminated`
-							: `[worker] SSH link to node '${node.id}' (${node.host}) lost and reattach failed; ${cleanupFailure} (remote worker may still be running)`;
-					return {
-						...result,
-						exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-						channelFailure: result.channelFailure ?? ("ssh_link" as const),
-						...(cleanupFailure !== null ? { remoteCleanupIncomplete: true } : {}),
-						stderrTail: [result.stderrTail, lastErr, note].filter(Boolean).join("\n"),
-					};
 				}
 
-				if (linkLost) killRemote();
+				if (linkLost && !abortedByHost) killRemote();
 				settled = true;
-				stream.end();
+				handoffEvents(null);
 				const failure = await remoteCleanup;
-				if (!failure && !preStartFailure && !linkLost) return result;
-				const notes: string[] = [];
+				if (linkLost && detach !== undefined) void removeRemoteSpoolDir(sshBinary, node, detach.runId);
+				if (!failure && !preStartFailure && (!linkLost || abortedByHost)) return result;
 				const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
-				if (preStartFailure) {
-					notes.push(`[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`);
-				} else if (linkLost) {
-					notes.push(
-						failure === null
-							? `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); remote worker group terminated`
-							: `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); ${failure} (remote worker may still be running)`,
+				if (linkLost && !abortedByHost) {
+					return linkLossResult(
+						node,
+						result,
+						failure,
+						detach !== undefined ? "lost and reattach failed" : `lost (${cause})`,
+						lastAttachErr || undefined,
 					);
 				}
-				if (failure && !linkLost) notes.push(`[worker] ${failure}`);
-				const stderrTail = [result.stderrTail, ...notes].filter(Boolean).join("\n");
+				const note = preStartFailure
+					? `[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`
+					: `[worker] ${failure}`;
 				return {
 					...result,
 					exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-					...(preStartFailure
-						? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) }
-						: linkLost
-							? {
-									channelFailure: result.channelFailure ?? ("ssh_link" as const),
-									...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
-								}
-							: {}),
-					stderrTail,
+					...(preStartFailure ? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) } : {}),
+					...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
+					stderrTail: [result.stderrTail, note].filter(Boolean).join("\n"),
 				};
 			});
 
 			return {
 				...worker,
-				events: stream.events,
+				events: splicedEvents,
 				isDetached: () => detachedReconnecting,
-				send(value: unknown): boolean {
-					if (activeAttachChild?.stdin && !activeAttachChild.stdin.destroyed) {
-						try {
-							activeAttachChild.stdin.write(`${JSON.stringify(value)}\n`);
-							return true;
-						} catch {
-							return false;
-						}
-					}
-					return worker.send?.(value) ?? false;
-				},
+				send: (value) => (activeAttachWorker ?? worker).send?.(value) ?? false,
 				abort() {
 					if (settled) return;
 					abortedByHost = true;
 					cancelSleep?.();
-					if (activeAttachChild !== null) {
-						try {
-							activeAttachChild.kill("SIGTERM");
-						} catch {
-							// Already exited.
-						}
-					}
+					activeAttachWorker?.abort();
 					killRemote();
 					worker.abort();
 				},

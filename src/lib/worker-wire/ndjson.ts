@@ -40,6 +40,11 @@ export function setStdoutSpool(sink: (line: string) => void): void {
 	stdoutSpoolSink = sink;
 }
 
+/** Disable stdout spooling after a write error while still attached so a later drop cannot replay a drifted spool. */
+export function disableStdoutSpool(): void {
+	stdoutSpoolSink = null;
+}
+
 /** Switch stdout emission to spool-only mode after stdin EOF closes a detachable channel. */
 export function setStdoutDetached(): void {
 	stdoutDetached = true;

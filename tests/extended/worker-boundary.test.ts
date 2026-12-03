@@ -59,8 +59,9 @@ import {
 	type WorkerHookRequest,
 	workerSpecDigest,
 } from "../../src/lib/worker-wire/protocol.js";
+import { openWorkerDetachSpool } from "../../src/worker/detach-spool.js";
 import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
-import { createOrderedSteerHandler } from "../../src/worker/stdin-demux.js";
+import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
@@ -685,8 +686,9 @@ describe("worker channel facts", () => {
 		skip: process.platform === "win32",
 	}, async () => {
 		const env = await isolatePancodeEnv("pancode-ssh-detach-reattach-");
-		// Slow HTTP model server: holds request 1 until releaseModel (1.5 s drop) and request 2 until releaseModel2 (abort).
+		// Slow HTTP model server: holds worker 1's first request until releaseModel, and holds abortWorker's request once holdAbortReq is set.
 		let reqCount = 0;
+		let holdAbortReq = false;
 		let releaseModel!: () => void;
 		let releaseModel2!: () => void;
 		let modelRequested!: () => void;
@@ -714,7 +716,8 @@ describe("worker channel facts", () => {
 			if (reqCount === 1) {
 				modelRequested();
 				await modelHold;
-			} else {
+			} else if (holdAbortReq) {
+				holdAbortReq = false;
 				modelRequested2();
 				await modelHold2;
 			}
@@ -749,10 +752,14 @@ describe("worker channel facts", () => {
 				sshShimScript,
 				[
 					`import { spawn } from "node:child_process";`,
-					`import { existsSync, readFileSync, writeFileSync } from "node:fs";`,
+					`import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";`,
 					`const cmd = process.argv.at(-1) ?? "";`,
 					`if (cmd.includes("kill -0")) process.exit(0);`,
-					`if (cmd.includes("--attach")) {`,
+					`else if (cmd.includes("rm -rf")) {`,
+					`  const m = /remote-([a-zA-Z0-9_-]+)/.exec(cmd);`,
+					`  if (m) rmSync(${JSON.stringify(join(remoteState, "runs"))} + "/remote-" + m[1], { recursive: true, force: true });`,
+					`  process.exit(0);`,
+					`} else if (cmd.includes("--attach")) {`,
 					`  const count = existsSync(${JSON.stringify(attachAttemptsFile)}) ? Number(readFileSync(${JSON.stringify(attachAttemptsFile)}, "utf8")) : 0;`,
 					`  writeFileSync(${JSON.stringify(attachAttemptsFile)}, String(count + 1));`,
 					// First attach fails transiently (Wi-Fi down on wake); subsequent attaches run real runWorkerAttach.
@@ -797,20 +804,34 @@ describe("worker channel facts", () => {
 			).spawn(realSpec);
 
 			const texts: string[] = [];
+			let steerReceived = false;
 			const drainEvents = (async () => {
 				for await (const frame of spawned.events) {
 					const msg = frame as { type?: string; message?: { role?: string; content?: unknown } };
+					if (msg.type === "pancode_steer_received") steerReceived = true;
 					if (msg.type === "message_end" && msg.message?.role === "assistant") {
 						texts.push(JSON.stringify(msg.message.content));
 					}
 				}
 			})();
 
-			// Wait until real worker is admitted and mid-request, drop all 3 SSH pipes, wait >1.5 s (past 1 s heartbeat
-			// tick so unguarded stderr EPIPE would kill the worker), then release the model response.
+			// Wait until real worker is admitted and mid-request, drop all 3 SSH pipes, wait for reattach (past 1 s
+			// heartbeat tick so unguarded stderr EPIPE would kill the worker), send a post-drop steer, then release model.
 			await modelReady;
 			writeFileSync(dropFlag, "1");
-			await sleep(1_500);
+			ok(await waitFor(() => spawned.isDetached?.() === true, 5_000), "entered detached state");
+			ok(
+				await waitFor(
+					() =>
+						existsSync(attachAttemptsFile) &&
+						Number(readFileSync(attachAttemptsFile, "utf8")) >= 2 &&
+						spawned.isDetached?.() === false,
+					8_000,
+				),
+				"reattached live",
+			);
+			strictEqual(spawned.send?.({ type: "steer", text: "steer after reattach", sequence: 1 }), true);
+			await sleep(1_200);
 			releaseModel();
 
 			const result = await spawned.promise;
@@ -818,6 +839,7 @@ describe("worker channel facts", () => {
 			strictEqual(result.exitCode, 0, result.stderrTail);
 			strictEqual(result.channelFailure, undefined);
 			strictEqual(spawned.isDetached?.(), false);
+			strictEqual(steerReceived, true, "reattached worker must receive inbox steer after stdin EOF");
 			strictEqual(Number(readFileSync(attachAttemptsFile, "utf8")), 2);
 			ok(
 				texts.some((t) => t.includes("done — café ✓")),
@@ -825,8 +847,11 @@ describe("worker channel facts", () => {
 			);
 			match(result.stderrTail ?? "", /continuing detached in spool mode/);
 
-			// Spool stays intact for 24 h sweep so concurrent attaches cannot race; wrong token gets exit 2.
-			ok(existsSync(join(remoteState, "runs", `remote-${detachRunId}`)));
+			// Orchestrator removes the remote spool after settle (no 24 h retention on node); missing/bad attach gets exit 2.
+			ok(
+				await waitFor(() => !existsSync(join(remoteState, "runs", `remote-${detachRunId}`)), 5_000),
+				"orchestrator removes remote spool after settle",
+			);
 			const badAttach = spawn(process.execPath, ["--import", tsxUrl, attachScript], {
 				stdio: ["pipe", "pipe", "pipe"],
 			});
@@ -836,6 +861,7 @@ describe("worker channel facts", () => {
 			strictEqual(await new Promise<number | null>((resolve) => badAttach.once("close", resolve)), 2);
 
 			// Host abort during reconnect must settle without channelFailure: "ssh_link".
+			holdAbortReq = true;
 			const abortDropFlag = join(env.dir, "abort-drop");
 			const abortShimScript = join(env.dir, "ssh-abort-reconnect.mjs");
 			const abortShim = join(env.dir, "ssh-abort-reconnect");
@@ -843,9 +869,10 @@ describe("worker channel facts", () => {
 				abortShimScript,
 				[
 					`import { spawn } from "node:child_process";`,
-					`import { existsSync } from "node:fs";`,
+					`import { existsSync, rmSync } from "node:fs";`,
 					`const cmd = process.argv.at(-1) ?? "";`,
 					`if (cmd.includes("kill -0")) { const k = spawn("/bin/sh", ["-c", cmd], { stdio: "ignore" }); k.once("exit", (code) => process.exit(code ?? 0)); }`,
+					`else if (cmd.includes("rm -rf")) { const m = /remote-([a-zA-Z0-9_-]+)/.exec(cmd); if (m) rmSync(${JSON.stringify(join(remoteState, "runs"))} + "/remote-" + m[1], { recursive: true, force: true }); process.exit(0); }`,
 					`else if (cmd.includes("--attach")) { setTimeout(() => process.exit(255), 50); } else {`,
 					`  const rw = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(WORKER_ENTRY)}], {`,
 					`    detached: true, stdio: ["pipe", "pipe", "pipe"],`,
@@ -878,7 +905,7 @@ describe("worker channel facts", () => {
 			const abortedResult = await abortWorker.promise;
 			strictEqual(abortedResult.channelFailure, undefined);
 
-			// Orphan recovery collects remoteOrphans for abandoned SSH rows with persisted remote pid/pgid.
+			// Orphan recovery collects fresh remoteOrphans and skips stale (>7 min) rows to avoid signalling a reused pgid.
 			const ledger = openRunRegistry({ maxRuns: 10 });
 			const orphanRow = ledger.create({
 				agentId: "coder",
@@ -898,6 +925,25 @@ describe("worker channel facts", () => {
 				remotePid: 818181,
 				remoteProcessGroupId: 818181,
 			});
+			const staleRow = ledger.create({
+				agentId: "coder",
+				executionRole: "builder",
+				task: "orphan-ssh-stale",
+				connectionId: "c",
+				wireModelId: "m",
+				runtimeId: "r",
+				runtimeKind: "http",
+				sessionId: null,
+				cwd: env.dir,
+			});
+			ledger.update(staleRow.id, {
+				status: "running",
+				pid: 999_998,
+				heartbeatAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+				node: { id: "ws", kind: "ssh", host: "ws.invalid" },
+				remotePid: 818182,
+				remoteProcessGroupId: 818182,
+			});
 			const recovered = recoverAbandonedRuns(ledger);
 			strictEqual(recovered.remoteOrphans.length, 1);
 			strictEqual(recovered.remoteOrphans[0]?.nodeId, "ws");
@@ -907,6 +953,54 @@ describe("worker channel facts", () => {
 			releaseModel2();
 			server.closeAllConnections?.();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
+			env.restore();
+		}
+	});
+
+	it("delivers permission_decision over attach inbox after stdin EOF and marks attach live (219b)", {
+		timeout: 15_000,
+		skip: process.platform === "win32",
+	}, async () => {
+		const env = await isolatePancodeEnv("pancode-detach-perm-");
+		try {
+			const remoteState = join(env.dir, "remote-state");
+			const runId = "perm-reattach-1";
+			const token = "11223344556677889900aabbccddeeff";
+			const demux = createWorkerStdinDemux();
+			const decisions: Array<{ requestId: string; decision: string }> = [];
+			demux.onPermissionDecision((d) => decisions.push({ requestId: d.requestId, decision: d.decision }));
+			const spec = await dispatchedWorkerSpec("http://127.0.0.1:1", env.dir, "external-delegation");
+			demux.feed(`${JSON.stringify(spec)}\n`);
+			await demux.readSpec();
+			// Simulate SSH drop (stdin EOF closes demux), then detach reopen + inbox tail.
+			demux.eof();
+			const spool = openWorkerDetachSpool({ runId, token, pid: process.pid, stateDir: remoteState });
+			strictEqual(spool.isAttachLive(), false);
+			demux.reopen();
+			spool.startInboxTail((line) => demux.feed(`${line}\n`));
+
+			const detachMod = fileURLToPath(new URL("../../src/worker/detach-spool.ts", import.meta.url));
+			const tsxUrl = fileURLToPath(import.meta.resolve("tsx"));
+			const attachScript = join(env.dir, "attach-perm.mts");
+			writeFileSync(
+				attachScript,
+				`import { runWorkerAttach } from ${JSON.stringify(detachMod)}; process.exit(await runWorkerAttach(${JSON.stringify(remoteState)}));\n`,
+			);
+			const attach = spawn(process.execPath, ["--import", tsxUrl, attachScript], { stdio: ["pipe", "pipe", "pipe"] });
+			try {
+				attach.stdin.write(`${JSON.stringify({ type: "attach", runId, token, fromSeq: 0, fromControlSeq: 0 })}\n`);
+				ok(await waitFor(() => spool.isAttachLive(), 5_000), "attach must mark spool live to pause orphan cap");
+				attach.stdin.write(
+					`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`,
+				);
+				ok(await waitFor(() => decisions.length === 1, 5_000), "worker demux must receive permission_decision post-EOF");
+				deepStrictEqual(decisions, [{ requestId: "req-post-drop", decision: "approve" }]);
+			} finally {
+				spool.finish(0, false);
+				attach.stdin.end();
+				await new Promise((resolve) => attach.once("close", resolve));
+			}
+		} finally {
 			env.restore();
 		}
 	});

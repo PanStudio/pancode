@@ -281,6 +281,17 @@ export interface WorkerProcessOptions {
 	now?: () => number;
 	/** Monotonic clock used for heartbeat spans, defaulting to `performance.now`. */
 	monotonicNow?: () => number;
+	/**
+	 * Internal reattach handshake (SSH detach recovery): sends `initialFrame` on stdin instead of `spec`,
+	 * adopts `attestation` as already admitted, and bounds the wait for the first frame/heartbeat by `announceDeadlineMs`.
+	 */
+	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
+	/** Invoked on each parsed bulk NDJSON line (before hook interception) so SSH reattach tracks exact spool seq. */
+	onBulkLine?: () => void;
+	/** Invoked on each non-heartbeat control frame so SSH reattach avoids replaying already-delivered control frames. */
+	onControlLine?: () => void;
+	/** Invoked when any bulk or control frame arrives on an attached channel. */
+	onActivity?: () => void;
 }
 
 /**
@@ -377,14 +388,23 @@ function attachWorkerChannel(
 	// readable without ever asking a later wall-clock read how much time passed.
 	const heartbeatWallAnchor = now();
 	const heartbeatMonotonicAnchor = monotonicNow();
+	const attach = opts?.attachHandshake;
+	let attachConnectTimer: ReturnType<typeof setTimeout> | null = null;
+	const clearAttachConnectTimer = (): void => {
+		if (attachConnectTimer === null) return;
+		clearTimeout(attachConnectTimer);
+		attachConnectTimer = null;
+	};
 	const heartbeatAt: HeartbeatStamp = {
 		current: heartbeatWallAnchor,
 		monotonic: heartbeatMonotonicAnchor,
 	};
 	const stampHeartbeat = (): void => {
+		clearAttachConnectTimer();
 		const stamp = monotonicNow();
 		heartbeatAt.monotonic = stamp;
 		heartbeatAt.current = heartbeatWallAnchor + (stamp - heartbeatMonotonicAnchor);
+		opts?.onActivity?.();
 	};
 
 	const scope: WorkerChannelScope = {
@@ -400,9 +420,9 @@ function attachWorkerChannel(
 		bulkPauses: 0,
 		bulkDiscarding: false,
 		bulkOverflowed: false,
-		announceAccepted: false,
+		announceAccepted: attach !== undefined,
 		announceFailed: false,
-		attestation: null,
+		attestation: attach?.attestation ?? null,
 		channelFailure: null,
 		isAlive,
 		appendStderr,
@@ -476,10 +496,21 @@ function attachWorkerChannel(
 		child.stdin.on("error", () => {
 			// #425: each write callback owns its frame type; the stream event has no frame identity.
 		});
-		child.stdin.write(`${JSON.stringify(spec)}\n`, (error) => {
+		const initialFrame = attach !== undefined ? attach.initialFrame : spec;
+		child.stdin.write(`${JSON.stringify(initialFrame)}\n`, (error) => {
 			if (error) failChannel("spec", error.message, "write-failed", error);
 		});
-		startAnnounceDeadline();
+		if (attach === undefined) {
+			startAnnounceDeadline();
+		} else {
+			const connectMs = opts?.announceDeadlineMs ?? 15_000;
+			attachConnectTimer = setTimeout(() => {
+				attachConnectTimer = null;
+				appendStderr(`[worker] reattach attempt timed out waiting for worker response (${connectMs} ms)\n`);
+				forceOwnedKill();
+			}, connectMs);
+			attachConnectTimer.unref?.();
+		}
 	}
 
 	function handleBulkLine(line: string, bytes: number): void {
@@ -493,6 +524,8 @@ function attachWorkerChannel(
 			return;
 		}
 		if (scope.announceFailed) return;
+		opts?.onBulkLine?.();
+		if (attach !== undefined) stampHeartbeat();
 		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
 		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
 			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
@@ -544,6 +577,7 @@ function attachWorkerChannel(
 			WORKER_BULK_FRAME_MAX_BYTES,
 			(line) => {
 				if (isControlLine(line)) {
+					if (attach !== undefined && !line.includes('"kind":"heartbeat"')) opts?.onControlLine?.();
 					handleControlLine(line);
 					return;
 				}
@@ -631,6 +665,7 @@ function attachWorkerChannel(
 		if (drainTimer !== null) clearTimeout(drainTimer);
 		drainTimer = null;
 		clearTimers();
+		clearAttachConnectTimer();
 		try {
 			child.stdin?.end();
 		} catch {
