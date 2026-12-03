@@ -9,10 +9,10 @@ import { ToolNames } from "../../core/tool-names.js";
 import { parseCodewikiRaw } from "../../domains/context/codewiki/artifact.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
 import {
-	classifyIndexedPath,
 	indexSingleFile,
 	listIndexedPaths,
 	resolveSingleFileDeps,
+	roleFor,
 	summarizeIndexedFile,
 } from "../../domains/context/codewiki/indexer.js";
 import { languageForPath } from "../../domains/context/codewiki/paths.js";
@@ -461,15 +461,16 @@ function runSymbol(index: NavIndex, query: string, limit: number, fit: NavFit): 
 	});
 }
 
-function runPathMatches(
+function runPath(
 	allPaths: readonly string[],
-	matchedPaths: readonly string[],
 	lookupFile: (path: string) => CodewikiFile | undefined,
 	query: string,
-	how: string,
 	limit: number,
 	fit: NavFit,
 ): NavPayload {
+	const regex = regexFromPattern(query);
+	const matchedPaths = allPaths.filter((path) => (regex ? regex.test(path) : path.includes(query)));
+	const how = regex ? `the pattern ${query}` : `the substring "${query}"`;
 	const missNext = matchedPaths.length === 0 ? "mode=entries" : undefined;
 	return fitList(matchedPaths.length, limit, fit, (rows, more) => {
 		const shown = matchedPaths
@@ -493,19 +494,21 @@ function runPathMatches(
 	});
 }
 
-function runPath(index: NavIndex, query: string, limit: number, fit: NavFit): NavPayload {
-	const regex = regexFromPattern(query);
-	const matchedPaths = index.paths.filter((path) => (regex ? regex.test(path) : path.includes(query)));
-	const how = regex ? `the pattern ${query}` : `the substring "${query}"`;
-	return runPathMatches(index.paths, matchedPaths, (path) => index.filesByPath.get(path), query, how, limit, fit);
-}
-
-function runEntriesFromRanked(
-	rankedPaths: readonly string[],
+async function runEntries(
+	allPaths: readonly string[],
+	roleOf: (path: string) => { lang: CodewikiFile["lang"]; role: CodewikiFile["role"] } | undefined,
 	lookupFile: (path: string) => CodewikiFile | undefined,
 	limit: number,
+	entryRoot: string | null,
 	fit: NavFit,
-): NavPayload {
+): Promise<NavPayload> {
+	const packageEntries = await readPackageEntryPaths(entryRoot ?? process.cwd(), entryRoot !== null);
+	const rankedPaths = allPaths
+		.filter((path) => {
+			const info = roleOf(path);
+			return info !== undefined && info.lang !== "config" && (info.role === "entry" || packageEntries.has(path));
+		})
+		.sort((a, b) => Number(!packageEntries.has(a)) - Number(!packageEntries.has(b)) || a.localeCompare(b));
 	const missNext = rankedPaths.length === 0 ? "mode=path query=src/" : undefined;
 	return fitList(rankedPaths.length, limit, fit, (rows, more) => {
 		const shown = rankedPaths
@@ -520,20 +523,6 @@ function runEntriesFromRanked(
 			...(typeof tail.next === "string" ? { next: tail.next } : {}),
 		};
 	});
-}
-
-async function runEntries(index: NavIndex, limit: number, entryRoot: string | null, fit: NavFit): Promise<NavPayload> {
-	const cwd = entryRoot ?? process.cwd();
-	const packageEntries = await readPackageEntryPaths(cwd, entryRoot !== null);
-	const rankedPaths = [...index.filesByPath.values()]
-		.filter((file) => file.lang !== "config" && (file.role === "entry" || packageEntries.has(file.path)))
-		.map((file) => file.path)
-		.sort((a, b) => {
-			const aPkg = packageEntries.has(a) ? 0 : 1;
-			const bPkg = packageEntries.has(b) ? 0 : 1;
-			return aPkg === bPkg ? a.localeCompare(b) : aPkg - bPkg;
-		});
-	return runEntriesFromRanked(rankedPaths, (path) => index.filesByPath.get(path), limit, fit);
 }
 
 function resolveIndexedPath(paths: readonly string[], query: string): string | { error: string } {
@@ -594,12 +583,6 @@ function formatOutline(file: CodewikiFile, symbols: readonly CodewikiSymbol[], l
 	});
 }
 
-function runOutline(index: NavIndex, query: string, limit: number, fit: NavFit): NavPayload | ToolResult {
-	const file = resolveFile(index, query);
-	if ("error" in file) return { kind: "error", message: `code_nav: ${file.error}` };
-	return formatOutline(file, index.symbolsByFileId.get(file.id) ?? [], limit, fit);
-}
-
 function formatDeps(
 	file: CodewikiFile,
 	deps: { internal: readonly string[]; external: readonly string[] },
@@ -622,62 +605,47 @@ function formatDeps(
 	});
 }
 
-function runDeps(index: NavIndex, query: string, limit: number, fit: NavFit): NavPayload | ToolResult {
-	const file = resolveFile(index, query);
-	if ("error" in file) return { kind: "error", message: `code_nav: ${file.error}` };
-	return formatDeps(file, index.depsByFileId.get(file.id) ?? { internal: [], external: [] }, limit, fit);
-}
-
-function isSingleSourceWorkspace(paths: readonly string[]): boolean {
-	let count = 0;
-	for (const path of paths) {
-		if (languageForPath(path) !== "config") {
-			count += 1;
-			if (count > 1) return false;
-		}
-	}
-	return count === 1;
-}
+const isSingleSource = (paths: readonly string[]): boolean =>
+	paths.filter((path) => languageForPath(path) !== "config").length === 1;
 
 function lazyFileLookup(cwd: string, singleSource: boolean): (path: string) => CodewikiFile | undefined {
 	const cache = new Map<string, CodewikiFile | undefined>();
-	return (path: string): CodewikiFile | undefined => {
-		if (cache.has(path)) return cache.get(path);
-		const file = summarizeIndexedFile(cwd, path, singleSource) ?? undefined;
-		cache.set(path, file);
-		return file;
+	return (path) => {
+		if (!cache.has(path)) cache.set(path, summarizeIndexedFile(cwd, path, singleSource) ?? undefined);
+		return cache.get(path);
 	};
+}
+
+async function loadWorkspaceFileLazy(
+	cwd: string,
+	query: string,
+): Promise<{ paths: string[]; file: CodewikiFile; symbols: CodewikiSymbol[] } | ToolResult> {
+	const paths = await listIndexedPaths(cwd);
+	const target = resolveIndexedPath(paths, query);
+	if (typeof target !== "string") return { kind: "error", message: `code_nav: ${target.error}` };
+	const built = await indexSingleFile(cwd, target, isSingleSource(paths));
+	return built
+		? { paths, ...built }
+		: { kind: "error", message: `code_nav: path '${query}' is not an indexed file path.` };
 }
 
 async function runWorkspaceProjectLazy(cwd: string): Promise<NavPayload> {
 	const { readProjectStatus } = await import("../../domains/context/project-status.js");
-	let current:
-		| { codewiki: Codewiki; fingerprint: import("../../domains/context/fingerprint.js").Fingerprint }
-		| undefined;
-	let codemapError: string | undefined;
 	try {
 		const paths = await listIndexedPaths(cwd);
 		const fingerprint = computeFingerprint(cwd, null);
-		const singleSource = isSingleSourceWorkspace(paths);
-		const files: CodewikiFile[] = [];
-		for (const path of paths) {
-			const classified = classifyIndexedPath(path, singleSource);
-			if (!classified) continue;
-			files.push({ id: "", path, lang: classified.lang, loc: 0, role: classified.role, hash: "", imports: [] });
-		}
-		current = {
-			codewiki: { version: CODEWIKI_VERSION, language: "unknown", files, symbols: [], edges: [] },
-			fingerprint,
-		};
+		const singleSource = isSingleSource(paths);
+		const files = paths.flatMap((path) => {
+			const lang = languageForPath(path);
+			return lang ? [{ id: "", path, lang, loc: 0, role: roleFor(path, lang, singleSource), hash: "", imports: [] }] : [];
+		});
+		const codewiki: Codewiki = { version: CODEWIKI_VERSION, language: "unknown", files, symbols: [], edges: [] };
+		return { payload: await readProjectStatus(cwd, { codewiki, fingerprint }), shownCount: 1, totalCount: 1 };
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		codemapError = `codemap unavailable. run /context refresh to rebuild it. ${msg}`;
+		const codemapError = `codemap unavailable. run /context refresh to rebuild it. ${msg}`;
+		return { payload: await readProjectStatus(cwd, undefined, codemapError), shownCount: 1, totalCount: 1 };
 	}
-	return {
-		payload: await readProjectStatus(cwd, current, codemapError),
-		shownCount: 1,
-		totalCount: 1,
-	};
 }
 
 function runDependents(index: NavIndex, query: string, limit: number, fit: NavFit): NavPayload | ToolResult {
@@ -1125,49 +1093,29 @@ export const codeNavTool: ToolSpec = {
 				if (mode === "path") {
 					if (query.length === 0) return { kind: "error", message: "code_nav: mode=path requires query" };
 					const paths = await listIndexedPaths(cwd);
-					const regex = regexFromPattern(query);
-					const matchedPaths = paths.filter((path) => (regex ? regex.test(path) : path.includes(query)));
-					const how = regex ? `the pattern ${query}` : `the substring "${query}"`;
-					return close(
-						runPathMatches(paths, matchedPaths, lazyFileLookup(cwd, isSingleSourceWorkspace(paths)), query, how, limit, fit),
-					);
+					return close(runPath(paths, lazyFileLookup(cwd, isSingleSource(paths)), query, limit, fit));
 				}
 				if (mode === "entries") {
 					const paths = await listIndexedPaths(cwd);
-					const singleSource = isSingleSourceWorkspace(paths);
-					const packageEntries = await readPackageEntryPaths(cwd, false);
-					const rankedPaths = paths
-						.filter((path) => {
-							const classified = classifyIndexedPath(path, singleSource);
-							return (
-								classified !== null && classified.lang !== "config" && (classified.role === "entry" || packageEntries.has(path))
-							);
-						})
-						.sort((a, b) => {
-							const aPkg = packageEntries.has(a) ? 0 : 1;
-							const bPkg = packageEntries.has(b) ? 0 : 1;
-							return aPkg === bPkg ? a.localeCompare(b) : aPkg - bPkg;
-						});
-					return close(runEntriesFromRanked(rankedPaths, lazyFileLookup(cwd, singleSource), limit, fit));
+					const singleSource = isSingleSource(paths);
+					const roleOf = (path: string) => {
+						const lang = languageForPath(path);
+						return lang ? { lang, role: roleFor(path, lang, singleSource) } : undefined;
+					};
+					return close(await runEntries(paths, roleOf, lazyFileLookup(cwd, singleSource), limit, null, fit));
 				}
 				if (mode === "outline" && !related) {
 					if (query.length === 0) return { kind: "error", message: "code_nav: mode=outline requires query path" };
-					const paths = await listIndexedPaths(cwd);
-					const target = resolveIndexedPath(paths, query);
-					if (typeof target !== "string") return { kind: "error", message: `code_nav: ${target.error}` };
-					const built = await indexSingleFile(cwd, target, isSingleSourceWorkspace(paths));
-					if (!built) return { kind: "error", message: `code_nav: path '${query}' is not an indexed file path.` };
-					grammarNote = missingGrammarNote([built.file]);
-					return close(formatOutline(built.file, built.symbols, limit, fit));
+					const single = await loadWorkspaceFileLazy(cwd, query);
+					if ("kind" in single) return single;
+					grammarNote = missingGrammarNote([single.file]);
+					return close(formatOutline(single.file, single.symbols, limit, fit));
 				}
 				if (mode === "deps") {
 					if (query.length === 0) return { kind: "error", message: "code_nav: mode=deps requires query path" };
-					const paths = await listIndexedPaths(cwd);
-					const target = resolveIndexedPath(paths, query);
-					if (typeof target !== "string") return { kind: "error", message: `code_nav: ${target.error}` };
-					const built = await indexSingleFile(cwd, target, isSingleSourceWorkspace(paths));
-					if (!built) return { kind: "error", message: `code_nav: path '${query}' is not an indexed file path.` };
-					return close(formatDeps(built.file, resolveSingleFileDeps(cwd, built.file, paths), limit, fit));
+					const single = await loadWorkspaceFileLazy(cwd, query);
+					if ("kind" in single) return single;
+					return close(formatDeps(single.file, resolveSingleFileDeps(cwd, single.file, single.paths), limit, fit));
 				}
 			}
 			const loaded = await loadNavSource(source);
@@ -1182,6 +1130,7 @@ export const codeNavTool: ToolSpec = {
 				);
 			}
 			const sourcePrefix = source === "pancode" ? "source=pancode " : "";
+			const byPath = (path: string) => index.filesByPath.get(path);
 			if (mode === "symbol") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=symbol requires query" };
 				if (related) return close(runSymbolRelated(index, query, limit, fits, sourcePrefix));
@@ -1189,17 +1138,24 @@ export const codeNavTool: ToolSpec = {
 			}
 			if (mode === "path") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=path requires query" };
-				return close(runPath(index, query, limit, fit));
+				return close(runPath(index.paths, byPath, query, limit, fit));
 			}
-			if (mode === "entries") return close(await runEntries(index, limit, loaded.loaded.entryRoot, fit));
+			if (mode === "entries")
+				return close(await runEntries(index.paths, byPath, byPath, limit, loaded.loaded.entryRoot, fit));
 			if (mode === "outline") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=outline requires query path" };
 				if (related) return close(runOutlineRelated(index, query, limit, fits, sourcePrefix));
-				return close(runOutline(index, query, limit, fit));
+				const file = resolveFile(index, query);
+				return "error" in file
+					? { kind: "error", message: `code_nav: ${file.error}` }
+					: close(formatOutline(file, index.symbolsByFileId.get(file.id) ?? [], limit, fit));
 			}
 			if (mode === "deps") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=deps requires query path" };
-				return close(runDeps(index, query, limit, fit));
+				const file = resolveFile(index, query);
+				return "error" in file
+					? { kind: "error", message: `code_nav: ${file.error}` }
+					: close(formatDeps(file, index.depsByFileId.get(file.id) ?? { internal: [], external: [] }, limit, fit));
 			}
 			if (mode === "dependents") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=dependents requires query path" };
