@@ -45,10 +45,34 @@ export type CodewikiBuildWorkerRequest =
 			previous?: Fingerprint | null;
 	  };
 
-/** What a build worker starts with. */
-export interface CodewikiBuildWorkerData {
-	request: CodewikiBuildWorkerRequest;
+/** What a build worker starts with: a one-shot request or a resident nav worker. */
+export type CodewikiBuildWorkerData = { resident: true } | { request: CodewikiBuildWorkerRequest };
+
+export type NavWorkerArtifactSummary = Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
+
+export type NavWorkerRequest =
+	| {
+			kind: "nav";
+			cwd: string;
+			language?: Codewiki["language"];
+			diskIdentity: string | null;
+			cachedArtifact: NavWorkerArtifactSummary | null;
+			previous: Fingerprint | null;
+	  }
+	| { kind: "pancode"; packageRoot: string };
+
+export interface NavWorkerOutcome {
+	navIndex: Uint8Array | null;
+	artifact?: NavWorkerArtifactSummary;
+	fingerprint?: Fingerprint;
+	changed?: boolean;
 }
+
+export type NavWorkerCall = { id: number; request: NavWorkerRequest };
+
+export type NavWorkerResponse =
+	| { id: number; ok: true; result: NavWorkerOutcome }
+	| { id: number; ok: false; error: string; stack?: string };
 
 export interface CodewikiBuildWorkerResult {
 	codewiki: Codewiki;

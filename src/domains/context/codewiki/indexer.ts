@@ -1085,9 +1085,17 @@ function isReadablePath(path: string): boolean {
 }
 
 export async function listIndexedPaths(cwd: string): Promise<string[]> {
-	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS))
-		.filter((relPath) => isIndexablePath(relPath) && isReadablePath(join(cwd, relPath)))
-		.sort(compareStrings);
+	const candidates = (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS)).filter(isIndexablePath);
+	const readable: string[] = [];
+	for (let i = 0; i < candidates.length; i += 256) {
+		if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+		const end = Math.min(i + 256, candidates.length);
+		for (let j = i; j < end; j += 1) {
+			const relPath = candidates[j] as string;
+			if (isReadablePath(join(cwd, relPath))) readable.push(relPath);
+		}
+	}
+	return readable.sort(compareStrings);
 }
 
 /** Build one file's summary metadata without loading tree-sitter. */

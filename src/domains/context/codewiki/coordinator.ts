@@ -4,8 +4,9 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
+import type { Fingerprint } from "../fingerprint.js";
 import { sourceWorkerUrl } from "../source-worker-url.js";
-import { codemapPath, codewikiNeedsBackfill, readCodewiki, writeCodewiki } from "./artifact.js";
+import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } from "./artifact.js";
 import type {
 	CodewikiArtifactRef,
 	CodewikiBuildProgress,
@@ -14,10 +15,17 @@ import type {
 	CodewikiBuildWorkerOutcome,
 	CodewikiBuildWorkerRequest,
 	CodewikiBuildWorkerResult,
+	NavWorkerArtifactSummary,
+	NavWorkerCall,
+	NavWorkerOutcome,
+	NavWorkerRequest,
+	NavWorkerResponse,
 } from "./build-worker-protocol.js";
+import { type NavIndex, unpackNavIndex } from "./nav-index.js";
 import type { Codewiki } from "./schema.js";
 
 const BUILD_TIMEOUT_MS = 120_000;
+const NAV_WORKER_IDLE_MS = 5 * 60_000;
 /**
  * Every codewiki holder takes the lock asynchronously and refreshes it every few seconds, so a lock from another host
  * whose mtime is a minute old was left by a holder that is gone, such as a stopped container on a shared mount.
@@ -31,11 +39,7 @@ function buildWorkerUrl(): URL {
 }
 
 function artifactRef(current: Codewiki): CodewikiArtifactRef {
-	return {
-		source: "artifact",
-		needsBackfill: codewikiNeedsBackfill(current),
-		loc: current.files.reduce((sum, file) => (file.lang === "config" ? sum : sum + file.loc), 0),
-	};
+	return { source: "artifact", ...codewikiArtifactSummary(current) };
 }
 
 type CodewikiWriteRequest = Exclude<CodewikiBuildWorkerRequest, { kind: "check" }>;
@@ -294,27 +298,154 @@ export function coordinateCodewikiExclusive<T>(
 	);
 }
 
-/**
- * Reconcile a read tool's private snapshot without a writer lease or workspace mutation. A reader does not join the
- * writer queue, so `drainCodewikiWrites` (stop, refresh) never waits on it; call `afterCodewikiWritesAhead` before
- * reading the inputs this request carries, so they are taken after every writer already queued has committed.
- */
-export async function reconcileCodewikiCandidate(
-	request: Extract<CodewikiBuildWorkerRequest, { kind: "ensure" }> & { current: Codewiki | null },
-): Promise<CodewikiBuildWorkerResult> {
-	if (request.current !== null) {
-		const check = await executeInWorker({
-			kind: "check",
-			cwd: request.cwd,
-			current: artifactRef(request.current),
-			previous: request.previous,
+const NAV_CACHE_LIMIT = 4;
+let navWorker: Worker | null = null;
+let navWorkerCallId = 0;
+let navWorkerTail: Promise<void> = Promise.resolve();
+let navWorkerIdleTimer: NodeJS.Timeout | undefined;
+/** Mirrors the worker's LRU workspace slots: true when backed by a disk artifact, false when transient-only. */
+const navWorkerDiskBacked = new Map<string, boolean>();
+
+function clearNavWorkerState(worker?: Worker): void {
+	if (worker !== undefined && navWorker !== worker) return;
+	clearTimeout(navWorkerIdleTimer);
+	navWorkerIdleTimer = undefined;
+	navWorkerDiskBacked.clear();
+	navWorker = null;
+}
+
+function resetNavWorker(): void {
+	const worker = navWorker;
+	clearNavWorkerState();
+	if (worker) void worker.terminate().catch(() => undefined);
+}
+
+function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
+	const result = navWorkerTail
+		.catch(() => undefined)
+		.then(async (): Promise<NavWorkerOutcome> => {
+			clearTimeout(navWorkerIdleTimer);
+			navWorkerIdleTimer = undefined;
+			if (navWorker === null) {
+				const created = new Worker(buildWorkerUrl(), {
+					workerData: { resident: true } satisfies CodewikiBuildWorkerData,
+					execArgv: [],
+					resourceLimits: { maxOldGenerationSizeMb: 1024 },
+				});
+				// Permanent exit and error listeners so a worker that dies while idle is never reused or unhandled.
+				created.once("exit", () => clearNavWorkerState(created));
+				created.on("error", () => {
+					if (navWorker === created) resetNavWorker();
+				});
+				navWorker = created;
+			}
+			const worker = navWorker;
+			worker.ref();
+			navWorkerCallId += 1;
+			const id = navWorkerCallId;
+			let timer: NodeJS.Timeout | undefined;
+			let onMessage: ((message: NavWorkerResponse) => void) | undefined;
+			let onError: ((error: Error) => void) | undefined;
+			let onExit: ((code: number) => void) | undefined;
+			try {
+				const outcome = await new Promise<NavWorkerOutcome>((resolve, reject) => {
+					timer = setTimeout(() => {
+						resetNavWorker();
+						reject(new Error(`codewiki nav worker exceeded ${BUILD_TIMEOUT_MS} ms`));
+					}, BUILD_TIMEOUT_MS);
+					timer.unref();
+					onMessage = (message) => {
+						if (message.id !== id) return;
+						if (message.ok) resolve(message.result);
+						else {
+							const error = new Error(message.error);
+							if (message.stack) error.stack = message.stack;
+							reject(error);
+						}
+					};
+					onError = (error) => {
+						resetNavWorker();
+						reject(new Error(`codewiki nav worker failed: ${error.message}`, { cause: error }));
+					};
+					onExit = (code) => {
+						reject(new Error(`codewiki nav worker exited with code ${code} before returning a result`));
+					};
+					worker.on("message", onMessage);
+					worker.once("error", onError);
+					worker.once("exit", onExit);
+					worker.postMessage({ id, request } satisfies NavWorkerCall);
+				});
+				if (request.kind === "nav") {
+					navWorkerDiskBacked.delete(request.cwd);
+					navWorkerDiskBacked.set(request.cwd, request.diskIdentity !== null);
+					if (navWorkerDiskBacked.size > NAV_CACHE_LIMIT) {
+						const oldest = navWorkerDiskBacked.keys().next().value;
+						if (oldest !== undefined) navWorkerDiskBacked.delete(oldest);
+					}
+				}
+				return outcome;
+			} finally {
+				clearTimeout(timer);
+				if (onMessage) worker.off("message", onMessage);
+				if (onError) worker.off("error", onError);
+				if (onExit) worker.off("exit", onExit);
+				if (navWorker === worker) {
+					worker.unref();
+					// Tear down after idle only when every cached workspace has a disk artifact;
+					// otherwise keep the unref'd worker so transient workspaces refresh incrementally.
+					if ([...navWorkerDiskBacked.values()].every(Boolean)) {
+						navWorkerIdleTimer = setTimeout(resetNavWorker, NAV_WORKER_IDLE_MS);
+						navWorkerIdleTimer.unref();
+					}
+				}
+			}
 		});
-		if (!check.changed) return { codewiki: request.current, fingerprint: check.fingerprint, changed: false };
-	}
-	const outcome = await executeInWorker(request);
-	const codewiki = outcome.codewiki ?? request.current;
-	if (!codewiki) throw new Error("codewiki reconciliation returned no artifact");
-	return { codewiki, fingerprint: outcome.fingerprint, changed: outcome.changed };
+	navWorkerTail = result.then(
+		() => undefined,
+		() => undefined,
+	);
+	return result;
+}
+
+export interface NavIndexReconcileResult {
+	navIndex: NavIndex;
+	artifact: NavWorkerArtifactSummary;
+	fingerprint: Fingerprint;
+	changed: boolean;
+}
+
+/**
+ * Reconcile a read-only compact NavIndex in the resident build worker without structured-cloning the full Codewiki
+ * graph onto the main thread. Keeps the last synced Codewiki per workspace inside the worker so post-edit refreshes
+ * remain incremental; when `cached` is provided and the tree is unchanged, returns `cached.navIndex` directly.
+ */
+export async function reconcileNavIndexCandidate(options: {
+	cwd: string;
+	language?: Codewiki["language"];
+	diskIdentity: string | null;
+	cached: { navIndex: NavIndex; artifact: NavWorkerArtifactSummary; fingerprint: Fingerprint } | null;
+	previous: Fingerprint | null;
+}): Promise<NavIndexReconcileResult> {
+	const outcome = await runInNavWorker({
+		kind: "nav",
+		cwd: options.cwd,
+		...(options.language ? { language: options.language } : {}),
+		diskIdentity: options.diskIdentity,
+		cachedArtifact: options.cached?.artifact ?? null,
+		previous: options.previous,
+	});
+	if (!outcome.artifact || !outcome.fingerprint)
+		throw new Error("codewiki nav reconciliation returned incomplete result");
+	const navIndex = outcome.navIndex ? unpackNavIndex(outcome.navIndex) : options.cached?.navIndex;
+	if (!navIndex) throw new Error("codewiki nav reconciliation returned no index");
+	return { navIndex, artifact: outcome.artifact, fingerprint: outcome.fingerprint, changed: outcome.changed === true };
+}
+
+/** Load and pack the bundled PanCode code map off the main thread, transferring one compact buffer back. */
+export async function loadPancodeNavIndex(packageRoot: string): Promise<NavIndex> {
+	const outcome = await runInNavWorker({ kind: "pancode", packageRoot });
+	if (!outcome.navIndex) throw new Error("bundled codewiki load returned no index");
+	return unpackNavIndex(outcome.navIndex);
 }
 
 /**

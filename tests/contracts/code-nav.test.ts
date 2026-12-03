@@ -9,7 +9,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { executeCodewikiBuildOutcome } from "../../src/domains/context/codewiki/build-operation.js";
 import { buildCodewiki } from "../../src/domains/context/codewiki/indexer.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
-import { loadCodewikiForTool } from "../../src/tools/codewiki/shared.js";
+import { loadNavIndexForTool } from "../../src/tools/codewiki/shared.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../src/tools/registry/contract.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -94,6 +94,16 @@ describe("code_nav tool", () => {
 		strictEqual(existsSync(join(workspace, ".pancode")), false, "the read-only index leaves no artifact behind");
 	});
 
+	it("orders mixed-case dependents with localeCompare rather than code points", async () => {
+		writeFileSync(join(workspace, "src/shared.ts"), "export const shared = 1;\n");
+		writeFileSync(join(workspace, "src/Zebra.ts"), 'import { shared } from "./shared.js";\nexport const z = shared;\n');
+		writeFileSync(join(workspace, "src/apple.ts"), 'import { shared } from "./shared.js";\nexport const a = shared;\n');
+		deepStrictEqual((await payload({ mode: "dependents", query: "src/shared.ts" })).dependents, [
+			"src/apple.ts",
+			"src/Zebra.ts",
+		]);
+	});
+
 	it("bounds a result by limit and names the continuation, or the next mode to try on a miss", async () => {
 		const bounded = await payload({ mode: "path", query: "src/", limit: 1 });
 		deepStrictEqual(paths(bounded.files), ["src/cli.ts"]);
@@ -166,7 +176,7 @@ describe("code_nav tool", () => {
 	});
 
 	it("keeps an unchanged private index without a return clone and still detects same-metadata source edits", async () => {
-		const initial = await loadCodewikiForTool(workspace);
+		const initial = await loadNavIndexForTool(workspace);
 		if (!initial.ok) throw new Error(initial.message);
 		for (const needsBackfill of [false, true]) {
 			const outcome = await executeCodewikiBuildOutcome({
@@ -179,9 +189,9 @@ describe("code_nav tool", () => {
 			strictEqual(outcome.codewiki, null);
 			deepStrictEqual(outcome.fingerprint, initial.fingerprint);
 		}
-		const unchanged = await loadCodewikiForTool(workspace);
+		const unchanged = await loadNavIndexForTool(workspace);
 		if (!unchanged.ok) throw new Error(unchanged.message);
-		strictEqual(unchanged.codewiki, initial.codewiki);
+		strictEqual(unchanged.navIndex, initial.navIndex);
 		const file = join(workspace, "src/grid.ts");
 		const stats = statSync(file);
 		writeFileSync(file, readFileSync(file, "utf8").replaceAll("parseGrid", "parseCell"));
@@ -273,7 +283,7 @@ describe("code_nav tool", () => {
 		const blocked = join(workspace, "src/cli.ts");
 		chmodSync(blocked, 0);
 		try {
-			strictEqual((await loadCodewikiForTool(workspace)).ok, false);
+			strictEqual((await loadNavIndexForTool(workspace)).ok, false);
 			const paged = await payload({ mode: "path", query: "src/", limit: 1 });
 			deepStrictEqual(paths(paged.files), ["src/grid.ts"]);
 			strictEqual(paged.omitted, 1);
