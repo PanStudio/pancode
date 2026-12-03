@@ -367,7 +367,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		const what = budget === "calls" ? "tool-call" : "observation";
 		loop.api.cancel({
 			reason: `[PanCode] Turn budget rolled: this turn reached its per-turn ${what} budget, and the work continues in a fresh turn because autonomy is yolo.`,
-			source: "loop_guard",
+			source: "tool_budget",
 			abortReason: BUDGET_ROLL_REASON,
 			auditReason: `turn budget roll: ${what}`,
 			atToolBoundary: true,

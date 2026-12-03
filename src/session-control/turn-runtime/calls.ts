@@ -186,6 +186,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		autonomy: "autonomy_stop",
 		job_clock: "job_clock",
 		loop_guard: "loop_guard",
+		tool_budget: "tool_budget",
 	};
 	// Who stopped an aborted reply when the route did not: its message and its call settlement name the same cause.
 	// Source counts only while `activeInterruptReason` is live, so a later harness stop never inherits an earlier Esc (x7-3).

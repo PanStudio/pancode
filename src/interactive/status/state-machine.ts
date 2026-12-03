@@ -397,6 +397,7 @@ const ABORT_SOURCE_LABELS: Record<RunAbortSource | TurnAbortSource, string> = {
 	dispatch_drain: "dispatch drain",
 	stream_cancel: "stream cancel",
 	loop_guard: "loop guard",
+	tool_budget: "turn budget roll",
 	job_clock: "job clock",
 	autonomy: "yolo pause",
 	triage: "triage stop",

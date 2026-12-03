@@ -56,10 +56,12 @@ export function createChatLoopCancel(
 			const preserveQueue = machineCancellation !== null && machineCancellation === loop.machineTurnRunning;
 			// An operator who already stopped this turn keeps it stopped: a guard
 			// stop racing in after the Esc must not read as the guard's, or yolo
-			// would continue the turn (R2-safety-secrets-20).
+			// would continue the turn (R2-safety-secrets-20). A turn-budget roll is the guard's boundary stop too:
+			// settle continues the owner it aborted in a fresh turn.
 			const wasCanceledByOperator =
 				state.activeInterruptReason !== null && state.activeInterruptSource === "stream_cancel";
-			loop.guardStoppedOwner = options?.source === "loop_guard" && !wasCanceledByOperator ? loop.submitOwner : null;
+			const guardSource = options?.source === "loop_guard" || options?.source === "tool_budget";
+			loop.guardStoppedOwner = guardSource && !wasCanceledByOperator ? loop.submitOwner : null;
 			loop.submitOwner?.abort();
 			turnRuntime.cancelRunWatchdog();
 			continuity.cancel();
@@ -78,7 +80,7 @@ export function createChatLoopCancel(
 			queues.onRunCancelled({
 				hold: isRedirectReason(options?.reason),
 				preserve: preserveQueue,
-				settle: options?.source === "loop_guard" || options?.source === "autonomy",
+				settle: guardSource || options?.source === "autonomy",
 			});
 			const requestedReason = options?.reason?.trim();
 			if (wasStreaming && !wasCanceledByOperator) {

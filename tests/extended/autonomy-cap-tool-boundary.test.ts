@@ -249,7 +249,7 @@ it("a cap halt during a tool call lets the call finish and sends no further mode
 it("a headless yolo run whose turn budget rolls at the tool boundary exits 0 on the continuation's answer (XR-6)", {
 	timeout: 10_000,
 }, async () => {
-	// The roll's deferred loop-guard stop closes the turn as interrupted; that closing record must not end the run.
+	// The roll's deferred turn-budget stop closes the turn as interrupted; that closing record must not end the run.
 	const f = fixture(1, async () => {
 		f.bus.emit("safety.tool_budget_exceeded", {
 			tool: "read",
@@ -294,6 +294,41 @@ it("a headless yolo run whose turn budget rolls at the tool boundary exits 0 on 
 			],
 		);
 	} finally {
+		await f.close();
+	}
+});
+
+it("a turn-budget roll publishes its stop as tool_budget, not a loop-guard stop, and still continues in a fresh turn (item 314)", {
+	timeout: 10_000,
+}, async () => {
+	const f = fixture(1, async () => {
+		f.bus.emit("safety.tool_budget_exceeded", {
+			tool: "read",
+			callsThisTurn: 9,
+			softBudget: 8,
+			hardCeiling: 23,
+			interrupted: false,
+			at: Date.now(),
+			rolled: true,
+		});
+	});
+	f.settings.safety.autonomy = "yolo";
+	const sources: string[] = [];
+	const unsubscribe = f.bus.subscribe("turn.aborted", (payload) => {
+		sources.push(payload.source);
+	});
+	try {
+		const code = await runHeadlessMainAgent(f.loop, {
+			prompt: "Read the files.",
+			mode: "text",
+			shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+		});
+		strictEqual(code, 0);
+		// ACP marks a prompt guard-stopped only on a loop_guard abort, so the roll must publish its own source.
+		deepStrictEqual(sources, ["tool_budget"]);
+		strictEqual(f.wire.calls(), 2);
+	} finally {
+		unsubscribe();
 		await f.close();
 	}
 });
