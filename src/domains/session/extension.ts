@@ -6,15 +6,11 @@ import { readDispatchScopeNotice } from "../../core/dispatch-scope-notice.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { flushPackActivities, PLUGIN_RESOURCE_USE, recordPackActivity } from "../../core/pack-activity.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
-import type {
-	SessionParkReason as ParkReason,
-	SessionResumeVia as ResumeVia,
-} from "../../core/telemetry/live-events.js";
+import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
 import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
-	DeleteSessionOptions,
 	SessionContract,
 	SessionCreateInput,
 	SessionEntryInput,
@@ -227,12 +223,10 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		);
 	}
 
-	function emitResume(sessionId: string, via: ResumeVia, meta?: { cwd?: string; cwdHash?: string }): void {
-		context.bus.emit("session.reattached", { sessionId, via, at: Date.now(), ...hashOf(meta) });
-	}
-
-	function emitTurnSwitched(sessionId: string, turnId: string): void {
-		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
+	function emitCreated(meta: SessionMeta): void {
+		const opened = hashOf(meta).cwdHash;
+		if (opened !== undefined)
+			context.bus.emit("session.created", { sessionId: meta.id, cwdHash: opened, at: Date.now() });
 	}
 
 	let createChain: Promise<unknown> = Promise.resolve();
@@ -334,9 +328,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			pendingName = null;
 			contract.setName(name);
 		}
-		const opened = hashOf(next.meta).cwdHash;
-		if (opened !== undefined)
-			context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
+		emitCreated(next.meta);
 		if (needsProbe) scheduleWorkspaceProbe(next, cwd);
 		return next.meta;
 	}
@@ -362,7 +354,12 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			pendingName = null;
 			contract.setName(name);
 		}
-		emitResume(resumed.state.meta.id, via, resumed.state.meta);
+		context.bus.emit("session.reattached", {
+			sessionId: resumed.state.meta.id,
+			via,
+			at: Date.now(),
+			...hashOf(resumed.state.meta),
+		});
 		return resumed.state.meta;
 	}
 
@@ -374,7 +371,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			assertNotCreating("create");
 			const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
 			const prior = parkCurrent("create_new");
-			if (prior) void closeInBackground(prior);
+			if (prior) closeInBackground(prior);
 			return finishCreate(startSession(startInput), cwd, needsProbe);
 		},
 		createAsync(input) {
@@ -386,13 +383,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				// always tracks and awaits the close.
 				const prior = parkCurrent("create_new");
 				if (prior) await closeInBackground(prior);
-				const next = await startSessionAsync(startInput);
-				return finishCreate(next, cwd, needsProbe);
+				return finishCreate(await startSessionAsync(startInput), cwd, needsProbe);
 			});
-			createChain = run.then(
-				() => undefined,
-				() => undefined,
-			);
+			createChain = run.catch(() => undefined);
 			const tracked = run.finally(() => {
 				if (activeCreate === tracked) activeCreate = null;
 			});
@@ -491,9 +484,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			currentTurnId = computeLeafId(nodes);
 			// The child opens its own telemetry scope after the seeded session.forked record, so its settings changes
 			// and its close at exit are journaled like any created session's (#434, A9).
-			const opened = hashOf(next.meta).cwdHash;
-			if (opened !== undefined)
-				context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
+			emitCreated(next.meta);
 			return next.meta;
 		},
 		forkFrom(sessionId, input) {
@@ -506,17 +497,12 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				...(name !== undefined ? { name } : {}),
 			});
 			pendingName = null;
-			if (state) {
-				const prior = state;
-				emitPark(prior.meta.id, "fork", prior.meta);
-				closeInBackground(prior);
-			}
+			const prior = parkCurrent("fork");
+			if (prior) closeInBackground(prior);
 			state = next;
 			binding = null;
 			currentTurnId = computeLeafId(nodes);
-			const opened = hashOf(next.meta).cwdHash;
-			if (opened !== undefined)
-				context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
+			emitCreated(next.meta);
 			return next.meta;
 		},
 		nameSession(name) {
@@ -556,7 +542,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// on and always landed back on the abandoned tip (issue #94).
 			state.meta.pinnedLeafTurnId = turnId;
 			persistSessionMeta(state);
-			emitTurnSwitched(state.meta.id, turnId);
+			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId, at: Date.now() });
 			return presented(state.meta);
 		},
 		editLabel(turnId, label, sessionId) {
@@ -615,14 +601,10 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				throw new Error("session.deleteSession: refusing to delete the currently open session; close() first");
 			}
 			closingWriters.get(id)?.fence();
-			const options: DeleteSessionOptions = opts ?? {};
 			// Its resumable Copilot conversation (bt-10) goes with it, records and all.
 			noteSessionDeleted(id);
-			if (options.keepFiles) {
-				tombstoneSession(id);
-			} else {
-				removeSessionDirectory(id);
-			}
+			if (opts?.keepFiles) tombstoneSession(id);
+			else removeSessionDirectory(id);
 		},
 		bindWorkingDirectory(cwd) {
 			if (!state) throw new Error("session.bindWorkingDirectory: no current session");
