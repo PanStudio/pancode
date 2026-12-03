@@ -15,7 +15,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { after, before, mock, test } from "node:test";
+import { after, before, mock, type TestContext, test } from "node:test";
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { AcpRequestError } from "../../src/acp/errors.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
@@ -532,8 +532,12 @@ interface FakeSession {
 	config: Record<string, unknown> & { tools: Array<Record<string, unknown>> };
 	prompts: string[];
 	resumed?: boolean;
+	aborted?: boolean;
+	switches?: Array<Record<string, unknown>>;
+	tools: Map<string, unknown>;
 }
 interface FakeState {
+	models: Array<Record<string, unknown>>;
 	clients: Array<Record<string, unknown> & { env: Record<string, string | undefined> }>;
 	sessions: FakeSession[];
 	deleted: string[];
@@ -557,6 +561,25 @@ interface FakeState {
 	startError?: string | undefined;
 }
 const fake = (): FakeState => (globalThis as { __pancodeCopilotFake?: FakeState }).__pancodeCopilotFake as FakeState;
+
+// Give each test its own additions without changing the array identity the SDK holds.
+function listModelsForTest(t: TestContext, ...listings: Array<Record<string, unknown>>) {
+	const { models } = fake();
+	const original = [...models];
+	t.after(() => {
+		models.splice(0, models.length, ...original);
+	});
+	models.push(...listings.map((row) => ({ ...original[0], ...row })));
+	return models;
+}
+
+function reasoningListing(id: string, supportedReasoningEfforts = ["low", "medium", "high"]) {
+	return {
+		id,
+		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
+		supportedReasoningEfforts,
+	};
+}
 
 const SECRET = "ghp_pancodeCopilotRouteNeverStored0000";
 const HOST_NOTE = "\n\n[middleware:info] prefer the structured observe tools over shell file inspection";
@@ -635,16 +658,24 @@ async function settledWithinTurns<T>(promise: Promise<T>, turns = 100_000): Prom
 	return outcome === null ? "pending" : (outcome as { value: T }).value;
 }
 
-const toolResult = (toolCallId: string, text: string) => ({
+const toolResult = (toolCallId: string, text: string, timestamp = 3) => ({
 	role: "toolResult" as const,
 	toolCallId,
 	toolName: "read",
 	content: [{ type: "text" as const, text }],
 	isError: false,
-	timestamp: 3,
+	timestamp,
 });
 
 const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 1 });
+
+function readToolContext(prompt = "please use tool"): Context {
+	return { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user(prompt)] };
+}
+
+function readToolStream(prompt: string, sessionId: string) {
+	return engineStreamSimple(model, normalizeContext({ tools: [readTool], messages: [user(prompt)] }), { sessionId });
+}
 
 function filesUnder(dir: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
@@ -772,61 +803,44 @@ test("auth list shows Copilot beside the runtimes PanCode signs in, with the acc
 	strictEqual(copilot?.detail, "signed in as octo on github.com");
 });
 
-test("onboarding picks the curated Copilot model when the account lists it, else the listing's first", async () => {
+test("onboarding picks the curated Copilot model when the account lists it, else the listing's first", async (t) => {
 	strictEqual((await detectCopilotLogin(5_000))?.model, "fake-model");
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({ ...original[0], id: "gpt-6-luna", name: "GPT-6 Luna" });
-	try {
-		strictEqual((await detectCopilotLogin(5_000))?.model, "gpt-6-luna");
-	} finally {
-		models.splice(0, models.length, ...original);
-	}
+	listModelsForTest(t, { id: "gpt-6-luna", name: "GPT-6 Luna" });
+	strictEqual((await detectCopilotLogin(5_000))?.model, "gpt-6-luna");
 });
 
-test("a listed prompt budget below the context window is the window PanCode compacts against", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "budgeted",
-		capabilities: {
-			supports: { vision: false, reasoningEffort: false },
-			limits: { max_context_window_tokens: 1_000_000, max_prompt_tokens: 200_000 },
+for (const { title, listing } of [
+	{
+		title: "a listed prompt budget below the context window is the window PanCode compacts against",
+		listing: {
+			id: "budgeted",
+			capabilities: {
+				supports: { vision: false, reasoningEffort: false },
+				limits: { max_context_window_tokens: 1_000_000, max_prompt_tokens: 200_000 },
+			},
 		},
-	});
-	try {
+	},
+	{
+		title: "the default tier's billed prompt budget bounds the window when the limits describe long context",
+		listing: {
+			id: "long-context",
+			capabilities: {
+				supports: { vision: false, reasoningEffort: true },
+				limits: { max_context_window_tokens: 1_000_000, max_prompt_tokens: 1_000_000, max_output_tokens: 128_000 },
+			},
+			billing: { tokenPrices: { maxPromptTokens: 200_000, longContext: { maxPromptTokens: 1_000_000 } } },
+		},
+	},
+]) {
+	test(title, async (t) => {
+		listModelsForTest(t, listing);
 		const rows = await listCopilotSdkModels();
-		strictEqual(rows.find((row) => row.id === "budgeted")?.contextWindow, 200_000);
+		strictEqual(rows.find((row) => row.id === listing.id)?.contextWindow, 200_000);
 		strictEqual(rows.find((row) => row.id === "fake-model")?.contextWindow, 64_000);
-	} finally {
-		models.splice(0, models.length, ...original);
-	}
-});
-
-test("the default tier's billed prompt budget bounds the window when the limits describe long context", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "long-context",
-		capabilities: {
-			supports: { vision: false, reasoningEffort: true },
-			limits: { max_context_window_tokens: 1_000_000, max_prompt_tokens: 1_000_000, max_output_tokens: 128_000 },
-		},
-		billing: { tokenPrices: { maxPromptTokens: 200_000, longContext: { maxPromptTokens: 1_000_000 } } },
 	});
-	try {
-		const rows = await listCopilotSdkModels();
-		strictEqual(rows.find((row) => row.id === "long-context")?.contextWindow, 200_000);
-	} finally {
-		models.splice(0, models.length, ...original);
-	}
-});
+}
 
-test("the listing's full billing reaches the seam as stated, with the time it was read", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
+test("the listing's full billing reaches the seam as stated, with the time it was read", async (t) => {
 	const billing = {
 		multiplier: 0.5,
 		discountPercent: 10,
@@ -841,78 +855,61 @@ test("the listing's full billing reaches the seam as stated, with the time it wa
 			longContext: { inputPrice: 600, outputPrice: 2_250, maxPromptTokens: 1_000_000 },
 		},
 	};
-	models.push({ ...original[0], id: "billed", billing });
+	const models = listModelsForTest(t, { id: "billed", billing });
 	const before = Date.now();
-	try {
-		const rows = await listCopilotSdkModels();
-		const row = rows.find((entry) => entry.id === "billed");
-		deepStrictEqual(row?.billing, billing);
-		const readAt = Date.parse(row?.listingReadAt ?? "");
-		ok(readAt >= before && readAt <= Date.now(), "the read time is when this listing was read");
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		const cached = (await listCopilotSdkModels()).find((entry) => entry.id === "billed");
-		strictEqual(cached?.listingReadAt, row?.listingReadAt, "a cache hit keeps the time its listing was fetched");
-		models[models.findIndex((entry) => entry.id === "billed")] = { ...original[0], id: "billed", billing };
-		const refetched = (await listCopilotSdkModels()).find((entry) => entry.id === "billed");
-		ok(Date.parse(refetched?.listingReadAt ?? "") > readAt, "a refetched listing carries its own read time");
-		ok(
-			!("billing" in (rows.find((entry) => entry.id === "fake-model") ?? {})),
-			"a model listed without billing has none",
-		);
-	} finally {
-		models.splice(0, models.length, ...original);
-	}
+	const rows = await listCopilotSdkModels();
+	const row = rows.find((entry) => entry.id === "billed");
+	deepStrictEqual(row?.billing, billing);
+	const readAt = Date.parse(row?.listingReadAt ?? "");
+	ok(readAt >= before && readAt <= Date.now(), "the read time is when this listing was read");
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	const cached = (await listCopilotSdkModels()).find((entry) => entry.id === "billed");
+	strictEqual(cached?.listingReadAt, row?.listingReadAt, "a cache hit keeps the time its listing was fetched");
+	models[models.findIndex((entry) => entry.id === "billed")] = { ...models[0], id: "billed", billing };
+	const refetched = (await listCopilotSdkModels()).find((entry) => entry.id === "billed");
+	ok(Date.parse(refetched?.listingReadAt ?? "") > readAt, "a refetched listing carries its own read time");
+	ok(!("billing" in (rows.find((entry) => entry.id === "fake-model") ?? {})), "a model listed without billing has none");
 });
 
-test("a seat call started before its runtime connects settles at the listing read once it does (S8)", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
+test("a seat call started before its runtime connects settles at the listing read once it does (S8)", async (t) => {
+	listModelsForTest(t, {
 		id: "seat-billed",
 		billing: { tokenPrices: { inputPrice: 100, outputPrice: 800, batchSize: 1_000_000 } },
 	});
 	const connection = { connectionId: "seat", runtimeId: "copilot-sdk", api: undefined, requestedModel: "seat-billed" };
 	const measured = (value: number) => ({ kind: "measured", value, source: "provider" }) as const;
-	try {
-		await copilotSdkRestartIdle();
-		noteCallStarted({ attemptId: "attempt-seat", connection } as unknown as CallStarted);
-		await listCopilotSdkModels();
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		const settled = stampCallEconomics(
-			{
-				callId: "call-seat",
-				attemptId: "attempt-seat",
-				disposition: "settled",
-				stages: { send: null, settle: null },
-				usage: {
-					input: measured(1_000),
-					output: measured(100),
-					cacheRead: measured(0),
-					cacheWrite: measured(0),
-					cacheWrite1h: { kind: "unknown", reason: "provider-omitted" },
-					reasoning: measured(0),
-				},
-				pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
-				connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
-			} as unknown as CallSettled,
-			Date.now(),
-		);
-		deepStrictEqual(settled.economics?.additive.seatCredits.nanoAiu, {
-			kind: "estimated",
-			value: 180_000_000,
-			method: "seat-listing-tariff",
-		});
-	} finally {
-		models.splice(0, models.length, ...original);
-	}
+	await copilotSdkRestartIdle();
+	noteCallStarted({ attemptId: "attempt-seat", connection } as unknown as CallStarted);
+	await listCopilotSdkModels();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const settled = stampCallEconomics(
+		{
+			callId: "call-seat",
+			attemptId: "attempt-seat",
+			disposition: "settled",
+			stages: { send: null, settle: null },
+			usage: {
+				input: measured(1_000),
+				output: measured(100),
+				cacheRead: measured(0),
+				cacheWrite: measured(0),
+				cacheWrite1h: { kind: "unknown", reason: "provider-omitted" },
+				reasoning: measured(0),
+			},
+			pricing: { usd: { kind: "unknown", reason: "not-observed" }, pricedBy: "none" },
+			connection: { ...connection, reportedModel: { kind: "unknown", reason: "provider-omitted" } },
+		} as unknown as CallSettled,
+		Date.now(),
+	);
+	deepStrictEqual(settled.economics?.additive.seatCredits.nanoAiu, {
+		kind: "estimated",
+		value: 180_000_000,
+		method: "seat-listing-tariff",
+	});
 });
 
-test("a later process reads each context tier's window from the cached listing, whichever tier wrote it", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
+test("a later process reads each context tier's window from the cached listing, whichever tier wrote it", async (t) => {
+	listModelsForTest(t, {
 		id: "tiered",
 		capabilities: {
 			supports: { vision: false, reasoningEffort: false },
@@ -925,45 +922,41 @@ test("a later process reads each context tier's window from the cached listing, 
 	const newProcess = async (): Promise<typeof copilotSdkRuntime> =>
 		(await import(`../../src/domains/providers/runtimes/copilot/copilot-sdk.js?process=${++processes}`)).default;
 	const windows = { default: 200_000, long_context: 1_000_000 } as const;
-	try {
-		for (const [writer, reader] of [
-			["default", "long_context"],
-			["long_context", "default"],
-		] as const) {
-			const id = `copilot-tier-${writer}`;
-			ok((await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: writer }, {} as ProbeContext)).ok);
-			const later = await newProcess();
-			const connection = { id, runtime: "copilot-sdk", contextTier: reader } as ConnectionDescriptor;
-			const cached = await later.probe(connection, {} as ProbeContext);
-			strictEqual(cached.modelsSource, "cache");
-			strictEqual(cached.modelCapabilities?.tiered?.contextWindow, windows[reader], `${writer} -> ${reader}`);
-			strictEqual(later.synthesizeModel(connection, "tiered", null).contextWindow, windows[reader]);
-		}
-		// The status fallback reads the snapshot itself, and sees the reader's tier, not the writer's.
-		const readBack = (tier: "default" | "long_context") =>
-			readConnectionModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
-				?.modelCapabilities?.tiered?.contextWindow;
-		deepStrictEqual([readBack("default"), readBack("long_context")], [200_000, 1_000_000]);
-		// A snapshot written before per-tier windows were kept does not say which tier wrote its one window: here a
-		// long-context writer's. No tier trusts it: the first reader lists afresh and rewrites it with both tiers.
-		const id = "copilot-tier-legacy";
-		recordConnectionModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
-			modelCapabilities: { tiered: { contextWindow: 1_000_000 } },
-		});
-		strictEqual(
-			readConnectionModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
-			undefined,
-		);
-		for (const [tier, source] of [
-			["default", undefined],
-			["long_context", "cache"],
-		] as const) {
-			const read = await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: tier }, {} as ProbeContext);
-			strictEqual(read.modelsSource, source, tier);
-			strictEqual(read.modelCapabilities?.tiered?.contextWindow, windows[tier], tier);
-		}
-	} finally {
-		models.splice(0, models.length, ...original);
+	for (const [writer, reader] of [
+		["default", "long_context"],
+		["long_context", "default"],
+	] as const) {
+		const id = `copilot-tier-${writer}`;
+		ok((await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: writer }, {} as ProbeContext)).ok);
+		const later = await newProcess();
+		const connection = { id, runtime: "copilot-sdk", contextTier: reader } as ConnectionDescriptor;
+		const cached = await later.probe(connection, {} as ProbeContext);
+		strictEqual(cached.modelsSource, "cache");
+		strictEqual(cached.modelCapabilities?.tiered?.contextWindow, windows[reader], `${writer} -> ${reader}`);
+		strictEqual(later.synthesizeModel(connection, "tiered", null).contextWindow, windows[reader]);
+	}
+	// The status fallback reads the snapshot itself, and sees the reader's tier, not the writer's.
+	const readBack = (tier: "default" | "long_context") =>
+		readConnectionModelSnapshot({ id: "copilot-tier-long_context", runtime: "copilot-sdk", contextTier: tier })
+			?.modelCapabilities?.tiered?.contextWindow;
+	deepStrictEqual([readBack("default"), readBack("long_context")], [200_000, 1_000_000]);
+	// A snapshot written before per-tier windows were kept does not say which tier wrote its one window: here a
+	// long-context writer's. No tier trusts it: the first reader lists afresh and rewrites it with both tiers.
+	const id = "copilot-tier-legacy";
+	recordConnectionModelSnapshot({ id, runtime: "copilot-sdk" }, ["tiered"], {
+		modelCapabilities: { tiered: { contextWindow: 1_000_000 } },
+	});
+	strictEqual(
+		readConnectionModelSnapshot({ id, runtime: "copilot-sdk" })?.modelCapabilities?.tiered?.contextWindow,
+		undefined,
+	);
+	for (const [tier, source] of [
+		["default", undefined],
+		["long_context", "cache"],
+	] as const) {
+		const read = await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: tier }, {} as ProbeContext);
+		strictEqual(read.modelsSource, source, tier);
+		strictEqual(read.modelCapabilities?.tiered?.contextWindow, windows[tier], tier);
 	}
 });
 
@@ -989,19 +982,13 @@ test("configure checks a Copilot model against a live listing when a cached one 
 	match(written[0] ?? "", /does not advertise model 'no-such-model'/u);
 });
 
-test("Copilot's listed reasoning efforts are the model's thinking levels, and each reaches the wire by name", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	const reasoning = { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } };
-	models.push(
-		{ ...original[0], id: "three-levels", capabilities: reasoning, supportedReasoningEfforts: ["low", "medium", "high"] },
-		{
-			...original[0],
-			id: "with-none",
-			capabilities: reasoning,
-			supportedReasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
-		},
-	);
+test("Copilot's listed reasoning efforts are the model's thinking levels, and each reaches the wire by name", async (t) => {
+	const three = reasoningListing("three-levels");
+	listModelsForTest(t, three, {
+		...three,
+		id: "with-none",
+		supportedReasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
+	});
 	try {
 		const connection = { id: "copilot", runtime: "copilot-sdk" } as ConnectionDescriptor;
 		ok((await copilotSdkRuntime.probe(connection, {} as ProbeContext)).ok);
@@ -1025,7 +1012,8 @@ test("Copilot's listed reasoning efforts are the model's thinking levels, and ea
 			sessionId: "effort-session",
 			reasoning: "max",
 		}).result();
-		const session = fake().sessions.at(-1) as FakeSession & { switches?: Array<Record<string, unknown>> };
+		const session = fake().sessions.at(-1);
+		ok(session);
 		strictEqual(session.config.reasoningEffort, "max");
 		await engineStreamSimple(synth("with-none"), normalizeContext({ messages: [user("hello"), first, user("again")] }), {
 			sessionId: "effort-session",
@@ -1034,26 +1022,15 @@ test("Copilot's listed reasoning efforts are the model's thinking levels, and ea
 		deepStrictEqual(session.switches, [{ model: "with-none", reasoningEffort: "none" }]);
 	} finally {
 		disposeCopilotConversations("effort-session");
-		models.splice(0, models.length, ...original);
 	}
 });
 
-test("a memory side call with thinking off asks a Copilot model that cannot turn it off for its lowest listed effort (C-2)", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "three-levels",
-		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
-		supportedReasoningEfforts: ["low", "medium", "high"],
-		defaultReasoningEffort: "high",
-	});
-	models.push({
-		...original[0],
-		id: "minimal-levels",
-		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
-		supportedReasoningEfforts: ["minimal", "medium"],
-	});
+test("a memory side call with thinking off asks a Copilot model that cannot turn it off for its lowest listed effort (C-2)", async (t) => {
+	listModelsForTest(
+		t,
+		{ ...reasoningListing("three-levels"), defaultReasoningEffort: "high" },
+		reasoningListing("minimal-levels", ["minimal", "medium"]),
+	);
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	settings.connections = [connection];
@@ -1092,19 +1069,11 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		disposeCopilotConversations("off-session");
 		disposeCopilotConversations("minimal-session");
 		await bundle.extension.stop?.();
-		models.splice(0, models.length, ...original);
 	}
 });
 
-test("ACP on a cold listing cache offers the account's live models, their listed thinking levels and no silent thinking off", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "three-levels",
-		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
-		supportedReasoningEfforts: ["low", "medium", "high"],
-	});
+test("ACP on a cold listing cache offers the account's live models, their listed thinking levels and no silent thinking off", async (t) => {
+	listModelsForTest(t, reasoningListing("three-levels"));
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	const connection = { id: "copilot-acp", runtime: "copilot-sdk", defaultModel: "fake-model" };
 	settings.connections = [connection];
@@ -1216,15 +1185,11 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 		close();
 		await done;
 		await providers.extension.stop?.();
-		models.splice(0, models.length, ...original);
 	}
 });
 
-test("every Copilot worker path resolves the main agent's thinking levels, budgets and window from a live or persisted listing (row 357)", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
+test("every Copilot worker path resolves the main agent's thinking levels, budgets and window from a live or persisted listing (row 357)", async (t) => {
+	listModelsForTest(t, {
 		id: "worker-levels",
 		capabilities: {
 			supports: { vision: false, reasoningEffort: true },
@@ -1279,15 +1244,11 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 		deepStrictEqual(fromCache, mainAgent);
 	} finally {
 		for (const bundle of bundles) await bundle.extension.stop?.();
-		models.splice(0, models.length, ...original);
 	}
 });
 
-test("a cold Copilot worker lists before its route is chosen, so an id the listing canonicalizes is admitted (row 357)", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
+test("a cold Copilot worker lists before its route is chosen, so an id the listing canonicalizes is admitted (row 357)", async (t) => {
+	listModelsForTest(t, {
 		id: "row357-b.5",
 		capabilities: { supports: { vision: false }, limits: { max_context_window_tokens: 72000, max_output_tokens: 8000 } },
 	});
@@ -1335,7 +1296,6 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 	} finally {
 		await dispatch.extension.stop?.();
 		await providers.extension.stop?.();
-		models.splice(0, models.length, ...original);
 	}
 });
 
@@ -1421,7 +1381,7 @@ test("a parent Copilot CLI's runtime is never launched, and a protocol mismatch 
 test("PanCode's loop runs the tool; Copilot continues the same session and reports billing as facts", async () => {
 	disposeCopilotConversations("route-session");
 	const before = fake().sessions.length;
-	const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("please use tool")] };
+	const context = readToolContext();
 	const first = await step(context);
 	strictEqual(first.stopReason, "toolUse");
 	const call = first.content.find((block) => block.type === "toolCall");
@@ -1432,14 +1392,7 @@ test("PanCode's loop runs the tool; Copilot continues the same session and repor
 		messages: [
 			...context.messages,
 			first,
-			{
-				role: "toolResult",
-				toolCallId: "call_1",
-				toolName: "read",
-				content: [{ type: "text", text: `file body${HOST_NOTE}` }],
-				isError: false,
-				timestamp: 2,
-			},
+			toolResult("call_1", `file body${HOST_NOTE}`, 2),
 			user("<system-reminder>host note</system-reminder>"),
 			user("operator steer"),
 		],
@@ -1487,7 +1440,7 @@ test("a result over the runtime's spill size reaches the model as PanCode's own 
 	const gateway = { name: "gateway", description: "gateway", parameters: {} } as unknown as ToolSpec;
 	const shaped = shapeToolResult(gateway, { kind: "ok", output: full }, { sessionId: "spill-session" });
 	ok(shaped.kind === "ok" && Buffer.byteLength(shaped.output) > 51_200);
-	const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("please use tool")] };
+	const context = readToolContext();
 	const first = await step(context, "spill-session");
 	await step(
 		{ ...context, messages: [...context.messages, first, toolResult("call_1", shaped.output)] },
@@ -1501,23 +1454,25 @@ test("a result over the runtime's spill size reaches the model as PanCode's own 
 	disposeCopilotConversations("spill-session");
 });
 
+async function readDumpRows(path: string, count: number) {
+	const lines = () => readFileSync(path, "utf8").trim().split("\n");
+	ok(await eventually(() => existsSync(path) && lines().length === count), `expected ${count} dump rows in ${path}`);
+	return lines().map((line) => JSON.parse(line) as { api: string; payloads: Array<Record<string, unknown>> });
+}
+
 test("the provider dump records each request PanCode hands the Copilot runtime (c2b-1)", async () => {
 	disposeCopilotConversations("dump-session");
 	const path = join(env.dir, "copilot-dump.jsonl");
 	process.env.PANCODE_PROVIDER_DUMP_PATH = path;
 	try {
-		const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("please use tool")] };
+		const context = readToolContext();
 		const first = await step(context, "dump-session");
 		await step({ ...context, messages: [...context.messages, first, toolResult("call_1", "file body")] }, "dump-session");
 	} finally {
 		delete process.env.PANCODE_PROVIDER_DUMP_PATH;
 		disposeCopilotConversations("dump-session");
 	}
-	ok(await eventually(() => existsSync(path) && readFileSync(path, "utf8").trim().split("\n").length === 2));
-	const [opened, answered] = readFileSync(path, "utf8")
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line) as { api: string; payloads: Array<Record<string, unknown>> });
+	const [opened, answered] = await readDumpRows(path, 2);
 	strictEqual(opened?.api, "copilot-sdk");
 	deepStrictEqual(
 		opened?.payloads.map((payload) => payload.request),
@@ -1569,11 +1524,7 @@ test("a main session sends the pinned layer as a static cached block and the ses
 		disposeCopilotConversations("blocks-session");
 		disposeCopilotConversations("stale-blocks-session");
 	}
-	ok(await eventually(() => existsSync(path) && readFileSync(path, "utf8").trim().split("\n").length === 2));
-	const [split] = readFileSync(path, "utf8")
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line) as { payloads: Array<Record<string, unknown>> });
+	const [split] = await readDumpRows(path, 2);
 	// The dump names each block's size and marks, so a cache A/B can see what the runtime was offered.
 	deepStrictEqual(split?.payloads[0]?.systemMessageBlocks, [
 		{ chars: pinned.length, hash: prefix.hash, isStatic: true, cacheBreakpoint: true },
@@ -1584,10 +1535,11 @@ test("a main session sends the pinned layer as a static cached block and the ses
 test("a call to a tool Copilot was never given reseeds the next call instead of waiting on Copilot's own run", async () => {
 	disposeCopilotConversations("undeclared-session");
 	const before = fake().sessions.length;
-	const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("op:undeclared")] };
+	const context = readToolContext("op:undeclared");
 	const first = await step(context, "undeclared-session");
 	strictEqual(first.stopReason, "toolUse");
-	const diverged = fake().sessions.at(-1) as FakeSession & { aborted?: boolean };
+	const diverged = fake().sessions.at(-1);
+	ok(diverged);
 	const result = { ...toolResult("call_hidden", "the worker found a stencil bug"), toolName: "monitor" };
 	const second = await settledWithinTurns(
 		step({ ...context, messages: [...context.messages, first, result] }, "undeclared-session"),
@@ -1603,7 +1555,7 @@ test("a call to a tool Copilot was never given reseeds the next call instead of 
 test("a reminder-only follow-up goes in the immediate send, never the tool result; a steer is sent once and never replayed", async () => {
 	disposeCopilotConversations("steer-session");
 	const sendsBefore = fake().sends?.length ?? 0;
-	const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("please use tool")] };
+	const context = readToolContext();
 	const first = await step(context, "steer-session");
 	strictEqual(first.stopReason, "toolUse");
 	const withResult = [...context.messages, first, toolResult("call_1", "file body")];
@@ -1622,41 +1574,21 @@ test("a reminder-only follow-up goes in the immediate send, never the tool resul
 		"steer-session",
 	);
 	strictEqual(third.stopReason, "toolUse");
-	const fourth = await step(
-		{
-			...context,
-			messages: [
-				...withResult,
-				second,
-				user("please use tool again"),
-				third,
-				toolResult("call_1", "second body"),
-				user("<system-reminder>r</system-reminder>\nWhile you are at it, also list the dir"),
-			],
-		},
-		"steer-session",
-	);
+	const steeredHistory = () => [
+		...withResult,
+		second,
+		user("please use tool again"),
+		third,
+		toolResult("call_1", "second body"),
+		user("<system-reminder>r</system-reminder>\nWhile you are at it, also list the dir"),
+	];
+	const fourth = await step({ ...context, messages: steeredHistory() }, "steer-session");
 	strictEqual(fourth.stopReason, "stop");
 	strictEqual(fake().toolResults.at(-1)?.textResultForLlm, "second body");
 	deepStrictEqual(fake().toolResults.at(-1)?.injectedBefore, [
 		"While you are at it, also list the dir\n\n<system-reminder>r</system-reminder>",
 	]);
-	await step(
-		{
-			...context,
-			messages: [
-				...withResult,
-				second,
-				user("please use tool again"),
-				third,
-				toolResult("call_1", "second body"),
-				user("<system-reminder>r</system-reminder>\nWhile you are at it, also list the dir"),
-				fourth,
-				user("thanks"),
-			],
-		},
-		"steer-session",
-	);
+	await step({ ...context, messages: [...steeredHistory(), fourth, user("thanks")] }, "steer-session");
 	const later = fake().sends?.slice(sendsBefore) ?? [];
 	deepStrictEqual(
 		later.map((entry) => [entry.mode ?? "enqueue", entry.prompt]),
@@ -1885,7 +1817,8 @@ test("a reseed past a call a Copilot run still waits on closes that run instead 
 	const ask = user("please use tool");
 	const first = await step({ tools: [readTool], messages: [ask] }, key);
 	strictEqual(first.stopReason, "toolUse");
-	const parked = fake().sessions.at(-1) as FakeSession & { aborted?: boolean };
+	const parked = fake().sessions.at(-1);
+	ok(parked);
 	// History before the call was rewritten, so the waiting run can never take this result.
 	const moved = [user("summary of the earlier work"), ask, first, toolResult("call_1", "file body")];
 	const reseeded = await step({ tools: [readTool], messages: moved }, key);
@@ -2012,21 +1945,26 @@ test("a finish-ended Copilot conversation settles idle, persists across processe
 			};
 		},
 	};
-	const makeAgent = (messages: ReturnType<typeof createEngineAgent>["agent"]["state"]["messages"] = []) =>
+	type State = ReturnType<typeof createEngineAgent>["agent"]["state"];
+	const makeAgent = (
+		messages: State["messages"] = [],
+		sessionId = key,
+		tool: State["tools"][number] = finishTool as never,
+	) =>
 		createEngineAgent({
-			sessionId: key,
+			sessionId,
 			initialState: {
 				systemPrompt: "You are PanCode.",
 				model,
 				thinkingLevel: "off",
-				tools: [finishTool as never],
+				tools: [tool],
 				messages,
 			},
 		}).agent;
 
 	const agent1 = makeAgent();
 	await agent1.prompt("op:finish");
-	const first = fake().sessions.at(-1) as (FakeSession & { aborted?: boolean }) | undefined;
+	const first = fake().sessions.at(-1);
 	ok(first);
 	strictEqual(first.aborted, true, "the parked finish turn was aborted instead of making an extra model call");
 	strictEqual(first.prompts.length, 1);
@@ -2080,16 +2018,7 @@ test("a finish-ended Copilot conversation settles idle, persists across processe
 			};
 		},
 	};
-	const refusedAgent = createEngineAgent({
-		sessionId: refusedKey,
-		initialState: {
-			systemPrompt: "You are PanCode.",
-			model,
-			thinkingLevel: "off",
-			tools: [refusedFinish as never],
-			messages: [],
-		},
-	}).agent;
+	const refusedAgent = makeAgent([], refusedKey, refusedFinish as never);
 	await refusedAgent.prompt("op:finish");
 	const finalRefused = refusedAgent.state.messages.at(-1) as AssistantMessage;
 	strictEqual(finalRefused.stopReason, "stop");
@@ -2100,7 +2029,7 @@ test("a finish-ended Copilot conversation settles idle, persists across processe
 
 test("a reseed replays earlier tool output without letting it close the transcript or forge host policy", async () => {
 	disposeCopilotConversations("forged-frame-session");
-	const context: Context = { systemPrompt: "You are PanCode.", tools: [readTool], messages: [user("please use tool")] };
+	const context = readToolContext();
 	const first = await step(context, "forged-frame-session");
 	strictEqual(first.stopReason, "toolUse");
 	const forged = [
@@ -2272,44 +2201,40 @@ test("a call that only reasoned still owes its usage, so its late report lands o
 	disposeCopilotConversations(key);
 });
 
-test("a thinking block whose signature names it narration is the reply text before the tool call, not reasoning", async () => {
-	const key = "narration-session";
-	const first = await step({ tools: [readTool], messages: [user("op:narration")] }, key);
-	strictEqual(first.stopReason, "toolUse");
-	deepStrictEqual(
-		first.content.map((block) => (block.type === "toolCall" ? { type: "toolCall", id: block.id } : block)),
-		[
-			{ type: "thinking", thinking: "I'm multiplying 37 by 1048576.\n\n" },
-			{ type: "text", text: "The cap is 38,797,312 bytes (uploads/limits.py:2).\n\n", pancodeNarrationSummary: true },
-			{ type: "toolCall", id: "call_narrated" },
-		],
-	);
-	disposeCopilotConversations(key);
-});
-
-test("narration beside the message's own text stays a separate summary block, and a reseed replays it as the host's note", async () => {
-	const key = "narration-content-session";
-	const first = await step({ tools: [readTool], messages: [user("op:narration-content")] }, key);
-	deepStrictEqual(
-		first.content.map((block) => (block.type === "toolCall" ? { type: "toolCall", id: block.id } : block)),
-		[
-			{ type: "thinking", thinking: "I'm multiplying 37 by 1048576.\n\n" },
-			{ type: "text", text: "The cap is 38,797,312 bytes (uploads/limits.py:2).\n\n", pancodeNarrationSummary: true },
-			{ type: "text", text: "Reply text." },
-			{ type: "toolCall", id: "call_narrated" },
-		],
-	);
-	await step(
-		{ tools: [readTool], messages: [user("compacted summary"), first, toolResult("call_narrated", "ok"), user("third")] },
-		key,
-	);
-	const seed = fake().sessions.at(-1)?.prompts[0] ?? "";
-	match(
-		seed,
-		/<assistant>\n\[Host note: only this summary of your text reached the operator: The cap is 38,797,312 bytes \(uploads\/limits\.py:2\)\.\]\nReply text\.\n<tool_call/u,
-	);
-	disposeCopilotConversations(key);
-});
+for (const [variant, title] of [
+	[
+		"narration",
+		"a thinking block whose signature names it narration is the reply text before the tool call, not reasoning",
+	],
+	[
+		"narration-content",
+		"narration beside the message's own text stays a separate summary block, and a reseed replays it as the host's note",
+	],
+] as const) {
+	test(title, async (t) => {
+		const key = `${variant}-session`;
+		t.after(() => disposeCopilotConversations(key));
+		const first = await step({ tools: [readTool], messages: [user(`op:${variant}`)] }, key);
+		strictEqual(first.stopReason, "toolUse");
+		deepStrictEqual(
+			first.content.map((block) => (block.type === "toolCall" ? { type: "toolCall", id: block.id } : block)),
+			[
+				{ type: "thinking", thinking: "I'm multiplying 37 by 1048576.\n\n" },
+				{ type: "text", text: "The cap is 38,797,312 bytes (uploads/limits.py:2).\n\n", pancodeNarrationSummary: true },
+				...(variant === "narration-content" ? [{ type: "text", text: "Reply text." }] : []),
+				{ type: "toolCall", id: "call_narrated" },
+			],
+		);
+		if (variant === "narration-content") {
+			const messages = [user("compacted summary"), first, toolResult("call_narrated", "ok"), user("third")];
+			await step({ tools: [readTool], messages }, key);
+			match(
+				fake().sessions.at(-1)?.prompts[0] ?? "",
+				/<assistant>\n\[Host note: only this summary of your text reached the operator: The cap is 38,797,312 bytes \(uploads\/limits\.py:2\)\.\]\nReply text\.\n<tool_call/u,
+			);
+		}
+	});
+}
 
 test("a tool-call channel marker Copilot returns as reply text never reaches the reply when it names a declared tool (M-47)", async () => {
 	const finishTool = { name: "finish", description: "Declare the turn's end", parameters: { type: "object" } };
@@ -2349,11 +2274,7 @@ test("a reply that is only a tool call streams its first token before the call s
 			settle = resolve;
 		},
 	);
-	const stream = engineStreamSimple(
-		model,
-		normalizeContext({ tools: [readTool], messages: [user("op:streamed-call")] }),
-		{ sessionId: key },
-	);
+	const stream = readToolStream("op:streamed-call", key);
 	const seen: string[] = [];
 	const drained = (async () => {
 		for await (const event of stream) seen.push(event.type);
@@ -2378,11 +2299,7 @@ test("streamed parallel reads of distinct files are not a tool-call flood; the s
 	// Judged as the turn runtime judges them: at every call's start and end, over the calls before it.
 	const judge = async (mode: string) => {
 		const key = `parallel-reads-${mode}`;
-		const stream = engineStreamSimple(
-			model,
-			normalizeContext({ tools: [readTool], messages: [user(`op:parallel-reads:${mode}`)] }),
-			{ sessionId: key },
-		);
+		const stream = readToolStream(`op:parallel-reads:${mode}`, key);
 		let verdict: ReturnType<typeof assessToolCallFlood> = { kind: "ok" };
 		for await (const event of stream) {
 			if (verdict.kind !== "ok" || (event.type !== "toolcall_start" && event.type !== "toolcall_end")) continue;
@@ -2416,11 +2333,7 @@ test("a long streamed tool input shows partial arguments and is parsed once, whe
 	}) as typeof JSON.parse;
 	const deltas: { edits: number; streaming: boolean }[] = [];
 	try {
-		const stream = engineStreamSimple(
-			model,
-			normalizeContext({ tools: [readTool], messages: [user("op:large-streamed-call")] }),
-			{ sessionId: key },
-		);
+		const stream = readToolStream("op:large-streamed-call", key);
 		for await (const event of stream) {
 			if (event.type !== "toolcall_delta") continue;
 			const block = event.partial.content[event.contentIndex] as {
@@ -2770,15 +2683,8 @@ test("a default copilot-sdk target admits workers beside the foreground turn, an
 
 test("steering triage at thinking off on a Copilot model that cannot turn thinking off sends its lowest effort (C-2)", {
 	timeout: 20_000,
-}, async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "three-levels",
-		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
-		supportedReasoningEfforts: ["low", "medium", "high"],
-	});
+}, async (t) => {
+	listModelsForTest(t, reasoningListing("three-levels"));
 	const connection = { id: "copilot-triage", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
@@ -2834,98 +2740,87 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 		loop.dispose();
 		await loop.whenSettled();
 		await providers.extension.stop?.();
-		models.splice(0, models.length, ...original);
 	}
 });
+
+type CopilotWorkerInput = Omit<
+	Parameters<typeof startWorkerRun>[0],
+	"connection" | "runtime" | "budget" | "noSkills" | "cwd" | "onPermission"
+>;
+
+function runCopilotWorker(input: CopilotWorkerInput, emit: Parameters<typeof startWorkerRun>[1] = () => {}) {
+	return startWorkerRun(
+		{
+			...input,
+			connection: { id: "copilot-worker", runtime: "copilot-sdk" },
+			runtime: copilotSdkRuntime,
+			budget: { mode: "advisory", toolCalls: 1, synthesis: true, hardCap: 150, ceiling: 1 },
+			noSkills: true,
+			cwd: process.cwd(),
+			onPermission: "deny",
+		},
+		emit,
+	).promise;
+}
+
+// A side call can open a spare in this window. Identify the worker by its model or declared result tool.
+function lockedWorkerSession(start: number, matchesWorker: (session: FakeSession) => boolean) {
+	const created = fake().sessions.slice(start).filter(matchesWorker);
+	strictEqual(created.length, 1, "the locked round continues the work session");
+	const session = created[0];
+	ok(session);
+	const declared = (session.config.tools ?? []).map((tool) => tool.name);
+	deepStrictEqual([...session.tools.keys()], declared, "the tool set the session was created with");
+	return { session, declared };
+}
 
 // M-20: a locked synthesis round on Copilot keeps the session's effort and tool set, so the runtime keeps its cached
 // prefix; a tool call there is refused at admission by the worker's synthesis lockout. The work read ends in a newline, so
 // the locked round's tail note must not change that result's transcript identity, or the refused call reseeds a session.
-test("a locked Copilot worker round keeps the session's reasoning effort and tools, and refuses a call (M-20)", async () => {
-	const models = (fake() as unknown as { models: Array<Record<string, unknown>> }).models;
-	const original = [...models];
-	models.push({
-		...original[0],
-		id: "locked-levels",
-		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
-		supportedReasoningEfforts: ["low", "medium", "high"],
-	});
+test("a locked Copilot worker round keeps the session's reasoning effort and tools, and refuses a call (M-20)", async (t) => {
+	listModelsForTest(t, reasoningListing("locked-levels"));
 	const sessionsBefore = fake().sessions.length;
 	try {
-		const worker = startWorkerRun(
-			{
-				agentId: "coder",
-				sessionId: "m20-worker",
-				systemPrompt: "Read then report.",
-				task: "op:call-in-lock: read CHAMPIONS.md, then report.",
-				connection: { id: "copilot-worker", runtime: "copilot-sdk" },
-				runtime: copilotSdkRuntime,
-				wireModelId: "locked-levels",
-				thinkingLevel: "high",
-				modelCapabilities: {
-					contextWindow: 64000,
-					maxTokens: 4096,
-					tools: true,
-					reasoning: true,
-					reasoningLevels: ["low", "medium", "high"],
-				},
-				allowedTools: ["read"],
-				budget: { mode: "advisory", toolCalls: 1, synthesis: true, hardCap: 150, ceiling: 1 },
-				noSkills: true,
-				cwd: process.cwd(),
-				onPermission: "deny",
+		const worker = await runCopilotWorker({
+			agentId: "coder",
+			sessionId: "m20-worker",
+			systemPrompt: "Read then report.",
+			task: "op:call-in-lock: read CHAMPIONS.md, then report.",
+			wireModelId: "locked-levels",
+			thinkingLevel: "high",
+			modelCapabilities: {
+				contextWindow: 64000,
+				maxTokens: 4096,
+				tools: true,
+				reasoning: true,
+				reasoningLevels: ["low", "medium", "high"],
 			},
-			() => {},
-		);
-		strictEqual((await worker.promise).exitCode, 0);
-		// Count only this worker's model: an earlier test's side call leaves a spare (PV-2) that may open in this window.
-		const created = fake()
-			.sessions.slice(sessionsBefore)
-			.filter((entry) => entry.config.model === "locked-levels");
-		strictEqual(created.length, 1, "the locked round continues the work session");
-		const session = created[0] as unknown as {
-			config: { reasoningEffort?: string; tools?: Array<{ name: string }> };
-			switches?: unknown[];
-			tools: Map<string, unknown>;
-		};
+			allowedTools: ["read"],
+		});
+		strictEqual(worker.exitCode, 0);
+		const { session } = lockedWorkerSession(sessionsBefore, (entry) => entry.config.model === "locked-levels");
 		strictEqual(session.config.reasoningEffort, "high");
 		strictEqual(session.switches, undefined, "no setModel on the locked round");
-		deepStrictEqual(
-			[...session.tools.keys()],
-			(session.config.tools ?? []).map((tool) => tool.name),
-			"the tool set the session was created with",
-		);
 		const [work, locked] = fake().toolResults.slice(-2);
 		match(work?.textResultForLlm ?? "", /# Champions/);
 		strictEqual(locked?.resultType, "failure", "the locked round's call never runs");
 		match(locked?.textResultForLlm ?? "", /tool calls are now disabled/);
 	} finally {
 		disposeCopilotConversations("m20-worker");
-		models.splice(0, models.length, ...original);
 	}
 });
 
 // Row 384: a worker targeted at a model the seat does not list is refused before any request, naming what it offers.
 test("a Copilot worker asked for a model the seat does not list is refused before any request (row 384)", async () => {
 	const sessionsBefore = fake().sessions.length;
-	const worker = startWorkerRun(
-		{
-			agentId: "coder",
-			sessionId: "row384-worker",
-			systemPrompt: "Reply OK.",
-			task: "Reply OK.",
-			connection: { id: "copilot-worker", runtime: "copilot-sdk" },
-			runtime: copilotSdkRuntime,
-			wireModelId: "gpt-6.2-terra",
-			allowedTools: [],
-			budget: { mode: "advisory", toolCalls: 1, synthesis: true, hardCap: 150, ceiling: 1 },
-			noSkills: true,
-			cwd: process.cwd(),
-			onPermission: "deny",
-		},
-		() => {},
-	);
-	const { messages } = await worker.promise;
+	const { messages } = await runCopilotWorker({
+		agentId: "coder",
+		sessionId: "row384-worker",
+		systemPrompt: "Reply OK.",
+		task: "Reply OK.",
+		wireModelId: "gpt-6.2-terra",
+		allowedTools: [],
+	});
 	const last = messages.at(-1) as AssistantMessage & { modelRouteRefusal?: { code?: string } };
 	strictEqual(last.stopReason, "error");
 	strictEqual(last.modelRouteRefusal?.code, "model_unavailable");
@@ -2940,40 +2835,26 @@ test("a locked Copilot scout round keeps pancode_submit_result declared, so the 
 	const sessionsBefore = fake().sessions.length;
 	const events: Array<{ type: string }> = [];
 	try {
-		const worker = startWorkerRun(
+		const worker = await runCopilotWorker(
 			{
 				agentId: "scout",
 				sessionId: "m31-scout",
 				systemPrompt: "Read then report.",
 				task: "op:scout-lock: read CHAMPIONS.md, then report.",
-				connection: { id: "copilot-worker", runtime: "copilot-sdk" },
-				runtime: copilotSdkRuntime,
 				wireModelId: "fake-model",
 				thinkingLevel: "off",
 				modelCapabilities: { contextWindow: 64000, maxTokens: 4096, tools: true },
 				allowedTools: ["read"],
-				budget: { mode: "advisory", toolCalls: 1, synthesis: true, hardCap: 150, ceiling: 1 },
-				noSkills: true,
-				cwd: process.cwd(),
-				onPermission: "deny",
 				helperResult: true,
 				resultContract: { kind: "scout-report" },
 			},
 			(event) => events.push(event),
 		);
-		strictEqual((await worker.promise).exitCode, 0);
-		const created = fake()
-			.sessions.slice(sessionsBefore)
-			.filter((entry) =>
-				((entry.config as { tools?: Array<{ name: string }> }).tools ?? []).some(
-					(tool) => tool.name === "pancode_submit_result",
-				),
-			);
-		strictEqual(created.length, 1, "the locked round continues the work session");
-		const session = created[0] as unknown as { config: { tools?: Array<{ name: string }> }; tools: Map<string, unknown> };
-		const declared = (session.config.tools ?? []).map((tool) => tool.name);
+		strictEqual(worker.exitCode, 0);
+		const { declared } = lockedWorkerSession(sessionsBefore, (entry) =>
+			(entry.config.tools ?? []).some((tool) => tool.name === "pancode_submit_result"),
+		);
 		ok(declared.includes("pancode_submit_result"), "the work phase declared the result tool");
-		deepStrictEqual([...session.tools.keys()], declared, "the tool set the session was created with");
 		strictEqual(events.filter((event) => event.type === "pancode_helper_result").length, 1);
 	} finally {
 		disposeCopilotConversations("m31-scout");
