@@ -303,12 +303,6 @@ export function createShellEgress(
 	};
 
 	return {
-		/** Origins the operator approved for this session's sandboxed commands. */
-		grantedOrigins(sessionId?: string): ReadonlyArray<string> {
-			const key = sessionId ?? deps.currentSessionId?.() ?? "";
-			const state = sessions.get(key);
-			return state === undefined ? [] : [...state.granted];
-		},
 		/**
 		 * `safety.egress.main` on a contained call's policy: off loses the
 		 * network, open keeps the host's, proxied reaches only PanCode's proxy

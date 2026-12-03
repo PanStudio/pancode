@@ -198,13 +198,8 @@ export function sandboxLaunchRecord(facts: SandboxLaunchFacts, settled: SandboxL
  * Journals one settled launch under the context its call ran in. The record is the tool result's own, so the
  * journal and the result never disagree. The call journal batches the write off this stack.
  */
-function recordSandboxLaunch(record: SandboxLaunchRecord, ctx: TelemetryContext | undefined): void {
+export function recordSandboxLaunch(record: SandboxLaunchRecord, ctx: TelemetryContext | undefined): void {
 	telemetryHub().emit("sandbox.launched", record, ctx);
-}
-
-/** Emit a previously settled {@link SandboxLaunchRecord} (e.g. reported by a detached pane runner) into telemetry. */
-export function emitSandboxLaunchRecord(record: SandboxLaunchRecord, ctx?: TelemetryContext): void {
-	recordSandboxLaunch(record, ctx);
 }
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>

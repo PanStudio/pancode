@@ -113,47 +113,20 @@ export function paneCommandRunnerArgv(
 }
 
 export const PANE_RUN_SPEC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/iu;
-export const PANE_RUN_RECORD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.record\.json$/iu;
+const PANE_RUN_FILE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.record)?\.json$/iu;
 
 const DEFAULT_STALE_SPEC_MAX_AGE_MS = 60_000;
-const ownedPaneRunSpecs = new Set<string>();
 
 /** Directory holding one-shot command-pane spec files and their companion launch records. */
 export function paneRunSpecsDir(stateDir?: string): string {
 	return join(stateDir ?? pancodeStatePath(), "mux", "runs");
 }
 
-/** Track a spec or record path written by this process so shutdown sweep can remove any leftover file. */
-export function registerOwnedPaneRunSpec(specPath: string): void {
-	ownedPaneRunSpecs.add(specPath);
-}
-
-/** Stop tracking a spec or record path once it has been consumed or cleaned up. */
-export function unregisterOwnedPaneRunSpec(specPath: string): void {
-	ownedPaneRunSpecs.delete(specPath);
-}
-
 /**
- * Remove stale UUID spec/record files from `<state>/mux/runs`, plus any paths owned by this process
- * when `includeOwned` is true. Returns the number of files deleted.
+ * Remove stale UUID spec and launch-record files from `<state>/mux/runs`.
+ * Returns the number of files deleted.
  */
-export function sweepStalePaneRunSpecs(
-	options: { stateDir?: string; maxAgeMs?: number; includeOwned?: boolean } = {},
-): number {
-	let removed = 0;
-	if (options.includeOwned === true) {
-		for (const filePath of [...ownedPaneRunSpecs]) {
-			ownedPaneRunSpecs.delete(filePath);
-			try {
-				const st = lstatSync(filePath);
-				if (st.isSymbolicLink() || !st.isFile()) continue;
-				rmSync(filePath, { force: true });
-				removed += 1;
-			} catch {
-				// Already consumed or inaccessible.
-			}
-		}
-	}
+export function sweepStalePaneRunSpecs(options: { stateDir?: string; maxAgeMs?: number } = {}): number {
 	const dir = paneRunSpecsDir(options.stateDir);
 	const maxAgeMs = options.maxAgeMs ?? DEFAULT_STALE_SPEC_MAX_AGE_MS;
 	const cutoff = Date.now() - maxAgeMs;
@@ -161,17 +134,17 @@ export function sweepStalePaneRunSpecs(
 	try {
 		entries = readdirSync(dir);
 	} catch {
-		return removed;
+		return 0;
 	}
+	let removed = 0;
 	for (const name of entries) {
-		if (!PANE_RUN_SPEC_UUID_RE.test(name) && !PANE_RUN_RECORD_UUID_RE.test(name)) continue;
+		if (!PANE_RUN_FILE_UUID_RE.test(name)) continue;
 		const fullPath = join(dir, name);
 		try {
 			const st = lstatSync(fullPath);
 			if (st.isSymbolicLink() || !st.isFile()) continue;
 			if (st.mtimeMs > cutoff) continue;
 			rmSync(fullPath, { force: true });
-			ownedPaneRunSpecs.delete(fullPath);
 			removed += 1;
 		} catch {
 			// Skip vanished or unreadable entries.

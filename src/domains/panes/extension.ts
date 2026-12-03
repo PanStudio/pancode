@@ -80,7 +80,7 @@ export function createMuxBundle(
 			started = false;
 			for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
 			await runtime.stop();
-			sweepStalePaneRunSpecs({ includeOwned: true });
+			sweepStalePaneRunSpecs();
 		},
 	};
 

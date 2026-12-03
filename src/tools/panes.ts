@@ -142,7 +142,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return {
 					kind: "error",
 					message:
-						"panes: argv panes are operator-only; use action=open with view, or ask the operator to run /panes open <command>",
+						"panes: argv panes are operator-only; use action=open with view or command, or ask the operator to run /panes open <command>",
 				};
 			}
 			const target = typeof args.target === "string" ? args.target.trim() : "";
@@ -164,12 +164,28 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "open") {
-				const view = typeof args.view === "string" ? args.view : "";
-				if (!(PANES_VIEWS as ReadonlyArray<string>).includes(view)) {
-					return {
-						kind: "error",
-						message: `panes: action=open requires view, one of ${PANES_VIEWS.join(", ")}`,
-					};
+				if (args.command !== undefined && typeof args.command !== "string") {
+					return { kind: "error", message: "panes: command must be text" };
+				}
+				if (args.command !== undefined && args.view !== undefined) {
+					return { kind: "error", message: "panes: specify either command or view, not both" };
+				}
+				const hasCommand = typeof args.command === "string";
+				if (hasCommand) {
+					if ((args.command as string).trim().length === 0) {
+						return { kind: "error", message: "panes: command cannot be empty" };
+					}
+					if (typeof args.name !== "string" || args.name.trim().length === 0) {
+						return { kind: "error", message: "panes: action=open with command requires name" };
+					}
+				} else {
+					const view = typeof args.view === "string" ? args.view : "";
+					if (!(PANES_VIEWS as ReadonlyArray<string>).includes(view)) {
+						return {
+							kind: "error",
+							message: `panes: action=open requires view, one of ${PANES_VIEWS.join(", ")}`,
+						};
+					}
 				}
 				if (args.name !== undefined && typeof args.name !== "string") {
 					return { kind: "error", message: "panes: name must be text" };
@@ -190,12 +206,13 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: share must be a number" };
 				}
 				const result = await deps.panes.open({
-					view: view as PanesViewId,
+					...(hasCommand ? { command: args.command as string } : { view: args.view as PanesViewId }),
 					...(typeof args.name === "string" ? { name: args.name } : {}),
 					...(typeof args.where === "string" ? { where: args.where as MuxPanePlacement } : {}),
 					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
 					...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
 					...(typeof args.share === "number" ? { share: args.share } : {}),
+					...(hasCommand && options?.turnConstraints?.readOnly === true ? { readOnly: true } : {}),
 				});
 				if (result.status === "opened") {
 					const name = result.name ?? result.label;
@@ -216,7 +233,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 											: `opened pane '${name}'${location}${shareNote}.`,
 						details: {
 							action: "open",
-							view,
+							...(hasCommand ? { kind: "command" } : { view: args.view as string }),
 							name,
 							...(result.tab !== undefined ? { tab: result.tab } : {}),
 							...(result.where !== undefined ? { where: result.where } : {}),

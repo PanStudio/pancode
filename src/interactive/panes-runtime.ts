@@ -19,7 +19,7 @@
  */
 
 import type { PancodeSettings } from "../core/config.js";
-import type { SandboxAvailability } from "../core/sandbox/types.js";
+import type { MainSandboxPolicy } from "../core/sandbox/main-session.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
@@ -77,10 +77,11 @@ export interface PanesRuntimeDeps {
 	stateDir?: () => string;
 	/** Newest run whose display feed exists, for the `logs` preset. */
 	newestFeedRunId?: () => string | null;
-	/** Session-approved shell egress origins inherited by sandboxed command panes. */
-	getSessionEgressOrigins?: () => ReadonlyArray<string>;
-	/** Sandbox backend probe override for tests. */
-	sandboxAvailability?: () => SandboxAvailability;
+	/** Resolve the main-session OS sandbox policy for a detached command pane, or refuse when unavailable. */
+	resolveCommandSandboxPolicy?: (
+		cwd: string,
+		options?: { readOnly?: boolean },
+	) => MainSandboxPolicy | { refused: string };
 }
 
 /** Why there is no pane layer, in the operator's terms. */
@@ -417,8 +418,8 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const openCommandPane = createCommandPaneOp({
 		mux: deps.mux,
 		getSettings: deps.getSettings,
-		...(deps.getSessionEgressOrigins ? { getSessionEgressOrigins: deps.getSessionEgressOrigins } : {}),
-		...(deps.sandboxAvailability ? { sandboxAvailability: deps.sandboxAvailability } : {}),
+		getCwd: deps.getCwd,
+		...(deps.resolveCommandSandboxPolicy ? { resolveCommandSandboxPolicy: deps.resolveCommandSandboxPolicy } : {}),
 		stateDir,
 		unavailableReason: () => unavailableReason(deps.mux),
 		beginPendingOpen,

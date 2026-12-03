@@ -434,6 +434,8 @@ export interface PanesOperations {
 		view?: PanesViewId;
 		argv?: ReadonlyArray<string>;
 		command?: string;
+		/** Narrow a command pane's sandbox policy to read-only (tightening-only; ignored otherwise). */
+		readOnly?: boolean;
 		once?: boolean;
 		name?: string;
 		where?: MuxPanePlacement;

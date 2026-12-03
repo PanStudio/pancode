@@ -28,11 +28,11 @@ import {
 	deserializeMainSandboxPolicy,
 	type MainSandboxPolicy,
 	mainSandboxPolicy,
+	mainShellSandboxSettings,
 	serializeMainSandboxPolicy,
 } from "../../src/core/sandbox/main-session.js";
-import type { SandboxAvailability } from "../../src/core/sandbox/types.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
-import { setToolEnvAutonomy, setToolEnvBoardFacts } from "../../src/core/tool-env-controls.js";
+import { AUTONOMY_CEILING_ENV, setToolEnvAutonomy, setToolEnvBoardFacts } from "../../src/core/tool-env-controls.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../src/core/untrusted-content.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
@@ -52,7 +52,9 @@ import {
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createPanesRuntime } from "../../src/interactive/panes-runtime.js";
 import { createPeerInbox } from "../../src/interactive/peer-inbox.js";
+import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import type { RegistryVerdict } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 
@@ -202,8 +204,9 @@ function fixture(
 		stateDir?: () => string;
 		cwd?: string;
 		settings?: PancodeSettings;
-		sessionEgressOrigins?: ReadonlyArray<string>;
-		sandboxAvailability?: () => SandboxAvailability;
+		autonomy?: AutonomyLevel;
+		readOnly?: boolean;
+		sandboxAvailable?: boolean;
 		refuseReason?: string;
 		refuseNull?: boolean;
 		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
@@ -221,27 +224,49 @@ function fixture(
 		...(options.exited !== undefined ? { exited: options.exited } : {}),
 		...(options.waitForPaneOutput !== undefined ? { waitForPaneOutput: options.waitForPaneOutput } : {}),
 	});
+	const settings = options.settings ?? DEFAULT_SETTINGS;
+	const sandboxOk = options.sandboxAvailable ?? true;
+	const sandboxSettings = mainShellSandboxSettings(() => settings);
+	const registry = createRegistry({
+		safety: createWorkerSafety(),
+		autonomy: () => options.autonomy ?? "default",
+		...(options.readOnly === true ? { readOnly: true } : {}),
+		scratchRoots: () => settings.safety.scratchRoots,
+		containment: () => ({
+			sandbox: sandboxOk && settings.safety.sandbox !== "off",
+			snapshots: false,
+			readOnlySandbox: sandboxOk && settings.safety.sandbox !== "off",
+		}),
+		...sandboxSettings,
+		sandboxState: () => ({
+			mode: settings.safety.sandbox,
+			backend: sandboxOk ? "bwrap" : null,
+		}),
+	});
 	const panes = createPanesRuntime({
 		mux,
-		getSettings: () => options.settings ?? DEFAULT_SETTINGS,
+		getSettings: () => settings,
 		getDispatchSnapshot: () => snapshot(options.running),
 		getCwd: () => options.cwd ?? "/workspace",
 		resolveBinaryPath: () => (options.bash === undefined ? "/bin/bash" : options.bash),
 		...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
-		...(options.sessionEgressOrigins !== undefined
-			? { getSessionEgressOrigins: () => options.sessionEgressOrigins ?? [] }
-			: {}),
-		...(options.sandboxAvailability !== undefined ? { sandboxAvailability: options.sandboxAvailability } : {}),
+		resolveCommandSandboxPolicy: (cwd, opts) => registry.paneCommandSandboxPolicy(cwd, opts),
 		newestFeedRunId: () => null,
 	});
-	const registry = createRegistry({ safety: createWorkerSafety() });
 	registerAllTools(registry, { mcpCapabilities: false, panes });
 	return {
 		panes,
+		registry,
 		calls,
 		openRequests,
 		waitRequests,
 		emitPaneGone,
+		invoke(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<RegistryVerdict> {
+			return registry.invoke(
+				{ tool: ToolNames.Panes, args },
+				invokeOptions?.signal ? { signal: invokeOptions.signal } : undefined,
+			);
+		},
 		async call(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<ToolResult> {
 			const verdict = await registry.invoke(
 				{ tool: ToolNames.Panes, args },
@@ -620,15 +645,7 @@ describe("peer prompt sender id", () => {
 	});
 });
 
-describe("command pane runner (S4.1)", () => {
-	const bwrapAvailable: SandboxAvailability = {
-		available: true,
-		backend: "bwrap",
-		executable: "/usr/bin/bwrap",
-		reason: null,
-	};
-	const noSandbox: SandboxAvailability = { available: false, backend: null, executable: null, reason: "unavailable" };
-
+describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 	const samplePolicy = (): MainSandboxPolicy => ({
 		writableRoots: ["/workspace"],
 		readOnlyPaths: ["/workspace/.pancode"],
@@ -650,7 +667,7 @@ describe("command pane runner (S4.1)", () => {
 		unixSockets: "block",
 	});
 
-	it("derives sandbox policy, session egress, control env, and pinned dirs from runtime deps and emits launch record on pane gone", async () => {
+	it("opens a command pane via the panes tool, derives registry sandbox policy, uses single channels, and emits sandbox.launched on exit", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-"));
 		const stateDir = join(root, "state");
 		const workDir = join(root, "work");
@@ -673,7 +690,7 @@ describe("command pane runner (S4.1)", () => {
 					...DEFAULT_SETTINGS.safety,
 					egress: {
 						...DEFAULT_SETTINGS.safety.egress,
-						main: { mode: "proxied", presets: ["npm"], allow: [] },
+						main: { mode: "proxied", presets: ["npm"], allow: ["api.example.com:443"] },
 					},
 				},
 			};
@@ -681,56 +698,53 @@ describe("command pane runner (S4.1)", () => {
 				stateDir: () => stateDir,
 				cwd: workDir,
 				settings,
-				sessionEgressOrigins: ["api.example.com:443"],
-				sandboxAvailability: () => bwrapAvailable,
 				placement: { share: 0.4, shareCapped: true, stacked: false },
 			});
-			const result = await f.panes.open({ command: "echo hello", name: "server" });
-			strictEqual(result.status, "opened");
-			if (result.status !== "opened") return;
-			strictEqual(result.label, "server");
-			strictEqual(result.name, "server");
-			strictEqual(result.paneId, "p1");
-			strictEqual(result.share, 0.4);
-			strictEqual(result.shareCapped, true);
-			strictEqual(result.stacked, false);
+			const result = await f.call({ action: "open", command: "echo hello", name: "server" });
+			match(output(result), /opened pane 'server' at share 0\.4 \(capped to keep PanCode at least 60 columns\)\./);
+			deepStrictEqual(result.kind === "ok" ? result.details : null, {
+				action: "open",
+				kind: "command",
+				name: "server",
+				share: 0.4,
+				shareCapped: true,
+			});
 
 			strictEqual(f.openRequests.length, 1);
 			const openReq = f.openRequests[0];
 			ok(openReq !== undefined);
 			strictEqual(openReq.kind, "command");
+			strictEqual(openReq.env, undefined, "dirs travel only on argv and controlEnv only in the spec");
 			const runsDir = paneRunSpecsDir(stateDir);
 			const files = readdirSync(runsDir);
 			strictEqual(files.length, 1);
-			const specPath = join(runsDir, files[0] as string);
+			const specFile = files[0] as string;
+			const specPath = join(runsDir, specFile);
+			const recordPath = join(runsDir, `${specFile.slice(0, -".json".length)}.record.json`);
 			const dirs = { ...resolvePancodeDirs(), state: stateDir };
 			deepStrictEqual(openReq.argv, paneCommandRunnerArgv(specPath, { dirs }));
-			strictEqual(openReq.env?.PANCODE_STATE_DIR, stateDir);
-			strictEqual(openReq.env?.PANCODE_AUTONOMY_CEILING, "default");
-			strictEqual(openReq.env?.PANCODE_YOLO_CONFINEMENT, "contained");
-			strictEqual(openReq.env?.PANCODE_BOARD_FACTS, factsDir);
 			if (process.platform !== "win32") strictEqual(statSync(specPath).mode & 0o777, 0o600);
 
 			const parsed = JSON.parse(readFileSync(specPath, "utf8")) as {
 				command: string;
 				cwd: string;
-				recordPath: string;
+				recordPath?: unknown;
 				controlEnv: Record<string, string>;
-				shellSandbox: { egress: { grants: { origins: string[]; session?: string[] }; ask?: unknown } };
+				shellSandbox: { egress: { grants: { origins: string[] }; ask?: unknown } };
 			};
 			strictEqual(parsed.command, "echo hello");
 			strictEqual(parsed.cwd, workDir);
+			strictEqual("recordPath" in parsed, false, "runner derives <uuid>.record.json from spec filename");
 			strictEqual(parsed.controlEnv.PANCODE_AUTONOMY_CEILING, "default");
 			strictEqual(parsed.controlEnv.PANCODE_YOLO_CONFINEMENT, "contained");
 			strictEqual(parsed.controlEnv.PANCODE_BOARD_FACTS, factsDir);
 			strictEqual("ask" in parsed.shellSandbox.egress, false);
 			ok(parsed.shellSandbox.egress.grants.origins.includes("registry.npmjs.org:443"));
 			ok(parsed.shellSandbox.egress.grants.origins.includes("api.example.com:443"));
-			deepStrictEqual(parsed.shellSandbox.egress.grants.session, ["api.example.com:443"]);
 
 			// Simulate runner persisting its companion launch record and exiting.
 			writeFileSync(
-				parsed.recordPath,
+				recordPath,
 				JSON.stringify({
 					caller: "main",
 					launcher: "shell",
@@ -744,7 +758,7 @@ describe("command pane runner (S4.1)", () => {
 				{ mode: 0o600 },
 			);
 			f.emitPaneGone("p1");
-			strictEqual(existsSync(parsed.recordPath), false);
+			strictEqual(existsSync(recordPath), false);
 			strictEqual(events.length, 1);
 			strictEqual(events[0]?.confinement, "sandboxed");
 			strictEqual(events[0]?.exitCode, 0);
@@ -756,17 +770,75 @@ describe("command pane runner (S4.1)", () => {
 		}
 	});
 
-	it("fails closed when sandbox is unavailable, refuses once/empty/unnamed/both, and sweeps stale specs", async () => {
+	it("routes panes open command through bash admission, honors read-only sessions, and refuses sandbox=off or missing backend", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-admit-"));
+		const stateDir = join(root, "state");
+		const workDir = join(root, "work");
+		mkdirSync(workDir, { recursive: true });
+		try {
+			// 1. Bash yolo-floor hard block stops `rm -rf /` before reaching panes.open, even under yolo.
+			const yoloFix = fixture({ stateDir: () => stateDir, cwd: workDir, autonomy: "yolo" });
+			const hardBlocked = await yoloFix.invoke({ action: "open", name: "danger", command: "rm -rf /" });
+			strictEqual(hardBlocked.kind, "blocked");
+			strictEqual(yoloFix.openRequests.length, 0);
+
+			// 2. Outward bash command (`git push`) parks for operator approval at default autonomy.
+			const defaultFix = fixture({ stateDir: () => stateDir, cwd: workDir, autonomy: "default" });
+			let parked = false;
+			defaultFix.registry.onPermissionRequired((_call, _decision, meta) => {
+				parked = true;
+				defaultFix.registry.cancelParkedCall(meta.requestId, "denied");
+			});
+			const pushVerdict = await defaultFix.invoke({ action: "open", name: "push", command: "git push origin main" });
+			strictEqual(parked, true, "outward pane command must ask like bash");
+			strictEqual(pushVerdict.kind, "blocked");
+			strictEqual(defaultFix.openRequests.length, 0);
+
+			// 3. Read-only session derives readOnlyMainSandboxPolicy (readOnly: true), never a writable workspace.
+			const roState = join(root, "ro-state");
+			const roFix = fixture({ stateDir: () => roState, cwd: workDir, readOnly: true });
+			const roRes = await roFix.call({ action: "open", name: "inspect", command: "echo hi" });
+			strictEqual(roRes.kind, "ok");
+			const roRuns = paneRunSpecsDir(roState);
+			const roSpec = JSON.parse(readFileSync(join(roRuns, readdirSync(roRuns)[0] as string), "utf8")) as {
+				shellSandbox: { readOnly?: boolean; writableRoots: string[] };
+			};
+			strictEqual(roSpec.shellSandbox.readOnly, true);
+			strictEqual(roSpec.shellSandbox.writableRoots.includes(workDir), false);
+
+			// 4. safety.sandbox: "off" refuses command panes rather than running uncontained.
+			const offSettings: PancodeSettings = {
+				...DEFAULT_SETTINGS,
+				safety: { ...DEFAULT_SETTINGS.safety, sandbox: "off" },
+			};
+			const offFix = fixture({ stateDir: () => stateDir, cwd: workDir, settings: offSettings, autonomy: "yolo" });
+			match(
+				errorMessage(await offFix.call({ action: "open", name: "off", command: "echo hi" })),
+				/safety\.sandbox is off/,
+			);
+			strictEqual(offFix.openRequests.length, 0);
+
+			// 5. Missing sandbox backend fails closed.
+			const noBackend = fixture({
+				stateDir: () => stateDir,
+				cwd: workDir,
+				sandboxAvailable: false,
+				autonomy: "yolo",
+			});
+			match(errorMessage(await noBackend.call({ action: "open", name: "nb", command: "echo hi" })), /OS sandbox/);
+			strictEqual(noBackend.openRequests.length, 0);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses once/empty/unnamed/both, cleans up on host refusal, and sweeps stale specs", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-pane-refuse-"));
 		const stateDir = join(root, "state");
 		const workDir = join(root, "work");
 		mkdirSync(workDir, { recursive: true });
 		try {
-			const f = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
-				sandboxAvailability: () => bwrapAvailable,
-			});
+			const f = fixture({ stateDir: () => stateDir, cwd: workDir });
 			strictEqual((await f.panes.open({ command: "   ", name: "runner" })).status, "refused");
 			strictEqual((await f.panes.open({ command: "echo hi" })).status, "refused");
 			const onceRefused = await f.panes.open({ command: "echo hi", name: "runner", once: true });
@@ -777,24 +849,8 @@ describe("command pane runner (S4.1)", () => {
 			if (both.status === "refused") match(both.reason, /specify either command or view, not both/);
 			strictEqual(f.openRequests.length, 0);
 
-			// Fail closed when sandbox backend is unavailable and safety.sandbox !== "off".
-			const noBackend = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
-				sandboxAvailability: () => noSandbox,
-			});
-			const blocked = await noBackend.panes.open({ command: "echo hi", name: "runner" });
-			strictEqual(blocked.status, "refused");
-			if (blocked.status === "refused") match(blocked.reason, /OS sandbox/);
-			strictEqual(noBackend.openRequests.length, 0);
-
 			// Clean up spec on host refusal.
-			const refused = fixture({
-				stateDir: () => stateDir,
-				cwd: workDir,
-				sandboxAvailability: () => bwrapAvailable,
-				refuseReason: "no room for another pane",
-			});
+			const refused = fixture({ stateDir: () => stateDir, cwd: workDir, refuseReason: "no room for another pane" });
 			strictEqual((await refused.panes.open({ command: "echo hi", name: "runner" })).status, "refused");
 			const runsDir = paneRunSpecsDir(stateDir);
 			deepStrictEqual(existsSync(runsDir) ? readdirSync(runsDir) : [], []);
@@ -865,14 +921,21 @@ describe("command pane runner (S4.1)", () => {
 				strictEqual(existsSync(loose), true);
 			}
 
-			// 5. `pancode panes _run --help` prints help and exits 0 without touching files.
+			// 5. Missing shellSandbox in spec fails closed without spawning.
+			const noSandboxSpec = join(runsDir, `${randomUUID()}.json`);
+			writeFileSync(noSandboxSpec, JSON.stringify({ command: "exit 0", cwd: root }), { mode: 0o600 });
+			if (process.platform !== "win32") chmodSync(noSandboxSpec, 0o600);
+			strictEqual(await runPaneCommandRunner(["--state-dir", stateDir, noSandboxSpec]), 1);
+			strictEqual(existsSync(noSandboxSpec), false);
+
+			// 6. `pancode panes _run --help` prints help and exits 0 without touching files.
 			strictEqual(await runPanesCommand(["_run", "--help"]), 0);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("runs a real sandboxed spec through runPaneCommandRunner, propagating controlEnv, confining writes, and recording sandbox.launched", async () => {
+	it("runs a real sandboxed spec with only-tighten controlEnv, confining writes and deriving <uuid>.record.json", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-sandbox-run-"));
 		const stateDir = join(root, "state");
 		const workDir = join(root, "work");
@@ -883,14 +946,17 @@ describe("command pane runner (S4.1)", () => {
 		mkdirSync(workDir, { recursive: true });
 		mkdirSync(outsideDir, { recursive: true });
 		mkdirSync(factsDir, { recursive: true });
+		const prevCeiling = process.env[AUTONOMY_CEILING_ENV];
+		process.env[AUTONOMY_CEILING_ENV] = "default";
 		try {
 			const avail = sandboxAvailability();
+			if (!avail.available) return;
 			const id = randomUUID();
 			const specPath = join(runsDir, `${id}.json`);
 			const recordPath = join(runsDir, `${id}.record.json`);
 			const outFile = join(workDir, "probe.txt");
 			const escapedFile = join(outsideDir, "escaped.txt");
-			const policy = avail.available ? mainSandboxPolicy({ workspace: workDir, scratchRoots: [] }) : undefined;
+			const policy = mainSandboxPolicy({ workspace: workDir, scratchRoots: [] });
 			const cmd = [
 				`printf '%s|%s|%s|%s|%s\\n' "$PANCODE_AUTONOMY_CEILING" "$PANCODE_YOLO_CONFINEMENT" "$PANCODE_EXTENSION_RUN_DEPTH" "$PANCODE_BOARD_FACTS" "$PANCODE_STATE_DIR" > "${outFile}"`,
 				`touch "${escapedFile}" 2>/dev/null || true`,
@@ -901,14 +967,14 @@ describe("command pane runner (S4.1)", () => {
 				JSON.stringify({
 					command: cmd,
 					cwd: workDir,
-					recordPath,
 					controlEnv: {
-						PANCODE_AUTONOMY_CEILING: "default",
+						// Spec carries yolo, which must NOT weaken inherited default ceiling.
+						PANCODE_AUTONOMY_CEILING: "yolo",
 						PANCODE_YOLO_CONFINEMENT: "contained",
 						PANCODE_EXTENSION_RUN_DEPTH: "1",
 						PANCODE_BOARD_FACTS: factsDir,
 					},
-					...(policy !== undefined ? { shellSandbox: serializeMainSandboxPolicy(policy) } : {}),
+					shellSandbox: serializeMainSandboxPolicy(policy),
 				}),
 				{ mode: 0o600 },
 			);
@@ -918,32 +984,25 @@ describe("command pane runner (S4.1)", () => {
 			strictEqual(code, 7);
 			strictEqual(existsSync(specPath), false);
 			strictEqual(readFileSync(outFile, "utf8").trim(), `default|contained|1|${factsDir}|${stateDir}`);
-			if (avail.available) {
-				strictEqual(existsSync(escapedFile), false);
-				strictEqual(existsSync(recordPath), true);
-				const rec = JSON.parse(readFileSync(recordPath, "utf8")) as {
-					confinement: string;
-					outcome: string;
-					exitCode: number;
-				};
-				strictEqual(rec.confinement, "sandboxed");
-				strictEqual(rec.outcome, "ran");
-				strictEqual(rec.exitCode, 7);
-			}
+			strictEqual(existsSync(escapedFile), false);
+			strictEqual(existsSync(recordPath), true);
+			const rec = JSON.parse(readFileSync(recordPath, "utf8")) as {
+				confinement: string;
+				outcome: string;
+				exitCode: number;
+			};
+			strictEqual(rec.confinement, "sandboxed");
+			strictEqual(rec.outcome, "ran");
+			strictEqual(rec.exitCode, 7);
 		} finally {
+			if (prevCeiling === undefined) delete process.env[AUTONOMY_CEILING_ENV];
+			else process.env[AUTONOMY_CEILING_ENV] = prevCeiling;
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });
 
 describe("command pane output wait (S4.2)", () => {
-	const bwrapAvailable: SandboxAvailability = {
-		available: true,
-		backend: "bwrap",
-		executable: "/usr/bin/bwrap",
-		reason: null,
-	};
-
 	it("waits with match or regex, masks env secrets in both matchedLine and body, and wraps with UNTRUSTED_CONTENT_BANNER", async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-"));
 		const prevSecret = process.env.PANCODE_WAIT_TEST_API_KEY;
@@ -952,7 +1011,6 @@ describe("command pane output wait (S4.2)", () => {
 		try {
 			const f = fixture({
 				stateDir: () => stateDir,
-				sandboxAvailability: () => bwrapAvailable,
 				waitForPaneOutput: async (_paneId, req) => ({
 					status: "matched",
 					matchedLine: `listening on :3000 token=${secretValue}`,
@@ -960,8 +1018,7 @@ describe("command pane output wait (S4.2)", () => {
 					truncated: req.regex === true,
 				}),
 			});
-			const opened = await f.panes.open({ command: "node server.js", name: "server" });
-			strictEqual(opened.status, "opened");
+			strictEqual((await f.call({ action: "open", command: "node server.js", name: "server" })).kind, "ok");
 
 			const byMatch = await f.call({
 				action: "wait",
@@ -1018,7 +1075,6 @@ describe("command pane output wait (S4.2)", () => {
 			let seenSignal: AbortSignal | undefined;
 			const f = fixture({
 				stateDir: () => stateDir,
-				sandboxAvailability: () => bwrapAvailable,
 				exited: [{ name: "done-job", kind: "command", tabName: "main" }],
 				waitForPaneOutput: async (_paneId, req) => {
 					seenSignal = req.signal;
@@ -1077,7 +1133,7 @@ describe("command pane output wait (S4.2)", () => {
 	it("explains that action=wait on a command pane without match or regex requires match or regex", async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-req-"));
 		try {
-			const f = fixture({ stateDir: () => stateDir, sandboxAvailability: () => bwrapAvailable });
+			const f = fixture({ stateDir: () => stateDir });
 			strictEqual((await f.panes.open({ command: "npm test", name: "tests" })).status, "opened");
 			strictEqual(
 				errorMessage(await f.call({ action: "wait", target: "tests" })),

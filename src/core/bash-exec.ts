@@ -114,6 +114,8 @@ interface RunBashCommandOptions {
 	idleMs?: number;
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
 	resourceLimits?: ResourceLimits;
+	/** `"pipe"` (default) captures stdout/stderr; `"inherit"` attaches directly to the host terminal. */
+	stdio?: "pipe" | "inherit";
 }
 
 type BashOutputListener = (target: "stdout" | "stderr", text: string) => void;
@@ -448,15 +450,6 @@ async function bashSpawnPlan(): Promise<BashSpawnPlan> {
 	// the capture still flow through; the PanCode control keys are re-stripped
 	// last so they never reach the child from either source.
 	const merged = { ...process.env, ...captured };
-	for (const key of [
-		"PANCODE_HOME",
-		"PANCODE_CONFIG_DIR",
-		"PANCODE_DATA_DIR",
-		"PANCODE_STATE_DIR",
-		"PANCODE_CACHE_DIR",
-	] as const) {
-		if (process.env[key] !== undefined) merged[key] = process.env[key];
-	}
 	return { mode: "-c", env: buildToolEnv(merged), source: baseToolEnv(merged) };
 }
 
@@ -752,27 +745,109 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
-export interface RunPaneBashCommandOptions {
-	cwd: string;
-	shellSandbox?: MainSandboxPolicy;
-	resourceLimits?: ResourceLimits;
+type ReadyContainedLaunch = Extract<ReturnType<typeof planContainedLaunch>, { kind: "ready" }>;
+
+function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | undefined): Promise<BashCommandResult> {
+	return new Promise<BashCommandResult>((deliver) => {
+		let settled = false;
+		const child = spawn(contained.spawnFile, contained.spawnArgs, {
+			...(cwd === undefined ? {} : { cwd }),
+			env: contained.spawnEnv,
+			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
+		});
+		contained.attach(child);
+
+		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
+		for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+			const handler = (): void => {
+				contained.sampleEgressListeners();
+				if (child.pid !== undefined && contained.sandboxed && signalSandboxPayload(child.pid, sig)) return;
+				try {
+					child.kill(sig);
+				} catch {
+					// Child already exited.
+				}
+			};
+			signalHandlers.push([sig, handler]);
+			process.on(sig, handler);
+		}
+		const cleanup = (): void => {
+			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
+			contained.closeEgress();
+		};
+		const deliverPrinted = (final: BashCommandResult): void => {
+			if (final.stderr !== "") process.stderr.write(`${final.stderr}\n`);
+			else if (final.resourceNote !== undefined) process.stderr.write(`${final.resourceNote}\n`);
+			deliver(final);
+		};
+
+		child.once("error", (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			const scopedFailure = contained.scopedSpawnError(error.message, notSpawnedResult);
+			if (scopedFailure !== null) {
+				deliverPrinted(scopedFailure);
+				return;
+			}
+			contained.settleAndDeliver(
+				{
+					error: error as NodeJS.ErrnoException,
+					stdout: "",
+					stderr: error.message,
+					exitCode: null,
+					signal: null,
+					aborted: false,
+					timedOut: false,
+					outputCapped: false,
+					outputBytes: Buffer.byteLength(error.message, "utf8"),
+				},
+				{ outcome: "launch-failed", exitCode: null },
+				notSpawnedResult,
+				deliverPrinted,
+			);
+		});
+
+		child.once("exit", (code, signalName) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			const error =
+				code === 0 && signalName === null
+					? null
+					: ({
+							name: "Error",
+							message: signalName ? `command terminated by ${signalName}` : `command exited with code ${code ?? "?"}`,
+							code: code ?? undefined,
+							signal: signalName ?? undefined,
+						} as NodeJS.ErrnoException);
+			contained.settleAndDeliver(
+				{
+					error,
+					stdout: "",
+					stderr: "",
+					exitCode: code,
+					signal: signalName,
+					aborted: false,
+					timedOut: false,
+					outputCapped: false,
+					outputBytes: 0,
+				},
+				{ outcome: "ran", exitCode: code },
+				notSpawnedResult,
+				deliverPrinted,
+			);
+		});
+	});
 }
 
-export interface PaneBashCommandResult {
-	exitCode: number;
-	sandbox?: SandboxLaunchRecord;
-}
-
-async function planBashLaunch(
-	command: string,
-	options: Pick<RunBashCommandOptions, "cwd" | "shellSandbox" | "resourceLimits" | "launchLabel">,
-) {
+export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
-		return {
-			kind: "refused" as const,
-			message: "no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
-		};
+		const message =
+			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)";
+		if (options.stdio === "inherit") process.stderr.write(`${message}\n`);
+		return notSpawnedResult(message);
 	}
 	const plan = await bashSpawnPlan();
 	const cwd = options.cwd ?? process.cwd();
@@ -780,7 +855,7 @@ async function planBashLaunch(
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
 	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", plan.mode, command];
-	return planContainedLaunch({
+	const contained = planContainedLaunch({
 		argv: shellArgv,
 		cwd,
 		defaultLabel: "shell",
@@ -804,118 +879,15 @@ async function planBashLaunch(
 			return attribution.env;
 		},
 	});
-}
-
-/**
- * Run a bash command directly attached to inherited stdio inside a terminal pane,
- * reusing the same sandbox, egress bridge, resource scope, and env-scrubbing plan
- * as {@link runBashCommand}. Returns the process exit code and any sandbox launch record.
- */
-export async function runPaneBashCommand(
-	command: string,
-	options: RunPaneBashCommandOptions,
-): Promise<PaneBashCommandResult> {
-	const contained = await planBashLaunch(command, options);
 	if (contained.kind === "refused") {
-		process.stderr.write(`${contained.message}\n`);
-		return {
-			exitCode: 1,
-			...("sandbox" in contained && contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
-		};
-	}
-	return new Promise<PaneBashCommandResult>((resolve) => {
-		let settled = false;
-		const child = spawn(contained.spawnFile, contained.spawnArgs, {
-			cwd: options.cwd,
-			env: contained.spawnEnv,
-			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
-		});
-		contained.attach(child);
-
-		const forwardedSignals: ReadonlyArray<NodeJS.Signals> = ["SIGINT", "SIGTERM", "SIGHUP"];
-		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
-		for (const sig of forwardedSignals) {
-			const handler = (): void => {
-				contained.sampleEgressListeners();
-				if (child.pid !== undefined && contained.sandboxed && signalSandboxPayload(child.pid, sig)) return;
-				try {
-					child.kill(sig);
-				} catch {
-					// Child already exited.
-				}
-			};
-			signalHandlers.push([sig, handler]);
-			process.on(sig, handler);
-		}
-		const cleanup = (): void => {
-			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
-			contained.closeEgress();
-		};
-		interface PaneBashSettlement {
-			exitCode: number;
-			stdout: string;
-			stderr: string;
-			sandbox?: SandboxLaunchRecord;
-			resourceNote?: string;
-		}
-		const failureResult = (message: string): PaneBashSettlement => ({ exitCode: 1, stdout: "", stderr: message });
-
-		child.once("error", (error) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			const scopedFailure = contained.scopedSpawnError(error.message, failureResult);
-			if (scopedFailure !== null) {
-				process.stderr.write(`${scopedFailure.stderr}\n`);
-				resolve({
-					exitCode: 1,
-					...(scopedFailure.sandbox !== undefined ? { sandbox: scopedFailure.sandbox } : {}),
-				});
-				return;
-			}
-			process.stderr.write(`${error.message}\n`);
-			contained.settleAndDeliver(
-				failureResult(error.message),
-				{ outcome: "launch-failed", exitCode: null },
-				failureResult,
-				(final) => {
-					resolve({
-						exitCode: final.exitCode,
-						...(final.sandbox !== undefined ? { sandbox: final.sandbox } : {}),
-					});
-				},
-			);
-		});
-
-		child.once("exit", (code, signalName) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			const exitCode = code ?? (signalName !== null ? 128 + (osConstants.signals[signalName] ?? 0) : 1);
-			contained.settleAndDeliver<PaneBashSettlement>(
-				{ exitCode, stdout: "", stderr: "" },
-				{ outcome: "ran", exitCode: code },
-				failureResult,
-				(final) => {
-					if (final.stderr !== "") process.stderr.write(`${final.stderr}\n`);
-					else if (final.resourceNote !== undefined) process.stderr.write(`${final.resourceNote}\n`);
-					resolve({
-						exitCode: final.exitCode,
-						...(final.sandbox !== undefined ? { sandbox: final.sandbox } : {}),
-					});
-				},
-			);
-		});
-	});
-}
-
-export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
-	const contained = await planBashLaunch(command, options);
-	if (contained.kind === "refused") {
+		if (options.stdio === "inherit") process.stderr.write(`${contained.message}\n`);
 		return {
 			...notSpawnedResult(contained.message),
-			...("sandbox" in contained && contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
+			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
+	}
+	if (options.stdio === "inherit") {
+		return runInheritBashChild(contained, options.cwd);
 	}
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? 300_000);

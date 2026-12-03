@@ -77,6 +77,10 @@ function bashResultMayHaveWritten(preparedArgs: Record<string, unknown>, result:
 	}
 }
 
+function isPaneCommandCall(spec: ToolSpec, call: ClassifierCall): boolean {
+	return spec.name === ToolNames.Panes && call.args?.action === "open" && typeof call.args.command === "string";
+}
+
 /** Tools whose completion may have written in the workspace, so the cached secret-mask scan is renewed. */
 const WORKSPACE_WRITING_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Write,
@@ -425,7 +429,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				notifyBodyStart(options);
 				const result = await spec.run(preparedArgs, executionOptions);
 				if (
-					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
+					(WORKSPACE_WRITING_TOOLS.has(spec.name) || isPaneCommandCall(spec, call)) &&
 					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
 				)
 					invalidateWorkspaceSecretScans();
