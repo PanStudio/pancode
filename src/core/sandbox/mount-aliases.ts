@@ -147,8 +147,12 @@ export function withMountAliases(
 		seen.add(alias.path);
 		try {
 			// bwrap cannot create a mount point on the read-only root, so only
-			// existing aliases are masked, each by what it is.
-			const kind = statSync(alias.path).isDirectory() ? "directory" : "file";
+			// existing aliases are masked, each by what it is. An unlinked
+			// directory bind-mount (nlink === 0, `//deleted` in mountinfo) is
+			// empty and the kernel refuses mount(tmpfs) on it with ENOENT.
+			const stat = statSync(alias.path);
+			if (stat.isDirectory() && stat.nlink === 0) continue;
+			const kind = stat.isDirectory() ? "directory" : "file";
 			result.push({ path: alias.path, kind });
 			if (kind === "directory") hiddenBy.push(alias.path);
 		} catch {
