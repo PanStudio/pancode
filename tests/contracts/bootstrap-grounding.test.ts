@@ -3,12 +3,17 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, it, mock } from "node:test";
 import { modelBootstrapGenerate } from "../../src/cli/bootstrap-generate.js";
 import { type InitCommandIo, runInitCommand } from "../../src/cli/init.js";
 import { runBootstrap } from "../../src/domains/context/bootstrap.js";
-import type { BootstrapRunTelemetry } from "../../src/domains/context/bootstrap-types.js";
+import type {
+	BootstrapRunTelemetry,
+	BootstrapStructuredOutput,
+	HandbookLedgerEntry,
+	RunBootstrapInput,
+} from "../../src/domains/context/bootstrap-types.js";
 import { fitGeneratedHandbook } from "../../src/domains/context/handbook-budget.js";
 import { readHandbookFreshness } from "../../src/domains/context/handbook-ledger.js";
 import {
@@ -31,22 +36,78 @@ let cwd: string;
 beforeEach(async () => {
 	isolated = await isolatePancodeEnv("pancode-bootstrap-grounding-");
 	cwd = join(isolated.dir, "repo");
-	mkdirSync(join(cwd, "src", "widgets"), { recursive: true });
-	mkdirSync(join(cwd, ".github", "workflows"), { recursive: true });
-	writeFileSync(
-		join(cwd, "package.json"),
-		JSON.stringify({ name: "harbor", type: "module", scripts: { check: "node scripts/check.js", test: "node --test" } }),
-	);
-	writeFileSync(join(cwd, "CONTRIBUTING.md"), "Run the drift checks before review.\n");
-	writeFileSync(join(cwd, ".github", "workflows", "ci.yml"), "jobs:\n  build:\n    name: ci (22)\n");
-	writeFileSync(
-		join(cwd, "src", "widgets", "render.ts"),
-		"export function renderWidget(): string {\n\treturn 'w';\n}\n",
-	);
-	writeFileSync(join(cwd, "src", "index.ts"), "export { renderWidget } from './widgets/render.js';\n");
+	widgetScripts({ check: "node scripts/check.js", test: "node --test" });
+	writeRepo("CONTRIBUTING.md", "Run the drift checks before review.\n");
+	writeRepo(".github/workflows/ci.yml", "jobs:\n  build:\n    name: ci (22)\n");
+	writeRepo("src/widgets/render.ts", "export function renderWidget(): string {\n\treturn 'w';\n}\n");
+	writeRepo("src/index.ts", "export { renderWidget } from './widgets/render.js';\n");
 });
 
 afterEach(() => isolated.restore());
+
+function widgetScripts(scripts: Record<string, string>) {
+	writeRepo("package.json", JSON.stringify({ name: "harbor", type: "module", scripts }));
+}
+
+function writeRepo(path: string, ...lines: string[]) {
+	const file = join(cwd, path);
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, lines.join("\n"));
+}
+
+const rulesHandbook = (...lines: string[]) => ["# harbor", "", "## Rules", "", ...lines, ""].join("\n");
+const handbookPath = () => join(cwd, "PANCODE.md");
+const readHandbook = () => readFileSync(handbookPath(), "utf8");
+
+function section(title: string, ...lines: string[]) {
+	return { title, body: lines.join("\n") };
+}
+
+function widgetDraft(rules: Partial<BootstrapStructuredOutput>): BootstrapStructuredOutput {
+	return { projectName: "harbor", identity: "A widget renderer.", invariants: [], conventions: [], ...rules };
+}
+
+async function generateHandbook(
+	rules: Partial<BootstrapStructuredOutput>,
+	options: Pick<RunBootstrapInput, "rewritePancodeMd" | "applyPancodeMd"> = {},
+) {
+	const result = await runBootstrap({
+		cwd,
+		...options,
+		generate: async (input) => {
+			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
+			return widgetDraft(rules);
+		},
+	});
+	ok(result);
+	return readHandbook();
+}
+
+function writePreviousHandbook(invariants: string[], docs: string[] = []) {
+	const lines = [
+		"# harbor",
+		"",
+		"A widget renderer.",
+		"",
+		"## Hard invariants",
+		"",
+		...invariants.map((rule, i) => `${i + 1}. ${rule}`),
+	];
+	if (docs.length) lines.push("", "## Docs and prose", "", ...docs);
+	writeFileSync(handbookPath(), [...lines, ""].join("\n"));
+}
+
+function writeAuthoredHandbook(rules: Partial<BootstrapStructuredOutput>) {
+	writeFileSync(handbookPath(), serializePancodeMd(widgetDraft(rules)));
+}
+
+const rewriteHandbook = (rules: Partial<BootstrapStructuredOutput>) =>
+	generateHandbook(rules, { rewritePancodeMd: true });
+
+function hardInvariants(handbook: string) {
+	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
+	return [...hard.matchAll(/^\d+\. (.+)$/gm)].map((match) => match[1]);
+}
 
 /** The Docs and prose rules of a generated handbook. */
 function docsRules(handbook: string): string {
@@ -54,43 +115,30 @@ function docsRules(handbook: string): string {
 }
 
 it("keeps model rules that cite real files, strings, globs and symbols, and drops invented ones", async () => {
-	mkdirSync(join(cwd, "docs", "guide"), { recursive: true });
-	writeFileSync(join(cwd, "docs", "index.md"), "# Docs\n");
-	writeFileSync(join(cwd, "docs", "guide", "setup.md"), "# Setup\n");
-	const result = await runBootstrap({
-		cwd,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [
-					"Keep the `ci (22)` job name; branch protection keys on it.",
-					"Never ship `src/missing-module.ts`; it holds credentials.",
-					"Pin every action in `.github/workflows/ci.yml` to a commit.",
-				],
-				conventions: [
-					"Follow `CONTRIBUTING.md` before review.",
-					"Code under `src/widgets/**` renders through `renderWidget()`.",
-					"Every relative link in `docs/*.md` must resolve.",
-					"Every relative link in `docs/**/*.md` must resolve.",
-					"Each `src/widgets/*.ts` module exports one renderer.",
-				],
-				sections: [
-					{
-						title: "Change recipes",
-						body: [
-							"- A new widget needs an export from `src/index.ts` and a check with `npm run check`.",
-							"  - The export lives in `src/index.ts` beside `renderWidget()`.",
-							"- Release with `npm run deploy` after tagging.",
-						].join("\n"),
-					},
-				],
-			};
-		},
+	writeRepo("docs/index.md", "# Docs\n");
+	writeRepo("docs/guide/setup.md", "# Setup\n");
+	const handbook = await generateHandbook({
+		invariants: [
+			"Keep the `ci (22)` job name; branch protection keys on it.",
+			"Never ship `src/missing-module.ts`; it holds credentials.",
+			"Pin every action in `.github/workflows/ci.yml` to a commit.",
+		],
+		conventions: [
+			"Follow `CONTRIBUTING.md` before review.",
+			"Code under `src/widgets/**` renders through `renderWidget()`.",
+			"Every relative link in `docs/*.md` must resolve.",
+			"Every relative link in `docs/**/*.md` must resolve.",
+			"Each `src/widgets/*.ts` module exports one renderer.",
+		],
+		sections: [
+			section(
+				"Change recipes",
+				"- A new widget needs an export from `src/index.ts` and a check with `npm run check`.",
+				"  - The export lives in `src/index.ts` beside `renderWidget()`.",
+				"- Release with `npm run deploy` after tagging.",
+			),
+		],
 	});
-	ok(result);
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes("`ci (22)`"), handbook);
 	ok(handbook.includes("`CONTRIBUTING.md`"), handbook);
 	ok(handbook.includes("`src/widgets/**`"), handbook);
@@ -105,60 +153,33 @@ it("keeps model rules that cite real files, strings, globs and symbols, and drop
 });
 
 it("keeps a reviewer requirement its cited policy states, marks one its file does not state, and cuts workflow citations", async () => {
-	writeFileSync(
-		join(cwd, ".github", "workflows", "release.yml"),
+	writeRepo(
+		".github/workflows/release.yml",
 		"jobs:\n  publish:\n    environment: release\n    steps:\n      - name: Present the approval receipt\n",
 	);
-	writeFileSync(join(cwd, "CONTRIBUTING.md"), "The `release` environment needs the owner as required reviewer.\n");
-	mkdirSync(join(cwd, "docs"));
-	writeFileSync(join(cwd, "docs", "release.md"), "Tag from main, then publish.\n");
+	writeRepo("CONTRIBUTING.md", "The `release` environment needs the owner as required reviewer.\n");
+	writeRepo("docs/release.md", "Tag from main, then publish.\n");
 	const carried = "Never push a release tag by hand: `CONTRIBUTING.md` documents the release.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			`1. ${carried} The publish job lives in \`.github/workflows/release.yml\`.`,
-			"",
-		].join("\n"),
-	);
+	writePreviousHandbook([`${carried} The publish job lives in \`.github/workflows/release.yml\`.`]);
 	const approval =
 		"- The publish job needs the protected `release` environment with owner approval (`CONTRIBUTING.md`, `.github/workflows/release.yml`).";
-	writeFileSync(
-		join(cwd, ".github", "branch-protection.json"),
+	writeRepo(
+		".github/branch-protection.json",
 		JSON.stringify({ required_pull_request_reviews: { required_approving_review_count: 1 } }),
 	);
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: [
-					{
-						title: "Git and release",
-						body: [
-							"- The `release` environment in `.github/workflows/release.yml` requires the owner as reviewer. Keep the `ci (22)` job name in `.github/workflows/ci.yml`.",
-							"- `.github/branch-protection.json` requires a reviewer before merging.",
-							"- Follow `CONTRIBUTING.md` before review.",
-							"- `docs/release.md` requires the owner as reviewer before publishing. Tag from `main` first.",
-							approval,
-							"- Owner approval of the `release` environment gates the publish job in `.github/workflows/release.yml`.",
-						].join("\n"),
-					},
-				],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		sections: [
+			section(
+				"Git and release",
+				"- The `release` environment in `.github/workflows/release.yml` requires the owner as reviewer. Keep the `ci (22)` job name in `.github/workflows/ci.yml`.",
+				"- `.github/branch-protection.json` requires a reviewer before merging.",
+				"- Follow `CONTRIBUTING.md` before review.",
+				"- `docs/release.md` requires the owner as reviewer before publishing. Tag from `main` first.",
+				approval,
+				"- Owner approval of the `release` environment gates the publish job in `.github/workflows/release.yml`.",
+			),
+		],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes(`1. ${carried}\n`), handbook);
 	ok(handbook.includes("- `.github/branch-protection.json` requires a reviewer before merging.\n"), handbook);
 	ok(handbook.includes("- Follow `CONTRIBUTING.md` before review."), handbook);
@@ -180,39 +201,24 @@ it("keeps a reviewer requirement its cited policy states, marks one its file doe
 it("cuts every sentence of a model line that names CI, and only the CI clauses of a carried invariant", async () => {
 	const carried =
 		"Never commit a path `.gitignore` excludes: the tracked-ignored check in `scripts/check.js` fails CI. Run `npm run check` before pushing.";
-	mkdirSync(join(cwd, "scripts"));
-	writeFileSync(join(cwd, ".gitignore"), "dist/\n");
-	writeFileSync(join(cwd, "scripts", "check.js"), 'fail("tracked-ignored", "a tracked path is gitignored");\n');
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		["# harbor", "", "A widget renderer.", "", "## Hard invariants", "", `1. ${carried}`, ""].join("\n"),
-	);
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [
-					carried,
-					"Export every widget from `src/index.ts`; `npm run check` is enforced in CI.",
-					"CI enforces `scripts/check.js` on every push.",
-					"CI will reject a change that breaks `scripts/check.js`.",
-					"Keep `src/index.ts` exporting `renderWidget()`. `npm run check` is gated by continuous integration.",
-				],
-				conventions: [],
-				sections: [
-					{
-						title: "Change recipes",
-						body: "- Editing `src/widgets/render.ts`: rerun `npm run check`. It fails on CI on drift.",
-					},
-				],
-			};
-		},
+	writeRepo(".gitignore", "dist/\n");
+	writeRepo("scripts/check.js", 'fail("tracked-ignored", "a tracked path is gitignored");\n');
+	writePreviousHandbook([carried]);
+	const handbook = await rewriteHandbook({
+		invariants: [
+			carried,
+			"Export every widget from `src/index.ts`; `npm run check` is enforced in CI.",
+			"CI enforces `scripts/check.js` on every push.",
+			"CI will reject a change that breaks `scripts/check.js`.",
+			"Keep `src/index.ts` exporting `renderWidget()`. `npm run check` is gated by continuous integration.",
+		],
+		sections: [
+			{
+				title: "Change recipes",
+				body: "- Editing `src/widgets/render.ts`: rerun `npm run check`. It fails on CI on drift.",
+			},
+		],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes("1. Never commit a path `.gitignore` excludes. Run `npm run check` before pushing.\n"), handbook);
 	strictEqual(handbook.split("Run `npm run check` before pushing.").length, 2, handbook);
 	ok(handbook.includes("2. Keep `src/index.ts` exporting `renderWidget()`.\n"), handbook);
@@ -226,31 +232,12 @@ it("cuts every sentence of a model line that names CI, and only the CI clauses o
 it("drops a model rule that repeats a carried rule's leading clause", async () => {
 	// Under 40 characters, so the final fit's clause test does not apply and only the carried keys catch it.
 	const carried = "Keep `renderWidget()` exported: `src/widgets/render.ts` defines it.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		["# harbor", "", "A widget renderer.", "", "## Hard invariants", "", `1. ${carried}`, ""].join("\n"),
-	);
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: ["Keep `renderWidget()` exported."],
-				conventions: [],
-				sections: [],
-			};
-		},
+	writePreviousHandbook([carried]);
+	const handbook = await rewriteHandbook({
+		invariants: ["Keep `renderWidget()` exported."],
+		sections: [],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
-	deepStrictEqual(
-		[...hard.matchAll(/^\d+\. (.+)$/gm)].map((match) => match[1]),
-		[carried],
-		handbook,
-	);
+	deepStrictEqual(hardInvariants(handbook), [carried], handbook);
 });
 
 it("drops a model rule that a protected rule states as the clause before its colon", () => {
@@ -269,40 +256,30 @@ it("drops a model rule that a protected rule states as the clause before its col
 });
 
 it("marks a module a rule calls preloaded when no plain node script preloads it", async () => {
-	mkdirSync(join(cwd, "tests", "harness"), { recursive: true });
-	mkdirSync(join(cwd, "scripts"));
-	writeFileSync(
-		join(cwd, "package.json"),
-		JSON.stringify({
-			name: "harbor",
-			type: "module",
-			scripts: {
-				"test:file": "node --import tsx --import ./tests/harness/tmp-root.ts --test",
-				test: "node scripts/run-tests.mjs",
-				echo: "echo node --import ./tests/harness/echoed.ts",
-				after: "node scripts/run-tests.mjs --import ./tests/harness/after.ts",
-				"test:web": "cd apps/web && node --import ./tests/harness/no-network.ts --test",
-				syntax: "node --check --import ./tests/harness/checked.ts scripts/run-tests.mjs",
-				unknown: "node --pancode-review-unknown-flag --import ./tests/harness/unknown.ts --test",
-				invalid: "node --disable-proto=invalid --import ./tests/harness/invalid.ts --test",
-				serial: "node --test-concurrency=0 --import ./tests/harness/serial.ts --test",
-				"test:pool": "node --test-concurrency=2 --import ./tests/harness/pooled.ts --test",
-			},
-		}),
-	);
-	writeFileSync(join(cwd, "tests", "harness", "tmp-root.ts"), "export const root = process.env.TMPDIR;\n");
-	writeFileSync(join(cwd, "tests", "harness", "scratch-env.ts"), "export function isolateEnv(): void {}\n");
+	widgetScripts({
+		"test:file": "node --import tsx --import ./tests/harness/tmp-root.ts --test",
+		test: "node scripts/run-tests.mjs",
+		echo: "echo node --import ./tests/harness/echoed.ts",
+		after: "node scripts/run-tests.mjs --import ./tests/harness/after.ts",
+		"test:web": "cd apps/web && node --import ./tests/harness/no-network.ts --test",
+		syntax: "node --check --import ./tests/harness/checked.ts scripts/run-tests.mjs",
+		unknown: "node --pancode-review-unknown-flag --import ./tests/harness/unknown.ts --test",
+		invalid: "node --disable-proto=invalid --import ./tests/harness/invalid.ts --test",
+		serial: "node --test-concurrency=0 --import ./tests/harness/serial.ts --test",
+		"test:pool": "node --test-concurrency=2 --import ./tests/harness/pooled.ts --test",
+	});
+	writeRepo("tests/harness/tmp-root.ts", "export const root = process.env.TMPDIR;\n");
+	writeRepo("tests/harness/scratch-env.ts", "export function isolateEnv(): void {}\n");
 	for (const name of ["echoed", "after", "no-network", "checked", "unknown", "invalid", "serial", "pooled"])
-		writeFileSync(join(cwd, "tests", "harness", `${name}.ts`), `export const ${name.replace("-", "")} = true;\n`);
+		writeRepo(`tests/harness/${name}.ts`, `export const ${name.replace("-", "")} = true;\n`);
 	const spawn = '["--import", "./tests/harness/tmp-root.ts", "--test"]';
-	writeFileSync(join(cwd, "scripts", "run-tests.mjs"), `spawn(process.execPath, ${spawn});\n`);
-	writeFileSync(join(cwd, "scripts", "spawn-tests.mjs"), `spawn(process.execPath, ${spawn});\n`);
-	mkdirSync(join(cwd, "apps", "web", "tests", "harness"), { recursive: true });
-	writeFileSync(
-		join(cwd, "apps", "web", "package.json"),
+	writeRepo("scripts/run-tests.mjs", `spawn(process.execPath, ${spawn});\n`);
+	writeRepo("scripts/spawn-tests.mjs", `spawn(process.execPath, ${spawn});\n`);
+	writeRepo(
+		"apps/web/package.json",
 		JSON.stringify({ name: "web", scripts: { test: "node --import ./tests/harness/no-network.ts --test" } }),
 	);
-	writeFileSync(join(cwd, "apps", "web", "tests", "harness", "no-network.ts"), "export const offline = true;\n");
+	writeRepo("apps/web/tests/harness/no-network.ts", "export const offline = true;\n");
 	const workspace = "Web app tests preload `apps/web/tests/harness/no-network.ts` to block the network.";
 	const claim =
 		"The `test:file` script in `package.json` preloads `tests/harness/tmp-root.ts` and `tests/harness/scratch-env.ts` for isolation.";
@@ -319,21 +296,11 @@ it("marks a module a rule calls preloaded when no plain node script preloads it"
 		"tests/harness/invalid.ts": "Prototype guards preload `tests/harness/invalid.ts`.",
 		"tests/harness/serial.ts": "Serial suites preload `tests/harness/serial.ts`.",
 	};
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [claim, ...Object.values(uncertain)],
-				conventions: [launcher, workspace, pooled],
-				sections: [],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		invariants: [claim, ...Object.values(uncertain)],
+		conventions: [launcher, workspace, pooled],
+		sections: [],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	// No script names `scratch-env.ts`, so the claim is refuted outright and dropped rather than marked.
 	ok(!handbook.includes("tests/harness/scratch-env.ts"), handbook);
 	ok(handbook.includes(launcher), handbook);
@@ -347,36 +314,22 @@ it("marks a module a rule calls preloaded when no plain node script preloads it"
 });
 
 it("lists a checker rule a kept rule shares citations with but does not state", async () => {
-	mkdirSync(join(cwd, "tests", "boundaries"), { recursive: true });
-	writeFileSync(
-		join(cwd, "tests", "boundaries", "check-totals.ts"),
-		[
-			"/**",
-			" * 1. src/widgets/** sums no token or cost field, except the functions TOTAL_EXEMPTIONS names.",
-			" */",
-			"export const TOTAL_EXEMPTIONS: string[] = [];",
-			"export function runTotalsCheck(): string[] {",
-			'\treturn ["rule1: a widget sums a token field"];',
-			"}",
-			"",
-		].join("\n"),
+	writeRepo(
+		"tests/boundaries/check-totals.ts",
+		"/**",
+		" * 1. src/widgets/** sums no token or cost field, except the functions TOTAL_EXEMPTIONS names.",
+		" */",
+		"export const TOTAL_EXEMPTIONS: string[] = [];",
+		"export function runTotalsCheck(): string[] {",
+		'\treturn ["rule1: a widget sums a token field"];',
+		"}",
+		"",
 	);
 	const gotcha =
 		"- `TOTAL_EXEMPTIONS` in `tests/boundaries/check-totals.ts` only shrinks: remove a stale exemption rather than add one.";
-	await runBootstrap({
-		cwd,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: [{ title: "Gotchas", body: gotcha }],
-			};
-		},
+	const handbook = await generateHandbook({
+		sections: [{ title: "Gotchas", body: gotcha }],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes(`${gotcha}\n`), handbook);
 	ok(
 		/sums no token or cost field, except .+ Checked as `rule1` by `tests\/boundaries\/check-totals\.ts`\./.test(handbook),
@@ -385,60 +338,30 @@ it("lists a checker rule a kept rule shares citations with but does not state", 
 });
 
 it("carries every previous hard invariant, less its CI clauses, while its citations still exist", async () => {
-	mkdirSync(join(cwd, "scripts"));
-	writeFileSync(
-		join(cwd, "package.json"),
-		JSON.stringify({
-			name: "harbor",
-			type: "module",
-			scripts: {
-				check: "node scripts/check.js",
-				prepublishOnly: "node -e \"throw new Error('publish from the release job')\"",
-			},
-		}),
-	);
-	writeFileSync(join(cwd, "scripts", "check.js"), 'fail("case-portable-paths", "paths differ only by case");\n');
+	widgetScripts({
+		check: "node scripts/check.js",
+		prepublishOnly: "node -e \"throw new Error('publish from the release job')\"",
+	});
+	writeRepo("scripts/check.js", 'fail("case-portable-paths", "paths differ only by case");\n');
 	const kept = [
 		"Do not add paths that differ only by case: they collide on case-insensitive filesystems; Linux CI never sees it, so the case-portable-paths check in `scripts/check.js` is the only guard.",
 		// Policy only `CONTRIBUTING.md` states, which no check enforces.
 		"Never move a published tag or republish different bytes: release artifacts are immutable (`CONTRIBUTING.md`).",
 		"Never publish from a workstation: the `prepublishOnly` script in `package.json` throws.",
 	];
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			`1. ${kept[0]}`,
-			// The docs check file is gone, so this rule's citation no longer grounds.
-			"2. Index every docs page: the docs-index check in `scripts/verify-docs.js` refuses an unindexed one.",
-			`3. ${kept[1]}`,
-			`4. ${kept[2]}`,
-			"",
-		].join("\n"),
-	);
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: ["Widgets render only through `renderWidget` in `src/widgets/render.ts`."],
-				conventions: [],
-				sections: [],
-			};
-		},
+	writePreviousHandbook([
+		`${kept[0]}`,
+		// The docs check file is gone, so this rule's citation no longer grounds.
+		"Index every docs page: the docs-index check in `scripts/verify-docs.js` refuses an unindexed one.",
+		`${kept[1]}`,
+		`${kept[2]}`,
+	]);
+	const handbook = await rewriteHandbook({
+		invariants: ["Widgets render only through `renderWidget` in `src/widgets/render.ts`."],
+		sections: [],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
 	deepStrictEqual(
-		[...hard.matchAll(/^\d+\. (.+)$/gm)].map((match) => match[1]),
+		hardInvariants(handbook),
 		[
 			"Do not add paths that differ only by case: they collide on case-insensitive filesystems; the case-portable-paths check in `scripts/check.js` is the only guard.",
 			...kept.slice(1),
@@ -450,31 +373,18 @@ it("carries every previous hard invariant, less its CI clauses, while its citati
 
 /** A repository whose `scripts/check.js` defines four checks, and a previous handbook whose invariants three of them and `prepublishOnly` enforce. */
 function writeCarryFixture(): string[] {
-	mkdirSync(join(cwd, "scripts"), { recursive: true });
-	writeFileSync(
-		join(cwd, "package.json"),
-		JSON.stringify({
-			name: "harbor",
-			type: "module",
-			scripts: {
-				check: "node scripts/check.js",
-				prepublishOnly: "node -e \"throw new Error('publish from the release job')\"",
-			},
-		}),
-	);
-	writeFileSync(
-		join(cwd, ".github", "workflows", "ci.yml"),
-		"jobs:\n  build:\n    name: ci (22)\n    steps:\n      - run: pnpm run check\n",
-	);
-	writeFileSync(
-		join(cwd, "scripts", "check.js"),
-		[
-			'fail("case-portable-paths", "paths differ only by case and collide");',
-			'fail("retired-html", "docs/html was retired; write Markdown pages");',
-			'fail("gitignored-literal", "a joined literal names a gitignored path");',
-			'fail("corpus", "a docs page is missing from the docs corpus");',
-			"",
-		].join("\n"),
+	widgetScripts({
+		check: "node scripts/check.js",
+		prepublishOnly: "node -e \"throw new Error('publish from the release job')\"",
+	});
+	writeRepo(".github/workflows/ci.yml", "jobs:\n  build:\n    name: ci (22)\n    steps:\n      - run: pnpm run check\n");
+	writeRepo(
+		"scripts/check.js",
+		'fail("case-portable-paths", "paths differ only by case and collide");',
+		'fail("retired-html", "docs/html was retired; write Markdown pages");',
+		'fail("gitignored-literal", "a joined literal names a gitignored path");',
+		'fail("corpus", "a docs page is missing from the docs corpus");',
+		"",
 	);
 	const carried = [
 		"Do not add paths that differ only by case: they collide on case-insensitive filesystems (case-portable-paths check in `scripts/check.js`).",
@@ -482,19 +392,7 @@ function writeCarryFixture(): string[] {
 		"Never join a gitignored directory name into a string literal: the gitignored-literal check in `scripts/check.js` refuses it.",
 		"Never publish from a workstation: the `prepublishOnly` script in `package.json` throws.",
 	];
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			...carried.map((rule, i) => `${i + 1}. ${rule}`),
-			"",
-		].join("\n"),
-	);
+	writePreviousHandbook(carried);
 	return carried;
 }
 
@@ -509,35 +407,24 @@ it("removes a model rule only when it states a carried invariant word for word",
 	const flipped =
 		"Add paths that differ only by case: they collide on case-insensitive filesystems (case-portable-paths check in `scripts/check.js`).";
 	const extended = `${carried[1]} Require maintainer approval before disabling that check.`;
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [
-					// Only case and closing punctuation differ from carried invariant 3.
-					(carried[2] ?? "").toLowerCase().replace(/\.$/, ""),
-					reworded,
-					flipped,
-					extended,
-					// The same script and file as a carried rule, with an obligation of its own.
-					"The `prepublishOnly` script in `package.json` throws, so publication runs only from the release job.",
-					approval,
-				],
-				conventions: [
-					"`renderWidget` returns a string and never touches the DOM; a case-only rename of its file fails the case-portable-paths check in `scripts/check.js`.",
-				],
-				sections: [{ title: "Change recipes", body: `- ${recipe}` }],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		invariants: [
+			// Only case and closing punctuation differ from carried invariant 3.
+			(carried[2] ?? "").toLowerCase().replace(/\.$/, ""),
+			reworded,
+			flipped,
+			extended,
+			// The same script and file as a carried rule, with an obligation of its own.
+			"The `prepublishOnly` script in `package.json` throws, so publication runs only from the release job.",
+			approval,
+		],
+		conventions: [
+			"`renderWidget` returns a string and never touches the DOM; a case-only rename of its file fails the case-portable-paths check in `scripts/check.js`.",
+		],
+		sections: [{ title: "Change recipes", body: `- ${recipe}` }],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
 	deepStrictEqual(
-		[...hard.matchAll(/^\d+\. (.+)$/gm)].map((match) => match[1]),
+		hardInvariants(handbook),
 		[
 			...carried,
 			reworded,
@@ -553,61 +440,33 @@ it("removes a model rule only when it states a carried invariant word for word",
 });
 
 it("keeps rules that share a carried rule's citations but state another obligation", async () => {
-	mkdirSync(join(cwd, "scripts"));
-	mkdirSync(join(cwd, "docs"));
-	writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n");
-	writeFileSync(
-		join(cwd, "scripts", "check.js"),
-		['fail("export-names", "an export is named after another file");', 'fail("corpus", "a page is unlinked");', ""].join(
-			"\n",
-		),
+	writeRepo("docs/guide.md", "# Guide\n");
+	writeRepo(
+		"scripts/check.js",
+		'fail("export-names", "an export is named after another file");',
+		'fail("corpus", "a page is unlinked");',
+		"",
 	);
 	// Each model rule shares two citations with this one, and no more than one with another model rule.
 	const carried =
 		"Never export a widget from `src/index.ts` under a name other than its file's in `src/widgets/render.ts`: `scripts/check.js` refuses it.";
 	const previousDocs =
 		"- Every page is reachable from `docs/guide.md`; the corpus check in `scripts/check.js` fails otherwise.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			`1. ${carried}`,
-			"",
-			"## Docs and prose",
-			"",
-			previousDocs,
-			"",
-		].join("\n"),
-	);
+	writePreviousHandbook([carried], [previousDocs]);
 	const approval =
 		"Get maintainer approval before removing any public export of `src/index.ts`; `scripts/check.js` lists released names.";
 	const convention =
 		"Keep one widget per file such as `src/widgets/render.ts`, as `scripts/check.js` reads one name per file.";
 	const recipe = "- Adding a widget: copy `src/widgets/render.ts`, then append its export to `src/index.ts`.";
 	const modelDocs = "- Write page titles in sentence case in `docs/guide.md`; `scripts/check.js` reads every title.";
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [approval],
-				conventions: [convention],
-				sections: [
-					{ title: "Change recipes", body: recipe },
-					{ title: "Docs and prose", body: modelDocs },
-				],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		invariants: [approval],
+		conventions: [convention],
+		sections: [
+			{ title: "Change recipes", body: recipe },
+			{ title: "Docs and prose", body: modelDocs },
+		],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes(`1. ${carried}\n2. ${approval}\n`), handbook);
 	ok(handbook.includes(`- ${convention}`), handbook);
 	ok(handbook.includes(recipe), handbook);
@@ -621,71 +480,32 @@ it("keeps every carried invariant when the model repeats one at the end of a ful
 		{ length: 19 },
 		(_, i) => `Widget ${i + 1} renders only through \`renderWidget\` in \`src/widgets/render.ts\`.`,
 	);
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [...widgetRules, carried[2] ?? ""],
-				conventions: [],
-				sections: [],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		invariants: [...widgetRules, carried[2] ?? ""],
+		sections: [],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
-	const rules = [...hard.matchAll(/^\d+\. (.+)$/gm)].map((match) => match[1]);
+	const rules = hardInvariants(handbook);
 	deepStrictEqual(rules.slice(0, carried.length), carried, handbook);
 	strictEqual(rules.length, HANDBOOK_TARGETS.invariants, handbook);
 });
 
 it("carries a section title the rewrite dropped with the blocks that name a defined check", async () => {
 	const carried = writeCarryFixture();
-	mkdirSync(join(cwd, "docs"), { recursive: true });
-	writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n");
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			...carried.map((rule, i) => `${i + 1}. ${rule}`),
-			"",
-			"## Docs and prose",
-			"",
-			"- Write new pages as Markdown under `docs/`; the retired-html check in `scripts/check.js` refuses an HTML tree.",
-			"- Keep sentences short in `docs/guide.md`.",
-			"- Every page under `docs/` is reachable from `docs/guide.md`; the corpus check in `scripts/check.js` fails otherwise.",
-			"- Every anchor in `docs/guide.md` resolves; the stale-anchor check in `scripts/check.js` fails on a dead one.",
-			"",
-		].join("\n"),
-	);
+	writeRepo("docs/guide.md", "# Guide\n");
+	writePreviousHandbook(carried, [
+		"- Write new pages as Markdown under `docs/`; the retired-html check in `scripts/check.js` refuses an HTML tree.",
+		"- Keep sentences short in `docs/guide.md`.",
+		"- Every page under `docs/` is reachable from `docs/guide.md`; the corpus check in `scripts/check.js` fails otherwise.",
+		"- Every anchor in `docs/guide.md` resolves; the stale-anchor check in `scripts/check.js` fails on a dead one.",
+	]);
 	const modelTitles = ["Change recipes", "Tests", "Git and release", "Gotchas", "Widgets", "Rendering", "Exports"];
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: modelTitles.map((title, i) => ({
-					title,
-					body: `- ${title} step ${i + 1} goes through \`renderWidget\` in \`src/widgets/render.ts\`.`,
-				})),
-			};
-		},
+	const handbook = await rewriteHandbook({
+		sections: modelTitles.map((title, i) => ({
+			title,
+			body: `- ${title} step ${i + 1} goes through \`renderWidget\` in \`src/widgets/render.ts\`.`,
+		})),
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-	const docs = handbook.split("## Docs and prose")[1]?.split("\n## ")[0] ?? "";
+	const docs = docsRules(handbook);
 	ok(docs.includes("Write new pages as Markdown under `docs/`"), handbook);
 	ok(docs.includes("the corpus check in `scripts/check.js` fails otherwise"), handbook);
 	strictEqual(docs.includes("Keep sentences short"), false, handbook);
@@ -705,31 +525,17 @@ it("carries a section title the rewrite dropped with the blocks that name a defi
 });
 
 it("drops a bullet that rewords an earlier bullet of the same section", async () => {
-	writeFileSync(join(cwd, "PANCODE.md"), "# harbor\n\nA widget renderer.\n");
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: [
-					{
-						title: "Change recipes",
-						body: [
-							"- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts` under the widgets tests.",
-							"- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts` with widgets tests first.",
-							"- Exported names from `src/widgets/render.ts` stay stable between minor releases.",
-						].join("\n"),
-					},
-				],
-			};
-		},
+	writeFileSync(handbookPath(), "# harbor\n\nA widget renderer.\n");
+	const handbook = await rewriteHandbook({
+		sections: [
+			section(
+				"Change recipes",
+				"- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts` under the widgets tests.",
+				"- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts` with widgets tests first.",
+				"- Exported names from `src/widgets/render.ts` stay stable between minor releases.",
+			),
+		],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	strictEqual(handbook.match(/registers its renderer/g)?.length, 1, handbook);
 	ok(handbook.includes("under the widgets tests."), handbook);
 	ok(handbook.includes("stay stable between minor releases"), handbook);
@@ -737,45 +543,15 @@ it("drops a bullet that rewords an earlier bullet of the same section", async ()
 
 it("returns a previous block under a kept title unless a protected rule states it word for word", async () => {
 	const carried = writeCarryFixture();
-	mkdirSync(join(cwd, "docs"), { recursive: true });
-	writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n");
+	writeRepo("docs/guide.md", "# Guide\n");
 	const previousCorpus =
 		"- Every page under `docs/` is reachable from `docs/guide.md`; the corpus check in `scripts/check.js` fails otherwise.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			...carried.map((rule, i) => `${i + 1}. ${rule}`),
-			"",
-			"## Docs and prose",
-			"",
-			`- ${carried[1]}`,
-			previousCorpus,
-			"",
-		].join("\n"),
-	);
+	writePreviousHandbook(carried, [`- ${carried[1]}`, previousCorpus]);
 	// Names the corpus check for another instruction. The previous retired-html block is carried invariant 2.
 	const modelDocs = "- Name each page in kebab case; the corpus check in `scripts/check.js` also reads page names.";
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: [{ title: "Docs and prose", body: modelDocs }],
-			};
-		},
+	const handbook = await rewriteHandbook({
+		sections: [{ title: "Docs and prose", body: modelDocs }],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	const docs = docsRules(handbook);
 	strictEqual(docs, [previousCorpus, modelDocs].join("\n"), handbook);
 });
@@ -797,48 +573,26 @@ function distinctFiller(): (label: string, length: number) => string {
 	};
 }
 
+function fullDraft(stepsPerSection: number, stepChars: number) {
+	const filler = distinctFiller();
+	return {
+		invariants: Array.from({ length: 16 }, (_, i) => filler(`Widget rule ${i + 1}`, 700)),
+		sections: ["Change recipes", "Tests", "Gotchas", "Widgets", "Rendering", "Exports"].map((title) => ({
+			title,
+			body: Array.from({ length: stepsPerSection }, (_, i) => `- ${filler(`${title} step ${i + 1}`, stepChars)}`).join(
+				"\n",
+			),
+		})),
+	};
+}
+
 it("keeps carried invariants and sections whole when model content fills the handbook budget", async () => {
 	const carried = writeCarryFixture();
-	mkdirSync(join(cwd, "docs"), { recursive: true });
-	writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n");
+	writeRepo("docs/guide.md", "# Guide\n");
 	const docsRule =
 		"- Every page under `docs/` is reachable from `docs/guide.md`; the corpus check in `scripts/check.js` fails otherwise.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			...carried.map((rule, i) => `${i + 1}. ${rule}`),
-			"",
-			"## Docs and prose",
-			"",
-			docsRule,
-			"",
-		].join("\n"),
-	);
-	const filler = distinctFiller();
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: Array.from({ length: 16 }, (_, i) => filler(`Widget rule ${i + 1}`, 700)),
-				conventions: [],
-				sections: ["Change recipes", "Tests", "Gotchas", "Widgets", "Rendering", "Exports"].map((title) => ({
-					title,
-					body: Array.from({ length: 10 }, (_, i) => `- ${filler(`${title} step ${i + 1}`, 370)}`).join("\n"),
-				})),
-			};
-		},
-	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
+	writePreviousHandbook(carried, [docsRule]);
+	const handbook = await rewriteHandbook(fullDraft(10, 370));
 	ok(handbook.length <= HANDBOOK_TARGETS.chars, `${handbook.length}`);
 	for (const rule of carried) ok(handbook.includes(rule), handbook);
 	const docs = docsRules(handbook);
@@ -855,47 +609,14 @@ async function docsUnderFullBudget(
 	conventions: string[],
 ): Promise<string> {
 	const carried = writeCarryFixture();
-	mkdirSync(join(cwd, "docs"), { recursive: true });
-	writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n");
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"A widget renderer.",
-			"",
-			"## Hard invariants",
-			"",
-			...carried.map((rule, i) => `${i + 1}. ${rule}`),
-			"",
-			"## Docs and prose",
-			"",
-			...previousDocs,
-			"",
-		].join("\n"),
-	);
-	const filler = distinctFiller();
-	await runBootstrap({
-		cwd,
-		rewritePancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: Array.from({ length: 16 }, (_, i) => filler(`Widget rule ${i + 1}`, 700)),
-				conventions,
-				sections: [
-					...["Change recipes", "Tests", "Gotchas", "Widgets", "Rendering", "Exports"].map((title) => ({
-						title,
-						body: Array.from({ length: 40 }, (_, i) => `- ${filler(`${title} step ${i + 1}`, 90)}`).join("\n"),
-					})),
-					{ title: "Docs and prose", body: modelDocs.join("\n") },
-				],
-			};
-		},
+	writeRepo("docs/guide.md", "# Guide\n");
+	writePreviousHandbook(carried, previousDocs);
+	const draft = fullDraft(40, 90);
+	const handbook = await rewriteHandbook({
+		...draft,
+		conventions,
+		sections: [...draft.sections, { title: "Docs and prose", body: modelDocs.join("\n") }],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.trimEnd().split("\n").length <= HANDBOOK_TARGETS.lines, handbook);
 	return docsRules(handbook);
 }
@@ -1060,13 +781,6 @@ it("records the generation span when the fallback ran no dispatch", async () => 
 });
 
 it("records no tool call total when a started dispatch left no receipt", async () => {
-	const settled: BootstrapRunTelemetry = {
-		structuredOutputMode: "native-schema",
-		runId: "settled",
-		toolCalls: 3,
-		promptBytes: 1,
-		outputBytes: 1,
-	};
 	// A dispatch that started a worker but returned no receipt has no tool count.
 	const unsettled: BootstrapRunTelemetry = {
 		structuredOutputMode: "native-schema",
@@ -1074,6 +788,7 @@ it("records no tool call total when a started dispatch left no receipt", async (
 		promptBytes: 1,
 		outputBytes: 1,
 	};
+	const settled = { ...unsettled, runId: "settled", toolCalls: 3 };
 	await runBootstrap({
 		cwd,
 		generate: async (input) => {
@@ -1097,24 +812,24 @@ it("records no tool call total when a started dispatch left no receipt", async (
 	strictEqual(generation?.toolCalls, undefined, JSON.stringify(generation));
 });
 
-it("merges a handbook's restated rules, keeps the first wording and corrects a renumbered rule id", async () => {
-	mkdirSync(join(cwd, "src", "widgets"), { recursive: true });
-	mkdirSync(join(cwd, "tests", "boundaries"), { recursive: true });
-	writeFileSync(join(cwd, "src", "widgets", "render.ts"), "export function renderWidget(): string { return ''; }\n");
-	writeFileSync(join(cwd, "src", "widgets", "owner.ts"), "export const registrar = {};\n");
-	writeFileSync(
-		join(cwd, "tests", "boundaries", "check-owners.ts"),
-		[
-			"/**",
-			" * 1. Every widget test file stays under the widgets suite directory.",
-			" * 2. The render registrar capability of the widget owner is named only inside src/widgets/owner.ts.",
-			" */",
-			"export function runOwnersCheck(): string[] {",
-			'\treturn ["rule1: a widget test is outside its suite", "rule2: the registrar is named outside its owner"];',
-			"}",
-			"",
-		].join("\n"),
+function writeOwnersCheck(file: string) {
+	writeRepo(
+		"tests/boundaries/check-owners.ts",
+		"/**",
+		" * 1. Every widget test file stays under the widgets suite directory.",
+		` * 2. The render registrar capability of the widget owner is named only inside src/widgets/${file}.`,
+		" */",
+		"export function runOwnersCheck(): string[] {",
+		'\treturn ["rule1: a widget test is outside its suite", "rule2: the registrar is named outside its owner"];',
+		"}",
+		"",
 	);
+}
+
+it("merges a handbook's restated rules, keeps the first wording and corrects a renumbered rule id", async () => {
+	writeRepo("src/widgets/render.ts", "export function renderWidget(): string { return ''; }\n");
+	writeRepo("src/widgets/owner.ts", "export const registrar = {};\n");
+	writeOwnersCheck("owner.ts");
 	const kept = "Exported names from `src/widgets/render.ts` stay stable between minor releases.";
 	const restated = "Exported names from `src/widgets/render.ts` must stay stable across minor releases.";
 	const recipe = "- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts`.";
@@ -1122,26 +837,20 @@ it("merges a handbook's restated rules, keeps the first wording and corrects a r
 		"- A new widget kind registers its renderer through `renderWidget` in `src/widgets/render.ts` first.";
 	const owner =
 		"The render registrar capability of the widget owner is named only inside `src/widgets/owner.ts` (rule1).";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		serializePancodeMd({
-			projectName: "harbor",
-			identity: "A widget renderer.",
-			invariants: [kept, restated, owner],
-			conventions: [],
-			sections: [{ title: "Change recipes", body: [recipe, recipeAgain].join("\n") }],
-		}),
-	);
-	let stdout = "";
-	await runBootstrap({ cwd, applyPancodeMd: true, io: { stdout: (text) => (stdout += text), stderr: () => {} } });
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
+	writeAuthoredHandbook({
+		invariants: [kept, restated, owner],
+		sections: [{ title: "Change recipes", body: [recipe, recipeAgain].join("\n") }],
+	});
+	const io = captureIo();
+	await runBootstrap({ cwd, applyPancodeMd: true, io });
+	const handbook = readHandbook();
 	strictEqual(handbook.match(/stay stable/g)?.length, 1, handbook);
 	ok(handbook.includes(kept), handbook);
 	strictEqual(handbook.match(/registers its renderer/g)?.length, 1, handbook);
 	ok(handbook.includes(`${recipe}\n`), handbook);
 	ok(handbook.includes("`src/widgets/owner.ts` (rule2)."), handbook);
-	ok(stdout.includes("merged 2 restated rules"), stdout);
-	ok(stdout.includes("rule id rule1 rewritten to rule2"), stdout);
+	ok(io.out.includes("merged 2 restated rules"), io.out);
+	ok(io.out.includes("rule id rule1 rewritten to rule2"), io.out);
 });
 
 it("merges same-section bullets that restate each other in other words, keeping the first wording", async () => {
@@ -1154,36 +863,20 @@ it("merges same-section bullets that restate each other in other words, keeping 
 	const gotchaAgain =
 		"- Export hygiene: a function used only by the file that declares it must not carry the `export` keyword; the hygiene check sweeps `src/core` and `src/tools` and fails on dead exports.";
 	const distinct = "- Retired HTML documentation must not return: no `docs/html/` directory and no links to it.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		serializePancodeMd({
-			projectName: "harbor",
-			identity: "A widget renderer.",
-			invariants: [],
-			conventions: [],
-			sections: [
-				{ title: "Docs and prose", body: [docsFirst, distinct, docsAgain].join("\n") },
-				{ title: "Gotchas", body: [gotchaFirst, gotchaAgain].join("\n") },
-			],
-		}),
-	);
-	let stdout = "";
-	await runBootstrap({ cwd, applyPancodeMd: true, io: { stdout: (text) => (stdout += text), stderr: () => {} } });
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
+	writeAuthoredHandbook({
+		sections: [
+			{ title: "Docs and prose", body: [docsFirst, distinct, docsAgain].join("\n") },
+			{ title: "Gotchas", body: [gotchaFirst, gotchaAgain].join("\n") },
+		],
+	});
+	const io = captureIo();
+	await runBootstrap({ cwd, applyPancodeMd: true, io });
+	const handbook = readHandbook();
 	ok(handbook.includes(docsFirst) && !handbook.includes(docsAgain), handbook);
 	ok(handbook.includes(gotchaFirst) && !handbook.includes(gotchaAgain), handbook);
 	ok(handbook.includes(distinct), handbook);
-	ok(stdout.includes("merged 2 restated rules"), stdout);
+	ok(io.out.includes("merged 2 restated rules"), io.out);
 });
-
-interface LedgerEntryShape {
-	text: string;
-	origin: string;
-	source: { file: string; line: number };
-	verdict: string;
-	reason: string;
-	kept: boolean;
-}
 
 /** An io for runInitCommand that keeps what the command wrote in `out` and `err`. */
 function captureIo(): InitCommandIo & { out: string; err: string } {
@@ -1200,33 +893,46 @@ function captureIo(): InitCommandIo & { out: string; err: string } {
 	return io;
 }
 
-function readHandbookLedger(): LedgerEntryShape[] {
+async function initAt(args: string[], expectedStatus: number, directory = cwd) {
+	const previous = process.cwd();
+	const io = captureIo();
+	try {
+		process.chdir(directory);
+		strictEqual(await runInitCommand(args, io), expectedStatus, `${args.join(" ")}: ${io.err}${io.out}`);
+		return io;
+	} finally {
+		process.chdir(previous);
+	}
+}
+
+function readHandbookLedger(): HandbookLedgerEntry[] {
 	return JSON.parse(readFileSync(join(cwd, ".pancode", "state", "handbook-ledger.json"), "utf8")).entries;
 }
 
-it("verifies sibling handbook rules against the tree before adopting them", async () => {
-	writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-	writeFileSync(
-		join(cwd, "CLAUDE.md"),
-		[
-			"# Rules",
-			"",
-			"- Always run `npm run test:unit` before pushing.",
-			"- Always use yarn for installs.",
-			"- Never import from `src/legacy/` in new code.",
-			"- Never edit `src/widgets/render.ts` without updating `src/index.ts`.",
-			"",
-		].join("\n"),
+function writeSiblingFixture() {
+	writeRepo("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+	writeRepo(
+		"CLAUDE.md",
+		"# Rules",
+		"",
+		"- Always run `npm run test:unit` before pushing.",
+		"- Always use yarn for installs.",
+		"- Never import from `src/legacy/` in new code.",
+		"- Never edit `src/widgets/render.ts` without updating `src/index.ts`.",
+		"",
 	);
+}
+
+it("verifies sibling handbook rules against the tree before adopting them", async () => {
+	writeSiblingFixture();
 	await runBootstrap({ cwd });
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
+	const handbook = readHandbook();
 	strictEqual(handbook.includes("test:unit"), false, handbook);
 	strictEqual(handbook.includes("use yarn"), false, handbook);
 	strictEqual(handbook.includes("src/legacy"), false, handbook);
 	ok(handbook.includes("without updating `src/index.ts`. (source: CLAUDE.md:6)"), handbook);
 	const ledger = readHandbookLedger();
-	const entry = (fragment: string): LedgerEntryShape | undefined =>
-		ledger.find((candidate) => candidate.text.includes(fragment));
+	const entry = (fragment: string) => ledger.find((candidate) => candidate.text.includes(fragment));
 	deepStrictEqual(
 		[entry("test:unit"), entry("use yarn"), entry("src/legacy/")].map((found) => [
 			found?.verdict,
@@ -1247,69 +953,38 @@ it("verifies sibling handbook rules against the tree before adopting them", asyn
 });
 
 it("context init --verify flags a missing path and a wrong rule id, and --apply leaves a handbook that verifies", async () => {
-	mkdirSync(join(cwd, "tests", "boundaries"), { recursive: true });
-	writeFileSync(
-		join(cwd, "tests", "boundaries", "check-owners.ts"),
-		[
-			"/**",
-			" * 1. Every widget test file stays under the widgets suite directory.",
-			" * 2. The render registrar capability of the widget owner is named only inside src/widgets/render.ts.",
-			" */",
-			"export function runOwnersCheck(): string[] {",
-			'\treturn ["rule1: a widget test is outside its suite", "rule2: the registrar is named outside its owner"];',
-			"}",
-			"",
-		].join("\n"),
-	);
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"## Rules",
-			"",
+	writeOwnersCheck("render.ts");
+	writeRepo(
+		"PANCODE.md",
+		rulesHandbook(
 			"- Exported names from `src/widgets/render.ts` stay stable between minor releases.",
 			"- Never edit `src/legacy/old.ts` by hand.",
 			"- Every widget test file stays under the widgets suite directory (rule7).",
-			"",
-		].join("\n"),
+		),
 	);
-	const previous = process.cwd();
-	process.chdir(cwd);
-	const io = captureIo();
-	try {
-		strictEqual(await runInitCommand(["--verify", "--json"], io), 1);
-		const report = JSON.parse(io.out) as { rules: { verdict: string; line: number }[]; usage?: unknown };
-		deepStrictEqual(
-			report.rules.filter((rule) => rule.verdict === "stale").map((rule) => rule.line),
-			[6, 7],
-		);
-		strictEqual("usage" in report, false);
-		const ledger = JSON.parse(readFileSync(join(cwd, ".pancode", "state", "handbook-ledger.json"), "utf8"));
-		ok(typeof ledger.verifiedCommit === "string", JSON.stringify(ledger));
-		io.out = "";
-		strictEqual(await runInitCommand(["--verify", "--apply", "--json"], io), 1);
-		const proposed = JSON.parse(io.out) as { proposals: { id: string; diff: string }[] };
-		ok(proposed.proposals[0]?.diff.includes("-- Never edit `src/legacy/old.ts` by hand."), io.out);
-		strictEqual(readHandbookFreshness(cwd).attention, 2);
-		strictEqual(await runInitCommand(["--accept", proposed.proposals[0]?.id ?? ""], io), 0, io.err);
-		strictEqual(readHandbookFreshness(cwd).attention, 0);
-		const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
-		strictEqual(handbook.includes("src/legacy"), false, handbook);
-		ok(handbook.includes("suite directory (rule1)."), handbook);
-		io.out = "";
-		strictEqual(await runInitCommand(["--verify"], io), 0, io.out);
-	} finally {
-		process.chdir(previous);
-	}
+	const io = await initAt(["--verify", "--json"], 1);
+	const report = JSON.parse(io.out) as { rules: { verdict: string; line: number }[]; usage?: unknown };
+	deepStrictEqual(
+		report.rules.filter((rule) => rule.verdict === "stale").map((rule) => rule.line),
+		[6, 7],
+	);
+	strictEqual("usage" in report, false);
+	const ledger = JSON.parse(readFileSync(join(cwd, ".pancode", "state", "handbook-ledger.json"), "utf8"));
+	ok(typeof ledger.verifiedCommit === "string", JSON.stringify(ledger));
+	const apply = await initAt(["--verify", "--apply", "--json"], 1);
+	const proposed = JSON.parse(apply.out) as { proposals: { id: string; diff: string }[] };
+	ok(proposed.proposals[0]?.diff.includes("-- Never edit `src/legacy/old.ts` by hand."), apply.out);
+	strictEqual(readHandbookFreshness(cwd).attention, 2);
+	await initAt(["--accept", proposed.proposals[0]?.id ?? ""], 0);
+	strictEqual(readHandbookFreshness(cwd).attention, 0);
+	const handbook = readHandbook();
+	strictEqual(handbook.includes("src/legacy"), false, handbook);
+	ok(handbook.includes("suite directory (rule1)."), handbook);
+	await initAt(["--verify"], 0);
 });
 
 it("context init --verify --apply proposes removing a flagged list rule whole and leaves the handbook alone", async () => {
-	const handbook = [
-		"# harbor",
-		"",
-		"## Rules",
-		"",
+	const handbook = rulesHandbook(
 		"Never import these removed modules:",
 		"- `src/old/a.ts`",
 		"- `src/old/b.ts`",
@@ -1317,43 +992,31 @@ it("context init --verify --apply proposes removing a flagged list rule whole an
 		"node src/old/a.ts",
 		"```",
 		"- Exported names from `src/widgets/render.ts` stay stable.",
-		"",
-	].join("\n");
-	writeFileSync(join(cwd, "PANCODE.md"), handbook);
-	const previous = process.cwd();
-	process.chdir(cwd);
-	const io = captureIo();
-	try {
-		strictEqual(await runInitCommand(["--verify", "--apply", "--json"], io), 1);
-		strictEqual(readFileSync(join(cwd, "PANCODE.md"), "utf8"), handbook);
-		const { proposals } = JSON.parse(io.out) as { proposals: { id: string; proposalPath: string }[] };
-		strictEqual(proposals.length, 1, io.out);
-		const lines = handbook.split("\n");
-		strictEqual(
-			readFileSync(proposals[0]?.proposalPath ?? "", "utf8"),
-			[...lines.slice(0, 4), ...lines.slice(7)].join("\n"),
-		);
-		strictEqual(await runInitCommand(["--accept", proposals[0]?.id ?? ""], io), 0, io.err);
-		ok(readFileSync(join(cwd, "PANCODE.md"), "utf8").includes("```sh\nnode src/old/a.ts\n```"));
-	} finally {
-		process.chdir(previous);
-	}
+	);
+	writeFileSync(handbookPath(), handbook);
+	const io = await initAt(["--verify", "--apply", "--json"], 1);
+	strictEqual(readHandbook(), handbook);
+	const { proposals } = JSON.parse(io.out) as { proposals: { id: string; proposalPath: string }[] };
+	strictEqual(proposals.length, 1, io.out);
+	const lines = handbook.split("\n");
+	strictEqual(
+		readFileSync(proposals[0]?.proposalPath ?? "", "utf8"),
+		[...lines.slice(0, 4), ...lines.slice(7)].join("\n"),
+	);
+	await initAt(["--accept", proposals[0]?.id ?? ""], 0);
+	ok(readHandbook().includes("```sh\nnode src/old/a.ts\n```"));
 });
 
 it("context init --verify grounds on the tree from any directory, never on a stale index or an instruction file", async () => {
-	writeFileSync(join(cwd, "src", "widgets", "shape.ts"), "export function oldShape(): number {\n\treturn 1;\n}\n");
+	writeRepo("src/widgets/shape.ts", "export function oldShape(): number {\n\treturn 1;\n}\n");
 	await runBootstrap({ cwd, io: { stdout: () => {}, stderr: () => {} } });
-	writeFileSync(join(cwd, "src", "widgets", "shape.ts"), "export const shape = 1;\n");
+	writeRepo("src/widgets/shape.ts", "export const shape = 1;\n");
 	execFileSync("git", ["init", "-q"], { cwd });
-	writeFileSync(join(cwd, "src", "widgets", "paint.ts"), "export const paint = 1;\n");
-	writeFileSync(join(cwd, "AGENTS.md"), "Set `HARBOR_MODE` to strict before a release.\n");
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		[
-			"# harbor",
-			"",
-			"## Rules",
-			"",
+	writeRepo("src/widgets/paint.ts", "export const paint = 1;\n");
+	writeRepo("AGENTS.md", "Set `HARBOR_MODE` to strict before a release.\n");
+	writeRepo(
+		"PANCODE.md",
+		rulesHandbook(
 			"- Exported names from `src/widgets/render.ts` stay stable.",
 			"- Paint helpers live in `src/widgets/paint.ts`.",
 			"- Set `HARBOR_MODE` before a release.",
@@ -1365,10 +1028,9 @@ it("context init --verify grounds on the tree from any directory, never on a sta
 			"- Never commit without running `scripts/check-widgets.ts`.",
 			"- Do not add a settings key without updating `src/core/defaults.ts`.",
 			"- Never import from `src/old/widgets.ts`.",
-			"",
-		].join("\n"),
+		),
 	);
-	writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+	writeRepo("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
 	rmSync(join(cwd, "src", "widgets", "render.ts"));
 	execFileSync("git", ["add", "-A"], { cwd });
 	execFileSync(
@@ -1376,14 +1038,7 @@ it("context init --verify grounds on the tree from any directory, never on a sta
 		["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "t"],
 		{ cwd },
 	);
-	const previous = process.cwd();
-	process.chdir(join(cwd, "src"));
-	const io = captureIo();
-	try {
-		strictEqual(await runInitCommand(["--verify", "--json"], io), 1);
-	} finally {
-		process.chdir(previous);
-	}
+	const io = await initAt(["--verify", "--json"], 1, join(cwd, "src"));
 	const { rules } = JSON.parse(io.out) as { rules: { verdict: string; line: number }[] };
 	deepStrictEqual(
 		rules.map((rule) => [rule.line, rule.verdict]),
@@ -1418,7 +1073,7 @@ it("context init --verify grounds on the tree from any directory, never on a sta
 });
 
 it("context init refuses a PANCODE.md it cannot read with a sentence, not a raw error", async () => {
-	mkdirSync(join(cwd, "PANCODE.md"));
+	mkdirSync(handbookPath());
 	await rejects(runBootstrap({ cwd, io: { stdout: () => {}, stderr: () => {} } }), (error: Error) => {
 		ok(/^PANCODE\.md exists but cannot be read \(EISDIR\); /.test(error.message), error.message);
 		return true;
@@ -1426,21 +1081,19 @@ it("context init refuses a PANCODE.md it cannot read with a sentence, not a raw 
 });
 
 it("context init --adopt leaves out an imported rule whose citation the tree no longer holds", async () => {
-	writeFileSync(
-		join(cwd, "CLAUDE.md"),
-		[
-			"# Rules",
-			"",
-			"- Always run `npm run test:unit` before pushing.",
-			"- Never edit `src/legacy/old.ts` by hand.",
-			"- Never edit `src/widgets/render.ts` without updating `src/index.ts`.",
-			"- Never add `lodash` to the dependencies.",
-			"- Never import from `src/old/widgets.ts`.",
-			"",
-		].join("\n"),
+	writeRepo(
+		"CLAUDE.md",
+		"# Rules",
+		"",
+		"- Always run `npm run test:unit` before pushing.",
+		"- Never edit `src/legacy/old.ts` by hand.",
+		"- Never edit `src/widgets/render.ts` without updating `src/index.ts`.",
+		"- Never add `lodash` to the dependencies.",
+		"- Never import from `src/old/widgets.ts`.",
+		"",
 	);
 	await runBootstrap({ cwd, adopt: true, io: { stdout: () => {}, stderr: () => {} } });
-	const imported = readFileSync(join(cwd, "PANCODE.md"), "utf8").split("## Imported agent context")[1] ?? "";
+	const imported = readHandbook().split("## Imported agent context")[1] ?? "";
 	ok(imported.includes("without updating `src/index.ts`."), imported);
 	strictEqual(imported.includes("test:unit"), false, imported);
 	strictEqual(imported.includes("src/legacy"), false, imported);
@@ -1449,51 +1102,22 @@ it("context init --adopt leaves out an imported rule whose citation the tree no 
 });
 
 it("does not let a rule stated only in a sibling handbook ground a model line", async () => {
-	writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n\n- Never edit `vendor-cache` by hand.\n");
+	writeRepo("CLAUDE.md", "# Rules\n\n- Never edit `vendor-cache` by hand.\n");
 	const sibling = "Never edit `vendor-cache` by hand.";
 	const grounded = "Every widget renders through `renderWidget()` in `src/widgets/render.ts`.";
-	await runBootstrap({
-		cwd,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [sibling, grounded],
-				conventions: [],
-			};
-		},
+	const handbook = await generateHandbook({
+		invariants: [sibling, grounded],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	ok(handbook.includes(grounded), handbook);
 	strictEqual(handbook.includes("vendor-cache"), false, handbook);
 	strictEqual(readHandbookLedger().find((found) => found.text.includes("vendor-cache"))?.verdict, "stale");
 });
 
 it("reports the rejected sibling rules with their source line and reason, in the summary and in --json", async () => {
-	writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
-	writeFileSync(
-		join(cwd, "CLAUDE.md"),
-		[
-			"# Rules",
-			"",
-			"- Always run `npm run test:unit` before pushing.",
-			"- Always use yarn for installs.",
-			"- Never import from `src/legacy/` in new code.",
-			"- Never edit `src/widgets/render.ts` without updating `src/index.ts`.",
-			"",
-		].join("\n"),
-	);
-	let text = "";
-	await runBootstrap({
-		cwd,
-		io: {
-			stdout: (chunk: string) => {
-				text += chunk;
-			},
-			stderr: () => {},
-		},
-	});
+	writeSiblingFixture();
+	const summary = captureIo();
+	await runBootstrap({ cwd, io: summary });
+	const text = summary.out;
 	const reasons = new Map(readHandbookLedger().map((found) => [`${found.source.file}:${found.source.line}`, found]));
 	const rejected = [
 		["dropped", "CLAUDE.md:3"],
@@ -1508,15 +1132,8 @@ it("reports the rejected sibling rules with their source line and reason, in the
 	ok(text.includes("absorbed rules: 1 verified, 2 stale, 1 contradicted, 0 unverifiable"), text);
 	ok(text.includes("absorbed handbooks: CLAUDE.md; PanCode did not modify them"), text);
 
-	rmSync(join(cwd, "PANCODE.md"));
-	const previous = process.cwd();
-	process.chdir(cwd);
-	const io = captureIo();
-	try {
-		strictEqual(await runInitCommand(["--heuristic", "--json"], io), 0);
-	} finally {
-		process.chdir(previous);
-	}
+	rmSync(handbookPath());
+	const io = await initAt(["--heuristic", "--json"], 0);
 	const report = JSON.parse(io.out.trim().split("\n").at(-1) ?? "{}") as {
 		absorb?: { rules: { status: string; file: string; line: number; reason: string }[]; handbooks: string[] };
 	};
@@ -1529,23 +1146,14 @@ it("reports the rejected sibling rules with their source line and reason, in the
 
 it("shapes a generated handbook so a 6000-character coder compile reaches its Tests and Gotchas rules", async () => {
 	const filler = distinctFiller();
-	await runBootstrap({
-		cwd,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: Array.from({ length: 10 }, (_, i) => filler(`Invariant ${i + 1}`, 560)),
-				conventions: [filler("Convention one", 120)],
-				sections: ["Change recipes", "Widgets", "Gotchas", "Tests"].map((title) => ({
-					title,
-					body: [1, 2].map((step) => `- ${filler(`${title} rule ${step}`, 160)}`).join("\n"),
-				})),
-			};
-		},
+	const handbook = await generateHandbook({
+		invariants: Array.from({ length: 10 }, (_, i) => filler(`Invariant ${i + 1}`, 560)),
+		conventions: [filler("Convention one", 120)],
+		sections: ["Change recipes", "Widgets", "Gotchas", "Tests"].map((title) => ({
+			title,
+			body: [1, 2].map((step) => `- ${filler(`${title} rule ${step}`, 160)}`).join("\n"),
+		})),
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
 	const hard = handbook.split("## Hard invariants")[1]?.split("\n## ")[0] ?? "";
 	ok(hard.trim().length <= HANDBOOK_TARGETS.invariantsTotalChars, `${hard.trim().length}`);
 	const titles = [...handbook.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
@@ -1574,40 +1182,24 @@ it("shapes a generated handbook so a 6000-character coder compile reaches its Te
 
 it("context init --apply keeps the layout and scope of the sections the operator wrote", async () => {
 	const authoredTests = "- Widget snapshots under `src/widgets/render.ts` run with `node --test`.";
-	writeFileSync(
-		join(cwd, "PANCODE.md"),
-		serializePancodeMd({
-			projectName: "harbor",
-			identity: "A widget renderer.",
-			invariants: [],
-			conventions: [],
-			sections: [
-				{ title: "Widgets", body: "- `renderWidget` in `src/widgets/render.ts` returns one string." },
-				{ title: "Tests", body: authoredTests },
-			],
-		}),
-	);
-	await runBootstrap({
-		cwd,
-		applyPancodeMd: true,
-		generate: async (input) => {
-			input.reportGeneration?.({ mode: "model", parserOutcome: "parsed" });
-			return {
-				projectName: "harbor",
-				identity: "A widget renderer.",
-				invariants: [],
-				conventions: [],
-				sections: [
-					{
-						title: "Change recipes",
-						body: "- A new widget kind registers through `renderWidget` in `src/widgets/render.ts`.",
-					},
-					{ title: "Gotchas", body: "- `src/index.ts` re-exports `renderWidget` from `src/widgets/render.ts`." },
-				],
-			};
-		},
+	writeAuthoredHandbook({
+		sections: [
+			{ title: "Widgets", body: "- `renderWidget` in `src/widgets/render.ts` returns one string." },
+			{ title: "Tests", body: authoredTests },
+		],
 	});
-	const handbook = readFileSync(join(cwd, "PANCODE.md"), "utf8");
+	const handbook = await generateHandbook(
+		{
+			sections: [
+				{
+					title: "Change recipes",
+					body: "- A new widget kind registers through `renderWidget` in `src/widgets/render.ts`.",
+				},
+				{ title: "Gotchas", body: "- `src/index.ts` re-exports `renderWidget` from `src/widgets/render.ts`." },
+			],
+		},
+		{ applyPancodeMd: true },
+	);
 	const titles = [...handbook.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
 	deepStrictEqual(
 		titles.filter((title) => title !== "Verification expectations"),
