@@ -12,9 +12,13 @@ interface GitOptions {
 	maxBuffer?: number;
 }
 
-export function gitBytes(root: string, args: string[], options: GitOptions = {}): Buffer {
+interface GitSyncOptions extends GitOptions {
+	input?: string | Buffer;
+}
+
+export function gitBytes(root: string, args: string[], options: GitSyncOptions = {}): Buffer {
 	return gitExecFileSync(["-C", root, ...args], {
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: [options.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
 		timeout: 30_000,
 		...options,
 		// A checkout or commit still runs the repository's filters and signing program: away from the TUI's terminal and its pane host (M-12).
@@ -23,7 +27,7 @@ export function gitBytes(root: string, args: string[], options: GitOptions = {})
 	});
 }
 
-export function git(root: string, args: string[], options: GitOptions = {}): string {
+export function git(root: string, args: string[], options: GitSyncOptions = {}): string {
 	return gitBytes(root, args, options).toString("utf8").trim();
 }
 
