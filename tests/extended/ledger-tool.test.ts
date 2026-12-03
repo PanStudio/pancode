@@ -725,6 +725,7 @@ describe("ledger tool", () => {
 		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
 		settings.fleet.profiles = {};
 		let submitAnswer: unknown = null;
+		let findingAnswer: unknown = null;
 		const restriction: FlowRestrictionSet = {
 			version: 1,
 			restrictions: [
@@ -751,6 +752,14 @@ describe("ledger tool", () => {
 						ok(options?.onLedgerPropose);
 						submitAnswer = await options.onLedgerPropose(
 							{ collective: peer.collective, task: peer.tasks[0] as string, body: { kind: "submit" } },
+							undefined,
+						);
+						findingAnswer = await options.onLedgerPropose(
+							{
+								collective: peer.collective,
+								task: peer.tasks[0] as string,
+								body: { kind: "finding", claim: "restricted observation", path: "score.txt", line: 1 },
+							},
 							undefined,
 						);
 						yield {
@@ -801,6 +810,10 @@ describe("ledger tool", () => {
 			});
 			const ledger = await hostLedger(peer.ledger);
 			strictEqual(ledger.collective(peer.collective)?.board.submissions.length, 0);
+			ok(findingAnswer !== null && typeof findingAnswer === "object" && "id" in findingAnswer);
+			const findingEntry = ledger.source.entries.find((entry) => entry.id === (findingAnswer as { id: string }).id);
+			ok(findingEntry?.flow !== undefined, "non-submit post must carry attempt.trustedFlow");
+			deepStrictEqual(ledger.source.flows.get(findingEntry.flow), restriction);
 		} finally {
 			await bundle.extension.stop?.();
 			env.restore();
