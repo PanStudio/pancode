@@ -235,10 +235,10 @@ export function commandMoveBases(command: string, cwd: string): string[] | null 
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
 	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command));
 	if (problem !== null || shell.cwds === null) return null;
-	// Also place `env -C` / `--chdir` directory moves that `extractCommandPathWalks` emits as `cd` events (item 224).
+	// Also place `env -C` / `--chdir` directory moves only (plain `cd`/`pushd` were already applied by `moveShell`, item 224).
 	for (const walk of extractCommandPathWalks(command)) {
 		for (const event of walk) {
-			if (event.kind !== "cd") continue;
+			if (event.kind !== "cd" || event.viaEnv !== true) continue;
 			const target = event.target.replace(/^~(?=\/|$)/u, homedir());
 			if (target === "" || target === "-" || target.startsWith("~") || /[$`*?[{]/u.test(target)) return null;
 			const relative = !target.startsWith("/");

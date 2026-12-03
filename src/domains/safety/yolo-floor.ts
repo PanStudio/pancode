@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { applyEditsToNormalizedContent, normalizeToLF, stripBom } from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
-import { withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { COMMAND_SEPARATORS, SHELL_WRITE_REDIRECTIONS, scanShellLike } from "./shell-scan.js";
+import { scanShellLike } from "./shell-scan.js";
 import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**
@@ -180,74 +182,21 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	return false;
 }
 
-/** Prose extensions exempt from trust-authority content scanning outside `.pancode`/hooks (decision 52, item 223). */
-const PROSE_TRUST_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+/** Maximum existing file size read when projecting Edit replacements for trust-authority scanning (item 223). */
+const MAX_EDIT_TRUST_SCAN_BYTES = 1024 * 1024;
 
-/** Executable basenames (case-insensitive) whose written content is scanned for trust mutations (item 223). */
-const EXECUTABLE_TRUST_NAMES: ReadonlySet<string> = new Set([
-	"makefile",
-	"gnumakefile",
-	"justfile",
-	"rakefile",
-	"package.json",
-	".envrc",
-	".bashrc",
-	".bash_profile",
-	".zshrc",
-	".profile",
-]);
-
-/** Prose extensionless basenames that are never executable scripts. */
-const PROSE_EXTENSIONLESS_NAMES: ReadonlySet<string> = new Set([
-	"readme",
-	"license",
-	"licence",
-	"changelog",
-	"notice",
-	"authors",
-	"contributing",
-	"copying",
-]);
-
-/** Script extensions whose written content can execute (case-insensitive, item 223). */
-const EXECUTABLE_TRUST_EXT = /\.(?:sh|bash|zsh|ksh|dash|fish|mk|ps1|bat|cmd|command|py|rb|pl)$/iu;
-
-/**
- * Whether a file target can execute (scripts, Makefile, hooks, package.json, `.envrc`, `.pancode/**`, shebang, or
- * extensionless non-prose file; case-insensitive). Prose files (`.md`, `.txt`, `.rst`, `.adoc`) outside `.pancode`/hooks
- * stay free (decision 52, item 223).
- */
-function isExecutableTrustTarget(filePath: string, content?: string): boolean {
-	const parts = filePath.split(/[\\/]/u).filter((part) => part.length > 0);
-	const lowerParts = parts.map((part) => part.toLowerCase());
-	if (
-		lowerParts.includes(".pancode") ||
-		lowerParts.includes(".husky") ||
-		lowerParts.some((part, index) => part === ".git" && lowerParts[index + 1] === "hooks")
-	) {
-		return true;
-	}
-	const base = (parts.at(-1) ?? "").toLowerCase();
-	if (base.length === 0) return false;
-	if (PROSE_TRUST_EXT.test(base)) return false;
-	if (EXECUTABLE_TRUST_NAMES.has(base) || EXECUTABLE_TRUST_EXT.test(base)) return true;
-	if (content?.trimStart().startsWith("#!")) return true;
-	if (!base.slice(1).includes(".") && !PROSE_EXTENSIONLESS_NAMES.has(base)) return true;
-	return false;
-}
-
-/** True when an existing file on disk begins with `#!`. */
-function existingFileHasShebang(filePath: string): boolean {
+/** Read up to `bytes` from the start of a file as latin1, or null when unreadable. */
+function readFileHead(file: string, bytes: number): string | null {
 	try {
-		const fd = openSync(filePath, "r");
+		const fd = openSync(file, "r");
 		try {
-			const buf = Buffer.alloc(2);
-			return readSync(fd, buf, 0, 2, 0) === 2 && buf[0] === 0x23 && buf[1] === 0x21;
+			const buffer = Buffer.alloc(bytes);
+			return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("latin1");
 		} finally {
 			closeSync(fd);
 		}
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -267,24 +216,49 @@ function textGrantsTrust(text: string): boolean {
 	return false;
 }
 
+/** Apply Edit `{ oldText, newText }` replacements via the edit tool's own matcher so fuzzy/split edits cannot hide trust grants. */
+function projectEditedFile(
+	filePath: string,
+	replacements: ReadonlyArray<{ oldText: string; newText: string }>,
+): string | null {
+	if (replacements.length === 0) return null;
+	try {
+		if (statSync(filePath).size > MAX_EDIT_TRUST_SCAN_BYTES) return null;
+		const normalized = normalizeToLF(stripBom(readFileSync(filePath, "utf8")).text);
+		return applyEditsToNormalizedContent(normalized, replacements, filePath).newContent;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * True when a `write` or `edit` call writes a trust-grant command into an executable target (scripts, Makefile, hooks,
- * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). Prose files stay
- * free (decision 52, item 223).
+ * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). For `edit`, applies
+ * replacements to the existing file so split edits (e.g. `XYZ -> trust`) are scanned in context (decision 52, item 223).
  */
 export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boolean {
 	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
 	const filePath = typeof call.args?.path === "string" ? call.args.path : null;
 	if (filePath === null) return false;
 	const snippets: string[] = [];
+	const replacements: Array<{ oldText: string; newText: string }> = [];
 	if (call.tool === ToolNames.Write && typeof call.args?.content === "string") {
 		snippets.push(call.args.content);
 	} else if (call.tool === ToolNames.Edit) {
-		if (typeof call.args?.newText === "string") snippets.push(call.args.newText);
+		if (typeof call.args?.newText === "string") {
+			snippets.push(call.args.newText);
+			if (typeof call.args?.oldText === "string") {
+				replacements.push({ oldText: call.args.oldText, newText: call.args.newText });
+			}
+		}
 		if (Array.isArray(call.args?.edits)) {
 			for (const entry of call.args.edits) {
-				if (entry !== null && typeof entry === "object" && typeof (entry as { newText?: unknown }).newText === "string") {
-					snippets.push((entry as { newText: string }).newText);
+				if (entry !== null && typeof entry === "object") {
+					const rec = entry as { oldText?: unknown; newText?: unknown };
+					if (typeof rec.newText === "string") {
+						snippets.push(rec.newText);
+						if (typeof rec.oldText === "string") replacements.push({ oldText: rec.oldText, newText: rec.newText });
+					}
 				}
 			}
 		}
@@ -292,85 +266,62 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	if (snippets.length === 0) return false;
 	const resolved = callCwd !== undefined ? path.resolve(callCwd, filePath) : path.resolve(filePath);
 	const canonical = canonicalizePath(resolved);
+	const targetOnDisk = canonical ?? resolved;
+	const snippetShebang = snippets.some((snippet) => snippet.trimStart().startsWith("#!")) ? "#!" : undefined;
 	const executable =
-		isExecutableTrustTarget(filePath, snippets[0]) ||
-		(canonical !== null && isExecutableTrustTarget(canonical, snippets[0])) ||
-		(call.tool === ToolNames.Edit && existingFileHasShebang(canonical ?? resolved));
+		isExecutableTrustTarget(filePath, snippetShebang) ||
+		(canonical !== null && isExecutableTrustTarget(canonical, snippetShebang)) ||
+		(call.tool === ToolNames.Edit && readFileHead(targetOnDisk, 2) === "#!");
 	if (!executable) return false;
-	return snippets.some(textGrantsTrust);
+	if (snippets.some(textGrantsTrust)) return true;
+	if (call.tool === ToolNames.Edit) {
+		const projected = projectEditedFile(targetOnDisk, replacements);
+		if (projected !== null && textGrantsTrust(projected)) return true;
+	}
+	return false;
 }
 
-/** Check `echo`/`printf` pipelines redirecting or piping (`| tee`) into an executable target for trust content (item 223). */
+/** Expand basic `printf` `%s` format placeholders and common escape sequences for trust-content scanning. */
+function expandPrintedArgs(executable: string, args: ReadonlyArray<string>): string {
+	let raw: string;
+	if (executable === "printf" && args.length >= 2 && (args[0] ?? "").includes("%s")) {
+		let argIndex = 1;
+		raw = (args[0] as string).replace(/%s/gu, () => (argIndex < args.length ? (args[argIndex++] as string) : ""));
+		if (argIndex < args.length) raw += ` ${args.slice(argIndex).join(" ")}`;
+	} else {
+		raw = args.join(" ");
+	}
+	return raw
+		.replace(/\\[nt]/gu, (esc) => (esc === "\\n" ? "\n" : " "))
+		.replace(/\\x([0-9a-fA-F]{2})/gu, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+
+const IGNORED_PRINT_REDIRECT_TARGETS: ReadonlySet<string> = new Set([
+	"/dev/null",
+	"/dev/stdout",
+	"/dev/stderr",
+	"/dev/tty",
+]);
+
+/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh` / `( ... ) > run.sh`) or piping to `tee` into an executable target (item 223). */
 function redirectedPrintGrantsTrust(command: string): boolean {
 	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
-	const tokens = scanShellLike(command);
-	const pipelines: Array<typeof tokens> = [];
-	let current: typeof tokens = [];
-	for (const token of tokens) {
-		if (token.operator && token.value !== "|" && token.value !== "|&" && COMMAND_SEPARATORS.has(token.value)) {
-			if (current.length > 0) pipelines.push(current);
-			current = [];
-		} else {
-			current.push(token);
+	const writeTargets: string[] = [];
+	collectRedirectTargets(scanShellLike(command), writeTargets);
+	const steps = shellCommandSteps(command);
+	for (const step of steps) {
+		if (step.executable === "tee") {
+			for (const arg of step.args) {
+				if (!arg.startsWith("-")) writeTargets.push(arg);
+			}
 		}
 	}
-	if (current.length > 0) pipelines.push(current);
-	for (const pipeline of pipelines) {
-		const stages: Array<typeof tokens> = [];
-		let stage: typeof tokens = [];
-		for (const token of pipeline) {
-			if (token.operator && (token.value === "|" || token.value === "|&")) {
-				if (stage.length > 0) stages.push(stage);
-				stage = [];
-			} else {
-				stage.push(token);
-			}
-		}
-		if (stage.length > 0) stages.push(stage);
-		const writeTargets: string[] = [];
-		const printedParts: string[] = [];
-		for (const s of stages) {
-			const words: string[] = [];
-			for (let i = 0; i < s.length; i += 1) {
-				const token = s[i];
-				if (token === undefined) continue;
-				if (token.operator && SHELL_WRITE_REDIRECTIONS.has(token.value)) {
-					const target = s[i + 1];
-					if (target !== undefined && !target.operator) {
-						const isDup = token.value === ">&" && /^(?:\d+-?|-)$/u.test(target.value);
-						if (!isDup && target.value !== "/dev/null") writeTargets.push(target.value);
-						i += 1;
-					}
-					continue;
-				}
-				if (!token.operator) words.push(token.value);
-			}
-			let at = 0;
-			while (
-				at < words.length &&
-				(/^[A-Za-z_]\w*\+?=/u.test(words[at] ?? "") || words[at] === "command" || words[at] === "builtin")
-			) {
-				at += 1;
-			}
-			const head = path.posix.basename(words[at] ?? "");
-			const args = words.slice(at + 1);
-			if (head === "tee") {
-				for (const arg of args) {
-					if (!arg.startsWith("-") && arg !== "/dev/null") writeTargets.push(arg);
-				}
-			} else if (PRINTING_BUILTINS.has(head)) {
-				printedParts.push(
-					args
-						.join(" ")
-						.replace(/\\[nt]/gu, (esc) => (esc === "\\n" ? "\n" : " "))
-						.replace(/\\x([0-9a-fA-F]{2})/gu, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
-				);
-			}
-		}
-		if (printedParts.length === 0 || !writeTargets.some((target) => isExecutableTrustTarget(target))) continue;
-		for (const printed of printedParts) {
-			if (textGrantsTrust(printed) || textGrantsTrust(printed.replace(/\r?\n/gu, " "))) return true;
-		}
+	if (!writeTargets.some((target) => !IGNORED_PRINT_REDIRECT_TARGETS.has(target) && isExecutableTrustTarget(target))) {
+		return false;
+	}
+	for (const step of steps) {
+		if (!PRINTING_BUILTINS.has(step.executable)) continue;
+		if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
 	}
 	return false;
 }
@@ -434,18 +385,8 @@ export function yoloFloorScriptRuns(command: string, home?: string): YoloFloorSc
  * Null when the file cannot be read.
  */
 export function yoloFloorShellScript(file: string): boolean | null {
-	let head: string;
-	try {
-		const fd = openSync(file, "r");
-		try {
-			const buffer = Buffer.alloc(256);
-			head = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("latin1");
-		} finally {
-			closeSync(fd);
-		}
-	} catch {
-		return null;
-	}
+	const head = readFileHead(file, 256);
+	if (head === null) return null;
 	if (head.includes("\0")) return false;
 	if (!head.startsWith("#!")) return true;
 	const words = (head.slice(2).split(/\r?\n/u)[0] ?? "").trim().split(/\s+/u);

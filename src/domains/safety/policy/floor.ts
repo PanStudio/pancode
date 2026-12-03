@@ -136,10 +136,16 @@ function floorMatch(hit: YoloFloorHit, actionClass = "system_modify") {
 	};
 }
 
+const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
+	ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
+	reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
+};
+
 /**
- * Walk up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in `files` or
- * `dirs`, following symlinked subdirectories while tracking the deepest remaining depth per directory (item 222).
- * Exhausting the entry cap fails open so large extension trees (e.g. bundled node_modules) never block harmless reads.
+ * Walk breadth-first up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in
+ * `files` or `dirs`. Breadth-first order with `node_modules` deferred to a secondary queue ensures shallow and sibling
+ * extension links are always discovered before a large bundled `node_modules` can exhaust the 4096-entry cap (item 222).
+ * Exhausting the cap fails open so large extension trees never block harmless reads.
  */
 function findCredentialLinkNames(
 	roots: Iterable<string>,
@@ -149,22 +155,30 @@ function findCredentialLinkNames(
 	maxDepth: number,
 ): string[] {
 	const names: string[] = [];
-	const budget = { remaining: 4096 };
+	let remaining = 4096;
 	const visitedDepth = new Map<string, number>();
-	const visit = (dirPath: string, depth: number): void => {
+	const primaryQueue: Array<{ dirPath: string; depth: number }> = [];
+	const deferredQueue: Array<{ dirPath: string; depth: number }> = [];
+	for (const root of roots) primaryQueue.push({ dirPath: root, depth: maxDepth });
+	let primaryAt = 0;
+	let deferredAt = 0;
+	while (remaining > 0 && (primaryAt < primaryQueue.length || deferredAt < deferredQueue.length)) {
+		const next = primaryAt < primaryQueue.length ? primaryQueue[primaryAt++] : deferredQueue[deferredAt++];
+		if (next === undefined) break;
+		const { dirPath, depth } = next;
 		const canonicalDir = canonicalizePath(dirPath, memo) ?? path.resolve(dirPath);
 		const prev = visitedDepth.get(canonicalDir);
-		if (prev !== undefined && prev >= depth) return;
+		if (prev !== undefined && prev >= depth) continue;
 		visitedDepth.set(canonicalDir, depth);
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(dirPath, { withFileTypes: true });
 		} catch {
-			return;
+			continue;
 		}
 		for (const entry of entries) {
-			if (budget.remaining <= 0) return;
-			budget.remaining -= 1;
+			if (remaining <= 0) return names;
+			remaining -= 1;
 			const full = path.join(dirPath, entry.name);
 			if (entry.isSymbolicLink()) {
 				const real = canonicalizePath(full, memo);
@@ -173,17 +187,18 @@ function findCredentialLinkNames(
 					names.push(entry.name);
 				} else if (depth > 0) {
 					try {
-						if (statSync(real).isDirectory()) visit(real, depth - 1);
+						if (statSync(real).isDirectory()) {
+							(entry.name === "node_modules" ? deferredQueue : primaryQueue).push({ dirPath: real, depth: depth - 1 });
+						}
 					} catch {
 						// Dangling symlink; cannot be traversed.
 					}
 				}
 			} else if (depth > 0 && entry.isDirectory()) {
-				visit(full, depth - 1);
+				(entry.name === "node_modules" ? deferredQueue : primaryQueue).push({ dirPath: full, depth: depth - 1 });
 			}
 		}
-	};
-	for (const root of roots) visit(root, maxDepth);
+	}
 	return names;
 }
 
@@ -210,10 +225,21 @@ const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set([
 	":",
 ]);
 
+/**
+ * True when a glob pattern carries literal stem characters (so `cred*`, `*cred*`, `c*s.yaml`, `credentials.*` match,
+ * while bare `*`, `*.yaml`, `*.txt`, and `[a-z]*` do not). After an unresolvable `cd`, bare wildcards keep v097's
+ * verdict (residual bare-`*` inside a config dir requires a `cd` landing there, which literal `cd` rules catch; item 224).
+ */
+function globHasLiteralStem(pattern: string): boolean {
+	const stem = pattern.replace(/\.[A-Za-z0-9*?[\]{}]+$/u, (ext) => (/[*?[{]/u.test(ext) ? ext : ""));
+	const literal = stem.replace(/\[[^\]]*\]/gu, "").replace(/[*?{}]/gu, "");
+	return /[A-Za-z0-9_-]/u.test(literal);
+}
+
 /** Whether a filename or shell glob pattern could match any name in `names` (item 224). */
 function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boolean {
 	if (names.has(pattern)) return true;
-	if (!/[*?[{]/u.test(pattern)) return false;
+	if (!/[*?[{]/u.test(pattern) || !globHasLiteralStem(pattern)) return false;
 	for (const name of names) {
 		if (minimatch(name, pattern, { dot: true })) return true;
 	}
@@ -246,7 +272,7 @@ function matchesUnplacedCredentialToken(
 	const trimmedDir = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
 	if (trimmedDir === "" || trimmedDir === "pancode") return true;
 	if (!trimmedDir.includes("/")) return false;
-	return [...dirs].some((dir) => dir.endsWith(`/${trimmedDir}`) || dir.endsWith(`${path.sep}${trimmedDir}`));
+	return [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmedDir}`));
 }
 
 /** True when a command cd'd into a config dir itself and runs an interpreter, recursive search, substitution, or dynamic operand. */
@@ -316,18 +342,31 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		const wildcard = target.search(/[*?[{]/u);
 		const hasGlob = wildcard >= 0;
 		const nestedGlob = hasGlob && (target.slice(wildcard).includes("/") || target.includes("**"));
+		let globSuffix = "";
 		if (hasGlob) {
 			const slash = target.lastIndexOf("/", wildcard);
+			globSuffix = slash < 0 ? target : target.slice(slash + 1);
 			target = slash < 0 ? "." : slash === 0 ? "/" : target.slice(0, slash);
 		}
 		const lexical = path.resolve(base, target);
 		const real = canonicalizeRawPath(target, base, memo);
-		if (
-			[lexical, ...(real === null ? [] : [real])].some(
-				(landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)),
-			)
-		) {
+		const resolvedRoots = [lexical, ...(real === null ? [] : [real])];
+		if (resolvedRoots.some((landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)))) {
 			return true;
+		}
+		// Match wildcards above or across the store dir (`~/.config/*/credentials.yaml`, `<parent>/conf?g/credentials.yaml`, symlinked parent; item 224).
+		if (hasGlob) {
+			for (const root of resolvedRoots) {
+				const fullPattern = path.join(root, globSuffix).replaceAll("\\", "/");
+				for (const storeFile of files) {
+					if (minimatch(storeFile.replaceAll("\\", "/"), fullPattern, { dot: true })) return true;
+				}
+				if (wholeDirectory) {
+					for (const storeDir of dirs) {
+						if (minimatch(storeDir.replaceAll("\\", "/"), fullPattern, { dot: true })) return true;
+					}
+				}
+			}
 		}
 		if (wholeDirectory) {
 			const scanRoot = real ?? lexical;
@@ -455,10 +494,7 @@ export function createEngineFloor(
 			if (git !== null) return floorMatch(git);
 		}
 		if (invokesTrustMutation(command, rawText)) {
-			return floorMatch({
-				ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
-				reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
-			});
+			return floorMatch(TRUST_AUTHORITY_FLOOR_HIT);
 		}
 		if (invokesSettingsMutation(command, homes)) {
 			return floorMatch({
@@ -547,23 +583,13 @@ export function createEngineFloor(
 				homes,
 			);
 			if (hit !== null) return held(hit);
-			// Trust-authority enforces prose-only heredoc stripping, so recheck originalCommand when yoloFloorCommandText stripped a non-prose heredoc (item 223).
+			// Trust-authority scans executable heredocs, so recheck originalCommand when yoloFloorCommandText stripped one (item 223).
 			if (!gitOnly && originalCommand !== null && originalCommand !== command && invokesTrustMutation(originalCommand)) {
-				return held(
-					floorMatch({
-						ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
-						reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
-					}),
-				);
+				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}
 		} else if (!gitOnly) {
 			if (writeEditTrustGrant(call, callCwd)) {
-				return held(
-					floorMatch({
-						ruleId: YOLO_FLOOR_RULE_IDS.trustAuthority,
-						reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
-					}),
-				);
+				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}
 			if (pancodeOwnedMutation(call, callCwd, null, trees)) {
 				return held(
