@@ -56,6 +56,9 @@ export function createFoldOffers(
 		previousEntries: readonly SessionEntry[],
 		split: boolean,
 	) => string;
+	representChunk: (slice: readonly SessionEntry[], previousEntries: readonly SessionEntry[], split: boolean) => string;
+	exceedsWindow: (userText: string) => boolean;
+	summaryInputBudget: number;
 	offersFailed: () => void;
 } {
 	// Every offer memory issued for this fold, chosen or declined: a fold that fails tells each of them, so a decline
@@ -145,16 +148,31 @@ export function createFoldOffers(
 		}
 		return render(fits);
 	};
+	const buildPrompt = (text: string, previous: string, split: boolean) =>
+		split
+			? buildTurnPrefixUserText(text, input.instructions, previous, prefixRoom)
+			: buildUserText(text, input.instructions, previous, activeRequest, historyRoom);
+	const pricePrompt = (userText: string) =>
+		estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
+	const minOutput = Math.min(maxTokens ?? 1024, 1024);
+	const exceedsWindow = (userText: string): boolean =>
+		summaryWindow > 0 && pricePrompt(userText) + minOutput > summaryWindow;
+	const representChunk = (
+		slice: readonly SessionEntry[],
+		previousEntries: readonly SessionEntry[],
+		split: boolean,
+	): string => {
+		const buildWith = (text: string, previous: string) => buildPrompt(text, previous, split);
+		const serialized = serializeWithinBudget(slice, previousEntries, buildWith);
+		return buildWith(serialized.text, serialized.previous);
+	};
 	const represent = (
 		slice: readonly SessionEntry[],
 		rawSlice: readonly SessionEntry[],
 		previousEntries: readonly SessionEntry[],
 		split: boolean,
 	): string => {
-		const buildWith = (text: string, previous: string) =>
-			split
-				? buildTurnPrefixUserText(text, input.instructions, previous, prefixRoom)
-				: buildUserText(text, input.instructions, previous, activeRequest, historyRoom);
+		const buildWith = (text: string, previous: string) => buildPrompt(text, previous, split);
 		const serialized = serializeWithinBudget(slice, previousEntries, buildWith);
 		const ordinary = serialized.text;
 		const build = (text: string) => buildWith(text, serialized.previous);
@@ -176,13 +194,11 @@ export function createFoldOffers(
 		if (!offer) return declined("no-offer");
 		if (!offer.isCurrent()) return declined("not-current");
 		const proposed = build(offer.text);
-		const price = (userText: string) =>
-			estimateAgentContextTokens({ systemPrompt, messages: [buildUserMessage(userText)] });
-		const proposedTokens = price(proposed);
+		const proposedTokens = pricePrompt(proposed);
 		const fits =
 			input.model.contextWindow > 0 && proposedTokens + (maxTokens ?? summaryRoom) + 64 <= input.model.contextWindow;
 		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
-		const use = { originalInputTokens: price(raw), substitutedInputTokens: proposedTokens };
+		const use = { originalInputTokens: pricePrompt(raw), substitutedInputTokens: proposedTokens };
 		if (use.substitutedInputTokens >= use.originalInputTokens)
 			return declined("no-gain", { proposed: use.substitutedInputTokens, raw: use.originalInputTokens });
 		fold.memoryOffer = offer;
@@ -200,5 +216,5 @@ export function createFoldOffers(
 		};
 		return proposed;
 	};
-	return { represent, offersFailed };
+	return { represent, representChunk, exceedsWindow, summaryInputBudget, offersFailed };
 }

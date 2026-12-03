@@ -23,6 +23,7 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { planEviction } from "../../src/domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall } from "../../src/domains/context/working-set/recall.js";
+import { tagCompactionFailure } from "../../src/domains/memory/compaction/checkpoint-validation.js";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import type { LivePrefixSummary } from "../../src/domains/memory/compaction/types.js";
 import { COMPACTION_SYSTEM_PROMPT } from "../../src/domains/memory/compaction-prompts.js";
@@ -1041,6 +1042,118 @@ describe("production compaction controls", () => {
 		// The success lifts the pause; the summary it committed then holds the next automatic one in its rearm band.
 		await context.runAutoCompact(runtime, false);
 		strictEqual(attempts, 4, "a committed summary holds the next automatic summary until context grows");
+	});
+
+	it("folds an oversized history span in window-sized chunks and pauses immediately on deterministic window failures (235)", async () => {
+		// 1. Chunked folding: 60 large turns (~36k+ tokens even clipped to MESSAGE_MIN_CHARS) fit a 16k compaction model in rolling chunks.
+		const bigEntries: SessionEntry[] = [];
+		for (let i = 0; i < 60; i += 1) {
+			const turnId = `t-${i}`;
+			bigEntries.push({
+				kind: "message",
+				turnId,
+				parentTurnId: i === 0 ? null : `t-${i - 1}`,
+				timestamp: "2026-12-02T00:00:00.000Z",
+				role: i % 2 === 0 ? "user" : "assistant",
+				payload:
+					i % 2 === 0
+						? { text: `Request ${i}: ${"context detail ".repeat(200)}` }
+						: { content: [{ type: "text", text: `Answer ${i}: ${"analysis detail ".repeat(200)}` }] },
+			});
+		}
+		let chunkCalls = 0;
+		const seenPromptLens: number[] = [];
+		const model = {
+			id: "small-summarizer",
+			name: "small-summarizer",
+			api: "openai-completions",
+			provider: "fixture",
+			baseUrl: "http://127.0.0.1:1",
+			reasoning: false,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 16_000,
+			maxTokens: 2_048,
+		};
+		const folded = await compact({
+			entries: bigEntries,
+			model: model as unknown as Parameters<typeof compact>[0]["model"],
+			keepRecentTokens: 1_000,
+			summarize: async ({ userText }) => {
+				chunkCalls += 1;
+				seenPromptLens.push(userText.length);
+				return {
+					text: syntheticCompactionSummary(`Chunk ${chunkCalls} checkpoint`),
+					usage: { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0 } },
+				};
+			},
+		});
+		ok(chunkCalls >= 2, `expected rolling chunked summary calls, got ${chunkCalls}`);
+		strictEqual(folded.usage?.apiCalls, chunkCalls);
+		match(folded.summary, /Chunk \d+ checkpoint/u);
+
+		// 2. Deterministic "window" failure pauses automatic compaction immediately on attempt 1 (never retries 3x).
+		const saved = JSON.parse(
+			readFileSync(new URL("../fixtures/context-pressure-pipeline.json", import.meta.url), "utf8"),
+		) as { entries: SessionEntry[]; systemPrompt: string; tools: AgentRuntime["agent"]["state"]["tools"] };
+		const f = fixture();
+		const state = createTurnState("off");
+		const runtime = {
+			targetId: "chat-target",
+			runtimeId: "fixture",
+			wireModelId: "chat",
+			runtimeResolution: {
+				pricedBy: "free",
+				capabilityDecisions: { maxTokens: 8192 },
+				contextWindowDetails: { effectiveContextWindow: 32768 },
+			},
+			agent: {
+				state: {
+					systemPrompt: saved.systemPrompt,
+					tools: saved.tools,
+					messages: [],
+					thinkingLevel: "off",
+					model: { id: "chat", provider: "fixture", api: "openai-completions", contextWindow: 32768, maxTokens: 8192 },
+				},
+				replaceMessages(next: unknown[]) {
+					this.state.messages = next as never[];
+				},
+			},
+		} as unknown as AgentRuntime;
+		const bus = createTelemetryHub();
+		const notices: string[] = [];
+		let windowAttempts = 0;
+		const context = createTurnContext({
+			bus,
+			state,
+			session: f.session,
+			getSettings: () => f.settings,
+			providers: f.providers,
+			readSessionEntries: f.entries,
+			autoCompact: () => {
+				windowAttempts += 1;
+				return Promise.reject(
+					tagCompactionFailure(
+						new Error("compaction estimated input 250000 tokens plus output 1024 exceeds model context window 100000"),
+						"window",
+					),
+				);
+			},
+			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
+			emitNotice: (text) => notices.push(text),
+		});
+		const entries = saved.entries.slice(0, 17);
+		f.state.writer.replaceEntries(entries);
+		f.pinLeaf(entries.at(-1)?.turnId ?? null);
+		state.lastTurnId = entries.at(-1)?.turnId ?? null;
+		context.refreshAgentMessagesFromSession(runtime);
+		f.settings.context.compaction.threshold = 0.01;
+		await rejects(context.runAutoCompact(runtime, false), /exceeds model context window/u);
+		strictEqual(windowAttempts, 1);
+		ok(notices.some((n) => /automatic compaction paused: history exceeds the compaction model context window/u.test(n)));
+		strictEqual(await context.runAutoCompact(runtime, false), false);
+		strictEqual(await context.runAutoCompact(runtime, false), false);
+		strictEqual(windowAttempts, 1, "deterministic window failure must never retry automatically");
 	});
 
 	it("counts failed overflow summaries toward the automatic pause while overflow recovery still runs", async () => {

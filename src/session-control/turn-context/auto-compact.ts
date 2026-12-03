@@ -16,6 +16,7 @@ import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js
 import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
 import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
+import { compactionFailureOf } from "../../domains/memory/index.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
 import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";
@@ -722,9 +723,20 @@ export function createAutoCompactSummary(
 			decision.measure(compaction.compactionTokens.after);
 		};
 		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
-		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
-		const countAutomaticFailure = (): void => {
-			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
+		// recovery and /compact still run while paused. Deterministic window failures pause immediately instead of
+		// repeating an identical oversized call 3x (item 235). Only an operator's /compact stays out of the count.
+		const countAutomaticFailure = (error?: unknown): void => {
+			if (force && trigger !== "overflow") return;
+			if (error !== undefined && compactionFailureOf(error, false).cause === "window") {
+				if (shared.autoCompactFailures < AUTO_COMPACT_FAILURE_LIMIT) {
+					shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
+					deps.emitNotice(
+						"automatic compaction paused: history exceeds the compaction model context window; switch compaction model or run /compact",
+					);
+				}
+				return;
+			}
+			if (++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(
 					`automatic compaction paused after ${AUTO_COMPACT_FAILURE_LIMIT} consecutive failures; run /compact to retry`,
 				);
@@ -874,7 +886,7 @@ export function createAutoCompactSummary(
 			if (!summaryLifecycleStarted) startSummaryLifecycle();
 			emitCompactionActivity("failed", compactionFailureMessage(error));
 			summarySignal?.throwIfAborted();
-			countAutomaticFailure();
+			countAutomaticFailure(error);
 			if (fitWithoutSummary(error)) return true;
 			throw error;
 		}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 export { proposeMemoryFromClaim, recordClaimRegressions } from "./claim-link.js";
+export { compactionFailureOf } from "./compaction/checkpoint-validation.js";
 export { checkoutWithholding, consolidateMemory, type MemoryConsolidation } from "./consolidate.js";
 export type { MemoryPromptSelection, ObservationSourceUnit } from "./contract.js";
 export { buildDispatchMemorySection } from "./dispatch-section.js";

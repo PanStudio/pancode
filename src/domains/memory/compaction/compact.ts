@@ -304,7 +304,7 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	// alone (CTX-6). Message clipping stays on the slice.
 	// A code read that would be clipped goes in as its signatures instead (CTX-17); one that fits stays whole.
 	const skeletons = await codeReadSkeletonsOf([...previousContextEntries, ...pre, ...turnPrefix]);
-	const { represent, offersFailed } = createFoldOffers(
+	const { represent, representChunk, exceedsWindow, summaryInputBudget, offersFailed } = createFoldOffers(
 		{
 			input,
 			entries,
@@ -319,21 +319,17 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		},
 		fold,
 	);
+	const historySlice = summarizePriorSuffix ? priorSuffix : pre;
+	const historyPreviousEntries = summarizePriorSuffix ? previousContextEntries.slice(0, 1) : previousContextEntries;
 	const historyText =
 		pre.length > 0 || summarizePriorSuffix
-			? represent(
-					summarizePriorSuffix ? priorSuffix : pre,
-					summarizePriorSuffix ? rawPriorSuffix : rawPre,
-					summarizePriorSuffix ? previousContextEntries.slice(0, 1) : previousContextEntries,
-					false,
-				)
+			? represent(historySlice, summarizePriorSuffix ? rawPriorSuffix : rawPre, historyPreviousEntries, false)
 			: undefined;
 	// The previous context rides only one request. When the history summary carries it, a split-turn summary that
 	// carried it too wrote the prior checkpoint twice, so each checkpoint grew by a copy of the last (bt-18).
+	const prefixPreviousEntries = historyText === undefined ? previousContextEntries : [];
 	const prefixText =
-		turnPrefix.length > 0
-			? represent(turnPrefix, rawTurnPrefix, historyText === undefined ? previousContextEntries : [], true)
-			: undefined;
+		turnPrefix.length > 0 ? represent(turnPrefix, rawTurnPrefix, prefixPreviousEntries, true) : undefined;
 	// T4: the live request is chosen only when its cached price is below the portable requests' plain input, and it
 	// fits the window with the whole transcript in it.
 	const chooseLivePrefix = async (): Promise<
@@ -450,6 +446,28 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		liveCovered,
 		historyText,
 		prefixText,
+		...(historyText !== undefined
+			? {
+					historyChunks: {
+						slice: historySlice,
+						previousEntries: historyPreviousEntries,
+						representChunk,
+						exceedsWindow,
+						chunkTokenBudget: summaryInputBudget,
+					},
+				}
+			: {}),
+		...(prefixText !== undefined
+			? {
+					prefixChunks: {
+						slice: turnPrefix,
+						previousEntries: prefixPreviousEntries,
+						representChunk,
+						exceedsWindow,
+						chunkTokenBudget: summaryInputBudget,
+					},
+				}
+			: {}),
 		summaryParts,
 	});
 
