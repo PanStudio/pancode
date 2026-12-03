@@ -4,7 +4,7 @@ import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
-	discardTaskLand,
+	discardTaskLandResult,
 	executeTaskLand,
 	listLandableTasks,
 	planDiscardTarget,
@@ -174,6 +174,9 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 					`  worktree ${plan.worktree.path}${plan.uncommitted > 0 ? ` with ${plan.uncommitted} uncommitted path(s)` : ""}\n`,
 				);
 			}
+			if (target.ignoredPaths.length > 0) {
+				process.stdout.write(`  gitignored paths that will be deleted: ${target.ignoredPaths.join(", ")}\n`);
+			}
 			process.stdout.write(`Discard it: pancode fleet land ${plan.runId} --discard --yes --plan ${plan.planId}\n`);
 			return 0;
 		}
@@ -183,7 +186,9 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 			);
 			return 1;
 		}
-		process.stdout.write(`Discarded ${plan.runId}: ${discardTaskLand(plan)}.\n`);
+		const discarded = discardTaskLandResult(plan);
+		if (!discarded.ok) throw new Error(discarded.reason);
+		process.stdout.write(`Discarded ${plan.runId}: ${discarded.summary}.\n`);
 		return 0;
 	} catch (error) {
 		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);

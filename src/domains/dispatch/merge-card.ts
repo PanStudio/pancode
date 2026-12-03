@@ -351,12 +351,16 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 	);
 }
 
-export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string }> };
+export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string; ignored?: string }> };
 
 /** Single Discard card for 1..N kept task branches or compete groups; defaults to Keep (#78). */
 export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {
 	const n = input.entries.length;
-	const listed = input.entries.slice(0, LISTED_PATHS).map((e) => `- ${e.label}: ${boundedCheck(e.detail)}`);
+	const listed = input.entries
+		.slice(0, LISTED_PATHS)
+		.map(
+			(e) => `- ${e.label}: ${boundedCheck(e.detail)}${e.ignored ? `\n  gitignored: ${boundedCheck(e.ignored)}` : ""}`,
+		);
 	const prompt = [
 		`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
 		...listed,
@@ -372,7 +376,8 @@ export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Pr
 			options: [
 				{
 					label: DELETE,
-					description: "Removes kept worktrees and branches (compete commits are archived under refs/pancode/compete/).",
+					description:
+						"Removes kept worktrees (including gitignored files) and branches (compete commits are archived under refs/pancode/compete/).",
 				},
 				{ label: KEEP, description: "Leaves every branch and worktree preserved; deletes nothing." },
 			],

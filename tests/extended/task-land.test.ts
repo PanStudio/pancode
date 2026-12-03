@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { resolveReviewSubject, taskBranchRefusal } from "../../src/cli/run-review.js";
 import type { AskUserResult } from "../../src/tools/ask-user.js";
 import {
-	discardTaskLand,
+	discardTaskLandResult,
 	executeTaskLand,
 	heldLandCardPin,
 	landHeldTaskBranch,
@@ -129,11 +129,12 @@ describe("fleet land", () => {
 		const plan = planTaskLand({ root, ref: "t5", mode: "merge" });
 		match(plan.refusal ?? "", /conflicts/u);
 		git(task.path, "commit", "-q", "--allow-empty", "-m", "moved after the preview");
-		throws(() => discardTaskLand(plan), /moved since it was planned/u);
-		match(
-			discardTaskLand(planTaskLand({ root, ref: "t5", mode: "merge" })),
-			/removed pancode\/task\/t5 and its worktree and claim/u,
-		);
+		const moved = discardTaskLandResult(plan);
+		strictEqual(moved.ok, false);
+		if (!moved.ok) match(moved.reason, /moved since it was planned/u);
+		const removed = discardTaskLandResult(planTaskLand({ root, ref: "t5", mode: "merge" }));
+		strictEqual(removed.ok, true);
+		if (removed.ok) match(removed.summary, /removed pancode\/task\/t5 and its worktree and claim/u);
 		strictEqual(existsSync(task.path), false);
 		strictEqual(git(root, "branch", "--list", "pancode/task/*"), "");
 		strictEqual(git(root, "rev-parse", "HEAD"), head);
@@ -223,9 +224,9 @@ describe("fleet land", () => {
 
 	it("host dispatch discard deletes on Delete, blocks drift and non-PanCode branches, omits --yes, and reports partial deletion truthfully (78)", async () => {
 		const del: AskUserResult = { answers: [{ question: "q", answer: "Delete", options: ["Delete"] }] };
-		const runHost = async (refs: string[], ask?: () => Promise<AskUserResult>) => {
+		const runHost = async (refs: string[], ask?: (q: ReadonlyArray<{ question: string }>) => Promise<AskUserResult>) => {
 			const bundle = makeDispatchBundle(dispatchStubContext(), {
-				...(ask ? { operatorAsk: { available: () => true, ask } } : {}),
+				...(ask ? { operatorAsk: { available: () => true, ask: async (qs) => ask(qs) } } : {}),
 			});
 			await bundle.extension.start();
 			try {
@@ -303,6 +304,40 @@ describe("fleet land", () => {
 			strictEqual(existsSync(tX3.path), true);
 		} finally {
 			rmSync(blocker, { recursive: true, force: true });
+		}
+
+		// 7. Should #2 + #3: >20 commits count accurately with "not on <destination>" and gitignored files appear on the card.
+		writeFileSync(join(root, ".gitignore"), ".pancode/\nsecret.env\n");
+		git(root, "add", ".gitignore");
+		git(root, "commit", "-qm", "ignore secret.env");
+		const tMany = keptTask("d-many", "b.txt", "c0\n");
+		for (let i = 1; i < 25; i += 1) git(tMany.path, "commit", "-q", "--allow-empty", "-m", `c${i}`);
+		writeFileSync(join(tMany.path, "secret.env"), "API_KEY=1\n");
+		let cardText = "";
+		const manyRes = await runHost(["d-many"], async (qs) => {
+			cardText = qs[0]?.question ?? "";
+			return del;
+		});
+		strictEqual(manyRes.outcome, "discarded", manyRes.detail);
+		match(cardText, /25 commits not on main/u);
+		match(cardText, /gitignored: 1 gitignored path \(secret\.env\)/u);
+
+		// 8. Should #4: task branch checked out only in a worktree outside the allowed root is refused at plan time.
+		const outside = join(root, "..", `outside-${Date.now()}`);
+		git(root, "worktree", "add", "-q", "-b", "pancode/task/d-out", outside, "HEAD");
+		git(root, "config", "branch.pancode/task/d-out.pancode-base", git(root, "rev-parse", "HEAD"));
+		try {
+			let cardAsked = false;
+			const outRes = await runHost(["d-out"], async () => {
+				cardAsked = true;
+				return del;
+			});
+			strictEqual(outRes.outcome, "refused", outRes.detail);
+			strictEqual(cardAsked, false);
+			match(outRes.detail, /outside PanCode's allowed worktree root/u);
+		} finally {
+			git(root, "worktree", "remove", "--force", outside);
+			git(root, "branch", "-D", "pancode/task/d-out");
 		}
 	});
 });

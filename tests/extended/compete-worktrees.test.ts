@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldLedger, readAgentLedgerFiles } from "../../src/domains/agentives/index.js";
 import { gateDecisionsDirectory, readGateDecisionArtifacts } from "../../src/domains/dispatch/gate-decisions.js";
+import { workspaceCheckpointRef } from "../../src/domains/dispatch/workspace-checkpoint.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
@@ -1782,6 +1783,25 @@ it("host dispatch discard archives winner-preserved compete group tips and refus
 		strictEqual(archivedRefs.length, 2, `expected 2 archived refs, got ${archivedRefs.join(",")}`);
 		const archivedContents = archivedRefs.map((ref) => git(root, "show", `${ref}:tracked.txt`)).sort();
 		deepStrictEqual(archivedContents, ["cand-1", "cand-2"]);
+
+		// Must-fix #1 (78 r3): if an existing archive ref does not contain the branch tip, refuse before branch -D.
+		const stale = claimCompeteGroup(root, "compete-stale78");
+		const sc1 = createCandidateWorktree(stale, 1, base);
+		writeFileSync(join(sc1.path, "tracked.txt"), "initial\n");
+		git(sc1.path, "add", "tracked.txt");
+		git(sc1.path, "commit", "-qm", "initial");
+		markCompeteGroupWinnerPreserved(stale, 1);
+		const staleRef = workspaceCheckpointRef("compete", `${stale.group}:1`);
+		git(root, "update-ref", staleRef, git(sc1.path, "rev-parse", "HEAD"), "");
+		writeFileSync(join(sc1.path, "tracked.txt"), "op work\n");
+		git(sc1.path, "add", "tracked.txt");
+		git(sc1.path, "commit", "-qm", "op work");
+		const opTip = git(sc1.path, "rev-parse", "HEAD");
+		await rejects(
+			() => cleanupCompeteGroup(stale),
+			/archive ref refs\/pancode\/compete\/.*does not contain pancode\/compete\/compete-stale78\/1/u,
+		);
+		strictEqual(git(root, "rev-parse", sc1.branch), opTip);
 	} finally {
 		await bundle.extension.stop?.();
 		env.restore();

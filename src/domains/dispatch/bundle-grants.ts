@@ -4,8 +4,8 @@
 import { unrunPackageCheckCommands } from "../../core/host-verification.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import { countNoun } from "../../core/views/count-words.js";
-import { cleanupCompeteGroup } from "../../tools/compete-worktrees.js";
 import {
+	discardCompeteResult,
 	discardTaskLandResult,
 	executeTaskLand,
 	firstErrorLine,
@@ -83,7 +83,12 @@ async function runDiscardKeptTasks(
 		detail:
 			i.kind === "compete"
 				? `compete group (${countNoun(i.plan.branches.length, "branch", "branches")}, commits archived under refs/pancode/compete/)`
-				: `${countNoun(i.plan.commits.length, "commit")}, ${i.plan.changed}${i.plan.uncommitted + i.plan.leftOut.size > 0 ? `, ${i.plan.uncommitted + i.plan.leftOut.size} uncommitted` : ""}`,
+				: `${countNoun(i.plan.commitCount, "commit")}${i.plan.alreadyLanded ? ` (already on ${i.plan.destination})` : ` not on ${i.plan.destination}`}, ${i.plan.changed}${i.plan.uncommitted + i.plan.leftOut.size > 0 ? `, ${i.plan.uncommitted + i.plan.leftOut.size} uncommitted` : ""}`,
+		...(i.kind === "task" && i.ignoredPaths.length > 0
+			? {
+					ignored: `${countNoun(i.ignoredPaths.length, "gitignored path")} (${i.ignoredPaths.slice(0, 3).join(", ")}${i.ignoredPaths.length > 3 ? ", …" : ""})`,
+				}
+			: {}),
 	}));
 	let card: MergeCardOutcome;
 	try {
@@ -120,20 +125,7 @@ async function runDiscardKeptTasks(
 	const summaries: string[] = [];
 	const done: string[] = [];
 	for (const [idx, item] of replanned.entries()) {
-		const res =
-			item.kind === "task"
-				? discardTaskLandResult(item.plan)
-				: await (async () => {
-						try {
-							await cleanupCompeteGroup(item.plan.ownership);
-							return {
-								ok: true as const,
-								summary: `discarded ${item.plan.group} (${countNoun(item.plan.branches.length, "branch", "branches")}, archived under refs/pancode/compete/)`,
-							};
-						} catch (err) {
-							return { ok: false as const, partial: true, reason: firstErrorLine(err) };
-						}
-					})();
+		const res = item.kind === "task" ? discardTaskLandResult(item.plan) : await discardCompeteResult(item.plan);
 		if (res.ok) {
 			summaries.push(res.summary);
 			done.push(item.label);

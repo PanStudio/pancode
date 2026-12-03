@@ -10,9 +10,9 @@
  * when it would overwrite a local change.
  */
 
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { landCommitAttribution } from "../core/git-commit-attribution.js";
 import { copyGitIndex } from "../core/git-index-copy.js";
@@ -21,7 +21,12 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
-import { type CompeteDiscardPlan, planCompeteGroupDiscard, pruneCompeteCheckpointRefs } from "./compete-worktrees.js";
+import {
+	type CompeteDiscardPlan,
+	cleanupCompeteGroup,
+	planCompeteGroupDiscard,
+	pruneCompeteCheckpointRefs,
+} from "./compete-worktrees.js";
 import {
 	cleanupAccountedTaskWorktree,
 	discardTaskWorktree,
@@ -71,7 +76,11 @@ export interface TaskLandPlan {
 	tree: string;
 	/** `<short> <subject>` for the branch's own commits, newest first, at most 20. */
 	commits: string[];
+	/** Total commit count in `base..tip` (unbounded by the 20-line preview). */
+	commitCount: number;
 	changed: string;
+	/** Non-null when the kept worktree's HEAD is detached or on another branch. */
+	offBranch: string | null;
 	/** Digest of what the plan would land; `--plan` refuses a landing that drifted from it. */
 	planId: string;
 	refusal: string | null;
@@ -103,24 +112,25 @@ function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): GitResul
 	return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-function firstLine(text: string): string {
-	return (
-		text
-			.split(/\r?\n/u)
-			.find((line) => line.trim().length > 0)
-			?.trim() ?? ""
-	);
+/** First `error:` line when present, else first non-empty line, so multi-line git stderr never hides failure context. */
+export function firstErrorLine(error: unknown): string {
+	const text = error instanceof Error ? error.message : String(error);
+	const lines = text
+		.split(/\r?\n/u)
+		.map((l) => l.trim())
+		.filter(Boolean);
+	return lines.find((l) => /^error:/iu.test(l)) ?? lines[0] ?? "";
 }
 
 function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
 	const result = run(cwd, args, env);
-	if (result.status !== 0) throw new Error(firstLine(result.stderr) || `git ${args[0] ?? ""} failed`);
+	if (result.status !== 0) throw new Error(firstErrorLine(result.stderr) || `git ${args[0] ?? ""} failed`);
 	return result.stdout.trim();
 }
 
 /** Git's refusal with the paths it names, which it prints on tab-indented lines after the message. */
 function refusalText(stderr: string): string {
-	const message = firstLine(stderr)
+	const message = firstErrorLine(stderr)
 		.replace(/^error: /u, "")
 		.replace(/:$/u, "");
 	const paths = stderr
@@ -201,14 +211,14 @@ export function planTaskLand(input: {
 	const refusals: string[] = [];
 
 	let uncommitted = 0;
+	let offBranch: string | null = null;
 	let leftOut: ReadonlyMap<string, string> = new Map();
 	let sourceTree = git(root, ["rev-parse", `${tip}^{tree}`]);
 	if (worktree !== null && existsSync(worktree.path)) {
 		const head = run(worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
 		if (head !== `refs/heads/${branch}`) {
-			refusals.push(
-				`the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`,
-			);
+			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
+			refusals.push(offBranch);
 		} else {
 			const status = git(worktree.path, ["status", "--porcelain", "--untracked-files=all"]);
 			leftOut = leftOutOfLanding(worktree.path, tip, loaded?.kind === "kept" ? loaded.accounted : undefined);
@@ -247,7 +257,9 @@ export function planTaskLand(input: {
 				`it conflicts with ${destination} in ${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}; resolve the conflict on ${branch} or merge it by hand`,
 			);
 		} else if (merged.status !== 0 || lines[0] === undefined) {
-			throw new Error(`git merge-tree --write-tree failed (Git 2.38 or newer is required): ${firstLine(merged.stderr)}`);
+			throw new Error(
+				`git merge-tree --write-tree failed (Git 2.38 or newer is required): ${firstErrorLine(merged.stderr)}`,
+			);
 		}
 		tree = lines[0] ?? headTree;
 	}
@@ -262,6 +274,7 @@ export function planTaskLand(input: {
 	const commits = git(root, ["log", "--format=%h %s", "-n", "20", `${base}..${tip}`])
 		.split("\n")
 		.filter((line) => line.length > 0);
+	const commitCount = Number(git(root, ["rev-list", "--count", `${base}..${tip}`])) || 0;
 	const tipSubject = git(root, ["log", "-1", "--format=%s", tip]);
 	// Partial-work branches are squashed on landing so `partial:` checkpoints do not pollute the destination history.
 	const effectiveMode: TaskLandMode = /^partial:\s*/iu.test(tipSubject) ? "squash" : input.mode;
@@ -284,7 +297,9 @@ export function planTaskLand(input: {
 		alreadyLanded,
 		tree,
 		commits,
+		commitCount,
 		changed,
+		offBranch,
 		planId,
 		refusal: refusals.length > 0 ? refusals.join("; ") : null,
 	};
@@ -412,19 +427,24 @@ export function executeTaskLand(
 
 export type PlannedDiscardTarget =
 	| { kind: "compete"; ref: string; plan: CompeteDiscardPlan; label: string; pin: string }
-	| { kind: "task"; ref: string; plan: TaskLandPlan; label: string; pin: string };
+	| { kind: "task"; ref: string; plan: TaskLandPlan; label: string; pin: string; ignoredPaths: string[] };
 
-/** Keep only the first `error:` line (or first non-empty line) so multi-line git stderr never hides failure context. */
-export function firstErrorLine(error: unknown): string {
-	const text = error instanceof Error ? error.message : String(error);
-	const lines = text
-		.split(/\r?\n/u)
-		.map((l) => l.trim())
-		.filter(Boolean);
-	return lines.find((l) => /^error:/iu.test(l)) ?? lines[0] ?? text;
+export type DiscardResult = { ok: true; summary: string } | { ok: false; partial: boolean; reason: string };
+
+function foreignWorktreeForBranch(root: string, branch: string, allowedDir?: string): string | null {
+	const allowed = allowedDir !== undefined && existsSync(allowedDir) ? realpathSync(allowedDir) : null;
+	let currentPath: string | null = null;
+	for (const line of run(root, ["worktree", "list", "--porcelain"]).stdout.split("\n")) {
+		if (line.startsWith("worktree ")) currentPath = line.slice("worktree ".length);
+		else if (line === `branch refs/heads/${branch}` && currentPath !== null) {
+			const real = existsSync(currentPath) ? realpathSync(currentPath) : currentPath;
+			if (allowed === null || (real !== allowed && !real.startsWith(`${allowed}${sep}`))) return currentPath;
+		} else if (line.length === 0) currentPath = null;
+	}
+	return null;
 }
 
-/** Resolve one discard target, refusing non-PanCode or off-branch worktrees and pinning live contents (#78). */
+/** Resolve one discard target, refusing non-PanCode, off-branch, or outside-root worktrees and pinning contents (#78). */
 export function planDiscardTarget(
 	root: string,
 	ref: string,
@@ -432,6 +452,14 @@ export function planDiscardTarget(
 ): PlannedDiscardTarget {
 	const compete = planCompeteGroupDiscard(root, ref);
 	if (compete !== null) {
+		for (const branch of compete.branches) {
+			const foreignWt = foreignWorktreeForBranch(compete.ownership.root, branch, compete.ownership.directory);
+			if (foreignWt !== null) {
+				throw new Error(
+					`${branch} is checked out in ${foreignWt}, outside ${compete.ownership.directory}; remove that worktree first`,
+				);
+			}
+		}
 		const tips = git(compete.ownership.root, [
 			"for-each-ref",
 			"--format=%(refname:short)=%(objectname)",
@@ -446,19 +474,28 @@ export function planDiscardTarget(
 		};
 	}
 	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents ? { allowedParents } : {}) });
-	if (!task.worktree && !configured(task.root, `branch.${task.branch}.pancode-base`)) {
-		throw new Error(
-			`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
-		);
-	}
-	if (task.worktree && existsSync(task.worktree.path)) {
-		const head = run(task.worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
-		if (head !== `refs/heads/${task.branch}`) {
+	if (!task.worktree) {
+		if (!configured(task.root, `branch.${task.branch}.pancode-base`)) {
 			throw new Error(
-				`the kept worktree ${task.worktree.path} is on ${head || "a detached HEAD"}, not ${task.branch}; move its work onto ${task.branch} first`,
+				`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
+			);
+		}
+		const foreignWt = foreignWorktreeForBranch(task.root, task.branch);
+		if (foreignWt !== null) {
+			throw new Error(
+				`${task.branch} is checked out in ${foreignWt}, outside PanCode's allowed worktree root; remove that worktree first`,
 			);
 		}
 	}
+	if (task.offBranch !== null) throw new Error(task.offBranch);
+	const ignoredPaths =
+		task.worktree && existsSync(task.worktree.path)
+			? run(task.worktree.path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"])
+					.stdout.split("\n")
+					.map((entry) => entry.trim())
+					.filter((entry) => entry.length > 0 && entry !== ".pancode" && !entry.startsWith(".pancode/"))
+					.sort()
+			: [];
 	const leftOut = [...task.leftOut.entries()]
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([f, s]) => `${f}=${s}`)
@@ -468,14 +505,13 @@ export function planDiscardTarget(
 		ref,
 		plan: task,
 		label: task.branch,
-		pin: `${task.tip}\0${task.sourceTree}\0${task.uncommitted}\0${leftOut}`,
+		ignoredPaths,
+		pin: `${task.tip}\0${task.sourceTree}\0${task.uncommitted}\0${leftOut}\0${ignoredPaths.join("\0")}`,
 	};
 }
 
 /** Structured task discard so `dispatch discard` separates untouched refusals from partial deletions without string matching. */
-export function discardTaskLandResult(
-	plan: TaskLandPlan,
-): { ok: true; summary: string } | { ok: false; partial: boolean; reason: string } {
+export function discardTaskLandResult(plan: TaskLandPlan): DiscardResult {
 	if (git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]) !== plan.tip) {
 		return { ok: false, partial: false, reason: `${plan.branch} moved since it was planned; plan again` };
 	}
@@ -502,11 +538,17 @@ export function discardTaskLandResult(
 	return { ok: false, partial: false, reason: d.outcome === "changed" ? d.detail : firstErrorLine(d.error) };
 }
 
-/** Delete a kept task's worktree, branch and claim without landing anything. Returns what went. */
-export function discardTaskLand(plan: TaskLandPlan): string {
-	const result = discardTaskLandResult(plan);
-	if (!result.ok) throw new Error(result.reason);
-	return result.summary;
+/** Structured compete-group discard mirroring `discardTaskLandResult`. */
+export async function discardCompeteResult(plan: CompeteDiscardPlan): Promise<DiscardResult> {
+	try {
+		await cleanupCompeteGroup(plan.ownership);
+		return {
+			ok: true,
+			summary: `discarded ${plan.group} (${plan.branches.length} ${plan.branches.length === 1 ? "branch" : "branches"}, archived under refs/pancode/compete/)`,
+		};
+	} catch (err) {
+		return { ok: false, partial: true, reason: firstErrorLine(err) };
+	}
 }
 
 /**
