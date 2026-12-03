@@ -406,7 +406,7 @@ export function dispatchCardBody(
 						"started",
 						[
 							...(started === null ? [] : [theme.fg("body", started)]),
-							...(row.earlier === true ? [theme.fg("annotation", "recorded before this PanCode started")] : []),
+							...(row.earlier === true ? [theme.fg("annotation", "recorded in an earlier session")] : []),
 						],
 						contentWidth,
 					),
