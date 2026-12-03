@@ -26,6 +26,7 @@ import type { AgentProduct } from "../domains/agents/spec.js";
 import type { MiddlewareHookRegistration } from "../domains/middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../domains/middleware/types.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../domains/safety/shell-scan.js";
 import { isGatewayChain } from "../tools/gateway-display.js";
 import { gitCallIdentity } from "../tools/git-inspect.js";
 import { resolveVerifyCall } from "../tools/verify/resolve.js";
@@ -119,6 +120,18 @@ export function callRepeatsAsRead(
 	if (!isHarnessExtensionToolName(call.toolName)) return false;
 	const effect = declared(call.toolName);
 	return effect?.readOnly === true || effect?.idempotent === true;
+}
+
+/**
+ * How many reads a read-class call makes: a bash command one per pipeline it runs, since a pipe only filters the one
+ * read and a `cd` reads nothing; any other call one.
+ */
+export function callReadWidth(toolName: string, args: unknown): number {
+	const call = effectiveToolCall(toolName, args);
+	const command = call.args?.command;
+	if (call.toolName !== ToolNames.Bash || typeof command !== "string") return 1;
+	const pipelines = splitSegments(scanShellLike(command).filter((token) => !(token.operator && token.value === "|")));
+	return Math.max(1, pipelines.filter((segment) => shellCommandArguments(segment)[0] !== "cd").length);
 }
 
 /** Soft/hard per-turn tool-call budget for the interactive orchestrator. */

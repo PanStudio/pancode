@@ -10,8 +10,10 @@ import { editableCollective, liveEditApproval } from "../domains/dispatch/live-c
 import { newRunId } from "../domains/dispatch/state.js";
 import type { RunPlanProvenance } from "../domains/dispatch/types.js";
 import { activeDecisionRefs } from "../domains/session/decision-board.js";
+import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
+import type { DispatchRejectedTask } from "./dispatch-arguments.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
 import { councilResult, runCouncil } from "./dispatch-council.js";
@@ -273,75 +275,64 @@ function withApprovalHeaderLines(result: ToolResult, lines: ReadonlyArray<string
 	};
 }
 
+/**
+ * Asks once for every outside read root the call's tasks name, so a batch raises one approval card instead of one
+ * per root in turn: the pilot's six Scouts raised six, and four lapsed unanswered one after another (323). Each run
+ * is granted only its own roots, and a refusal rejects every task that reads outside, saying why.
+ */
 async function approveExternalReadRoots(
 	requests: ReadonlyArray<DispatchRequest>,
-	positions: ReadonlyArray<number> | undefined,
+	snapshot: Extract<DispatchExecutionSnapshot, { kind: "dispatch" }>,
 	approveExternalRead: DispatchToolDeps["approveExternalRead"],
 	options: ToolInvokeOptions | undefined,
 ): Promise<{
-	permitted: DispatchRequest[];
-	rejectedExternal: Array<{ position: number; reason: string; message: string }>;
+	permitted: ReadonlyArray<DispatchRequest>;
+	rejectedExternal: DispatchRejectedTask[];
 	approvedExternal: ApprovedExternalReadRoot[];
 }> {
-	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
-	const permitted: DispatchRequest[] = [];
-	const approvedExternal: ApprovedExternalReadRoot[] = [];
-	// Ask at most once per distinct external root in one dispatch so a multi-task batch over the same
-	// root raises one approval card covering every task that reads it.
-	const approvalsByRoot = new Map<string, { requestId: string; requestedBy: string } | null>();
-	const approveRoot = async (target: string): Promise<{ requestId: string; requestedBy: string } | null> => {
-		if (approvalsByRoot.has(target)) return approvalsByRoot.get(target) ?? null;
-		const approval = (await approveExternalRead?.(target, options)) ?? null;
-		approvalsByRoot.set(target, approval);
-		if (approval !== null) approvedExternal.push({ root: target, ...approval });
-		return approval;
-	};
+	const roots = new Set<string>();
+	const readers = new Map<DispatchRequest, number>();
 	for (const [index, request] of requests.entries()) {
-		const root = request.externalReadRoot;
-		const extras = request.extraReadRoots ?? [];
-		if (root === undefined && extras.length === 0) {
-			permitted.push(request);
-			continue;
-		}
-		const position = positions?.[index] ?? index + 1;
-		const runId = request.runIdHint ?? newRunId();
-		let nextRequest: DispatchRequest = request;
-		if (root !== undefined) {
-			const approval = await approveRoot(root);
-			if (approval == null) {
-				rejectedExternal.push({
-					position,
-					reason: "external_read_approval_required",
-					message: `external_read_approval_required: Scout root ${root} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
-				});
-				continue;
-			}
-			nextRequest = { ...nextRequest, runIdHint: runId, externalReadApproval: { root, ...approval, runId } };
-		}
-		if (extras.length > 0) {
-			const extraApprovals: Array<{ root: string; requestId: string; requestedBy: string; runId: string }> = [];
-			let deniedRoot: string | null = null;
-			for (const extraRoot of extras) {
-				const approval = await approveRoot(extraRoot);
-				if (approval == null) {
-					deniedRoot = extraRoot;
-					break;
-				}
-				extraApprovals.push({ root: extraRoot, ...approval, runId });
-			}
-			if (deniedRoot !== null) {
-				rejectedExternal.push({
-					position,
-					reason: "external_read_approval_required",
-					message: `external_read_approval_required: external read root ${deniedRoot} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
-				});
-				continue;
-			}
-			nextRequest = { ...nextRequest, runIdHint: runId, extraReadRootApprovals: extraApprovals };
-		}
-		permitted.push(nextRequest);
+		if (request.externalReadRoot === undefined && !request.extraReadRoots?.length) continue;
+		readers.set(request, snapshot.positions?.[index] ?? index + 1);
+		if (request.externalReadRoot !== undefined) roots.add(request.externalReadRoot);
+		for (const extra of request.extraReadRoots ?? []) roots.add(extra);
 	}
-	return { permitted, rejectedExternal, approvedExternal };
+	const [first] = readers;
+	if (!first) return { permitted: requests, rejectedExternal: [], approvedExternal: [] };
+	const paths = [...roots];
+	const approval = (await approveExternalRead?.(paths, options, {
+		position: first[1],
+		count: requests.length + (snapshot.rejectedTasks?.length ?? 0),
+		text:
+			readers.size === 1
+				? first[0].task
+				: `(${readers.size} tasks read ${roots.size === 1 ? "this root" : "these roots"}) ${[...readers].map(([r, position]) => `#${position}: ${r.task}`).join(" | ")}`,
+	})) ?? { refused: "this host cannot ask for it" };
+	if ("refused" in approval) {
+		const reason = "external_read_approval_required";
+		const message = `${reason}: ${describeReadRoots(paths)} not approved for this dispatch: ${sanitizeCallTargetText(approval.refused)}`;
+		return {
+			permitted: requests.filter((request) => !readers.has(request)),
+			rejectedExternal: [...readers.values()].map((position) => ({ position, reason, message })),
+			approvedExternal: [],
+		};
+	}
+	return {
+		permitted: requests.map((request) => {
+			if (!readers.has(request)) return request;
+			const runId = request.runIdHint ?? newRunId();
+			const bound = (root: string) => ({ root, ...approval, runId });
+			return {
+				...request,
+				runIdHint: runId,
+				...(request.externalReadRoot !== undefined ? { externalReadApproval: bound(request.externalReadRoot) } : {}),
+				...(request.extraReadRoots?.length ? { extraReadRootApprovals: request.extraReadRoots.map(bound) } : {}),
+			};
+		}),
+		rejectedExternal: [],
+		approvedExternal: paths.map((root) => ({ root, ...approval })),
+	};
 }
 
 async function runCompeteMode(input: {
@@ -666,14 +657,21 @@ export async function runDispatchTool(
 	const background = createBackgroundSwitch();
 	const { permitted, rejectedExternal, approvedExternal } = await approveExternalReadRoots(
 		requests,
-		snapshot.positions,
+		snapshot,
 		deps.approveExternalRead,
 		options,
 	);
 	requests = permitted;
-	const externalFailures = rejectedExternal.map((task) => `task ${task.position} rejected: ${task.message}`).join("\n");
-	if (requests.length === 0)
+	// One refusal covers every task that reads outside, so it is said once with their positions.
+	const [refusedTask] = rejectedExternal;
+	const externalFailures =
+		refusedTask === undefined
+			? ""
+			: `${rejectedExternal.length === 1 ? "task" : "tasks"} ${rejectedExternal.map((task) => task.position).join(", ")} rejected: ${refusedTask.message}`;
+	if (requests.length === 0) {
+		if (reservationOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 		return { kind: "error", message: externalFailures, details: { rejectedTasks: rejectedExternal } };
+	}
 	// Review and Scout both execute under mode=parallel, so the operator-facing
 	// label names the topology they actually asked for.
 	const backgroundLabel = resolvedPlan?.topology === "fleet" ? "fleet" : review !== undefined ? "review" : mode;
@@ -682,8 +680,10 @@ export async function runDispatchTool(
 		refusal: backgroundRefusal,
 		fire: () => background.fire(),
 	});
-	try {
+	const runPermitted = async (): Promise<ToolResult> => {
 		if (resolvedPlan?.topology === "fleet") {
+			if (rejectedExternal.length)
+				return { kind: "error", message: "dispatch: the dependency plan cannot run without its rejected tasks" };
 			const executionPlan = admissionState.trustedExecutionPlans.get(args);
 			if (executionPlan === undefined || resolvedPlan.source === null || reservationOwnerId === undefined) {
 				return { kind: "error", message: "dispatch: trusted dependency plan is unavailable" };
@@ -749,7 +749,7 @@ export async function runDispatchTool(
 
 		if (snapshot.detach) {
 			try {
-				const started = withApprovalHeaderLines(
+				return withApprovalHeaderLines(
 					await runDetached(
 						deps,
 						requests,
@@ -758,13 +758,6 @@ export async function runDispatchTool(
 					),
 					dispatchApprovalLines([], approvedExternal),
 				);
-				if (externalFailures.length === 0 || started.kind !== "ok") return started;
-				// An unapproved outside root drops only its own task; the approved ones run detached.
-				return {
-					kind: "error",
-					message: `${externalFailures}\n\n${started.output}`,
-					details: { ...started.details, rejectedTasks: rejectedExternal },
-				};
 			} catch (err) {
 				return { kind: "error", message: dispatchErrorMessage(err) };
 			}
@@ -870,27 +863,18 @@ export async function runDispatchTool(
 				({ runs, board, envelope: envelopeSummary } = batch);
 			}
 			runs = await withNotRetried(deps, runs);
-			const output = [
-				externalFailures,
-				formatDispatchOutput(
-					mode,
-					runs,
-					maxOutputBytes,
-					board,
-					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
-					approvedExternal,
-					envelopeSummary,
-				),
-			]
-				.filter(Boolean)
-				.join("\n\n");
-			const details = {
-				...dispatchDetails(deps, mode, runs, board, envelopeSummary),
-				...(rejectedExternal.length > 0 ? { rejectedTasks: rejectedExternal } : {}),
-			};
-			const failed = runs.filter((run) => run.receipt.exitCode !== 0);
-			if (failed.length > 0 || rejectedExternal.length > 0) return { kind: "error", message: output, details };
+			const output = formatDispatchOutput(
+				mode,
+				runs,
+				maxOutputBytes,
+				board,
+				resultForm,
+				deps.dispatch.agentTraits?.bind(deps.dispatch),
+				approvedExternal,
+				envelopeSummary,
+			);
+			const details = dispatchDetails(deps, mode, runs, board, envelopeSummary);
+			if (runs.some((run) => run.receipt.exitCode !== 0)) return { kind: "error", message: output, details };
 			return { kind: "ok", output, details };
 		} catch (err) {
 			if (err instanceof DispatchBackgroundedError) {
@@ -916,6 +900,16 @@ export async function runDispatchTool(
 			}
 			return { kind: "error", message: dispatchErrorMessage(err) };
 		}
+	};
+	try {
+		const result = await runPermitted();
+		if (!externalFailures) return result;
+		return {
+			kind: "error",
+			message: `${externalFailures}\n\n${result.kind === "ok" ? result.output : result.message}`,
+			details: { ...result.details, rejectedTasks: rejectedExternal },
+			...(result.modelContext === undefined ? {} : { modelContext: `${externalFailures}\n\n${result.modelContext}` }),
+		};
 	} finally {
 		releaseBackground();
 	}

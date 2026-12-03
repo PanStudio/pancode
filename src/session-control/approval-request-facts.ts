@@ -11,7 +11,11 @@
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { ToolNames } from "../core/tool-names.js";
-import { MCP_SKILL_APPROVAL_RULE_ID, PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
+import {
+	DISPATCH_READ_ROOTS_RULE_ID,
+	MCP_SKILL_APPROVAL_RULE_ID,
+	PANES_KEYBOARD_FOCUS_RULE_ID,
+} from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
@@ -107,7 +111,10 @@ export function axisViewFromId(axisId: string | undefined, fallbackLevel: string
  */
 function netReasonOf(decision: SafetyDecision): string | undefined {
 	if (decision.kind !== "ask") return undefined;
-	if (decision.confirmationRuleId === PANES_KEYBOARD_FOCUS_RULE_ID) {
+	if (
+		decision.confirmationRuleId === PANES_KEYBOARD_FOCUS_RULE_ID ||
+		decision.confirmationRuleId === DISPATCH_READ_ROOTS_RULE_ID
+	) {
 		const detail = reasonSentence(decision.rejection.detail);
 		if (detail !== null) return sanitizeCallTargetText(detail);
 	}
@@ -176,7 +183,7 @@ export function redactApprovalText(text: string): string {
 	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
 }
 
-const SHARED_READ_ROOT_PREFIX = /^(\(\d+ tasks read this root\) )(#\d+: [\s\S]+)$/u;
+const SHARED_READ_ROOT_PREFIX = /^(\(\d+ tasks read (?:this root|these roots)\) )(#\d+: [\s\S]+)$/u;
 const SHARED_READ_ROOT_ENTRY_MAX_CHARS = 120;
 
 function clipTask(text: string, maxChars = APPROVAL_TASK_MAX_CHARS): string {
@@ -309,7 +316,10 @@ export function mainApprovalRequestView(
 		(axisFromDecision.kind === "net"
 			? { kind: "net" as const, ruleId: axisFromDecision.ruleId }
 			: { kind: "autonomy" as const, level: autonomy });
-	const target = describeCallTarget(call.tool, call.args, resolvedVerifyCommand(call), undefined, "Alt+V shows all");
+	const target =
+		decision.kind === "ask" && decision.confirmationRuleId === DISPATCH_READ_ROOTS_RULE_ID
+			? decision.rejection.short
+			: describeCallTarget(call.tool, call.args, resolvedVerifyCommand(call), undefined, "Alt+V shows all");
 	const netReason = axis.kind === "net" ? netReasonOf(decision) : undefined;
 	// Facts only. The mutation text stays in the inspector the overlay opener
 	// gets; this object reaches the transcript row and the approval-state event.

@@ -330,6 +330,36 @@ test("a declared done over an open board names the open tasks and how to close t
 	deepStrictEqual(footer, [
 		"declared done, assessed partly done: tasks still open: t2 Add a regression test, t3 Update the README (ask the agent to mark them done or dropped)",
 	]);
+	strictEqual(middleware.flushPendingReminders(), "");
+});
+
+test("a declared partly_done over an open board seals the open tasks without a reminder (334)", async () => {
+	const board: TaskBoardSnapshot = {
+		boardId: "fixture",
+		title: "Limiter fixes",
+		tasks: [{ id: "t1", title: "Add a regression test", status: "pending" }],
+		activeRunIds: [],
+	};
+	const nudge = createTaskNudgeRegistration({ getBoard: () => board });
+	const state = createTurnState("off");
+	state.turnToolCalls = 1;
+	state.turnCompletion = { state: "partly_done", limitations: [], unverified: [] };
+	const runtime = {
+		wireModelId: "fixture",
+		runtimeId: "fixture",
+		runtimeResolution: {},
+		agent: { state: { tools: [{ name: "tasks" }], messages: [] } },
+	} as unknown as AgentRuntime;
+	const middleware = createTurnMiddleware({
+		state,
+		middleware: { runHook: (input) => runMiddlewareRegistrations(input, [nudge]) } as MiddlewareContract,
+		middlewareToolChoice: createMiddlewareToolChoiceControl(),
+		emitNotice: () => {},
+		emitFooterNotice: () => {},
+	});
+	await middleware.fireTurnEnd(runtime, [], { toolCallId: "fixture", toolName: "finish" });
+	strictEqual(middleware.flushPendingReminders(), "");
+	deepStrictEqual(state.turnSealedCompletion?.facts, ["open_task"]);
 });
 
 test("a finish-gate firing writes one ledger entry for its paired continuation and reminder (XR-8)", async () => {

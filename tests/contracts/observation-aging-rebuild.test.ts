@@ -25,7 +25,7 @@ import {
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
-import { callRepeatsAsRead } from "../../src/engine/loop-guard.js";
+import { callReadWidth, callRepeatsAsRead } from "../../src/engine/loop-guard.js";
 import type { AgentMessage, Model } from "../../src/engine/types.js";
 import { createProductionAutoCompact } from "../../src/entry/orchestrator.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
@@ -371,7 +371,7 @@ it("the read streak's second step rides one boundary as a host insert, a cancel 
 	const batch = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index}.md`);
 	const wire = transport([batch("a", 40), batch("b", 20)]);
 	const streak = createReadStreakRegistration({
-		classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: callChangesTree },
+		classifiers: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree: callChangesTree },
 		workspaceRoot: () => process.cwd(),
 	});
 	const emitted: string[] = [];

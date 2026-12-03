@@ -75,7 +75,7 @@ it("selects a recent closed session with two operator turns, excluding fork ance
 		strictEqual(latestPriorSession(cwd, "current", now)?.id, "independent", "neither fork ancestor is prior");
 		strictEqual(latestPriorSession(cwd, "", now, 1)?.id, "one-turn", "the TUI's last here counts a one-question session");
 		const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
-		match(facts, new RegExp(at(5).replaceAll(".", "\\.")));
+		match(facts, new RegExp(at(1).replaceAll(".", "\\.")));
 		match(
 			sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n"),
 			/Answer "last time" from this record; git log is not session history/,

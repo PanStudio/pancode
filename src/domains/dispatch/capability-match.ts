@@ -154,7 +154,7 @@ export function assessCapabilityMismatch(input: CapabilityMismatchInput): Capabi
 	const remedy =
 		suggestedAgentId === null
 			? "No installed recipe can change the workspace, so this task cannot be delegated as written."
-			: `Dispatch agent:"${suggestedAgentId}" for the change itself, then dispatch '${input.agentId}' to check it.`;
+			: `Dispatch agent:"${suggestedAgentId}" for the change itself.`;
 	const detail = confident
 		? `dispatch: agent '${input.agentId}' is a ${input.capabilityClass} recipe and cannot write to the workspace, but this task classifies as ${features.taskType}, which requires a change on disk. ${remedy}`
 		: `capability_mismatch=${input.agentId}/${input.capabilityClass} task_shape=${features.taskType}${

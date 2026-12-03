@@ -360,8 +360,8 @@ const PRIOR_SESSION_QUIET_MS = 10 * 60 * 1000;
  * history grows. Excluded: the current session, its fork parent and children,
  * sessions active within the last ten minutes (a concurrent window), and
  * sessions with fewer than `minOperatorMessages` operator messages. The
- * session-start prompt fact keeps two; the TUI's `last here` takes one, so it
- * names the session `/resume` lists first (dogfood F7).
+ * session-start prompt fact and the TUI's `last here` both take one, so they
+ * name the session `/resume` lists first (dogfood F7).
  */
 export function latestPriorSession(
 	cwd: string,

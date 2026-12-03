@@ -365,7 +365,6 @@ export function dispatchApprovalLines(
 	extraExternalReads: ReadonlyArray<ApprovedExternalReadRoot> = [],
 ): string[] {
 	const seenPlans = new Set<string>();
-	const seenRoots = new Set<string>();
 	const seenRootPaths = new Set<string>();
 	let operatorCount = 0;
 	const operatorItems: string[] = [];
@@ -399,9 +398,9 @@ export function dispatchApprovalLines(
 		...runs.flatMap((run) => (run.receipt.safety?.externalReadApproval ? [run.receipt.safety.externalReadApproval] : [])),
 		...extraExternalReads,
 	];
+	// One approval can cover several roots, so a root is listed once whichever request approved it.
 	for (const entry of externalReads) {
-		if (seenRoots.has(entry.requestId) || seenRootPaths.has(entry.root)) continue;
-		seenRoots.add(entry.requestId);
+		if (seenRootPaths.has(entry.root)) continue;
 		seenRootPaths.add(entry.root);
 		const label = `external read root ${JSON.stringify(sanitizeCallTargetText(entry.root))}`;
 		record(isOperatorApprovalSource(entry.requestedBy), label, entry.requestedBy);

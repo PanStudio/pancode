@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -59,7 +59,7 @@ function modeEnum(schema: unknown): string[] {
 }
 
 describe("dispatch schema composition", () => {
-	it("grants absolute intent.read_roots as read-only extra roots and still refuses an outside cwd", () => {
+	it("grants absolute intent.read_roots as read-only extra roots, to a Scout too, and refuses an outside cwd to every other agent", () => {
 		const base = mkdtempSync(join(tmpdir(), "pancode-read-roots-"));
 		try {
 			const workspace = join(base, "repo");
@@ -88,6 +88,52 @@ describe("dispatch schema composition", () => {
 			assert.ok(spec?.readableRoots.includes(realpathSync(outside)));
 			assert.ok(spec?.readOnlyPaths.includes(realpathSync(outside)));
 			assert.ok(!spec?.writableRoots.includes(realpathSync(outside)));
+			// A read root never moves a Scout: it stays in the workspace and reads the directory beside it. Only a cwd
+			// places it in an outside checkout, where a further outside directory is still a read root (323).
+			const scout = (cwd: string | undefined, ...read_roots: string[]) => {
+				const placed = scoutReadWorkspace({
+					agentId: "scout",
+					readOnlyScout: true,
+					workspaceRoot: workspace,
+					worktree: false,
+					writeRoots: undefined,
+					intent: { read_roots },
+					...(cwd !== undefined ? { cwd } : {}),
+				});
+				assert.ok(placed.ok);
+				return [placed.cwd, placed.externalReadRoot, placed.extraReadRoots];
+			};
+			const real = realpathSync(outside);
+			assert.deepEqual(scout(undefined, outside), [workspace, undefined, [real]]);
+			assert.deepEqual(scout(outside, workspace), [real, real, [realpathSync(workspace)]]);
+			const capped = scoutReadWorkspace({
+				agentId: "scout",
+				readOnlyScout: true,
+				workspaceRoot: workspace,
+				intent: { read_roots: Array(33).fill(outside) },
+				worktree: false,
+				writeRoots: undefined,
+			});
+			assert.equal(capped.ok || capped.reason, "intent_path_over_cap");
+			assert.ok(isolatedEnv);
+			for (const role of ["config", "state"]) {
+				const privateDir = join(isolatedEnv.dir, role, "private");
+				mkdirSync(privateDir, { recursive: true });
+				const alias = join(base, role);
+				symlinkSync(privateDir, alias, "dir");
+				for (const cwd of [workspace, alias]) {
+					const result = scoutReadWorkspace({
+						agentId: "scout",
+						readOnlyScout: true,
+						workspaceRoot: workspace,
+						cwd,
+						intent: { read_roots: cwd === workspace ? [outside, alias] : [] },
+						worktree: false,
+						writeRoots: undefined,
+					});
+					assert.equal(result.ok || result.reason, "external_read_root_invalid");
+				}
+			}
 			for (const refused of [
 				{ intent: { read_roots: [join(base, "missing")] } },
 				{ intent: { read_roots: [workspace] } },
@@ -165,6 +211,25 @@ describe("dispatch schema composition", () => {
 		assert.match(refused.ok ? "" : refused.message, /task 1: apply requires worktree: true/u);
 	});
 
+	it("routes read-led tasks by the requested result, not a verdict word in a filename (338)", () => {
+		for (const [task, recipe] of [
+			["Locate X and judge whether it is a defect", "debugger"],
+			["Trace the root cause of the failing tests.", "debugger"],
+			["Read the tests and review the fix.", "reviewer"],
+			["Inspect the diff and rank the defects.", "reviewer"],
+			["Map the changes and judge whether they meet the criteria.", "reviewer"],
+			["Locate tests/review.test.ts and cite the assertions.", "scout"],
+			["Locate the defect and fix it.", "coder"],
+		] as const) {
+			const parsed = dispatchRequestsFromArgs(
+				{ tasks: [task] },
+				{ auto: { approvedAuthorities: ["read-only", "workspace-edit"], authorityBasis: "yolo-policy" } },
+			);
+			assert.ok(parsed.ok, parsed.ok ? "" : parsed.message);
+			assert.equal(parsed.requests[0]?.agentId, recipe, task);
+		}
+	});
+
 	it("resolves an omitted agent from the job table, typed write scope outranking the prose classifier (M4)", () => {
 		const parsed = dispatchRequestsFromArgs(
 			{
@@ -185,6 +250,7 @@ describe("dispatch schema composition", () => {
 					"List the result labels: correct, incorrect, and unknown.",
 					"Why does the parser crash? Which dependency do we need to patch?",
 					"Explain how the checkout service generates customer receipts.",
+					"Judge whether the retry loop in src/retry.ts is a defect.",
 				],
 			},
 			{
@@ -215,6 +281,7 @@ describe("dispatch schema composition", () => {
 				"scout",
 				"debugger",
 				"scout",
+				"debugger",
 			],
 		);
 		// The fix family writes, so a pinned read-only scout on a repair is refused, not seated.
@@ -235,7 +302,7 @@ describe("dispatch schema composition", () => {
 		assert.ok(renderAgentCatalogSectionsFromSpecs([]).stable.startsWith(DISPATCH_JOB_TABLE_TEXT));
 		assert.match(
 			DISPATCH_JOB_TABLE_TEXT,
-			/^Job table \([^)]*\): inspect=scout; review a diff=reviewer; run checks=verifier; diagnose a failure=debugger; add tests=tester; implement=coder;/u,
+			/^Job table \([^)]*\): locate or map code=scout; review a diff=reviewer; run checks=verifier; diagnose a failure or defect=debugger; add tests=tester; implement=coder;/u,
 		);
 		// The ruled reviewer: read-only by class, verify required, its verdict in the review gate's shape.
 		const reviewer = discoverAgentRecipes(loadSkills, process.cwd()).find((recipe) => recipe.id === "reviewer");
