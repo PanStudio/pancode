@@ -4,8 +4,8 @@
 knowing which model produced which, vote, and get standings from your votes. PanCode records results and never judges:
 no model grades a contender, and standings come only from your votes.
 
-Arena is a first-party hub extension that ships with PanCode: the installer and `pancode upgrade` install it once, and
-it is updated and removed on its own like any other pack:
+Arena is a first-party hub extension bundled with PanCode. Install it once with `pancode hub install extension:arena`;
+after that it is updated and removed on its own like any other pack:
 
 ```sh
 pancode hub remove extension:arena     # stays removed across upgrades

@@ -1,5 +1,146 @@
 # Changelog
 
+## 0.9.7 - 2026-12-03
+
+### Compete, envelopes and scored selection
+
+- `dispatch` takes `select` with a declared `check`, a numeric `metric` and a `direction` of `min` or `max`. The host measures each verified compete candidate with that check and picks the best score, and an exact tie goes to the judge.
+- A compete candidate can be a team of 1 to 4 members with `team`. `candidates` times `team` is at most 8, and a team larger than 1 needs `select`.
+- Each team member works in its own worktree, and `apply_winner` takes a member branch as `pancode/compete/<group>/<slot>.<member>`.
+- `envelope` gives a parallel batch or a compete dispatch one shared `deadline_ms`, `tokens` and `runs` allowance. Retries count against `runs` and carry their token spend forward.
+- An `envelope.runs` smaller than the task count is refused at admission, and ACP agents are refused in an enveloped collective.
+- A worktree parallel batch with `select` scores each member's submission. A member posts `submit` through the `ledger` tool to snapshot its worktree mid-run for host scoring, and the board shows the batch's best submission so far.
+- Scores are measured in a clean sandboxed checkout that keeps the baseline's check files, test configs and scripts, so a candidate cannot change the scorer it is measured by.
+- Two members that each run in their own worktree no longer raise claim overlap warnings.
+- Workers read the board a second time before they report or submit, and reconcile their result with any new peer finding.
+- `dispatch` takes `discard` with run ids, task branches or compete groups. One Discard card asks the operator once and removes their worktrees and branches on the host, without a sandbox escape.
+- A discard refuses a kept worktree that left its branch, and names the command that removes a stale compete archive ref.
+- The approval card names the compete candidates and the judge separately.
+- `--allow-tools` admits compete, worktree landing and worktree-isolated playbooks when it allows dispatch and delegated writes.
+
+### Dispatch and playbooks
+
+- `dispatch(playbook=..., intent=...)` applies the call's `read_roots`, `write_roots` and `relevant_paths` to every step. A playbook call that also names `expected_outputs` or `verification` is refused instead of dropping them.
+- A playbook intent that names no path keeps each step's inferred scope, and a resumed playbook keeps the run's intent.
+- A worktree-isolated playbook starts beside a running plan. Only a second plan in the same checkout is refused.
+- A playbook's worktree steps borrow the checkout's dependencies, such as `node_modules` and `.venv`, and steps that share a worktree wait for one fill.
+- The commit that keeps a worktree playbook's work is titled with the first builder's `commitMessage`, else its summary, else its task, and keeps that title through repairs.
+- `monitor` `wait` and `status` on a playbook step's run id answer for that step, not for the fleet root.
+- A check step that rejected the change is no longer counted as succeeded in the fleet end summary.
+- A playbook's read-only verifier can pass options such as `--test-timeout=120000` to its checks, so `build-verify-review-fix` reaches review.
+- A checker or reviewer run that succeeds and conforms is never shown as failed, in the run result or in the Fleet band.
+- A builder that fails with its changes kept names the continuation dispatch in its handback. A continuation runs only in a worktree that still holds those changes.
+- A task that does not write drops an inherited `apply` in every batch mode.
+- Task text that forbids a path, such as "Never write /tmp", no longer refuses the dispatch, and a negation exempts only the path it governs.
+- One approval card covers every outside read root of a dispatch call and shows every root before you answer. A refusal explains how to retry.
+- A Scout that names outside directories in `intent.read_roots` keeps the workspace and reads them beside it. Only `cwd` moves a Scout.
+- Scout orients and cites. Requests to judge a defect or a change go to `debugger` or `reviewer`, and a refused repair is not sent back to Scout for checking.
+- A worker whose sandbox refuses an operator-only package check raises a card in the main session. It runs the check once on the host against the worker's tree and records the verdict on the run.
+- A package check that was refused in the worker and never run on the host is listed on the Land card.
+- Land commits made in an interactive session keep the operator as author and add PanCode trailers.
+- A run reports as changed only the paths it wrote or its write roots cover, even in a shared checkout.
+- A check that ran before a later edit is reported as stale after the edit, and a coder can no longer pass off an unrun check by calling it a necessity check.
+- `git add`, `git commit` and other index or history commands no longer make passing checks stale when no hook or clean filter can run.
+- Every structured result contract gets a 32 KiB allowance. Claude SDK and CLI workers get the same in-worker repair of a malformed result as native workers.
+- A repaired CLI run reports the tokens and cost of all its reruns, not only the last.
+- Panos's prompts say when a single call with `review: true`, a playbook or compete covers a build that someone else should check.
+- A batch waits for a shared cached prefix only when that prefix is at least 20,000 tokens.
+- Sister-handbook notices are not shown on read-only dispatches.
+
+### Detach, collect and the task board
+
+- `monitor`, `steer` and `tasks` carry their schemas on the coordinator surface, and Panos is taught when to detach, keep working and collect.
+- `monitor` `collect` waits for its batch by default instead of returning every 30 seconds.
+- A detached batch that settles mid-turn is named at the next tool boundary, with the collect call to make.
+- A collect fits its runs to the batch cap and leaves each cut run a pointer to its answer. The auto-collected block hands a batch's results over whole.
+- A run's answer is shown whole up to 1.5 times the budget its worker was told, and a dispatch or collect result no longer repeats each run's task and report in its agent ledger section.
+- A headless reply over a detached batch that is still running keeps the turn going once to wait for it, so the batch's results reach the output.
+- The open task board is restated in one line at every turn start, and on a tool result after 20 calls without a board change.
+- In `/tasks`, `x` removes an agent board row, `J` and `K` move a pending row past its pending neighbour, and `i` inserts a step after it.
+- The agent hears of each operator board edit on its next turn or tool result, and an operator's step survives the agent's next plan.
+- `tasks` `add` with an `id` inserts rows after that task, and an `add` before any plan opens a board titled Tasks.
+- A run that starts while a task is active is recorded on that row with its agent and outcome, in the `tasks` output, the board digest and `/tasks`.
+- A row with a run in flight stays active, and every run of one dispatch call links to that call's row.
+- No open-tasks reminder follows a turn that declared completion.
+
+### Fleet nodes and remote workers
+
+- A worker on an SSH node keeps running when the link drops. It spools its output on the node, and PanCode reattaches to it and reads the spool.
+- A remote worker that cannot be reattached is stopped, and its spool is removed. Unattached spools expire.
+- SSH links send keepalives, a lost link is reported as a node channel failure, and time the host spent suspended no longer counts toward a worker's heartbeat stall.
+- The dispatch card shows the planned fleet node. Tool output reports the node a run ran on, attested by its machine id, with any reroute, and node health is journaled.
+- A busy host no longer fails workers whose output did not drain within 2000 ms.
+
+### Safety and sandbox
+
+- Unconfined yolo runs commands unsandboxed whatever `safety.sandbox` says, and `pancode doctor`, the welcome screen and ACP mode text say so. `safety.sandbox` applies to `default`, contained yolo and dispatched workers.
+- The credential floor follows symlinks, globs, brace expansion, `/proc` cwd and root paths, `CDPATH`, `env -C` and `cd` into PanCode's config directory. Reading options of `du` and `wc` are refused there.
+- A trust grant reached through `eval`, an alias, a brace-expanded word or a written script is refused.
+- Writes to executable targets through `write`, `edit`, redirects, pipes or heredocs are scanned for trust grants.
+- A yolo floor refusal quotes the span that matched. Printing PanCode's variables and a literal `export` no longer trip the floor, and an exported `TMPDIR` is honoured.
+- Floor checks normalize Windows and UNC paths.
+- A policy evaluation that throws fails closed, and very large globs and brace expansions are bounded.
+- `pancode config import` asks as a change to home settings.
+- The yolo autonomy token cap counts prompt growth and the weighted carried prefix, so cache misses no longer count the whole prefix.
+- After a mutating tool call fails, later mutating calls in the same response are held, dispatch and unclassified MCP calls included. MCP resource reads, steer cancels, pure checks and refusals that changed nothing are not held and do not hold.
+- Shell writes to a named target may use read-only substitutions.
+- On Linux, sandboxed commands die with the process that started them.
+- The host's Corepack cache is readable inside the sandbox through `COREPACK_HOME` on launches without network.
+- A secret scan reads each repository's linked worktrees once, and a root nested in another root walks its own untracked directories.
+- A parallel search no longer starves the worker's heartbeat while it scans for secrets.
+- A confined read-only verifier can run declared project checks such as test runners. Browser, reproduce and build checks stay excluded, and browser checks are refused inside sandboxed workers.
+- `verify` no longer passes the host environment through a shared virtualenv.
+- An extension install checks every symlink step by step to stay inside the package before it reads the manifest or copies a file.
+
+### Turns, TUI, ACP and the desktop app
+
+- A bare `finish` records its declaration and asks for the reply as text instead of being refused. The next text-only reply ends the turn with that declaration.
+- A `finish` that declares the work partly done or not done shows as a Partly done or Not done receipt, live, on replay and headless.
+- A turn the yolo autonomy cap pauses reads "Paused at YOLO cap", live and on replay.
+- A turn stopped by its call budget is reported as a budget stop, not a loop-guard stop, over ACP too.
+- `/new` and `/resume` clear the previous session's interactive state, and the Fleet band no longer shows an earlier session's failures.
+- `/new` closes and creates sessions off the event loop, and a failed `/new` restores your unsent text.
+- Deleting a fork's parent no longer refuses as possibly open, and a parent another writer still owns is not deleted.
+- Each fleet plan keeps its own footer notices, so parallel plans no longer replace each other's.
+- The dispatch card states sequential chaining and stop-on-failure, with the same headline in the terminal, over ACP and in the desktop app.
+- Approval cards show an escape's session scope and a git hooks warning on judge-approved worker grants on their face, repaint on live key rebinds and fit small docks. Enter is held while the verdict is hidden.
+- A council card warns when its members share one model route, and hub `/trust` notes show.
+- The Fleet band's elapsed time has room for 6 characters.
+- Over ACP, closing, forking or handing off a session resets its state, and each session sees only its own events.
+- In the desktop app, the pane section jump belongs to its session and clears when the view closes.
+
+### Command panes
+
+- `panes` opens a sandboxed command pane with `command` and `name`. It runs under `bash`'s policy and OS sandbox with the network origins already granted, and other origins are denied without a prompt.
+- `wait` on a command pane waits on the host for a `match` substring or a `regex` in its output, and `read` returns its recent output with secrets masked.
+- An exited command pane reports its exit code and last output in `list`, `wait` and `read`.
+- A command pane stops when it is closed.
+- Over SSH, a hang-up detaches PanCode's pane host instead of ending it, and a later SSH session rejoins it.
+
+### Context, code_nav and compaction
+
+- `code_nav` answers `path`, `outline`, `deps`, `entries` and `project` from lazy fast paths. Its index is built in a worker and checks readability only on matched paths.
+- File edits update the code map's dependency edges incrementally.
+- Compaction that fails on the model's context window folds oversized spans in window-sized chunks, then evicts without a summary instead of retrying, and pauses auto-compaction.
+- `pancode doctor` warns about compaction window failures and reads per-model context windows.
+- A routine steer or a cancel before delivery no longer blocks a later `self_compact`. A refusal names the handoff and its recovery command, and tool-only continuations keep their handoff.
+- A remembered procedural failure is retired once the same operation succeeds later.
+- Parallel reads past the end of a file count once for the loop guard. A `monitor` or `ledger` read polled 5 seconds or more after an identical answer starts afresh.
+- A skill load or a multi-command read chain does not extend the single-read streak, and reads under a loaded skill do not count as a survey area.
+- The scout note arrives as a host note and names `dispatch`.
+- A plan-close card is armed only by a request for a plan.
+
+### Tools
+
+- `edit` names the first `oldText` line it could not find and the closest line in the file, and gives line numbers for a duplicate `oldText`.
+- `edit` asks for validation only after an edit inside the workspace.
+- `read` refuses a `limit` or `tail` below 1 in one line.
+- `bash` no longer reports a pipe its reader closed early (exit 141) as a failed command.
+- `git` returns the part that fits when its output exceeds `max_output_bytes`.
+- A `gateway` chain needs ids only on the steps that `after` or `$from` refer to. A Gemini route no longer sends null chain step args, and a nulled nested field gets a hint.
+- `decide` names the size it was sent when a field exceeds its cap.
+- `verify` timeout errors name `timeout_ms` and the elapsed limit.
+
 ## 0.9.6 - 2026-12-02
 
 ### Antigravity in the fleet
