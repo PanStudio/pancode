@@ -724,7 +724,8 @@ it("detached siblings keep distinct assignments; canceling a completed first att
 		notStrictEqual(first, second);
 		await until(() => workers.length === 2);
 		spawned("Inspect first")?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-		await until(() => workers.length === 3);
+		// The retry's worker opens before its run registers as active (dispatch start awaits its I/O), so wait for the row.
+		await until(() => f.bundle.contract.snapshot().running.some((run) => run.lineage.attempt === 1));
 		const retry = f.bundle.contract.snapshot().running.find((run) => run.lineage.attempt === 1);
 		ok(retry);
 		deepStrictEqual(retry.lineage, { ...childLineage, parentRunId: first, attempt: 1 });

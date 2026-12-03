@@ -74,6 +74,7 @@ async function stoppedTurn(
 	const session = {
 		current: () => ({ id: "continuation-session", cwd: dir, cwdHash: "continuation-repo" }),
 		tree: () => ({ leafId: leaf }),
+		pendingCreate: () => null,
 		leafId: () => leaf,
 		append(turn: TurnInput) {
 			const id = turn.id ?? `turn-${entries.length + 1}`;
@@ -516,6 +517,7 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 			const session = {
 				current: () => ({ id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" }),
 				tree: () => ({ leafId: leaf }),
+				pendingCreate: () => null,
 				leafId: () => leaf,
 				append(turn: TurnInput) {
 					const id = turn.id ?? `turn-${entries.length + 1}`;

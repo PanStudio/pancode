@@ -147,7 +147,12 @@ confined by write_roots cannot run bash/verify and declared checks run on the
 host.
 
 Use parallel tasks for independent work and pipeline for work consuming a
-previous result. Never edit files owned by a pending or successful worker.
+previous result. A dispatch holds your turn until its slowest worker settles,
+so when other work needs none of its results (your own part, the next batch,
+an operator question), add detach: true and keep working; where the results
+are needed, monitor(mode="collect", batch_id) waits for them, never a sleep or
+poll. Correct a detached worker going wrong with steer instead of collecting a
+wrong result. Never edit files owned by a pending or successful worker.
 Use run records for synthesis, spot-check consequential evidence, and resolve
 limitations. Do not certify two implementations equivalent or report no defects
 until every path that changes the compared state is traced in each. A failed run supplies leads, not verification: confirm the few

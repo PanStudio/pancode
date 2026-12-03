@@ -44,6 +44,7 @@ import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { createBoardDockController } from "./board-dock.js";
 import type { createMuxBridge } from "./mux-bridge.js";
 import type { createPeerInbox } from "./peer-inbox.js";
+import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
 import type { createWatchPaneController } from "./watch-pane.js";
 import type { createYaziBridge, YaziBridge } from "./yazi-bridge.js";
@@ -157,6 +158,8 @@ export interface InteractiveDeps {
 	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
 	/** Live session task board for the footer tasks row and the /tasks overlay. */
 	getTaskBoard?: () => TaskBoardSnapshot | null;
+	/** The operator's own edit of the live board from the /tasks overlay: drop, reorder or add a step. */
+	editTaskBoard?: OpenTasksOverlayOptions["onEditBoard"];
 	/** Settled interview snapshots folded from the active session branch. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
 	/** The flow ledger, for labels a failed `/handoff` could not land in a session. */

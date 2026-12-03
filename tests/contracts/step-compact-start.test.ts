@@ -142,6 +142,7 @@ async function stepDrive(route: Drive): Promise<Run> {
 	const session = {
 		current: () => ({ id: "step-session", cwd: scratch.dir, cwdHash: "step-repo" }),
 		tree: () => ({ leafId: leaf }),
+		pendingCreate: () => null,
 		leafId: () => leaf,
 		append(turn: TurnInput) {
 			const id = turn.id ?? `turn-${entries.length + 1}`;

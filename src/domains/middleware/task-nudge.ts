@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isDeepStrictEqual } from "node:util";
 import { ToolNames } from "../../core/tool-names.js";
-import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts } from "../session/task-board.js";
+import { type TaskBoardSnapshot, type TaskBoardTask, taskBoardCounts, taskRunsSummary } from "../session/task-board.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
@@ -25,6 +26,8 @@ const TASK_NUDGE_REGISTRATION_ID = "nudge.open-tasks";
 export interface CreateTaskNudgeRegistrationOptions {
 	/** Live board snapshot, or null when no board has been declared. */
 	getBoard: () => TaskBoardSnapshot | null;
+	/** The operator's board edits not yet told to the model, drained by the digest rule. */
+	takeOperatorEdits?: () => string[];
 }
 
 function openTasks(board: TaskBoardSnapshot): TaskBoardTask[] {
@@ -54,6 +57,72 @@ export function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
 		`tasks action="done" with note="<observed work and check results>", action="block" with note="<reason>", or action="drop". ` +
 		`Do not end the turn with a stale board.`
 	);
+}
+
+/** Tool calls that leave the board unchanged before its digest rides a tool result (overnight: 92 work calls per task). */
+const STALE_BOARD_CALLS = 20;
+
+/** One line of board state: the count, the focus and what waits. */
+export function taskBoardDigest(board: TaskBoardSnapshot): string {
+	const counts = taskBoardCounts(board);
+	const active = board.tasks.find((task) => task.status === "active");
+	const runs = active ? taskRunsSummary(active) : null;
+	const pending = board.tasks.filter((task) => task.status === "pending");
+	const next = pending.slice(0, 2).map((task) => `${task.id} ${task.title}`);
+	const more = pending.length > next.length ? `, +${pending.length - next.length} more` : "";
+	const otherRuns = board.tasks
+		.filter((task) => task !== active && task.runs?.length)
+		.map((task) => `${task.id} ${taskRunsSummary(task)}`);
+	return (
+		`[Tasks] Board "${board.title}" ${counts.completed}/${counts.total} done; ` +
+		`${active ? `on ${active.id} ${active.title}${runs ? ` (${runs})` : ""}` : "no task started"}` +
+		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}${otherRuns.length ? `; ${otherRuns.join("; ")}` : ""}.`
+	).replace(/\s+/gu, " ");
+}
+
+/** Reminders ride the uncached tail; nested calls and harness observations have no model result of their own. */
+export function createTaskBoardDigestRegistration(
+	options: CreateTaskNudgeRegistrationOptions,
+): MiddlewareHookRegistration {
+	let seen: TaskBoardSnapshot | null = null;
+	let calls = 0;
+	return {
+		id: "observer.task-board-digest",
+		description: "states the open task board at each turn start and after a run of tool calls that left it unchanged",
+		hooks: ["turn_start", "after_tool"],
+		evidence: "count:calls-since-change@task-board",
+		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
+			const start = input.hook === "turn_start";
+			const { turnMode, nested, origin } = input.metadata ?? {};
+			if (
+				turnMode === "proposal" ||
+				turnMode === "answer" ||
+				(!start && (!input.toolName || nested || origin === "harness"))
+			)
+				return [];
+			let board: TaskBoardSnapshot | null;
+			try {
+				board = options.getBoard();
+			} catch {
+				return [];
+			}
+			// The store returns the same immutable snapshot on reads; equal-content writes aren't progress either.
+			const changed = board !== seen && !isDeepStrictEqual(board, seen);
+			seen = board;
+			if (start || changed) calls = 0;
+			if (!board) return [];
+			const edits = options.takeOperatorEdits?.() ?? [];
+			if (!edits.length && !start && (changed || ++calls < STALE_BOARD_CALLS)) return [];
+			calls = 0;
+			if (!edits.length && !openTasks(board).length) return [];
+			let message = taskBoardDigest(board);
+			if (edits.length)
+				message += ` The operator edited the board: ${edits.join("; ").replace(/\s+/gu, " ")}. Work the board as it now stands.`;
+			else if (!start)
+				message += ` ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, add steps the work revealed and drop moot ones.`;
+			return [{ kind: start ? "inject_reminder" : "annotate_tool_result", severity: "info", message }];
+		},
+	};
 }
 
 export function createTaskNudgeRegistration(options: CreateTaskNudgeRegistrationOptions): MiddlewareHookRegistration {

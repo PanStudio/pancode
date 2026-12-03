@@ -334,6 +334,7 @@ test("a thinking change is recorded in the session it took effect in", async () 
 		flushAppends: () => {},
 		replaceEntries: () => {},
 		tree: () => ({ leafId: null, nodes: [] }),
+		pendingCreate: () => null,
 		leafId: () => null,
 	} as unknown as SessionContract;
 	const loop = createChatLoop({

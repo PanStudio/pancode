@@ -64,7 +64,8 @@ export function buildToolHookInput(
 	if (options?.nested === true) metadata.nested = true;
 	if (options?.origin === "harness") metadata.origin = "harness";
 	// A prompt template's turn bounds, for the loop guard's per-turn budget and step policy.
-	const { budget, turnPolicy } = options?.turnConstraints ?? {};
+	const { budget, turnPolicy, mode } = options?.turnConstraints ?? {};
+	if (mode !== undefined) metadata.turnMode = mode;
 	if (budget?.toolCalls !== undefined) metadata.templateToolCalls = budget.toolCalls;
 	if (options?.batchSize !== undefined) metadata.batchSize = options.batchSize;
 	if (options?.turnBudgetContinues !== undefined) metadata.turnBudgetContinues = options.turnBudgetContinues;
