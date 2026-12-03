@@ -934,6 +934,39 @@ function never(): never {
 	throw new Error("expected a halt");
 }
 
+test("read-streak counts a multi-path read as one batched round, not a run of single reads (313)", async () => {
+	const notes: Array<"ladder" | "serial" | null> = [];
+	const streak = createReadStreakRegistration({
+		classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: callChangesTree },
+		workspaceRoot: () => process.cwd(),
+		observer: {
+			observeReadStreak: (step) => {
+				if (step.kind === "call") notes.push(step.note);
+			},
+		},
+	});
+	const registry = createRegistry({
+		safety: createWorkerSafety(),
+		middleware: createMiddlewareBundle({ registrations: [streak] }).contract,
+	});
+	registry.register({
+		name: ToolNames.Read,
+		description: "read fixture",
+		parameters: Type.Object({ path: Type.String() }),
+		baseActionClass: "read",
+		run: async () => ({ kind: "ok", output: "fine" }),
+	});
+	const read = (round: number, args: Record<string, unknown>) =>
+		registry.invoke(
+			{ tool: ToolNames.Read, args },
+			{ sessionId: "s1", turnId: "t1", correlationId: `r${round}`, batchSize: 1 },
+		);
+	// A lone call reading three files is one batched round; only the fourth single-read round after it is a serial run.
+	await read(0, { paths: ["a.ts", "b.ts", "c.ts"] });
+	for (let round = 1; round <= 4; round += 1) await read(round, { path: `d${round}.ts` });
+	deepStrictEqual(notes, [null, null, null, null, null, null, "serial"]);
+});
+
 test("a dispatched worker's observation pool is keyed by its run and sized from its work share (M8)", () => {
 	// 100K usable tokens at a 0.6 work share hold 240 KB; 50K tokens already held leave 40 KB for one result.
 	const pool = runObservationPool({ usableTokens: 100_000, workShare: 0.6, inputTokens: 50_000 });

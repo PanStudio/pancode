@@ -424,6 +424,20 @@ test("under bwrap a masked launch dies when its parent is SIGKILLed and falls ba
 	strictEqual(existsSync(survived), false, "inner command must not outlive parent");
 });
 
+test("a root inside another root still walks its untracked directories for secrets", () => {
+	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-enclosed-")));
+	const root = join(scratch, "ws");
+	mkdirSync(join(root, "config"), { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	writeFileSync(join(root, "config", ".env"), "API=fake\n");
+
+	const scan = discoverSecretMasks({ workspaceRoots: [root], scratchRoots: [scratch] });
+	deepStrictEqual(
+		scan.masks.map((mask) => mask.path),
+		[join(root, "config", ".env")],
+	);
+});
+
 test("task worktrees nested in a checkout past the walk budget leave its .env and their own secrets masked", () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worktrees-")));
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
@@ -446,6 +460,28 @@ test("task worktrees nested in a checkout past the walk budget leave its .env an
 		".env",
 		".pancode/worktrees/run-b/.env",
 	]);
+});
+
+test("each scan reads a repository's linked worktrees afresh and once for all its roots", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-linked-")));
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+	git("init", "-q");
+	git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "b");
+	// Past `root`'s walk depth, so only a scan with the tree as a root of its own masks the secret.
+	const addTree = (run: string): string => {
+		const dir = join(root, ".pancode", "worktrees", run);
+		git("worktree", "add", "-q", dir, "HEAD");
+		mkdirSync(join(dir, "a", "b", "c"), { recursive: true });
+		writeFileSync(join(dir, "a", "b", "c", ".env"), "API=fake\n");
+		return join(dir, "a", "b", "c", ".env");
+	};
+	const expected = [addTree("run-a"), addTree("run-b")];
+	// run-a reads the list first, and `root` still takes run-b from it; run-c, added between scans, is in the next.
+	const roots = [join(root, ".pancode", "worktrees", "run-a"), root];
+	const masked = () => discoverSecretMasks({ workspaceRoots: roots }).masks.map((mask) => mask.path);
+	deepStrictEqual(masked().sort(), expected.sort());
+	expected.push(addTree("run-c"));
+	deepStrictEqual(masked().sort(), expected.sort());
 });
 
 test("a scratch root's flat cache directory of 25,000 files is read whole and the secrets beside it stay masked", () => {
