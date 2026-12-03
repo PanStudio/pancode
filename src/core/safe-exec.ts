@@ -1026,10 +1026,8 @@ export function runCommandVector(
 			if (outputBytes > maxOutputBytes) {
 				outputCapped = true;
 				killChild();
-				// Keep the part that fits, ending before a character the cap would split.
-				let end = room;
-				while (end > 0 && ((chunk[end] ?? 0) & 0xc0) === 0x80) end -= 1;
-				kept = chunk.subarray(0, end);
+				// Keep the part that fits, without a character the cap would split.
+				kept = trimIncompleteUtf8Suffix(chunk.subarray(0, room));
 			}
 			if (target === "stdout") stdout += kept.toString("utf8");
 			else stderr += kept.toString("utf8");
