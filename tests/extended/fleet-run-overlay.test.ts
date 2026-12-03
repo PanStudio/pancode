@@ -429,7 +429,7 @@ test("Collectives overlay distinguishes owned and inherited collectives sharing 
 		attempts: [],
 		round: 1,
 		barriers: [],
-		board: { claims: [], findings: [], reviews: [], messages: [], proposals: [] },
+		board: { claims: [], findings: [], reviews: [], messages: [], proposals: [], submissions: [] },
 		verdicts: [],
 		directives: [],
 		grants: [],

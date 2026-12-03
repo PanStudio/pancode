@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
+import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import {
 	AgentLedger,
@@ -14,6 +15,7 @@ import {
 	classifySubmissions,
 	closeCollective,
 	contestIsolationOf,
+	digestSubmissionDiff,
 	foldLedger,
 	followMainPeerData,
 	heldLedger,
@@ -26,6 +28,7 @@ import {
 	openReviewBoard,
 	readLedgerSource,
 	type SubmissionRecord,
+	submissionGitFacts,
 	visibleEntries,
 } from "../../src/domains/agentives/index.js";
 import { COUNCIL_SEAT_NOT_RUN_ID } from "../../src/domains/agents/result-contract-council.js";
@@ -1377,5 +1380,59 @@ describe("S3a submission derivation classifier", () => {
 			assert.equal(summary.items[1]?.classification, row.expected, row.label);
 			assert.equal(summary.items[1]?.source?.id, row.sourceId, row.label);
 		}
+	});
+
+	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "big.txt"), "base\n", "utf8");
+		runGit(["add", "big.txt"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+		writeFileSync(path.join(repo, "big.txt"), `${"x".repeat(120)}\n`.repeat(12_000), "utf8");
+		runGit(["add", "big.txt"]);
+		runGit(["commit", "-q", "-m", "big"]);
+		const commit = runGit(["rev-parse", "HEAD"]);
+		const facts = await submissionGitFacts(repo, base, commit);
+		assert.ok(facts !== null);
+		assert.match(facts.tree, /^[0-9a-f]{40}$/u);
+		assert.match(facts.patch, /^[0-9a-f]{64}$/u);
+		assert.equal(facts.hunks.length, 1);
+	});
+
+	it("digestSubmissionDiff preserves -- and ++ content lines inside hunks and distinguishes whitespace-only changes", () => {
+		const removeSqlComment = [
+			"diff --git a/query.sql b/query.sql",
+			"--- a/query.sql",
+			"+++ b/query.sql",
+			"@@ -1,1 +0,0 @@",
+			"--- comment one",
+		].join("\n");
+		assert.equal(digestSubmissionDiff(removeSqlComment).hunks.length, 1);
+
+		const addX = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ x"].join("\n");
+		const addY = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ y"].join("\n");
+		assert.notDeepEqual(digestSubmissionDiff(addX).hunks, digestSubmissionDiff(addY).hunks);
+
+		const wsA = [
+			"diff --git a/app.py b/app.py",
+			"--- a/app.py",
+			"+++ b/app.py",
+			"@@ -1,1 +1,1 @@",
+			"-line2",
+			"+line 2",
+		].join("\n");
+		const wsB = [
+			"diff --git a/app.py b/app.py",
+			"--- a/app.py",
+			"+++ b/app.py",
+			"@@ -1,1 +1,1 @@",
+			"-line2",
+			"+l ine2",
+		].join("\n");
+		assert.notEqual(digestSubmissionDiff(wsA).patch, digestSubmissionDiff(wsB).patch);
 	});
 });

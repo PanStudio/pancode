@@ -6,11 +6,12 @@
  * the operator's live checkout, uncommitted worktree byproducts, or a candidate-rewritten scoring script.
  */
 import { randomBytes } from "node:crypto";
-import { realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
@@ -34,18 +35,25 @@ function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
 }
 
-function existsInCommit(root: string, ref: string, relPosix: string): boolean {
+function pathsPresentInCommit(
+	root: string,
+	ref: string,
+	candidates: ReadonlyArray<string>,
+): { ok: true; paths: Set<string> } | { ok: false; reason: string } {
+	if (candidates.length === 0) return { ok: true, paths: new Set() };
 	try {
-		git(root, ["cat-file", "-e", `${ref}:${relPosix}`]);
-		return true;
-	} catch {
-		return false;
+		const out = git(root, ["ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
+		return { ok: true, paths: new Set(out.split("\0").filter((entry) => entry.length > 0)) };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, reason: `could not inspect check paths in ${ref.slice(0, 12)}: ${detail}` };
 	}
 }
 
 /**
  * Every repository path named by `check` (argv entries, numeric reference/inputs, perf baseline, reproduce pins,
- * browser steps, plus a non-root `check.cwd`) that exists in either `baseline` or `commit`.
+ * browser steps) that exists in either `baseline` or `commit`. `check.cwd` is checked for existence in `commit`
+ * rather than protected, so legitimate edits inside a package directory are measured, not ruled out.
  */
 function resolveCheckOwnPaths(
 	canonicalRoot: string,
@@ -56,15 +64,20 @@ function resolveCheckOwnPaths(
 	const execCwd = resolveProjectVerifierExecutionCwd(check.cwd, canonicalRoot);
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
 	const relCwd = toPosix(relative(canonicalRoot, execCwd));
-	const candidates = new Set(pathsNamedByCheck(check, canonicalRoot));
-	if (relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd)) candidates.add(relCwd);
-	const present = [...candidates]
-		.filter((rel) => existsInCommit(canonicalRoot, baseline, rel) || existsInCommit(canonicalRoot, commit, rel))
-		.sort();
+	const candidates = pathsNamedByCheck(check, canonicalRoot);
+	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
+	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
+	if (!inBaseline.ok) return inBaseline;
+	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
+	if (!inCommit.ok) return inCommit;
+	if (cwdCheck.length > 0 && !inCommit.paths.has(relCwd)) {
+		return { ok: false, reason: `check cwd '${relCwd}' does not exist in commit` };
+	}
+	const present = candidates.filter((rel) => inBaseline.paths.has(rel) || inCommit.paths.has(rel));
 	return {
 		ok: true,
 		allAbsPaths: present.map((rel) => resolve(canonicalRoot, rel)),
-		baselinePaths: present.filter((rel) => existsInCommit(canonicalRoot, baseline, rel)),
+		baselinePaths: present.filter((rel) => inBaseline.paths.has(rel)),
 	};
 }
 
@@ -96,16 +109,6 @@ function remapCheckCommand(
 	return changed ? remapped : undefined;
 }
 
-function sharedVenvEnv(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined) env[key] = value;
-	}
-	env.UV_OFFLINE = "1";
-	env.UV_NO_SYNC = "1";
-	return env;
-}
-
 function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void {
 	try {
 		git(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
@@ -116,6 +119,36 @@ function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): void 
 			git(canonicalRoot, ["worktree", "prune"]);
 		} catch {
 			// Best-effort cleanup; preserve the caller's measurement outcome.
+		}
+	}
+}
+
+/** Remove stale `measure-*` scratch checkouts left behind by dead processes. */
+function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): void {
+	let entries: string[];
+	try {
+		entries = readdirSync(parent);
+	} catch {
+		return;
+	}
+	let swept = false;
+	for (const name of entries) {
+		if (!name.startsWith("measure-")) continue;
+		const pidMatch = /^measure-p(\d+)-/u.exec(name);
+		if (pidMatch !== null) {
+			const ownerPid = Number.parseInt(pidMatch[1] as string, 10);
+			if (ownerPid === process.pid || processAlive(ownerPid)) continue;
+		}
+		const target = join(parent, name);
+		if (!isCanonicalWorktreePathInside(parent, target)) continue;
+		removeCleanCheckout(canonicalRoot, target);
+		swept = true;
+	}
+	if (swept) {
+		try {
+			git(canonicalRoot, ["worktree", "prune"]);
+		} catch {
+			// Best-effort prune after sweeping crashed checkouts.
 		}
 	}
 }
@@ -144,12 +177,16 @@ export async function withCleanCommitCheckout<T>(
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
 	makeDirectorySync(parent, 0o700);
-	const checkoutPath = join(parent, `measure-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`);
+	sweepStaleMeasureCheckouts(canonicalRoot, parent);
+	const checkoutPath = join(
+		parent,
+		`measure-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
+	);
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
-	git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 	try {
+		git(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined && options.restorePaths !== undefined && options.restorePaths.length > 0) {
 			git(checkoutPath, ["checkout", options.baseline, "--", ...options.restorePaths]);
 		}
@@ -163,7 +200,7 @@ export async function withCleanCommitCheckout<T>(
 						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
 						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
 					};
-		const env = sharedDeps.sharedVenv ? sharedVenvEnv() : undefined;
+		const env = sharedDeps.sharedVenv ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : undefined;
 		return await fn({
 			canonicalRoot,
 			path: checkoutPath,

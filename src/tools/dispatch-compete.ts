@@ -81,11 +81,12 @@ import {
 } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
-import type {
-	DispatchCompeteSettings,
-	DispatchEnvelopeSettings,
-	DispatchResultForm,
-	DispatchToolDeps,
+import {
+	type DispatchCompeteSettings,
+	type DispatchEnvelopeSettings,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
@@ -266,18 +267,30 @@ async function scoreCompeteCandidates(
 			continue;
 		}
 		settings ??= readLayeredSettings(gate.root).settings;
-		const measured =
-			measureOverride !== undefined
-				? await measureOverride({ cwd: worktree.path, check: resolved, metric, commit, signal })
-				: await measureCommitInCleanCheckout({
-						root: gate.root,
-						commit,
-						check: resolved,
-						metric,
-						baseline: gate.baseline,
-						settings,
-						signal,
-					});
+		let measured: Awaited<ReturnType<typeof measureCommitInCleanCheckout>>;
+		try {
+			measured =
+				measureOverride !== undefined
+					? await measureOverride({ cwd: worktree.path, check: resolved, metric, commit, signal })
+					: await measureCommitInCleanCheckout({
+							root: gate.root,
+							commit,
+							check: resolved,
+							metric,
+							baseline: gate.baseline,
+							settings,
+							signal,
+						});
+		} catch (error) {
+			if (isStopped()) return null;
+			records.push({
+				position,
+				worktree,
+				subject: baseSubject,
+				entry: { ...tag, status: "out", reason: `measure failed: ${competeErrorMessage(error)}` },
+			});
+			continue;
+		}
 		if (isStopped()) return null;
 		if (!measured.ok) {
 			records.push({
@@ -730,6 +743,55 @@ function captureCompeteCandidates(input: {
  * apply_winner action routes through plan approval). Losers are always
  * cleaned, including on abort and on any thrown error.
  */
+function openCompeteBoard(input: {
+	base: DispatchRequest;
+	compete: CompeteSettings;
+	autonomy: AutonomyLevel;
+	group: string;
+	teamSize: number;
+	isolation: ContestIsolation;
+	sessionId: string | null | undefined;
+	startedAtMs: number;
+	envelope: DispatchEnvelopeSettings | undefined;
+}): Promise<ContestBoard | null> {
+	const { base, compete, autonomy, group, teamSize, isolation, sessionId, startedAtMs, envelope } = input;
+	const limits =
+		envelope === undefined
+			? undefined
+			: {
+					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
+					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
+					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
+				};
+	return openContestBoard({
+		ledgerId: sessionId ?? base.ownerSessionId ?? group,
+		collectiveRoot: group,
+		teamSize,
+		origin: `compete:${group}`,
+		confirm: autonomy === "yolo" ? "policy" : "operator",
+		...(compete.select !== undefined ? { select: "score" as const } : {}),
+		isolation,
+		candidateCount: compete.candidates,
+		...(limits !== undefined ? { limits } : {}),
+		writes: base.intent?.writeRoots,
+		title: base.task,
+		brief: base.task,
+		plan: base.plan?.hash,
+	});
+}
+
+function resolveCompeteDeadline(
+	startedAtMs: number,
+	timeoutMs: number | undefined,
+	envelope: DispatchEnvelopeSettings | undefined,
+	deadlineAt: number | undefined,
+): { timeoutMs: number | undefined; deadlineAt: number | undefined } {
+	const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
+	const effectiveDeadlineAt =
+		effectiveMs === undefined ? deadlineAt : Math.min(startedAtMs + effectiveMs, deadlineAt ?? Number.POSITIVE_INFINITY);
+	return { timeoutMs: effectiveMs, deadlineAt: effectiveDeadlineAt };
+}
+
 export async function runCompete(
 	deps: RegisteredDispatchToolDeps,
 	base: DispatchRequest,
@@ -740,8 +802,15 @@ export async function runCompete(
 	gateTelemetry: TelemetryContext | undefined,
 	sessionId?: string | null,
 	envelope?: DispatchEnvelopeSettings,
+	deadlineAt?: number,
 ): Promise<CompeteOutcome> {
 	const startedAtMs = Date.now();
+	const { timeoutMs: effectiveTimeoutMs, deadlineAt: effectiveDeadlineAt } = resolveCompeteDeadline(
+		startedAtMs,
+		timeoutMs,
+		envelope,
+		deadlineAt,
+	);
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {
 		throw new Error(`compete requires a git repository at ${requestedRoot}; scratch worktrees isolate the candidates`);
@@ -759,28 +828,16 @@ export async function runCompete(
 	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	let effectiveIsolation: ContestIsolation = configuredIsolation;
 	const teamSize = compete.team ?? 1;
-	const contestLimits =
-		envelope === undefined
-			? undefined
-			: {
-					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
-					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-				};
-	const board = await openContestBoard({
-		ledgerId: sessionId ?? base.ownerSessionId ?? group,
-		collectiveRoot: group,
+	const board = await openCompeteBoard({
+		base,
+		compete,
+		autonomy,
+		group,
 		teamSize,
-		origin: `compete:${group}`,
-		confirm: autonomy === "yolo" ? "policy" : "operator",
-		...(compete.select !== undefined ? { select: "score" as const } : {}),
 		isolation: configuredIsolation,
-		candidateCount: compete.candidates,
-		...(contestLimits !== undefined ? { limits: contestLimits } : {}),
-		writes: base.intent?.writeRoots,
-		title: base.task,
-		brief: base.task,
-		plan: base.plan?.hash,
+		sessionId,
+		startedAtMs,
+		envelope,
 	});
 	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	let ownership: CompeteGroupOwnership | null = null;
@@ -831,6 +888,12 @@ export async function runCompete(
 	// ordinary error result and no winner, without discarding those identities
 	// through the generic exception path after the settlement barrier.
 	const stoppedOutcome = (): CompeteOutcome | null => {
+		if (stop === null && effectiveDeadlineAt !== undefined && Date.now() >= effectiveDeadlineAt) {
+			requestStop({
+				message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
+				reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
+			});
+		}
 		if (stop === null) return null;
 		boardCloseOutcome = "canceled";
 		return {
@@ -884,6 +947,22 @@ export async function runCompete(
 	let outcome: CompeteOutcome | null = null;
 	try {
 		outcome = await (async (): Promise<CompeteOutcome> => {
+			if (effectiveDeadlineAt !== undefined) {
+				const remainingMs = Math.max(0, effectiveDeadlineAt - Date.now());
+				timer = setTimeout(
+					() =>
+						requestStop({
+							message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
+							reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
+						}),
+					remainingMs,
+				);
+			}
+			signal?.addEventListener("abort", onSignalAbort, { once: true });
+			signalListenerInstalled = signal !== undefined;
+			if (signal?.aborted) onSignalAbort();
+			throwIfStopped();
+
 			// The owner manifest is the transaction's first group-specific mutation;
 			// every branch and worktree created below is covered by finalization.
 			ownership = claimCompeteGroup(requestedRoot, group);
@@ -898,20 +977,6 @@ export async function runCompete(
 					worktrees.push(await createCandidate(ownership, index, baseline, member));
 				}
 			}
-
-			if (timeoutMs !== undefined) {
-				timer = setTimeout(
-					() =>
-						requestStop({
-							message: `compete dispatch timed out after ${timeoutMs}ms`,
-							reason: { cause: "timeout", detail: `timed out after ${timeoutMs}ms` },
-						}),
-					timeoutMs,
-				);
-			}
-			signal?.addEventListener("abort", onSignalAbort, { once: true });
-			signalListenerInstalled = signal !== undefined;
-			if (signal?.aborted) onSignalAbort();
 			throwIfStopped();
 
 			// Candidates run concurrently through the normal per-run admission path;
@@ -1435,10 +1500,10 @@ export function competeResult(
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
 	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
-	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string =>
-		w.member !== undefined
-			? `candidate ${w.index}.${w.member} (team ${w.index}, member ${w.member})`
-			: `candidate ${w.index}`;
+	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string => {
+		const tag = competeCandidateTag(w.index, w.member);
+		return w.member !== undefined ? `candidate ${tag} (team ${w.index}, member ${w.member})` : `candidate ${tag}`;
+	};
 	if (outcome.winner?.applied === true) {
 		return {
 			kind: "ok",

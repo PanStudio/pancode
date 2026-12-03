@@ -181,7 +181,8 @@ export function createLedgerPager(
 		confirm(confirmed: number): void {
 			const oldest = inFlight[0];
 			if (oldest === undefined || confirmed < oldest.cursor) return;
-			if (confirmed > confirmedCursor) confirmedCursor = confirmed;
+			// Clamp to the cursor of the delivered frame being acknowledged so a worker cannot inflate `seen`.
+			if (oldest.cursor > confirmedCursor) confirmedCursor = oldest.cursor;
 			inFlight.shift();
 			inFlightBytes -= oldest.bytes;
 			pump();

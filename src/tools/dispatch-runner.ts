@@ -51,14 +51,15 @@ import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-play
 import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./dispatch-review.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
-import type {
-	DispatchAddToCollectiveExecutionSnapshot,
-	DispatchApplyWinnerExecutionSnapshot,
-	DispatchEnvelopeSummary,
-	DispatchExecutionSnapshot,
-	DispatchLandExecutionSnapshot,
-	DispatchResultForm,
-	DispatchToolDeps,
+import {
+	type DispatchAddToCollectiveExecutionSnapshot,
+	type DispatchApplyWinnerExecutionSnapshot,
+	type DispatchEnvelopeSummary,
+	type DispatchExecutionSnapshot,
+	type DispatchLandExecutionSnapshot,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -359,14 +360,26 @@ async function runCompeteMode(input: {
 	resolvedPlan: ResolvedDispatchPlanArtifact | null;
 	autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
 	timeoutMs: number | undefined;
+	deadlineAt: number | undefined;
 	signal: AbortSignal | undefined;
 	gateTelemetry: TelemetryContext | undefined;
 	sessionId: string | null | undefined;
 	maxOutputBytes: number;
 	resultForm: DispatchResultForm;
 }): Promise<ToolResult> {
-	const { deps, requests, review, snapshot, resolvedPlan, autonomy, timeoutMs, signal, gateTelemetry, sessionId } =
-		input;
+	const {
+		deps,
+		requests,
+		review,
+		snapshot,
+		resolvedPlan,
+		autonomy,
+		timeoutMs,
+		deadlineAt,
+		signal,
+		gateTelemetry,
+		sessionId,
+	} = input;
 	if (requests.length !== 1 || requests[0] === undefined) return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
 	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
 	if (snapshot.compete === undefined)
@@ -392,6 +405,7 @@ async function runCompeteMode(input: {
 			gateTelemetry,
 			sessionId,
 			snapshot.envelope,
+			deadlineAt,
 		);
 		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
 	} catch (err) {
@@ -457,6 +471,8 @@ export async function runDispatchTool(
 	const maxOutputBytes = snapshot.maxOutputBytes;
 	const resultForm = snapshot.resultForm ?? "compact";
 	const timeoutMs = snapshot.timeoutMs;
+	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, snapshot.envelope);
+	const deadlineAt = effectiveTimeoutMs === undefined ? undefined : Date.now() + effectiveTimeoutMs;
 	// All modes, including derived Scout/review runs, share the invocation's
 	// admission bounds. Keep these off the serializable approved request.
 	const dispatch = deps.dispatch;
@@ -466,7 +482,7 @@ export async function runDispatchTool(
 		...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
 		// #425: detached admission and its retries belong to the batch, beyond the main turn's signal.
 		...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
-		...(timeoutMs === undefined ? {} : { deadlineAt: Date.now() + timeoutMs }),
+		...(deadlineAt === undefined ? {} : { deadlineAt }),
 	};
 	deps.dispatch = {
 		...dispatch,
@@ -756,6 +772,7 @@ export async function runDispatchTool(
 				resolvedPlan,
 				autonomy,
 				timeoutMs,
+				deadlineAt,
 				signal: options?.signal,
 				gateTelemetry,
 				sessionId,

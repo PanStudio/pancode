@@ -75,6 +75,16 @@ export interface DispatchEnvelopeSettings {
 	runs?: number;
 }
 
+/** Tighter of the call's `timeout_ms` and the collective envelope's `deadline_ms`, or whichever is present. */
+export function effectiveDispatchTimeoutMs(
+	timeoutMs: number | undefined,
+	envelope?: DispatchEnvelopeSettings,
+): number | undefined {
+	return timeoutMs !== undefined && envelope?.deadlineMs !== undefined
+		? Math.min(timeoutMs, envelope.deadlineMs)
+		: (timeoutMs ?? envelope?.deadlineMs);
+}
+
 export interface DispatchEnvelopeSummary {
 	limits: { deadlineMs?: number; deadlineAt?: number; tokens?: number; runs?: number };
 	spend: { elapsedMs?: number; tokens?: number; runs?: number; seatCreditsNanoAiu?: number };

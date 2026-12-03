@@ -160,7 +160,10 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		flow?: FlowRestrictionSet;
 		answer: (outcome: LedgerProposalAnswer) => void;
 	}> = [];
-	const admitLedgerPost = async (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
+	const admitLedgerPostNow = async (
+		proposal: LedgerProposal,
+		flow?: FlowRestrictionSet,
+	): Promise<LedgerProposalAnswer> => {
 		const seat = attempt.ledgerSeat;
 		if (seat === null) return { refusal: "unavailable", reason: "this run has no agent ledger seat" };
 		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, flow);
@@ -182,6 +185,16 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			reportDispatchDiagnostic(`admit agent ledger proposal for ${seat.run ?? seat.attempt}`, error);
 			return { refusal: "unavailable", reason: "the proposal could not be recorded" };
 		}
+	};
+	// Serialize posts per attempt so an async submit (held or live) never lands after posts queued behind it.
+	let ledgerPostTail: Promise<void> = Promise.resolve();
+	const admitLedgerPost = (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
+		const next = ledgerPostTail.then(() => admitLedgerPostNow(proposal, flow));
+		ledgerPostTail = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
 	};
 	const onLedgerPropose = (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
 		if (attempt.ledgerSeat !== null && attempt.ledgerSeat.ingress !== null) return admitLedgerPost(proposal, flow);

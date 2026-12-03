@@ -43,7 +43,12 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
+import {
+	type DispatchEnvelopeSettings,
+	type DispatchEnvelopeSummary,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
+} from "./dispatch-types.js";
 import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
@@ -428,9 +433,16 @@ async function recordBatchWorktreeSubmissions(
 	runs: ReadonlyArray<CompletedRun>,
 	select?: DispatchSelectRule,
 	signal?: AbortSignal,
+	deadlineAt?: number,
 ): Promise<void> {
 	const view = readCollective(board.ledger, board.collective);
 	if (view === undefined || view.close !== undefined) return;
+	const deadlineSignal =
+		deadlineAt === undefined ? undefined : AbortSignal.timeout(Math.max(0, deadlineAt - Date.now()));
+	const measureSignal =
+		deadlineSignal !== undefined && signal !== undefined
+			? AbortSignal.any([signal, deadlineSignal])
+			: (deadlineSignal ?? signal);
 	const settingsByRoot = new Map<string, ReturnType<typeof readLayeredSettings>["settings"]>();
 	for (const run of runs) {
 		const worktree = run.receipt.worktree;
@@ -453,23 +465,32 @@ async function recordBatchWorktreeSubmissions(
 					? worktree.base
 					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
 			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
-			const facts = submissionGitFacts(gitCwd, base, commit);
+			const facts = await submissionGitFacts(gitCwd, base, commit);
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {
-				let settings = settingsByRoot.get(gitCwd);
-				if (settings === undefined) {
-					settings = readLayeredSettings(gitCwd).settings;
-					settingsByRoot.set(gitCwd, settings);
+				if (measureSignal?.aborted) {
+					check = {
+						id: select.check.slice(0, 128),
+						status: "skipped",
+						metric: select.metric,
+						direction: select.direction,
+					};
+				} else {
+					let settings = settingsByRoot.get(gitCwd);
+					if (settings === undefined) {
+						settings = readLayeredSettings(gitCwd).settings;
+						settingsByRoot.set(gitCwd, settings);
+					}
+					check = await measureSubmissionSelect({
+						root: gitCwd,
+						select,
+						commit,
+						baseline: base,
+						settings,
+						...(measureSignal === undefined ? {} : { signal: measureSignal }),
+					});
 				}
-				check = await measureSubmissionSelect({
-					root: gitCwd,
-					select,
-					commit,
-					baseline: base,
-					settings,
-					...(signal === undefined ? {} : { signal }),
-				});
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
@@ -631,7 +652,14 @@ export async function runBatch(
 				},
 			),
 		);
-		await recordBatchWorktreeSubmissions(board, runs, select, signal);
+		const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
+		await recordBatchWorktreeSubmissions(
+			board,
+			runs,
+			select,
+			signal,
+			effectiveMs === undefined ? undefined : startedAtMs + effectiveMs,
+		);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -701,7 +729,14 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		await recordBatchWorktreeSubmissions(board, runs, select, signal);
+		const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
+		await recordBatchWorktreeSubmissions(
+			board,
+			runs,
+			select,
+			signal,
+			effectiveMs === undefined ? undefined : startedAtMs + effectiveMs,
+		);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,

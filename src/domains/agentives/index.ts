@@ -20,7 +20,7 @@ export {
 export type { PeerDelivery } from "./delivery.js";
 export { createPeerDelivery } from "./delivery.js";
 export type { SubmissionRecord } from "./derivation.js";
-export { classifySubmissions } from "./derivation.js";
+export { classifySubmissions, digestSubmissionDiff } from "./derivation.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
 export type { DirectiveRecorder } from "./directives.js";
 export { createDirectiveRecorder } from "./directives.js";
