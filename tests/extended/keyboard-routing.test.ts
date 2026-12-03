@@ -51,9 +51,12 @@ class KeyboardTerminal implements Terminal {
 	rows = 32;
 	kittyProtocolActive = false;
 	output = "";
-	input: (data: string) => void = () => {};
+	private deliver: (data: string) => void = () => {};
 	start(input: (data: string) => void): void {
-		this.input = input;
+		this.deliver = input;
+	}
+	send(...keys: string[]): void {
+		for (const key of keys) this.deliver(key);
 	}
 	stop(): void {}
 	async drainInput(): Promise<void> {}
@@ -70,6 +73,11 @@ class KeyboardTerminal implements Terminal {
 	setProgress(): void {}
 	setProgramStatus(): void {}
 }
+const ctrlC = "\x03";
+const ctrlG = "\x07";
+const esc = "\x1b";
+const enter = "\r";
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -83,13 +91,6 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 	cleanups.push(() => setKeybindings(previousKeys));
 	const terminal = new KeyboardTerminal();
 	const tui = new ApplicationInputTuiAltScreen(terminal);
-	const overlays: { component: Component; handle: ReturnType<typeof tui.showOverlay> }[] = [];
-	const showOverlay = tui.showOverlay.bind(tui);
-	tui.showOverlay = (component, options) => {
-		const handle = showOverlay(component, options);
-		overlays.push({ component, handle });
-		return handle;
-	};
 	const active = {
 		streaming: true,
 		queued: false,
@@ -119,11 +120,14 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		steer: 0,
 		output: 0,
 	};
+	const count =
+		(action: keyof typeof counts, by = 1) =>
+		() => {
+			counts[action] += by;
+		};
 	const previousTier = presentationTier();
 	cleanups.push(() => setPresentationTier(previousTier));
-	editor.onSubmit = () => {
-		counts.submit++;
-	};
+	editor.onSubmit = count("submit");
 	const close = () => {
 		handle?.hide();
 		handle = null;
@@ -179,17 +183,11 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 				open("permission-confirm");
 				return true;
 			},
-			confirmPermission: () => {
-				counts.allow++;
-			},
+			confirmPermission: count("allow"),
 			canConfirmPermissionForSession: () => active.canConfirmSession,
-			confirmPermissionForSession: () => {
-				counts.allowSession++;
-			},
+			confirmPermissionForSession: count("allowSession"),
 			isPermissionSettling: () => active.settling,
-			stopTurnFromPermission: () => {
-				counts.stop++;
-			},
+			stopTurnFromPermission: count("stop"),
 			canInspectMutation: () => active.inspectable,
 			isInspectingMutation: () => active.inspecting,
 			toggleMutationInspection: () => {
@@ -202,9 +200,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			isShowingPermissionTerms: () => active.terms,
 			scrollPermissionCard: () => false,
 			cancelAskUser: close,
-			toggleFooterDashboardState: () => {
-				counts.status++;
-			},
+			toggleFooterDashboardState: count("status"),
 			toggleDispatchBoardOverlay: noop,
 			openModelOverlayState: noop,
 			openSkillsHubState: openHub,
@@ -226,18 +222,12 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			},
 		},
 		watchSelectedDispatch: () => false,
-		steerSelectedDispatch: () => {
-			counts.steer++;
-		},
-		cancelSelectedDispatch: () => {
-			counts.runCancel++;
-		},
+		steerSelectedDispatch: count("steer"),
+		cancelSelectedDispatch: count("runCancel"),
 		cancelActiveEditorBash: () => false,
 		isStreaming: () => active.streaming,
 		hasQueuedMessages: () => active.queued,
-		cancelActiveRun: () => {
-			counts.cancel++;
-		},
+		cancelActiveRun: count("cancel"),
 		editor,
 		editorSubmit: {
 			openExternalEditorForInput: noop,
@@ -247,12 +237,8 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		requestRender: () => tui.requestRender(),
 		notifications: {
 			list: () => [{ id: "a" }, { id: "b" }],
-			dismiss: () => {
-				counts.dismiss++;
-			},
-			dismissAll: () => {
-				counts.dismiss += 100;
-			},
+			dismiss: count("dismiss"),
+			dismissAll: count("dismiss", 100),
 		},
 		shutdown: {
 			stopTickers: noop,
@@ -287,6 +273,20 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 	tui.start();
 	tui.renderNow();
 	cleanups.push(() => controller.shutdown());
+	const routingFacts = () => ({
+		...counts,
+		...active,
+		state,
+		draft: editor.getText(),
+		searchFocused: tui.isSearchFocused,
+	});
+	type RoutingFacts = ReturnType<typeof routingFacts>;
+	const expectAfter = (keys: string | string[], expected: Partial<RoutingFacts>, why?: string) => {
+		terminal.send(...(typeof keys === "string" ? [keys] : keys));
+		const facts = routingFacts();
+		for (const key of Object.keys(expected) as Array<keyof RoutingFacts>)
+			assert.equal(facts[key], expected[key], `${why ?? JSON.stringify(keys)}: ${key}`);
+	};
 	return {
 		terminal,
 		tui,
@@ -294,9 +294,9 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		keys,
 		counts,
 		controller,
+		expectAfter,
 		open,
 		close,
-		overlays,
 		active,
 		state: () => state,
 		mount(next: OverlayState, factory: () => ReturnType<typeof tui.showOverlay>) {
@@ -308,98 +308,58 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 }
 it("routes press/repeat/release before viewport and keeps literal paste inert", () => {
 	const f = fixture();
-	f.terminal.input("\x1b[108;3u");
-	assert.equal(f.state(), "skills-hub");
-	f.terminal.input("\x1b[108;3:2u");
-	f.terminal.input("\x1b[108;3:3u");
-	assert.equal(f.counts.hub, 1);
-	assert.equal(f.state(), "skills-hub");
-	f.terminal.input("\x1b[108;3u");
-	assert.equal(f.state(), "closed");
-	f.terminal.input("\x1b[200~/model\n\x1b[201~");
-	assert.equal(f.counts.submit, 0);
-	assert.equal(f.editor.getText(), "/model\n");
-	f.terminal.input("\r");
-	assert.equal(f.counts.submit, 1);
+	f.expectAfter("\x1b[108;3u", { state: "skills-hub" });
+	f.expectAfter(["\x1b[108;3:2u", "\x1b[108;3:3u"], { hub: 1, state: "skills-hub" });
+	f.expectAfter("\x1b[108;3u", { state: "closed" });
+	f.expectAfter("\x1b[200~/model\n\x1b[201~", { submit: 0, draft: "/model\n" });
+	f.expectAfter(enter, { submit: 1 });
 });
 it("Ctrl+X clears the whole draft in one press and undo brings it back (TUI-5)", () => {
 	const f = fixture();
-	f.terminal.input("first line");
-	f.terminal.input("\x1b[200~pasted\nsecond\x1b[201~");
+	f.terminal.send("first line", "\x1b[200~pasted\nsecond\x1b[201~");
 	const draft = f.editor.getText();
-	f.terminal.input("\x18");
-	assert.equal(f.editor.getText(), "");
-	assert.equal(f.counts.cancel, 0, "clearing the draft leaves the run alone");
-	f.terminal.input("\x1f");
-	assert.equal(f.editor.getText(), draft);
+	f.expectAfter("\x18", { draft: "", cancel: 0 }, "clearing the draft leaves the run alone");
+	f.expectAfter("\x1f", { draft: draft });
 });
 it("keeps search focused ahead of globals and Ctrl+C leaves the active run alive", () => {
 	const f = fixture();
 	f.editor.setText("draft");
-	f.terminal.input("\x12");
-	assert.equal(f.tui.isSearchFocused, true);
-	f.terminal.input("\x1bu");
-	f.terminal.input("\x1bl");
-	f.terminal.input("\x11");
-	assert.equal(f.counts.status, 0);
-	assert.equal(f.counts.hub, 0);
-	assert.equal(f.editor.getText(), "draft");
-	f.terminal.input("alpha");
-	f.terminal.input("\r");
-	f.terminal.input("\x1b[A");
-	f.terminal.input("\x03");
-	assert.equal(f.tui.isSearchFocused, false);
-	assert.equal(f.counts.cancel, 0);
+	f.expectAfter("\x12", { searchFocused: true });
+	f.expectAfter(["\x1bu", "\x1bl", "\x11"], { status: 0, hub: 0, draft: "draft" });
+	f.expectAfter(["alpha", enter, "\x1b[A", ctrlC], { searchFocused: false, cancel: 0 });
 	f.open("permission-confirm");
-	f.terminal.input("\x12");
-	assert.equal(f.tui.isSearchFocused, false);
-	f.terminal.input("\x1b[200~s\nv\n\x03\x1b[201~");
-	assert.equal(f.counts.allow, 0);
-	assert.equal(f.counts.cancel, 0);
-	assert.equal(f.editor.getText(), "drafts\nv\n");
+	f.expectAfter("\x12", { searchFocused: false });
+	f.expectAfter("\x1b[200~s\nv\n\x03\x1b[201~", { allow: 0, cancel: 0, draft: "drafts\nv\n" });
 	f.editor.setText("");
-	for (const key of "make it shorter?") f.terminal.input(key);
+	for (const key of "make it shorter?") f.terminal.send(key);
 	assert.equal(f.editor.getText(), "make it shorter?");
 	assert.equal(f.state(), "permission-confirm");
-	for (const key of ["\x1b[120;3:2u", "\x1b[120;3:3u", "\x1b[13;1:2u", "\x1b[27;1:2u"]) f.terminal.input(key);
+	for (const key of ["\x1b[120;3:2u", "\x1b[120;3:3u", "\x1b[13;1:2u", "\x1b[27;1:2u"]) f.terminal.send(key);
 	assert.equal(f.counts.stop, 0);
 	assert.equal(f.counts.allow, 0);
 	assert.equal(f.state(), "permission-confirm");
-	f.terminal.input("\x1bx");
-	assert.equal(f.counts.stop, 1);
+	f.expectAfter("\x1bx", { stop: 1 });
 });
 it("nonempty permission opens in steer, rebound submit sends steer without approving, and Esc returns Enter to allow", () => {
 	const f = fixture({ "tui.input.submit": "ctrl+u", "tui.editor.deleteToLineStart": "ctrl+x" });
 	f.editor.setText("draft");
 	f.active.parked = true;
-	f.terminal.input("\r");
-	assert.equal(f.state(), "permission-confirm");
-	assert.equal(f.counts.submit, 0);
-	assert.equal(f.editor.getText(), "draft");
+	f.expectAfter(enter, { state: "permission-confirm", submit: 0, draft: "draft" });
 	// Card opened with text in the composer, so focus starts in the steer: Enter allows nothing and rebound Ctrl+U sends the steer without allowing.
-	f.terminal.input("\r");
-	assert.equal(f.counts.allow, 0);
-	f.terminal.input("\x15");
-	assert.equal(f.counts.allow, 0);
-	assert.equal(f.counts.submit, 1);
+	f.expectAfter(enter, { allow: 0 });
+	f.expectAfter("\x15", { allow: 0, submit: 1 });
 	// A second Enter on the emptied steer stays in steer focus and still allows nothing until Esc returns to the card.
-	f.terminal.input("\r");
-	assert.equal(f.counts.allow, 0);
+	f.expectAfter(enter, { allow: 0 });
 	// Typing stays in steer; Esc returns focus to the card keeping text, and from there Enter allows.
-	f.terminal.input("k");
-	f.terminal.input("\x1b");
-	assert.equal(f.counts.allow, 0);
-	assert.equal(f.editor.getText(), "k");
-	f.terminal.input("\r");
-	assert.equal(f.counts.allow, 1);
+	f.expectAfter(["k", esc], { allow: 0, draft: "k" });
+	f.expectAfter(enter, { allow: 1 });
 });
 it("offers permission-local stop, inspection and terms through the portable menu", () => {
 	const f = fixture();
 	f.active.inspectable = true;
 	f.open("permission-confirm");
 	const menu = (key: string) => {
-		f.terminal.input("\x07");
-		f.terminal.input(key);
+		f.terminal.send(ctrlG, key);
 	};
 	menu("t");
 	assert.equal(f.active.terms, true);
@@ -407,7 +367,7 @@ it("offers permission-local stop, inspection and terms through the portable menu
 	assert.equal(f.active.inspecting, true);
 	menu("t");
 	assert.equal(f.active.terms, true, "terms stay inert while inspecting");
-	f.terminal.input("\x07");
+	f.terminal.send(ctrlG);
 	menu("v");
 	assert.equal(f.active.inspecting, false);
 	menu("x");
@@ -415,28 +375,20 @@ it("offers permission-local stop, inspection and terms through the portable menu
 	assert.equal(f.counts.dismiss, 0);
 	assert.equal(f.counts.allow, 0);
 	assert.equal(f.counts.submit, 0);
-	f.terminal.input("xvt");
-	assert.equal(f.editor.getText(), "xvt", "unprefixed letters still edit the composer");
+	f.expectAfter("xvt", { draft: "xvt" }, "unprefixed letters still edit the composer");
 });
 it("leader toggles its owner, survives delay/unknown suffix, and Ctrl+C closes only the menu", async () => {
 	const f = fixture();
 	f.editor.setText("unchanged");
-	f.terminal.input("\x07");
-	f.terminal.input("?");
+	f.terminal.send(ctrlG, "?");
 	await new Promise((resolve) => setTimeout(resolve, 1700));
 	f.tui.renderNow();
 	assert.match(f.terminal.output, /No action for this key/u);
 	assert.equal(f.editor.getText(), "unchanged");
-	f.terminal.input("l");
-	assert.equal(f.state(), "skills-hub");
-	f.terminal.input("\x07");
-	f.terminal.input("l");
-	assert.equal(f.state(), "closed");
-	f.terminal.input("\x07");
-	f.terminal.input("\x03");
-	assert.equal(f.counts.cancel, 0);
-	f.terminal.input("\x03");
-	assert.equal(f.counts.cancel, 1);
+	f.expectAfter("l", { state: "skills-hub" });
+	f.expectAfter([ctrlG, "l"], { state: "closed" });
+	f.expectAfter([ctrlG, ctrlC], { cancel: 0 });
+	f.expectAfter(ctrlC, { cancel: 1 });
 });
 it("Alt+O cycles the tier from the plan review card and the card redraws at the new tier (FX-13)", () => {
 	const f = fixture();
@@ -484,7 +436,7 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 	assert.doesNotMatch(standard, /node local/u, "standard keeps the step facts off the card");
 	const order = ["standard"];
 	for (let press = 0; press < 3; press++) {
-		f.terminal.input("\x1bo");
+		f.terminal.send("\x1bo");
 		order.push(presentationTier());
 		if (presentationTier() === "detailed") assert.match(frame(), /node local/u, "the held card redraws");
 	}
@@ -492,21 +444,20 @@ it("Alt+O cycles the tier from the plan review card and the card redraws at the 
 	assert.deepEqual(new Set(order), new Set(["compact", "standard", "detailed"]));
 	assert.equal(f.state(), "fleet-run-approval");
 	assert.equal(cancelled, 0);
-	f.terminal.input("\x07");
-	f.terminal.input("o");
-	assert.equal(f.counts.output, 4, "Ctrl+G O reaches the tier from the card");
+	f.expectAfter([ctrlG, "o"], { output: 4 }, "Ctrl+G O reaches the tier from the card");
 });
 it("Alt+O and Ctrl+G O reach the tier from every surface family and leave the surface open (FX-13)", async () => {
 	const f = fixture();
-	const rows: ReadonlyArray<{ family: string; state: OverlayState; open: () => () => void | Promise<void> }> = [
-		{
-			family: "approval card",
-			state: "permission-confirm",
-			open: () => {
-				f.open("permission-confirm");
-				return noop;
-			},
+	const surface = (family: string, state: OverlayState, show = () => f.open(state)) => ({
+		family,
+		state,
+		open: () => {
+			show();
+			return noop;
 		},
+	});
+	const rows = [
+		surface("approval card", "permission-confirm"),
 		{
 			family: "interview",
 			state: "ask-user",
@@ -520,38 +471,10 @@ it("Alt+O and Ctrl+G O reach the tier from every surface family and leave the su
 				};
 			},
 		},
-		{
-			family: "side question",
-			state: "side-question",
-			open: () => {
-				f.open("side-question");
-				return noop;
-			},
-		},
-		{
-			family: "picker",
-			state: "skills-hub",
-			open: () => {
-				f.terminal.input("\x1bl");
-				return noop;
-			},
-		},
-		{
-			family: "Fleet Runs board",
-			state: "dispatch-board",
-			open: () => {
-				f.open("dispatch-board");
-				return noop;
-			},
-		},
-		{
-			family: "/usage",
-			state: "usage",
-			open: () => {
-				f.open("usage");
-				return noop;
-			},
-		},
+		surface("side question", "side-question"),
+		surface("picker", "skills-hub", () => f.terminal.send("\x1bl")),
+		surface("Fleet Runs board", "dispatch-board"),
+		surface("/usage", "usage"),
 		// The in-TUI workers dock never takes the keyboard: the composer keeps it, so the key routes as from the composer.
 		{ family: "dock under the composer", state: "closed", open: () => noop },
 	];
@@ -561,12 +484,9 @@ it("Alt+O and Ctrl+G O reach the tier from every surface family and leave the su
 		assert.equal(f.state(), row.state, row.family);
 		const before = f.counts.output;
 		const tier = presentationTier();
-		f.terminal.input("\x1bo");
-		assert.equal(f.counts.output, before + 1, `${row.family}: Alt+O cycles the tier`);
+		f.expectAfter("\x1bo", { output: before + 1 }, `${row.family}: Alt+O cycles the tier`);
 		assert.equal(presentationTier(), nextOutputStyle(tier), row.family);
-		f.terminal.input("\x07");
-		f.terminal.input("o");
-		assert.equal(f.counts.output, before + 2, `${row.family}: Ctrl+G O cycles the tier`);
+		f.expectAfter([ctrlG, "o"], { output: before + 2 }, `${row.family}: Ctrl+G O cycles the tier`);
 		assert.equal(f.state(), row.state, `${row.family} stays open`);
 		assert.equal(f.editor.getText(), "draft", `${row.family}: the draft is untouched`);
 		assert.equal(f.counts.allow + f.counts.stop + f.counts.submit + f.counts.runCancel, 0, row.family);
@@ -574,32 +494,23 @@ it("Alt+O and Ctrl+G O reach the tier from every surface family and leave the su
 		if (f.state() !== "closed") f.close();
 	}
 	// Transcript search is a focused owner too.
-	f.terminal.input("\x12");
-	assert.equal(f.tui.isSearchFocused, true);
-	f.terminal.input("\x1bo");
-	assert.equal(f.counts.output, rows.length * 2 + 1, "search: Alt+O cycles the tier");
-	assert.equal(f.tui.isSearchFocused, true);
+	f.expectAfter("\x12", { searchFocused: true });
+	f.expectAfter("\x1bo", { output: rows.length * 2 + 1, searchFocused: true }, "search: Alt+O cycles the tier");
 });
 it("permits printable editing repeats and live reload cancels a pending menu", () => {
 	const f = fixture();
-	f.terminal.input("\x1b[97u");
-	f.terminal.input("\x1b[97;1:2u");
-	assert.equal(f.editor.getText(), "aa");
+	f.expectAfter(["\x1b[97u", "\x1b[97;1:2u"], { draft: "aa" });
 	const input = new Input();
 	const box = new FocusBox(input);
 	f.open("auth", box);
-	f.terminal.input("\x1b[98u");
-	f.terminal.input("\x1b[98;1:2u");
+	f.terminal.send("\x1b[98u", "\x1b[98;1:2u");
 	assert.equal(input.getValue(), "bb");
 	f.close();
-	f.terminal.input("\x07");
+	f.terminal.send(ctrlG);
 	f.keys.reload({ "pancode.hub.toggle": "alt+p" });
-	f.terminal.input("l");
-	assert.equal(f.editor.getText(), "aal");
-	f.terminal.input("\x1bl");
-	assert.equal(f.state(), "closed");
-	f.terminal.input("\x1bp");
-	assert.equal(f.state(), "skills-hub");
+	f.expectAfter("l", { draft: "aal" });
+	f.expectAfter("\x1bl", { state: "closed" });
+	f.expectAfter("\x1bp", { state: "skills-hub" });
 });
 it("reports genuine effective collisions, disables direct and leader routes, and dismisses one notice per call", () => {
 	const f = fixture({
@@ -636,31 +547,25 @@ const composerText = (editor: Component, width = 100) => plain(editor, width);
 it("edits search at Home/End and changes the visible match index in both directions", () => {
 	const f = fixture();
 	f.editor.setText("composer survives");
-	f.terminal.input("\x12");
-	f.terminal.input("alpha");
+	f.terminal.send("\x12", "alpha");
 	f.tui.renderNow();
 	const search = () => plain(f.tui.getFocusedComponent());
 	assert.match(search(), /[123]\/3/);
 	const first = search().match(/([123])\/3/)?.[1];
-	f.terminal.input("\r");
+	f.terminal.send(enter);
 	f.tui.renderNow();
 	assert.notEqual(search().match(/([123])\/3/)?.[1], first);
-	f.terminal.input("\x1b[A");
+	f.terminal.send("\x1b[A");
 	f.tui.renderNow();
 	assert.equal(search().match(/([123])\/3/)?.[1], first);
-	f.terminal.input("\x1b[H");
-	f.terminal.input("x");
+	f.terminal.send("\x1b[H", "x");
 	f.tui.renderNow();
 	assert.match(search(), /xalpha/);
 	assert.match(search(), /No matches/);
-	f.terminal.input("\x7f");
-	f.terminal.input("\x1b[F");
-	f.terminal.input("z");
+	f.terminal.send("\x7f", "\x1b[F", "z");
 	f.tui.renderNow();
 	assert.match(search(), /alphaz/);
-	f.terminal.input("\x7f");
-	f.terminal.input("\x03");
-	assert.equal(f.editor.getText(), "composer survives");
+	f.expectAfter(["\x7f", ctrlC], { draft: "composer survives" });
 });
 it("keeps model filter Escape local and edits actual settings and View filters", () => {
 	const f = fixture();
@@ -672,14 +577,11 @@ it("keeps model filter Escape local and edits actual settings and View filters",
 		f.close,
 	);
 	f.open("model", model);
-	f.terminal.input("\x1b[97u");
-	f.terminal.input("\x1b[98;1:2u");
+	f.terminal.send("\x1b[97u", "\x1b[98;1:2u");
 	assert.equal(model.keyboardScope, "edit");
-	f.terminal.input("\x1b");
-	assert.equal(f.state(), "model");
+	f.expectAfter(esc, { state: "model" });
 	assert.equal(model.keyboardScope, "browse");
-	f.terminal.input("\x1b");
-	assert.equal(f.state(), "closed");
+	f.expectAfter(esc, { state: "closed" });
 	const settings = new SettingsCenter([], {
 		getBodyHeight: () => 20,
 		prepareChange: () => null,
@@ -687,22 +589,16 @@ it("keeps model filter Escape local and edits actual settings and View filters",
 		onCancel: f.close,
 	});
 	f.open("settings", settings);
-	f.terminal.input("/");
-	f.terminal.input("\x1b[200~alpha beta\x1b[201~");
-	f.terminal.input("\x1bb");
-	f.terminal.input("X");
+	f.terminal.send("/", "\x1b[200~alpha beta\x1b[201~", "\x1bb", "X");
 	assert.match(plain(settings), /alpha Xbeta/);
-	f.terminal.input("\x1b");
-	assert.equal(f.state(), "settings");
+	f.expectAfter(esc, { state: "settings" });
 	assert.doesNotMatch(plain(settings), /alpha Xbeta/);
 	f.close();
 	const view = new ViewOverlayView({ providers: [], getBodyHeight: () => 20, onClose: f.close, initialFilter: "alpha" });
 	f.open("view", view);
-	f.terminal.input("\x1b[F");
-	f.terminal.input("\x1b[98u");
+	f.terminal.send("\x1b[F", "\x1b[98u");
 	assert.match(plain(view), /> alphab/);
-	f.terminal.input("\x07");
-	f.terminal.input("z");
+	f.terminal.send(ctrlG, "z");
 	assert.match(plain(view), /> alpha/);
 	assert.doesNotMatch(plain(view), /> alphab/);
 });
@@ -714,14 +610,10 @@ it("keeps interview word editing on its answer and Escape on the local question"
 		{ question: "First", options: [{ label: "Choose" }, { label: "Other" }] },
 		{ question: "Second" },
 	]);
-	f.terminal.input("t");
-	f.terminal.input("\x1b[200~alpha beta\x1b[201~");
-	f.terminal.input("\x1bb");
-	f.terminal.input("X");
+	f.terminal.send("t", "\x1b[200~alpha beta\x1b[201~", "\x1bb", "X");
 	assert.match(composerText(f.editor), /alpha Xbeta/);
 	assert.doesNotMatch(composerText(f.editor), /Alt\+Left/);
-	f.terminal.input("\x1b");
-	assert.equal(f.state(), "ask-user");
+	f.expectAfter(esc, { state: "ask-user" });
 	assert.doesNotMatch(composerText(f.editor), /alpha Xbeta/);
 	interview.cancel();
 	await result;
@@ -752,8 +644,7 @@ it("honors resume selection overrides and refreshes help while it remains open",
 			onClose: f.close,
 		}),
 	);
-	f.terminal.input("\x0e");
-	f.terminal.input("\x19");
+	f.terminal.send("\x0e", "\x19");
 	assert.equal(resumed, "second");
 	f.mount("help", () => openHelpOverlay(f.tui, f.keys, f.close, "Hub (composer)"));
 	assert.match(composerText(f.editor, 120), /Alt\+L/);
@@ -765,8 +656,7 @@ it("honors resume selection overrides and refreshes help while it remains open",
 it("Help is a pick list: after an arrow, a typed j goes to the filter, not the selection (E-13)", () => {
 	const f = fixture();
 	f.mount("help", () => openHelpOverlay(f.tui, f.keys, f.close));
-	f.terminal.input("\x1b[B");
-	f.terminal.input("j");
+	f.terminal.send("\x1b[B", "j");
 	assert.match(composerText(f.editor, 120), /> j/);
 });
 it("WTF-P F11: /help <plugin> lists the plugin's prompts beside its extension commands, a takeover once", () => {
@@ -795,9 +685,7 @@ it("WTF-P F11: /help <plugin> lists the plugin's prompts beside its extension co
 it("blocks repeated app actions even when a custom key collides with draft deletion", () => {
 	const f = fixture({ "pancode.hub.toggle": "ctrl+d" });
 	f.editor.setText("draft");
-	f.terminal.input("\x1b[100;5:2u");
-	assert.equal(f.state(), "closed");
-	assert.equal(f.editor.getText(), "draft");
+	f.expectAfter("\x1b[100;5:2u", { state: "closed", draft: "draft" });
 });
 
 it("docks the menu in the composer's slot at normal and small sizes, keeps the draft, and shows live hints", () => {
@@ -809,9 +697,9 @@ it("docks the menu in the composer's slot at normal and small sizes, keeps the d
 		f.terminal.columns = columns;
 		f.terminal.rows = rows;
 		f.editor.setText("draft stays visible");
-		f.terminal.input("\x1bl");
+		f.terminal.send("\x1bl");
 		f.keys.reload({ "pancode.leader": "ctrl+x" });
-		f.terminal.input("\x18");
+		f.terminal.send("\x18");
 		f.tui.renderNow();
 		// The dock: a title rail, the body in a two-column gutter, and a hint rail,
 		// every row the terminal's width and the whole within the dock budget.
@@ -829,10 +717,8 @@ it("docks the menu in the composer's slot at normal and small sizes, keeps the d
 		assert.match(text, /\[↑↓\] select/);
 		assert.match(text, /\[ctrl\+x\/Esc\] close/i);
 		assert.equal(f.editor.getText(), "draft stays visible");
-		f.terminal.input("\x03");
-		assert.equal(f.state(), "skills-hub");
-		f.terminal.input("\x03");
-		assert.equal(f.state(), "closed");
+		f.expectAfter(ctrlC, { state: "skills-hub" });
+		f.expectAfter(ctrlC, { state: "closed" });
 		f.tui.renderNow();
 		assert.match(composerText(f.editor, columns), /draft stays visible/);
 	}
@@ -841,21 +727,14 @@ it("lets held Ctrl+D edit a draft but never quit on repeat, and protects queued 
 	const f = fixture();
 	f.active.streaming = false;
 	f.editor.setText("ab");
-	f.terminal.input("\x1b[H");
-	f.terminal.input("\x04");
-	assert.equal(f.editor.getText(), "b");
-	f.terminal.input("\x1b[100;5:2u");
-	assert.equal(f.editor.getText(), "");
-	f.terminal.input("\x1b[100;5:2u");
-	assert.equal(f.counts.shutdown, 0);
+	f.expectAfter(["\x1b[H", "\x04"], { draft: "b" });
+	f.expectAfter("\x1b[100;5:2u", { draft: "" });
+	f.expectAfter("\x1b[100;5:2u", { shutdown: 0 });
 	f.active.queued = true;
-	f.terminal.input("\x04");
-	f.terminal.input("\x03");
-	f.terminal.input("\x03");
-	assert.equal(f.counts.shutdown, 0);
+	f.expectAfter(["\x04", ctrlC, ctrlC], { shutdown: 0 });
 	f.active.queued = false;
-	f.terminal.input("\x04");
-	await new Promise((resolve) => setImmediate(resolve));
+	f.terminal.send("\x04");
+	await nextTurn();
 	assert.equal(f.counts.shutdown, 1);
 });
 function bootFixture() {
@@ -902,88 +781,77 @@ function bootFixture() {
 		},
 	});
 	cleanups.push(() => lease.close());
-	return { terminal, tui, lease, counts, clock, recovered };
+	const adopt = (options: Pick<Parameters<typeof lease.adopt>[0], "admitSubmission" | "notice">) => {
+		const root = new VStack();
+		root.addChild(lease.editor);
+		assert.equal(lease.adopt({ root, editorChrome: {}, ...options }), true);
+	};
+	return { terminal, tui, lease, counts, clock, recovered, adopt };
 }
 
 it("keeps and recovers the Stage 0 draft on a three-second double interrupt", async () => {
 	const { terminal, lease, counts, clock, recovered } = bootFixture();
-	terminal.input("unsent boot draft");
-	terminal.input("\x03");
+	terminal.send("unsent boot draft", ctrlC);
 	assert.equal(lease.editor.getText(), "unsent boot draft");
 	clock.now += 1500;
-	terminal.input("\x03");
-	await new Promise((resolve) => setImmediate(resolve));
+	terminal.send(ctrlC);
+	await nextTurn();
 	assert.equal(counts.shutdowns, 1);
 	assert.match(recovered.join(""), /unsent boot draft/);
 });
 
 it("disarms Stage 0 shutdown on another key or an expired window", async () => {
 	const { terminal, counts, clock, lease } = bootFixture();
-	terminal.input("\x03");
-	terminal.input("a");
-	terminal.input("\x03");
+	terminal.send(ctrlC, "a", ctrlC);
 	assert.equal(lease.editor.getText(), "a");
 	assert.equal(counts.shutdowns, 0);
 	clock.now += 3001;
-	terminal.input("\x03");
-	await new Promise((resolve) => setImmediate(resolve));
+	terminal.send(ctrlC);
+	await nextTurn();
 	assert.equal(counts.shutdowns, 0);
 	clock.now += 1;
-	terminal.input("\x03");
-	await new Promise((resolve) => setImmediate(resolve));
+	terminal.send(ctrlC);
+	await nextTurn();
 	assert.equal(counts.shutdowns, 1);
 });
 
 it("preserves literal boot input and queued submissions across the single-editor adoption", async () => {
-	const { terminal, lease, counts } = bootFixture();
+	const { terminal, lease, counts, adopt } = bootFixture();
 	let policyCalls = 0;
-	terminal.input("\x1b[200~/model\x1b[201~");
+	terminal.send("\x1b[200~/model\x1b[201~");
 	assert.equal(lease.editor.getText(), "/model");
-	terminal.input("\x1b[13;1:3u");
-	terminal.input("\x1b[13;1:2u");
+	terminal.send("\x1b[13;1:3u", "\x1b[13;1:2u");
 	assert.equal(lease.editor.getText(), "/model");
-	terminal.input("\r");
+	terminal.send(enter);
 	assert.equal(lease.editor.getText(), "");
-	terminal.input("\x04");
-	terminal.input("\x03");
-	terminal.input("\x03");
+	terminal.send("\x04", ctrlC, ctrlC);
 	assert.equal(counts.shutdowns, 0);
-	terminal.input("new draft");
+	terminal.send("new draft");
 	const editor = lease.editor;
 	const admitted: string[] = [];
 	lease.registerApplicationInput(() => {
 		policyCalls++;
 		return undefined;
 	});
-	const root = new VStack();
-	root.addChild(editor);
-	assert.equal(
-		lease.adopt({
-			root,
-			editorChrome: {},
-			admitSubmission: async (record) => {
-				admitted.push(record.rawText);
-			},
-		}),
-		true,
-	);
-	await new Promise((resolve) => setImmediate(resolve));
+	adopt({
+		admitSubmission: async (record) => {
+			admitted.push(record.rawText);
+		},
+	});
+	await nextTurn();
 	assert.deepEqual(admitted, ["/model"]);
 	assert.equal(lease.editor, editor);
 	assert.equal(editor.getText(), "new draft");
-	terminal.input("\x1b[97;1:3u");
+	terminal.send("\x1b[97;1:3u");
 	assert.equal(policyCalls, 0);
-	terminal.input("a");
+	terminal.send("a");
 	assert.equal(policyCalls, 1);
 	assert.equal(editor.getText(), "new drafta");
 });
 
 it("keeps a rejected queued boot command editable, replays later items, and surfaces its notice immediately (E6)", async () => {
-	const { terminal, tui, lease, recovered } = bootFixture();
-	terminal.input("/modle x");
-	terminal.input("\r");
-	terminal.input("fix the bug");
-	terminal.input("\r");
+	const { terminal, tui, lease, recovered, adopt } = bootFixture();
+	terminal.send("/modle x", enter, "fix the bug", enter);
 	assert.equal(lease.editor.getText(), "");
 	assert.equal(lease.pending.render(100).length, 2);
 
@@ -1023,18 +891,11 @@ it("keeps a rejected queued boot command editable, replays later items, and surf
 	});
 
 	lease.registerApplicationInput(() => undefined);
-	const root = new VStack();
-	root.addChild(lease.editor);
-	assert.equal(
-		lease.adopt({
-			root,
-			editorChrome: {},
-			admitSubmission: (record) => editorSubmit.admitCapturedText(record.rawText, lease.abortSignal),
-			notice: (text) => notices.push(text),
-		}),
-		true,
-	);
-	await new Promise((resolve) => setImmediate(resolve));
+	adopt({
+		admitSubmission: (record) => editorSubmit.admitCapturedText(record.rawText, lease.abortSignal),
+		notice: (text) => notices.push(text),
+	});
+	await nextTurn();
 
 	assert.deepEqual(rejected, ["/modle x"]);
 	assert.equal(lease.editor.getText(), "/modle x");
@@ -1053,7 +914,7 @@ it("keeps a rejected queued boot command editable, replays later items, and surf
 it("cancels a real hub child review before its parent, without writes or global actions", () => {
 	const f = fixture();
 	f.editor.setText("draft");
-	f.terminal.input("\x1bl");
+	f.terminal.send("\x1bl");
 	let writes = 0;
 	let releases = 0;
 	const child = openHubReviewOverlay(f.tui, {
@@ -1071,34 +932,25 @@ it("cancels a real hub child review before its parent, without writes or global 
 		onDone: noop,
 	});
 	cleanups.push(() => child.hide());
-	f.terminal.input("\x1bl");
-	f.terminal.input("\x07");
-	f.terminal.input("l");
-	f.terminal.input("\x12");
-	f.terminal.input("\x1bu");
-	f.terminal.input("\x1b[200~\r\x03\x1b[201~");
+	f.terminal.send("\x1bl", ctrlG, "l", "\x12", "\x1bu", "\x1b[200~\r\x03\x1b[201~");
 	assert.equal(child.isHidden(), false);
 	assert.equal(f.tui.isSearchFocused, false);
 	assert.equal(f.counts.status, 0);
 	assert.equal(writes, 0);
 	assert.equal(f.editor.getText(), "draft");
-	f.terminal.input("\x03");
+	f.terminal.send(ctrlC);
 	assert.equal(releases, 0, "the first Ctrl+C closes only the action menu");
-	f.terminal.input("\x03");
+	f.terminal.send(ctrlC);
 	assert.equal(releases, 1);
 	assert.equal(f.state(), "skills-hub");
-	f.terminal.input("\x03");
-	assert.equal(f.state(), "closed");
+	f.expectAfter(ctrlC, { state: "closed" });
 	assert.equal(writes, 0);
 });
 it("Ctrl+C is Esc in Fleet Runs: it folds an open run detail before it closes the board", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.terminal.input("\r");
-	f.terminal.input("\x03");
-	assert.equal(f.state(), "dispatch-board", "the first Ctrl+C folds the detail");
-	f.terminal.input("\x03");
-	assert.equal(f.state(), "closed");
+	f.expectAfter([enter, ctrlC], { state: "dispatch-board" }, "the first Ctrl+C folds the detail");
+	f.expectAfter(ctrlC, { state: "closed" });
 });
 
 it("leader menu p Allow for this session respects the permission settle and choicesOutOfView gate (225)", () => {
@@ -1106,60 +958,44 @@ it("leader menu p Allow for this session respects the permission settle and choi
 	f.active.canConfirmSession = true;
 	f.active.settling = true;
 	f.open("permission-confirm");
-	f.terminal.input("\x07");
-	f.terminal.input("p");
-	assert.equal(f.counts.allowSession, 0, "leader p is blocked while the card is settling or choices are out of view");
+	f.expectAfter(
+		[ctrlG, "p"],
+		{ allowSession: 0 },
+		"leader p is blocked while the card is settling or choices are out of view",
+	);
 	// Dismiss the leader menu's disabled notice before testing Alt+P and reopening leader p.
-	f.terminal.input("\x1b");
-	f.terminal.input("\x1bp");
-	assert.equal(f.counts.allowSession, 0, "Alt+P shares the same gate");
+	f.expectAfter([esc, "\x1bp"], { allowSession: 0 }, "Alt+P shares the same gate");
 	f.active.settling = false;
-	f.terminal.input("\x07");
-	f.terminal.input("p");
-	assert.equal(f.counts.allowSession, 1, "leader p confirms once the gate clears");
+	f.expectAfter([ctrlG, "p"], { allowSession: 1 }, "leader p confirms once the gate clears");
 });
 it("Tab opens and folds a fleet run detail like Enter (E-13)", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.terminal.input("\t");
-	assert.equal(f.active.detail, true);
-	f.terminal.input("\t");
-	assert.equal(f.active.detail, false);
-	assert.equal(f.state(), "dispatch-board");
+	f.expectAfter("\t", { detail: true });
+	f.expectAfter("\t", { detail: false, state: "dispatch-board" });
 });
 it("m steers a fleet run; the old s and d answer with their new key and do nothing", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.terminal.input("d");
-	assert.equal(f.active.detail, false, "d no longer toggles the detail");
-	f.terminal.input("\r");
-	assert.equal(f.active.detail, true, "Enter does");
-	assert.equal(f.state(), "dispatch-board");
-	f.terminal.input("s");
-	assert.equal(f.counts.steer, 0, "s no longer steers");
-	f.terminal.input("m");
-	assert.equal(f.counts.steer, 1);
+	f.expectAfter("d", { detail: false }, "d no longer toggles the detail");
+	f.expectAfter(enter, { detail: true, state: "dispatch-board" }, "Enter does");
+	f.expectAfter("s", { steer: 0 }, "s no longer steers");
+	f.expectAfter("m", { steer: 1 });
 });
 it("/ in Fleet Runs closes the board and starts a slash command in the composer", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.terminal.input("/");
-	assert.equal(f.state(), "closed", "a typed command must not land in the board, where Enter only opens a row");
-	for (const ch of "hub") f.terminal.input(ch);
+	f.expectAfter("/", { state: "closed" }, "a typed command must not land in the board, where Enter only opens a row");
+	for (const ch of "hub") f.terminal.send(ch);
 	assert.equal(f.editor.getText(), "/hub");
 	assert.equal(f.active.detail, false);
 });
 it("x asks once before it cancels a fleet run; another key keeps the run", () => {
 	const f = fixture();
 	f.open("dispatch-board");
-	f.terminal.input("x");
-	assert.equal(f.counts.runCancel, 0, "the first x only asks");
-	assert.equal(f.active.armed, true);
-	f.terminal.input("j");
-	assert.equal(f.active.armed, false, "another key keeps the run");
-	f.terminal.input("x");
-	f.terminal.input("x");
-	assert.equal(f.counts.runCancel, 1);
+	f.expectAfter("x", { runCancel: 0, armed: true }, "the first x only asks");
+	f.expectAfter("j", { armed: false }, "another key keeps the run");
+	f.expectAfter(["x", "x"], { runCancel: 1 });
 });
 it("closes a real extension panel and cycles Interop kinds with encoded c only in browse", () => {
 	const f = fixture();
@@ -1170,8 +1006,7 @@ it("closes a real extension panel and cycles Interop kinds with encoded c only i
 			close: f.close,
 		}),
 	);
-	f.terminal.input("\x1b[27u");
-	assert.equal(f.state(), "closed");
+	f.expectAfter("\x1b[27u", { state: "closed" });
 	const notices: string[] = [];
 	const ctx = {
 		notice: (_level: string, text: string) => notices.push(text),
@@ -1184,19 +1019,14 @@ it("closes a real extension panel and cycles Interop kinds with encoded c only i
 		},
 	} as unknown as SlashCommandContext;
 	f.mount("interop", () => openInteropOverlay(f.tui, ctx, f.close));
-	f.terminal.input("\x1b[27;1;99~");
+	f.terminal.send("\x1b[27;1;99~");
 	assert.ok(notices.includes("Adoption kind: skill."));
-	f.terminal.input("j");
-	f.terminal.input("k");
+	f.terminal.send("j", "k");
 	assert.equal(notices.length, 1);
-	f.terminal.input("/");
-	f.terminal.input("c");
+	f.terminal.send("/", "c");
 	assert.equal(notices.length, 1);
-	f.terminal.input("\x1b");
-	f.terminal.input("\x1b");
-	assert.equal(f.state(), "interop", "the filter and then search mode are layers before close");
-	f.terminal.input("u");
-	f.terminal.input("s");
+	f.expectAfter([esc, esc], { state: "interop" }, "the filter and then search mode are layers before close");
+	f.terminal.send("u", "s");
 	assert.deepEqual(notices.slice(1), ["Adoption destination: project."]);
 });
 
@@ -1222,12 +1052,11 @@ it("Interop x asks once before it declines a proposal; another key keeps the row
 		},
 	} as unknown as SlashCommandContext;
 	f.mount("interop", () => openInteropOverlay(f.tui, ctx, f.close));
-	f.terminal.input("x");
+	f.terminal.send("x");
 	assert.deepEqual(declined, [], "the first x only arms");
-	f.terminal.input("j");
-	f.terminal.input("x");
+	f.terminal.send("j", "x");
 	assert.deepEqual(declined, [], "another key disarmed it, so this x arms again");
-	f.terminal.input("x");
+	f.terminal.send("x");
 	assert.deepEqual(declined, ["claude-code"]);
 });
 
@@ -1243,8 +1072,7 @@ it("leaves the open dashboard and the draft as they were on Alt+PgUp and Alt+PgD
 	f.editor.setText("keep this draft");
 	footer.setExpanded(true);
 	const before = footer.view.render(40);
-	f.terminal.input("\x1b[6;3~");
-	f.terminal.input("\x1b[5;3~");
+	f.terminal.send("\x1b[6;3~", "\x1b[5;3~");
 	assert.deepEqual(footer.view.render(40), before, "the dashboard never scrolls");
 	assert.equal(f.editor.getText(), "keep this draft");
 	assert.doesNotMatch(before.map(stripTerminalSequences).join("\n"), /Alt\+PgUp|of \d+ rows/);
@@ -1253,26 +1081,30 @@ it("keeps pointer and focus reports out of key routing, at boot and after it", a
 	const motion = "\x1b[<35;10;5M";
 	const f = fixture();
 	f.active.streaming = false;
-	f.terminal.input("?");
+	f.terminal.send("?");
 	assert.equal(f.tui.hasOverlay(), true);
-	for (const report of [motion, "\x1b[O", "\x1b[I"]) f.terminal.input(report);
+	for (const report of [motion, "\x1b[O", "\x1b[I"]) f.terminal.send(report);
 	assert.equal(f.tui.hasOverlay(), true, "quick help stays open");
-	f.terminal.input("\x1b");
-	f.terminal.input("\x03");
-	f.terminal.input(motion);
-	f.terminal.input("\x03");
-	await new Promise((resolve) => setImmediate(resolve));
+	f.terminal.send(esc, ctrlC, motion, ctrlC);
+	await nextTurn();
 	assert.equal(f.counts.shutdown, 1, "a pointer nudge does not disarm the exit");
 	const boot = bootFixture();
-	boot.terminal.input("\x03");
-	boot.terminal.input(motion);
-	boot.terminal.input("\x03");
-	await new Promise((resolve) => setImmediate(resolve));
+	boot.terminal.send(ctrlC, motion, ctrlC);
+	await nextTurn();
 	assert.equal(boot.counts.shutdowns, 1);
 });
-it("selects text past focused search and a modal overlay, and choices still move only on keys", () => {
-	const f = fixture();
-	f.active.streaming = false;
+function twoChoices() {
+	return new SelectList(
+		[
+			{ value: "a", label: "first choice" },
+			{ value: "b", label: "second choice" },
+		],
+		2,
+		DEFAULT_SELECT_THEME,
+	);
+}
+
+function pointer(f: ReturnType<typeof fixture>) {
 	const cell = (text: string) => {
 		f.tui.renderNow();
 		const lines = f.tui.getScreenLines().map(stripTerminalSequences);
@@ -1280,15 +1112,22 @@ it("selects text past focused search and a modal overlay, and choices still move
 		assert.ok(row >= 0, `${text} is on screen`);
 		return { x: (lines[row] ?? "").indexOf(text) + 1, y: row + 1 };
 	};
-	const press = (x: number, y: number, motion = false) => f.terminal.input(`\x1b[<${motion ? 32 : 0};${x};${y}M`);
-	const release = (x: number, y: number) => f.terminal.input(`\x1b[<0;${x};${y}m`);
-	const drag = (text: string) => {
+	const press = (x: number, y: number, motion = false) => f.terminal.send(`\x1b[<${motion ? 32 : 0};${x};${y}M`);
+	const release = (x: number, y: number) => f.terminal.send(`\x1b[<0;${x};${y}m`);
+	const drag = (text: string, span = text.length - 1) => {
 		const at = cell(text);
 		press(at.x, at.y);
-		press(at.x + text.length - 1, at.y, true);
-		release(at.x + text.length - 1, at.y);
+		press(at.x + span, at.y, true);
+		release(at.x + span, at.y);
 		f.tui.renderNow();
 	};
+	return { cell, press, release, drag };
+}
+
+it("selects text past focused search and a modal overlay, and choices still move only on keys", () => {
+	const f = fixture();
+	f.active.streaming = false;
+	const { drag, cell, press, release } = pointer(f);
 	f.tui.toggleSearch();
 	assert.equal(f.tui.isSearchFocused, true);
 	drag("alpha two");
@@ -1297,14 +1136,7 @@ it("selects text past focused search and a modal overlay, and choices still move
 	f.tui.closeSearch();
 	f.tui.resetTextSelection();
 	let confirmed = 0;
-	const list = new SelectList(
-		[
-			{ value: "a", label: "first choice" },
-			{ value: "b", label: "second choice" },
-		],
-		2,
-		DEFAULT_SELECT_THEME,
-	);
+	const list = twoChoices();
 	list.onSelect = () => {
 		confirmed++;
 	};
@@ -1325,24 +1157,13 @@ it("selects text past focused search and a modal overlay, and choices still move
 it("drops a screen selection when the wheel scrolls the transcript under a modal overlay", () => {
 	const f = fixture();
 	f.active.streaming = false;
-	const list = new SelectList(
-		[
-			{ value: "a", label: "first choice" },
-			{ value: "b", label: "second choice" },
-		],
-		2,
-		DEFAULT_SELECT_THEME,
-	);
+	const list = twoChoices();
 	f.open("model", list);
-	f.tui.renderNow();
-	const lines = f.tui.getScreenLines().map(stripTerminalSequences);
-	const y = lines.findIndex((line) => line.includes("second choice")) + 1;
-	const x = (lines[y - 1] ?? "").indexOf("second choice") + 1;
-	f.terminal.input(`\x1b[<0;${x};${y}M`);
-	f.terminal.input(`\x1b[<32;${x + 5};${y}M`);
-	f.terminal.input(`\x1b[<0;${x + 5};${y}m`);
+	const { cell, drag } = pointer(f);
+	const { x, y } = cell("second choice");
+	drag("second choice", 5);
 	assert.equal(f.tui.hasActiveSelection(), true, "a drag over the card selects its screen rows");
-	f.terminal.input(`\x1b[<64;${x};${y}M`);
+	f.terminal.send(`\x1b[<64;${x};${y}M`);
 	assert.equal(f.tui.hasActiveSelection(), false, "the screen rows under the selection no longer hold what it selected");
 	assert.equal(list.getSelectedItem()?.value, "a", "the wheel does not move the choice");
 });
