@@ -923,3 +923,31 @@ test("a dispatched worker's observation pool is keyed by its run and sized from 
 	// Nothing left in the share still lets one minimal slice run; the handback round takes over from there.
 	strictEqual(runObservationPool({ usableTokens: 1000, workShare: 0.5, inputTokens: 900 }).resultCapBytes, 1024);
 });
+
+test("loop guard ignores zero-match greps for cross-argument substantial-result warnings (288)", () => {
+	const guard = createLoopGuardRegistration({ safety: loopSafety() });
+	const runGrep = (pattern: string, shownCount: number) =>
+		guard.evaluate({
+			hook: "after_tool",
+			turnId: "t-288",
+			toolName: ToolNames.Grep,
+			toolArgs: { pattern, path: "src" },
+			toolResultDetails: {
+				observation: { tool: "grep", unit: "matches", format: "text", shownCount, truncated: false },
+			},
+			metadata: {
+				actionClass: "read",
+				resultKind: "ok",
+				resultFingerprint: "no-match-footer-hash",
+				resultBytes: 360,
+			},
+		});
+	deepStrictEqual(runGrep("alpha", 0), []);
+	deepStrictEqual(runGrep("beta", 0), []);
+	deepStrictEqual(runGrep("gamma", 0), []);
+	// Positive control: three distinct queries returning the same non-empty result still annotate.
+	deepStrictEqual(runGrep("one", 2), []);
+	deepStrictEqual(runGrep("two", 2), []);
+	const hit = runGrep("three", 2);
+	ok(hit.some((e) => e.kind === "annotate_tool_result" && e.message.includes("same substantial result")));
+});
