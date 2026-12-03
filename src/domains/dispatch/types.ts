@@ -1011,8 +1011,6 @@ export interface RunHostVerification {
 	attribution?: RunHostVerificationAttribution[];
 }
 
-export type { RunRefusedPackageCheck };
-
 export interface RunResultCostCap {
 	/** Priced spend the run could add, in US dollars. */
 	maxUsd: number;

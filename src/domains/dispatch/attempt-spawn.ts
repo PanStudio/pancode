@@ -355,7 +355,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const finishContractEntries: unknown[] = [];
 	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
 	const pendingCapabilities = new Map<string, string>();
-	const pendingBashCalls = new Map<string, { command: string; cwd?: string }>();
+	const pendingBashCalls = new Map<string, { tool: "bash" | "verify"; args: Record<string, unknown> }>();
 	const refusedPackageChecks: CapturedRefusedPackageCheck[] = [];
 	const refusedPackageCheckKeys = new Set<string>();
 	// The calls that reached a PanCode tool. A native call the engine refused before that, such as one whose arguments

@@ -46,10 +46,6 @@ export function unrunPackageChecksOf(
 	return (checks ?? []).filter((entry) => entry.status !== "run");
 }
 
-export function unrunPackageCheckCommands(checks: ReadonlyArray<RunRefusedPackageCheck> | undefined): string[] {
-	return unrunPackageChecksOf(checks).map((entry) => entry.command);
-}
-
 /** Total unrun refused commands represented by `checks`, expanding any cap-exceeded summary entry via `overflowCount`. */
 export function unrunPackageCheckCount(checks: ReadonlyArray<RunRefusedPackageCheck> | undefined): number {
 	return unrunPackageChecksOf(checks).reduce((sum, entry) => sum + (entry.overflowCount ?? 1), 0);

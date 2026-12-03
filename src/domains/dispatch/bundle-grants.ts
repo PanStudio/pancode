@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { unrunPackageCheckCommands } from "../../core/host-verification.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import {
 	executeTaskLand,
@@ -57,7 +56,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	): Promise<T | null> => {
 		const operator = options?.operatorAsk;
 		if (operator === undefined || !operator.available()) return null;
-		// Contained yolo never waits on a card: behave as headless.
+		// Contained yolo never waits on a card: the merge stays withheld, its branch preserved, as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
 		// A run canceled before its turn never shows a card; the watch below polls
 		// once a second and would let one flash up first.
@@ -147,9 +146,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		const shown = landCardPin(plan);
 		const runRecord = runResultReader()(plan.runId).record;
 		const unrunPackageChecks =
-			runRecord?.result?.state === "resolved"
-				? unrunPackageCheckCommands(runRecord.result.value.refusedPackageChecks)
-				: [];
+			runRecord?.result?.state === "resolved" ? runRecord.result.value.refusedPackageChecks : undefined;
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>
@@ -161,7 +158,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						commits: plan.commits,
 						changed: plan.changed,
 						uncommitted: plan.uncommitted,
-						...(unrunPackageChecks.length > 0 ? { unrunPackageChecks } : {}),
+						...(unrunPackageChecks !== undefined ? { unrunPackageChecks } : {}),
 					},
 				),
 			);
