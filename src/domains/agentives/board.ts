@@ -6,7 +6,7 @@
  *
  * A finding is corroborated when two runs cite the same path, a failed review marks its target disputed, and a live
  * claim names the other seats' live claims its scope overlaps. Under a character budget the oldest contributions go
- * first; the caller's preamble lines (assignments, findings from run records) survive longest.
+ * first; the caller's assignment lines survive longest.
  */
 import { isAbsolute, relative } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";

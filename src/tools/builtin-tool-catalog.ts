@@ -39,12 +39,13 @@ const observePolicy = (selfCapBytes: number, followUpHint: string) =>
 const summaryPolicy = (followUpHint: string) =>
 	({ kind: "summary", maxBytes: 16_384, followUpHint }) satisfies ToolMetadata["resultSizePolicy"];
 
-// A batch result fits itself to BATCH_RESULT_BYTES and leaves every cut run a pointer to its answer; the 16KB
-// backstop cut it again, blind, and dropped the last runs with no way back to them.
+// A batch result fits itself to BATCH_RESULT_BYTES and leaves each run it cuts a pointer to its answer; a backstop
+// below that fit would cut the last runs blind.
 const batchResultPolicy = (followUpHint: string) =>
 	({
-		...summaryPolicy(followUpHint),
+		kind: "summary",
 		maxBytes: policyCap(BATCH_RESULT_BYTES),
+		followUpHint,
 	}) satisfies ToolMetadata["resultSizePolicy"];
 
 const exactMutationPolicy = {
