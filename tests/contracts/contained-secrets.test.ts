@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -28,9 +28,14 @@ import {
 } from "../../src/core/sandbox/env-scrub.js";
 import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
 import { withMountAliases } from "../../src/core/sandbox/mount-aliases.js";
-import { discoverSecretMasks, isSecretPath } from "../../src/core/sandbox/secret-files.js";
+import {
+	discoverSecretMasks,
+	invalidateWorkspaceSecretScans,
+	isSecretPath,
+} from "../../src/core/sandbox/secret-files.js";
 import { signalSandboxPayload } from "../../src/core/sandbox/signal.js";
-import { workerSandboxMasks } from "../../src/core/sandbox/worker-process.js";
+import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
+import { workerSandboxMasks, workerSpawnMasks } from "../../src/core/sandbox/worker-process.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -507,6 +512,147 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	// Past the stable-index ceiling the scan is redone anyway.
 	writeFileSync(join(root, "sub", "y.pem"), FAKE_PRIVATE_KEY);
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
+});
+
+test("scoped secret scan invalidation clears own and nested roots while siblings keep their cache", () => {
+	const [own, sibling] = ["own", "sib"].map((tag) => {
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), `pancode-secret-${tag}-`)));
+		execFileSync("git", ["init", "-q"], { cwd: dir });
+		execFileSync("git", ["config", "user.email", "t@t"], { cwd: dir });
+		execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
+		mkdirSync(join(dir, "sub"));
+		writeFileSync(join(dir, "sub", "a.txt"), "a\n");
+		execFileSync("git", ["add", "sub/a.txt"], { cwd: dir });
+		execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+		return dir;
+	}) as [string, string];
+	const nested = join(own, ".pancode", "worktrees", "t1");
+	mkdirSync(join(own, ".pancode", "worktrees"), { recursive: true });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "t1", nested], { cwd: own });
+	const t0 = 1_500_000;
+	strictEqual(discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0).masks.length, 0);
+	writeFileSync(join(own, "sub", "own.pem"), FAKE_PRIVATE_KEY);
+	writeFileSync(join(nested, "sub", "nested.pem"), FAKE_PRIVATE_KEY);
+	writeFileSync(join(sibling, "sub", "sib.pem"), FAKE_PRIVATE_KEY);
+	invalidateWorkspaceSecretScans([own]);
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 1_000)
+			.masks.map((m) => m.path)
+			.sort(),
+		[join(nested, "sub", "nested.pem"), join(own, "sub", "own.pem")].sort(),
+	);
+});
+
+test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while own-root over-cap keeps v097 parity", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worker-bounds-")));
+	const mainRepo = join(root, "main");
+	mkdirSync(mainRepo, { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.email", "t@t"], { cwd: mainRepo });
+	execFileSync("git", ["config", "user.name", "t"], { cwd: mainRepo });
+	writeFileSync(join(mainRepo, "README.md"), "ok\n");
+	execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+	const wt = join(root, "wt-outside");
+	execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wt], { cwd: mainRepo });
+	const wtSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: wt,
+		taskWorktree: { path: wt, branch: "wt" },
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
+	});
+	ok(wtSpec !== undefined);
+
+	// 1. Sibling timeout refusal (expired sibling budget).
+	invalidateWorkspaceSecretScans();
+	throws(
+		() => workerSpawnMasks(wtSpec, "bwrap", wt, 0),
+		(error: unknown) => {
+			ok(error instanceof Error);
+			ok(error.message.includes(mainRepo), error.message);
+			match(error.message, /secret scan of .* exceeded \d+ s; retry, or move the workspace off the slow filesystem/u);
+			return true;
+		},
+	);
+
+	// 2. Sibling git-failure refusal (non-zero ls-files exit).
+	const shimDir = join(root, "shim");
+	mkdirSync(shimDir);
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const shimGit = join(shimDir, "git");
+	writeFileSync(
+		shimGit,
+		`#!/bin/sh\ncase "$*" in *ls-files*) echo "dubious ownership" >&2; exit 128 ;; esac\nexec "${realGit}" "$@"\n`,
+		{ mode: 0o755 },
+	);
+	const prevPath = process.env.PATH ?? "";
+	process.env.PATH = `${shimDir}:${prevPath}`;
+	try {
+		invalidateWorkspaceSecretScans();
+		throws(
+			() => workerSpawnMasks(wtSpec, "bwrap", wt),
+			(error: unknown) => {
+				ok(error instanceof Error);
+				ok(error.message.includes(mainRepo), error.message);
+				match(
+					error.message,
+					/git could not list files in .* \(dubious ownership\); fix the repository or remove that linked worktree/u,
+				);
+				return true;
+			},
+		);
+	} finally {
+		process.env.PATH = prevPath;
+	}
+
+	// 3. Aggregate >512 across own (500) + sibling (20) caps silently at 512 (v097 parity), while a sibling
+	// holding >512 secrets on its own refuses naming that sibling checkout.
+	for (let i = 0; i < 500; i += 1) {
+		mkdirSync(join(wt, `w${i}`), { recursive: true });
+		writeFileSync(join(wt, `w${i}`, ".env"), `W=${i}\n`);
+	}
+	for (let i = 0; i < 20; i += 1) {
+		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
+		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
+	}
+	invalidateWorkspaceSecretScans();
+	const combinedMasks = workerSpawnMasks(wtSpec, "bwrap", wt);
+	strictEqual(combinedMasks.filter((m) => m.path.startsWith(`${wt}/`) || m.path.startsWith(`${mainRepo}/`)).length, 512);
+
+	for (let i = 20; i < 600; i += 1) {
+		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
+		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
+	}
+	invalidateWorkspaceSecretScans();
+	throws(
+		() => workerSpawnMasks(wtSpec, "bwrap", wt),
+		(error: unknown) => {
+			ok(error instanceof Error);
+			ok(error.message.includes(mainRepo), error.message);
+			match(error.message, /sibling checkout .* exceeded the secret mask limit \(> 512\).*remove that linked worktree/u);
+			return true;
+		},
+	);
+
+	// 4. Own-root over-cap keeps v097 parity (caps at 512 and spawns without throwing).
+	const own600 = join(root, "own600");
+	for (let i = 0; i < 600; i += 1) {
+		mkdirSync(join(own600, `p${i}`), { recursive: true });
+		writeFileSync(join(own600, `p${i}`, ".env"), `K=${i}\n`);
+	}
+	const ownSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: own600,
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
+	});
+	ok(ownSpec !== undefined);
+	invalidateWorkspaceSecretScans();
+	const ownMasks = workerSpawnMasks(ownSpec, "bwrap", own600);
+	strictEqual(ownMasks.filter((m) => m.path.startsWith(`${own600}/`)).length, 512);
 });
 
 test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {

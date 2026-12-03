@@ -29,7 +29,7 @@ import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
 import { missingBaselineLine } from "./seccomp.js";
-import { discoverSecretMasks } from "./secret-files.js";
+import { discoverSecretMasks, SECRET_MASK_LIMIT } from "./secret-files.js";
 import { holdStartupMountPoints, type StartupPathProtection, startupPathProtection } from "./startup-paths.js";
 import type {
 	SandboxAvailability,
@@ -582,31 +582,31 @@ export type SandboxedSpawnPlan =
 	  }
 	| { kind: "refused"; message: string; launch?: SandboxPlanFacts };
 
+/** The worker's own directory write roots and readable roots (minus `.git`), defaulting to the active worker sandbox. */
+export function workerOwnSecretRoots(policy: WorkerSandboxSpec | null = active): string[] | undefined {
+	if (policy === null) return undefined;
+	const roots = [
+		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
+		...policy.readableRoots,
+	];
+	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
+}
+
 /**
- * The trees a worker's command can see that hold the run's own files: its
- * directory write roots and its readable roots (cwd, task worktree, parent
- * checkouts), minus Git metadata, which holds no secret file and is large.
- * A task worktree's repository stands for the checkout it was cut from and
- * every worktree linked to it, whatever the repository directory is named (a
- * bare `repo.git`, a submodule's `.git/modules/<name>`): none is bound, but the
- * sandbox reads the whole filesystem, so their untracked secrets are scanned
- * like the worktree's own. Each linked worktree is its own root, so the
- * checkout's walk skips the ones under `.pancode/worktrees` instead of
- * spending its budget on them.
+ * The repository checkouts linked to a worker's task worktree (main checkout and
+ * every sibling worktree): none is bound, but the sandbox reads the whole
+ * filesystem, so their untracked secrets are scanned beside the worker's own.
  */
-function workerSecretRoots(policy: WorkerSandboxSpec): string[] {
+function workerSiblingSecretRoots(policy: WorkerSandboxSpec): string[] {
 	const commonDirs = new Set(
 		policy.readableRoots.flatMap((root) => {
 			const layout = readTaskWorktreeGitLayout(root);
 			return layout === null ? [] : [layout.commonDir];
 		}),
 	);
-	const roots = [
-		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
-		...policy.readableRoots,
-		...[...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)]),
-	];
-	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
+	return [
+		...new Set([...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)])),
+	].filter((root) => !root.split(path.sep).includes(".git"));
 }
 
 /**
@@ -675,11 +675,15 @@ function isDirectoryPath(entry: string): boolean {
 	}
 }
 
+/** Shared wall-clock budget for scanning sibling checkouts before refusing a worker spawn. */
+const WORKER_SIBLING_SCAN_BUDGET_MS = 4_000;
+
 /** Secret files under the worker's own trees, on top of the home credential masks. */
 export function workerSpawnMasks(
 	policy: WorkerSandboxSpec,
 	backend: SandboxBackend | null,
 	cwd: string,
+	siblingBudgetMs: number = WORKER_SIBLING_SCAN_BUDGET_MS,
 ): SandboxMaskedPath[] {
 	const config =
 		backend === "bwrap"
@@ -692,11 +696,33 @@ export function workerSpawnMasks(
 		...(config === null && policy.maskSettings === true ? settingsFileMasks() : []),
 	];
 	// The config mask goes after the scan, which drops a find inside a masked directory, even a revealed one.
-	return [
-		...base,
-		...(config !== null ? [config] : []),
-		...discoverSecretMasks({ workspaceRoots: workerSecretRoots(policy) }, base).masks,
-	];
+	const ownRoots = workerOwnSecretRoots(policy) ?? [];
+	const ownPhysical = new Set(ownRoots.map(physicalSandboxPath));
+	const siblingRoots = workerSiblingSecretRoots(policy).filter((root) => !ownPhysical.has(physicalSandboxPath(root)));
+	const scan = discoverSecretMasks(
+		{
+			workspaceRoots: [...ownRoots, ...siblingRoots],
+			...(siblingRoots.length > 0 ? { siblingBounds: { roots: siblingRoots, budgetMs: siblingBudgetMs } } : {}),
+		},
+		base,
+	);
+	if (scan.siblingRefusal !== undefined) {
+		const refusal = scan.siblingRefusal;
+		if (refusal.kind === "mask-limit") {
+			throw new Error(
+				`sandbox: sibling checkout ${refusal.root} exceeded the secret mask limit (> ${SECRET_MASK_LIMIT}); reduce secret files under ${refusal.root} or remove that linked worktree`,
+			);
+		}
+		if (refusal.kind === "timeout") {
+			throw new Error(
+				`sandbox: secret scan of ${refusal.root} exceeded ${Math.round(siblingBudgetMs / 1_000)} s; retry, or move the workspace off the slow filesystem`,
+			);
+		}
+		throw new Error(
+			`sandbox: git could not list files in ${refusal.root} (${refusal.reason}); fix the repository or remove that linked worktree`,
+		);
+	}
+	return [...base, ...(config !== null ? [config] : []), ...scan.masks];
 }
 
 /**
