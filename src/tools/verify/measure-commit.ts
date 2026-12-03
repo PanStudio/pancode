@@ -230,10 +230,10 @@ async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string):
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 	} catch {
-		// Fall back to direct removal and prune when git worktree remove fails after an aborted or partial checkout.
+		// Fall back to direct removal then retry targeted deregistration on the now-missing path; never run a global prune.
 		await rm(checkoutPath, { recursive: true, force: true });
 		try {
-			await gitAsync(canonicalRoot, ["worktree", "prune"]);
+			await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
 		} catch {
 			// Best-effort cleanup; preserve the caller's measurement outcome.
 		}
