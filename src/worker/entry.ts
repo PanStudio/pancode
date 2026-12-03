@@ -593,7 +593,9 @@ async function main(): Promise<number> {
 	// The failure surfaces inside an event sink; abort after it unwinds.
 	// The worker's own lane failed, not its parent: the stop is internal, never parent_cancel (FL-9).
 	onStdoutFailure(() => queueMicrotask(() => abortOnce("internal")));
+	let signalReceived = false;
 	const onSignal = (signal: NodeJS.Signals): void => {
+		signalReceived = true;
 		// #425: a signal abort must leave its route in the worker's own diagnostics.
 		process.stderr.write(`[worker] ${signal} received; aborting run\n`);
 		abortOnce();
@@ -620,7 +622,7 @@ async function main(): Promise<number> {
 			if (channelDetached) detachSpool?.appendStderr(msg);
 			else process.stderr.write(msg);
 		}
-		const keepForAttach = !capFired && (channelDetached || configureStdoutSpool());
+		const keepForAttach = !capFired && !signalReceived && (channelDetached || configureStdoutSpool());
 		detachSpool?.finish(finalExitCode, keepForAttach);
 		if (keepForAttach && detachSpool !== null) {
 			const remainingMs =

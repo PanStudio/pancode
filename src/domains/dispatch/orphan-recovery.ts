@@ -53,8 +53,6 @@ export interface RunRecoveryOptions {
 }
 
 const NON_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "stale", "dead"]);
-/** Remote detached workers self-exit at 6 min; skip SSH reaping for older rows to avoid signalling a reused pgid. */
-const REMOTE_ORPHAN_REAP_MAX_AGE_MS = 7 * 60_000;
 
 /** The ledger row patch a run's run.settled states. */
 export function settledRowPatch(
@@ -170,13 +168,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			Number.isFinite(journalSeenAt) && !(journalSeenAt <= rowSeenAt)
 				? new Date(journalSeenAt).toISOString()
 				: (row.heartbeatAt ?? row.startedAt);
-		const lastSeenMs = Date.parse(endedAt);
-		if (
-			row.node?.kind === "ssh" &&
-			(row.remoteProcessGroupId != null || row.remotePid != null) &&
-			Number.isFinite(lastSeenMs) &&
-			Date.now() - lastSeenMs <= REMOTE_ORPHAN_REAP_MAX_AGE_MS
-		) {
+		if (row.node?.kind === "ssh" && (row.remoteProcessGroupId != null || row.remotePid != null)) {
 			remoteOrphans.push({
 				runId: row.id,
 				nodeId: row.node.id,

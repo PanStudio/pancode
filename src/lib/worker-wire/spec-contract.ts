@@ -78,6 +78,10 @@ import {
  */
 export const DETACH_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/u;
 export const DETACH_TOKEN_RE = /^[0-9a-f]{32,128}$/u;
+/** Positive safe integer > 1, guarding remote process/group signalling against `kill -TERM -1`. */
+export function validWorkerProcessId(value: unknown): number | null {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
+}
 
 export const WORKER_SPEC_VERSION = 12;
 /** The version of a spec without extension hooks. */

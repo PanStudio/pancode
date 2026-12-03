@@ -35,7 +35,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { flushStdout } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { isControlLine, WORKER_DETACH_EXITED_MARKER } from "../lib/worker-wire/protocol.js";
-import { DETACH_RUN_ID_RE, DETACH_TOKEN_RE } from "../lib/worker-wire/spec-contract.js";
+import { DETACH_RUN_ID_RE, DETACH_TOKEN_RE, validWorkerProcessId } from "../lib/worker-wire/spec-contract.js";
 import { emitControlFrame } from "./control-lane.js";
 
 const ATTACH_EXIT_STALE = 75;
@@ -184,10 +184,6 @@ function targetAlive(target: number): boolean {
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
-}
-
-function validWorkerId(value: unknown): number | null {
-	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
 function tokensMatch(token: string, expectedSha256: string): boolean {
@@ -475,8 +471,8 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 	rl.close();
 	const parsed = first.done ? null : parseJsonObject(first.value);
 	const runId = parsed && typeof parsed.runId === "string" && DETACH_RUN_ID_RE.test(parsed.runId) ? parsed.runId : null;
-	const pid = validWorkerId(parsed?.pid);
-	const pgid = parsed?.processGroupId == null ? null : validWorkerId(parsed.processGroupId);
+	const pid = validWorkerProcessId(parsed?.pid);
+	const pgid = parsed?.processGroupId == null ? null : validWorkerProcessId(parsed.processGroupId);
 	if (parsed?.type !== "reap" || runId === null || pid === null || (parsed.processGroupId != null && pgid === null)) {
 		process.stderr.write("[worker] reap refused: invalid runId, pid or processGroupId\n");
 		return 1;
@@ -485,7 +481,8 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 	const meta = readMeta(paths.meta);
 	if (meta === null || meta.runId !== runId || meta.pid !== pid) return targetAlive(pid) ? 1 : 0;
 	const target = pgid !== null ? -pgid : pid;
-	if (meta.state === "exited" || (!targetAlive(pid) && !targetAlive(target))) {
+	const anyAlive = (): boolean => targetAlive(target) || targetAlive(pid);
+	if (meta.state === "exited" || !anyAlive()) {
 		rmSync(paths.dir, { recursive: true, force: true });
 		return 0;
 	}
@@ -497,14 +494,14 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 	try {
 		process.kill(target, "SIGTERM");
 	} catch {}
-	for (let i = 0; i < 60 && (targetAlive(target) || targetAlive(pid)); i += 1) await sleep(50);
-	if (targetAlive(target) || targetAlive(pid)) {
+	for (let i = 0; i < 60 && anyAlive(); i += 1) await sleep(50);
+	if (anyAlive()) {
 		try {
 			process.kill(target, "SIGKILL");
 		} catch {}
 		await sleep(200);
 	}
-	if (targetAlive(target) || targetAlive(pid)) return 1;
+	if (anyAlive()) return 1;
 	rmSync(paths.dir, { recursive: true, force: true });
 	return 0;
 }

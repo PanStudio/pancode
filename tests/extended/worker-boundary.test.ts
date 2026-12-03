@@ -900,7 +900,7 @@ describe("worker channel facts", () => {
 			const abortedResult = await abortWorker.promise;
 			strictEqual(abortedResult.channelFailure, undefined);
 
-			// Orphan recovery collects fresh remoteOrphans and skips stale (>7 min) rows to avoid signalling a reused pgid.
+			// Orphan recovery collects remoteOrphans for abandoned SSH rows (`--reap` enforces freshness on the remote node).
 			const ledger = openRunRegistry({ maxRuns: 10 });
 			const orphanRow = ledger.create({
 				agentId: "coder",
@@ -919,25 +919,6 @@ describe("worker channel facts", () => {
 				node: { id: "ws", kind: "ssh", host: "ws.invalid" },
 				remotePid: 818181,
 				remoteProcessGroupId: 818181,
-			});
-			const staleRow = ledger.create({
-				agentId: "coder",
-				executionRole: "builder",
-				task: "orphan-ssh-stale",
-				connectionId: "c",
-				wireModelId: "m",
-				runtimeId: "r",
-				runtimeKind: "http",
-				sessionId: null,
-				cwd: env.dir,
-			});
-			ledger.update(staleRow.id, {
-				status: "running",
-				pid: 999_998,
-				heartbeatAt: new Date(Date.now() - 10 * 60_000).toISOString(),
-				node: { id: "ws", kind: "ssh", host: "ws.invalid" },
-				remotePid: 818182,
-				remoteProcessGroupId: 818182,
 			});
 			const recovered = recoverAbandonedRuns(ledger);
 			strictEqual(recovered.remoteOrphans.length, 1);
@@ -1034,9 +1015,11 @@ describe("worker channel facts", () => {
 			};
 			const killLog = join(env.dir, "kill-log");
 			const reapLog = join(env.dir, "reap-log");
-			const sockLog = join(env.dir, "sock-log");
+			const envLog = join(env.dir, "env-log");
 			const prevSock = process.env.SSH_AUTH_SOCK;
+			const prevKrb = process.env.KRB5CCNAME;
 			process.env.SSH_AUTH_SOCK = "/tmp/test-agent.sock";
+			process.env.KRB5CCNAME = "FILE:/tmp/krb5cc_test";
 			const makeStaleShim = (name: string, killExit: number) => {
 				const script = join(env.dir, `${name}.mjs`);
 				const bin = join(env.dir, name);
@@ -1048,8 +1031,8 @@ describe("worker channel facts", () => {
 						`import { createInterface } from "node:readline";`,
 						`const canonical = (v) => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);`,
 						`const cmd = process.argv.at(-1) ?? "";`,
-						`if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killLog)}, cmd); writeFileSync(${JSON.stringify(sockLog)}, process.env.SSH_AUTH_SOCK ?? ""); process.exit(${killExit}); }`,
-						`else if (cmd.includes("--reap")) { createInterface({ input: process.stdin }).once("line", (line) => { writeFileSync(${JSON.stringify(reapLog)}, line); process.exit(0); }); }`,
+						`if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killLog)}, cmd); writeFileSync(${JSON.stringify(envLog)}, (process.env.SSH_AUTH_SOCK ?? "") + "|" + (process.env.KRB5CCNAME ?? "")); process.exit(${killExit}); }`,
+						`else if (cmd.includes("--reap")) { createInterface({ input: process.stdin }).once("line", (line) => { writeFileSync(${JSON.stringify(reapLog)}, line + "|" + (process.env.KRB5CCNAME ?? "")); process.exit(0); }); }`,
 						`else if (cmd.includes("--attach")) {`,
 						`  createInterface({ input: process.stdin }).once("line", () => {`,
 						`    process.stderr.write("[worker] detached worker heartbeat stale\\n", () => process.exit(75));`,
@@ -1070,7 +1053,7 @@ describe("worker channel facts", () => {
 			};
 
 			try {
-				// When killRemote fails, remoteCleanupIncomplete is true, SSH_AUTH_SOCK is forwarded, and --reap is NOT called.
+				// When killRemote fails, remoteCleanupIncomplete is true, full SSH env (SOCK + KRB5CCNAME) is forwarded, and --reap is NOT called.
 				const failRes = await createSshWorkerTransport(
 					{ id: "ws", host: "ws.invalid" },
 					{ sshBinary: makeStaleShim("stale-kill-fail", 1), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
@@ -1078,20 +1061,26 @@ describe("worker channel facts", () => {
 				strictEqual(failRes.channelFailure, "ssh_link");
 				strictEqual(failRes.remoteCleanupIncomplete, true);
 				match(readFileSync(killLog, "utf8"), /kill -TERM -525252/);
-				strictEqual(readFileSync(sockLog, "utf8"), "/tmp/test-agent.sock", "SSH_AUTH_SOCK must reach remote kill");
+				strictEqual(
+					readFileSync(envLog, "utf8"),
+					"/tmp/test-agent.sock|FILE:/tmp/krb5cc_test",
+					"full process.env (SSH_AUTH_SOCK + KRB5CCNAME) must reach remote kill",
+				);
 				strictEqual(existsSync(reapLog), false, "must never remove spool when worker may still be alive");
 
-				// When killRemote succeeds, worker is reaped and --reap cleans the dead worker's spool.
+				// When killRemote succeeds, worker is reaped and --reap cleans the dead worker's spool with full env.
 				const okRes = await createSshWorkerTransport(
 					{ id: "ws", host: "ws.invalid" },
 					{ sshBinary: makeStaleShim("stale-kill-ok", 0), reconnectInitialDelayMs: 30, reconnectBudgetMs: 5_000 },
 				).spawn(sshSpec).promise;
 				strictEqual(okRes.channelFailure, "ssh_link");
 				strictEqual(okRes.remoteCleanupIncomplete, undefined);
-				ok(existsSync(reapLog), "--reap cleans spool synchronously after verified kill");
+				match(readFileSync(reapLog, "utf8"), /FILE:\/tmp\/krb5cc_test$/);
 			} finally {
 				if (prevSock === undefined) Reflect.deleteProperty(process.env, "SSH_AUTH_SOCK");
 				else process.env.SSH_AUTH_SOCK = prevSock;
+				if (prevKrb === undefined) Reflect.deleteProperty(process.env, "KRB5CCNAME");
+				else process.env.KRB5CCNAME = prevKrb;
 			}
 		} finally {
 			env.restore();
