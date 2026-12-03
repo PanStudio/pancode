@@ -9,7 +9,6 @@ import {
 	parseHoareObligation,
 } from "../../core/hoare.js";
 import { parseVerifierPayload } from "../../core/json-payload.js";
-import { STRUCTURED_HELPER_RESULT_MAX_BYTES } from "./result-contract-allowance.js";
 import {
 	failure,
 	hasOnlyKeys,
@@ -122,15 +121,6 @@ export function validateVerifier(
 			`Verifier assurance must be ${requiredAssurance ?? "argued, modeled or mechanized"}`,
 		);
 	const assurance = isHoareAssurance(value.assurance) ? value.assurance : undefined;
-	if (output !== null && Buffer.byteLength(output, "utf8") > STRUCTURED_HELPER_RESULT_MAX_BYTES) {
-		const subject =
-			assurance !== undefined
-				? "Verifier report with an assurance level"
-				: contract.kind === "review-verdict"
-					? "Review verdict"
-					: "Verifier report";
-		return failure(contract, "fail", `${subject} must fit within ${STRUCTURED_HELPER_RESULT_MAX_BYTES} UTF-8 bytes`);
-	}
 	if (value.verdict !== "pass" && value.verdict !== "fail") {
 		return failure(contract, "fail", 'Verifier field "verdict" must be one of: pass | fail');
 	}
