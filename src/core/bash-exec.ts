@@ -747,34 +747,15 @@ export function killLiveCommandGroups(): void {
 
 type ReadyContainedLaunch = Extract<ReturnType<typeof planContainedLaunch>, { kind: "ready" }>;
 
-const INHERIT_TAIL_MAX_CHARS = 8192;
-
 function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | undefined): Promise<BashCommandResult> {
 	return new Promise<BashCommandResult>((deliver) => {
 		let settled = false;
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(cwd === undefined ? {} : { cwd }),
 			env: contained.spawnEnv,
-			stdio: contained.stdio(["inherit", "pipe", "pipe"]),
+			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
 		});
 		contained.attach(child);
-
-		let tail = "";
-		const appendTail = (text: string): void => {
-			if (text.length === 0) return;
-			tail += text;
-			if (tail.length > INHERIT_TAIL_MAX_CHARS) tail = tail.slice(-INHERIT_TAIL_MAX_CHARS);
-		};
-		const stdoutDecoder = new StringDecoder("utf8");
-		const stderrDecoder = new StringDecoder("utf8");
-		child.stdout?.on("data", (chunk: Buffer) => {
-			process.stdout.write(chunk);
-			appendTail(stdoutDecoder.write(chunk));
-		});
-		child.stderr?.on("data", (chunk: Buffer) => {
-			process.stderr.write(chunk);
-			appendTail(stderrDecoder.write(chunk));
-		});
 
 		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
 		for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -822,12 +803,10 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 			);
 		});
 
-		child.once("close", (code, signalName) => {
+		child.once("exit", (code, signalName) => {
 			if (settled) return;
 			settled = true;
 			cleanup();
-			appendTail(stdoutDecoder.end());
-			appendTail(stderrDecoder.end());
 			const error =
 				code === 0 && signalName === null
 					? null
@@ -840,14 +819,14 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 			contained.settleAndDeliver(
 				{
 					error,
-					stdout: tail,
+					stdout: "",
 					stderr: "",
 					exitCode: code,
 					signal: signalName,
 					aborted: false,
 					timedOut: false,
 					outputCapped: false,
-					outputBytes: Buffer.byteLength(tail, "utf8"),
+					outputBytes: 0,
 				},
 				{ outcome: "ran", exitCode: code },
 				notSpawnedResult,
@@ -860,9 +839,9 @@ function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | unde
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
-		const message =
-			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)";
-		return notSpawnedResult(message);
+		return notSpawnedResult(
+			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
+		);
 	}
 	const plan = await bashSpawnPlan();
 	const cwd = options.cwd ?? process.cwd();

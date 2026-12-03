@@ -39,12 +39,7 @@ async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
 		.map((tab) => `${tab.name}${tab.focused ? " [focused]" : ""} (${tab.paneCount} panes)`)
 		.join("; ");
 	const rows = inv.panes.map((pane) => {
-		const statusText =
-			pane.status === "exited" && pane.exit !== undefined
-				? pane.exit.outcome === "ran" && pane.exit.exitCode !== null
-					? `exited (code ${pane.exit.exitCode})`
-					: `exited (${pane.exit.outcome}${pane.exit.exitCode !== null ? `, code ${pane.exit.exitCode}` : ""})`
-				: pane.status;
+		const statusText = pane.status === "exited" && pane.exit !== undefined ? formatExitStatus(pane.exit) : pane.status;
 		return `- ${pane.name} (${pane.kind}, tab ${pane.tab}, ${pane.visibility}, ${statusText}${pane.focused ? ", focused" : ""})`;
 	});
 	return {
@@ -84,17 +79,19 @@ function shareCapNote(
 	return placement.stacked ? `${prefix} (stacked under the dock)` : prefix;
 }
 
+function formatExitStatus(exit: PanesCommandExitSummary): string {
+	return exit.outcome === "ran"
+		? `exited (code ${exit.exitCode ?? "?"})`
+		: `exited (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
+}
+
 function formatExitedCommandOutput(
 	name: string,
 	exit: PanesCommandExitSummary | undefined,
 	secrets: ReadonlyArray<string>,
 ): string {
 	if (exit === undefined) return `pane '${name}' has closed or exited`;
-	const header =
-		exit.outcome === "ran"
-			? `pane '${name}' exited (code ${exit.exitCode ?? "?"})`
-			: `pane '${name}' did not run (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
-	const parts = [header];
+	const parts = [`pane '${name}' ${formatExitStatus(exit)}`];
 	if (exit.detail !== undefined && exit.detail.length > 0) {
 		parts.push(maskCommandOutput(exit.detail, secrets));
 	}
@@ -102,6 +99,11 @@ function formatExitedCommandOutput(
 		parts.push(`${UNTRUSTED_CONTENT_BANNER}\n--- ${name} last output ---\n${maskCommandOutput(exit.tail, secrets)}`);
 	}
 	return parts.join("\n");
+}
+
+async function formatGoneError(name: string, exit: PanesCommandExitSummary | undefined): Promise<ToolResult> {
+	const secrets = exit !== undefined ? await bashSecretValues() : [];
+	return { kind: "error", message: `panes: ${formatExitedCommandOutput(name, exit, secrets)}` };
 }
 
 async function handleWaitCommandOutput(
@@ -146,10 +148,7 @@ async function handleWaitCommandOutput(
 		return { kind: "error", message: `panes: the wait on '${waited.name}' was cancelled` };
 	}
 	if (waited.status === "gone") {
-		return {
-			kind: "error",
-			message: `panes: ${formatExitedCommandOutput(waited.target, waited.exit, await bashSecretValues())}`,
-		};
+		return await formatGoneError(waited.target, waited.exit);
 	}
 	if (waited.status === "not-found") {
 		return { kind: "error", message: `panes: no pane matches '${waited.target}'` };
@@ -504,13 +503,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					};
 				}
 				if (result.status === "gone") {
-					return {
-						kind: "error",
-						message:
-							result.exit !== undefined
-								? `panes: ${formatExitedCommandOutput(result.target, result.exit, await bashSecretValues())}`
-								: `panes: ${result.target} has closed`,
-					};
+					return await formatGoneError(result.target, result.exit);
 				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
 			}
@@ -540,7 +533,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							},
 						};
 					}
-					return { kind: "error", message: `panes: pane '${cmdRead.target}' has closed or exited` };
+					return await formatGoneError(cmdRead.target, undefined);
 				}
 				if (cmdRead.status === "refused" || cmdRead.status === "unavailable") {
 					return { kind: "error", message: `panes: ${cmdRead.reason}` };
@@ -553,6 +546,12 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label}${result.truncated ? ", truncated" : ""} ---\n${text}`,
 						details: { action: "read", name: result.label, truncated: result.truncated },
+					};
+				}
+				if (result.status === "not-found") {
+					return {
+						kind: "error",
+						message: `panes: no command or handoff pane matches '${target}' (it may have been closed)`,
 					};
 				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };

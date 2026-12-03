@@ -62,18 +62,14 @@ function parsePaneCommandRecord(
 ): { summary: PanesCommandExitSummary; sandbox: SandboxLaunchRecord | null } | null {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
 	const rec = raw as Record<string, unknown>;
-	if (rec.outcome !== "ran" && rec.outcome !== "refused" && rec.outcome !== "launch-failed") return null;
-	if (rec.exitCode !== null && (typeof rec.exitCode !== "number" || !Number.isFinite(rec.exitCode))) return null;
-	if (rec.detail !== undefined && typeof rec.detail !== "string") return null;
-	if (rec.tail !== undefined && typeof rec.tail !== "string") return null;
+	if (typeof rec.outcome !== "string") return null;
 	const summary: PanesCommandExitSummary = {
-		outcome: rec.outcome,
-		exitCode: rec.exitCode,
+		outcome: rec.outcome as PanesCommandExitSummary["outcome"],
+		exitCode: typeof rec.exitCode === "number" ? rec.exitCode : null,
 		...(typeof rec.detail === "string" ? { detail: rec.detail } : {}),
 		...(typeof rec.tail === "string" ? { tail: rec.tail } : {}),
 	};
-	const sandbox = rec.sandbox !== undefined ? parseSandboxLaunchRecord(rec.sandbox) : null;
-	return { summary, sandbox };
+	return { summary, sandbox: parseSandboxLaunchRecord(rec.sandbox) };
 }
 
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
@@ -126,18 +122,18 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 	};
 
 	const getExitedSummary = (name: string): PanesCommandExitSummary | undefined => {
-		const needle = name.trim().toLowerCase();
+		const key = name.trim().toLowerCase();
 		for (const [paneId, pending] of pendingRecords) {
-			if (pending.name.toLowerCase() === needle && existsSync(pending.recordPath)) {
+			if (pending.name.toLowerCase() === key && existsSync(pending.recordPath)) {
 				collectLaunchRecord(paneId);
 				break;
 			}
 		}
-		return exitedSummaries.get(needle);
-	};
-
-	const forgetExitedSummary = (name: string): void => {
-		exitedSummaries.delete(name.trim().toLowerCase());
+		if (!ctx.mux.exitedPanes().some((entry) => entry.kind === "command" && entry.name.toLowerCase() === key)) {
+			exitedSummaries.delete(key);
+			return undefined;
+		}
+		return exitedSummaries.get(key);
 	};
 
 	async function openCommandPane(
@@ -240,5 +236,5 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		}
 	}
 
-	return { openCommandPane, getExitedSummary, forgetExitedSummary };
+	return { openCommandPane, getExitedSummary };
 }

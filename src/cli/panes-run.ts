@@ -14,22 +14,43 @@ import {
 	EXTENSION_RUN_DEPTH_ENV,
 	parseExtensionRunDepth,
 } from "../core/tool-env-controls.js";
+import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
-const MAX_RECORD_TAIL_LINES = 40;
-const MAX_RECORD_TAIL_CHARS = 4096;
-const ANSI_CSI_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
+const MAX_EXIT_TAIL_BYTES = 4096;
+const EXIT_TAIL_LINES = 40;
+const EXIT_TAIL_READ_TIMEOUT_MS = 500;
 
-function trimCommandTail(raw: string): string | undefined {
-	const cleaned = raw.replace(ANSI_CSI_RE, "").replaceAll("\r", "").trimEnd();
-	if (cleaned.trim().length === 0) return undefined;
-	const lines = cleaned.split("\n");
-	const lastLines = lines.length > MAX_RECORD_TAIL_LINES ? lines.slice(-MAX_RECORD_TAIL_LINES).join("\n") : cleaned;
-	const bounded = lastLines.length > MAX_RECORD_TAIL_CHARS ? lastLines.slice(-MAX_RECORD_TAIL_CHARS) : lastLines;
-	return bounded.trim().length > 0 ? bounded : undefined;
+function boundExitTail(text: string): string | undefined {
+	const lines = text.replaceAll("\r", "").split("\n");
+	while (lines.length > 0 && (lines.at(-1)?.trim().length ?? 0) === 0) lines.pop();
+	const trimmed = lines.join("\n");
+	if (trimmed.trim().length === 0) return undefined;
+	const buf = Buffer.from(trimmed, "utf8");
+	if (buf.byteLength <= MAX_EXIT_TAIL_BYTES) return trimmed;
+	let start = buf.byteLength - MAX_EXIT_TAIL_BYTES;
+	while (start < buf.byteLength && ((buf[start] ?? 0) & 0xc0) === 0x80) start += 1;
+	const kept = buf.subarray(start).toString("utf8");
+	const omitted = buf.byteLength - Buffer.byteLength(kept, "utf8");
+	return `[... ${omitted} bytes omitted ...]\n${kept}`;
+}
+
+async function readOwnPaneTail(): Promise<string | undefined> {
+	const socketPath = process.env.HERDR_SOCKET_PATH;
+	const paneId = process.env.HERDR_PANE_ID;
+	if (!socketPath || !paneId) return undefined;
+	const client = createMuxClient({ socketPath, requestTimeoutMs: EXIT_TAIL_READ_TIMEOUT_MS });
+	try {
+		const read = await client.paneRead({ paneId, source: "recent_unwrapped", lines: EXIT_TAIL_LINES });
+		return boundExitTail(read.text);
+	} catch {
+		return undefined;
+	} finally {
+		await client.close().catch(() => undefined);
+	}
 }
 
 interface ParsedRunnerArgs {
@@ -185,28 +206,51 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 	if (controlEnv !== undefined) applyInheritedToolControlEnv(controlEnv);
 
 	const recordPath = join(validated.realRunsDir, `${validated.uuidStem}.record.json`);
-	const result = await runBashCommand(record.command, {
-		cwd: record.cwd,
-		stdio: "inherit",
-		shellSandbox,
-		...(resourceLimits !== undefined ? { resourceLimits } : {}),
-	});
-	const exitCode = result.exitCode ?? (result.signal ? 128 + (osConstants.signals[result.signal] ?? 0) : 1);
-	const outcome = result.sandbox?.outcome ?? (result.exitCode === 126 ? "refused" : "ran");
-	const detail = result.stderr.trim() || result.resourceNote?.trim() || undefined;
-	if (detail !== undefined) process.stderr.write(`${detail}\n`);
-	const tail = trimCommandTail(result.stdout);
-	const exitRecord = {
-		outcome,
-		exitCode,
-		...(detail !== undefined ? { detail } : {}),
-		...(tail !== undefined ? { tail } : {}),
-		...(result.sandbox !== undefined ? { sandbox: result.sandbox } : {}),
+	let receivedSighup = false;
+	const onSighup = (): void => {
+		receivedSighup = true;
 	};
+	process.on("SIGHUP", onSighup);
 	try {
-		safeResourceWrite(recordPath, `${JSON.stringify(exitRecord)}\n`, { mode: 0o600 });
-	} catch {
-		// Best-effort launch record persistence; command exit code still stands.
+		if (process.stdout.isTTY) process.stdout.write("\u001b[2J\u001b[3J\u001b[H");
+		const result = await runBashCommand(record.command, {
+			cwd: record.cwd,
+			stdio: "inherit",
+			shellSandbox,
+			...(resourceLimits !== undefined ? { resourceLimits } : {}),
+		});
+		const exitCode = result.exitCode ?? (result.signal ? 128 + (osConstants.signals[result.signal] ?? 0) : 1);
+		const outcome = result.sandbox?.outcome ?? (result.exitCode === 126 ? "refused" : "ran");
+		if (receivedSighup || result.signal === "SIGHUP" || exitCode === 128 + (osConstants.signals.SIGHUP ?? 1)) {
+			return exitCode;
+		}
+		const rawDetail = result.stderr.trim() || result.resourceNote?.trim() || undefined;
+		if (rawDetail !== undefined) process.stderr.write(`${rawDetail}\n`);
+		const notes: string[] = [];
+		if (rawDetail !== undefined) notes.push(rawDetail);
+		if (result.sandbox?.hint === "write-denied") {
+			notes.push("sandbox blocked a write outside writable roots");
+		}
+		const denied = result.sandbox?.destinations?.filter((d) => d.decision === "denied") ?? [];
+		if (denied.length > 0) {
+			notes.push(`sandbox denied network access to ${denied.map((d) => `${d.host}:${d.port}`).join(", ")}`);
+		}
+		const detail = notes.length > 0 ? notes.join("; ") : undefined;
+		const tail = await readOwnPaneTail();
+		const exitRecord = {
+			outcome,
+			exitCode,
+			...(detail !== undefined ? { detail } : {}),
+			...(tail !== undefined ? { tail } : {}),
+			...(result.sandbox !== undefined ? { sandbox: result.sandbox } : {}),
+		};
+		try {
+			safeResourceWrite(recordPath, `${JSON.stringify(exitRecord)}\n`, { mode: 0o600 });
+		} catch {
+			// Best-effort launch record persistence; command exit code still stands.
+		}
+		return exitCode;
+	} finally {
+		process.off("SIGHUP", onSighup);
 	}
-	return exitCode;
 }

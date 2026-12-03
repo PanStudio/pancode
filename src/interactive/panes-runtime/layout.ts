@@ -40,6 +40,7 @@ import {
 	type PanesYaziController,
 	type PanesZoomResult,
 } from "../../domains/panes/operations.js";
+import { DEFAULT_READ_LINES, MAX_READ_LINES } from "./peers.js";
 
 const PANE_NAME_MAX_CHARS = 48;
 const DEFAULT_OUTPUT_WAIT_MS = 30_000;
@@ -47,8 +48,6 @@ const MIN_OUTPUT_WAIT_MS = 100;
 const MAX_OUTPUT_WAIT_MS = 600_000;
 const DEFAULT_OUTPUT_WAIT_LINES = 200;
 const MAX_OUTPUT_WAIT_LINES = 400;
-const DEFAULT_COMMAND_READ_LINES = 120;
-const MAX_COMMAND_READ_LINES = 400;
 /** Reserved targets, anchor names and singleton dock names that user-named panes or tabs cannot claim. */
 const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"self",
@@ -111,6 +110,22 @@ export function resolvePaneCwd(
 	return { ok: true, cwd: realCandidate };
 }
 
+/** Clamp an optional finite number to `[min, max]` as an integer, falling back when absent or non-finite. */
+export function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+	const raw = value !== undefined && Number.isFinite(value) ? value : fallback;
+	return Math.min(max, Math.max(min, Math.floor(raw)));
+}
+
+/** Match an exited command pane strictly by exact name (case-insensitive). */
+export function findExitedCommandPane(
+	mux: MuxContract,
+	target: string,
+): { name: string; kind: MuxPaneKind; tabName: string } | undefined {
+	const needle = target.trim().toLowerCase();
+	if (needle.length === 0) return undefined;
+	return mux.exitedPanes().find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
+}
+
 /** Canonical human-facing name of an owned pane record. */
 export function paneDisplayName(record: MuxPaneRecord): string {
 	return record.name ?? record.label;
@@ -149,7 +164,6 @@ export interface PanesLayoutOperationsContext {
 	getWatch: () => PanesWatchController | null;
 	getBoard: () => PanesBoardController | null;
 	getExitedCommandSummary?: (name: string) => PanesCommandExitSummary | undefined;
-	forgetExitedCommandSummary?: (name: string) => void;
 }
 
 /** Check whether `candidate` collides with any live pane, exited pane, owned tab, parked logical tab, or anchor tab. */
@@ -221,24 +235,18 @@ async function waitPaneOutput(
 	request: Parameters<PanesOperations["waitOutput"]>[0],
 ): Promise<PanesOutputWaitResult> {
 	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
-	const matchText = typeof request.match === "string" && request.match.length > 0 ? request.match : null;
-	const regexText = typeof request.regex === "string" && request.regex.length > 0 ? request.regex : null;
-	const pattern = regexText ?? matchText;
-	if (
-		(matchText !== null) === (regexText !== null) ||
-		pattern === null ||
-		(request.match !== undefined && matchText === null) ||
-		(request.regex !== undefined && regexText === null)
-	) {
+	const hasMatch = request.match !== undefined;
+	const hasRegex = request.regex !== undefined;
+	const pattern = hasRegex ? request.regex : request.match;
+	if (hasMatch === hasRegex || typeof pattern !== "string" || pattern.length === 0) {
 		return { status: "refused", reason: "provide exactly one of match or regex (non-empty)" };
 	}
 	const trimmed = request.target.trim();
 	const pane = matchExactPane(ctx.mux.list(), request.target);
 	if (!pane) {
-		const needle = trimmed.toLowerCase();
-		const exited = ctx.mux.exitedPanes().find((entry) => entry.name.toLowerCase() === needle);
+		const exited = findExitedCommandPane(ctx.mux, trimmed);
 		if (exited) {
-			const exit = exited.kind === "command" ? ctx.getExitedCommandSummary?.(exited.name) : undefined;
+			const exit = ctx.getExitedCommandSummary?.(exited.name);
 			return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
 		}
 		return { status: "not-found", target: trimmed };
@@ -251,15 +259,11 @@ async function waitPaneOutput(
 			reason: `pane '${name}' is a ${kind} pane; output wait applies only to command panes`,
 		};
 	}
-	const rawTimeout =
-		request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs) ? request.timeoutMs : DEFAULT_OUTPUT_WAIT_MS;
-	const timeoutMs = Math.min(MAX_OUTPUT_WAIT_MS, Math.max(MIN_OUTPUT_WAIT_MS, Math.floor(rawTimeout)));
-	const rawLines =
-		request.lines !== undefined && Number.isFinite(request.lines) ? request.lines : DEFAULT_OUTPUT_WAIT_LINES;
-	const lines = Math.min(MAX_OUTPUT_WAIT_LINES, Math.max(1, Math.floor(rawLines)));
+	const timeoutMs = clampInt(request.timeoutMs, DEFAULT_OUTPUT_WAIT_MS, MIN_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS);
+	const lines = clampInt(request.lines, DEFAULT_OUTPUT_WAIT_LINES, 1, MAX_OUTPUT_WAIT_LINES);
 	const outcome = await ctx.mux.waitForPaneOutput(pane.ref.paneId, {
 		match: pattern,
-		...(regexText !== null ? { regex: true } : {}),
+		...(hasRegex ? { regex: true } : {}),
 		lines,
 		timeoutMs,
 		...(request.signal !== undefined ? { signal: request.signal } : {}),
@@ -297,8 +301,7 @@ async function readCommandPane(
 	const trimmed = target.trim();
 	const pane = matchExactPane(ctx.mux.list(), target);
 	if (!pane) {
-		const needle = trimmed.toLowerCase();
-		const exited = ctx.mux.exitedPanes().find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
+		const exited = findExitedCommandPane(ctx.mux, trimmed);
 		if (exited) {
 			const exit = ctx.getExitedCommandSummary?.(exited.name);
 			return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
@@ -313,8 +316,7 @@ async function readCommandPane(
 	if (kind !== "command") {
 		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; read applies only to command panes` };
 	}
-	const rawLines = lines !== undefined && Number.isFinite(lines) ? lines : DEFAULT_COMMAND_READ_LINES;
-	const clampedLines = Math.min(MAX_COMMAND_READ_LINES, Math.max(1, Math.floor(rawLines)));
+	const clampedLines = clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES);
 	const read = await ctx.mux.readPane(pane.ref.paneId, clampedLines);
 	if (read === null) return { status: "unavailable", reason: `could not read pane '${name}'` };
 	return { status: "read", name, text: read.text, truncated: read.truncated };
@@ -385,34 +387,19 @@ function closePanesTarget(
 			// Close only owned panes individually; never close a mixed tab wholesale.
 			const labels: string[] = [];
 			for (const record of [...ctx.mux.list()]) {
-				if (await closeOwnedPane(record)) {
-					const name = paneDisplayName(record);
-					ctx.forgetExitedCommandSummary?.(name);
-					labels.push(name);
-				}
+				if (await closeOwnedPane(record)) labels.push(paneDisplayName(record));
 			}
 			for (const exited of [...ctx.mux.exitedPanes()]) {
-				if (ctx.mux.forgetExited(exited.name)) {
-					ctx.forgetExitedCommandSummary?.(exited.name);
-					labels.push(exited.name);
-				}
+				if (ctx.mux.forgetExited(exited.name)) labels.push(exited.name);
 			}
 			// Reconcile any remaining owned tabs: if a foreign pane or self kept an owned tab alive,
 			// relinquish ownership and report that non-PanCode panes remained open.
 			let keptForeign = false;
 			await ctx.mux.liveSnapshot();
 			for (const tab of [...ctx.mux.ownedTabs()]) {
-				const exitedInTab = ctx.mux
-					.exitedPanes()
-					.filter((entry) => entry.tabName.toLowerCase() === tab.name.toLowerCase())
-					.map((entry) => entry.name);
 				const res = await ctx.mux.closeTab(tab.tabId);
 				if (res.keptForeign) keptForeign = true;
-				for (const extra of res.closedPanes) {
-					ctx.forgetExitedCommandSummary?.(extra);
-					labels.push(extra);
-				}
-				for (const name of exitedInTab) ctx.forgetExitedCommandSummary?.(name);
+				labels.push(...res.closedPanes);
 			}
 			if (labels.length === 0 && keptForeign) {
 				return { status: "refused", reason: "no PanCode-owned panes remain; non-PanCode panes were left open" };
@@ -423,7 +410,6 @@ function closePanesTarget(
 		if (pane) {
 			const name = paneDisplayName(pane);
 			const closed = await closeOwnedPane(pane);
-			if (closed) ctx.forgetExitedCommandSummary?.(name);
 			return closed
 				? { status: "closed", closed: 1, labels: [name], kind: "pane" }
 				: { status: "not-found", target: trimmed };
@@ -431,10 +417,6 @@ function closePanesTarget(
 		await ctx.mux.liveSnapshot();
 		const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
 		if (tab) {
-			const exitedInTab = ctx.mux
-				.exitedPanes()
-				.filter((entry) => entry.tabName.toLowerCase() === tab.name.toLowerCase())
-				.map((entry) => entry.name);
 			// Close any managed dock controllers sitting in this tab first so their transport files clean up.
 			const controllerClosed: string[] = [];
 			for (const record of [...ctx.mux.list()]) {
@@ -445,11 +427,6 @@ function closePanesTarget(
 			}
 			const result = await ctx.mux.closeTab(tab.tabId);
 			const closedPanes = [...controllerClosed, ...result.closedPanes];
-			for (const closedName of closedPanes) ctx.forgetExitedCommandSummary?.(closedName);
-			const remainingExited = new Set(ctx.mux.exitedPanes().map((entry) => entry.name.toLowerCase()));
-			for (const name of exitedInTab) {
-				if (!remainingExited.has(name.toLowerCase())) ctx.forgetExitedCommandSummary?.(name);
-			}
 			if (result.closedTab) {
 				return { status: "closed", closed: 1, labels: [tab.name], kind: "tab" };
 			}
@@ -482,9 +459,7 @@ function closePanesTarget(
 					continue;
 				}
 				if (await closeOwnedPane(record)) {
-					const name = paneDisplayName(record);
-					ctx.forgetExitedCommandSummary?.(name);
-					closedLabels.push(name);
+					closedLabels.push(paneDisplayName(record));
 				} else {
 					anyFailed = true;
 				}
@@ -494,7 +469,6 @@ function closePanesTarget(
 				for (const exited of [...ctx.mux.exitedPanes()]) {
 					if (exited.tabName.toLowerCase() === parkedTabName.toLowerCase()) {
 						ctx.mux.forgetExited(exited.name);
-						ctx.forgetExitedCommandSummary?.(exited.name);
 					}
 				}
 				return { status: "closed", closed: 1, labels: [parkedTabName], kind: "tab" };
@@ -505,7 +479,6 @@ function closePanesTarget(
 			return { status: "refused", reason: `could not confirm closure of tab '${parkedTabName}'` };
 		}
 		if (ctx.mux.forgetExited(trimmed)) {
-			ctx.forgetExitedCommandSummary?.(trimmed);
 			return { status: "closed", closed: 1, labels: [trimmed], kind: "pane" };
 		}
 		return { status: "not-found", target: trimmed };

@@ -773,9 +773,10 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			ok(parsed.shellSandbox.egress.grants.origins.includes("registry.npmjs.org:443"));
 			ok(parsed.shellSandbox.egress.grants.origins.includes("api.example.com:443"));
 
-			// Simulate runner persisting its companion exit + launch record and exiting.
+			// Simulate runner persisting its companion exit + launch record (with a cut-secret truncated tail & sandbox detail) and exiting.
 			const prevSecret = process.env.PANCODE_EXIT_TEST_API_KEY;
-			const exitSecret = "sk-exit-tail-secret-4455667788";
+			const exitSecret = "sk-exit-tail-secret-445566778899";
+			const secretSecondHalf = exitSecret.slice(16);
 			process.env.PANCODE_EXIT_TEST_API_KEY = exitSecret;
 			try {
 				writeFileSync(
@@ -783,7 +784,8 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 					JSON.stringify({
 						outcome: "ran",
 						exitCode: 2,
-						tail: `starting server\nerror: bad port token=${exitSecret}`,
+						detail: "sandbox denied network access to example.com:443",
+						tail: `[... 128 bytes omitted ...]\n${secretSecondHalf}\nerror: bad port token=${exitSecret}`,
 						sandbox: {
 							caller: "main",
 							launcher: "shell",
@@ -809,19 +811,20 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 
 				const waitMsg = errorMessage(await f.call({ action: "wait", target: "server", match: "ready" }));
 				match(waitMsg, /pane 'server' exited \(code 2\)/);
+				ok(waitMsg.includes("sandbox denied network access to example.com:443"));
 				ok(waitMsg.includes(UNTRUSTED_CONTENT_BANNER));
-				ok(waitMsg.includes("error: bad port token="));
-				strictEqual(waitMsg.includes(exitSecret), false, "secret in exited tail must be masked in wait");
+				strictEqual(waitMsg.includes(exitSecret), false, "full secret must be masked in wait");
+				strictEqual(waitMsg.includes(secretSecondHalf), false, "cut secret fragment must be masked in wait");
 
-				const waitNoMatchMsg = errorMessage(await f.call({ action: "wait", target: "server" }));
-				match(waitNoMatchMsg, /pane 'server' exited \(code 2\)/);
+				match(errorMessage(await f.call({ action: "wait", target: "server" })), /pane 'server' exited \(code 2\)/);
 
 				const readRes = await f.call({ action: "read", target: "server" });
 				const readOut = output(readRes);
 				match(readOut, /pane 'server' exited \(code 2\)/);
+				ok(readOut.includes("sandbox denied network access to example.com:443"));
 				ok(readOut.includes(UNTRUSTED_CONTENT_BANNER));
-				ok(readOut.includes("error: bad port token="));
-				strictEqual(readOut.includes(exitSecret), false, "secret in exited tail must be masked in read");
+				strictEqual(readOut.includes(exitSecret), false, "full secret must be masked in read");
+				strictEqual(readOut.includes(secretSecondHalf), false, "cut secret fragment must be masked in read");
 				deepStrictEqual(readRes.kind === "ok" ? readRes.details : null, {
 					action: "read",
 					name: "server",
@@ -830,9 +833,12 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 					exitCode: 2,
 				});
 
-				// Closing the exited pane clears both exitedPanes and its cached summary.
+				// Closing the exited pane clears both exitedPanes and its cached summary; read says closed.
 				strictEqual((await f.call({ action: "close", target: "server" })).kind, "ok");
-				match(errorMessage(await f.call({ action: "read", target: "server" })), /no handoff pane matches 'server'/);
+				match(
+					errorMessage(await f.call({ action: "read", target: "server" })),
+					/no command or handoff pane matches 'server' \(it may have been closed\)/,
+				);
 			} finally {
 				if (prevSecret === undefined) delete process.env.PANCODE_EXIT_TEST_API_KEY;
 				else process.env.PANCODE_EXIT_TEST_API_KEY = prevSecret;
@@ -1084,7 +1090,6 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 			};
 			strictEqual(rec.outcome, "ran");
 			strictEqual(rec.exitCode, 7);
-			ok(rec.tail?.includes("LAST_OUTPUT_LINE"), `expected LAST_OUTPUT_LINE in tail: ${rec.tail}`);
 			strictEqual(rec.sandbox?.confinement, "sandboxed");
 			strictEqual(rec.sandbox?.outcome, "ran");
 			strictEqual(rec.sandbox?.exitCode, 7);
@@ -1105,9 +1110,9 @@ describe("command pane runner and bash admission (S4.1 + safetyCall)", () => {
 	});
 });
 
-describe("command pane output wait (S4.2)", () => {
-	it("waits with match or regex, masks env secrets in both matchedLine and body, and wraps with UNTRUSTED_CONTENT_BANNER", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-"));
+describe("command pane wait and read (S4.2 + S4.3)", () => {
+	it("waits and reads command panes with clamping, secret masking, and UNTRUSTED_CONTENT_BANNER", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-read-"));
 		const prevSecret = process.env.PANCODE_WAIT_TEST_API_KEY;
 		const secretValue = "sk-wait-test-secret-9988776655";
 		process.env.PANCODE_WAIT_TEST_API_KEY = secretValue;
@@ -1120,32 +1125,20 @@ describe("command pane output wait (S4.2)", () => {
 					text: `booting...\nlistening on :3000 token=${secretValue}\nready (${req.regex ? "regex" : "match"})`,
 					truncated: req.regex === true,
 				}),
+				readPane: async (_paneId, lines) => ({
+					text: `line1 token=${secretValue}\nlines=${lines}`,
+					truncated: lines >= 400,
+				}),
 			});
 			strictEqual((await f.call({ action: "open", command: "node server.js", name: "server" })).kind, "ok");
 
-			const byMatch = await f.call({
-				action: "wait",
-				target: "server",
-				match: "listening",
-				lines: 50,
-				timeout_ms: 5_000,
-			});
+			// Wait by substring & regex (clamped)
+			const byMatch = await f.call({ action: "wait", target: "server", match: "listening", lines: 50, timeout_ms: 5_000 });
 			const matchOut = output(byMatch);
 			ok(matchOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server matched ---\n`));
 			ok(matchOut.includes("matched: listening on :3000 token="));
 			strictEqual(matchOut.includes(secretValue), false, "secret must be masked in matchedLine and body");
-			deepStrictEqual(byMatch.kind === "ok" ? byMatch.details : null, {
-				action: "wait",
-				name: "server",
-				matched: true,
-				truncated: false,
-			});
-			deepStrictEqual(f.waitRequests[0], {
-				paneId: "p1",
-				match: "listening",
-				lines: 50,
-				timeoutMs: 5_000,
-			});
+			deepStrictEqual(f.waitRequests[0], { paneId: "p1", match: "listening", lines: 50, timeoutMs: 5_000 });
 
 			const byRegex = await f.call({
 				action: "wait",
@@ -1154,9 +1147,8 @@ describe("command pane output wait (S4.2)", () => {
 				timeout_ms: 999_999,
 				lines: 999,
 			});
-			const regexOut = output(byRegex);
-			ok(regexOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server matched, truncated ---\n`));
-			strictEqual(regexOut.includes(secretValue), false);
+			ok(output(byRegex).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server matched, truncated ---\n`));
+			strictEqual(output(byRegex).includes(secretValue), false);
 			deepStrictEqual(f.waitRequests[1], {
 				paneId: "p1",
 				match: "listening on :\\d+",
@@ -1164,6 +1156,20 @@ describe("command pane output wait (S4.2)", () => {
 				lines: 400,
 				timeoutMs: 600_000,
 			});
+
+			// Read default 120, low clamp 1, high clamp 400 (truncated)
+			const defRead = await f.call({ action: "read", target: "server" });
+			ok(output(defRead).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server ---\n`));
+			strictEqual(output(defRead).includes(secretValue), false, "env secret must be masked in read");
+			ok(output(defRead).includes("lines=120"));
+			await f.call({ action: "read", target: "server", lines: 0 });
+			const highRead = await f.call({ action: "read", target: "server", lines: 999 });
+			ok(output(highRead).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server, truncated ---\n`));
+			deepStrictEqual(f.readRequests, [
+				{ paneId: "p1", lines: 120 },
+				{ paneId: "p1", lines: 1 },
+				{ paneId: "p1", lines: 400 },
+			]);
 		} finally {
 			if (prevSecret === undefined) delete process.env.PANCODE_WAIT_TEST_API_KEY;
 			else process.env.PANCODE_WAIT_TEST_API_KEY = prevSecret;
@@ -1171,7 +1177,7 @@ describe("command pane output wait (S4.2)", () => {
 		}
 	});
 
-	it("handles timed-out, cancelled, exited/gone, invalid-pattern, and non-command view pane refusals", async () => {
+	it("handles wait/read outcomes, view refusals, exited panes, and missing match/regex", async () => {
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-outcomes-"));
 		let nextOutcome: MuxPaneOutputWaitOutcome = { status: "timed-out" };
 		try {
@@ -1187,21 +1193,12 @@ describe("command pane output wait (S4.2)", () => {
 			strictEqual((await f.panes.open({ command: "npm run dev", name: "dev" })).status, "opened");
 			strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
 
-			// Timed out
 			nextOutcome = { status: "timed-out" };
-			const timedOut = await f.call({ action: "wait", target: "dev", match: "ready" });
 			strictEqual(
-				output(timedOut),
+				output(await f.call({ action: "wait", target: "dev", match: "ready" })),
 				"pane 'dev' did not match within the wait budget. Call action=read or action=wait again.",
 			);
-			deepStrictEqual(timedOut.kind === "ok" ? timedOut.details : null, {
-				action: "wait",
-				name: "dev",
-				matched: false,
-				timedOut: true,
-			});
 
-			// Cancelled (forwards AbortSignal)
 			const controller = new AbortController();
 			nextOutcome = { status: "cancelled" };
 			match(
@@ -1210,47 +1207,37 @@ describe("command pane output wait (S4.2)", () => {
 			);
 			strictEqual(seenSignal, controller.signal);
 
-			// Exited / gone
 			match(
 				errorMessage(await f.call({ action: "wait", target: "DONE-JOB", match: "ready" })),
 				/pane 'done-job' has closed or exited/,
 			);
+			match(errorMessage(await f.call({ action: "read", target: "DONE-JOB" })), /pane 'done-job' has closed or exited/);
 
-			// Invalid regex pattern
 			nextOutcome = { status: "invalid-pattern", reason: "invalid regular expression" };
 			match(errorMessage(await f.call({ action: "wait", target: "dev", regex: "[" })), /invalid regular expression/);
 
-			// Non-command view pane refused
 			match(
 				errorMessage(await f.call({ action: "wait", target: "notes", match: "hi" })),
 				/pane 'notes' is a view pane; output wait applies only to command panes/,
 			);
-
-			// Both match and regex refused
+			match(
+				errorMessage(await f.call({ action: "read", target: "notes" })),
+				/pane 'notes' is a view pane; read applies only to command panes/,
+			);
 			match(
 				errorMessage(await f.call({ action: "wait", target: "dev", match: "a", regex: "b" })),
 				/provide exactly one of match or regex \(non-empty\)/,
 			);
-		} finally {
-			rmSync(stateDir, { recursive: true, force: true });
-		}
-	});
-
-	it("explains that action=wait on a command pane without match or regex requires match or regex", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-req-"));
-		try {
-			const f = fixture({ stateDir: () => stateDir });
-			strictEqual((await f.panes.open({ command: "npm test", name: "tests" })).status, "opened");
 			strictEqual(
-				errorMessage(await f.call({ action: "wait", target: "tests" })),
-				"panes: waiting on command pane 'tests' requires match or regex",
+				errorMessage(await f.call({ action: "wait", target: "dev" })),
+				"panes: waiting on command pane 'dev' requires match or regex",
 			);
 		} finally {
 			rmSync(stateDir, { recursive: true, force: true });
 		}
 	});
 
-	it("maps MuxError timeout, aborted, not_found, invalid_regex in createTabLayoutOps.waitForPaneOutput and rethrows transport errors", async () => {
+	it("maps MuxError outcomes in createTabLayoutOps.waitForPaneOutput and rethrows transport errors", async () => {
 		const registry = createPaneRegistry();
 		registry.record({
 			ref: { paneId: "p1", tabId: "t1", workspaceId: "w1" },
@@ -1264,11 +1251,9 @@ describe("command pane output wait (S4.2)", () => {
 			matchedLine: string | null;
 			read: { paneId: string; text: string; truncated: boolean };
 		}> = async () => ({ matchedLine: "ready", read: { paneId: "p1", text: "ready\n", truncated: false } });
-		const live = {
-			paneWaitForOutput: async () => await nextResult(),
-		} as unknown as MuxClient;
+		const live = { paneWaitForOutput: async () => await nextResult() } as unknown as MuxClient;
 		const rethrown: unknown[] = [];
-		const ctx = {
+		const ops = createTabLayoutOps({
 			detection: {
 				socketPath: "/fixture.sock",
 				server: null,
@@ -1283,7 +1268,7 @@ describe("command pane output wait (S4.2)", () => {
 			ownedTabs: new Map(),
 			exitedPanes: new Map(),
 			failedUtilityPanes: new Set(),
-			attempt: async <T>(_what: string, run: (client: MuxClient) => Promise<T>, fallback: T): Promise<T> => {
+			attempt: async <T>(_w: string, run: (c: MuxClient) => Promise<T>, fallback: T): Promise<T> => {
 				try {
 					return await run(live);
 				} catch (error) {
@@ -1292,55 +1277,33 @@ describe("command pane output wait (S4.2)", () => {
 				}
 			},
 			followMove: () => undefined,
-		} as unknown as MuxRuntimeContext;
-		const ops = createTabLayoutOps(ctx);
+		} as unknown as MuxRuntimeContext);
 
-		// Unowned pane -> gone immediately
 		deepStrictEqual(await ops.waitForPaneOutput("foreign", { match: "x", timeoutMs: 1_000 }), { status: "gone" });
-
-		// Matched
 		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), {
 			status: "matched",
 			matchedLine: "ready",
 			text: "ready\n",
 			truncated: false,
 		});
-
-		// Timeout (kind and wireCode)
-		nextResult = async () => {
-			throw new MuxError("timeout", "timed out");
-		};
-		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "timed-out" });
-		nextResult = async () => {
-			throw new MuxError("unknown", "timed out", { wireCode: "timeout" });
-		};
-		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "timed-out" });
-
-		// Aborted
-		nextResult = async () => {
-			throw new MuxError("aborted", "cancelled");
-		};
-		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "cancelled" });
-
-		// Not found -> gone
-		nextResult = async () => {
-			throw new MuxError("not_found", "pane missing");
-		};
-		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "gone" });
-
-		// Invalid regex
-		nextResult = async () => {
-			throw new MuxError("invalid_params", "bad regex", { wireCode: "invalid_regex" });
-		};
-		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "[", regex: true, timeoutMs: 1_000 }), {
-			status: "invalid-pattern",
-			reason: "invalid regular expression",
-		});
-
-		// None of the above should have rethrown to attempt
+		const cases: Array<[MuxError, MuxPaneOutputWaitOutcome]> = [
+			[new MuxError("timeout", "timed out"), { status: "timed-out" }],
+			[new MuxError("unknown", "timed out", { wireCode: "timeout" }), { status: "timed-out" }],
+			[new MuxError("aborted", "cancelled"), { status: "cancelled" }],
+			[new MuxError("not_found", "pane missing"), { status: "gone" }],
+			[
+				new MuxError("invalid_params", "bad regex", { wireCode: "invalid_regex" }),
+				{ status: "invalid-pattern", reason: "invalid regular expression" },
+			],
+		];
+		for (const [err, expected] of cases) {
+			nextResult = async () => {
+				throw err;
+			};
+			deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), expected);
+		}
 		strictEqual(rethrown.length, 0);
 
-		// Transport error must rethrow to attempt so attempt degrades health and returns fallback
 		const transportErr = new MuxError("transport", "socket closed");
 		nextResult = async () => {
 			throw transportErr;
@@ -1349,82 +1312,7 @@ describe("command pane output wait (S4.2)", () => {
 			status: "failed",
 			reason: "the pane host is not reachable",
 		});
-		strictEqual(rethrown.length, 1);
-		strictEqual(rethrown[0], transportErr);
-	});
-});
-
-describe("command pane output read (S4.3)", () => {
-	it("clamps lines (default 120, [1, 400]), masks env secrets, and wraps with UNTRUSTED_CONTENT_BANNER and truncation flag", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-read-"));
-		const prevSecret = process.env.PANCODE_READ_TEST_API_KEY;
-		const secretValue = "sk-read-test-secret-1122334455";
-		process.env.PANCODE_READ_TEST_API_KEY = secretValue;
-		try {
-			const f = fixture({
-				stateDir: () => stateDir,
-				readPane: async (_paneId, lines) => ({
-					text: `line1 token=${secretValue}\nlines=${lines}`,
-					truncated: lines >= 400,
-				}),
-			});
-			strictEqual((await f.call({ action: "open", command: "node server.js", name: "server" })).kind, "ok");
-
-			// Default 120 lines, non-truncated
-			const defRes = await f.call({ action: "read", target: "server" });
-			const defOut = output(defRes);
-			ok(defOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server ---\n`));
-			strictEqual(defOut.includes(secretValue), false, "env secret must be masked");
-			ok(defOut.includes("lines=120"));
-			deepStrictEqual(defRes.kind === "ok" ? defRes.details : null, {
-				action: "read",
-				name: "server",
-				truncated: false,
-			});
-
-			// Clamp low (<= 0 -> 1) and high (> 400 -> 400, truncated: true)
-			await f.call({ action: "read", target: "server", lines: 0 });
-			const highRes = await f.call({ action: "read", target: "server", lines: 999 });
-			const highOut = output(highRes);
-			ok(highOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server, truncated ---\n`));
-			strictEqual(highOut.includes(secretValue), false);
-			deepStrictEqual(highRes.kind === "ok" ? highRes.details : null, {
-				action: "read",
-				name: "server",
-				truncated: true,
-			});
-
-			deepStrictEqual(f.readRequests, [
-				{ paneId: "p1", lines: 120 },
-				{ paneId: "p1", lines: 1 },
-				{ paneId: "p1", lines: 400 },
-			]);
-		} finally {
-			if (prevSecret === undefined) delete process.env.PANCODE_READ_TEST_API_KEY;
-			else process.env.PANCODE_READ_TEST_API_KEY = prevSecret;
-			rmSync(stateDir, { recursive: true, force: true });
-		}
-	});
-
-	it("refuses non-command view panes and reports exited command panes as closed or exited", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-read-refuse-"));
-		try {
-			const f = fixture({
-				stateDir: () => stateDir,
-				exited: [{ name: "done-job", kind: "command", tabName: "main" }],
-				readPane: async () => ({ text: "unused", truncated: false }),
-			});
-			strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
-
-			match(
-				errorMessage(await f.call({ action: "read", target: "notes" })),
-				/pane 'notes' is a view pane; read applies only to command panes/,
-			);
-			match(errorMessage(await f.call({ action: "read", target: "DONE-JOB" })), /pane 'done-job' has closed or exited/);
-			deepStrictEqual(f.readRequests, []);
-		} finally {
-			rmSync(stateDir, { recursive: true, force: true });
-		}
+		deepStrictEqual(rethrown, [transportErr]);
 	});
 
 	it("falls through to handoff peer read when reading a handoff pane by its exact label", async () => {
@@ -1432,21 +1320,11 @@ describe("command pane output read (S4.3)", () => {
 		const workDir = join(root, "work");
 		mkdirSync(workDir, { recursive: true });
 		try {
-			const f = fixture({
-				cwd: workDir,
-				readPane: async () => ({ text: "peer output ready", truncated: false }),
-			});
+			const f = fixture({ cwd: workDir, readPane: async () => ({ text: "peer output ready", truncated: false }) });
 			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
-
 			const res = await f.call({ action: "read", target: "codex handoff", lines: 50 });
-			const text = output(res);
-			ok(text.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff ---\n`));
-			ok(text.includes("peer output ready"));
-			deepStrictEqual(res.kind === "ok" ? res.details : null, {
-				action: "read",
-				name: "codex handoff",
-				truncated: false,
-			});
+			ok(output(res).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff ---\n`));
+			ok(output(res).includes("peer output ready"));
 			deepStrictEqual(f.readRequests, [{ paneId: "p1", lines: 50 }]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });

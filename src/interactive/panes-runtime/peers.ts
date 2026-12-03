@@ -23,10 +23,10 @@ import {
 	panePeerBinary,
 } from "../../domains/panes/operations.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN } from "../../domains/panes/peer-inbox.js";
-import { paneDisplayName } from "./layout.js";
+import { clampInt, findExitedCommandPane, paneDisplayName } from "./layout.js";
 
-const DEFAULT_READ_LINES = 120;
-const MAX_READ_LINES = 400;
+export const DEFAULT_READ_LINES = 120;
+export const MAX_READ_LINES = 400;
 const DEFAULT_WAIT_MS = 120_000;
 const MAX_WAIT_MS = 600_000;
 const WAIT_GRACE_MS = 5_000;
@@ -156,11 +156,11 @@ export function createPanesPeerOperations(
 			}
 		},
 
-		async read(target: string, lines = DEFAULT_READ_LINES): Promise<PanesReadResult> {
+		async read(target: string, lines?: number): Promise<PanesReadResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const match = ctx.matchOwnedPane(handoffPanes(ctx.mux.list()), target);
 			if (!match) return { status: "not-found", target };
-			const read = await ctx.mux.readPane(match.ref.paneId, Math.max(1, Math.min(MAX_READ_LINES, Math.trunc(lines))));
+			const read = await ctx.mux.readPane(match.ref.paneId, clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES));
 			if (read === null) return { status: "unavailable", reason: `the pane host could not read ${match.label}` };
 			return { status: "read", paneId: match.ref.paneId, label: match.label, text: read.text, truncated: read.truncated };
 		},
@@ -272,9 +272,7 @@ export function createPanesPeerOperations(
 							reason: `waiting on command pane '${paneDisplayName(cmdPane)}' requires match or regex`,
 						};
 					}
-					const exited = ctx.mux
-						.exitedPanes()
-						.find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
+					const exited = findExitedCommandPane(ctx.mux, target);
 					if (exited) {
 						const exit = ctx.getExitedCommandSummary?.(exited.name);
 						return { status: "gone", target: exited.name, ...(exit !== undefined ? { exit } : {}) };
@@ -284,7 +282,7 @@ export function createPanesPeerOperations(
 			}
 			const paneId = match.ref.paneId;
 			const signal = options.signal;
-			const budget = Math.max(1_000, Math.min(MAX_WAIT_MS, Math.trunc(options.timeoutMs ?? DEFAULT_WAIT_MS)));
+			const budget = clampInt(options.timeoutMs, DEFAULT_WAIT_MS, 1_000, MAX_WAIT_MS);
 			const started = performance.now();
 			// A prompt sent a moment ago has not flipped the peer to `working` yet,
 			// so an idle reading inside the grace window is not a settled one.
