@@ -666,7 +666,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const verifyCallsRanAt = new Map<string, number>();
 	const passedVerifyRuns = new Map<string, { check: string; command: string; revision: number }>();
 	const mutationPathsByRevision = new Map<number, string[]>();
-	const verificationCommands = new Set<string>();
 	const verificationCommandRevisions = new Map<string, number>();
 	const unattributableVerificationCommands = new Set<string>();
 	const checkingCalls = new Map<string, "ok" | "error" | "blocked" | null>();
@@ -891,7 +890,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				for (const command of effects.validationCommands) validationCommands.add(command);
 			const checkedRevision = (call?.revision ?? effects.mutationRevision) + (checkedAfterOwnMutation ? 1 : 0);
 			const recordVerificationCommand = (cmd: string): void => {
-				verificationCommands.add(cmd);
 				const prev = verificationCommandRevisions.get(cmd);
 				if (prev === undefined || checkedRevision > prev) verificationCommandRevisions.set(cmd, checkedRevision);
 			};
@@ -962,7 +960,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				notRunChecks: new Set(notRunChecks),
 				mutationObserved: mutationRevision > 0,
 				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((outcome) => outcome === "blocked"),
-				verificationCommands: new Set(verificationCommands),
+				verificationCommands: new Set(verificationCommandRevisions.keys()),
 				unattributableVerificationCommands: new Set(unattributableVerificationCommands),
 				writeRecordComplete: writeRecordDowngrades.size === 0,
 				writeRecordDowngrades: [...writeRecordDowngrades.values()].map((entry) => ({ ...entry })),
@@ -988,7 +986,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				.filter((run) => run.revision < mutationRevision)
 				.map(({ check, command, revision }) => ({ check, command, editedAfter: editedAfter(revision) }));
 			const staleVerificationCommands = [...verificationCommandRevisions]
-				.filter(([command, revision]) => command !== "tool:verify" && revision < mutationRevision)
+				.filter(([, revision]) => revision < mutationRevision)
 				.map(([command, revision]) => ({ command, editedAfter: editedAfter(revision) }));
 			return {
 				mutationObserved: mutationRevision > 0,
