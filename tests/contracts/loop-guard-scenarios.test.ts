@@ -890,6 +890,7 @@ test("read-streak decision gate: an unattended streak past every note refuses re
 	const first = gated("g1");
 	strictEqual(first[0]?.kind, "block_tool");
 	ok(first[0]?.kind === "block_tool" && first[0].reason.startsWith("[PanCode] 80 read-only calls in a row"));
+	ok(first[0]?.kind === "block_tool" && !first[0].reason.includes("dispatch"));
 	// A sibling in the same round is the same refused round; a check is no reset and keeps the gate armed.
 	strictEqual(gated("g1")[0]?.kind, "block_tool");
 	hook("after_tool", ToolNames.Bash, { command: "pnpm test" }, "c1");
@@ -899,12 +900,13 @@ test("read-streak decision gate: an unattended streak past every note refuses re
 	strictEqual(gated("g3")[0]?.kind, "block_tool");
 	strictEqual(stalls.length, 1);
 	ok(stalls[0]?.startsWith("80 read-only calls in a row"));
-	// A turn admitted past the halt starts a fresh streak, even as a continuation.
-	start("continuation");
+	// A turn admitted past the halt starts a fresh streak, even as a continuation; one that can dispatch is offered a scout.
+	start("continuation", { activeCapabilityNames: `${writer},${ToolNames.Dispatch}` });
 	deepStrictEqual(gated("fresh"), []);
 	// A recorded plan disarms the gate until a new streak spends its notes again.
 	reads(80, 100);
-	strictEqual(gated("g4")[0]?.kind, "block_tool");
+	const scout = gated("g4")[0];
+	ok(scout?.kind === "block_tool" && scout.reason.includes("dispatch a scout for what is still unknown"));
 	hook("after_tool", ToolNames.Tasks, { action: "plan" }, "p1");
 	deepStrictEqual(gated("g5"), []);
 	// A turn that cannot write is gated with its answer wording once its one note is spent.

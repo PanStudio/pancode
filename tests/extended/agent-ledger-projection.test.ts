@@ -8,17 +8,18 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { telemetryRunsDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import {
+	answeredKey,
 	closeCollective,
 	foldLedger,
 	hostLedger,
 	ledgerDir,
 	openPeerCollective,
 	readLedgerSource,
+	renderLedgerBoard,
 } from "../../src/domains/agentives/index.js";
 import {
 	projectLedgerAssignments,
 	projectReceiptFindings,
-	renderAgentLedger,
 	renderAgentLedgerSection,
 } from "../../src/domains/dispatch/agent-ledger.js";
 import {
@@ -110,28 +111,16 @@ function projection() {
 		receipt,
 		runs,
 		assignments: projectLedgerAssignments(runs, readRun),
-		receiptFindings: projectReceiptFindings(runs, readRun),
+		answered: projectReceiptFindings(runs, readRun),
 	};
 }
 
-test("scheduler facts precede receipt findings and oldest posts drop before findings, never assignments", () => {
+test("a result that already prints each run's answer repeats none of its findings, and workers get timed board guidance", () => {
 	const p = projection();
 	assert.equal(p.assignments[0]?.task, "Locate the entry point");
 	assert.equal(p.assignments[0]?.toolCalls, 7);
 	assert.equal(p.assignments[0]?.grounding, "claimed:2 grounded:1");
 	assert.equal(p.assignments[1]?.toolCalls, null);
-	const board = renderAgentLedger([], p);
-	assert.match(board, /^Assignments:/u);
-	assert.match(board, /scope undeclared/u);
-	assert.match(board, /Findings \(from run record\):[\s\S]*Entry \(src\/main.ts:3\)[\s\S]*Uncited \[ungrounded lead\]/u);
-	const bounded = renderAgentLedger([], { ...p, maxChars: board.indexOf("Findings") });
-	assert.match(bounded, /scout-1/u);
-	assert.match(bounded, /scout-2/u);
-	assert.doesNotMatch(bounded, /Findings/u);
-});
-
-test("a result that already prints each run's answer repeats none of its findings, and workers get timed board guidance", () => {
-	const p = projection();
 	const post = (seq: number, claim: string) => ({
 		id: `e${seq}`,
 		seq,
@@ -139,12 +128,12 @@ test("a result that already prints each run's answer repeats none of its finding
 		author: { principal: "member" as const, member: "m1", run: p.sealed.id },
 		body: { kind: "finding" as const, claim, path: "src/main.ts", line: 3 },
 	});
-	const board = renderAgentLedger([post(1, "Entry"), post(2, "Peer-only note")], {
-		assignments: p.assignments,
-		answered: p.receiptFindings,
+	const board = renderLedgerBoard([post(1, "Entry"), post(2, "Peer-only note")], {
+		answered: new Set(
+			p.answered.flatMap((item) => item.findings.map((finding) => answeredKey(item.runId, finding.claim))),
+		),
 	});
-	assert.doesNotMatch(board, /Findings \(from run record\)/u);
-	assert.doesNotMatch(board, /\bEntry\b|Uncited/u);
+	assert.doesNotMatch(board, /\bEntry\b/u);
 	assert.match(board, /Peer-only note/u);
 	const hint = toolPromptHintsForNames(["ledger"], "worker")[0]?.hint ?? "";
 	assert.doesNotMatch(hint, /Before working|After inspection/u);
@@ -166,14 +155,13 @@ test("projection survives run-row resume and renders an empty board and worker s
 			tasks: [{ title: "scout", brief: "Inspect" }],
 		});
 		const ref = { id: "board", collective: peers.collective, task: peers.tasks[0] ?? "" };
-		assert.match(renderAgentLedgerSection({ ledger: "board", collective: peers.collective }, p) ?? "", /Assignments:/u);
 		const messages = buildDynamicPromptMessages(
 			{ agentId: "scout", executionRole: "explorer", task: "Inspect", ledger: ref },
 			{ ledgerToolAvailable: true, ledgerAssignments: p.assignments },
 		);
 		const text = messages.find((message) => message.id === "dispatch-agent-ledger")?.body ?? "";
 		assert.match(text, /Your assignment and scope are already on the board/u);
-		assert.match(text, /Assignments:/u);
+		assert.match(text, /Assignments:[\s\S]*scope undeclared/u);
 		assert.doesNotMatch(text, /post your own path claim/u);
 		const report = {
 			...p.receipt,
@@ -204,6 +192,8 @@ test("projection survives run-row resume and renders an empty board and worker s
 			renderAgentLedgerSection({ ledger: "board", collective: peers.collective }) ?? "",
 			/final report[\s\S]*fleet view sdk-run[\s\S]*preview truncated/u,
 		);
+		// A dispatch or collect result prints each run above the board, so how a run ended is not said twice.
+		assert.equal(renderAgentLedgerSection({ ledger: "board", collective: peers.collective }, p.answered), null);
 		// An attempt ends once; a second end, or one after the close, records nothing.
 		endAttemptSeat(seat, { ...report, outcome: "failed" }, false);
 		await closeCollective("board", peers.collective);
