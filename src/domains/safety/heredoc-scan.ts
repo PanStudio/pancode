@@ -177,6 +177,62 @@ const HEREDOC_LEADING_WORDS: ReadonlySet<string> = new Set([
 /** Declaring words that only set the plain variables they name. */
 const HEREDOC_SETTERS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "local", "readonly"]);
 
+/** Prose extensions exempt from trust-authority content scanning outside `.pancode`/hooks (decision 52, item 223). */
+const PROSE_TRUST_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+
+/** Executable basenames (case-insensitive) whose written content is scanned for trust mutations (item 223). */
+const EXECUTABLE_TRUST_NAMES: ReadonlySet<string> = new Set([
+	"makefile",
+	"gnumakefile",
+	"justfile",
+	"rakefile",
+	"package.json",
+	".envrc",
+	".bashrc",
+	".bash_profile",
+	".zshrc",
+	".profile",
+]);
+
+/** Prose extensionless basenames that are never executable scripts. */
+const PROSE_EXTENSIONLESS_NAMES: ReadonlySet<string> = new Set([
+	"readme",
+	"license",
+	"licence",
+	"changelog",
+	"notice",
+	"authors",
+	"contributing",
+	"copying",
+]);
+
+/** Script extensions whose written content can execute (case-insensitive, item 223). */
+const EXECUTABLE_TRUST_EXT = /\.(?:sh|bash|zsh|ksh|dash|fish|mk|ps1|bat|cmd|command|py|rb|pl)$/iu;
+
+/**
+ * Whether a file target can execute (scripts, Makefile, hooks, package.json, `.envrc`, `.pancode/**`, shebang, or
+ * extensionless non-prose file; case-insensitive). Prose and ordinary source/config files (`.md`, `.txt`, `.rst`,
+ * `.adoc`, `.ts`, `.yaml`) outside `.pancode`/hooks stay free (decision 52, item 223).
+ */
+export function isExecutableTrustTarget(filePath: string, content?: string): boolean {
+	const parts = filePath.split(/[\\/]/u).filter((part) => part.length > 0);
+	const lowerParts = parts.map((part) => part.toLowerCase());
+	if (
+		lowerParts.includes(".pancode") ||
+		lowerParts.includes(".husky") ||
+		lowerParts.some((part, index) => part === ".git" && lowerParts[index + 1] === "hooks")
+	) {
+		return true;
+	}
+	const base = (parts.at(-1) ?? "").toLowerCase();
+	if (base.length === 0) return false;
+	if (PROSE_TRUST_EXT.test(base)) return false;
+	if (EXECUTABLE_TRUST_NAMES.has(base) || EXECUTABLE_TRUST_EXT.test(base)) return true;
+	if (content?.trimStart().startsWith("#!")) return true;
+	if (!base.slice(1).includes(".") && !PROSE_EXTENSIONLESS_NAMES.has(base)) return true;
+	return false;
+}
+
 /**
  * Whether the rest of a call (`text`, its quoted here-document bodies removed) is read in full, so the bodies it feeds
  * stay data (row 261): an allow-list that only ever keeps a body read as commands, applied on top of the older checks.
@@ -187,9 +243,16 @@ const HEREDOC_SETTERS: ReadonlySet<string> = new Set(["export", "declare", "type
  * ({@link HEREDOC_INERT_READERS}) with no `$`, backtick or substitution, named unlike any copy, writing nowhere but those
  * copies, `/dev/null` or another descriptor; a copy named with `$` is trusted only when nothing runs after it.
  */
-export function heredocDataTrusted(text: string, outputs: ReadonlyArray<string>): boolean {
-	if (outputs.some((output) => output.split("/").some((part) => part.startsWith(".git") || part === ".husky")))
+export function heredocDataTrusted(
+	text: string,
+	outputs: ReadonlyArray<string>,
+	trustMode = false,
+	bodyHasShebang = false,
+): boolean {
+	if (outputs.some((output) => output.split(/[\\/]/u).some((part) => /^(?:\.git|\.husky)/iu.test(part)))) return false;
+	if (trustMode && outputs.some((output) => isExecutableTrustTarget(output, bodyHasShebang ? "#!" : undefined))) {
 		return false;
+	}
 	const written = new Set(outputs);
 	const names = new Set(outputs.map((output) => basenameToken(output)));
 	const tokens = scanShellLike(text);
@@ -267,14 +330,16 @@ export function withoutDataHeredocBodies(
 	reader: HeredocReader = "base",
 ): string {
 	if (!command.includes("<<")) return command;
-	const { text, dataOutputs } = removeHeredocBodies(command, false, mode);
+	const { text, dataOutputs, bodyHasShebang } = removeHeredocBodies(command, false, mode);
 	if (text === command) return command;
 	if (
 		mode === "all" &&
 		(dataOutputs === null || scanShellLike(text).some((token) => token.operator && token.value === "<<"))
 	)
 		return command;
-	return mayRedefineHeredocCopier(text) || (reader === "rails" && !heredocDataTrusted(text, dataOutputs ?? []))
+	return mayRedefineHeredocCopier(text) ||
+		((reader === "rails" || reader === "trust") &&
+			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", reader === "trust" && bodyHasShebang))
 		? command
 		: text;
 }

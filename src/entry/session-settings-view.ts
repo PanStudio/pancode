@@ -548,10 +548,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const createRoutedSession = (): void => {
 		session?.create(routedSessionInput());
 	};
-	const createRoutedSessionAsync = async (): Promise<void> => {
-		if (!session) return;
-		await session.createAsync(routedSessionInput());
-	};
 	return {
 		getCurrentSettings,
 		bump: bumpSessionState,
@@ -570,6 +566,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		routingGestures,
 		restoreResumedRoute,
 		createRoutedSession,
-		createRoutedSessionAsync,
+		routedSessionInput,
 	};
 }

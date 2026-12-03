@@ -22,6 +22,7 @@ import type { activePancodeSkillRoots, mutationCandidates } from "../skill-autho
 import { candidatesReachAny, foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
+import { writeEditTrustGrant } from "../yolo-floor.js";
 import type { EnginePathPolicies } from "./paths.js";
 
 /** A hard block from the authority and protected-path rails. */
@@ -74,8 +75,12 @@ export function createEngineAuthority(
 		walkMemo: ReturnType<typeof createPathWalkMemo>,
 		deletes: CompiledPathPolicy,
 		homes: SettingsHomeScope | null,
+		skipWriteEditTrust = false,
 	): AuthorityBlock | null => {
-		if (command !== null && invokesTrustMutation(command)) {
+		if (
+			(command !== null && invokesTrustMutation(command)) ||
+			(!skipWriteEditTrust && writeEditTrustGrant(call, callCwd))
+		) {
 			return {
 				reasonCode: "trust-authority",
 				reasons: [

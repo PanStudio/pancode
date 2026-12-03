@@ -428,7 +428,6 @@ export function registerBootTools(input: BootToolsInput) {
 				ensureSession: () => {
 					if (!session || session.current()) return;
 					createRoutedSession();
-					taskBoard.snapshot();
 				},
 				hasSourceRules: flowLedger.hasSourceRules,
 			},

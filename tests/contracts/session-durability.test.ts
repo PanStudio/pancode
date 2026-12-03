@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -51,6 +52,7 @@ import {
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { createSession, readSessionFileEntries, resumeSession, sessionPaths } from "../../src/engine/session.js";
+import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("session durability boundary", () => {
@@ -206,6 +208,33 @@ describe("session durability boundary", () => {
 		strictEqual(firstThinking?.requestedThinkingLevel, "high");
 		strictEqual(firstThinking?.configurationInitial, true);
 		await bundle.extension.stop?.();
+	});
+
+	it("failed resume does not fence an in-flight background close sealing that session (265af)", async () => {
+		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const bundle = createSessionBundle({
+			bus: {
+				emit: () => {},
+				subscribe: () => () => {},
+			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
+			getContract: () => undefined,
+		});
+		const x = bundle.contract.create({ cwd: scratch.dir });
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "turn x" } });
+		// Sync create() starts X's async background close without awaiting it.
+		bundle.contract.create({ cwd: scratch.dir });
+		// Stamp a foreign live owner on X's meta.json so resume(X.id) throws SessionLiveError while X is still closing.
+		const xMetaPath = sessionPaths(x).meta;
+		const foreignMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
+		foreignMeta.owner = { host: hostname(), pid: process.ppid, birth: null };
+		writeFileSync(xMetaPath, JSON.stringify(foreignMeta, null, 2));
+		throws(
+			() => bundle.contract.resume(x.id),
+			(error: unknown) => error instanceof SessionLiveError && error.slug === "session_live",
+		);
+		await bundle.extension.stop?.();
+		const xMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof xMeta.endedAt, "string");
 	});
 
 	it("writes canonical protected-artifact seals and reconciles them", () => {

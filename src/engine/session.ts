@@ -46,7 +46,7 @@ import {
 	unlinkSync,
 	writeSync,
 } from "node:fs";
-import { open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
+import { open as fsOpen, stat as fsStat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -57,23 +57,15 @@ import { makeDirectory, makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import { assertSafeId, isSafeId } from "../core/safe-id.js";
-import {
-	fsyncDirectory,
-	fsyncDirectoryAsync,
-	safeResourceWrite,
-	safeResourceWriteAsync,
-} from "../core/safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite, safeResourceWriteAsync } from "../core/safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "../core/xdg.js";
 
 const closeFdAsync = promisify(fsClose);
 const fsyncFdAsync = promisify(fsFsync);
 const fstatBigIntAsync = (fd: number): Promise<BigIntStats> =>
-	new Promise((resolveStat, rejectStat) => {
-		fsFstat(fd, { bigint: true }, (error, stats) => {
-			if (error) rejectStat(error);
-			else resolveStat(stats);
-		});
-	});
+	new Promise((resolveStat, rejectStat) =>
+		fsFstat(fd, { bigint: true }, (error, stats) => (error ? rejectStat(error) : resolveStat(stats))),
+	);
 
 export interface PancodeSessionMeta {
 	id: string;
@@ -223,25 +215,19 @@ export function noteSessionDeleted(id: string): void {
 
 export const SESSION_FILE_MODE = 0o600;
 
-function sessionFiles(dir: string): PancodeSessionFile {
+function sessionDirPaths(meta: PancodeSessionMeta): { dir: string; paths: PancodeSessionFile } {
+	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
 	return {
-		current: join(dir, "current.jsonl"),
-		tree: join(dir, "tree.json"),
-		meta: join(dir, "meta.json"),
+		dir,
+		paths: { current: join(dir, "current.jsonl"), tree: join(dir, "tree.json"), meta: join(dir, "meta.json") },
 	};
 }
 
 export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
+	const { dir, paths } = sessionDirPaths(meta);
 	// Transcripts hold every prompt and tool result: owner-only, like credentials.
 	makeDirectorySync(dir, 0o700);
-	return sessionFiles(dir);
-}
-
-async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<PancodeSessionFile> {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
-	await makeDirectory(dir, 0o700);
-	return sessionFiles(dir);
+	return paths;
 }
 
 // meta.json and tree.json rewrites delegate to the canonical writer. Neither
@@ -359,36 +345,6 @@ function writeJsonlFileAtomic(
 	options.beforeRename?.(tmp, targetPath);
 	renameSync(tmp, targetPath);
 	fsyncDirectory(dir);
-}
-
-async function writeJsonlFileAtomicAsync(
-	targetPath: string,
-	entries: ReadonlyArray<unknown>,
-	options: SessionJsonlWriteOptions = {},
-): Promise<void> {
-	const dir = dirname(targetPath);
-	await makeDirectory(dir, 0o700);
-	const body = serializeJsonl(entries);
-	const tmp = `${targetPath}.tmp`;
-	const handle = await fsOpen(tmp, "w", SESSION_FILE_MODE);
-	try {
-		try {
-			await handle.writeFile(Buffer.from(body, "utf8"));
-			await handle.sync();
-		} finally {
-			await handle.close();
-		}
-	} catch (error) {
-		try {
-			await fsUnlink(tmp);
-		} catch (cleanupError) {
-			throw new AggregateError([error, cleanupError], "session JSONL write and temporary cleanup failed");
-		}
-		throw error;
-	}
-	options.beforeRename?.(tmp, targetPath);
-	await fsRename(tmp, targetPath);
-	await fsyncDirectoryAsync(dir);
 }
 
 function recoverJsonlTargetIfMissing(targetPath: string): string | null {
@@ -1305,7 +1261,6 @@ function createWriter(
 			}
 			const fd = appendFd;
 			appendFd = null;
-			const flushOnClose = !fencedAtClose;
 			const treeJson = JSON.stringify(tree, null, 2);
 			const ended: PancodeSessionMeta = {
 				...meta,
@@ -1315,7 +1270,7 @@ function createWriter(
 			const run = (async () => {
 				if (fd !== null) {
 					try {
-						if (flushOnClose) {
+						if (!fencedAtClose) {
 							const observed = await fstatBigIntAsync(fd);
 							if (pendingFsync || !sameFileSnapshot(lastFsyncStat, observed)) {
 								await fsyncFdAsync(fd);
@@ -1326,7 +1281,7 @@ function createWriter(
 					} finally {
 						await closeFdAsync(fd);
 					}
-				} else if (flushOnClose && pendingFsync && !stateRootRemoved()) {
+				} else if (!fencedAtClose && pendingFsync && !stateRootRemoved()) {
 					const handle = await fsOpen(paths.current, fsConstants.O_WRONLY | fsConstants.O_APPEND);
 					try {
 						await handle.sync();
@@ -1353,13 +1308,11 @@ function createWriter(
 				if (fenced || stateRootRemoved()) return;
 				await safeResourceWriteAsync(paths.meta, JSON.stringify(ended, null, 2), { mode: SESSION_FILE_MODE });
 				Object.assign(meta, ended);
-			})();
-			closing = run;
-			try {
-				await run;
-			} finally {
+			})().finally(() => {
 				if (closing === run) closing = null;
-			}
+			});
+			closing = run;
+			return run;
 		},
 		fence(): void {
 			fenced = true;
@@ -1421,9 +1374,10 @@ export async function createSessionAsync(input: CreateSessionInput): Promise<{
 	writer: PancodeSessionWriter;
 }> {
 	const { meta, initialEntries, initialTree } = prepareNewSession(input);
-	const paths = await sessionPathsAsync(meta);
+	const { dir, paths } = sessionDirPaths(meta);
+	await makeDirectory(dir, 0o700);
 	await Promise.all([
-		writeJsonlFileAtomicAsync(paths.current, initialEntries),
+		safeResourceWriteAsync(paths.current, serializeJsonl(initialEntries), { mode: SESSION_FILE_MODE }),
 		safeResourceWriteAsync(paths.tree, JSON.stringify(initialTree, null, 2), { mode: SESSION_FILE_MODE }),
 	]);
 	const treeStat = await fsStat(paths.tree, { bigint: true });
