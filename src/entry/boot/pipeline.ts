@@ -1048,6 +1048,7 @@ async function runBootRuntime(
 		config,
 		contextDomain: sessionStart.contextDomain,
 		createRoutedSession: settings.createRoutedSession,
+		createRoutedSessionAsync: settings.createRoutedSessionAsync,
 		decisionBoard: registry.decisionBoard,
 		dispatch,
 		dispatchBackground: registry.dispatchBackground,

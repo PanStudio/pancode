@@ -53,6 +53,8 @@ export interface ForkInput {
 	 * stays in the parent.
 	 */
 	beforeClose?: () => void;
+	/** Tracks and closes the parent writer off-loop once the child is committed. */
+	closeParent: (parent: SessionManagerState) => void;
 }
 
 export interface ForkResult {
@@ -265,7 +267,7 @@ export function forkFromState(input: ForkInput): ForkResult {
 	// parent pointers. Close (and stamp endedAt on) the parent last, after the
 	// caller's hook, which is the parent's final chance to append.
 	input.beforeClose?.();
-	void input.from.writer.close();
+	input.closeParent(input.from);
 	return { next, parentMeta, nodes: branch.tree };
 }
 

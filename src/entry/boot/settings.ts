@@ -120,6 +120,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		routingGestures,
 		restoreResumedRoute,
 		createRoutedSession,
+		createRoutedSessionAsync,
 		start: startSessionSettings,
 	} = createSessionSettingsView({
 		config,
@@ -139,6 +140,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		commitAcpSafeSettings,
 		commitSetting,
 		createRoutedSession,
+		createRoutedSessionAsync,
 		getCurrentSettings,
 		persistCurrentThinkingLevel,
 		persistSavedMutation,

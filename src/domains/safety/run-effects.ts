@@ -691,7 +691,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const verifyCallsRanAt = new Map<string, number>();
 	const passedVerifyRuns = new Map<string, { check: string; command: string; revision: number }>();
 	const mutationPathsByRevision = new Map<number, string[]>();
-	const verificationCommands = new Set<string>();
 	const verificationCommandRevisions = new Map<string, number>();
 	const unattributableVerificationCommands = new Set<string>();
 	const checkingCalls = new Map<string, "ok" | "error" | "blocked" | null>();
@@ -871,6 +870,18 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					label: reading.shell === null ? effects.tool : (reading.shellCommand ?? effects.tool),
 					failed,
 				});
+			// An opaque call that actually ran (not blocked by safety policy) may have written paths on disk
+			// even when it exited non-zero (e.g. a build or `sed -i ... && false`), so it opens the write record (263f).
+			if (reading.opaque && effects.outcome !== "blocked") {
+				const downgrade: WriteRecordDowngrade = {
+					reason: "opaque_tool_succeeded",
+					tool: effects.tool,
+					toolCallId: effects.toolCallId,
+				};
+				const recordWasComplete = writeRecordDowngrades.size === 0;
+				writeRecordDowngrades.set(effects.toolCallId, downgrade);
+				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
+			}
 			if (failed) {
 				// Keep every failed write target refused unless an allowed opaque shell call
 				// actually changed the file on disk (stat fingerprint moved across the call).
@@ -897,26 +908,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				})
 			)
 				options.onWorkspaceChange(toolCallId);
-			// Success-gated on purpose. A shell command the safety policy blocked,
-			// or one that came back an error, never reached the filesystem, so it
-			// leaves the record closed.
-			if (reading.opaque) {
-				const downgrade: WriteRecordDowngrade = {
-					reason: "opaque_tool_succeeded",
-					tool: effects.tool,
-					toolCallId: effects.toolCallId,
-				};
-				const recordWasComplete = writeRecordDowngrades.size === 0;
-				writeRecordDowngrades.set(effects.toolCallId, downgrade);
-				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
-			}
 			for (const target of reading.paths) mutatedPaths.add(target);
 			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
 			const checkedRevision = (call?.revision ?? effects.mutationRevision) + (checkedAfterOwnMutation ? 1 : 0);
 			const recordVerificationCommand = (cmd: string): void => {
-				verificationCommands.add(cmd);
 				const prev = verificationCommandRevisions.get(cmd);
 				if (prev === undefined || checkedRevision > prev) verificationCommandRevisions.set(cmd, checkedRevision);
 			};
@@ -987,7 +984,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				notRunChecks: new Set(notRunChecks),
 				mutationObserved: mutationRevision > 0,
 				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((outcome) => outcome === "blocked"),
-				verificationCommands: new Set(verificationCommands),
+				verificationCommands: new Set(verificationCommandRevisions.keys()),
 				unattributableVerificationCommands: new Set(unattributableVerificationCommands),
 				writeRecordComplete: writeRecordDowngrades.size === 0,
 				writeRecordDowngrades: [...writeRecordDowngrades.values()].map((entry) => ({ ...entry })),
@@ -1013,7 +1010,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				.filter((run) => run.revision < mutationRevision)
 				.map(({ check, command, revision }) => ({ check, command, editedAfter: editedAfter(revision) }));
 			const staleVerificationCommands = [...verificationCommandRevisions]
-				.filter(([command, revision]) => command !== "tool:verify" && revision < mutationRevision)
+				.filter(([, revision]) => revision < mutationRevision)
 				.map(([command, revision]) => ({ command, editedAfter: editedAfter(revision) }));
 			return {
 				mutationObserved: mutationRevision > 0,

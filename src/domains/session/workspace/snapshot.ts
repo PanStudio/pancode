@@ -128,6 +128,11 @@ function recentProbe(cwd: string, options: WorkspaceProbeOptions): WorkspaceSnap
 	return landed && performance.now() - landed.at <= options.reuseWithinMs ? landed.snapshot : null;
 }
 
+/** Cached probe for `cwd` if one landed within `reuseWithinMs`, without spawning git. */
+export function recentWorkspaceProbe(cwd: string, reuseWithinMs = WORKSPACE_PROBE_REUSE_MS): WorkspaceSnapshot | null {
+	return recentProbe(cwd, { reuseWithinMs });
+}
+
 /** Without `reuseWithinMs` this always probes; the context tool's refresh depends on that. */
 export function probeWorkspace(cwd: string, options: WorkspaceProbeOptions = {}): WorkspaceSnapshot {
 	return recentProbe(cwd, options) ?? remember(cwd, snapshotFrom(cwd, probeGit(cwd)));

@@ -367,7 +367,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	const isWaiting = fact.approval !== undefined;
 	const glyphTone = isFailed ? "error" : isWaiting ? "warning" : "workerIdentity";
 	const agentText = theme.fg("workerIdentity", padRightVisible(fact.agent, agentWidth));
-	const timeText = theme.fg("counter", padLeftVisible(fact.elapsed ?? "", 5));
+	const timeText = theme.fg("counter", padLeftVisible(fact.elapsed ?? "", 6));
 	const lead = `  ${theme.fg(glyphTone, originGlyph)} ${agentText} ${timeText}  `;
 	const leadWidth = visibleWidth(lead);
 	const remaining = Math.max(1, width - leadWidth);
