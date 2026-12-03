@@ -86,7 +86,8 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		}
 		const mode: TaskLandMode = flags.has("--squash") ? "squash" : "merge";
 		const root = cwd;
-		const plan = planTaskLand({ root, ref, mode, ...withParents(parentsFor(root)) });
+		const parents = parentsFor(root);
+		const plan = planTaskLand({ root, ref, mode, ...(parents ? { allowedParents: parents } : {}) });
 		if (flags.has("--json")) {
 			const { worktree, leftOut, ...rest } = plan;
 			process.stdout.write(
@@ -169,14 +170,12 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 		if (!confirmed) {
 			process.stdout.write(`discard ${plan.branch} without landing it, plan ${plan.planId}\n`);
 			for (const line of plan.commits) process.stdout.write(`  ${line}\n`);
-			if (plan.worktree !== null) {
+			if (plan.worktree !== null)
 				process.stdout.write(
 					`  worktree ${plan.worktree.path}${plan.uncommitted > 0 ? ` with ${plan.uncommitted} uncommitted path(s)` : ""}\n`,
 				);
-			}
-			if (target.ignoredPaths.length > 0) {
+			if (target.ignoredPaths.length > 0)
 				process.stdout.write(`  gitignored paths that will be deleted: ${target.ignoredPaths.join(", ")}\n`);
-			}
 			process.stdout.write(`Discard it: pancode fleet land ${plan.runId} --discard --yes --plan ${plan.planId}\n`);
 			return 0;
 		}
@@ -194,10 +193,6 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);
 		return 1;
 	}
-}
-
-function withParents(parents: string[] | undefined): { allowedParents?: string[] } {
-	return parents !== undefined ? { allowedParents: parents } : {};
 }
 
 function usage(message: string): number {

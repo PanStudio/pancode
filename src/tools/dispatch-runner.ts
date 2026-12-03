@@ -102,7 +102,7 @@ async function runWorktreeCardSnapshot(
 		...(res.branch !== undefined ? { branch: res.branch } : {}),
 		...(res.targets !== undefined ? { targets: res.targets } : {}),
 	};
-	const label = land ? (res.branch ?? refText) : (res.targets?.join(", ") ?? refText);
+	const label = res.branch ?? res.targets?.join(", ") ?? refText;
 	return res.outcome === "refused" || res.outcome === "partial"
 		? { kind: "error", message: `dispatch: ${snapshot.kind} ${refText}: ${res.detail}`, details }
 		: { kind: "ok", output: `dispatch ${snapshot.kind} ${label}: ${res.detail}.`, details };

@@ -240,7 +240,7 @@ function sandboxHint(output: string, options: VerifyRunOptions | undefined, reso
 		.join("");
 }
 
-export function resolveVerifyTimeout(
+function resolveVerifyTimeout(
 	args: Record<string, unknown>,
 	defaultTimeoutMs: number,
 	capMs?: number,

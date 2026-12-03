@@ -240,21 +240,17 @@ test("host verification passed and the worker's own check failed: merge, exit co
 });
 test("askDiscardCard opens on Keep branch, deletes only on labelled Delete, and keeps on Esc or typed text (78)", async () => {
 	const input = { entries: [{ label: "pancode/task/t1", detail: "1 commit, 1 file changed" }] };
-	const keepRun = scripted([pick("Keep branch")]);
-	deepStrictEqual(await askDiscardCard({ ask: keepRun.ask }, input), { choice: "keep", cause: "answered" });
-	strictEqual(labelAt(keepRun.asked[0]), "Keep branch");
-	deepStrictEqual(await askDiscardCard({ ask: scripted([pick("Delete")]).ask }, input), {
-		choice: "discard",
-		cause: "answered",
-	});
-	deepStrictEqual(await askDiscardCard({ ask: scripted([{ answers: [], cancelled: true }]).ask }, input), {
-		choice: "keep",
-		cause: "escaped",
-	});
-	deepStrictEqual(
-		await askDiscardCard({ ask: scripted([{ answers: [{ question: "q", answer: "Delete" }] }]).ask }, input),
-		{ choice: "keep", cause: "unlisted" },
-	);
+	const cases: Array<[AskUserResult, { choice: string; cause: string }, boolean]> = [
+		[pick("Keep branch"), { choice: "keep", cause: "answered" }, true],
+		[pick("Delete"), { choice: "discard", cause: "answered" }, false],
+		[{ answers: [], cancelled: true }, { choice: "keep", cause: "escaped" }, false],
+		[{ answers: [{ question: "q", answer: "Delete" }] }, { choice: "keep", cause: "unlisted" }, false],
+	];
+	for (const [reply, expected, checkDefault] of cases) {
+		const run = scripted([reply]);
+		deepStrictEqual(await askDiscardCard({ ask: run.ask }, input), expected);
+		if (checkDefault) strictEqual(labelAt(run.asked[0]), "Keep branch");
+	}
 });
 
 test("refused package-check parser accepts exact CLI shape and rejects shell syntax, extra flags, or hub mutations (79)", () => {

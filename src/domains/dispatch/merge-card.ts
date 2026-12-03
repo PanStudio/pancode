@@ -362,18 +362,17 @@ export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Pr
 		.map(
 			(e) => `- ${e.label}: ${boundedCheck(e.detail)}${e.ignored ? `\n  gitignored: ${boundedCheck(e.ignored)}` : ""}`,
 		);
-	const prompt = [
-		`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
-		...listed,
-		...(n > listed.length ? [`- … and ${n - listed.length} more`] : []),
-	].join("\n");
 	return askBinaryCard(
 		deps,
 		{
 			header: "Discard kept task work?",
 			// Opens on Keep: an Enter that lands as the card appears must not delete branches.
 			defaultOption: 1,
-			question: prompt,
+			question: [
+				`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
+				...listed,
+				...(n > listed.length ? [`- … and ${n - listed.length} more`] : []),
+			].join("\n"),
 			options: [
 				{
 					label: DELETE,
