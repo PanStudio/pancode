@@ -15,10 +15,11 @@
  * self-invocation (`fleet view <runId> --follow --pane`) on every platform.
  */
 
+import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import type { ColorDepth } from "../../core/terminal-preferences.js";
-import type { PancodeDirs } from "../../core/xdg.js";
+import { type PancodeDirs, pancodeStatePath } from "../../core/xdg.js";
 
 /** Built CLI entry point, matching the `bin` field in `package.json`. */
 function pancodeCliEntryPath(): string {
@@ -55,30 +56,22 @@ export function logsViewerCommand(runId: string, options: ViewerCommandOptions =
 	return viewerCommand("fleet", [runId, "--follow", "--pane"], options);
 }
 
+function layoutArgs(dirs: Readonly<PancodeDirs> | undefined): ReadonlyArray<string> {
+	if (dirs === undefined) return [];
+	return ["--config-dir", dirs.config, "--data-dir", dirs.data, "--state-dir", dirs.state, "--cache-dir", dirs.cache];
+}
+
 function viewerCommand(
 	command: "fleet" | "extensions" | "board",
 	target: ReadonlyArray<string>,
 	options: ViewerCommandOptions,
 ): ReadonlyArray<string> {
-	const layout =
-		options.dirs === undefined
-			? []
-			: [
-					"--config-dir",
-					options.dirs.config,
-					"--data-dir",
-					options.dirs.data,
-					"--state-dir",
-					options.dirs.state,
-					"--cache-dir",
-					options.dirs.cache,
-				];
 	return [
 		options.execPath ?? process.execPath,
 		options.entryPath ?? pancodeCliEntryPath(),
 		command,
 		"view",
-		...layout,
+		...layoutArgs(options.dirs),
 		...target,
 		...(options.tapPath === undefined ? [] : ["--dock-taps", options.tapPath]),
 	];
@@ -102,4 +95,60 @@ export function boardViewerCommand(
 		["--watch", selectionPath, ...(options.colorDepth === undefined ? [] : ["--color-depth", options.colorDepth])],
 		options,
 	);
+}
+
+/** The argv a command pane executes: this install's own CLI running one-shot spec file `specPath`. */
+export function paneCommandRunnerArgv(
+	specPath: string,
+	options: Pick<ViewerCommandOptions, "entryPath" | "execPath" | "dirs"> = {},
+): ReadonlyArray<string> {
+	return [
+		options.execPath ?? process.execPath,
+		options.entryPath ?? pancodeCliEntryPath(),
+		"panes",
+		"_run",
+		...layoutArgs(options.dirs),
+		specPath,
+	];
+}
+
+export const PANE_RUN_SPEC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/iu;
+const PANE_RUN_FILE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.record)?\.json$/iu;
+
+const DEFAULT_STALE_SPEC_MAX_AGE_MS = 60_000;
+
+/** Directory holding one-shot command-pane spec files and their companion launch records. */
+export function paneRunSpecsDir(stateDir?: string): string {
+	return join(stateDir ?? pancodeStatePath(), "mux", "runs");
+}
+
+/**
+ * Remove stale UUID spec and launch-record files from `<state>/mux/runs`.
+ * Returns the number of files deleted.
+ */
+export function sweepStalePaneRunSpecs(options: { stateDir?: string; maxAgeMs?: number } = {}): number {
+	const dir = paneRunSpecsDir(options.stateDir);
+	const maxAgeMs = options.maxAgeMs ?? DEFAULT_STALE_SPEC_MAX_AGE_MS;
+	const cutoff = Date.now() - maxAgeMs;
+	let entries: ReadonlyArray<string>;
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		return 0;
+	}
+	let removed = 0;
+	for (const name of entries) {
+		if (!PANE_RUN_FILE_UUID_RE.test(name)) continue;
+		const fullPath = join(dir, name);
+		try {
+			const st = lstatSync(fullPath);
+			if (st.isSymbolicLink() || !st.isFile()) continue;
+			if (st.mtimeMs > cutoff) continue;
+			rmSync(fullPath, { force: true });
+			removed += 1;
+		} catch {
+			// Skip vanished or unreadable entries.
+		}
+	}
+	return removed;
 }

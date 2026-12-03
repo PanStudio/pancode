@@ -226,6 +226,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		containedEffectsSandbox,
 		jobNeedsContainment,
 		shellSandboxPolicy,
+		paneCommandSandboxPolicy,
 		trueYolo,
 	} = createOperatorScopes(reg);
 
@@ -329,6 +330,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		forgetRefusals() {
 			deniedCalls.clear();
 		},
+		paneCommandSandboxPolicy,
 		cancelParkedCall(requestId, reason, cancelOptions) {
 			return cancelParkedCallById(requestId, reason, cancelOptions);
 		},

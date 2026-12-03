@@ -415,6 +415,7 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 					mux,
 					getSettings: () => cells.getCurrentSettings(),
 					getDispatchSnapshot: () => dispatch.snapshot(),
+					resolveCommandSandboxPolicy: (cwd, opts) => toolRegistry.paneCommandSandboxPolicy(cwd, opts),
 					agentRefusal: () => flowUnmediatedAgentRefusal(flowLedger.policy(), null),
 					getCwd: () => process.cwd(),
 				})

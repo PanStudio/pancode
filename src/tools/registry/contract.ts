@@ -761,6 +761,8 @@ export interface ToolRegistry {
 	 * settings reloaded: what decided them may have changed.
 	 */
 	forgetRefusals(): void;
+	/** Resolve the main-session OS sandbox policy for a detached command pane, or refuse when unavailable. */
+	paneCommandSandboxPolicy(cwd: string, options?: { readOnly?: boolean }): MainSandboxPolicy | { refused: string };
 	/**
 	 * Resolve one parked call with a `blocked` verdict carrying `reason`.
 	 * Returns true when the request was found. `denied` marks an answer that

@@ -19,6 +19,7 @@
  */
 
 import type { PancodeSettings } from "../core/config.js";
+import type { MainSandboxPolicy } from "../core/sandbox/main-session.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
@@ -51,6 +52,7 @@ import {
 import { logsViewerCommand } from "../domains/panes/viewer-command.js";
 import { resolveBinary } from "../tools/executables.js";
 import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
+import { createCommandPaneOp } from "./panes-runtime/command-pane.js";
 import {
 	checkOpenNames,
 	createPanesLayoutOperations,
@@ -75,6 +77,11 @@ export interface PanesRuntimeDeps {
 	stateDir?: () => string;
 	/** Newest run whose display feed exists, for the `logs` preset. */
 	newestFeedRunId?: () => string | null;
+	/** Resolve the main-session OS sandbox policy for a detached command pane, or refuse when unavailable. */
+	resolveCommandSandboxPolicy?: (
+		cwd: string,
+		options?: { readOnly?: boolean },
+	) => MainSandboxPolicy | { refused: string };
 }
 
 /** Why there is no pane layer, in the operator's terms. */
@@ -379,6 +386,20 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		return run;
 	};
 
+	const commandPane = createCommandPaneOp({
+		mux: deps.mux,
+		getSettings: deps.getSettings,
+		getCwd: deps.getCwd,
+		...(deps.resolveCommandSandboxPolicy ? { resolveCommandSandboxPolicy: deps.resolveCommandSandboxPolicy } : {}),
+		stateDir,
+		unavailableReason: () => unavailableReason(deps.mux),
+		beginPendingOpen,
+		endPendingOpen: (id) => {
+			pendingOpens.delete(id);
+		},
+		openUtility,
+	});
+
 	const peerOps = createPanesPeerOperations({
 		mux: deps.mux,
 		getSettings: deps.getSettings,
@@ -392,6 +413,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			pendingOpens.delete(id);
 		},
 		openUtility,
+		getExitedCommandSummary: commandPane.getExitedSummary,
 	});
 
 	const docks = async (): Promise<ReadonlyArray<PanesDockReport>> => {
@@ -416,6 +438,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		getYazi: () => yaziController,
 		getWatch: () => watchController,
 		getBoard: () => boardController,
+		getExitedCommandSummary: commandPane.getExitedSummary,
 	});
 
 	return {
@@ -481,6 +504,9 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 					return { status: "refused", reason: "share must be a number between 0.05 and 0.95" };
 				}
 				const requestedView = request.view ?? request.preset;
+				if (request.command !== undefined && (requestedView !== undefined || request.argv !== undefined)) {
+					return { status: "refused", reason: "specify either command or view, not both" };
+				}
 				if (requestedView === "files" || requestedView === "workers" || requestedView === "board") {
 					return await openSingletonDockView(requestedView, request, cwd, {
 						mux: deps.mux,
@@ -511,6 +537,18 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 					validatedName = checked.name;
 				}
 				const appliedShare = request.share !== undefined ? clampPaneShare(request.share) : undefined;
+				if (request.command !== undefined) {
+					return await commandPane.openCommandPane(
+						{ ...request, command: request.command },
+						{
+							cwd,
+							...(validatedName !== undefined ? { name: validatedName } : {}),
+							...(request.where !== undefined ? { where: request.where } : {}),
+							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+							...(appliedShare !== undefined ? { share: appliedShare } : {}),
+						},
+					);
+				}
 				if (requestedView !== undefined) {
 					const presetId = resolvePanesPresetId(requestedView);
 					const preset = presetId === null ? undefined : PANES_PRESETS.find((entry) => entry.id === presetId);

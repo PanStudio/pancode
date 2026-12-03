@@ -15,6 +15,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { createMuxRuntime, type MuxContract } from "./contract.js";
 import type { MuxDetectionResult } from "./detect.js";
 import type { MuxLog } from "./types.js";
+import { sweepStalePaneRunSpecs } from "./viewer-command.js";
 
 export interface MuxDomainOptions {
 	env?: NodeJS.ProcessEnv;
@@ -67,6 +68,7 @@ export function createMuxBundle(
 
 	const extension: DomainExtension = {
 		async start(): Promise<void> {
+			sweepStalePaneRunSpecs();
 			await runtime.start();
 			unsubscribers.push(
 				context.bus.subscribe("config.hot_reloaded", followOutputStyle),
