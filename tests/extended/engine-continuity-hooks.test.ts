@@ -416,6 +416,7 @@ describe("failed mutating tool call holds later mutations in the same response (
 						call("b-ro", "bash", { command: "git status" }),
 						call("sc", "steer", { action: "cancel", run_id: "r1" }),
 						call("mr1", "mcp_gh__:list_resources", {}),
+						call("mr2", "mcp_a__b___:list_resources", {}),
 						call("b-mut", "bash", { command: "git add a.ts && git commit -m fix" }),
 						call("w1", "write", { path: "b.ts", content: "y" }),
 						call("g-mut", "gateway", { op: "call", capability: "git", args: { op: "commit", message: "fix" } }),
@@ -442,6 +443,7 @@ describe("failed mutating tool call holds later mutations in the same response (
 						makeTool("steer"),
 						makeTool("mcp_gh__:read_resource", new Set(["mr0"])),
 						makeTool("mcp_gh__:list_resources"),
+						makeTool("mcp_a__b___:list_resources"),
 						makeTool("mcp_gh__create_pull_request"),
 					],
 				},
@@ -449,7 +451,7 @@ describe("failed mutating tool call holds later mutations in the same response (
 		);
 
 		await run.agent.prompt("apply fix");
-		deepStrictEqual(ran, ["r0", "mr0", "w0", "e1", "r1", "b-ro", "sc", "mr1", "w2"]);
+		deepStrictEqual(ran, ["r0", "mr0", "w0", "e1", "r1", "b-ro", "sc", "mr1", "mr2", "w2"]);
 		const results = new Map(
 			run.agent.state.messages
 				.filter((m) => m.role === "toolResult")
