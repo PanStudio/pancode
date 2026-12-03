@@ -54,6 +54,7 @@ import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-sc
 import {
 	type DispatchAddToCollectiveExecutionSnapshot,
 	type DispatchApplyWinnerExecutionSnapshot,
+	type DispatchDiscardExecutionSnapshot,
 	type DispatchEnvelopeSummary,
 	type DispatchExecutionSnapshot,
 	type DispatchLandExecutionSnapshot,
@@ -81,33 +82,30 @@ function dispatchErrorMessage(err: unknown): string {
 	return message.startsWith("dispatch: ") ? message : `dispatch: ${message}`;
 }
 
-/** `dispatch land`: land a kept task branch the operator approved from its Land card. */
-async function runLandSnapshot(
+/** `dispatch land` / `dispatch discard`: host-side kept-worktree action behind an operator card. */
+async function runWorktreeCardSnapshot(
 	deps: RegisteredDispatchToolDeps,
-	snapshot: DispatchLandExecutionSnapshot,
+	snapshot: DispatchLandExecutionSnapshot | DispatchDiscardExecutionSnapshot,
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
 	// Boot recovery settles a dead run's claim; until then fleet land reads its branch as running.
 	await deps.dispatch.awaitStartupRecovery?.();
-	if (deps.dispatch.landKeptTask === undefined) {
-		return {
-			kind: "error",
-			message: `dispatch: land is unavailable here; the operator can land it with \`pancode fleet land ${snapshot.ref}\``,
-		};
-	}
-	const landing = await deps.dispatch.landKeptTask({
-		ref: snapshot.ref,
-		cwd: snapshot.cwd,
-		...(options?.signal !== undefined ? { signal: options.signal } : {}),
-	});
+	const signal = options?.signal !== undefined ? { signal: options.signal } : {};
+	const land = snapshot.kind === "land";
+	const res = land
+		? await deps.dispatch.landKeptTask({ ref: snapshot.ref, cwd: snapshot.cwd, ...signal })
+		: await deps.dispatch.discardKeptTasks({ refs: snapshot.refs, cwd: snapshot.cwd, ...signal });
+	const refText = land ? snapshot.ref : snapshot.refs.join(", ");
 	const details = {
-		mode: "land",
-		outcome: landing.outcome,
-		...(landing.branch !== undefined ? { branch: landing.branch } : {}),
+		mode: snapshot.kind,
+		outcome: res.outcome,
+		...(res.branch !== undefined ? { branch: res.branch } : {}),
+		...(res.targets !== undefined ? { targets: res.targets } : {}),
 	};
-	return landing.outcome === "refused"
-		? { kind: "error", message: `dispatch: land ${snapshot.ref}: ${landing.detail}`, details }
-		: { kind: "ok", output: `dispatch land ${landing.branch ?? snapshot.ref}: ${landing.detail}.`, details };
+	const label = land ? (res.branch ?? refText) : (res.targets?.join(", ") ?? refText);
+	return res.outcome === "refused" || res.outcome === "partial"
+		? { kind: "error", message: `dispatch: ${snapshot.kind} ${refText}: ${res.detail}`, details }
+		: { kind: "ok", output: `dispatch ${snapshot.kind} ${label}: ${res.detail}.`, details };
 }
 
 /** `dispatch({ collective, ... })`: add one or more tasks to an open collective via a live R3 graph edit. */
@@ -421,6 +419,7 @@ function worktreeConstraintRefusal(
 		constraints === undefined ||
 		(snapshot?.kind !== "apply-winner" &&
 			snapshot?.kind !== "land" &&
+			snapshot?.kind !== "discard" &&
 			!(snapshot?.kind === "dispatch" && snapshot.mode === "compete"))
 	) {
 		return null;
@@ -464,7 +463,7 @@ export async function runDispatchTool(
 		return { kind: "error", message: worktreeRefusal };
 	}
 	if (snapshot?.kind === "list") return listAgentCatalog(deps);
-	if (snapshot?.kind === "land") return runLandSnapshot(deps, snapshot, options);
+	if (snapshot?.kind === "land" || snapshot?.kind === "discard") return runWorktreeCardSnapshot(deps, snapshot, options);
 	if (snapshot?.kind === "playbook") return runPlaybookSnapshot(deps, admissionState, args, snapshot, options);
 	// Gate evidence and compete recovery below must not race the boot's own recovery of the same groups.
 	await deps.dispatch.awaitStartupRecovery?.();

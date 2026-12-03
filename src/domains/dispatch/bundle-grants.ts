@@ -2,11 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { emitApproval } from "../../core/telemetry/approvals.js";
+import { countNoun } from "../../core/views/count-words.js";
 import {
+	discardCompeteResult,
+	discardTaskLandResult,
 	executeTaskLand,
+	firstErrorLine,
 	hostLandRefusal,
 	landCardPin,
 	landCardPinDrift,
+	type PlannedDiscardTarget,
+	planDiscardTarget,
 	planTaskLand,
 	type TaskLandPlan,
 } from "../../tools/task-land.js";
@@ -21,6 +27,7 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createGrantBroker, type GrantRecord, type GrantState } from "./grant-broker.js";
 import { projectGrant } from "./grant-ledger.js";
 import {
+	askDiscardCard,
 	askLandCard,
 	askMergeCard,
 	askRefusedCheckCard,
@@ -34,6 +41,111 @@ import {
 import { dispatchOwnership } from "./ownership.js";
 import { runResultReader } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
+
+type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
+
+/** `dispatch discard` (#78): plan 1..N targets, show one Discard card, re-verify pins, and delete on the host. */
+async function runDiscardKeptTasks(
+	rt: DispatchRuntime,
+	mergeCardQueue: <T>(task: () => Promise<T>) => Promise<T>,
+	input: { refs: ReadonlyArray<string>; cwd: string; signal?: AbortSignal },
+): Promise<DiscardOutcome> {
+	const { getEffectiveSettings, withLiveAutonomy } = rt.core;
+	const refused = (why: string, targets?: ReadonlyArray<string>, hint?: string): DiscardOutcome => ({
+		outcome: "refused",
+		...(targets ? { targets } : {}),
+		detail: `${why}; nothing discarded${hint ? `, and the operator can preview and discard with \`pancode fleet land ${hint} --discard\`` : ""}`,
+	});
+	const operator = rt.options?.operatorAsk;
+	if (!operator?.available()) return refused("no operator is attached to answer a Discard card", undefined, "<run>");
+	if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings())))
+		return refused("contained yolo never waits on a Discard card", undefined, "<run>");
+	const parents = allowedWorktreeParents(getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd);
+	const planAll = (refs: ReadonlyArray<string>): PlannedDiscardTarget[] => {
+		const map = new Map<string, PlannedDiscardTarget>();
+		for (const ref of refs) {
+			const item = planDiscardTarget(input.cwd, ref, parents);
+			if (!map.has(`${item.kind}:${item.label}`)) map.set(`${item.kind}:${item.label}`, item);
+		}
+		return [...map.values()];
+	};
+	let planned: PlannedDiscardTarget[];
+	try {
+		planned = planAll(input.refs);
+	} catch (err) {
+		return refused(firstErrorLine(err));
+	}
+	const targets = planned.map((i) => i.label);
+	const hintOf = (i: PlannedDiscardTarget | undefined) => (i?.kind === "task" ? i.plan.runId : i?.label);
+	const entries = planned.map((i) => ({
+		label: i.label,
+		detail:
+			i.kind === "compete"
+				? `compete group (${countNoun(i.plan.branches.length, "branch", "branches")}, commits archived under refs/pancode/compete/)`
+				: `${countNoun(i.plan.commitCount, "commit")}${i.plan.alreadyLanded ? ` (already on ${i.plan.destination})` : ` not on ${i.plan.destination}`}, ${i.plan.changed}${i.plan.uncommitted + i.plan.leftOut.size > 0 ? `, ${i.plan.uncommitted + i.plan.leftOut.size} uncommitted` : ""}`,
+		...(i.kind === "task" && i.ignoredPaths.length > 0
+			? {
+					ignored: `${countNoun(i.ignoredPaths.length, "gitignored path")} (${i.ignoredPaths.slice(0, 3).join(", ")}${i.ignoredPaths.length > 3 ? ", …" : ""})`,
+				}
+			: {}),
+	}));
+	let card: MergeCardOutcome;
+	try {
+		card = await mergeCardQueue(() =>
+			askDiscardCard({ ask: operator.ask, ...(input.signal ? { signal: input.signal } : {}) }, { entries }),
+		);
+	} catch (err) {
+		reportDispatchDiagnostic(`discard card for ${targets.join(", ")}`, err);
+		return refused("the Discard card could not be shown", targets, hintOf(planned[0]));
+	}
+	if (card.choice !== "discard")
+		return {
+			outcome: "kept",
+			targets,
+			detail: `the operator kept ${targets.join(", ")} (${mergeCardCauseNote(card.cause)}); nothing discarded`,
+		};
+	let replanned: PlannedDiscardTarget[];
+	try {
+		replanned = planAll(planned.map((i) => i.ref));
+	} catch (err) {
+		return refused(`the operator chose Delete, but ${firstErrorLine(err)}`, targets, hintOf(planned[0]));
+	}
+	for (const [idx, shown] of planned.entries()) {
+		const fresh = replanned[idx];
+		if (!fresh || fresh.kind !== shown.kind || fresh.label !== shown.label || fresh.pin !== shown.pin) {
+			const moved =
+				fresh?.kind === "task" && shown.kind === "task" && fresh.label === shown.label && fresh.plan.tip !== shown.plan.tip;
+			const why = moved
+				? `${shown.label} moved while the card was open (${shown.plan.tip.slice(0, 9)} -> ${fresh.plan.tip.slice(0, 9)})`
+				: `${shown.label} changed while the card was open`;
+			return refused(`the operator chose Delete, but ${why}`, targets, hintOf(shown));
+		}
+	}
+	const summaries: string[] = [];
+	const done: string[] = [];
+	for (const [idx, item] of replanned.entries()) {
+		const res = item.kind === "task" ? discardTaskLandResult(item.plan) : await discardCompeteResult(item.plan);
+		if (res.ok) {
+			summaries.push(res.summary);
+			done.push(item.label);
+			continue;
+		}
+		if (done.length === 0 && !res.partial)
+			return refused(`the operator chose Delete, but ${res.reason}`, targets, hintOf(item));
+		const rest = replanned.slice(idx + 1).map((i) => i.label);
+		const left = rest.length > 0 ? `; left ${rest.join(", ")} untouched` : "";
+		const head =
+			done.length > 0
+				? `the operator chose Delete; discarded ${done.join(", ")} (${summaries.join("; ")}), then failed on ${item.label}: ${res.reason}`
+				: `the operator chose Delete, but ${item.label} only partially deleted: ${res.reason}`;
+		return {
+			outcome: "partial",
+			targets: done.length > 0 ? done : [item.label],
+			detail: `${head}${left}; preview remaining targets with \`pancode fleet land ${hintOf(item)} --discard\``,
+		};
+	}
+	return { outcome: "discarded", targets, detail: summaries.join("; ") };
+}
 
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
@@ -513,6 +625,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		askWithheldMerge,
 		crossProcessFleet,
 		disposeGrants,
+		discardKeptTasks: (input: Parameters<typeof runDiscardKeptTasks>[2]) =>
+			runDiscardKeptTasks(rt, mergeCardQueue, input),
 		dropAdoptedAsks,
 		foreignAskOwner,
 		grantAttended,

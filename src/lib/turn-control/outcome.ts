@@ -118,6 +118,7 @@ export function dispatchKeysFromArgs(
 		args.from_scout !== undefined ||
 		args.apply_winner !== undefined ||
 		args.land !== undefined ||
+		args.discard !== undefined ||
 		(args.review !== undefined && args.review !== false)
 	)
 		return [];
