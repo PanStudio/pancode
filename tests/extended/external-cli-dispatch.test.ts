@@ -826,7 +826,15 @@ test("a tool-runtime worker in the current checkout keeps the checkout delta on 
 			abort() {},
 			promise: Promise.resolve({ exitCode: 0, signal: null }),
 			events: (async function* () {
+				yield {
+					type: "tool_execution_start",
+					toolCallId: "b1",
+					toolName: "bash",
+					args: { command: "echo edited > changed.txt" },
+				};
 				writeFileSync(join(root, "changed.txt"), "edited by worker");
+				yield { type: "tool_execution_end", toolCallId: "b1", toolName: "bash", isError: false };
+				yield { type: "pancode_tool_finish", payload: { tool: "bash", toolCallId: "b1", outcome: "ok", durationMs: 1 } };
 				const content = JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] });
 				yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content } };
 				yield { type: "agent_end" };

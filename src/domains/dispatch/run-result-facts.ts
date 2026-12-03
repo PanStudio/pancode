@@ -27,6 +27,7 @@ import { readRunRecord } from "../telemetry/run-record.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
 import { readRunFeed } from "./run-feed.js";
+import { cloneValidationGrounding } from "./validation-grounding.js";
 import { landedMergeText } from "./workspace-mutation.js";
 
 export type RunResultContract = "pass" | "fail" | "not-reached" | "unmeasured";
@@ -582,15 +583,7 @@ function sealedChecks(run: SettledRun): Sealed {
 					? "unmeasured"
 					: { ...contract, kind: contractKindOf(contract.sourceId) ?? null },
 		responseSchema: settled.quality ? { ...settled.quality.responseSchema } : null,
-		validationGrounding: settled.validationGrounding
-			? {
-					...settled.validationGrounding,
-					ungrounded: [...settled.validationGrounding.ungrounded],
-					...(settled.validationGrounding.staleEditedPaths
-						? { staleEditedPaths: [...settled.validationGrounding.staleEditedPaths] }
-						: {}),
-				}
-			: null,
+		validationGrounding: settled.validationGrounding ? cloneValidationGrounding(settled.validationGrounding) : null,
 	};
 }
 

@@ -120,7 +120,7 @@ test("transient Fleet band handles 4-worker overflow, watch-pane collapse, loops
 	const fixture = footerState().dispatchRows[0];
 	ok(fixture);
 	const rows = [
-		{ ...fixture, runId: "r1", agentId: "worker-1", elapsedMs: 12_000 },
+		{ ...fixture, runId: "r1", agentId: "worker-1", elapsedMs: 11 * 60_000 + 54_000 },
 		{ ...fixture, runId: "r2", agentId: "worker-2", elapsedMs: 9_000 },
 		{ ...fixture, runId: "r3", agentId: "worker-3", elapsedMs: 5_000 },
 		{ ...fixture, runId: "r4", agentId: "worker-4", elapsedMs: 2_000 },
@@ -157,7 +157,8 @@ test("transient Fleet band handles 4-worker overflow, watch-pane collapse, loops
 		const rendered = band.render(96).map(stripTerminalSequences);
 		strictEqual(rendered.length, 5);
 		match(rendered[0] ?? "", /^Fleet ─+ ● 4 running · Loop 3\/10 .* Alt\+W detail ─$/u);
-		// Item 22: worker rows at >= 80 cols append `· <task brief>` when >= 16 cols remain after phase.
+		// Item 22: worker rows at >= 80 cols append `· <task brief>` when >= 16 cols remain after phase; item 269 keeps 6-char durations intact.
+		match(rendered[1] ?? "", /11m54s/u);
 		match(rendered[1] ?? "", /· /u);
 		match(rendered[4] ?? "", /^\s+\+1 more running · worker-4/u);
 		for (const line of rendered) ok(visibleWidth(line) <= 96);

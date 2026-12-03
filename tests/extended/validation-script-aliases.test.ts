@@ -213,9 +213,12 @@ it("grounds a verify-only run's claim by its check id or resolved command, and n
 			return groundClaimedValidations({
 				contractKind: "mutation-report",
 				output: JSON.stringify({ validations: [{ name, passed: true, evidence }] }),
-				executedCommands: new Set(["tool:verify"]),
+				executedCommands: freshness.verificationCommands,
 				verifyRuns: freshness.verifyRuns,
 				...(freshness.staleVerifyRuns !== undefined ? { staleVerifyRuns: freshness.staleVerifyRuns } : {}),
+				...(freshness.staleVerificationCommands !== undefined
+					? { staleCommands: freshness.staleVerificationCommands }
+					: {}),
 				executedCheckingCalls: 1,
 			});
 		};
@@ -227,6 +230,7 @@ it("grounds a verify-only run's claim by its check id or resolved command, and n
 		const stale = bt9("test check (python3 -m unittest, after change)", "verify check 'python-unittest'");
 		deepStrictEqual([stale?.grounded, stale?.basis, stale?.staleEditedPaths], [0, "stale-after-edit", ["later.py"]]);
 		ok(stale && describeUngroundedValidations(stale).includes("passed before an edit to later.py; rerun it"));
+		deepStrictEqual(bt9("verify", "exit 0")?.basis, "stale-after-edit");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
