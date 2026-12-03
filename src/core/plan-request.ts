@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Only a request for a plan arms (287): plan-only, "plan" leading a clause or after please/you/let's/to/then/first/and,
-// or the object of a request verb; never an identifier, a path, an approval or a reference to an agreed plan.
+// Only a request for a plan arms (287); a false arm contradicts the operator, a miss only loses the card. Linear.
 const PLAN_REQUEST =
-	/\bplan-only\b|(?:(?:^|\n|[.!?;:]\s)\s*|\b(?:please|you|let['’]s|to|then|first|and)[\s,]+|\b(?:make|write|draft|give|propose|outline|need|want|create|come up with|what['’]s)\s+(?:(?:up|out|me|us)\s+)?(?:(?:an?|the|this|that|your|my|our)\s+)?(?:[\w-]+\s+)?)plan(?:ning)?(?![\w'’-]|[./\\]\w|:?\s+(?:approved|ok|okay|lgtm|is|looks|sounds)\b)/iu;
+	/(?:^\s*|\n[^\S\n]*|[.!?;:]\s+|\b(?:please|you|we|let['’]s|to(?<!\b(?:according|stick|back)\s+to)|then|first(?<!\b(?:the|your|my|our)\s+first)|and|(?:just|only)(?:\s+(?:an?|the))?)[\s,]+(?!plans?\s+to\b)|\b(?:make|write|draft|give|show|prepare|sketch|propose|outline|need|want|like|create|come up with|put together|lay out|what['’]s)\s+(?:(?:up|out|me|us)\s+)?(?:(?:an?|the|this|that|your|my|our)\s+)?(?:[\w-]+\s+){0,2}|(?=plan[ -]only\b))plan(?<!\b(?:not?|don['’]t|never|without)\s+(?:[\w']+\s+){0,2}plan)(?:s|ning)?(?:[ -]only(?=\s*(?:[.,;:!?]|$))|(?![\w'’-]|[./\\]\w|[:,]?\s+(?:approved|accepted|confirmed|ok|okay|lgtm|good|fine|is|looks?|sounds|seems|works|not|done|[b-z]|v?\d+|table|module|field|column|tests?)\b))/iu;
 const DISCUSSION_REQUEST =
 	/^\s*(?:(?:let['’]s|let us|please|(?:can|could|would) (?:we|you)|i want to)\s+)?discuss\b|^\s*(?:(?:this is|for|just|only|continue the)\s+)?discussion\b|^\s*.{0,100}\b(?:me|i(?:['’]m| am))\s+sharing\b/iu;
 const LONG_MESSAGE_CHARS = 4_000;

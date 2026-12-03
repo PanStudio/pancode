@@ -205,13 +205,8 @@ export function parallelPartsCount(input: MiddlewareHookInput): number {
 	if (input.metadata?.turnStepPolicy === true) return 0;
 	if ((metadataNumber(input, "pendingSkillRequests") ?? 0) > 0) return 0;
 	const text = requestProse(input.text ?? "");
-	if (
-		isPlanOnlyRequest(text) ||
-		forbidsFileWrites(text) ||
-		(turnCanCallTool(input, ToolNames.AskUser) &&
-			isPlanRequest(operatorPlanRequestText(input.text ?? "", input.metadata?.promptChars)))
-	)
-		return 0;
+	if (isPlanOnlyRequest(text) || forbidsFileWrites(text)) return 0;
+	if (isPlanRequest(operatorPlanRequestText(input.text ?? "", input.metadata?.promptChars))) return 0;
 	if (turnCapabilities(input)?.has(ToolNames.Dispatch) !== true || NO_DELEGATION.test(text)) return 0;
 	const parts = enumeratedParts(text);
 	const substantive = parts.filter((part) => words(part) >= PART_MIN_WORDS);

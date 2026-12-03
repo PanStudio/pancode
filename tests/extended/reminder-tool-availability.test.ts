@@ -544,8 +544,8 @@ describe("reminders gate on the turn's callable tools", () => {
 		ok(afterWrite("error").some((e) => e.kind === "inject_reminder" && e.message.includes("Before the first edit")));
 	});
 
-	it("an armed plan-close drops only the turn-plan parallel note, and an approval or a path does not arm it (287)", () => {
-		const names = surface(ToolNames.Dispatch, ToolNames.AskUser, ToolNames.Edit, ToolNames.CodeNav);
+	it("a plan request drops only the turn-plan parallel note without ask_user too, and an approval or a path does not (287)", () => {
+		const names = surface(ToolNames.Dispatch, ToolNames.Edit, ToolNames.CodeNav);
 		const notes = (text: string) =>
 			turnPlan()
 				.evaluate({ hook: "turn_start", text, metadata: { conversationMessages: 0, activeCapabilityNames: names } })
