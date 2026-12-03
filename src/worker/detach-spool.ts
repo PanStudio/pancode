@@ -108,9 +108,7 @@ function writeAll(fd: number, text: string): void {
 function ignoreFailure(fn: () => void): void {
 	try {
 		fn();
-	} catch {
-		// Expected during concurrent spool removal, closed fds, or an already-exited process.
-	}
+	} catch {}
 }
 
 function touchMtime(path: string, at: Date | number = new Date()): void {
@@ -138,15 +136,12 @@ function writeMetaAtomic(metaPath: string, meta: SpoolMeta): void {
 function readMeta(metaPath: string): SpoolMeta | null {
 	try {
 		const p = withFd(metaPath, fsConstants.O_RDONLY, (fd) => JSON.parse(readFileSync(fd, "utf8"))) as Partial<SpoolMeta>;
-		if (
-			typeof p.runId !== "string" ||
-			typeof p.tokenSha256 !== "string" ||
-			typeof p.pid !== "number" ||
-			(p.state !== "running" && p.state !== "exited")
-		) {
-			return null;
-		}
-		return p as SpoolMeta;
+		return typeof p.runId === "string" &&
+			typeof p.tokenSha256 === "string" &&
+			typeof p.pid === "number" &&
+			(p.state === "running" || p.state === "exited")
+			? (p as SpoolMeta)
+			: null;
 	} catch {
 		return null;
 	}
@@ -166,9 +161,7 @@ function createLineTail(path: string, onLine: (line: string) => void): (flushEnd
 				const buf = Buffer.allocUnsafe(size - offset);
 				return buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
 			});
-		} catch {
-			chunk = null;
-		}
+		} catch {}
 		if (chunk !== null && chunk.length > 0) {
 			offset += chunk.length;
 			const parts = (remainder + decoder.write(chunk)).split("\n");
@@ -193,12 +186,6 @@ function targetAlive(target: number): boolean {
 	}
 }
 
-function tokensMatch(token: string, expectedSha256: string): boolean {
-	const actual = Buffer.from(sha256Hex(token), "utf8");
-	const expected = Buffer.from(expectedSha256, "utf8");
-	return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
 function parseJsonObject(line: string): Record<string, unknown> | null {
 	try {
 		const parsed = JSON.parse(line);
@@ -208,7 +195,6 @@ function parseJsonObject(line: string): Record<string, unknown> | null {
 	}
 }
 
-/** Open a per-run remote spool directory for a detachable worker. */
 export function openWorkerDetachSpool(opts: {
 	runId: string;
 	token: string;
@@ -233,7 +219,6 @@ export function openWorkerDetachSpool(opts: {
 	};
 	writeMetaAtomic(paths.meta, meta);
 
-	let broken = false;
 	let lastInboxMtimeMs = 0;
 	let lastAttachLiveAt = Number.NEGATIVE_INFINITY;
 	let inboxTimer: ReturnType<typeof setInterval> | null = null;
@@ -243,29 +228,27 @@ export function openWorkerDetachSpool(opts: {
 		stderrFd = null;
 	};
 	const appendStderr = (text: string): void => {
-		if (broken || stderrFd === null || text.length === 0) return;
 		const fd = stderrFd;
-		ignoreFailure(() => writeAll(fd, text));
+		if (fd !== null && text.length > 0) ignoreFailure(() => writeAll(fd, text));
 	};
 
 	return {
 		dir: paths.dir,
 		appendBulk(line: string): void {
-			if (broken || bulkFd === null) return;
+			if (bulkFd === null) return;
 			try {
 				writeAll(bulkFd, line);
 			} catch (error) {
 				appendStderr(
 					`[worker] detach spool bulk write failed: ${error instanceof Error ? error.message : String(error)}\n`,
 				);
-				broken = true;
 				closeFds();
 				opts.onSpoolError?.(error, paths.dir);
 			}
 		},
 		appendStderr,
 		touchHeartbeat(): void {
-			if (!broken) touchMtime(paths.meta);
+			if (bulkFd !== null) touchMtime(paths.meta);
 		},
 		isAttachLive(): boolean {
 			try {
@@ -281,23 +264,14 @@ export function openWorkerDetachSpool(opts: {
 		},
 		startInboxTail(onLine: (line: string) => void): void {
 			if (inboxTimer !== null) return;
-			const poll = createLineTail(paths.inbox, onLine);
-			inboxTimer = setInterval(() => poll(), TAIL_POLL_MS);
-			inboxTimer.unref?.();
+			inboxTimer = setInterval(createLineTail(paths.inbox, onLine), TAIL_POLL_MS).unref();
 		},
 		finish(exitCode: number, keepForAttach: boolean): void {
-			if (inboxTimer !== null) {
-				clearInterval(inboxTimer);
-				inboxTimer = null;
-			}
+			clearInterval(inboxTimer ?? undefined);
+			inboxTimer = null;
 			closeFds();
-			if (!keepForAttach) {
-				rmSync(paths.dir, { recursive: true, force: true });
-				return;
-			}
-			meta.state = "exited";
-			meta.exitCode = exitCode;
-			writeMetaAtomic(paths.meta, meta);
+			if (keepForAttach) writeMetaAtomic(paths.meta, { ...meta, state: "exited", exitCode });
+			else rmSync(paths.dir, { recursive: true, force: true });
 		},
 		async waitForAttachOrExpire(waitMs: number, signal?: AbortSignal): Promise<void> {
 			const deadline = performance.now() + Math.max(0, waitMs);
@@ -354,24 +328,31 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		// Missing, non-directory, or foreign-owned spool falls through to refuse below.
 	}
 	if (meta === null) return refuse(`no spool found for run '${runId}'`);
-	if (!tokensMatch(token, meta.tokenSha256)) return refuse("invalid token");
+	const actualToken = Buffer.from(sha256Hex(token), "utf8");
+	const expectedToken = Buffer.from(meta.tokenSha256, "utf8");
+	if (actualToken.length !== expectedToken.length || !timingSafeEqual(actualToken, expectedToken)) {
+		return refuse("invalid token");
+	}
 
 	const inboxFd = openSync(paths.inbox, APPEND_FLAGS, 0o600);
 	touchMtime(paths.inbox);
 	let stdinClosed = false;
 	let acked = false;
-	const ackGate: { resolve: (() => void) | null } = { resolve: null };
+	let resolveAck = (): void => {};
+	const ackPromise = new Promise<void>((r) => {
+		resolveAck = r;
+	});
 	void (async () => {
 		for await (const line of lines) {
 			if (parseJsonObject(line)?.type === "attach_ack") {
 				acked = true;
-				ackGate.resolve?.();
+				resolveAck();
 				continue;
 			}
 			ignoreFailure(() => writeAll(inboxFd, `${line}\n`));
 		}
 		stdinClosed = true;
-		ackGate.resolve?.();
+		resolveAck();
 	})();
 
 	let seenSeq = 0;
@@ -401,8 +382,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 		}
 	};
 	emitIfWorkerFresh();
-	const hb = setInterval(emitIfWorkerFresh, ATTACH_HEARTBEAT_MS);
-	hb.unref?.();
+	const hb = setInterval(emitIfWorkerFresh, ATTACH_HEARTBEAT_MS).unref();
 
 	const finish = async (code: number, message?: string): Promise<number> => {
 		drainBulk(true);
@@ -421,9 +401,7 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 				const exitCode = latest.exitCode ?? 1;
 				await finish(exitCode);
 				process.stderr.write(`${WORKER_DETACH_EXITED_MARKER}${exitCode}\n`);
-				if (!acked && !stdinClosed) {
-					await Promise.race([new Promise<void>((r) => (ackGate.resolve = r)), sleep(2_000)]);
-				}
+				if (!acked && !stdinClosed) await Promise.race([ackPromise, sleep(2_000)]);
 				if (acked) rmSync(paths.dir, { recursive: true, force: true });
 				return exitCode;
 			}
@@ -455,7 +433,7 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 	const first = await rl[Symbol.asyncIterator]().next();
 	rl.close();
 	const parsed = first.done ? null : parseJsonObject(first.value);
-	const runId = parsed && typeof parsed.runId === "string" && DETACH_RUN_ID_RE.test(parsed.runId) ? parsed.runId : null;
+	const runId = typeof parsed?.runId === "string" && DETACH_RUN_ID_RE.test(parsed.runId) ? parsed.runId : null;
 	const pid = validWorkerProcessId(parsed?.pid);
 	const pgid = parsed?.processGroupId == null ? null : validWorkerProcessId(parsed.processGroupId);
 	if (parsed?.type !== "reap" || runId === null || pid === null || (parsed.processGroupId != null && pgid === null)) {

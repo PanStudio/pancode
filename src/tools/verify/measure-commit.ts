@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -43,44 +43,17 @@ import { diskWorktreeParent } from "../worktree-root.js";
 import { type DeclaredCheck, pathsNamedByCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { type MeasureDeclaredCheckOutcome, measureDeclaredCheck, validateMeasureMetric } from "./measure.js";
 
-const SCORER_TOOLING_DIRS = new Set([
-	"test",
-	"tests",
-	"__tests__",
-	"specs",
-	"fixtures",
-	"testdata",
-	"__fixtures__",
-	"__mocks__",
-	"__snapshots__",
-	"e2e",
-	"cypress",
-]);
+const SCORER_TOOLING_DIR_RE =
+	/^(?:tests?|__tests__|specs|fixtures|testdata|__fixtures__|__mocks__|__snapshots__|e2e|cypress)$/iu;
 
 /** Non-dotfile tooling/config filenames restored from baseline (all dot-prefixed segments match separately). */
 const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 	/^(?:vite|vitest|jest|webpack|rollup|babel|eslint|prettier|postcss|tailwind|playwright|cypress|karma|svelte|astro|next|nuxt|tsup|esbuild)\.config\.[^/]+$/u,
-	/^vitest\.workspace\.[^/]+$/u,
 	/^(?:vitest|jest|mocha|playwright|cypress|karma|test|tests)\.setup\.[^/]+$/u,
-	/^setupTests\.[^/]+$/u,
-	/^karma\.conf\.[^/]+$/u,
-	/\.snap$/u,
-	/\.pth$/u,
-	/^test[^/]*\.py$/u,
-	/^package\.json$/u,
-	/^tsconfig(?:\.[^/]+)?\.json$/u,
-	/^biome\.jsonc?$/u,
-	/^bunfig\.toml$/u,
-	/^mocha\.opts$/u,
-	/^pytest\.(?:ini|toml)$/u,
-	/^conftest\.py$/u,
-	/^noxfile\.py$/u,
-	/^setup\.cfg$/u,
-	/^tox\.ini$/u,
-	/^pyproject\.toml$/u,
-	/^(?:GNUm|m|M)akefile$/u,
+	/^(?:vitest\.workspace|setupTests|karma\.conf)\.[^/]+$/u,
+	/^(?:package\.json|tsconfig(?:\.[^/]+)?\.json|biome\.jsonc?|bunfig\.toml|mocha\.opts|pytest\.(?:ini|toml)|conftest\.py|noxfile\.py|setup\.cfg|tox\.ini|pyproject\.toml)$/u,
+	/^(?:(?:GNUm|m|M)akefile|[Jj]ustfile|test[^/]*\.py)$|\.(?:snap|pth)$/u,
 	/^rakefile(?:\.rb)?$/iu,
-	/^[Jj]ustfile$/u,
 ];
 
 /** Above Node's 1 MiB execFile default so a large `--name-status` diff does not ENOBUFS and fail closed on an honest candidate. */
@@ -90,21 +63,18 @@ const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
 async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
 	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
-	if (segments.some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..")) return true;
-	const base = posix.basename(rel);
+	if (segments.some((seg) => seg.startsWith("."))) return true;
+	const base = segments.at(-1) ?? "";
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		const seg = (segments[i] ?? "").toLowerCase();
-		if (SCORER_TOOLING_DIRS.has(seg)) return true;
-		if (seg === "rakelib" && base.endsWith(".rake")) return true;
+		if (SCORER_TOOLING_DIR_RE.test(seg) || (seg === "rakelib" && base.endsWith(".rake"))) return true;
 		if (seg === "spec" && (i === 0 || (await isPackageRoot(segments.slice(0, i).join("/"))))) return true;
 	}
-	if (
+	if (SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base))) return true;
+	return (
 		/^[^/]+\.setup\.[^/]+$/u.test(base) &&
 		(segments.length === 1 || (await isPackageRoot(segments.slice(0, -1).join("/"))))
-	) {
-		return true;
-	}
-	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
+	);
 }
 
 async function toolingOverlayForCommit(
@@ -142,8 +112,7 @@ async function toolingOverlayForCommit(
 			const status = tokens[i] ?? "";
 			const rel = tokens[i + 1] ?? "";
 			if (status.length === 0 || rel.length === 0 || !(await isScorerToolingPath(rel, isPackageRoot))) continue;
-			if (status === "A") removeFiles.push(rel);
-			else restorePaths.push(rel);
+			(status === "A" ? removeFiles : restorePaths).push(rel);
 		}
 		return { ok: true, restorePaths, removeFiles };
 	} catch (error) {
@@ -182,7 +151,7 @@ function resolveCheckOwnPaths(
 	if (execCwd instanceof Error) return { ok: false, reason: execCwd.message };
 	const relCwd = toPosixPath(relative(canonicalRoot, execCwd));
 	const candidates = pathsNamedByCheck(check, canonicalRoot);
-	const cwdCheck = relCwd.length > 0 && relCwd !== "." && !relativePathEscapes(relCwd) ? [relCwd] : [];
+	const cwdCheck = relCwd.length > 0 && relCwd !== "." ? [relCwd] : [];
 	const inBaseline = pathsPresentInCommit(canonicalRoot, baseline, candidates);
 	if (!inBaseline.ok) return inBaseline;
 	const inCommit = pathsPresentInCommit(canonicalRoot, commit, [...candidates, ...cwdCheck]);
@@ -206,7 +175,6 @@ function remapCheckCommand(
 ): string[] | undefined {
 	let changed = false;
 	const move = (value: string): string => {
-		if (!isAbsolute(value)) return value;
 		const rel = relative(canonicalRoot, resolve(value));
 		if (rel.length === 0 || relativePathEscapes(rel)) return value;
 		const segments = toPosixPath(rel).split("/");
@@ -217,11 +185,8 @@ function remapCheckCommand(
 	const remapped = command.map((arg) => {
 		if (isAbsolute(arg)) return move(arg);
 		const eq = arg.indexOf("=");
-		if (eq >= 0) {
-			const value = arg.slice(eq + 1);
-			if (isAbsolute(value)) return `${arg.slice(0, eq + 1)}${move(value)}`;
-		}
-		return arg;
+		const value = eq >= 0 ? arg.slice(eq + 1) : "";
+		return eq >= 0 && isAbsolute(value) ? `${arg.slice(0, eq + 1)}${move(value)}` : arg;
 	});
 	return changed ? remapped : undefined;
 }
@@ -232,37 +197,27 @@ async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string):
 	} catch {
 		// Fall back to direct removal then retry targeted deregistration on the now-missing path; never run a global prune.
 		await rm(checkoutPath, { recursive: true, force: true });
-		try {
-			await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
-		} catch {
-			// Best-effort cleanup; preserve the caller's measurement outcome.
-		}
+		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]).catch(() => undefined);
 	}
 }
 
 const HOST_TAG = sha256Hex(hostname()).slice(0, 8);
+const STALE_MEASURE_RE = new RegExp(`^measure-h${HOST_TAG}-p(\\d+)-`, "u");
 
 function isStaleMeasureName(name: string): boolean {
-	const match = /^measure-h([0-9a-f]{8})-p(\d+)-/u.exec(name);
-	if (match === null || match[1] !== HOST_TAG) return false;
-	const ownerPid = Number.parseInt(match[2] as string, 10);
-	return ownerPid !== process.pid && !processAlive(ownerPid);
+	const ownerPid = Number.parseInt(STALE_MEASURE_RE.exec(name)?.[1] ?? "", 10);
+	return Number.isSafeInteger(ownerPid) && ownerPid !== process.pid && !processAlive(ownerPid);
 }
 
 /** Remove stale `measure-*` scratch checkouts and prunable registrations left behind by dead processes on this host. */
 async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
-	let entries: string[];
 	try {
-		entries = readdirSync(parent);
-	} catch {
-		return;
-	}
-	for (const name of entries) {
-		if (!isStaleMeasureName(name)) continue;
-		const target = join(parent, name);
-		if (!isCanonicalWorktreePathInside(parent, target)) continue;
-		await removeCleanCheckout(canonicalRoot, target);
-	}
+		for (const name of readdirSync(parent)) {
+			if (!isStaleMeasureName(name)) continue;
+			const target = join(parent, name);
+			if (isCanonicalWorktreePathInside(parent, target)) await removeCleanCheckout(canonicalRoot, target);
+		}
+	} catch {}
 	try {
 		const canonicalParent = realpathSync(parent);
 		const porcelain = await gitAsync(canonicalRoot, ["worktree", "list", "--porcelain"]);
@@ -272,22 +227,14 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 			if (pathLine === undefined || !lines.some((line) => line === "prunable" || line.startsWith("prunable "))) continue;
 			const worktreePath = pathLine.slice("worktree ".length);
 			if (!isStaleMeasureName(basename(worktreePath))) continue;
-			let entryParent: string;
 			try {
-				entryParent = realpathSync(dirname(worktreePath));
-			} catch {
-				continue;
-			}
-			if (entryParent !== canonicalParent) continue;
-			try {
+				if (realpathSync(dirname(worktreePath)) !== canonicalParent) continue;
 				await gitAsync(canonicalRoot, ["worktree", "remove", "--force", worktreePath]);
 			} catch {
 				// Best-effort deregistration of one stale scratch worktree; never run a global prune.
 			}
 		}
-	} catch {
-		// Best-effort sweep of prunable scratch registrations.
-	}
+	} catch {}
 }
 
 /**
@@ -304,12 +251,7 @@ export async function withCleanCommitCheckout<T>(
 		restorePaths?: ReadonlyArray<string>;
 		removeFiles?: ReadonlyArray<string>;
 	},
-	fn: (checkout: {
-		canonicalRoot: string;
-		path: string;
-		shellSandbox?: MainSandboxPolicy;
-		env?: Record<string, string>;
-	}) => Promise<T>,
+	fn: (checkout: { path: string; shellSandbox?: MainSandboxPolicy; env?: Record<string, string> }) => Promise<T>,
 ): Promise<T> {
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
@@ -319,9 +261,6 @@ export async function withCleanCommitCheckout<T>(
 		parent,
 		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
 	);
-	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
-		throw new Error("measurement checkout path escapes worktree root");
-	}
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
@@ -358,7 +297,6 @@ export async function withCleanCommitCheckout<T>(
 					};
 		const env = sharedDeps.sharedVenv ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : undefined;
 		return await fn({
-			canonicalRoot,
 			path: checkoutPath,
 			...(shellSandbox !== undefined ? { shellSandbox } : {}),
 			...(env !== undefined ? { env } : {}),
@@ -406,7 +344,7 @@ export async function measureCommitInCleanCheckout(options: {
 			removeFiles: overlay.removeFiles,
 		},
 		async (checkout) => {
-			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
+			const execCommand = remapCheckCommand(canonicalRoot, checkout.path, check.command);
 			return await measureDeclaredCheck({
 				cwd: checkout.path,
 				check,
