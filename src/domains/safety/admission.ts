@@ -282,12 +282,11 @@ export type AdmissionDisposition =
 
 /**
  * The scope a worker inherits with the operator's yolo (#407): no scratch
- * roots of its own and no yolo script sandbox, because its dispatch scope and
- * its OS sandbox already bound where it writes.
+ * roots of its own, because its dispatch scope and its OS sandbox already
+ * bound where it writes.
  */
 const WORKER_YOLO_SCOPE: OperatorYoloScope = Object.freeze({
 	scratchRoots: [],
-	scriptSandbox: "unsandboxed",
 	worker: true,
 });
 

@@ -138,10 +138,7 @@ A name that may point at something else is not read as that CLI, so the line
 stays contained: a relative path such as `./sbatch`, a name the line defines
 as an alias or function, or any name on a line that sets `PATH` or a
 variable that makes a program load other code (`LD_PRELOAD`, `NODE_OPTIONS`,
-`PYTHONPATH`, `GIT_SSH_COMMAND` and the like). Under
-`safety.sandbox: required` at unconfined yolo, an outward command leaves the
-sandbox only in the narrow cases described in
-[Make the sandbox stricter or looser](#make-the-sandbox-stricter-or-looser).
+`PYTHONPATH`, `GIT_SSH_COMMAND` and the like).
 
 When a contained command fails because of the sandbox, PanCode can rerun it
 with `unsandboxed: true` and an `unsandboxed_reason` saying what the sandbox
@@ -204,13 +201,7 @@ Once a question lapses with no key pressed since, later questions wait at most
 
 - `auto` (the default): use the sandbox when the host has one.
 - `required`: workers' commands are refused on a host without a sandbox, and a
-  partial sandbox counts as none. At
-  unconfined yolo, every command `default` would contain, and every script,
-  runs in the sandbox, and `unsandboxed: true` is refused. An outward command
-  then leaves the sandbox only as one literal command whose options are all
-  on that CLI's short list; `scp`, `glab`, `aws`, `gcloud`, `terraform`,
-  `srun`, `salloc` and `flux` stay inside on every line, without the
-  credentials the sandbox hides. The main session at
+  partial sandbox counts as none. The main session at
   `default` still runs uncontained, with the approval rails, on a host without
   a sandbox.
 - `off`: never sandbox. More commands then ask first.
