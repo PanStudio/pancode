@@ -3,7 +3,7 @@
 import { evaluateSkillToolSurface } from "../core/skill-activation.js";
 import { type TelemetryContext, telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
 import { ToolNames } from "../core/tool-names.js";
-import { turnAllowsTool } from "../core/turn-constraints.js";
+import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
 import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
@@ -347,6 +347,27 @@ async function approveExternalReadRoots(
 	return { permitted, rejectedExternal, approvedExternal };
 }
 
+function worktreeConstraintRefusal(
+	snapshot: ReturnType<DispatchAdmissionState["trustedExecutionSnapshots"]["get"]>,
+	constraints: ToolInvokeOptions["turnConstraints"],
+): string | null {
+	if (
+		constraints === undefined ||
+		(snapshot?.kind !== "apply-winner" &&
+			snapshot?.kind !== "land" &&
+			!(snapshot?.kind === "dispatch" && snapshot.mode === "compete"))
+	) {
+		return null;
+	}
+	if (!turnAllowsTool(constraints, ToolNames.Dispatch)) {
+		return "dispatch: forbidden by the parent task's explicit scope";
+	}
+	if (constraints.readOnly === true || !turnDelegatesTool(constraints, ToolNames.Write)) {
+		return "dispatch: compete/worktree application requires write in the parent task's explicit tool scope";
+	}
+	return null;
+}
+
 export async function runDispatchTool(
 	inputDeps: DispatchToolDeps,
 	admissionState: DispatchAdmissionState,
@@ -369,17 +390,11 @@ export async function runDispatchTool(
 		runEvents: inputDeps.runEvents ?? createDispatchRunEventRegistry(),
 	};
 	const snapshot = admissionState.trustedExecutionSnapshots.get(args);
-	if (
-		options?.turnConstraints?.allowedTools !== undefined &&
-		(snapshot?.kind === "apply-winner" ||
-			snapshot?.kind === "land" ||
-			(snapshot?.kind === "dispatch" && snapshot.mode === "compete"))
-	) {
-		return {
-			kind: "error",
-			message:
-				"dispatch: compete/worktree application cannot run under a capability allowlist; use a native single-worker assignment",
-		};
+	const worktreeRefusal = worktreeConstraintRefusal(snapshot, options?.turnConstraints);
+	if (worktreeRefusal !== null) {
+		const ownerId = admissionState.trustedReservationOwners.get(args);
+		if (ownerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
+		return { kind: "error", message: worktreeRefusal };
 	}
 	if (snapshot?.kind === "list") return listAgentCatalog(deps);
 	if (snapshot?.kind === "land") return runLandSnapshot(deps, snapshot, options);
