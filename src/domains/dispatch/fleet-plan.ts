@@ -226,6 +226,7 @@ export function compileFleetExecutionPlan(input: CompileFleetPlanInput): Executi
 						request,
 						authors: workspaceAuthors(steps, dependencies),
 						note: checkNote,
+						...(dependencies.length === 0 ? { hasEarlierSteps: false } : {}),
 						...(checkInstructions !== undefined ? { instructions: checkInstructions } : {}),
 					})
 				: extra?.expect === "red"

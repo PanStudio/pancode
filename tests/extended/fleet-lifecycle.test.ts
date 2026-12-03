@@ -12,12 +12,17 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import { telemetryRunDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
-import type { Playbook } from "../../src/domains/agents/playbook.js";
+import { type Playbook, parsePlaybook, renderPlaybookPrompt } from "../../src/domains/agents/playbook.js";
 import { capacityDrain, setCapacityDraining } from "../../src/domains/dispatch/capacity-lease.js";
-import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
-import { compileExecutionPlan, executionPlanIdentityHash } from "../../src/domains/dispatch/execution-plan.js";
+import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import {
+	compileExecutionPlan,
+	type ExecutionPlanAgentStep,
+	executionPlanIdentityHash,
+} from "../../src/domains/dispatch/execution-plan.js";
 import { gateRouteCorrelation } from "../../src/domains/dispatch/execution-role.js";
 import type { ExecutionStepResult } from "../../src/domains/dispatch/execution-scheduler.js";
+import { renderFleetCheckTask } from "../../src/domains/dispatch/fleet-node-prompt.js";
 import { rememberSessionFleetNode } from "../../src/domains/dispatch/fleet-placement-preference.js";
 import { compileFleetExecutionPlan } from "../../src/domains/dispatch/fleet-plan.js";
 import {
@@ -28,7 +33,9 @@ import {
 	runFleetNodePreflight,
 } from "../../src/domains/dispatch/fleet-preflight.js";
 import { planFleetResume } from "../../src/domains/dispatch/fleet-resume.js";
+import { decideFleetLoop } from "../../src/domains/dispatch/fleet-run/settle.js";
 import { executeFleetRun } from "../../src/domains/dispatch/fleet-run.js";
+import { stepRunOf } from "../../src/domains/dispatch/fleet-step-run.js";
 import {
 	gateDecisionsDirectory,
 	materializePendingGateDecision,
@@ -56,6 +63,7 @@ import {
 	removeCandidateWorktree,
 } from "../../src/tools/compete-worktrees.js";
 import { cleanupTaskWorktree, createTaskWorktree } from "../../src/tools/task-worktree.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, isolatePancodeEnv, newScratchPancodeHome } from "../harness/scratch-env.js";
 
 const NODES = [
@@ -799,5 +807,279 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 			formatBudgetLine(zero as unknown as Parameters<typeof formatBudgetLine>[0]),
 			"budget: admitted under $5.00 session ceiling, $0.00 spent, playbook ceiling $1.00 (stops once settled steps reach cap; in-flight steps may overshoot)",
 		);
+	});
+
+	it("resolves a rootless review-fix loop on cycle-1 pass without repair or cycle 2", async () => {
+		const isolated = await isolatePancodeEnv("pancode-review-fix-pass-");
+		try {
+			ensurePancodeState();
+			const root = join(isolated.dir, "repo");
+			initGitRepository(root);
+			const playbookPath = new URL("../../src/domains/agents/playbooks/review-fix.md", import.meta.url);
+			const playbook = parsePlaybook(readFileSync(playbookPath, "utf8"), playbookPath.pathname);
+			const vars = { task: "Review the uncommitted fix in src/example.ts." };
+			const plan = compileFleetExecutionPlan({
+				playbook,
+				vars,
+				task: renderPlaybookPrompt(playbook.body, vars),
+				resolveAgent: (context) => ({
+					requestedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+					approvedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+					expectedResultContract: context.gateRole === "reviewer" ? "review-verdict" : "mutation-report",
+					executionRole: context.gateRole === "reviewer" ? "reviewer" : "builder",
+				}),
+			});
+			const dispatched: Array<{ stepId: string; task: string }> = [];
+			const passOutput = JSON.stringify({
+				verdict: "pass",
+				checks: [{ name: "diff review", passed: true, evidence: "uncommitted change matches request" }],
+			});
+			const dispatch = {
+				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				reservations: {
+					prepare: () => ({ ownerId: "reservation-pass" }),
+					release: () => null,
+					rollback: () => null,
+					rollbackUnconsumed: () => null,
+				},
+				abort: () => {},
+				dispatch: async (req: DispatchRequest) => {
+					const stepId = req.reservation?.memberId ?? "unknown";
+					dispatched.push({ stepId, task: req.task });
+					const runId = `run-${stepId}`;
+					const receipt = {
+						...fixtureReceiptDraft(fixtureEnvelope(runId)),
+						agentId: req.agentId,
+						connectionId: req.agentId === "reviewer" ? "conn-review" : "conn-build",
+						wireModelId: req.agentId === "reviewer" ? "model-review" : "model-build",
+						digest: createHash("sha256").update(runId).digest("hex"),
+						output: { state: "final" as const, text: passOutput },
+					};
+					return { runId, events: (async function* () {})(), finalPromise: Promise.resolve(receipt) };
+				},
+			} as unknown as DispatchContract;
+
+			const outcome = await executeFleetRun({
+				plan,
+				playbookName: "review-fix",
+				commands: null,
+				workspaceRoot: root,
+				fleetRootId: "fleet-review-fix-pass",
+				dispatch,
+				agents: { getSpec: () => null },
+				attributionEnabled: false,
+			});
+
+			strictEqual(outcome.cleanRun, true);
+			strictEqual(outcome.resolvedLoopCount, 1);
+			deepStrictEqual(
+				dispatched.map((entry) => entry.stepId),
+				["review.check.1"],
+			);
+			deepStrictEqual(outcome.result.loops, [
+				{ loopId: "review", resolved: true, attempts: 1, repairs: 0, reason: "resolved" },
+			]);
+			deepStrictEqual(outcome.result.needsDecision, []);
+			ok(outcome.result.unneeded.includes("review.repair.1"));
+			ok(outcome.result.unneeded.includes("review.check.2"));
+			const check1Task = dispatched[0]?.task ?? "";
+			ok(!check1Task.includes("Verify the change that earlier steps of this chain made to the workspace"), check1Task);
+			ok(check1Task.includes("No earlier step of this chain made the change"), check1Task);
+		} finally {
+			isolated.restore();
+		}
+	});
+
+	it("runs repair and resolves on cycle-2 pass when a rootless review-fix check fails cycle 1", async () => {
+		const isolated = await isolatePancodeEnv("pancode-review-fix-fail-pass-");
+		try {
+			ensurePancodeState();
+			const root = join(isolated.dir, "repo");
+			initGitRepository(root);
+			const playbookPath = new URL("../../src/domains/agents/playbooks/review-fix.md", import.meta.url);
+			const playbook = parsePlaybook(readFileSync(playbookPath, "utf8"), playbookPath.pathname);
+			const vars = { task: "Review and repair the uncommitted change." };
+			const plan = compileFleetExecutionPlan({
+				playbook,
+				vars,
+				task: renderPlaybookPrompt(playbook.body, vars),
+				resolveAgent: (context) => ({
+					requestedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+					approvedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+					expectedResultContract: context.gateRole === "reviewer" ? "review-verdict" : "mutation-report",
+					executionRole: context.gateRole === "reviewer" ? "reviewer" : "builder",
+				}),
+			});
+			const dispatched: Array<{ stepId: string; task: string }> = [];
+			const outputsByStep: Record<string, string> = {
+				"review.check.1": JSON.stringify({
+					verdict: "fail",
+					checks: [{ name: "edge case", passed: false, evidence: "null input throws" }],
+				}),
+				"review.repair.1": JSON.stringify({
+					mutatedPaths: ["src/example.ts"],
+					validations: [{ name: "check", passed: true, evidence: "exit 0" }],
+					commitMessage: "Handle null input",
+					summary: "Handled null input",
+					completion: { state: "done", limitations: [], unverified: [] },
+				}),
+				"review.check.2": JSON.stringify({
+					verdict: "pass",
+					checks: [{ name: "edge case", passed: true, evidence: "null input handled cleanly" }],
+				}),
+			};
+			const dispatch = {
+				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
+				reservations: {
+					prepare: () => ({ ownerId: "reservation-fail-pass" }),
+					release: () => null,
+					rollback: () => null,
+					rollbackUnconsumed: () => null,
+				},
+				abort: () => {},
+				dispatch: async (req: DispatchRequest) => {
+					const stepId = req.reservation?.memberId ?? "unknown";
+					dispatched.push({ stepId, task: req.task });
+					const runId = `run-${stepId}`;
+					const receipt = {
+						...fixtureReceiptDraft(fixtureEnvelope(runId)),
+						agentId: req.agentId,
+						connectionId: req.agentId === "reviewer" ? "conn-review" : "conn-build",
+						wireModelId: req.agentId === "reviewer" ? "model-review" : "model-build",
+						digest: createHash("sha256").update(runId).digest("hex"),
+						output: { state: "final" as const, text: outputsByStep[stepId] ?? "" },
+					};
+					return { runId, events: (async function* () {})(), finalPromise: Promise.resolve(receipt) };
+				},
+			} as unknown as DispatchContract;
+
+			const outcome = await executeFleetRun({
+				plan,
+				playbookName: "review-fix",
+				commands: null,
+				workspaceRoot: root,
+				fleetRootId: "fleet-review-fix-cycle2",
+				dispatch,
+				agents: { getSpec: () => null },
+				attributionEnabled: false,
+			});
+
+			strictEqual(outcome.cleanRun, true);
+			strictEqual(outcome.resolvedLoopCount, 1);
+			deepStrictEqual(
+				dispatched.map((entry) => entry.stepId),
+				["review.check.1", "review.repair.1", "review.check.2"],
+			);
+			deepStrictEqual(outcome.result.loops, [
+				{ loopId: "review", resolved: true, attempts: 2, repairs: 1, reason: "resolved" },
+			]);
+			deepStrictEqual(outcome.result.needsDecision, []);
+			ok(outcome.result.unneeded.includes("review.repair.2"));
+			ok(outcome.result.unneeded.includes("review.check.3"));
+			const check1Task = dispatched[0]?.task ?? "";
+			const check2Task = dispatched[2]?.task ?? "";
+			ok(!check1Task.includes("Verify the change that earlier steps of this chain made to the workspace"), check1Task);
+			ok(check2Task.includes("Verify the change that earlier steps of this chain made to the workspace"), check2Task);
+		} finally {
+			isolated.restore();
+		}
+	});
+
+	it("still fails rooted review loops when an upstream ancestor receipt is missing and distinguishes rootless vs rooted check tasks", async () => {
+		const rootedPlan = compileExecutionPlan({
+			topology: "fleet",
+			rootTask: "build and review",
+			maxWorkers: 1,
+			onFailure: "stop",
+			steps: [
+				{
+					kind: "agent",
+					id: "build",
+					agentId: "coder",
+					executionRole: "builder",
+					scope: "workspace",
+					expectedResultContract: "mutation-report",
+					requestedAuthority: "workspace-edit",
+					approvedAuthority: "workspace-edit",
+					dependencies: [],
+					task: "build",
+				},
+				{
+					kind: "agent",
+					id: "review.check.1",
+					agentId: "reviewer",
+					executionRole: "reviewer",
+					scope: "readonly",
+					expectedResultContract: "review-verdict",
+					requestedAuthority: "read-only",
+					approvedAuthority: "read-only",
+					dependencies: ["build"],
+					loop: { loopId: "review", role: "check", attempt: 1 },
+					task: renderFleetCheckTask({
+						request: "build and review",
+						authors: [{ stepId: "build", agentId: "coder", repair: false }],
+						note: "",
+					}),
+				},
+			],
+			loops: [{ id: "review", checkKind: "agent", maxAttempts: 1, checkStepIds: ["review.check.1"], repairStepIds: [] }],
+		});
+		const rootedCheck = rootedPlan.steps[1] as ExecutionPlanAgentStep;
+		const reviewerReceipt = {
+			...fixtureReceiptDraft(fixtureEnvelope("run-check-1")),
+			agentId: "reviewer",
+			digest: createHash("sha256").update("run-check-1").digest("hex"),
+		} as unknown as Parameters<typeof stepRunOf>[0];
+		const rootedLoop = rootedPlan.loops[0];
+		if (!rootedLoop) throw new Error("expected rooted loop");
+		const rootedDecision = await decideFleetLoop(
+			{
+				receiptsByStep: new Map([["review.check.1", stepRunOf(reviewerReceipt)]]),
+				fleetRootId: "fleet-rooted",
+				replayed: new Map(),
+				rootTelemetry: { context: { sessionId: null, rootRunId: "fleet-rooted", runId: "fleet-rooted" } } as never,
+				notice: () => {},
+				livePlan: rootedPlan,
+				independentReviewFresh: false,
+			},
+			{
+				loop: rootedLoop,
+				step: rootedCheck,
+				attempt: 1,
+				terminalAttempt: true,
+				result: {
+					...result("review.check.1"),
+					output: JSON.stringify({
+						verdict: "pass",
+						checks: [{ name: "check", passed: true, evidence: "ok" }],
+					}),
+				},
+				priorResults: new Map(),
+			},
+		);
+		strictEqual(rootedDecision.resolved, false);
+		strictEqual(rootedDecision.needsDecision, "loop 'review' cycle 1 has no sealed reviewer or subject run record");
+
+		const rootlessPrompt = renderFleetCheckTask({
+			request: "Review uncommitted changes.",
+			authors: [],
+			note: "",
+			hasEarlierSteps: false,
+			instructions: "No earlier step of this chain made the change.",
+		});
+		ok(rootlessPrompt.startsWith("Verify the change in the workspace."), rootlessPrompt);
+		ok(
+			!rootlessPrompt.includes("Verify the change that earlier steps of this chain made to the workspace"),
+			rootlessPrompt,
+		);
+		ok(rootlessPrompt.includes("No earlier step of this chain made the change."), rootlessPrompt);
+		const rootedPrompt = renderFleetCheckTask({
+			request: "build and review",
+			authors: [{ stepId: "build", agentId: "coder", repair: false }],
+			note: "",
+			hasEarlierSteps: true,
+		});
+		ok(rootedPrompt.startsWith("Verify the change that earlier steps of this chain made to the workspace"), rootedPrompt);
+		ok(rootedPrompt.includes("The change under review was made by `build` (coder)."), rootedPrompt);
 	});
 });

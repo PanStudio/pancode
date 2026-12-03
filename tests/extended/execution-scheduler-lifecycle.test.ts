@@ -611,6 +611,21 @@ describe("execution scheduler lifecycle", () => {
 				step.id,
 			);
 		}
+		const fixCheck1 = fixed.steps.find((step) => step.id === "review.check.1");
+		const fixCheck2 = fixed.steps.find((step) => step.id === "review.check.2");
+		ok(fixCheck1?.kind === "agent" && fixCheck2?.kind === "agent");
+		const fixCheck1Brief = fleetNodeTaskBrief(fixCheck1.task);
+		const fixCheck2Brief = fleetNodeTaskBrief(fixCheck2.task);
+		ok(
+			!fixCheck1Brief.includes("Verify the change that earlier steps of this chain made to the workspace"),
+			fixCheck1Brief,
+		);
+		ok(fixCheck1Brief.includes("No earlier step of this chain made the change"), fixCheck1Brief);
+		ok(
+			fixCheck2Brief.startsWith("Verify the change that earlier steps of this chain made to the workspace"),
+			fixCheck2Brief,
+		);
+		ok(fixCheck2Brief.includes("`review.repair.1` (coder)"), fixCheck2Brief);
 		// Plan-backed reviews must depend directly on the plan (or commit-plan) step so handoffsFor attaches its report.
 		const pbrPath = new URL("../../src/domains/agents/playbooks/plan-build-review.md", import.meta.url);
 		const pbr = parsePlaybook(readFileSync(pbrPath, "utf8"), pbrPath.pathname);

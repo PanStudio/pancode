@@ -34,25 +34,31 @@ export async function decideFleetLoop(
 	// The subject is the work under review: the most recent agent run
 	// upstream of this verification. A direct dependency is not enough,
 	// because a loop's declared dependency is another loop's deterministic
-	// check, which produced no receipt at all.
+	// check, which produced no receipt at all. A rootless check step (no
+	// upstream steps in the plan, such as `review-fix` cycle 1 reviewing
+	// uncommitted checkout work) has no subject run and is judged against
+	// the decider alone.
 	const ancestors = executionPlanAncestors(fleet.livePlan, step.id);
 	let subject: StepRun | undefined;
 	for (const [stepId, receipt] of receiptsByStep) {
 		if (ancestors.has(stepId)) subject = receipt;
 	}
-	if (decider === undefined || subject === undefined) {
+	if (decider === undefined || (ancestors.size > 0 && subject === undefined)) {
 		return {
 			resolved: false,
 			findings: null,
 			needsDecision: `loop '${loop.id}' cycle ${attempt} has no sealed reviewer or subject run record`,
 		};
 	}
-	const correlation = fleetGateCorrelation(subject, decider);
+	const correlation =
+		subject === undefined
+			? { agent: false, connection: false, modelFamily: false, runtime: false, node: false, independent: true }
+			: fleetGateCorrelation(subject, decider);
 	const decided = decideReviewGate({
 		group: `${fleetRootId}:${loop.id}`,
 		cycle: attempt,
 		terminalCycle: terminalAttempt,
-		subjects: [{ runId: subject.runId, digest: subject.digest }],
+		subjects: subject === undefined ? [] : [{ runId: subject.runId, digest: subject.digest }],
 		decider: { runId: decider.runId, digest: decider.digest },
 		correlation,
 		output: stepResult.output,

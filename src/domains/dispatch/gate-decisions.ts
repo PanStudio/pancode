@@ -522,7 +522,11 @@ function semanticError(value: unknown): string | null {
 	if ((value.topology === "review" && !reviewOutcome) || (value.topology === "compete" && !competeOutcome)) {
 		return "gate decision outcome is incompatible with topology";
 	}
-	if (!Array.isArray(value.subjects) || value.subjects.length === 0 || !value.subjects.every(isSubjectRef)) {
+	if (
+		!Array.isArray(value.subjects) ||
+		(value.subjects.length === 0 && (value.topology !== "review" || value.decider === undefined)) ||
+		!value.subjects.every(isSubjectRef)
+	) {
 		return "gate decision subjects invalid";
 	}
 	if (value.decider !== undefined && !isSubjectRef(value.decider)) return "gate decision decider invalid";
@@ -661,7 +665,8 @@ function buildGateDecisionArtifact(
 	if (draft.group.trim().length === 0) throw new Error("gate decision group is required");
 	if (!Number.isInteger(draft.cycle) || draft.cycle < 1)
 		throw new Error("gate decision cycle must be a positive integer");
-	if (draft.subjects.length === 0) throw new Error("gate decision requires at least one subject run");
+	if (draft.subjects.length === 0 && (draft.topology !== "review" || draft.decider === undefined))
+		throw new Error("gate decision requires at least one subject run");
 	const withoutIntegrity: Omit<GateDecisionArtifact, "integrity"> = {
 		version: 2,
 		id,
@@ -862,7 +867,11 @@ function pendingSemanticError(value: unknown): string | null {
 		if (typeof value.cycle !== "number" || !Number.isInteger(value.cycle) || value.cycle < 1) {
 			return "pending gate output cycle invalid";
 		}
-		if (!Array.isArray(value.subjects) || value.subjects.length === 0 || !value.subjects.every(isSubjectRef)) {
+		if (
+			!Array.isArray(value.subjects) ||
+			(value.subjects.length === 0 && value.topology !== "review") ||
+			!value.subjects.every(isSubjectRef)
+		) {
 			return "pending gate output subjects invalid";
 		}
 		if (typeof value.deciderRunId !== "string" || value.deciderRunId.trim().length === 0) {
