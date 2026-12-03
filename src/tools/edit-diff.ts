@@ -419,14 +419,49 @@ function resolveMatch(content: string, oldText: string, newText: string, cache: 
 	return findIndentationRelaxedMatch(content, oldText, newText, cache);
 }
 
-function notFoundError(path: string, editIndex: number, totalEdits: number): Error {
+function notFoundHint(content: string, oldText: string): string {
+	const clip = (s: string): string => (s.length > 80 ? `${s.slice(0, 77)}...` : s);
+	const fileLines = content.split("\n").map((line) => line.trim());
+	const fileSet = new Set(fileLines);
+	const oldLines = oldText.split("\n").map((line) => line.trim());
+	const missIdx = oldLines.findIndex((line) => line.length > 0 && !fileSet.has(line));
+	if (missIdx === -1) {
+		const first = oldLines.find((line) => line.length > 0) ?? "";
+		const hit = first.length > 0 ? fileLines.indexOf(first) : -1;
+		return hit >= 0 ? ` Every line exists separately (first line matches near line ${hit + 1}).` : "";
+	}
+	const missing = oldLines[missIdx] ?? "";
+	const prev = missIdx > 0 ? (oldLines[missIdx - 1] ?? "") : "";
+	const prevAnchor = prev.length > 0 ? fileLines.indexOf(prev) : -1;
+	let bestLine = prevAnchor >= 0 && prevAnchor + 1 < fileLines.length ? prevAnchor + 1 : -1;
+	let bestScore = bestLine >= 0 ? 1 : 0;
+	const tokens = [...new Set(missing.split(/\W+/u).filter((tok) => tok.length >= 2))];
+	if (tokens.length > 0) {
+		for (let i = 0; i < fileLines.length; i += 1) {
+			const candidate = fileLines[i] ?? "";
+			if (candidate.length === 0) continue;
+			let score = 0;
+			for (const tok of tokens) if (candidate.includes(tok)) score += 1;
+			if (score > bestScore) {
+				bestScore = score;
+				bestLine = i;
+			}
+		}
+	}
+	const closest =
+		bestLine >= 0 ? ` (closest: line ${bestLine + 1}: ${JSON.stringify(clip(fileLines[bestLine] ?? ""))})` : "";
+	return ` First missing line: ${JSON.stringify(clip(missing))}${closest}.`;
+}
+
+function notFoundError(path: string, editIndex: number, totalEdits: number, content: string, oldText: string): Error {
+	const hint = notFoundHint(content, oldText);
 	if (totalEdits === 1) {
 		return new Error(
-			`Could not find the exact text in ${path}. The old text must match exactly including all whitespace and newlines.`,
+			`Could not find the exact text in ${path}. The old text must match exactly including all whitespace and newlines.${hint}`,
 		);
 	}
 	return new Error(
-		`Could not find edits[${editIndex}] in ${path}. The oldText must match exactly including all whitespace and newlines.`,
+		`Could not find edits[${editIndex}] in ${path}. The oldText must match exactly including all whitespace and newlines.${hint}`,
 	);
 }
 
@@ -468,7 +503,7 @@ export function applyEditsToNormalizedContent(
 		const edit = normalizedEdits[i];
 		if (!edit) continue;
 		const match = resolveMatch(baseContent, edit.oldText, edit.newText, matchCache);
-		if (!match.found) throw notFoundError(path, i, normalizedEdits.length);
+		if (!match.found) throw notFoundError(path, i, normalizedEdits.length, baseContent, edit.oldText);
 		if (match.occurrences > 1) throw duplicateError(path, i, normalizedEdits.length, match.occurrences);
 		matchedEdits.push({
 			editIndex: i,

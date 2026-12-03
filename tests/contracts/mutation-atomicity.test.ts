@@ -221,6 +221,28 @@ describe("atomic file mutations", () => {
 		strictEqual(readFileSync(target, "utf8"), "fuzzy\n");
 	});
 
+	it("names the first missing oldText line and closest file line when edit fails to match (277)", async () => {
+		writeFileSync(
+			target,
+			"function alpha() {\n\treturn computeTotal(items, true);\n}\n\nfunction beta() {\n\treturn 2;\n}\n",
+		);
+		const miss = await editTool.run({
+			path: target,
+			edits: [{ oldText: "function alpha() {\n\treturn computeTotal(items, false);\n}", newText: "x" }],
+		});
+		strictEqual(miss.kind, "error");
+		if (miss.kind === "error") {
+			match(miss.message, /First missing line: "return computeTotal\(items, false\);"/u);
+			match(miss.message, /closest: line 2: "return computeTotal\(items, true\);"/u);
+		}
+		const nonAdjacent = await editTool.run({
+			path: target,
+			edits: [{ oldText: "function alpha() {\nfunction beta() {", newText: "x" }],
+		});
+		strictEqual(nonAdjacent.kind, "error");
+		if (nonAdjacent.kind === "error") match(nonAdjacent.message, /Every line exists separately.*line 1/u);
+	});
+
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
 		const notebook = join(scratch.dir, "eda.ipynb");
 		const output = { output_type: "stream", name: "stdout", text: ["MAE 35.67\n"] };
