@@ -6,7 +6,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gitExecFileAsync } from "../../core/internal-git-run.js";
 import { createUserTasksStore, USER_TASKS_RELATIVE_PATH } from "../user-tasks/store.js";
-import type { Codewiki } from "./codewiki/schema.js";
+import type { CodewikiFile } from "./codewiki/schema.js";
 import type { Fingerprint } from "./fingerprint.js";
 import { buildProjectOrientation, orientationInputsMatch, orientationKnownInputsMatch } from "./orientation.js";
 import { readPancodeState } from "./state.js";
@@ -28,7 +28,10 @@ function gitStatusRecords(output: string): string[] {
 
 export async function readProjectStatus(
 	cwd: string,
-	current?: { codewiki: Codewiki; fingerprint: Fingerprint },
+	current?: {
+		codewiki: { files: ReadonlyArray<Pick<CodewikiFile, "path" | "lang" | "role">> };
+		fingerprint: Pick<Fingerprint, "treeHash">;
+	},
 	codemapError?: string,
 ): Promise<Record<string, unknown>> {
 	const observedAt = new Date().toISOString();
