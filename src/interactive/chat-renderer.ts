@@ -776,9 +776,12 @@ function replayEntries(
 	for (const entry of filterEntriesToActivePath(turns, options.activeLeafTurnId ?? options.uptoTurnId)) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
-			const at = Date.parse(entry.timestamp);
-			userStartedAt = Number.isFinite(at) ? at : undefined;
-			userTurnId = entry.turnId;
+			const queued = payloadObject(entry.payload)?.queued;
+			if (userTurnId === undefined || (queued !== "steer" && queued !== "follow-up")) {
+				const at = Date.parse(entry.timestamp);
+				userStartedAt = Number.isFinite(at) ? at : undefined;
+				userTurnId = entry.turnId;
+			}
 		} else if (entry.role === "assistant") {
 			if (userStartedAt !== undefined) runStarts.set(entry.turnId, userStartedAt);
 			if (userTurnId !== undefined) runTurns.set(entry.turnId, userTurnId);
@@ -851,21 +854,76 @@ function replayEntries(
 		pendingSettle = null;
 		settle?.();
 	};
+	const scheduleSettle = (timestamp: string, interruptClosure: ReturnType<typeof messageInterruptClosure>): void => {
+		const endedAt = Date.parse(timestamp);
+		const timing = runTurnId === undefined ? undefined : turnTimings.get(runTurnId);
+		const elapsedMs =
+			timing?.elapsedMs ??
+			(runStartedAtMs !== undefined && Number.isFinite(endedAt) && endedAt >= runStartedAtMs
+				? endedAt - runStartedAtMs
+				: undefined);
+		const replayed: ReplayedRunFacts = {
+			...(elapsedMs === undefined ? {} : { elapsedMs }),
+			...(Number.isFinite(endedAt) ? { endedAtMs: endedAt } : {}),
+			...(runColdReasons.length > 0 ? { coldReasons: [...runColdReasons] } : {}),
+		};
+		const workersRunning = Number.isFinite(endedAt) ? workersRunningAt(endedAt) : 0;
+		if (workersRunning > 0) {
+			replayed.workersRunning = workersRunning;
+			replayed.workerRunIdsRunning = workerRunIdsRunningAt(endedAt);
+		}
+		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
+		const messages = runAssistantMessages;
+		const turnId = runTurnId;
+		pendingSettle = () => {
+			chatPanel.applyEvent({
+				type: "agent_end",
+				messages,
+				replayed,
+				...(turnId === undefined ? {} : { turnId }),
+			} as ChatLoopEvent);
+			if (interruptClosure !== null) {
+				chatPanel.applyEvent({
+					type: "notice",
+					level: "warning",
+					surface: "transcript",
+					text: interruptClosure.text,
+					...(interruptClosure.operatorCancel ? { operatorCancel: true } : {}),
+				});
+			}
+		};
+	};
 	for (const entry of selected) {
 		// What this entry appends carries the time the ledger recorded it.
 		chatPanel.replayAt?.(timestampMillis(entry.timestamp));
 		switch (entry.kind) {
 			case "message": {
 				if (entry.role === "user") {
-					settleReplayedRun();
-					runAssistantMessages = [];
-					runColdReasons = [];
-					runTurnId = entry.turnId;
-					const startedAt = Date.parse(entry.timestamp);
-					runStartedAtMs = Number.isFinite(startedAt) ? startedAt : undefined;
+					const payload = payloadObject(entry.payload);
+					const queued = payload?.queued;
+					const inRunQueued = runTurnId !== undefined && (queued === "steer" || queued === "follow-up");
+					if (!inRunQueued) {
+						settleReplayedRun();
+						runAssistantMessages = [];
+						runColdReasons = [];
+						runTurnId = entry.turnId;
+						const startedAt = Date.parse(entry.timestamp);
+						runStartedAtMs = Number.isFinite(startedAt) ? startedAt : undefined;
+					}
 					const text = replayedUserText(entry);
-					const origin = payloadObject(entry.payload)?.origin;
-					if (text.length > 0) chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
+					const origin = payload?.origin;
+					if (text.length > 0) {
+						if (inRunQueued) {
+							chatPanel.applyEvent({
+								type: "queued_user_turn",
+								kind: queued,
+								text,
+								...(typeof origin === "string" ? { origin } : {}),
+							});
+						} else {
+							chatPanel.appendUser(text, undefined, typeof origin === "string" ? origin : undefined);
+						}
+					}
 					break;
 				}
 				if (entry.role === "assistant") {
@@ -920,45 +978,10 @@ function replayEntries(
 						// went on through a middleware continuation, and live it settled
 						// once, at its end.
 						pendingSettle = null;
-						if (!continues && !retried) {
-							const endedAt = Date.parse(entry.timestamp);
-							const timing = runTurnId === undefined ? undefined : turnTimings.get(runTurnId);
-							const elapsedMs =
-								timing?.elapsedMs ??
-								(runStartedAtMs !== undefined && Number.isFinite(endedAt) && endedAt >= runStartedAtMs
-									? endedAt - runStartedAtMs
-									: undefined);
-							const replayed: ReplayedRunFacts = {
-								...(elapsedMs === undefined ? {} : { elapsedMs }),
-								...(Number.isFinite(endedAt) ? { endedAtMs: endedAt } : {}),
-								...(runColdReasons.length > 0 ? { coldReasons: [...runColdReasons] } : {}),
-							};
-							const workersRunning = Number.isFinite(endedAt) ? workersRunningAt(endedAt) : 0;
-							if (workersRunning > 0) {
-								replayed.workersRunning = workersRunning;
-								replayed.workerRunIdsRunning = workerRunIdsRunningAt(endedAt);
-							}
-							if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
-							const messages = runAssistantMessages;
-							const turnId = runTurnId;
-							pendingSettle = () => {
-								chatPanel.applyEvent({
-									type: "agent_end",
-									messages,
-									replayed,
-									...(turnId === undefined ? {} : { turnId }),
-								} as ChatLoopEvent);
-								if (interruptClosure !== null) {
-									chatPanel.applyEvent({
-										type: "notice",
-										level: "warning",
-										surface: "transcript",
-										text: interruptClosure.text,
-										...(interruptClosure.operatorCancel ? { operatorCancel: true } : {}),
-									});
-								}
-							};
-						}
+						if (!continues && !retried) scheduleSettle(entry.timestamp, interruptClosure);
+					} else if (payloadObject(entry.payload)?.terminalToolResult === true && runAssistantMessages.length > 0) {
+						// A terminating tool (finish, dismissed ask_user) closes the run with a synthetic empty assistant row.
+						scheduleSettle(entry.timestamp, null);
 					}
 					break;
 				}
@@ -983,6 +1006,7 @@ function replayEntries(
 						...(result.id !== null ? { toolCallId: result.id } : {}),
 						toolName: result.name,
 						isError: result.isError,
+						details: (result.result as { details?: unknown } | null)?.details,
 					} as unknown as AgentMessage);
 					const resultSummary = replayResultSummary(result);
 					const evictedReason = workingSet.evicted.get(entry.turnId)?.reason;
