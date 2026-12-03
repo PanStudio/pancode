@@ -65,6 +65,7 @@ function renderTaskBoardText(
 	const lines: string[] = [`board "${board.title}" ${counts.completed}/${counts.total} done`];
 	for (const task of board.tasks) {
 		let line = `${STATUS_MARK[task.status]} ${task.id} ${task.title}`;
+		if (task.origin === "user" && !task.userTaskId) line += " (the operator's step)";
 		if (task.status === "completed" && task.evidence) line += ` — completion claim: ${task.evidence}`;
 		const unverified = unverifiedTaskChecks(task);
 		if (unverified) {
@@ -193,8 +194,10 @@ function mutationFromArgs(action: TasksAction, args: Record<string, unknown>): T
 			if (!title) return { error: 'tasks: plan requires title (the board name), e.g. title="Fix the flaky test"' };
 			return { op: "plan", title, tasks: taskTitlesArg(args), ...initial };
 		}
-		case "add":
-			return { op: "add", tasks: taskTitlesArg(args), ...initial };
+		case "add": {
+			const after = stringArg(args, "id");
+			return { op: "add", tasks: taskTitlesArg(args), ...(after ? { after } : {}), ...initial };
+		}
 		case "pick":
 			return { error: "pick is resolved from the durable operator task inbox" };
 		case "start":

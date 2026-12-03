@@ -118,7 +118,10 @@ interface TaskBoardInitialState {
 
 export type TaskBoardMutation =
 	| ({ op: "plan"; title: string; tasks: ReadonlyArray<string> } & TaskBoardInitialState)
-	| ({ op: "add"; tasks: ReadonlyArray<string> } & TaskBoardInitialState)
+	/** `after` inserts behind that row instead of appending; `origin: "user"` is a step the operator put on the board. */
+	| ({ op: "add"; tasks: ReadonlyArray<string>; after?: string; origin?: "user" } & TaskBoardInitialState)
+	/** Swap a pending task with the pending one before (-1) or after (1) it: the order of what is next. */
+	| { op: "move"; id: string; by: -1 | 1 }
 	| { op: "pick"; title: string; userTaskId: string; verification?: ReadonlyArray<{ check: string; timeoutMs: number }> }
 	| { op: "start"; id: string }
 	| { op: "done"; id: string; evidence: string }
@@ -181,8 +184,13 @@ export interface TaskBoardStore {
 	cachedSnapshot(): TaskBoardSnapshot | null;
 	/** Durable board generations on the active session path, newest first. */
 	historySnapshot(): ReadonlyArray<SessionTaskHistoryBoard>;
-	/** Apply one mutation, persist the resulting snapshot, and return it. */
-	apply(mutation: TaskBoardMutation): TaskBoardMutationResult;
+	/**
+	 * Apply one mutation, persist the resulting snapshot, and return it. An operator's edit is also queued for
+	 * {@link takeOperatorEdits}, so the model learns the board moved under it.
+	 */
+	apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult;
+	/** The operator's edits since the last call, in words for the model; the caller delivers them. */
+	takeOperatorEdits(): string[];
 	/** Link an in-flight dispatch run to the board; a no-op without a board. */
 	attachRun(runId: string): void;
 	/** Unlink a finished dispatch run; a no-op when it was never attached. */
@@ -471,18 +479,34 @@ function applyMutation(
 	if (mutation.op === "add") {
 		const titles = normalizeTitles(mutation.tasks);
 		if (titles.length === 0) return { error: 'add requires tasks=["<task title>"]' };
+		const at =
+			mutation.after === undefined ? board.tasks.length : board.tasks.findIndex((task) => task.id === mutation.after) + 1;
+		if (at === 0) return { error: `task ${mutation.after} not found on the board` };
 		const start = nextTaskId(board.tasks);
 		const added = titles.map((title, index) => ({
 			id: `t${start + index}`,
 			title,
 			status: mutation.initialStatus ?? "pending",
 			...(mutation.initialStatus === "blocked" ? { reason: (mutation.reason ?? "").trim() } : {}),
-			origin: "agent" as const,
+			origin: mutation.origin ?? ("agent" as const),
 		}));
-		return { board: { ...board, tasks: [...board.tasks, ...added] }, notes: [] };
+		return { board: { ...board, tasks: [...board.tasks.slice(0, at), ...added, ...board.tasks.slice(at)] }, notes: [] };
 	}
 	const target = board.tasks.find((task) => task.id === mutation.id);
 	if (!target) return { error: `task ${mutation.id} not found on the board` };
+	if (mutation.op === "move") {
+		const pending = board.tasks.flatMap((task, index) => (task.status === "pending" ? [index] : []));
+		const from = board.tasks.indexOf(target);
+		const to = pending[pending.indexOf(from) + mutation.by];
+		const other = to === undefined ? undefined : board.tasks[to];
+		if (target.status !== "pending" || to === undefined || other === undefined) {
+			return { error: `task ${target.id} has no pending task ${mutation.by < 0 ? "before" : "after"} it to trade places with` };
+		}
+		const tasks = [...board.tasks];
+		tasks[from] = other;
+		tasks[to] = target;
+		return { board: { ...board, tasks }, notes: [] };
+	}
 	if (mutation.op === "block" && mutation.reason.trim().length === 0) {
 		return { error: 'block requires note="<why work stopped>" so the ledger records the reason' };
 	}
@@ -580,7 +604,27 @@ function applyStatusMutation(
 	}
 }
 
+/** An operator's edit in the words the model is told: which rows, and the order of what is next when it changed. */
+function describeOperatorEdit(
+	mutation: TaskBoardMutation,
+	before: TaskBoardSnapshot | null,
+	after: TaskBoardSnapshot,
+): string {
+	const row = (task: TaskBoardTask): string => `${task.id} ${JSON.stringify(task.title)}`;
+	if (mutation.op === "add") {
+		const added = after.tasks.filter((task) => !before?.tasks.some((old) => old.id === task.id));
+		return `added ${added.map(row).join(", ")}${mutation.after ? ` after ${mutation.after}` : ""}`;
+	}
+	if (mutation.op === "move") {
+		const pending = after.tasks.filter((task) => task.status === "pending").map((task) => task.id);
+		return `moved ${mutation.id} ${mutation.by < 0 ? "earlier" : "later"}; pending order is now ${pending.join(", ")}`;
+	}
+	const target = "id" in mutation ? after.tasks.find((task) => task.id === mutation.id) : undefined;
+	return target ? `${mutation.op === "drop" ? "dropped" : mutation.op} ${row(target)}` : mutation.op;
+}
+
 export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardStore {
+	let operatorEdits: string[] = [];
 	let cachedSessionId: string | null | undefined;
 	let dirty = true;
 	let board: TaskBoardSnapshot | null = null;
@@ -640,10 +684,11 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 				return [];
 			}
 		},
-		apply(mutation: TaskBoardMutation): TaskBoardMutationResult {
+		apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult {
 			syncToSession();
 			const result = applyMutation(board, mutation, checksFor(board, mutation));
 			if ("error" in result) return { ok: false, message: result.error };
+			if (by === "operator") operatorEdits.push(describeOperatorEdit(mutation, board, result.board));
 			const needsBoardId = mutation.op === "plan" || result.board.boardId.length === 0;
 			const nextBoard = needsBoardId ? { ...result.board, boardId: deps.createBoardId?.() ?? randomUUID() } : result.board;
 			if (mutationRequiresAcknowledgement(board, mutation)) {
@@ -675,6 +720,11 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			if (board === null || !board.activeRunIds.includes(runId)) return;
 			board = { ...board, activeRunIds: board.activeRunIds.filter((id) => id !== runId) };
 			persist(board);
+		},
+		takeOperatorEdits(): string[] {
+			const edits = operatorEdits;
+			operatorEdits = [];
+			return edits;
 		},
 		invalidate(): void {
 			dirty = true;
