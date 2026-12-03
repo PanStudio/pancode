@@ -193,10 +193,6 @@ export function commandAssignments(command: string): Array<{ name: string; text:
 	return found;
 }
 
-function isAnchoredPinValue(value: string): boolean {
-	return value.startsWith("/") || value.startsWith("~") || value.startsWith("${");
-}
-
 function isUnquotedTilde(word: ShellWord): boolean {
 	const first = word.parts[0];
 	return (
@@ -214,7 +210,7 @@ function pinsHold(
 	const names = [...pins.keys()];
 	const homePin = pins.get("HOME");
 	const hasRelativePin = [...pins.values()].some(
-		(pin) => !isAnchoredPinValue(pin.fresh) || (pin.failed !== "" && !isAnchoredPinValue(pin.failed)),
+		(pin) => !/^(?:[~/]|\$\{)/u.test(pin.fresh) || (pin.failed !== "" && !/^(?:[~/]|\$\{)/u.test(pin.failed)),
 	);
 	// A pin whose value a failed mktemp moves is not a fixed word.
 	const lookup = (name: string): string | undefined => {
@@ -225,18 +221,18 @@ function pinsHold(
 		for (const command of commands) {
 			if (command.assignments.some(({ name }) => name === "IFS" || pins.has(name))) return false;
 			for (const word of commandWords(command)) {
-				if (word.parts.some((part) => part.kind === "opaque")) return false;
 				if (homePin !== undefined && start < homePin.from && isUnquotedTilde(word)) return false;
-				if (
-					word.parts.some((part) => {
-						const pin = part.kind === "param" ? pins.get(part.name) : undefined;
-						return pin !== undefined && start < pin.from;
-					})
-				)
-					return false;
 				// A reference spelled as data (`'$H'`, `\\$H`) is not one the shell expands, yet a raw-text reading of the
 				// line would put the pin there.
-				const literal = word.parts.map((part) => (part.kind === "literal" ? part.text : "\0")).join("");
+				let literal = "";
+				for (const part of word.parts) {
+					if (part.kind === "opaque") return false;
+					if (part.kind === "param") {
+						const pin = pins.get(part.name);
+						if (pin !== undefined && start < pin.from) return false;
+					}
+					literal += part.kind === "literal" ? part.text : "\0";
+				}
 				if (names.some((name) => spellsReference(literal, name))) return false;
 				const value = staticWordValue(word, lookup);
 				if (value !== null && CODE_RUNNERS.has(path.basename(value))) return false;
@@ -398,7 +394,7 @@ function pinWordValue(
 		}
 		if (part.kind !== "literal") return null;
 		let text = part.text;
-		if (!part.quoted && index === 0 && (text.startsWith("~/") || (text === "~" && word.parts.length === 1))) {
+		if (index === 0 && isUnquotedTilde(word)) {
 			const home = reference("HOME");
 			if (home === null) return null;
 			add(home);
@@ -528,7 +524,7 @@ function renderPins(
 	text: string,
 	script: ShellScript,
 	pins: ReadonlyMap<string, PinnedEntry>,
-	guarded: boolean,
+	keys: ReadonlyArray<keyof PinValue>,
 	respectFrom: boolean,
 ): string[] {
 	const pinned = pins.get("HOME");
@@ -538,16 +534,12 @@ function renderPins(
 		for (const pipeline of item.andOr.pipelines) {
 			for (const command of pipeline.commands) {
 				for (const word of commandWords(command)) {
-					if (
-						pinned !== undefined &&
-						home !== undefined &&
-						(!respectFrom || word.start >= pinned.from) &&
-						isUnquotedTilde(word)
-					)
+					if (home !== undefined && (!respectFrom || word.start >= (pinned as PinnedEntry).from) && isUnquotedTilde(word))
 						edits.push({ start: word.start, end: word.start + 1, pin: home });
 					for (const part of word.parts) {
-						const pin = part.kind === "param" ? pins.get(part.name) : undefined;
-						if (part.kind === "param" && pin !== undefined && (!respectFrom || part.start >= pin.from))
+						if (part.kind !== "param") continue;
+						const pin = pins.get(part.name);
+						if (pin !== undefined && (!respectFrom || part.start >= pin.from))
 							edits.push({ start: part.start, end: part.end, pin });
 					}
 				}
@@ -555,7 +547,7 @@ function renderPins(
 		}
 	}
 	edits.sort((a, b) => a.start - b.start);
-	const reading = (key: keyof PinValue) => {
+	return keys.map((key) => {
 		let out = "";
 		let at = 0;
 		for (const edit of edits) {
@@ -563,9 +555,7 @@ function renderPins(
 			at = edit.end;
 		}
 		return out + text.slice(at);
-	};
-	const failing = !guarded && [...pins.values()].some((pin) => pin.fresh !== pin.failed);
-	return failing ? [reading("fresh"), reading("failed")] : [reading("fresh")];
+	});
 }
 
 /**
@@ -573,18 +563,22 @@ function renderPins(
  * "f(1)"` leaves a bare parenthesis). The pins held over the parsed command, so every `$NAME` of a pin in the text is
  * one the shell expands: a reference spelled as data dropped the pins. Values are plain, so none re-tokenizes.
  */
-function renderPinsInText(text: string, pins: ReadonlyMap<string, PinValue>, guarded: boolean): string[] {
+function renderPinsInText(
+	text: string,
+	pins: ReadonlyMap<string, PinValue>,
+	keys: ReadonlyArray<keyof PinValue>,
+): string[] {
 	const names = [...pins.keys()].join("|");
-	const tilde = pins.has("HOME") ? String.raw`|(?<=^|[\s;&|<>])~(?=\/|$|[\s;&|<>])` : "";
-	const pattern = new RegExp(String.raw`\$\{(${names})\}|\$(${names})(?![A-Za-z0-9_])${tilde}`, "gu");
 	const home = pins.get("HOME");
-	const reading = (key: keyof PinValue) =>
+	const tilde = home === undefined ? undefined : tildePin(home);
+	const tildeRe = tilde === undefined ? "" : String.raw`|(?<=^|[\s;&|<>])~(?=\/|$|[\s;&|<>])`;
+	const pattern = new RegExp(String.raw`\$\{(${names})\}|\$(${names})(?![A-Za-z0-9_])${tildeRe}`, "gu");
+	return keys.map((key) =>
 		text.replace(pattern, (_all, braced?: string, bare?: string) => {
 			const name = braced ?? bare;
-			return name === undefined ? tildePin(home as PinValue)[key] : (pins.get(name) as PinValue)[key];
-		});
-	const failing = !guarded && [...pins.values()].some((pin) => pin.fresh !== pin.failed);
-	return failing ? [reading("fresh"), reading("failed")] : [reading("fresh")];
+			return name === undefined ? (tilde as PinValue)[key] : (pins.get(name) as PinValue)[key];
+		}),
+	);
 }
 
 /**
@@ -612,13 +606,13 @@ export function pinnedPancodeCommand(command: string): PancodePins {
 	const script = parseShellScript(command);
 	const read = script === null ? null : readPins(script);
 	if (script === null || read === null) return unchanged;
+	const keys: ReadonlyArray<keyof PinValue> =
+		!read.guarded && [...read.pins.values()].some((pin) => pin.fresh !== pin.failed) ? ["fresh", "failed"] : ["fresh"];
 	return {
-		readings: renderPins(command, script, read.pins, read.guarded, true),
+		readings: renderPins(command, script, read.pins, keys, true),
 		apply: (text) => {
 			const parsed = parseShellScript(text);
-			return parsed === null
-				? renderPinsInText(text, read.pins, read.guarded)
-				: renderPins(text, parsed, read.pins, read.guarded, false);
+			return parsed === null ? renderPinsInText(text, read.pins, keys) : renderPins(text, parsed, read.pins, keys, false);
 		},
 	};
 }

@@ -168,20 +168,15 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const call = normalizeCallPaths(rawCall);
 		const classification = classify(call);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		const floor = floorBlock(
-			call,
-			callCwd,
-			judgedCommand,
-			false,
-			settingsHomes(effectiveScratchRoots(scope.scratchRoots, cwd)),
-		);
+		const scratchRoots = effectiveScratchRoots(scope.scratchRoots, cwd);
+		const floor = floorBlock(call, callCwd, judgedCommand, false, settingsHomes(scratchRoots));
 		const pending =
 			floor?.ruleId === LOGIN_PATH_PENDING_RULE_ID || floor?.ruleId === SCRIPT_UNPLACEABLE_RULE_ID ? floor : null;
 		if (floor !== null && pending === null)
 			return gateDecision("block", baseDecision(call, classification, callCwd, posture, judgedCommand), floor);
 		const leavesSandbox = scope.sandbox && call.args?.unsandboxed === true && runsProjectCommand(call, judgedCommand);
 		const normal = evaluateCall(rawCall, posture, {
-			scratchRoots: effectiveScratchRoots(scope.scratchRoots, cwd),
+			scratchRoots,
 			contained: scope.sandbox && containedShellCall(call, classification, judgedCommand),
 			snapshots: scope.snapshots,
 			...(scope.readOnly === true ? { readOnly: true as const } : {}),
@@ -266,8 +261,9 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const other = escalates ? current : through;
 		const note = `a declared validation wrapper runs the rest of its line, judged as ${inner.trim()}`;
 		const reasons = [...new Set([...(escalates ? [note] : []), ...own.reasons, ...other.reasons])];
-		const boxes = escalates ? [through.shellSandbox, current.shellSandbox] : [current.shellSandbox];
-		const present = boxes.filter((box) => box !== undefined);
+		const present = (escalates ? [through.shellSandbox, current.shellSandbox] : [current.shellSandbox]).filter(
+			(box) => box !== undefined,
+		);
 		const shellSandbox = present.find((box) => box.readOnly === true) ?? present[0];
 		const rest: SafetyPolicyDecision = { ...own };
 		delete rest.shellSandbox;

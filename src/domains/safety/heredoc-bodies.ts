@@ -62,7 +62,9 @@ export function heredocDataOutputs(
 	if (tokens[end]?.value === "|") return null;
 	const argv = shellCommandArguments(segment);
 	const commandIndex = commandTokenIndex(argv);
-	if (commandIndex === null || !HEREDOC_DATA_CONSUMERS.has(basenameToken(argv[commandIndex]))) return null;
+	if (commandIndex === null) return null;
+	const consumer = basenameToken(argv[commandIndex]);
+	if (!HEREDOC_DATA_CONSUMERS.has(consumer)) return null;
 	let stdout: string | null = null;
 	const otherWrites: string[] = [];
 	for (let index = 0; index < segment.length - 1; index += 1) {
@@ -91,9 +93,7 @@ export function heredocDataOutputs(
 		}
 		stdout = isDup ? null : target.value;
 	}
-	const isTee = basenameToken(argv[commandIndex]) === "tee";
-	const teeOutputs = isTee ? pathArgs(argv, commandIndex) : [];
-	if (stdout?.startsWith("/dev/") && stdout !== "/dev/null") return null;
+	const teeOutputs = consumer === "tee" ? pathArgs(argv, commandIndex) : [];
 	if (stdout === null && teeOutputs.length === 0) return null;
 	const allOutputs = [...(stdout === null ? [] : [stdout]), ...teeOutputs, ...otherWrites];
 	if (allOutputs.some((output) => output.startsWith("/dev/") && output !== "/dev/null")) return null;
@@ -164,7 +164,6 @@ export function removeHeredocBodies(
 		for (const doc of docs) {
 			const start = cursor;
 			let bodyEnd = cursor;
-			let firstBodyLine = true;
 			while (cursor < text.length) {
 				bodyEnd = cursor;
 				const newline = text.indexOf("\n", cursor);
@@ -172,10 +171,7 @@ export function removeHeredocBodies(
 				cursor = newline === -1 ? text.length : newline + 1;
 				const effective = doc.stripTabs ? line.replace(/^\t+/u, "") : line;
 				if (effective === doc.word) break;
-				if (firstBodyLine) {
-					firstBodyLine = false;
-					if (effective.startsWith("#!")) bodyHasShebang = true;
-				}
+				if (bodyEnd === start && effective.startsWith("#!")) bodyHasShebang = true;
 				bodyEnd = cursor;
 			}
 			if (keepSubstitutions && !doc.quoted)
