@@ -22,7 +22,7 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
-import { isTestFilePath } from "../../core/test-paths.js";
+import { TEST_FILE_NAME } from "../../core/test-paths.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
 import { git, isCanonicalWorktreePathInside } from "../worktree-git.js";
@@ -44,27 +44,39 @@ const SCORER_TOOLING_DIRS = new Set([
 	"test",
 	"tests",
 	"__tests__",
-	"spec",
 	"specs",
 	"fixtures",
 	"testdata",
 	"__fixtures__",
 	"__mocks__",
+	"__snapshots__",
+	"e2e",
+	"cypress",
 ]);
 
 /** Non-dotfile tooling/config filenames restored from baseline (all dotfiles are matched by leading `.`). */
 const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
-	/^[^/]+\.config\.[^/]+$/u,
+	/^(?:vite|vitest|jest|webpack|rollup|babel|eslint|prettier|postcss|tailwind|playwright|cypress|karma|svelte|astro|next|nuxt|tsup|esbuild)\.config\.[^/]+$/u,
+	/^vitest\.workspace\.[^/]+$/u,
+	/^[^/]+\.setup\.[^/]+$/u,
+	/^setupTests\.[^/]+$/u,
+	/^karma\.conf\.[^/]+$/u,
+	/\.snap$/u,
+	/\.pth$/u,
+	/^test[^/]*\.py$/u,
 	/^package\.json$/u,
 	/^tsconfig(?:\.[^/]+)?\.json$/u,
 	/^biome\.jsonc?$/u,
+	/^bunfig\.toml$/u,
 	/^mocha\.opts$/u,
 	/^pytest\.(?:ini|toml)$/u,
 	/^conftest\.py$/u,
+	/^noxfile\.py$/u,
 	/^setup\.cfg$/u,
 	/^tox\.ini$/u,
 	/^pyproject\.toml$/u,
-	/^Makefile$/u,
+	/^(?:GNUm|m|M)akefile$/u,
+	/^[Jj]ustfile$/u,
 ];
 
 function toPosix(rel: string): string {
@@ -72,12 +84,16 @@ function toPosix(rel: string): string {
 }
 
 /** True when `rel` is test code, inside a test/fixture directory, a dotfile, or a standard build/test config. */
-function isScorerToolingPath(rel: string): boolean {
-	if (isTestFilePath(rel)) return true;
+function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => boolean): boolean {
+	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
 	const base = posix.basename(rel);
 	if (base.startsWith(".")) return true;
-	if (segments.slice(0, -1).some((seg) => SCORER_TOOLING_DIRS.has(seg.toLowerCase()))) return true;
+	for (let i = 0; i < segments.length - 1; i += 1) {
+		const seg = (segments[i] ?? "").toLowerCase();
+		if (SCORER_TOOLING_DIRS.has(seg)) return true;
+		if (seg === "spec" && (i === 0 || isPackageRoot(segments.slice(0, i).join("/")))) return true;
+	}
 	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
 }
 
@@ -87,22 +103,33 @@ function toolingOverlayForCommit(
 	commit: string,
 ): { ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string } {
 	try {
-		const out = git(canonicalRoot, [
-			"--literal-pathspecs",
-			"diff",
-			"--name-status",
-			"--no-renames",
-			"-z",
-			baseline,
-			commit,
-		]);
+		const out = git(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit]);
+		const pkgRootCache = new Map<string, boolean>();
+		const isPackageRoot = (dir: string): boolean => {
+			const cached = pkgRootCache.get(dir);
+			if (cached !== undefined) return cached;
+			const found = git(canonicalRoot, [
+				"--literal-pathspecs",
+				"ls-tree",
+				"--name-only",
+				"-z",
+				baseline,
+				"--",
+				`${dir}/package.json`,
+				`${dir}/pyproject.toml`,
+				`${dir}/setup.cfg`,
+			]);
+			const result = found.length > 0;
+			pkgRootCache.set(dir, result);
+			return result;
+		};
 		const restorePaths: string[] = [];
 		const removeFiles: string[] = [];
 		const tokens = out.split("\0");
 		for (let i = 0; i + 1 < tokens.length; i += 2) {
 			const status = tokens[i] ?? "";
 			const rel = tokens[i + 1] ?? "";
-			if (status.length === 0 || rel.length === 0 || !isScorerToolingPath(rel)) continue;
+			if (status.length === 0 || rel.length === 0 || !isScorerToolingPath(rel, isPackageRoot)) continue;
 			if (status === "A") removeFiles.push(rel);
 			else restorePaths.push(rel);
 		}
@@ -322,42 +349,27 @@ export async function measureCommitInCleanCheckout(
 	const overlay = toolingOverlayForCommit(canonicalRoot, baseline, commit);
 	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
 	const restorePaths = [...new Set([...ownPaths.baselinePaths, ...overlay.restorePaths])];
-	let measureOutcome: MeasureDeclaredCheckOutcome | undefined;
-	let measureError: unknown;
-	let hasMeasureError = false;
-	try {
-		await withCleanCommitCheckout(
-			{
-				root: canonicalRoot,
+	return await withCleanCommitCheckout(
+		{
+			root: canonicalRoot,
+			commit,
+			settings,
+			baseline,
+			restorePaths,
+			removeFiles: overlay.removeFiles,
+		},
+		async (checkout) => {
+			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
+			return await measureDeclaredCheck({
+				cwd: checkout.path,
+				check,
+				...(execCommand !== undefined ? { execCommand } : {}),
+				metric,
 				commit,
-				settings,
-				baseline,
-				restorePaths,
-				removeFiles: overlay.removeFiles,
-			},
-			async (checkout) => {
-				try {
-					const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
-					measureOutcome = await measureDeclaredCheck({
-						cwd: checkout.path,
-						check,
-						...(execCommand !== undefined ? { execCommand } : {}),
-						metric,
-						commit,
-						...(signal !== undefined ? { signal } : {}),
-						...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
-						...(checkout.env !== undefined ? { env: checkout.env } : {}),
-					});
-				} catch (error) {
-					hasMeasureError = true;
-					measureError = error;
-				}
-			},
-		);
-	} catch (error) {
-		const detail = error instanceof Error ? error.message : String(error);
-		return { ok: false, ran: false, reason: `clean checkout setup failed: ${detail}` };
-	}
-	if (hasMeasureError) throw measureError;
-	return measureOutcome as MeasureDeclaredCheckOutcome;
+				...(signal !== undefined ? { signal } : {}),
+				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+				...(checkout.env !== undefined ? { env: checkout.env } : {}),
+			});
+		},
+	);
 }
