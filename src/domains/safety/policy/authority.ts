@@ -158,10 +158,10 @@ export function createEngineAuthority(
 		// (`grep -q`/`grep -sq` with a ^NAME= pattern), which is the safe
 		// protocol the credentials skill teaches.
 		if (command !== null) {
-			const secretRead = evaluateBashZeroAccessRead(paths.zeroAccessPolicy, command, callCwd);
+			const secretRead = evaluateBashZeroAccessRead(paths.zeroAccessPolicy, command, callCwd, walkMemo);
 			if (secretRead !== null) {
 				// Only an entry the project authored is the project's policy; the rest is PanCode's built-in protection.
-				const authored = evaluateBashZeroAccessRead(paths.operatorZeroAccessPolicy(), command, callCwd) !== null;
+				const authored = evaluateBashZeroAccessRead(paths.operatorZeroAccessPolicy(), command, callCwd, walkMemo) !== null;
 				return {
 					reasonCode: "secret_path_bash",
 					reasons: [

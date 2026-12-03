@@ -4,7 +4,7 @@ import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { devRootsHeldByOthers } from "../../core/dev-roots.js";
 import { canonicalizeExistingPath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
+import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { extractCommandCdTargets } from "./command-path-walks.js";
@@ -69,18 +69,31 @@ export function mutationCandidates(
 	return candidates;
 }
 
+function reachesBoundary(candidate: MutationCandidate, boundary: string): boolean {
+	if (
+		isSameOrDescendantResolved(candidate.lexical, boundary) ||
+		(candidate.operation === "delete" && isSameOrDescendantResolved(boundary, candidate.lexical))
+	)
+		return true;
+	if (candidate.resolved === candidate.lexical) return false;
+	return (
+		isSameOrDescendantResolved(candidate.resolved, boundary) ||
+		(candidate.operation === "delete" && isSameOrDescendantResolved(boundary, candidate.resolved))
+	);
+}
+
 export function candidatesReachAny(
 	roots: ReadonlyArray<string>,
 	candidates: ReadonlyArray<MutationCandidate>,
 ): boolean {
-	return candidates.some((candidate) =>
-		roots.some((root) =>
-			[candidate.lexical, candidate.resolved].some(
-				(location) =>
-					isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
-			),
-		),
-	);
+	if (candidates.length === 0 || roots.length === 0) return false;
+	const resolvedRoots = [...new Set(roots.map((root) => path.resolve(root)))];
+	for (const candidate of candidates) {
+		for (const root of resolvedRoots) {
+			if (reachesBoundary(candidate, root)) return true;
+		}
+	}
+	return false;
 }
 
 export function skillMutationReason(
@@ -88,20 +101,23 @@ export function skillMutationReason(
 	candidates: ReadonlyArray<MutationCandidate>,
 	memo: PathWalkMemo,
 ): string | null {
-	// Each root resolves at most once per check, and only when a candidate
-	// reaches it, in the order the candidates reach it.
-	const boundaries: Array<readonly string[] | undefined> = [];
+	if (candidates.length === 0 || roots.length === 0) return null;
+	// Deduplicate identical roots and identical lexical/canonical boundary pairs once up front while preserving
+	// root order so the reported root stays identical to a linear scan.
+	const seenRoots = new Set<string>();
+	const entries: Array<{ root: string; boundaries: readonly string[] }> = [];
+	for (const root of roots) {
+		if (seenRoots.has(root)) continue;
+		seenRoots.add(root);
+		const lexical = path.resolve(root);
+		const canonical = canonicalizeExistingPath(root, memo);
+		entries.push({ root, boundaries: canonical === lexical ? [lexical] : [lexical, canonical] });
+	}
 	for (const candidate of candidates) {
-		for (const [index, root] of roots.entries()) {
-			boundaries[index] ??= [root, canonicalizeExistingPath(root, memo)];
-			for (const boundary of boundaries[index]) {
-				for (const location of [candidate.lexical, candidate.resolved]) {
-					if (
-						isSameOrDescendant(location, boundary) ||
-						(candidate.operation === "delete" && isSameOrDescendant(boundary, location))
-					) {
-						return `active resource tree ${root} is operator-owned; draft changes outside installed resource roots and use the operator install or update interface`;
-					}
+		for (const { root, boundaries } of entries) {
+			for (const boundary of boundaries) {
+				if (reachesBoundary(candidate, boundary)) {
+					return `active resource tree ${root} is operator-owned; draft changes outside installed resource roots and use the operator install or update interface`;
 				}
 			}
 		}
@@ -115,19 +131,19 @@ export function skillMutationReason(
  * the folder is named or where the operator pointed the session at it.
  */
 export function foreignDevRootReason(candidates: ReadonlyArray<MutationCandidate>, memo: PathWalkMemo): string | null {
+	if (candidates.length === 0) return null;
 	const held = devRootsHeldByOthers();
 	if (held.length === 0) return null;
+	const entries = held.map(({ root, holder }) => {
+		const lexical = path.resolve(root);
+		const canonical = canonicalizeExistingPath(root, memo);
+		return { root, holder, boundaries: canonical === lexical ? [lexical] : [lexical, canonical] };
+	});
 	for (const candidate of candidates) {
-		for (const { root, holder } of held) {
-			const boundaries = [root, canonicalizeExistingPath(root, memo)];
+		for (const { root, holder, boundaries } of entries) {
 			for (const boundary of boundaries) {
-				for (const location of [candidate.lexical, candidate.resolved]) {
-					if (
-						isSameOrDescendant(location, boundary) ||
-						(candidate.operation === "delete" && isSameOrDescendant(boundary, location))
-					) {
-						return `dev extension folder ${root} is registered to another session (pid ${holder.pid}); only that session develops it`;
-					}
+				if (reachesBoundary(candidate, boundary)) {
+					return `dev extension folder ${root} is registered to another session (pid ${holder.pid}); only that session develops it`;
 				}
 			}
 		}
@@ -136,6 +152,7 @@ export function foreignDevRootReason(candidates: ReadonlyArray<MutationCandidate
 }
 
 function expandHome(value: string): string {
+	if (!value.startsWith("~")) return value;
 	if (value === "~" || value.startsWith("~/")) return path.join(homedir(), value.slice(1));
 	// `~name` for the running account is its passwd home, whatever HOME holds.
 	let account: { username: string; homedir: string } | null = null;

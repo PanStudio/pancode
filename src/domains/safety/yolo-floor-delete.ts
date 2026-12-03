@@ -3,8 +3,13 @@
 import { lstatSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
-import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../core/path-containment.js";
+import {
+	canonicalizePath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	type PathWalkMemo,
+} from "../../core/path-canonical.js";
+import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import type { YoloFloorHit } from "./yolo-floor.js";
 import { YOLO_FLOOR_RULE_IDS } from "./yolo-floor.js";
@@ -35,10 +40,11 @@ const SYSTEM_TREE_EXEMPT: ReadonlyArray<string> = [
 ];
 
 function inSystemTree(abs: string): boolean {
-	if (SYSTEM_TREE_EXEMPT.some((exempt) => isSameOrDescendant(abs, exempt))) return false;
-	if (SYSTEM_TREES.some((tree) => isSameOrDescendant(abs, tree))) return true;
+	if (SYSTEM_TREE_EXEMPT.some((exempt) => isSameOrDescendantResolved(abs, exempt))) return false;
+	if (SYSTEM_TREES.some((tree) => isSameOrDescendantResolved(abs, tree))) return true;
 	// `/lib*`: /lib, /lib32, /lib64, /libx32 and their kin.
-	const top = abs.split("/")[1] ?? "";
+	const secondSlash = abs.indexOf("/", 1);
+	const top = secondSlash === -1 ? abs.slice(1) : abs.slice(1, secondSlash);
 	return abs.startsWith("/") && top.startsWith("lib");
 }
 
@@ -53,13 +59,13 @@ function ownAccount(): { name: string; home: string } | null {
 }
 
 /** Home, the account's passwd home, and their real paths, read once per judgment. */
-function homeForms(): string[] {
+function homeForms(memo: PathWalkMemo): string[] {
 	const forms = new Set<string>();
 	const account = ownAccount();
 	for (const spelled of [homedir(), ...(account !== null ? [account.home] : [])]) {
 		const home = path.resolve(spelled);
 		forms.add(home);
-		const real = canonicalizePath(home);
+		const real = canonicalizePath(home, memo);
 		if (real !== null) forms.add(real);
 	}
 	return [...forms];
@@ -72,13 +78,19 @@ function homeForms(): string[] {
  * inside it out of the system-tree judgment, so a container workspace under
  * /usr/src or /var/www cleans its own build output.
  */
-function floorTargetReason(abs: string, homes: ReadonlyArray<string>, workspace: string): string | null {
+function floorTargetReason(
+	abs: string,
+	homes: ReadonlyArray<string>,
+	resolvedWorkspace: string,
+	workspaceIsFloor: boolean,
+): string | null {
 	if (abs === "/") return "the filesystem root";
-	if (homes.some((home) => isSameOrDescendant(home, abs))) {
-		return homes.some((home) => home === abs) ? `the home directory ${abs}` : `${abs}, which holds the home directory`;
+	for (const home of homes) {
+		if (isSameOrDescendantResolved(home, abs)) {
+			return home === abs ? `the home directory ${abs}` : `${abs}, which holds the home directory`;
+		}
 	}
-	const workspaceIsFloor = workspace === "/" || homes.some((home) => isSameOrDescendant(home, workspace));
-	if (!workspaceIsFloor && abs !== workspace && isSameOrDescendant(abs, workspace)) return null;
+	if (!workspaceIsFloor && abs !== resolvedWorkspace && isSameOrDescendantResolved(abs, resolvedWorkspace)) return null;
 	return inSystemTree(abs) ? `${abs} in a system tree` : null;
 }
 
@@ -87,8 +99,9 @@ function floorTargetReason(abs: string, homes: ReadonlyArray<string>, workspace:
  * other run-time word.
  */
 function expandHomeWord(word: string): string | null {
+	if (!word.startsWith("~") && !word.includes("$") && !word.includes("`")) return word;
 	const home = homedir();
-	const account = ownAccount();
+	const account = word.startsWith("~") && word !== "~" && !word.startsWith("~/") ? ownAccount() : null;
 	const named =
 		account !== null && (word === `~${account.name}` || word.startsWith(`~${account.name}/`))
 			? `${account.home}${word.slice(account.name.length + 1)}`
@@ -120,19 +133,27 @@ const MAX_FLOOR_BASES = 32;
  * directory: `.`, `..`, `*`, `lib`, `etc` or the home directory's own name. A
  * target named only at run time is not placed and is not a floor hit.
  */
-export function yoloFloorDeleteHit(command: string, cwd: string, workspace: string): YoloFloorHit | null {
-	const homes = homeForms();
-	const hit = (abs: string): string | null => floorTargetReason(abs, homes, workspace);
+export function yoloFloorDeleteHit(
+	command: string,
+	cwd: string,
+	workspace: string,
+	memo: PathWalkMemo = createPathWalkMemo(),
+): YoloFloorHit | null {
+	const homes = homeForms(memo);
+	const resolvedWorkspace = path.resolve(workspace);
+	const workspaceIsFloor =
+		resolvedWorkspace === "/" || homes.some((home) => isSameOrDescendantResolved(home, resolvedWorkspace));
+	const hit = (abs: string): string | null => floorTargetReason(abs, homes, resolvedWorkspace, workspaceIsFloor);
 	const place = (target: string, bases: ReadonlyArray<string> | null): string[] => {
 		if (path.isAbsolute(target)) {
 			const lexical = path.resolve(target);
-			const real = canonicalizeRawPath(target, "/");
+			const real = canonicalizeRawPath(target, "/", memo);
 			return real === null || real === lexical ? [lexical] : [lexical, real];
 		}
 		if (bases === null) return [];
 		return bases.flatMap((base) => {
 			const lexical = path.resolve(base, target);
-			const real = canonicalizeRawPath(target, base);
+			const real = canonicalizeRawPath(target, base, memo);
 			return real === null || real === lexical ? [lexical] : [lexical, real];
 		});
 	};
@@ -430,9 +451,14 @@ function isSymlink(location: string): boolean {
  * `.git/worktrees/x`) keeps its ordinary judgment, a bare link name removes only the link, and a target named only at
  * run time is not placed.
  */
-export function yoloFloorWorkspaceGitHit(command: string, cwd: string, workspace: string): YoloFloorHit | null {
+export function yoloFloorWorkspaceGitHit(
+	command: string,
+	cwd: string,
+	workspace: string,
+	memo: PathWalkMemo = createPathWalkMemo(),
+): YoloFloorHit | null {
 	const lexicalWorkspace = path.resolve(workspace);
-	const realWorkspace = canonicalizePath(lexicalWorkspace) ?? lexicalWorkspace;
+	const realWorkspace = canonicalizePath(lexicalWorkspace, memo) ?? lexicalWorkspace;
 	const gitPaths = [...new Set([lexicalWorkspace, realWorkspace])].map((root) => [...pathSegments(root), ".git"]);
 	const workspaceNames = new Set(gitPaths.flat());
 	const reachesGit = (written: ReadonlyArray<string>): boolean =>
@@ -448,9 +474,9 @@ export function yoloFloorWorkspaceGitHit(command: string, cwd: string, workspace
 		return from.flatMap((base) => {
 			const lexical = path.resolve(base, literal);
 			// rm, rmdir and mv act on a link itself unless the path goes through it.
-			const parent = follow ? null : canonicalizeRawPath(path.dirname(literal), base);
+			const parent = follow ? null : canonicalizeRawPath(path.dirname(literal), base, memo);
 			const real = follow
-				? canonicalizeRawPath(literal, base)
+				? canonicalizeRawPath(literal, base, memo)
 				: parent === null
 					? null
 					: path.join(parent, path.basename(lexical));
@@ -550,7 +576,7 @@ export function yoloFloorWorkspaceGitHit(command: string, cwd: string, workspace
 					const lexical = path.resolve(base, home);
 					if (walked.join("/") !== pathSegments(lexical).join("/")) targets.add(`/${walked.join("/")}`);
 					if (isSymlink(lexical)) {
-						const real = canonicalizeRawPath(home, base);
+						const real = canonicalizeRawPath(home, base, memo);
 						if (real === null) {
 							links = [...links, { at, to: null }];
 							return;
@@ -562,7 +588,7 @@ export function yoloFloorWorkspaceGitHit(command: string, cwd: string, workspace
 				// A symlink's relative text resolves from the link's directory.
 				const parent = `/${at.slice(0, -1).join("/")}`;
 				targets.add(path.resolve(parent, home));
-				const real = canonicalizeRawPath(home, parent);
+				const real = canonicalizeRawPath(home, parent, memo);
 				if (real !== null) targets.add(real);
 			}
 			for (const to of targets) links = [...links, { at, to: pathSegments(to) }];
@@ -593,7 +619,7 @@ export function yoloFloorWorkspaceGitHit(command: string, cwd: string, workspace
 				for (const target of targets as string[]) {
 					for (const base of path.isAbsolute(target) ? ["/"] : bases) {
 						landed.add(path.resolve(base, target));
-						const real = canonicalizeRawPath(target, base);
+						const real = canonicalizeRawPath(target, base, memo);
 						if (real !== null) landed.add(real);
 						const walked = physicalSegments(base, target, links, true);
 						if (walked === null) {

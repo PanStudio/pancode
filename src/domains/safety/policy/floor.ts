@@ -4,7 +4,12 @@ import { type Dirent, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { braceExpand, Minimatch } from "minimatch";
-import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../../core/path-canonical.js";
+import {
+	canonicalizePath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	type PathWalkMemo,
+} from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -79,6 +84,7 @@ function pancodeOwnedMutation(
 	callCwd: string,
 	command: string | null,
 	trees: PancodeOwnedTrees,
+	memo: PathWalkMemo,
 	depth = 0,
 ): boolean {
 	const scanned = pathPolicyTargets(call, callCwd)
@@ -92,7 +98,7 @@ function pancodeOwnedMutation(
 		if (
 			depth < 2 &&
 			reading.aliases.some((body) =>
-				pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: body } }, callCwd, body, trees, depth + 1),
+				pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: body } }, callCwd, body, trees, memo, depth + 1),
 			)
 		)
 			return true;
@@ -121,7 +127,6 @@ function pancodeOwnedMutation(
 			trees.spellings.some((spelling) => target.path === spelling || target.path.startsWith(`${spelling}/`)),
 	);
 	if (spelled || (command !== null && writesThroughPancodeVariable(command, targets, trees))) return true;
-	const memo = createPathWalkMemo();
 	if (skillMutationReason(trees.roots, mutationCandidates(targets, callCwd, command, memo), memo) !== null) return true;
 	return (
 		command !== null &&
@@ -462,12 +467,18 @@ function unsafeStepInsideConfigDir(
  * config directory that holds them, are refused; a typed listing or search
  * of that directory already drops the store from its results.
  */
-function credentialReadHit(call: ClassifierCall, callCwd: string, command: string | null): YoloFloorHit | null {
+function credentialReadHit(
+	call: ClassifierCall,
+	callCwd: string,
+	command: string | null,
+	memo: PathWalkMemo,
+): YoloFloorHit | null {
 	const stores = pancodeCredentialStorePaths();
 	if (stores.length === 0) return null;
+	const home = homedir();
 	const forms = (entry: string): string[] => {
 		const lexical = path.resolve(entry);
-		const real = canonicalizePath(lexical);
+		const real = canonicalizePath(lexical, memo);
 		return real === null || real === lexical ? [lexical] : [lexical, real];
 	};
 	const files = new Set(stores.flatMap((store) => [store, `${store}.lock`]).flatMap(forms));
@@ -480,9 +491,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		ruleId: YOLO_FLOOR_RULE_IDS.pancodeCredentials,
 		reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeCredentials}: reads PanCode's own credential store (${spelled}), which no task needs`,
 	});
-	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
-		const home = homedir();
 		const normalized = normalizeProcPath(raw);
 		const procRoot = PROC_ROOT_PREFIX.exec(normalized);
 		const rewritten = procRoot === null ? raw : normalized.slice(procRoot[0].length).replace(/^\/(?=\$)/u, "") || "/";
@@ -670,11 +679,11 @@ export function createEngineFloor(
 	 * The workspace `.git` floor over a command as written, then over its scratch projection (`$TMPDIR` spelled out),
 	 * which only adds placeable paths: a hit in either reading holds (row 261).
 	 */
-	const workspaceGitHit = (command: string, callCwd: string): YoloFloorHit | null => {
-		const written = yoloFloorWorkspaceGitHit(command, callCwd, cwd);
+	const workspaceGitHit = (command: string, callCwd: string, memo: PathWalkMemo): YoloFloorHit | null => {
+		const written = yoloFloorWorkspaceGitHit(command, callCwd, cwd, memo);
 		if (written !== null) return written;
 		const projected = resolveScratchDeleteOperands(command).command;
-		return projected === command ? null : yoloFloorWorkspaceGitHit(projected, callCwd, cwd);
+		return projected === command ? null : yoloFloorWorkspaceGitHit(projected, callCwd, cwd, memo);
 	};
 	/**
 	 * The floor a command meets: the text rules over every scan, then mkfs and
@@ -687,6 +696,7 @@ export function createEngineFloor(
 		commands: ReadonlyArray<string>,
 		callCwd: string,
 		trees: PancodeOwnedTrees,
+		memo: PathWalkMemo,
 		rawText = false,
 		gitOnly = false,
 		ownedReadings?: ReadonlyArray<string>,
@@ -694,7 +704,7 @@ export function createEngineFloor(
 	): { match: DamageControlMatch; source: SafetyPolicySource } | null => {
 		if (gitOnly) {
 			for (const candidate of commands) {
-				const git = workspaceGitHit(candidate, callCwd);
+				const git = workspaceGitHit(candidate, callCwd, memo);
 				if (git !== null) return floorMatch(git);
 			}
 			return null;
@@ -705,10 +715,10 @@ export function createEngineFloor(
 		for (const candidate of commands) {
 			const executable = yoloFloorExecutableHit(candidate);
 			if (executable !== null) return floorMatch(executable);
-			const deleted = yoloFloorDeleteHit(candidate, callCwd, cwd);
+			const deleted = yoloFloorDeleteHit(candidate, callCwd, cwd, memo);
 			if (deleted !== null) return floorMatch(deleted);
 			// Relative deletes resolve from the call's directory and every cd landing, whatever separates them (row 261).
-			const git = workspaceGitHit(candidate, callCwd);
+			const git = workspaceGitHit(candidate, callCwd, memo);
 			if (git !== null) return floorMatch(git);
 		}
 		if (invokesTrustMutation(command, rawText)) {
@@ -722,7 +732,7 @@ export function createEngineFloor(
 		}
 		// A variable the command pins is judged by what it holds (CLI-H4, M-1).
 		for (const owned of ownedReadings ?? pinnedPancodeCommand(command).readings) {
-			if (pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: owned } }, callCwd, owned, trees)) {
+			if (pancodeOwnedMutation({ tool: ToolNames.Bash, args: { command: owned } }, callCwd, owned, trees, memo)) {
 				return floorMatch({
 					ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
 					reason: `matched ${YOLO_FLOOR_RULE_IDS.pancodeOwned}: writes into or deletes PanCode's own config, data, state or trust records, which only the operator changes`,
@@ -733,13 +743,13 @@ export function createEngineFloor(
 	};
 	/** One script line against the floor, from every directory the scan places it in. */
 	const floorLine =
-		(trees: PancodeOwnedTrees, gitOnly = false) =>
+		(trees: PancodeOwnedTrees, memo: PathWalkMemo, gitOnly = false) =>
 		(raw: string, read: ScriptLine, callCwd: string) => {
 			// A here-document body or a comment is data the script carries, not a command.
 			if (read.data) return null;
 			const texts = read.expanded === raw ? [raw] : [read.expanded, raw];
 			for (const base of read.bases ?? [callCwd]) {
-				const hit = commandFloorHit(texts, texts, base, trees, false, gitOnly);
+				const hit = commandFloorHit(texts, texts, base, trees, memo, false, gitOnly);
 				if (hit !== null) return hit;
 			}
 			return null;
@@ -757,6 +767,7 @@ export function createEngineFloor(
 		originalCommand: string | null,
 		gitOnly = false,
 		homes: SettingsHomeScope | null = null,
+		memo: PathWalkMemo = createPathWalkMemo(),
 	): DeferredAsk | null => {
 		const command = originalCommand === null ? null : yoloFloorCommandText(originalCommand);
 		const trees = ownedTrees;
@@ -797,6 +808,7 @@ export function createEngineFloor(
 				commands,
 				callCwd,
 				trees,
+				memo,
 				false,
 				gitOnly,
 				ownedReadings,
@@ -811,7 +823,7 @@ export function createEngineFloor(
 			if (writeEditTrustGrant(call, callCwd)) {
 				return held(floorMatch(TRUST_AUTHORITY_FLOOR_HIT));
 			}
-			if (pancodeOwnedMutation(call, callCwd, null, trees)) {
+			if (pancodeOwnedMutation(call, callCwd, null, trees, memo)) {
 				return held(
 					floorMatch({
 						ruleId: YOLO_FLOOR_RULE_IDS.pancodeOwned,
@@ -824,13 +836,13 @@ export function createEngineFloor(
 			for (const reading of readings) {
 				const floorCall =
 					reading === originalCommand ? baseCall : { ...baseCall, args: { ...baseCall.args, command: reading } };
-				const hit = credentialReadHit(floorCall, callCwd, reading);
+				const hit = credentialReadHit(floorCall, callCwd, reading, memo);
 				if (hit !== null) return hit;
 			}
 			return null;
 		};
 		const credentials =
-			command === null ? credentialReadHit(call, callCwd, null) : credentialHitFor(ownedReadings ?? [command], call);
+			command === null ? credentialReadHit(call, callCwd, null, memo) : credentialHitFor(ownedReadings ?? [command], call);
 		if (credentials !== null) return held(floorMatch(credentials, "read"));
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {
@@ -847,7 +859,7 @@ export function createEngineFloor(
 			const candidateReadings = pins?.apply(candidate) ?? [candidate];
 			const read = credentialHitFor(candidateReadings, { tool: ToolNames.Bash, args: { command: candidate } });
 			const hit =
-				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, candidateReadings) ??
+				commandFloorHit([candidate], [candidate], callCwd, trees, memo, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
@@ -863,7 +875,7 @@ export function createEngineFloor(
 			}
 		}
 		// A script's lines run in turn, so an earlier line could move a home a later launch names: scripts keep the floor.
-		const line = floorLine(trees, gitOnly);
+		const line = floorLine(trees, memo, gitOnly);
 		const scriptHit = (scan: ScriptHit | null) =>
 			scan === null ? null : held(scan, [`script ${scan.file} line ${scan.line}: ${scan.text.slice(0, 200)}`]);
 		const budgets: ScriptBudget[] = [];

@@ -108,6 +108,7 @@ function normalizedForms(word: string): string[] {
 
 /** `~` and `~name` for the running account, expanded; any other `~word` stays as written. */
 function expandTilde(word: string): string {
+	if (!word.startsWith("~")) return word;
 	if (word === "~" || word.startsWith("~/")) return path.join(homedir(), word.slice(1));
 	let account: { username: string; homedir: string } | null = null;
 	try {
@@ -121,6 +122,7 @@ function expandTilde(word: string): string {
 
 /** Every spelling of a written word the floor judges: its brace words, normalized forms, and known values expanded. */
 function pancodeFloorSpellings(word: string): string[] {
+	if (!/[{$~]/u.test(word) && !word.includes("//") && !word.includes("/.")) return [word];
 	const out = new Set<string>([word]);
 	for (const braced of expandBraces(word) ?? [word]) {
 		for (const form of normalizedForms(braced)) {
@@ -161,14 +163,41 @@ function placed(spelling: string, bases: ReadonlyArray<string>, memo: PathWalkMe
 
 const segments = (location: string): string[] => location.split("/").filter((part) => part !== "");
 
+interface PreparedFloorRoot {
+	lower: string;
+	prefix: string;
+	parts: readonly string[];
+}
+
+function prepareFloorRoots(roots: ReadonlyArray<string>): PreparedFloorRoot[] {
+	return roots.map((root) => {
+		const parts = segments(root.toLowerCase());
+		const lower = `/${parts.join("/")}`;
+		return { lower, prefix: lower === "/" ? "/" : `${lower}/`, parts };
+	});
+}
+
 /**
  * Whether a placed path lies in one of the roots, or (a delete) holds one: segment by segment, a glob matching as bash
  * may (dotglob on, fail-closed), and case folded, since a case-insensitive filesystem reads another case as the tree.
  */
-function reachesRoot(location: string, operation: PathPolicyOperation, roots: ReadonlyArray<string>): boolean {
+function reachesRoot(
+	location: string,
+	operation: PathPolicyOperation,
+	roots: ReadonlyArray<PreparedFloorRoot>,
+): boolean {
+	if (!/[*?[]/u.test(location)) {
+		const lower = location.toLowerCase();
+		const normalized = lower.length > 1 && lower.endsWith("/") ? lower.slice(0, -1) : lower;
+		const locPrefix = normalized === "/" ? "/" : `${normalized}/`;
+		for (const root of roots) {
+			if (normalized === root.lower || normalized.startsWith(root.prefix)) return true;
+			if (operation === "delete" && (root.lower === normalized || root.lower.startsWith(locPrefix))) return true;
+		}
+		return false;
+	}
 	const written = segments(location.toLowerCase());
-	return roots.some((root) => {
-		const tree = segments(root.toLowerCase());
+	return roots.some(({ parts: tree }) => {
 		const shared = Math.min(written.length, tree.length);
 		for (let index = 0; index < shared; index += 1) {
 			const segment = written[index] as string;
@@ -238,11 +267,12 @@ export function pancodeFloorReaches(
 	roots: ReadonlyArray<string>,
 	memo: PathWalkMemo,
 ): boolean {
+	const prepared = prepareFloorRoots(roots);
 	for (const target of targets) {
 		if (target.operation === "read") continue;
 		for (const spelling of pancodeFloorSpellings(target.path)) {
 			if (PANCODE_OWNED_VARIABLE.test(spelling)) return true;
-			if (placed(spelling, bases, memo).some((location) => reachesRoot(location, target.operation, roots))) return true;
+			if (placed(spelling, bases, memo).some((location) => reachesRoot(location, target.operation, prepared))) return true;
 		}
 	}
 	return false;
