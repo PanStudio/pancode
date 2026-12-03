@@ -439,6 +439,85 @@ verification disables fsmonitor and optional index writes, and refuses configure
 clean/process filters in the checkout or initialized submodules rather than
 executing them. Inspect the remote Git configuration when this refusal appears.
 
+### Always-on workstation (attach from a laptop)
+
+When you want work to keep running after you close the laptop lid, run PanCode
+on an always-on workstation and attach from the laptop over SSH instead of
+running the orchestrator on the laptop. When the orchestrator itself runs on the
+laptop, sleeping the laptop suspends the orchestrator process and can drop its
+SSH links; running the orchestrator on the workstation keeps both Panos and its
+dispatched workers alive across disconnects and laptop sleep.
+
+#### Recommended setup: `herdr` and PanCode on the workstation
+
+Keep your project checkout, PanCode installation, saved credentials and `herdr`
+on the workstation, and treat the laptop as an SSH terminal client:
+
+1. From the laptop, connect to the workstation with a TTY:
+   ```sh
+   ssh -t workstation
+   ```
+2. Start or reattach to your persistent `herdr` session on the workstation (bare
+   `herdr`, or `herdr --session <name>` for a named session), then run `pancode`
+   inside a pane:
+   ```sh
+   herdr
+   cd /path/to/project
+   pancode
+   ```
+3. Detach from `herdr` before closing the lid, or let the SSH link drop. The
+   `herdr` server, PanCode, in-flight shell commands and dispatched workers keep
+   running on the workstation.
+4. When you return, SSH back into the workstation and run `herdr` (or
+   `herdr session attach <name>`) to see the finished or still-running turn.
+
+From that workstation session you can still register additional machines as SSH
+fleet nodes (`fleet.nodes`) over LAN or Tailscale (`pancode fleet nodes discover`)
+to scale workers across machines.
+
+#### PanCode's private pane host over `ssh -tt`
+
+If you launch bare `pancode` directly over `ssh -tt` without an outer `herdr`
+session, PanCode opens its own private pane host on the workstation
+([Panes and the Files Pane](panes-and-files.md)):
+
+- When the SSH link drops (`SIGHUP`), PanCode detaches the SSH client and leaves
+  the hosted session and its panes running on the workstation. Closing a local
+  (non-SSH) terminal window still ends the workspace as before.
+- Running `pancode` again over SSH in the same project directory sends `SIGHUP`
+  to a previous live SSH launcher for that folder and rejoins the running
+  session instead of opening a second host. If a frozen SSH launcher ignores
+  `SIGHUP`, PanCode refuses rather than starting a duplicate and prints the
+  `kill -HUP <pid>` command to detach it.
+- Ending a hosted session intentionally (`/quit` or `SIGTERM`) stops PanCode and
+  its active shell command groups before tearing down the pane host.
+
+#### Synced folders and workstation readiness
+
+- **Keep PanCode state out of file-sync tools.** Never sync PanCode's state,
+  cache or runtime directories (`$XDG_STATE_HOME/pancode`,
+  `$XDG_CACHE_HOME/pancode`), pane host sockets, lock files or
+  `.pancode/worktrees/` between the laptop and the workstation with Syncthing,
+  Dropbox, iCloud or similar tools.
+- **One active editing host per synced checkout.** Never run live editing
+  PanCode sessions against the same synced project directory on both machines at
+  once. Run active sessions on the workstation over SSH, or use separate Git
+  clones and exchange commits through Git.
+- **Keep the workstation awake and reachable.** Configure the workstation not to
+  sleep while on AC power (on macOS, `pmset` or `caffeinate`; on Linux, mask
+  sleep targets or configure `logind.conf`). On macOS with FileVault enabled, a
+  reboot waits at the pre-boot unlock prompt before SSH starts (use
+  `fdesetup authrestart` for planned remote restarts, or unlock at the console).
+- **Configure SSH keepalives on the laptop.** Setting `ServerAliveInterval` and
+  `ServerAliveCountMax` in `~/.ssh/config` makes dead interactive SSH links close
+  promptly instead of hanging. PanCode's own SSH fleet worker transport sets
+  `ServerAliveInterval=15` and `ServerAliveCountMax=3` automatically. If you run
+  PanCode on the laptop and place workers on the workstation anyway, the
+  heartbeat watchdog excludes host-suspend gaps where the monotonic clock counts
+  through sleep, and unrequested SSH link drops classify as `node-channel`
+  failures with remote cleanup; for unattended work across long sleeps, run
+  PanCode on the workstation.
+
 ## Doctor preflight
 
 A remote node needs a passing recorded check for the current project before
