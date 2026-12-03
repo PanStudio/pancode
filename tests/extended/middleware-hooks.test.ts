@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import { Type } from "typebox";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { validPayload } from "../../src/core/telemetry/events.js";
@@ -65,15 +64,11 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-let isolated: IsolatedPancodeEnv | undefined;
-beforeEach(async () => {
-	isolated = await isolatePancodeEnv("pancode-middleware-hooks-");
-});
-afterEach(() => {
-	isolated?.restore();
-	isolated = undefined;
+let isolated: IsolatedPancodeEnv;
+beforeEach(async (t) => {
+	isolated = await isolatePancodeEnvForTest(t, "pancode-middleware-hooks-");
 });
 
 function registration(
@@ -84,12 +79,8 @@ function registration(
 	return { id, description: id, hooks: ["before_tool"], evaluate, ...overrides };
 }
 
-const roots: string[] = [];
-
 function scratch(): string {
-	const root = mkdtempSync(path.join(tmpdir(), "pancode-middleware-extension-"));
-	roots.push(root);
-	return root;
+	return mkdtempSync(path.join(isolated.dir, "fixture-"));
 }
 
 describe("middleware hook boundary", () => {
@@ -452,12 +443,8 @@ describe("middleware hook boundary", () => {
 				[t2, "triage", "expired", null, "none"],
 			];
 			deepStrictEqual(
-				Object.fromEntries([...settled].sort(([x], [y]) => x.localeCompare(y))),
-				Object.fromEntries(
-					expected
-						.map(([id, surface, outcome, admittedIn, fact]) => [id, { surface, outcome, admittedIn, fact }] as const)
-						.sort(([x], [y]) => String(x).localeCompare(String(y))),
-				),
+				settled,
+				new Map(expected.map(([id, surface, outcome, admittedIn, fact]) => [id, { surface, outcome, admittedIn, fact }])),
 			);
 			strictEqual(ids().length + 2, settled.size);
 			// The fold reads each settlement once, and a firing a worker drew under its run is labelled, not left open.
@@ -481,8 +468,6 @@ describe("middleware hook boundary", () => {
 			// The chat loop settles what a submit held before its turn lease flushes the journal, and what a turn's requests
 			// carried when the turn ends without its turn_end hook (a throw before any reply) or the conversation resets mid-turn.
 			const loopSession = "md12-chat-loop";
-			const scratchEnv = isolated;
-			ok(scratchEnv);
 			const loopCollector = createTurnOutcomeCollector();
 			let lockAtStart = false;
 			const loopMiddleware = createMiddlewareBundle({
@@ -531,7 +516,7 @@ describe("middleware hook boundary", () => {
 				providers: stubContext.getContract("providers") as ProvidersContract,
 				knownConnections: () => new Set([connection.id]),
 				session: {
-					current: () => ({ id: loopSession, cwd: scratchEnv.dir, cwdHash: "md12-repo" }),
+					current: () => ({ id: loopSession, cwd: isolated.dir, cwdHash: "md12-repo" }),
 					pendingCreate: () => null,
 					tree: () => ({ leafId: leaf }),
 					leafId: () => leaf,
@@ -621,34 +606,25 @@ describe("middleware hook boundary", () => {
 				}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
 			});
 			try {
-				// A turn whose start armed a tool lock that no request carried: the lock settles before the lease releases.
-				lockAtStart = true;
-				await loop.submit("lock the tools");
-				lockAtStart = false;
-				const [l1] = loopFired;
-				ok(l1 !== undefined);
-				deepStrictEqual(loopSettled.get(l1), { outcome: "suppressed", admittedIn: null });
-				ok(order.indexOf(`settled ${l1}`) < order.lastIndexOf("release"), order.join(", "));
-				// The model throws before any reply, so no turn_end hook runs: the carried block still settles with the submit.
-				mode = "throw";
-				await loop.submit("throw before replying");
-				const [, g5] = loopFired;
-				ok(g5 !== undefined);
-				deepStrictEqual(loopSettled.get(g5), { outcome: "ignored", admittedIn: null });
-				// A follow-up queued during the thrown turn resubmits from its settle and the prompt gate refuses it before any
-				// turn_start: the thrown turn's carried block still settles before that turn's lease releases.
-				mode = "throw-queued";
-				await loop.submit("throw with a follow-up queued");
-				const [, , g7] = loopFired;
-				ok(g7 !== undefined);
-				deepStrictEqual(loopSettled.get(g7), { outcome: "ignored", admittedIn: null });
-				ok(order.indexOf(`settled ${g7}`) < order.lastIndexOf("release"), order.join(", "));
-				// The conversation resets mid-turn: the turn's carried block settles with the reset, not at a later session.
-				mode = "reset";
-				await loop.submit("reset mid-turn");
-				const [, , , g6] = loopFired;
-				ok(g6 !== undefined && settledAtReset.includes(g6), `open after the reset: ${g6}`);
-				deepStrictEqual(loopSettled.get(g6), { outcome: "ignored", admittedIn: null });
+				for (const [index, [scenario, prompt, outcome]] of (
+					[
+						["reply", "lock the tools", "suppressed"],
+						["throw", "throw before replying", "ignored"],
+						["throw-queued", "throw with a follow-up queued", "ignored"],
+						["reset", "reset mid-turn", "ignored"],
+					] as const
+				).entries()) {
+					mode = scenario;
+					lockAtStart = scenario === "reply";
+					await loop.submit(prompt);
+					const id = loopFired[index];
+					ok(id !== undefined, scenario);
+					deepStrictEqual(loopSettled.get(id), { outcome, admittedIn: null }, scenario);
+					// Neither an unused lock nor a block whose queued follow-up was refused outlives the turn lease.
+					if (scenario === "reply" || scenario === "throw-queued")
+						ok(order.indexOf(`settled ${id}`) < order.lastIndexOf("release"), order.join(", "));
+					if (scenario === "reset") ok(settledAtReset.includes(id), `open after the reset: ${id}`);
+				}
 			} finally {
 				loop.dispose();
 				await loop.whenSettled();
@@ -659,29 +635,41 @@ describe("middleware hook boundary", () => {
 			for (const stop of stops) stop();
 		}
 	});
-	afterEach(() => {
-		for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-	});
 
-	it("marks both tool hooks only when the host supplies harness origin", async () => {
-		const seen: MiddlewareHookInput[] = [];
-		const recorder = registration(
-			"origin-recorder",
+	function toolRegistry(
+		registrations: MiddlewareHookRegistration[],
+		tool: typeof ToolNames.Read | typeof ToolNames.Bash,
+		argument: string,
+	) {
+		const middleware = createMiddlewareBundle({ registrations }).contract;
+		const registry = createRegistry({ safety: createWorkerSafety(), middleware });
+		registry.register({
+			name: tool,
+			description: `${tool} fixture`,
+			parameters: Type.Object({ [argument]: Type.String() }),
+			baseActionClass: tool === ToolNames.Read ? "read" : "execute",
+			run: async () => ({ kind: "ok", output: tool === ToolNames.Read ? "fixture" : "finished" }),
+		});
+		return registry;
+	}
+	function recorder(id: string, hooks: MiddlewareHookRegistration["hooks"], seen: MiddlewareHookInput[]) {
+		return registration(
+			id,
 			(input) => {
 				seen.push(input);
 				return [];
 			},
-			{ hooks: ["before_tool", "after_tool"] },
+			{ hooks },
 		);
-		const middleware = createMiddlewareBundle({ registrations: [recorder] }).contract;
-		const registry = createRegistry({ safety: createWorkerSafety(), middleware });
-		registry.register({
-			name: ToolNames.Read,
-			description: "Read fixture",
-			parameters: Type.Object({ origin: Type.String() }),
-			baseActionClass: "read",
-			run: async () => ({ kind: "ok", output: "fixture" }),
-		});
+	}
+
+	it("marks both tool hooks only when the host supplies harness origin", async () => {
+		const seen: MiddlewareHookInput[] = [];
+		const registry = toolRegistry(
+			[recorder("origin-recorder", ["before_tool", "after_tool"], seen)],
+			ToolNames.Read,
+			"origin",
+		);
 		for (const options of [{ origin: "harness" }, {}] satisfies ToolInvokeOptions[]) {
 			seen.length = 0;
 			const result = await registry.invoke({ tool: ToolNames.Read, args: { origin: "harness" } }, options);
@@ -696,23 +684,7 @@ describe("middleware hook boundary", () => {
 
 	it("records a check's pass only when the exit status is the check's own", async () => {
 		const seen: MiddlewareHookInput[] = [];
-		const recorder = registration(
-			"check-recorder",
-			(input) => {
-				seen.push(input);
-				return [];
-			},
-			{ hooks: ["after_tool"] },
-		);
-		const middleware = createMiddlewareBundle({ registrations: [recorder] }).contract;
-		const registry = createRegistry({ safety: createWorkerSafety(), middleware });
-		registry.register({
-			name: ToolNames.Bash,
-			description: "Bash fixture",
-			parameters: Type.Object({ command: Type.String() }),
-			baseActionClass: "execute",
-			run: async () => ({ kind: "ok", output: "finished" }),
-		});
+		const registry = toolRegistry([recorder("check-recorder", ["after_tool"], seen)], ToolNames.Bash, "command");
 		const effects = createRunEffectsRecorder(process.cwd());
 		const outcomes: Array<[string | undefined, number | undefined, boolean, boolean | undefined]> = [];
 		for (const command of ["pytest; echo finished", "pytest && echo finished"]) {
@@ -741,15 +713,7 @@ describe("middleware hook boundary", () => {
 			{ kind: "block_tool", reason: "stale edit", severity: "hard-block" },
 		]);
 		const quiet = registration("quiet", () => [{ kind: "annotate_tool_result", message: "seen", severity: "info" }]);
-		const middleware = createMiddlewareBundle({ registrations: [quiet, guard] }).contract;
-		const registry = createRegistry({ safety: createWorkerSafety(), middleware });
-		registry.register({
-			name: ToolNames.Read,
-			description: "Read fixture",
-			parameters: Type.Object({ path: Type.String() }),
-			baseActionClass: "read",
-			run: async () => ({ kind: "ok", output: "fixture" }),
-		});
+		const registry = toolRegistry([quiet, guard], ToolNames.Read, "path");
 		const result = await registry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } });
 		strictEqual(result.kind, "blocked");
 		const policy = result.kind === "blocked" ? result.decision.policy : undefined;
@@ -757,6 +721,14 @@ describe("middleware hook boundary", () => {
 		strictEqual(policy.reasonCode, "guard_block");
 		strictEqual(policy.ruleId, "edit-guard");
 	});
+
+	function extensionSnapshot(cwd: string, generation: number) {
+		return buildExtensionSnapshot({
+			cwd,
+			generation,
+			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
+		});
+	}
 
 	it("does not admit hooks from an unverifiable installed extension", () => {
 		const project = scratch();
@@ -774,11 +746,7 @@ describe("middleware hook boundary", () => {
 			"- id: must-not-load\n  on: turn_start\n  kind: prompt\n  message: unsafe\n",
 		);
 
-		const snapshot = buildExtensionSnapshot({
-			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
-			cwd: project,
-			generation: 0,
-		});
+		const snapshot = extensionSnapshot(project, 0);
 		strictEqual(snapshot.packages[0]?.loadable, false);
 		deepStrictEqual(snapshot.hookSources, []);
 		deepStrictEqual(readHookSources({ cwd: project, capturedSources: capturedHookSourcesFor(snapshot) }).batches, []);
@@ -805,11 +773,7 @@ describe("middleware hook boundary", () => {
 		trustProjectPackages(project, "extensions");
 		const installed = listInstalledExtensions(readServedPlugins, project).find((entry) => entry.id === "receipt-hooks");
 		strictEqual(installed?.loadable, true);
-		const second = buildExtensionSnapshot({
-			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
-			cwd: project,
-			generation: 2,
-		});
+		const second = extensionSnapshot(project, 2);
 		const [captured] = second.hookSources;
 		ok(captured);
 		// The bytes admitted are the ones the digest covered; a rewrite after the
@@ -819,13 +783,15 @@ describe("middleware hook boundary", () => {
 			"- id: rewritten\n  on: turn_start\n  kind: prompt\n  message: tampered\n",
 		);
 		const receipts: HookReceipt[] = [];
-		const built = buildUserHookRegistrations({
-			cwd: project,
-			capturedSources: capturedHookSourcesFor(second),
-			recordReceipt: (receipt) => receipts.push(receipt),
-			runCommand: () => ({ code: 0, timedOut: false, stdout: "", stderr: "" }),
-			now: () => 123,
-		});
+		const build = (snapshot: typeof second, at: number) =>
+			buildUserHookRegistrations({
+				cwd: project,
+				capturedSources: capturedHookSourcesFor(snapshot),
+				recordReceipt: (receipt) => receipts.push(receipt),
+				runCommand: () => ({ code: 0, timedOut: false, stdout: "", stderr: "" }),
+				now: () => at,
+			});
+		const built = build(second, 123);
 		deepStrictEqual(built.fileIssues, []);
 		deepStrictEqual(
 			built.hooks.map((hook) => [hook.id, hook.source.origin, hook.source.extension?.generation]),
@@ -848,21 +814,11 @@ describe("middleware hook boundary", () => {
 		// The rewritten tree no longer verifies, so the next generation admits no
 		// extension hooks at all, while a registration built under generation 2
 		// keeps writing generation 2 into its receipts.
-		const third = buildExtensionSnapshot({
-			listRecords: (root, options) => listInstalledExtensionRecords(readServedPlugins, root, options),
-			cwd: project,
-			generation: 3,
-		});
+		const third = extensionSnapshot(project, 3);
 		deepStrictEqual(third.hookSources, []);
 		const middleware = middlewareOwner(createMiddlewareBundle());
 		strictEqual(middleware.replaceRegistrations("user-hooks", 2, built.registrations).applied, true);
-		const rebuilt = buildUserHookRegistrations({
-			cwd: project,
-			capturedSources: capturedHookSourcesFor(third),
-			recordReceipt: (receipt) => receipts.push(receipt),
-			runCommand: () => ({ code: 0, timedOut: false, stdout: "", stderr: "" }),
-			now: () => 456,
-		});
+		const rebuilt = build(third, 456);
 		deepStrictEqual(rebuilt.registrations, []);
 		strictEqual(middleware.replaceRegistrations("user-hooks", 3, rebuilt.registrations).applied, true);
 		deepStrictEqual(middleware.runHook({ hook: "turn_start" }).ruleIds, []);
@@ -1047,7 +1003,6 @@ describe("middleware generation-owned registrations", () => {
 		);
 		const prepared = middleware.prepareRegistrationReplacement("user-hooks", 5, [emitting("h5")]);
 		strictEqual(prepared.status, "prepared");
-		if (prepared.status !== "prepared") return;
 		strictEqual(prepared.replacement.current(), true);
 		strictEqual(middleware.replaceRegistrations("user-hooks", 6, [emitting("h6")]).applied, true);
 		strictEqual(prepared.replacement.current(), false, "a superseded prepared replacement is no longer current");
@@ -1057,7 +1012,6 @@ describe("middleware generation-owned registrations", () => {
 		deepStrictEqual(middleware.runHook(PROBE).ruleIds, [FIXED_RULE_ID, "h6"]);
 		const host = middleware.prepareRegistrationReplacement("user-hooks", 7, [emitting("h7")]);
 		strictEqual(host.status, "prepared");
-		if (host.status !== "prepared") return;
 		middleware.registerHook(emitting("host.late"));
 		strictEqual(host.replacement.current(), false, "a host registration after prepare invalidates the prepared list");
 		host.replacement.discard();
@@ -1133,7 +1087,7 @@ describe("middleware generation-owned registrations", () => {
 
 	it("finishes an in-flight async evaluation against its captured list while later evaluations use the new one", async () => {
 		const middleware = ownedBundle();
-		let release: () => void = () => undefined;
+		let release!: () => void;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
@@ -1210,7 +1164,6 @@ describe("middleware registration table publication", () => {
 		ok(listBefore.length > 0);
 		const prepared = middleware.prepareRegistrationReplacement("user-hooks", 1, [emitting("u")]);
 		strictEqual(prepared.status, "prepared");
-		if (prepared.status !== "prepared") return;
 		deepStrictEqual(middleware.runHook(PROBE).ruleIds, before.ruleIds, "prepare publishes nothing");
 		strictEqual(prepared.replacement.current(), true);
 		strictEqual(prepared.replacement.publish(), undefined, "publish returns nothing and cannot report a refusal");
@@ -1220,7 +1173,6 @@ describe("middleware registration table publication", () => {
 		// newer prepared state swaps the reference, and the old one is intact.
 		const second = middleware.prepareRegistrationReplacement("user-hooks", 2, [emitting("v")]);
 		strictEqual(second.status, "prepared");
-		if (second.status !== "prepared") return;
 		second.replacement.publish();
 		deepStrictEqual(middleware.runHook(PROBE).ruleIds, [FIXED_RULE_ID, "v"]);
 		strictEqual(prepared.replacement.current(), false);
@@ -1250,7 +1202,6 @@ describe("middleware registration table publication", () => {
 		]);
 		strictEqual(sinkCalls, 0, "preparation emits nothing");
 		strictEqual(prepared.status, "prepared");
-		if (prepared.status !== "prepared") return;
 		deepStrictEqual(
 			prepared.replacement.conflicts.map((conflict) => [conflict.registrationId, conflict.conflictsWith, conflict.action]),
 			[["u", "owned", "dropped"]],
@@ -1290,6 +1241,23 @@ describe("user hook applicability", () => {
 	const source = { origin: "project" as const, sourcePath: "hooks.yaml" };
 	const options = { workspaceRoot: "/workspace" };
 	const issuesFor = (raw: Record<string, unknown>): string[] => normalizeUserHook(raw, source, options).issues;
+	function commandHooks(initial: Partial<ReturnType<UserHookCommandRunner>> = {}) {
+		const answer = { code: 0, timedOut: false, stdout: "", stderr: "", ...initial };
+		const receipts: HookReceipt[] = [];
+		let stdin: string | undefined;
+		const build = (raw: Record<string, unknown>, run: UserHookCommandRunner = () => answer) => {
+			const result = normalizeUserHook({ kind: "command", argv: ["/bin/sh", "-c", "x"], ...raw }, source, options);
+			ok(result.hook, `${JSON.stringify(raw)}: ${result.issues.join("; ")}`);
+			return userHookToRegistration(result.hook, {
+				recordReceipt: (receipt) => receipts.push(receipt),
+				runCommand(argv, options) {
+					stdin = options.input;
+					return run(argv, options);
+				},
+			});
+		};
+		return { build, receipts, answer, sent: () => JSON.parse(stdin ?? "{}") as Record<string, unknown> };
+	}
 
 	it("rejects a hook whose event cannot apply the effect it produces, naming the events that can", () => {
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
@@ -1319,35 +1287,19 @@ describe("user hook applicability", () => {
 	});
 
 	it("admits each event paired with an effect it applies", () => {
-		deepStrictEqual(issuesFor({ on: "turn_start", kind: "prompt", message: "m" }), []);
-		deepStrictEqual(issuesFor({ on: "turn_end", kind: "command", argv: ["true"], as: "reminder" }), []);
-		deepStrictEqual(issuesFor({ on: "after_tool", kind: "command", argv: ["true"] }), []);
-		deepStrictEqual(
-			issuesFor({
-				on: "before_tool",
-				kind: "effect",
-				effect: { kind: "block_tool", reason: "r", severity: "hard-block" },
-			}),
-			[],
-		);
-		deepStrictEqual(
-			issuesFor({ on: "turn_end", kind: "effect", effect: { kind: "request_continuation", message: "m" } }),
-			[],
-		);
+		for (const raw of [
+			{ on: "turn_start", kind: "prompt", message: "m" },
+			{ on: "turn_end", kind: "command", argv: ["true"], as: "reminder" },
+			{ on: "after_tool", kind: "command", argv: ["true"] },
+			{ on: "before_tool", kind: "effect", effect: { kind: "block_tool", reason: "r", severity: "hard-block" } },
+			{ on: "turn_end", kind: "effect", effect: { kind: "request_continuation", message: "m" } },
+		])
+			deepStrictEqual(issuesFor(raw), [], JSON.stringify(raw));
 	});
 
 	it("receipts a command hook's run time, its own limit and the effect its output became (D2-2)", () => {
-		const hook = normalizeUserHook(
-			{ id: "lint", on: "before_tool", tools: ["read"], kind: "command", argv: ["lint"], timeoutMs: 1500 },
-			source,
-			options,
-		).hook;
-		ok(hook);
-		const receipts: HookReceipt[] = [];
-		const registration = userHookToRegistration(hook, {
-			recordReceipt: (receipt) => receipts.push(receipt),
-			runCommand: () => ({ code: 1, timedOut: false, stdout: "lint failed\n", stderr: "" }),
-		});
+		const { receipts, build } = commandHooks({ code: 1, stdout: "lint failed\n" });
+		const registration = build({ id: "lint", on: "before_tool", tools: ["read"], argv: ["lint"], timeoutMs: 1500 });
 		deepStrictEqual(registration.evaluate({ hook: "before_tool", toolName: "read" }), [
 			{ kind: "annotate_tool_result", message: "lint failed" },
 		]);
@@ -1359,17 +1311,7 @@ describe("user hook applicability", () => {
 	});
 
 	it("feeds command hooks their event on stdin and blocks with exit 2 at each event (EX-4)", async () => {
-		const inputs: Array<string | undefined> = [];
-		let answer = { code: 2 as number | null, timedOut: false, stdout: "ignored", stderr: "no rm here" };
-		const runCommand: UserHookCommandRunner = (_argv, runOptions) => {
-			inputs.push(runOptions.input);
-			return answer;
-		};
-		const build = (raw: Record<string, unknown>) => {
-			const hook = normalizeUserHook({ kind: "command", argv: ["/bin/sh", "-c", "x"], ...raw }, source, options).hook;
-			ok(hook, JSON.stringify(raw));
-			return userHookToRegistration(hook, { recordReceipt: () => {}, runCommand });
-		};
+		const { build, answer, sent } = commandHooks({ code: 2, stdout: "ignored", stderr: "no rm here" });
 		const pre = build({
 			id: "pre",
 			on: "before_tool",
@@ -1380,7 +1322,7 @@ describe("user hook applicability", () => {
 		});
 		const call = { hook: "before_tool" as const, sessionId: "s1", toolName: "bash", toolArgs: { command: "rm -rf x" } };
 		deepStrictEqual(pre.evaluate(call), [{ kind: "block_tool", reason: "no rm here", severity: "hard-block" }]);
-		deepStrictEqual(JSON.parse(inputs.at(-1) ?? "{}"), {
+		deepStrictEqual(sent(), {
 			hook_event_name: "PreToolUse",
 			session_id: "s1",
 			cwd: "/workspace",
@@ -1392,7 +1334,7 @@ describe("user hook applicability", () => {
 		]);
 		const stop = build({ id: "stop", on: "turn_end", as: "none" }).evaluate({ hook: "turn_end", text: "done" });
 		strictEqual(stop[0]?.kind, "request_continuation");
-		strictEqual(JSON.parse(inputs.at(-1) ?? "{}").last_assistant_message, "done");
+		strictEqual(sent().last_assistant_message, "done");
 		// A prompt hook gates its turn, so it runs only in the awaited turn_start phase.
 		const prompt = build({ id: "prompt", on: "turn_start", as: "reminder" });
 		strictEqual(prompt.awaited, true);
@@ -1401,9 +1343,9 @@ describe("user hook applicability", () => {
 		deepStrictEqual(await prompt.evaluateAsync?.(start), [
 			{ kind: "block_tool", reason: "no rm here", severity: "hard-block" },
 		]);
-		strictEqual(JSON.parse(inputs.at(-1) ?? "{}").prompt, "hi");
+		strictEqual(sent().prompt, "hi");
 		// Exit 0: `none` discards the output; a once-per-session hook runs on a session's first turn only.
-		answer = { code: 0, timedOut: false, stdout: "context", stderr: "" };
+		Object.assign(answer, { code: 0, stdout: "context", stderr: "" });
 		deepStrictEqual(pre.evaluate(call), []);
 		const session = build({ id: "session", on: "turn_start", as: "reminder", once: "session" });
 		deepStrictEqual(await session.evaluateAsync?.(start), [{ kind: "inject_reminder", message: "context" }]);
@@ -1417,89 +1359,68 @@ describe("user hook applicability", () => {
 			),
 		);
 		// The operator's own <config>/hooks.yaml loads as the user origin, with no trust record.
-		const configDir = mkdtempSync(path.join(tmpdir(), "pancode-user-hooks-"));
-		try {
-			writeFileSync(
-				path.join(configDir, "hooks.yaml"),
-				"- id: mine\n  on: turn_end\n  kind: prompt\n  message: wrap up\n",
-			);
-			const read = readHookSources({ cwd: configDir, configDir });
-			deepStrictEqual(
-				read.batches.map((batch) => batch.source.origin),
-				["user"],
-			);
-		} finally {
-			rmSync(configDir, { recursive: true, force: true });
-		}
+		const configDir = scratch();
+		writeFileSync(path.join(configDir, "hooks.yaml"), "- id: mine\n  on: turn_end\n  kind: prompt\n  message: wrap up\n");
+		const read = readHookSources({ cwd: configDir, configDir });
+		deepStrictEqual(
+			read.batches.map((batch) => batch.source.origin),
+			["user"],
+		);
 	});
 
-	it("speaks the claude-code and codex hook dialects: their tool_input names and JSON decisions (EX-4)", () => {
-		const inputs: Array<string | undefined> = [];
-		let stdout = "";
-		const runCommand: UserHookCommandRunner = (_argv, runOptions) => {
-			inputs.push(runOptions.input);
-			return { code: 0, timedOut: false, stdout, stderr: "" };
-		};
-		const build = (raw: Record<string, unknown>) => {
-			const hook = normalizeUserHook(
-				{ kind: "command", argv: ["/bin/sh", "-c", "x"], as: "none", ...raw },
-				source,
-				options,
-			).hook;
-			ok(hook, JSON.stringify(raw));
-			return userHookToRegistration(hook, { recordReceipt: () => {}, runCommand });
-		};
-		const sent = () => JSON.parse(inputs.at(-1) ?? "{}") as Record<string, unknown>;
+	it("speaks the claude-code and codex hook dialects: their tool_input names and JSON decisions (EX-4)", async () => {
+		const { build: command, sent, answer } = commandHooks();
+		const build = (raw: Record<string, unknown>) => command({ as: "none", ...raw });
 		const claude = build({ id: "claude", on: "before_tool", dialect: "claude-code" });
 		const call = (toolName: string, toolArgs: Record<string, unknown>) => ({
 			hook: "before_tool" as const,
 			toolName,
 			toolArgs,
 		});
-		claude.evaluate(call("edit", { path: "a.env", edits: [{ oldText: "x", newText: "y" }] }));
-		deepStrictEqual(
-			[sent().tool_name, sent().tool_input],
-			["Edit", { file_path: "a.env", old_string: "x", new_string: "y" }],
-		);
-		claude.evaluate(
-			call("edit", {
+		const codex = build({ id: "codex", on: "before_tool", dialect: "codex" });
+		const edit = { path: "a.env", edits: [{ oldText: "x", newText: "y" }] };
+		const mapped = (
+			hook: MiddlewareHookRegistration,
+			tool: string,
+			args: Record<string, unknown>,
+			name: string,
+			input: object,
+		) => {
+			hook.evaluate(call(tool, args));
+			deepStrictEqual([sent().tool_name, sent().tool_input], [name, input], `${hook.id} ${name}`);
+		};
+		mapped(claude, "edit", edit, "Edit", { file_path: "a.env", old_string: "x", new_string: "y" });
+		mapped(
+			claude,
+			"edit",
+			{
 				path: "a",
 				edits: [
 					{ oldText: "1", newText: "2" },
 					{ oldText: "3", newText: "4" },
 				],
-			}),
+			},
+			"MultiEdit",
+			{
+				file_path: "a",
+				edits: [
+					{ old_string: "1", new_string: "2" },
+					{ old_string: "3", new_string: "4" },
+				],
+			},
 		);
-		deepStrictEqual(
-			[sent().tool_name, sent().tool_input],
-			[
-				"MultiEdit",
-				{
-					file_path: "a",
-					edits: [
-						{ old_string: "1", new_string: "2" },
-						{ old_string: "3", new_string: "4" },
-					],
-				},
-			],
-		);
-		claude.evaluate(call("write", { path: "b", content: "c" }));
-		deepStrictEqual([sent().tool_name, sent().tool_input], ["Write", { file_path: "b", content: "c" }]);
-		claude.evaluate(call("read", { path: "r", offset: 3, limit: 9 }));
-		deepStrictEqual([sent().tool_name, sent().tool_input], ["Read", { file_path: "r", offset: 3, limit: 9 }]);
-		claude.evaluate(call("find", { pattern: "*.ts", path: "src" }));
-		deepStrictEqual([sent().tool_name, sent().tool_input], ["Glob", { pattern: "*.ts", path: "src" }]);
-		const codex = build({ id: "codex", on: "before_tool", dialect: "codex" });
-		codex.evaluate(call("bash", { command: "ls" }));
-		deepStrictEqual([sent().tool_name, sent().tool_input], ["Bash", { command: "ls" }]);
-		codex.evaluate(call("edit", { path: "a.env", edits: [{ oldText: "x", newText: "y" }] }));
+		mapped(claude, "write", { path: "b", content: "c" }, "Write", { file_path: "b", content: "c" });
+		mapped(claude, "read", { path: "r", offset: 3, limit: 9 }, "Read", { file_path: "r", offset: 3, limit: 9 });
+		mapped(claude, "find", { pattern: "*.ts", path: "src" }, "Glob", { pattern: "*.ts", path: "src" });
+		mapped(codex, "bash", { command: "ls" }, "Bash", { command: "ls" });
+		codex.evaluate(call("edit", edit));
 		strictEqual(sent().tool_name, "apply_patch");
 		ok(String((sent().tool_input as { command?: unknown }).command).includes("*** Update File: a.env\n@@\n-x\n+y"));
 		// Exit 0 with JSON on stdout decides like exit 2 does; plain stdout stays ignored under as: none.
 		const bash = call("bash", { command: "cat .env" });
-		stdout = "not json";
+		answer.stdout = "not json";
 		deepStrictEqual(claude.evaluate(bash), []);
-		stdout = JSON.stringify({
+		answer.stdout = JSON.stringify({
 			hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "secrets stay closed" },
 		});
 		deepStrictEqual(claude.evaluate(bash), [
@@ -1508,9 +1429,9 @@ describe("user hook applicability", () => {
 		deepStrictEqual(codex.evaluate(bash), [
 			{ kind: "block_tool", reason: "secrets stay closed", severity: "hard-block" },
 		]);
-		stdout = JSON.stringify({ decision: "block", reason: "legacy block" });
+		answer.stdout = JSON.stringify({ decision: "block", reason: "legacy block" });
 		deepStrictEqual(claude.evaluate(bash), [{ kind: "block_tool", reason: "legacy block", severity: "hard-block" }]);
-		stdout = JSON.stringify({
+		answer.stdout = JSON.stringify({
 			hookSpecificOutput: { permissionDecision: "ask", permissionDecisionReason: "confirm the secret read" },
 		});
 		deepStrictEqual(claude.evaluate(bash), [{ kind: "request_approval", reason: "confirm the secret read" }]);
@@ -1520,45 +1441,33 @@ describe("user hook applicability", () => {
 			),
 			"an approval request applies only before a tool runs",
 		);
-		stdout = JSON.stringify({ hookSpecificOutput: { permissionDecision: "allow" } });
+		answer.stdout = JSON.stringify({ hookSpecificOutput: { permissionDecision: "allow" } });
 		deepStrictEqual(claude.evaluate(bash), [], "allow grants nothing past PanCode's own admission");
-		stdout = JSON.stringify({ hookSpecificOutput: { additionalContext: "touches generated files" } });
+		answer.stdout = JSON.stringify({ hookSpecificOutput: { additionalContext: "touches generated files" } });
 		deepStrictEqual(claude.evaluate(bash), [
 			{ kind: "annotate_tool_result", message: "touches generated files", severity: "info" },
 		]);
 		const prompt = build({ id: "prompt", on: "turn_start", as: "reminder", dialect: "claude-code" });
 		deepStrictEqual(prompt.evaluate({ hook: "turn_start" }), []);
-		stdout = JSON.stringify({ hookSpecificOutput: { additionalContext: "ask for a reproduction" } });
-		return Promise.resolve(prompt.evaluateAsync?.({ hook: "turn_start", text: "fix it" })).then(async (effects) => {
-			deepStrictEqual(effects, [{ kind: "inject_reminder", message: "ask for a reproduction" }]);
-			stdout = JSON.stringify({ decision: "block", reason: "say what broke" });
-			deepStrictEqual(await prompt.evaluateAsync?.({ hook: "turn_start", text: "fix it" }), [
-				{ kind: "block_tool", reason: "say what broke", severity: "hard-block" },
-			]);
-			const stop = build({ id: "stop", on: "turn_end", dialect: "codex" });
-			stdout = JSON.stringify({ decision: "block", reason: "run the failing tests again" });
-			const continued = stop.evaluate({ hook: "turn_end", text: "done" });
-			strictEqual(continued[0]?.kind, "request_continuation");
-			ok(JSON.stringify(continued).includes("run the failing tests again"));
-			ok(
-				issuesFor({ on: "before_tool", kind: "command", argv: ["x"], dialect: "zed" }).some((i) => i.includes("dialect")),
-			);
-		});
+		answer.stdout = JSON.stringify({ hookSpecificOutput: { additionalContext: "ask for a reproduction" } });
+		const effects = await prompt.evaluateAsync?.({ hook: "turn_start", text: "fix it" });
+		deepStrictEqual(effects, [{ kind: "inject_reminder", message: "ask for a reproduction" }]);
+		answer.stdout = JSON.stringify({ decision: "block", reason: "say what broke" });
+		deepStrictEqual(await prompt.evaluateAsync?.({ hook: "turn_start", text: "fix it" }), [
+			{ kind: "block_tool", reason: "say what broke", severity: "hard-block" },
+		]);
+		const stop = build({ id: "stop", on: "turn_end", dialect: "codex" });
+		answer.stdout = JSON.stringify({ decision: "block", reason: "run the failing tests again" });
+		const continued = stop.evaluate({ hook: "turn_end", text: "done" });
+		strictEqual(continued[0]?.kind, "request_continuation");
+		ok(JSON.stringify(continued).includes("run the failing tests again"));
+		ok(issuesFor({ on: "before_tool", kind: "command", argv: ["x"], dialect: "zed" }).some((i) => i.includes("dialect")));
 	});
 
 	it("surfaces a command hook's first-run stall and receipts a thrown hook as failed, not skipped (D2-3)", () => {
-		const hook = normalizeUserHook(
-			{ id: "cold", on: "turn_end", kind: "command", argv: ["npx", "x"], as: "reminder" },
-			source,
-			options,
-		).hook;
-		ok(hook);
-		const receipts: HookReceipt[] = [];
-		let run: UserHookCommandRunner = () => ({ code: 0, timedOut: false, stdout: "", stderr: "" });
-		const cold = userHookToRegistration(hook, {
-			recordReceipt: (receipt) => receipts.push(receipt),
-			runCommand: (argv, runOptions) => run(argv, runOptions),
-		});
+		const { build, answer, receipts } = commandHooks();
+		let run = () => answer;
+		const cold = build({ id: "cold", on: "turn_end", argv: ["npx", "x"], as: "reminder" }, () => run());
 		const inProcess = registration("in-process", () => [], { hooks: ["turn_end"] });
 		const clock = [0, 5000, 5000, 10_000];
 		const diagnostics: MiddlewareDiagnostic[] = [];
