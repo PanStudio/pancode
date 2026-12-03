@@ -35,6 +35,7 @@ function frame(value: unknown): string {
 const ABORT_SOURCES: Readonly<Record<string, string>> = {
 	stream_cancel: "the operator",
 	loop_guard: "the loop guard",
+	tool_budget: "a turn-budget roll",
 	job_clock: "a job's clock",
 	autonomy: "a yolo pause",
 	triage: "steering triage",

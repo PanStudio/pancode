@@ -27,7 +27,7 @@ import { turnSettlementFromCalls } from "../../src/domains/telemetry/call-facts.
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import {
 	completionOfToolResult,
-	FINISH_WITHOUT_REPLY_REFUSAL,
+	FINISH_REPLY_REQUEST,
 	finishRoundDue,
 	finishSiblingRefusal,
 	finishTool,
@@ -1323,16 +1323,14 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			remaining: ["docs"],
 		});
 		strictEqual((await finishTool.run({ state: "finished" }, { finishReplied: true })).kind, "error");
-		// CLI-P49: the measured description, verbatim; no "alone" anywhere the model reads about finish. CLI-P50: the
-		// refusal repeats the reply rule, and each refusal is counted on its turn's turn.settled so the rate per model is
-		// readable (absent when none was refused).
+		// CLI-P49: the measured description, verbatim; no "alone" anywhere the model reads about finish. CLI-P50: each
+		// bare finish is counted on its turn's turn.settled so the rate per model is readable (absent when there was none).
 		strictEqual(
 			finishTool.description,
-			"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. Your reply must state only what is done and what is left for the user, never promise further work you will do next. finish adds no text of its own and ends the turn.",
+			"After tool work, declare done, partly_done or not_done with finish as the only tool call. Reply with what is done and what is left for the user, beside finish or as text afterward. No tool work: just reply.",
 		);
-		ok(FINISH_WITHOUT_REPLY_REFUSAL.includes("Write your reply to the user as text first; then, in that same response"));
 		for (const text of [
-			FINISH_WITHOUT_REPLY_REFUSAL,
+			FINISH_REPLY_REQUEST,
 			finishSiblingRefusal(
 				{ name: ToolNames.Finish, arguments: {} },
 				{ content: [{ type: "toolCall" }, { type: "toolCall" }] },
@@ -1388,20 +1386,25 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			strictEqual(finishRoundDue({ ...turn, ...change }), false, JSON.stringify(change));
 	});
 
-	it("refuses finish whenever the turn has no reply text, fail-closed when finishReplied is absent", async () => {
+	it("records the declaration and asks for the reply when the turn has none, without ending the turn (#316)", async () => {
 		for (const options of [undefined, {}, { finishReplied: false }] as const) {
-			const refused = await finishTool.run({ state: "done" }, options);
-			strictEqual(refused.kind, "error");
-			if (refused.kind === "error") {
-				strictEqual(refused.message, FINISH_WITHOUT_REPLY_REFUSAL);
-				deepStrictEqual(refused.details?.refusal, { kind: "no_reply" });
+			const asked = await finishTool.run({ state: "done" }, options);
+			strictEqual(asked.kind, "ok");
+			if (asked.kind === "ok") {
+				strictEqual(asked.terminate, undefined);
+				strictEqual(asked.output, `completion declared: done\n${FINISH_REPLY_REQUEST}\n`);
+				strictEqual(asked.details?.replyPending, true);
+				// The first call is never wasted: its settled result carries the declaration the turn seals.
+				deepStrictEqual(completionOfToolResult(ToolNames.Finish, asked), {
+					state: "done",
+					limitations: [],
+					unverified: [],
+				});
 			}
 		}
-		// A refused call carries no declaration in its result, so it seals nothing.
-		strictEqual(completionOfToolResult(ToolNames.Finish, { details: {} }), null);
 		const admitted = await finishTool.run({ state: "done" }, { finishReplied: true });
 		strictEqual(admitted.kind, "ok");
-		ok(admitted.kind === "ok" && admitted.terminate === true);
+		ok(admitted.kind === "ok" && admitted.terminate === true && admitted.details?.replyPending === undefined);
 	});
 
 	it("assesses a textless declared done over an unvalidated edit as partly_done (fleet design 4.3)", () => {

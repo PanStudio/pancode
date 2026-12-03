@@ -67,6 +67,8 @@ export const FailureCause = vocabulary([
 	"turn_timeout",
 	"output_cap",
 	"loop_guard",
+	// A yolo turn rolled over at its per-turn tool-call or observation budget and continues in a fresh turn.
+	"tool_budget",
 	// The post-tool context guard ended the turn cleanly: after compaction the tool results still overflow the window.
 	"oversized_tool_result",
 	"shutdown",

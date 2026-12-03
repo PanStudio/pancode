@@ -46,6 +46,7 @@ const HARNESS_STOP_CAUSES: ReadonlySet<string> = new Set([
 	"turn_timeout",
 	"output_cap",
 	"loop_guard",
+	"tool_budget",
 	"oversized_tool_result",
 	"shutdown",
 ]);

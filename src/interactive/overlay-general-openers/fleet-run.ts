@@ -7,7 +7,7 @@ import { createFleetRunLauncher, type FleetRunLauncher } from "../../domains/dis
 import type { FleetRunPreview } from "../../domains/dispatch/index.js";
 import { agentRoleFactsResolver, compileFleetRunPreview, fleetRouteResolver } from "../../domains/dispatch/index.js";
 import type { FleetRunStartOptions } from "../../session-control/slash-command-types.js";
-import { fleetRunBoardSurface } from "../fleet-run-surface.js";
+import { fleetRunBoardSurface, fleetRunNoticeKey } from "../fleet-run-surface.js";
 import { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval.js";
 import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./types.js";
 
@@ -72,9 +72,9 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 	 * contract that fails preflight opens the same overlay with its diagnostics
 	 * and no accept action, so the only exit from a broken plan is to leave it.
 	 */
-	// The session's fleet runs, shared with the main agent's dispatch(playbook=...): one single-run guard, and every run,
-	// whoever started it, reaches the board, the footer notices and the settled card. Launch returns at once so the session
-	// stays usable, which made a running fleet easy to read as finished; a second start is refused while one runs.
+	// The session's fleet runs, shared with the main agent's dispatch(playbook=...): one launcher, and every run, whoever
+	// started it, reaches the board, the footer notices and the settled card. Launch returns at once so the session stays
+	// usable, which made a running fleet easy to read as finished; here a second start is refused while any plan runs.
 	const agentsForFleet = deps.agents;
 	const fleetRuns =
 		deps.fleetRuns ??
@@ -114,7 +114,7 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 			deps.notify(
 				"info",
 				`plan ${inFlight.name} is still running; start another once it settles ${GLYPH.sep} /fleet`,
-				"fleet-run:in-flight",
+				fleetRunNoticeKey("in-flight", inFlight.rootId),
 			);
 			return;
 		}

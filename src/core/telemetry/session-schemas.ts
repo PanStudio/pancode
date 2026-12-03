@@ -85,8 +85,9 @@ export const TurnSettledSchema = Type.Object(
 			closed,
 		),
 		/**
-		 * Attended finish calls this user turn refused because their response carried no reply text (FX-40, CLI-P50), so
-		 * the rate per model is readable from the journal. Absent when none was refused and in journals before CLI-P50.
+		 * Finish calls this user turn made before any reply text (FX-40, CLI-P50), so the rate per model is readable from
+		 * the journal. Before #316 each was refused; since, each records its declaration and asks for the reply. Absent
+		 * when there was none and in journals before CLI-P50.
 		 */
 		bareFinishRefusals: Type.Optional(Type.Integer({ minimum: 1 })),
 	},
@@ -107,9 +108,9 @@ export const StepPipelineSettledSchema = Type.Object(
 	closed,
 );
 
-/** A main turn's stream stopped by the operator, the loop guard, a job's clock or a yolo pause; no dispatch run is involved (#434, #445). */
+/** A main turn's stream stopped by the operator, the loop guard, a turn-budget roll, a job's clock or a yolo pause; no dispatch run is involved (#434, #445). */
 export const TurnAbortedSchema = Type.Object(
-	{ source: vocabulary(["stream_cancel", "loop_guard", "job_clock", "autonomy", "triage"]) },
+	{ source: vocabulary(["stream_cancel", "loop_guard", "tool_budget", "job_clock", "autonomy", "triage"]) },
 	closed,
 );
 /** A job continued past its default clock, the one automatic continuation a turn gets (#445). */

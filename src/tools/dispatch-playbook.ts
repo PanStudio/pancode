@@ -21,6 +21,7 @@ import {
 	fleetPlaybookCeilingRefusal,
 } from "../domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview, FleetRunPreviewResult } from "../domains/dispatch/fleet-run-preview.js";
+import { type DispatchIntent, normalizeDispatchIntent } from "../domains/dispatch/intent.js";
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
 import type { ToolCallDispatchLanding, ToolCallDispatchTask } from "../domains/middleware/types.js";
@@ -41,23 +42,46 @@ export interface PlaybookRef {
 	readonly preview: boolean;
 	/** Return once the first step dispatches instead of awaiting the fleet end. */
 	readonly detach: boolean;
+	/** The call's `intent`: the scope every step declares instead of reading paths out of the task prose. */
+	readonly intent?: DispatchIntent;
 }
 
 const PLAYBOOK_FIELDS: ReadonlySet<string> = new Set(["name", "vars", "preview", "detach"]);
 const SHAPE = 'playbook={"name":"<playbook>","vars":{"task":"<text>"}}';
 
-/** The `playbook` argument, decoded strictly: it stands alone and every key it carries is one dispatch reads. */
+/**
+ * A playbook call's `intent`: every step's declared scope. The playbook holds each step's write boundary, checks and
+ * outputs, so a call naming checks or outputs is refused instead of having them dropped.
+ */
+function playbookIntent(raw: unknown): { ok: true; intent?: DispatchIntent } | { ok: false; message: string } {
+	if (raw === undefined) return { ok: true };
+	const owned = ["expected_outputs", "verification"].filter(
+		(key) => isRecord(raw) && (Array.isArray(raw[key]) ? raw[key].length > 0 : raw[key] !== undefined),
+	);
+	if (owned.length > 0) {
+		return {
+			ok: false,
+			message: `dispatch: a playbook's intent declares scope for every step (read_roots, write_roots, relevant_paths); its steps carry their own checks and outputs, so omit ${owned.join(" and ")}`,
+		};
+	}
+	const scope = normalizeDispatchIntent(raw, new Map());
+	return scope.ok ? scope : { ok: false, message: `dispatch: ${scope.reason}: ${scope.message}` };
+}
+
+/** The `playbook` argument, decoded strictly: only `intent` rides beside it, and every key it carries is one dispatch reads. */
 function playbookRefFromArgs(
 	args: Readonly<Record<string, unknown>>,
 ): { ok: true; ref: PlaybookRef | null } | { ok: false; message: string } {
 	if (!Object.hasOwn(args, "playbook")) return { ok: true, ref: null };
-	const others = Object.keys(args).filter((key) => key !== "playbook");
+	const others = Object.keys(args).filter((key) => key !== "playbook" && key !== "intent");
 	if (others.length > 0) {
 		return {
 			ok: false,
-			message: `dispatch: playbook stands alone; it cannot combine with ${others.join(", ")}. A playbook names its own steps, agents and routes`,
+			message: `dispatch: playbook takes only intent beside it; it cannot combine with ${others.join(", ")}. A playbook names its own steps, agents and routes`,
 		};
 	}
+	const scope = playbookIntent(args.intent);
+	if (!scope.ok) return scope;
 	const value = args.playbook;
 	if (!isRecord(value)) return { ok: false, message: `dispatch: playbook must be an object: ${SHAPE}` };
 	const unknown = Object.keys(value).filter((key) => !PLAYBOOK_FIELDS.has(key));
@@ -92,7 +116,13 @@ function playbookRefFromArgs(
 	}
 	return {
 		ok: true,
-		ref: { name: value.name.trim(), vars, preview: value.preview === true, detach: value.detach === true },
+		ref: {
+			name: value.name.trim(),
+			vars,
+			preview: value.preview === true,
+			detach: value.detach === true,
+			...(scope.intent !== undefined ? { intent: scope.intent } : {}),
+		},
 	};
 }
 
@@ -102,7 +132,11 @@ export interface DispatchPlaybookPort {
 	/** The root the launcher runs in; hooks judge the steps' directories against it. */
 	readonly workspaceRoot: () => string;
 	/** Compile a playbook the way this session's `/fleet run` does: its workspace, recipes, routes and budget. */
-	readonly preview: (name: string, vars: Readonly<Record<string, string>>) => FleetRunPreviewResult;
+	readonly preview: (
+		name: string,
+		vars: Readonly<Record<string, string>>,
+		intent?: DispatchIntent,
+	) => FleetRunPreviewResult;
 	/** False when the process ends with the turn (headless): a detached root would end with it, so runs stay attached. */
 	readonly detachable: boolean;
 }
@@ -123,7 +157,7 @@ export type CompiledPlaybook =
 
 /** The preview `/fleet run` would show for this call, or every reason it cannot run. */
 function compilePlaybookRun(ref: PlaybookRef, compile: DispatchPlaybookPort["preview"]): CompiledPlaybook {
-	const result = compile(ref.name, ref.vars);
+	const result = compile(ref.name, ref.vars, ref.intent);
 	if (!result.ok) {
 		// The compiler words a missing variable for the command line; dispatch takes variables in playbook.vars.
 		const missingVars = result.diagnostics.some((line) => line.includes("unresolved template variables"));
@@ -261,7 +295,7 @@ function playbookPreviewText(ref: PlaybookRef, text: string): string {
 		`playbook ${ref.name}: preview only; nothing was started.`,
 		text,
 		"",
-		`start it with dispatch(playbook=${call}); the operator approves this card first`,
+		`start it with dispatch(playbook=${call})${ref.intent !== undefined ? " and this call's intent" : ""}; the operator approves this card first`,
 	].join("\n");
 }
 

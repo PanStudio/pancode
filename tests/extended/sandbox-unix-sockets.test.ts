@@ -737,6 +737,8 @@ test("under bwrap a contained command cannot open a unix socket but keeps socket
 	const socketDir = join(scratch, "sock");
 	mkdirSync(workspace);
 	mkdirSync(socketDir);
+	// Open to others whatever the umask, so it is no private socket directory masked whole.
+	chmodSync(socketDir, 0o755);
 	// Sockets this test made itself: a unix listener in the scratch tree and a TCP one on loopback.
 	const socketPath = join(socketDir, "l.sock");
 	const unixServer = createServer((socket) => socket.end());

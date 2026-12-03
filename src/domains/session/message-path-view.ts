@@ -77,6 +77,7 @@ const FAILURE_WORDS: Record<Failure, string> = {
 	turn_timeout: "it ran past the worker response limit",
 	output_cap: "it used up the worker output limit",
 	loop_guard: "the worker loop guard ended the run",
+	tool_budget: "it rolled over at its turn budget into a fresh turn",
 	oversized_tool_result: "its tool results did not fit the model's context after compaction",
 	shutdown: "PanCode shut down",
 	internal: "PanCode failed internally",
