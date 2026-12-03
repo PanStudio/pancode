@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
 	appendFileSync,
@@ -755,6 +755,31 @@ describe("read windowed reader", () => {
 			zeroSuccessfulToolNote(activity),
 			"completed without executing any tools (1 withheld by the observation budget)",
 		);
+	});
+
+	it("refuses a limit or tail below 1 in one line, for one path and once before a multi-path read fans out (336)", async () => {
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch.dir }), autonomy: () => "default" });
+		registry.register(readTool);
+		const path = join(scratch.dir, "a.txt");
+		const paths = [path, join(scratch.dir, "b.txt")];
+		for (const name of paths) writeFileSync(name, "alpha\n");
+		const cases = [
+			["limit", 0],
+			["tail", 0],
+			["limit", -3],
+			["tail", -1],
+		] as const;
+		for (const [key, value] of cases) {
+			const expected = `read: limit and tail must be at least 1 (got ${key}=${value}); omit ${key} for the default window`;
+			for (const target of [{ path }, { paths }]) {
+				const args = { ...target, [key]: value };
+				const verdict = await registry.invoke({ tool: ToolNames.Read, args });
+				ok(verdict.kind === "ok" && verdict.result.kind === "error", JSON.stringify(verdict).slice(0, 300));
+				strictEqual(verdict.result.message, expected);
+				// The model sees the same single line, not the argument validator's multi-line report.
+				await rejects(invokeRegisteredTool(registry, ToolNames.Read, args), { message: expected });
+			}
+		}
 	});
 
 	it("escalates the exhausted-pool refusal on the fourth batch, never on the fourth sibling of one batch (C-17)", async () => {
