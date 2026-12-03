@@ -3,6 +3,7 @@
 
 /** Pure model-argument parsing; every returned DispatchRequest has a concrete agent id. */
 
+import { isSameOrDescendant } from "../core/path-containment.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
 import { isRecord } from "../core/type-guards.js";
@@ -541,6 +542,16 @@ export function dispatchRequestsFromArgs(
 				}
 				return { ok: false, message: `dispatch: whole batch rejected; task ${index + 1}: ${ceiling.message}` };
 			}
+			// Outside grants have left the repo-relative intent; they must still narrow the batch's read scope.
+			const sharedRoots = sharedWorkspace.ok ? sharedWorkspace.extraReadRoots : undefined;
+			const outside = parsed.request.extraReadRoots?.find(
+				(root) => !sharedRoots?.some((parent) => isSameOrDescendant(root, parent)),
+			);
+			if (outside !== undefined)
+				return {
+					ok: false,
+					message: `dispatch: task ${index + 1}: intent_scope_widening: read root '${outside}' is outside the enclosing intent ceiling.`,
+				};
 			const widening =
 				parsed.request.intent === undefined ? null : dispatchIntentScopeWidening(ceiling.intent, parsed.request.intent);
 			if (widening !== null) {

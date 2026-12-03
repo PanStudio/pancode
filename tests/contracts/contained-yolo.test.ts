@@ -441,7 +441,10 @@ test("contained yolo runs an outward call the judge allows only when the operato
 
 test("contained yolo refuses a Scout external read root without a card", async () => {
 	const { registry, parks } = containedRegistry(() => "unused");
-	strictEqual(await registry.requestReadRootApproval?.("/srv/elsewhere"), null);
+	// The refusal says why, so the model does not retry a card nobody will answer (323).
+	deepStrictEqual(await registry.requestReadRootApproval?.(["/srv/elsewhere"]), {
+		refused: "only the operator can decide it, when they are back; contained yolo never waits for them.",
+	});
 	strictEqual(parks.length, 0);
 });
 

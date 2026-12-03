@@ -4,7 +4,7 @@ import path from "node:path";
 import { normalizePathBoundaryEntry, PATH_BOUNDARY_MAX_ENTRIES, PathBoundaryError } from "../../core/path-boundary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { admissionDiagnostic } from "./admission-diagnostic.js";
-import { type DispatchPathProvenanceEntry, declaredIntentPathProvenance } from "./path-scope.js";
+import { type DispatchPathProvenanceEntry, declaredIntentPathProvenance, OUTSIDE_READ_FORMS } from "./path-scope.js";
 
 export const DISPATCH_INTENT_PATH_LIST_CAP = PATH_BOUNDARY_MAX_ENTRIES;
 const DISPATCH_INTENT_PATH_ENTRY_BYTES_CAP = 512;
@@ -60,7 +60,7 @@ function fail(reason: string, message: string): DispatchIntentNormalizationResul
 }
 
 function absolutePathMessage(field: string, index: number): string {
-	return `${field}[${index}] must be a repository-relative POSIX path. Use paths such as src/ or index.ts. For an outside checkout, dispatch the read-only scout with one absolute intent.read_roots directory and empty write_roots and expected_outputs; the host asks for that root once per run. Headless runs refuse that task while independent siblings continue.`;
+	return `${field}[${index}] must be a repository-relative POSIX path. Use paths such as src/ or index.ts. ${OUTSIDE_READ_FORMS}`;
 }
 
 function checkedPathText(value: unknown, field: string, index: number): string | DispatchIntentNormalizationResult {
@@ -92,12 +92,9 @@ function normalizeScopePathEntry(
 				return fail("intent_path_absolute", absolutePathMessage(field, index));
 			}
 			if (error.code === "parent") {
-				// Point outside reads at the Scout form; the attached schema omits it to save per-request bytes (#433).
-				const scout =
-					field === "intent.read_roots"
-						? '. For an outside checkout, dispatch agent "scout" with one absolute read_roots directory.'
-						: "";
-				return fail("intent_path_escapes_root", `${field}[${index}] escapes the repository root${scout}`);
+				// Point outside reads at their forms; the attached schema omits them to save per-request bytes (#433).
+				const outside = field === "intent.read_roots" ? `. ${OUTSIDE_READ_FORMS}` : "";
+				return fail("intent_path_escapes_root", `${field}[${index}] escapes the repository root${outside}`);
 			}
 		}
 		return fail(

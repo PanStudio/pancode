@@ -69,6 +69,7 @@ async function askOnce(
 	answer: (params: Record<string, unknown>) => unknown,
 	command = "npm run lint",
 	operatorText?: string,
+	readRoots?: string[],
 ) {
 	const safety = createWorkerSafety({ cwd: process.cwd() });
 	const registry = createRegistry({ safety, autonomy: () => "default" });
@@ -77,6 +78,18 @@ async function askOnce(
 	let verdictKind = "";
 	const chat: AcpServerChat = {
 		submit: async () => {
+			if (readRoots) {
+				emit({
+					type: "tool_execution_start",
+					toolCallId: "call-1",
+					toolName: "dispatch",
+					args: { task: "Inspect the references" },
+				});
+				const result = await registry.requestReadRootApproval?.(readRoots, { toolCallId: "call-1" });
+				verdictKind = result && "refused" in result ? result.refused : "approved";
+				emit({ type: "tool_execution_end", toolCallId: "call-1", toolName: "dispatch", result, isError: false });
+				return;
+			}
 			emit({ type: "tool_execution_start", toolCallId: "call-1", toolName: "bash", args: { command } });
 			const verdict = await registry.invoke({ tool: "bash", args: { command } }, { toolCallId: "call-1" });
 			verdictKind = verdict.kind;
@@ -129,6 +142,23 @@ async function askOnce(
 const deny = (): unknown => ({ outcome: { outcome: "selected", optionId: "reject-once" } });
 
 describe("contracts/acp attaches the decision facts it already computed to the permission ask", () => {
+	it("names every dispatch root on the wire and never offers to grant a clipped list", async () => {
+		const roots = Array.from({ length: 10 }, (_, i) => `/outside/directory-${i}`);
+		const turn = await askOnce(deny, undefined, undefined, roots);
+		const title = String((turn.ask?.toolCall as Record<string, unknown>).title);
+		const facts = (turn.ask?._meta as Record<string, Record<string, unknown>>)["pancode/decision"];
+		strictEqual(title, facts?.target);
+		for (const root of roots) ok(title.includes(root));
+		const oversized = await askOnce(
+			deny,
+			undefined,
+			undefined,
+			roots.map((path) => path + "x".repeat(80)),
+		);
+		strictEqual(oversized.ask, undefined);
+		ok(oversized.verdictKind.includes("use the TUI"), oversized.verdictKind);
+	});
+
 	it("offers three options and announces their ids", async () => {
 		const turn = await askOnce(deny);
 		const options = turn.ask?.options as Array<{ optionId: string; name: string; kind: string }>;
