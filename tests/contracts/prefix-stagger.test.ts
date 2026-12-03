@@ -15,7 +15,12 @@ import {
 import type { WorkerLedgerLink } from "../../src/domains/dispatch/worker-channel/ledger-pager.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
-import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
+import {
+	holdWorthyContext,
+	isolateDispatchState,
+	makeDispatchBundle,
+	restoreDispatchState,
+} from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
 const liveTimeouts = (): number => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
@@ -188,6 +193,7 @@ test("a held follower's run row names a live process, then its worker's pid once
 			executionRole: "explorer" as const,
 			task: "Inspect the fixture.",
 			requestOrigin: "internal" as const,
+			...holdWorthyContext(),
 		};
 		const batch = await bundle.contract.dispatchBatch([request, request]);
 		strictEqual(spawned.length, 1, "the follower is held behind its leader");
@@ -273,11 +279,13 @@ test("a held follower receives the board posts made during its hold once its wor
 				{ title: "second", brief: "Inspect the fixture." },
 			],
 		});
+		const shared = holdWorthyContext();
 		const request = (task: string) => ({
 			agentId: "scout",
 			executionRole: "explorer" as const,
 			task: "Inspect the fixture.",
 			requestOrigin: "internal" as const,
+			...shared,
 			ledger: { id: ledgerId, collective: peers.collective, task },
 		});
 		const batch = await bundle.contract.dispatchBatch(peers.tasks.map(request));

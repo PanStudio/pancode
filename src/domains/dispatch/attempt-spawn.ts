@@ -162,9 +162,10 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.connection) }
 				: {}),
 		};
+		const sharedPrefix = sharedPrefixSignature(lifecycle.systemPrompt, lifecycle.dynamicPromptMessages, req);
 		const prefixClaim = claimSharedPrefix(
 			preparation?.prefixGroups,
-			lifecycle.runtimeKind === "http" && lifecycle.promptSignature !== null && req.runIdHint !== undefined
+			lifecycle.runtimeKind === "http" && sharedPrefix !== null && req.runIdHint !== undefined
 				? sha256Hex(
 						JSON.stringify([
 							lifecycle.connection.connection.id,
@@ -172,7 +173,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 							endpoint?.key ?? null,
 							lifecycle.connection.wireModelId,
 							lifecycle.toolSignature,
-							sharedPrefixSignature(lifecycle.systemPrompt, lifecycle.dynamicPromptMessages, req),
+							sharedPrefix,
 						]),
 					)
 				: null,

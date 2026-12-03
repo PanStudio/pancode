@@ -37,6 +37,7 @@ import { competeStanceLiner, type GateReviewerRecipe, isBoundedGateRolePrompt } 
 import { answerBudgetMessage } from "./handback.js";
 import { renderDispatchIntentRequirements, renderWithheldNotice } from "./intent-requirements.js";
 import type { PeerInstructions } from "./peer-instructions.js";
+import { PREFIX_HOLD_FLOOR_TOKENS } from "./prefix-stagger.js";
 import { wallClockMessage } from "./run-limits.js";
 import type {
 	RunBriefingProvenance,
@@ -54,21 +55,22 @@ const AGENT_BOARD_MESSAGE_ID = "dispatch-agent-ledger";
 
 /**
  * The prompt a batch's members can share in the provider's cache: the composition without the agent board, whose
- * roster names each member's peers as admitted so far. The shared-prefix stagger groups runs by it.
+ * roster names each member's peers as admitted so far. The shared-prefix stagger groups runs by it, so a prefix
+ * under the hold floor has none. A forked seed's messages ride outside the composition and count by their estimate.
  */
 export function sharedPrefixSignature(
 	systemPrompt: string,
 	messages: ReadonlyArray<WorkerPromptMessage>,
 	req: DispatchRequest,
 ): string | null {
-	return promptCompositionHash([
-		systemPrompt,
-		messages
-			.filter((message) => message.id !== AGENT_BOARD_MESSAGE_ID)
-			.map((message) => message.body)
-			.join("\n\n"),
-		...(req.contextSeed ? [req.contextSeed.provenance.contentHash] : []),
-	]);
+	const shared = messages
+		.filter((message) => message.id !== AGENT_BOARD_MESSAGE_ID)
+		.map((message) => message.body)
+		.join("\n\n");
+	const seed = req.contextSeed?.provenance;
+	const tokens = (systemPrompt.length + shared.length) / 4 + (seed?.mode === "fork" ? seed.estimatedTokens : 0);
+	if (tokens < PREFIX_HOLD_FLOOR_TOKENS) return null;
+	return promptCompositionHash([systemPrompt, shared, ...(seed ? [seed.contentHash] : [])]);
 }
 
 export function promptCompositionHash(parts: ReadonlyArray<string>): string | null {
