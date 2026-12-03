@@ -11,7 +11,6 @@
  */
 
 import { sha256Hex } from "../../core/hash.js";
-import { REFUSED_PACKAGE_CHECK_PREFIX } from "../../core/host-verification.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { failsTheSameOnBase, hostCheckNotRunNote } from "./host-verification-note.js";
 import type { RunGatePacket, RunResult } from "./types.js";
@@ -40,7 +39,7 @@ export interface PacketSubjectInput {
 	/** The subject's number in the gate: a compete candidate's ordinal, 1 for the one run a reviewer judges. */
 	ordinal: number;
 	receipt: Pick<RunResult, "runId" | "output" | "exitCode" | "outcome"> &
-		Partial<Pick<RunResult, "hostVerification" | "intent" | "safety">>;
+		Partial<Pick<RunResult, "hostVerification" | "intent" | "safety" | "refusedPackageChecks">>;
 	/** The run's result object, whose `output.text` holds the full captured answer. */
 	resultPath: string | null;
 	/** Null when the host could not measure the change; the item then says so. */
@@ -78,6 +77,8 @@ export interface PacketUnrunCheck {
 	tool: string;
 	ruleId?: string;
 	reasonCode?: string;
+	command?: string;
+	status?: "skipped" | "unattended";
 }
 
 export interface PacketSubject {
@@ -190,16 +191,16 @@ function hostCheckItems(input: PacketSubjectInput | undefined, ordinal: number):
 }
 
 function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunCheck[] | undefined {
-	const blocked = input?.receipt.safety?.blockedAttempts ?? [];
-	let hostRanPackageChecks = (input?.receipt.hostVerification?.checks ?? []).filter(
-		(check) => check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX) && check.notRun === undefined,
-	).length;
 	const items: PacketUnrunCheck[] = [];
-	for (const attempt of blocked) {
-		if (attempt.ruleId === "hub-confirm" && hostRanPackageChecks > 0) {
-			hostRanPackageChecks -= 1;
-			continue;
+	const pkgChecks = input?.receipt.refusedPackageChecks ?? [];
+	for (const entry of pkgChecks) {
+		if (entry.status !== "run") {
+			items.push({ tool: "bash", ruleId: "hub-confirm", command: entry.command, status: entry.status });
+			if (items.length >= 8) return items;
 		}
+	}
+	for (const attempt of input?.receipt.safety?.blockedAttempts ?? []) {
+		if (attempt.ruleId === "hub-confirm" && pkgChecks.length > 0) continue;
 		if (attempt.ruleId === "hub-confirm" || attempt.tool === "verify" || attempt.actionClass === "execute") {
 			items.push({
 				tool: attempt.tool,

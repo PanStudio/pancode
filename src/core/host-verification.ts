@@ -12,3 +12,19 @@ export const HOST_VERIFICATION_EVENT = "host_verification";
 export type VerificationSlotState = "waiting for a verification slot" | "running host checks";
 /** Prefix for host-verification check ids created when the operator runs a worker's refused package check (79). */
 export const REFUSED_PACKAGE_CHECK_PREFIX = "package-check: ";
+
+/** Format an argv vector for operator display, escaping all Unicode control and format characters (`\p{C}`). */
+export function formatCheckArgv(argv: ReadonlyArray<string>): string {
+	return argv.map((part) => part.replace(/\p{C}/gu, (ch) => `\\u{${(ch.codePointAt(0) ?? 0).toString(16)}}`)).join(" ");
+}
+
+/** Append an unrun-package-check notice to a predecessor handoff so downstream reviewers know which checks did not run. */
+export function appendUnrunPackageChecksNote(
+	text: string,
+	checks: ReadonlyArray<{ command: string; status: "run" | "skipped" | "unattended" }> | undefined,
+): string {
+	const unrun = (checks ?? []).filter((entry) => entry.status !== "run");
+	if (unrun.length === 0) return text;
+	const note = `[unrun package checks: ${unrun.map((entry) => `${entry.command} (${entry.status})`).join("; ")}]`;
+	return text.length > 0 ? `${text}\n\n${note}` : note;
+}

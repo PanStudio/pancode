@@ -1001,6 +1001,11 @@ export interface RunHostVerification {
 	attribution?: RunHostVerificationAttribution[];
 }
 
+export interface RunRefusedPackageCheck {
+	command: string;
+	status: "run" | "skipped" | "unattended";
+}
+
 export interface RunResultCostCap {
 	/** Priced spend the run could add, in US dollars. */
 	maxUsd: number;
@@ -1117,6 +1122,8 @@ export interface RunResult {
 	verification: RunResultVerification;
 	/** Orchestrator-executed declared checks. Worker self-report never populates this field. */
 	hostVerification?: RunHostVerification;
+	/** Refused `hub-confirm` package checks captured from the worker and how the host handled each (79). */
+	refusedPackageChecks?: RunRefusedPackageCheck[];
 	/** Isolated writer checkout and its collect-time application result. */
 	worktree?: {
 		path: string;

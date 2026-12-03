@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
+import { appendUnrunPackageChecksNote } from "../../../core/host-verification.js";
 import { hostVerificationSandbox } from "../../../core/sandbox/host-verification-sandbox.js";
 import { sumRunSpend } from "../../../core/telemetry/pricing.js";
 import { renderPricing } from "../../../core/telemetry/render.js";
@@ -303,7 +304,10 @@ export async function runFleetAgentStep(
 				assignmentId: handle.runId,
 				terminalRunId: receipt.runId,
 				runDigest: receipt.digest,
-				output: receipt.output?.state === "final" ? receipt.output.text : "",
+				output: appendUnrunPackageChecksNote(
+					receipt.output?.state === "final" ? receipt.output.text : "",
+					receipt.refusedPackageChecks,
+				),
 				succeeded: stepSucceeded,
 				integrityValid,
 				...(receipt.decisionRefs !== undefined ? { decisionRefs: receipt.decisionRefs } : {}),

@@ -781,6 +781,12 @@ export const RunResultObjectSchema = Type.Object(
 				closed,
 			),
 		),
+		/** Refused `hub-confirm` package checks captured from the worker and how the host handled each (79). */
+		refusedPackageChecks: Type.Optional(
+			Type.Array(Type.Object({ command: Type.String(), status: vocabulary(["run", "skipped", "unattended"]) }, closed), {
+				maxItems: 8,
+			}),
+		),
 	},
 	closed,
 );

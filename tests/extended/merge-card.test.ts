@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { mapExitCode } from "../../src/cli/run.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { appendUnrunPackageChecksNote, formatCheckArgv } from "../../src/core/host-verification.js";
 import { validateResultContract } from "../../src/domains/agents/result-contract.js";
 import { buildEvidencePacket } from "../../src/domains/dispatch/evidence-packet.js";
 import { askMergeCard, askRefusedCheckCard } from "../../src/domains/dispatch/merge-card.js";
@@ -228,19 +229,30 @@ test("host verification passed and the worker's own check failed: merge, exit co
 	match(asked[0]?.question ?? "", /Worker-reported check 'npm test'/u);
 });
 
-test("refused package-check parser accepts standalone extension checks and rejects shell syntax or hub mutations (79)", () => {
-	deepStrictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test pancode/extension"), [
-		"pancode",
-		"extensions",
-		"test",
-		"pancode/extension",
-	]);
-	deepStrictEqual(parseStandaloneExtensionCheckArgv("pancode extensions validate ."), [
-		"pancode",
-		"extensions",
-		"validate",
-		".",
-	]);
+test("refused package-check parser accepts exact CLI shape and rejects shell syntax, extra flags, or hub mutations (79)", () => {
+	deepStrictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test pancode/extension"), {
+		argv: ["pancode", "extensions", "test", "pancode/extension"],
+		targetPath: "pancode/extension",
+	});
+	deepStrictEqual(parseStandaloneExtensionCheckArgv("pancode extensions validate . --json"), {
+		argv: ["pancode", "extensions", "validate", ".", "--json"],
+		targetPath: ".",
+	});
+	deepStrictEqual(parseStandaloneExtensionCheckArgv("node dist/cli/index.js extensions test pkg"), {
+		argv: ["node", "dist/cli/index.js", "extensions", "test", "pkg"],
+		targetPath: "pkg",
+	});
+	deepStrictEqual(parseStandaloneExtensionCheckArgv("tsx src/cli/index.ts extensions validate pkg"), {
+		argv: ["tsx", "src/cli/index.ts", "extensions", "validate", "pkg"],
+		targetPath: "pkg",
+	});
+	deepStrictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test pkg # approved by lead"), {
+		argv: ["pancode", "extensions", "test", "pkg"],
+		targetPath: "pkg",
+	});
+	strictEqual(formatCheckArgv(["pancode", "extensions", "test", "a\u202eb"]), "pancode extensions test a\\u{202e}b");
+	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test pkg --json"), null);
+	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test a b"), null);
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test foo && rm -rf /"), null);
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test $(whoami)"), null);
 	strictEqual(parseStandaloneExtensionCheckArgv("pancode extensions test foo > out.txt"), null);
@@ -254,11 +266,11 @@ test("refused package-check parser accepts standalone extension checks and rejec
 	);
 });
 
-test("refused package-check card opens on Skip, runs only on explicit Run check, and feeds verdict into receipt and reviewer packet (79)", async () => {
+test("refused package-check card opens on Skip, confines paths, requires sandbox, never upgrades to verified, and surfaces named unrun checks (79)", async () => {
 	const checkInput = {
 		agentId: "tester",
 		runId: "run-79",
-		command: "pancode extensions test pancode/extension",
+		commands: ["pancode extensions test pancode/extension"],
 		cwd: "/work/repo",
 	};
 	const { ask: inspectAsk, asked } = scripted([pick("Skip")]);
@@ -278,14 +290,13 @@ test("refused package-check card opens on Skip, runs only on explicit Run check,
 		{ choice: "skip", cause: "unlisted" },
 	);
 	const landCard = scripted([pick("Keep branch")]);
-	await askMergeCard({ ask: landCard.ask }, { ...INPUT, unrunPackageChecks: [checkInput.command] });
+	await askMergeCard({ ask: landCard.ask }, { ...INPUT, unrunPackageChecks: checkInput.commands });
 	match(landCard.asked[0]?.question ?? "", /Unrun package check 'pancode extensions test pancode\/extension'/u);
 
-	// End-to-end dispatch seam: worker's blocked hub-confirm package check prompts operator and runs on host.
 	const env = await isolatePancodeEnv("pancode-refused-check-79-");
 	const projectDir = join(env.dir, "project");
 	const binDir = join(env.dir, "bin");
-	mkdirSync(projectDir, { recursive: true });
+	mkdirSync(join(projectDir, "pancode", "extension"), { recursive: true });
 	mkdirSync(binDir, { recursive: true });
 	const stubPancode = join(binDir, "pancode");
 	writeFileSync(
@@ -303,18 +314,17 @@ exit 1
 	const prevPath = process.env.PATH ?? "";
 	process.env.PATH = `${binDir}:${prevPath}`;
 
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.safety.sandbox = "off";
-	settings.fleet.retry.maxRetries = 0;
-	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
-
 	const runCase = async (
 		reply: AskUserResult | null,
-		shouldPass: boolean,
+		opts: { shouldPass: boolean; sandbox: "auto" | "off" },
 	): Promise<{ receipt: RunResult; askedQuestions: AskUserQuestion[] }> => {
-		if (shouldPass) writeFileSync(join(projectDir, "pass.flag"), "ok\n");
+		if (opts.shouldPass) writeFileSync(join(projectDir, "pass.flag"), "ok\n");
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = opts.sandbox;
+		settings.fleet.retry.maxRetries = 0;
+		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+		settings.fleet.profiles = {};
 		const askedQuestions: AskUserQuestion[] = [];
 		const context = dispatchStubContext({ settings });
 		const bundle = makeDispatchBundle(context, {
@@ -331,6 +341,12 @@ exit 1
 				: {}),
 			spawnWorker: () => {
 				writeFileSync(join(projectDir, "test-ext.js"), "export const x = 1;\n");
+				const blockedCmds = [
+					"pancode extensions test pancode/extension",
+					"pancode extensions test pancode/extension",
+					"pancode extensions test /etc",
+					"pancode extensions test ../../outside",
+				];
 				return {
 					pid: null,
 					promise: Promise.resolve({ exitCode: 0, signal: null }),
@@ -339,26 +355,27 @@ exit 1
 					events: (async function* () {
 						yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "test-ext.js" } };
 						yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
-						yield { type: "pancode_tool_finish", payload: { tool: "write", toolCallId: "w1", outcome: "ok", durationMs: 1 } };
-						yield {
-							type: "tool_execution_start",
-							toolCallId: "b1",
-							toolName: "bash",
-							args: { command: "pancode extensions test pancode/extension" },
-						};
 						yield {
 							type: "pancode_tool_finish",
-							payload: {
-								tool: "bash",
-								toolCallId: "b1",
-								outcome: "blocked",
-								decision: "blocked",
-								actionClass: "execute",
-								ruleId: "hub-confirm",
-								reasonCode: "hub-confirm",
-								durationMs: 1,
-							},
+							payload: { tool: "write", toolCallId: "w1", outcome: "ok", durationMs: 1 },
 						};
+						for (const [i, command] of blockedCmds.entries()) {
+							const id = `b${i}`;
+							yield { type: "tool_execution_start", toolCallId: id, toolName: "bash", args: { command } };
+							yield {
+								type: "pancode_tool_finish",
+								payload: {
+									tool: "bash",
+									toolCallId: id,
+									outcome: "blocked",
+									decision: "blocked",
+									actionClass: "execute",
+									ruleId: "hub-confirm",
+									reasonCode: "hub-confirm",
+									durationMs: 1,
+								},
+							};
+						}
 						yield {
 							type: "message_end",
 							message: {
@@ -393,23 +410,42 @@ exit 1
 	};
 
 	try {
-		// 1. Operator clicks Skip -> nothing runs, unrunChecks stays surfaced to reviewer.
-		const skipped = await runCase(pick("Skip"), false);
+		// 1. No sandbox -> no card offered; check stays reported as unattended by name.
+		const noSandbox = await runCase(pick("Run check"), { shouldPass: false, sandbox: "off" });
+		strictEqual(noSandbox.askedQuestions.length, 0);
+		strictEqual(noSandbox.receipt.hostVerification, undefined);
+		deepStrictEqual(noSandbox.receipt.refusedPackageChecks, [
+			{ command: "pancode extensions test pancode/extension", status: "unattended" },
+		]);
+		match(
+			appendUnrunPackageChecksNote("summary", noSandbox.receipt.refusedPackageChecks),
+			/\[unrun package checks: pancode extensions test pancode\/extension \(unattended\)\]/u,
+		);
+
+		// 2. Sandbox auto + Skip -> 1 card (deduped, outside paths excluded), unrunChecks names command + status.
+		const skipped = await runCase(pick("Skip"), { shouldPass: false, sandbox: "auto" });
 		strictEqual(skipped.askedQuestions.length, 1);
 		strictEqual(skipped.receipt.hostVerification, undefined);
+		deepStrictEqual(skipped.receipt.refusedPackageChecks, [
+			{ command: "pancode extensions test pancode/extension", status: "skipped" },
+		]);
 		const skippedPacket = buildEvidencePacket(
 			[1],
 			[{ ordinal: 1, receipt: skipped.receipt, resultPath: null, diff: null }],
 		);
-		strictEqual(skippedPacket.subjects[0]?.unrunChecks?.length, 1);
-		strictEqual(skippedPacket.subjects[0]?.unrunChecks?.[0]?.ruleId, "hub-confirm");
+		deepStrictEqual(skippedPacket.subjects[0]?.unrunChecks, [
+			{ tool: "bash", ruleId: "hub-confirm", command: "pancode extensions test pancode/extension", status: "skipped" },
+		]);
 
-		// 2. Operator clicks Run check on failing test -> rejected hostVerification, run fails, reviewer gets rejected hostCheck.
-		const failed = await runCase(pick("Run check"), false);
+		// 3. Sandbox auto + Run check on failing test -> rejected hostVerification, run fails, no stale unrunChecks despite retries.
+		const failed = await runCase(pick("Run check"), { shouldPass: false, sandbox: "auto" });
 		strictEqual(failed.askedQuestions.length, 1);
 		strictEqual(failed.receipt.hostVerification?.status, "rejected");
 		strictEqual(failed.receipt.outcome, "failed");
 		strictEqual(failed.receipt.outcomeCode, "host_verification_rejected");
+		deepStrictEqual(failed.receipt.refusedPackageChecks, [
+			{ command: "pancode extensions test pancode/extension", status: "run" },
+		]);
 		const failedPacket = buildEvidencePacket(
 			[1],
 			[{ ordinal: 1, receipt: failed.receipt, resultPath: null, diff: null }],
@@ -417,10 +453,10 @@ exit 1
 		strictEqual(failedPacket.subjects[0]?.hostChecks?.[0]?.status, "rejected");
 		strictEqual(failedPacket.subjects[0]?.unrunChecks, undefined);
 
-		// 3. Operator clicks Run check on passing test -> verified hostVerification, run succeeds, reviewer gets verified hostCheck.
-		const passed = await runCase(pick("Run check"), true);
+		// 4. Sandbox auto + Run check on passing test -> never upgrades undeclared run to hostVerification.status="verified".
+		const passed = await runCase(pick("Run check"), { shouldPass: true, sandbox: "auto" });
 		strictEqual(passed.askedQuestions.length, 1);
-		strictEqual(passed.receipt.hostVerification?.status, "verified");
+		strictEqual(passed.receipt.hostVerification?.status, "skipped");
 		strictEqual(passed.receipt.outcome, "succeeded");
 		const passedPacket = buildEvidencePacket(
 			[1],

@@ -345,25 +345,37 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 	);
 }
 
-export type RefusedCheckCardInput = { agentId: string; runId: string; command: string; cwd: string; branch?: string };
+export type RefusedCheckCardInput = {
+	agentId: string;
+	runId: string;
+	commands: ReadonlyArray<string>;
+	cwd: string;
+	branch?: string;
+};
 
-/** Main-session card for a worker's refused `hub-confirm` package check; opens on Skip so Enter never runs code. */
+/** Main-session card listing all refused `hub-confirm` package checks for one run; opens on Skip so Enter never runs code. */
 export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCardInput) {
-	const title = "Run worker's package check?";
+	const many = input.commands.length > 1;
+	const runLabel = many ? "Run all" : RUN_CHECK;
+	const title = many ? "Run worker's package checks?" : "Run worker's package check?";
 	return askBinaryCard(
 		deps,
 		{
 			header: title,
 			defaultOption: 1,
-			question: `Worker ${input.agentId} (${input.runId}) tried an operator-only package check, which workers cannot run:\n  ${boundedCheck(input.command)}\nWorking directory: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
+			question: [
+				`Worker ${input.agentId} (${input.runId}) tried operator-only package ${many ? "checks" : "check"}, which workers cannot run:`,
+				...input.commands.map((cmd) => `  ${boundedCheck(cmd)}`),
+				`Working directory: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
+			].join("\n"),
 			options: [
-				{ label: RUN_CHECK, description: "Run once on the host inside the verification sandbox and record its verdict." },
-				{ label: SKIP_CHECK, description: "Run nothing; leave it reported as an unrun package check." },
+				{ label: runLabel, description: "Run once on the host inside the verification sandbox and record the verdict." },
+				{ label: SKIP_CHECK, description: "Run nothing; leave reported as unrun package checks." },
 			],
 		},
 		mergeCardPresentation(
 			title,
-			"Run check runs this package check once on the host inside the verification sandbox; worker hub-confirm stays denied. Skip runs nothing.",
+			`${runLabel} executes these commands directly (no shell) inside the verification sandbox; worker hub-confirm stays denied. Skip runs nothing.`,
 			"Reversible: runs inside the verification sandbox over the worker's tree; Skip makes no change.",
 			{
 				tierLabel: "Package check",
@@ -372,7 +384,7 @@ export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCard
 				requestedByCopy: `worker ${input.agentId} (${input.runId})`,
 			},
 		),
-		[RUN_CHECK, "run"],
+		[runLabel, "run"],
 		[SKIP_CHECK, "skip"],
 	);
 }

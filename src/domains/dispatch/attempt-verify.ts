@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import {
+	formatCheckArgv,
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
 	type VerificationSlotState,
@@ -44,7 +45,7 @@ import {
 } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
 import { snapshotToolStats } from "./tool-stats.js";
-import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode, RunRefusedPackageCheck } from "./types.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 
 async function runRefusedPackageChecks(
@@ -57,62 +58,80 @@ async function runRefusedPackageChecks(
 		sandbox: ReturnType<typeof hostVerificationSandbox>;
 		onDiagnostic: (e: unknown) => void;
 	},
-): Promise<{ hostVerification: RunHostVerification | undefined; unrunPackageChecks: string[] }> {
-	const { activeRun, envelope, refusedPackageChecks, req } = attempt;
-	if (activeRun.aborted)
-		return { hostVerification: existing, unrunPackageChecks: refusedPackageChecks.map((c) => c.command) };
-	const ran: RunHostVerificationCheck[] = [];
-	const unrun: string[] = [];
-	const branch = req.taskWorktree?.branch;
-	const stateDir = pancodeStateDir();
-	let unattended = false;
-	for (const [i, c] of refusedPackageChecks.entries()) {
-		const card = {
-			agentId: req.agentId,
-			runId: envelope.id,
-			command: c.command,
-			cwd: c.cwd,
-			...(branch ? { branch } : {}),
+): Promise<{ hostVerification: RunHostVerification | undefined; refusedPackageChecks: RunRefusedPackageCheck[] }> {
+	const { activeRun, envelope, refusedPackageChecks: candidates, req } = attempt;
+	const commands = candidates.map((c) => formatCheckArgv(c.argv));
+	// No verification sandbox means no card: never run package code bare while promising sandbox isolation.
+	if (activeRun.aborted || !ctx.sandbox) {
+		return {
+			hostVerification: existing,
+			refusedPackageChecks: commands.map((command) => ({ command, status: "unattended" })),
 		};
-		const ans = unattended ? null : await rt.grants.askRefusedCheck(activeRun, card);
-		if (ans === null) unattended = true;
-		if (ans?.choice !== "run") {
-			unrun.push(c.command);
-			continue;
-		}
-		const resolvedCheck = {
-			check: `${REFUSED_PACKAGE_CHECK_PREFIX}${c.command}`,
-			argv: c.argv,
-			cwd: c.cwd,
-			timeoutMs: 120_000,
-			kind: "command" as const,
-		};
-		const opts = {
-			runId: envelope.id,
-			index: (req.resolvedVerification?.length ?? 0) + i,
-			resolvedCheck,
-			stateDir,
-			env: ctx.env,
-			...(ctx.sandbox ? { shellSandbox: ctx.sandbox } : {}),
-			onDiagnostic: ctx.onDiagnostic,
-			slot: ctx.slot,
-		};
-		ran.push((await runResolvedCheck(opts)).check);
 	}
-	if (ran.length === 0) return { hostVerification: existing, unrunPackageChecks: unrun };
-	const checks = [...(existing?.checks ?? []), ...ran];
-	const keep = existing?.status === "not_implicated" || existing?.status === "skipped";
-	const status: RunHostVerification["status"] = checks.some((c) => c.exitCode !== 0 && !failsTheSameOnBase(c))
-		? "rejected"
-		: keep
-			? existing.status
-			: existing?.status === "verified" || ran.some((c) => c.notRun === undefined)
-				? "verified"
-				: "skipped";
-	const { reason: _r, ...rest } = existing ?? {};
+	const ans = await rt.grants.askRefusedCheck(activeRun, {
+		agentId: req.agentId,
+		runId: envelope.id,
+		commands,
+		cwd: candidates[0]?.cwd ?? attempt.lifecycle.cwd,
+		...(req.taskWorktree ? { branch: req.taskWorktree.branch } : {}),
+	});
+	if (ans?.choice !== "run") {
+		const status = ans === null ? "unattended" : "skipped";
+		return { hostVerification: existing, refusedPackageChecks: commands.map((command) => ({ command, status })) };
+	}
+	const canceled = new AbortController();
+	const watch = setInterval(() => {
+		if (activeRun.aborted) canceled.abort();
+	}, 500);
+	watch.unref?.();
+	const ran: RunHostVerificationCheck[] = [];
+	const recorded: RunRefusedPackageCheck[] = [];
+	try {
+		for (const [i, c] of candidates.entries()) {
+			const command = commands[i] ?? formatCheckArgv(c.argv);
+			if (canceled.signal.aborted) {
+				recorded.push({ command, status: "unattended" });
+				continue;
+			}
+			const { check } = await runResolvedCheck({
+				runId: envelope.id,
+				index: (req.resolvedVerification?.length ?? 0) + i,
+				resolvedCheck: {
+					check: `${REFUSED_PACKAGE_CHECK_PREFIX}${command}`,
+					argv: c.argv,
+					cwd: c.cwd,
+					timeoutMs: 120_000,
+					kind: "command",
+				},
+				stateDir: pancodeStateDir(),
+				env: ctx.env,
+				shellSandbox: ctx.sandbox,
+				onDiagnostic: ctx.onDiagnostic,
+				slot: ctx.slot,
+				signal: canceled.signal,
+			});
+			// Spawn failure or non-execution stays unrun and never rejects the run.
+			if (check.notRun !== undefined) recorded.push({ command, status: "unattended" });
+			else {
+				ran.push(check);
+				recorded.push({ command, status: "run" });
+			}
+		}
+	} finally {
+		clearInterval(watch);
+	}
+	if (ran.length === 0) return { hostVerification: existing, refusedPackageChecks: recorded };
+	// Append-only: a refused package check may reject on failure, never upgrade an undeclared run to verified.
+	const failed = ran.some((c) => c.exitCode !== 0);
+	const status: RunHostVerification["status"] = failed ? "rejected" : (existing?.status ?? "skipped");
 	return {
-		hostVerification: { ...rest, status, checks, ...(keep && existing?.reason ? { reason: existing.reason } : {}) },
-		unrunPackageChecks: unrun,
+		hostVerification: {
+			...(existing ?? {}),
+			status,
+			checks: [...(existing?.checks ?? []), ...ran],
+			...(existing === undefined && !failed ? { reason: "refused_package_check_only" } : {}),
+		},
+		refusedPackageChecks: recorded,
 	};
 }
 
@@ -203,6 +222,23 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		settlement === undefined
 			? await runHostVerification(hostVerificationInput)
 			: await settlement.arrive(hostVerificationInput);
+	const refusedChecks =
+		skipHostChecks || attempt.refusedPackageChecks.length === 0
+			? {
+					hostVerification,
+					refusedPackageChecks: attempt.refusedPackageChecks.map((c) => ({
+						command: formatCheckArgv(c.argv),
+						status: "unattended" as const,
+					})),
+				}
+			: await runRefusedPackageChecks(rt, attempt, hostVerification, {
+					slot: hostVerificationSlot,
+					env: hostVerificationInput.env ?? process.env,
+					sandbox: hostVerificationSandboxPolicy,
+					onDiagnostic: hostVerificationInput.onDiagnostic,
+				});
+	hostVerification = refusedChecks.hostVerification;
+	const refusedPackageChecks = refusedChecks.refusedPackageChecks;
 	await compareHostVerificationBase({
 		verification: hostVerification,
 		request: req,
@@ -211,17 +247,13 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? { homeReads: hostVerificationSandboxPolicy.homeReads }
 			: {}),
 	});
-	const refusedChecks =
-		skipHostChecks || attempt.refusedPackageChecks.length === 0
-			? { hostVerification, unrunPackageChecks: attempt.refusedPackageChecks.map((c) => c.command) }
-			: await runRefusedPackageChecks(rt, attempt, hostVerification, {
-					slot: hostVerificationSlot,
-					env: hostVerificationInput.env ?? process.env,
-					sandbox: hostVerificationSandboxPolicy,
-					onDiagnostic: hostVerificationInput.onDiagnostic,
-				});
-	hostVerification = refusedChecks.hostVerification;
-	const unrunPackageChecks = refusedChecks.unrunPackageChecks;
+	// Re-check rejected status after base comparison so a base-red refused package check does not fail the worker.
+	if (
+		hostVerification?.status === "rejected" &&
+		hostVerification.checks.every((c) => c.exitCode === 0 || failsTheSameOnBase(c))
+	) {
+		hostVerification = { ...hostVerification, status: "not_implicated", reason: "failures_present_on_base" };
+	}
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null
@@ -358,7 +390,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	settling.operatorMerged = operatorMerged;
 	return {
 		hostVerification,
-		unrunPackageChecks,
+		refusedPackageChecks,
 		checkoutBefore,
 		checkoutAfter,
 		notedDetail,

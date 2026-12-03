@@ -55,21 +55,25 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	): Promise<T | null> => {
 		const operator = options?.operatorAsk;
 		if (operator === undefined || !operator.available()) return null;
-		// Contained yolo never waits on a card: behaves as headless.
+		// Contained yolo never waits on a card: behave as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
+		// A run canceled before its turn never shows a card.
 		if (run.aborted) return null;
 		if (releaseSlotWhenAlone) {
+			// Release an idle lone slot while waiting on an operator card, but keep it when a sibling shares the checkout.
 			const siblingsShareCheckout =
 				rt.capacity.pendingCapacity.size > 0 ||
 				rt.capacity.capacityAdmission.queuedCount() > 0 ||
 				[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
 			if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		}
+		// Poll run.aborted once a second so cancellation dismisses a queued or open card.
 		const canceled = new AbortController();
 		const watch = setInterval(() => {
 			if (run.aborted) canceled.abort();
 		}, 1000);
 		watch.unref?.();
+		// Worker exited: mark awaitingOperator and vouch with orchestrator pid so watchdog/peers do not reap it.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
 		run.awaitingOperator = true;
 		rt.runs.ledger?.update(run.runId, {
@@ -81,9 +85,11 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		try {
 			return await mergeCardQueue(async () => {
 				if (run.aborted) return null;
+				// Attended cards have no deadline; Esc and run cancel settle on the safe default (Keep branch / Skip).
 				return open({ ask: operator.ask, signal: canceled.signal });
 			});
 		} catch (error) {
+			// A card that cannot be shown falls back to the safe default, same as unattended.
 			reportDispatchDiagnostic(`${label} for ${run.runId}`, error);
 			return null;
 		} finally {

@@ -55,8 +55,8 @@ export async function landAttemptWorktree(
 		notedDetail,
 		observedRunEffects,
 		onAccounted,
+		refusedPackageChecks,
 		resultValidation,
-		unrunPackageChecks,
 		withheldDetail,
 		withheldVerdict,
 	} = settling;
@@ -174,6 +174,7 @@ export async function landAttemptWorktree(
 				(worktreeReceipt.changedPaths?.length ?? 0) > 0;
 			const landPin =
 				asksCard && previewedCommit !== undefined ? heldLandCardPin(req.taskWorktree.root, previewedCommit) : null;
+			const unrunPackageChecks = refusedPackageChecks.filter((c) => c.status !== "run").map((c) => c.command);
 			const card =
 				asksCard && previewedProtected !== null
 					? await rt.grants.askWithheldMerge(activeRun, {
