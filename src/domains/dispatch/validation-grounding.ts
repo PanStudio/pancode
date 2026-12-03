@@ -43,6 +43,7 @@ import type { ValidationGroundingBasis } from "../../core/telemetry/run-vocabula
 import { parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
 import { typedValidationSummary } from "../safety/finish-validation-evidence.js";
+import { checkWritesTree } from "../safety/index.js";
 import { detectValidationCommand } from "../safety/protected-artifacts.js";
 
 /** Contract kinds whose terminal payload carries a correctness claim to ground. */
@@ -438,9 +439,6 @@ export function invalidatesQuality(grounding: ValidationGrounding): boolean {
 	return grounding.ungrounded.length > 0 && grounding.basis === "no-command-executed";
 }
 
-const WRITE_MODE_VALIDATION =
-	/(?:^|\s)(?:--write|--fix(?:=\S+)?|--apply(?:-unsafe)?)(?=$|[\s,;)`"'])|\b(?:prettier|gofmt|goimports)\b.*(?:^|\s)-w(?=$|[\s,;)`"'])/u;
-
 /** One line naming what the run claimed and never ran, for the sealed outcome. */
 export function describeUngroundedValidations(grounding: ValidationGrounding): string {
 	const named = grounding.ungrounded.map((name) => JSON.stringify(name)).join(", ");
@@ -454,7 +452,17 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 		return `unattributable validation: this run claimed ${named} passed; it ran the check, but the command's exit status was not the check's (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 	if (grounding.basis === "no-command-executed")
 		return `unverifiable validation: this run claimed ${named} passed and executed no command at all (${grounding.grounded}/${grounding.claimed} claims grounded)`;
-	if (grounding.ungrounded.length > 0 && grounding.ungrounded.every((name) => WRITE_MODE_VALIDATION.test(name)))
+	if (
+		grounding.ungrounded.length > 0 &&
+		grounding.ungrounded.every((name) =>
+			checkWritesTree(
+				name
+					.trim()
+					.replace(/^[`'"]+|[`'"]+$/gu, "")
+					.split(/\s+/u),
+			),
+		)
+	)
 		return `unmatched validation: this run claimed ${named} passed; it ran a writing formatter (--write/--fix), which does not count as a check; run the project's lint or check command (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 	return `unmatched validation: this run claimed ${named} passed; it did run commands, but none PanCode recognizes as that check (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 }

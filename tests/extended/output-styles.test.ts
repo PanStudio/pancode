@@ -489,7 +489,7 @@ test("/view titles each act with what its row states and ages it from when it ha
 		.inspectionArtifacts()
 		.map((artifact) => [artifact.title, Math.round((clock - artifact.timestamp) / 1_000)] as const);
 	deepStrictEqual(titles, [
-		["$ Panos running `npm test` · exit 1", 190],
+		["$ Panos ran `npm test` · exit 1", 190],
 		["± edited src/net/retry.js · +1 -1", 125],
 		["i interrupt refused: queued", 60],
 	]);
