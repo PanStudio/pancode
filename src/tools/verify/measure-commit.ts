@@ -23,7 +23,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
@@ -313,16 +313,22 @@ export async function withCleanCommitCheckout<T>(
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
+	const pathspecPath = `${checkoutPath}.pathspec`;
+	let wrotePathspec = false;
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
 			const toRestore = [...new Set(options.restorePaths ?? [])];
 			if (toRestore.length > 0) {
-				await gitAsync(
-					checkoutPath,
-					["--literal-pathspecs", "checkout", options.baseline, "--pathspec-from-file=-", "--pathspec-file-nul"],
-					{ input: `${toRestore.join("\0")}\0` },
-				);
+				await writeFile(pathspecPath, `${toRestore.join("\0")}\0`, { encoding: "utf8", mode: 0o600 });
+				wrotePathspec = true;
+				await gitAsync(checkoutPath, [
+					"--literal-pathspecs",
+					"checkout",
+					options.baseline,
+					`--pathspec-from-file=${pathspecPath}`,
+					"--pathspec-file-nul",
+				]);
 			}
 			for (const rel of options.removeFiles ?? []) {
 				const target = join(checkoutPath, rel);
@@ -347,6 +353,7 @@ export async function withCleanCommitCheckout<T>(
 			...(env !== undefined ? { env } : {}),
 		});
 	} finally {
+		if (wrotePathspec) await rm(pathspecPath, { force: true });
 		await removeCleanCheckout(canonicalRoot, checkoutPath);
 	}
 }

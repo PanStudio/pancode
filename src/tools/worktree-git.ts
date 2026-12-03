@@ -3,19 +3,18 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileAsync, gitExecFileSync, gitSpawn } from "../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
 import { isStrictDescendant } from "../core/path-containment.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 
 interface GitOptions {
 	env?: NodeJS.ProcessEnv;
 	maxBuffer?: number;
-	input?: string | Buffer;
 }
 
 export function gitBytes(root: string, args: string[], options: GitOptions = {}): Buffer {
 	return gitExecFileSync(["-C", root, ...args], {
-		stdio: [options.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe"],
 		timeout: 30_000,
 		...options,
 		// A checkout or commit still runs the repository's filters and signing program: away from the TUI's terminal and its pane host (M-12).
@@ -29,54 +28,13 @@ export function git(root: string, args: string[], options: GitOptions = {}): str
 }
 
 export async function gitAsync(root: string, args: string[], options: GitOptions = {}): Promise<string> {
-	const env = dropHostTerminalEnv(withoutRepositoryEnv(options.env));
-	if (options.input === undefined) {
-		const { stdout } = await gitExecFileAsync(["-C", root, ...args], {
-			encoding: "utf8",
-			timeout: 30_000,
-			...options,
-			env,
-		});
-		return stdout.trim();
-	}
-	const child = gitSpawn(["-C", root, ...args], {
-		stdio: ["pipe", "pipe", "pipe"],
-		...TOOL_SESSION_SPAWN,
-		env,
+	const { stdout } = await gitExecFileAsync(["-C", root, ...args], {
+		encoding: "utf8",
+		timeout: 30_000,
+		...options,
+		env: dropHostTerminalEnv(withoutRepositoryEnv(options.env)),
 	});
-	const { stdin, stdout, stderr } = child;
-	if (stdin === null || stdout === null || stderr === null) throw new Error("git stdio unavailable");
-	const maxBuffer = options.maxBuffer ?? 1024 * 1024;
-	let out = "";
-	let err = "";
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		child.kill("SIGKILL");
-	}, 30_000);
-	stdout.setEncoding("utf8");
-	stderr.setEncoding("utf8");
-	stdout.on("data", (chunk: string) => {
-		if (out.length < maxBuffer) out += chunk;
-	});
-	stderr.on("data", (chunk: string) => {
-		if (err.length < 4096) err += chunk;
-	});
-	stdin.on("error", () => {});
-	stdin.end(options.input);
-	try {
-		await new Promise<void>((resolvePromise, rejectPromise) => {
-			child.once("error", rejectPromise);
-			child.once("close", (code, signal) => {
-				if (timedOut) rejectPromise(new Error("git timed out after 30000ms"));
-				else if (code === 0) resolvePromise();
-				else rejectPromise(new Error(`git failed (${signal ?? code}): ${err.trim()}`));
-			});
-		});
-	} finally {
-		clearTimeout(timer);
-	}
-	return out.trim();
+	return stdout.trim();
 }
 
 export function gitErrorOutput(error: unknown, stream: "stdout" | "stderr"): string {
