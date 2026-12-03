@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { createJsonCredentialScrub } from "../../src/cli/modes/json-stream.js";
 import { formatDispatchHumanOutput } from "../../src/cli/run-output.js";
 import { combineLiveBashOutput } from "../../src/core/bash-exec.js";
@@ -54,15 +54,10 @@ import {
 } from "../../src/tools/bash.js";
 import { deterministicDiagnosticSummary } from "../../src/tools/result-disposition.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-let isolated: IsolatedPancodeEnv | undefined;
-beforeEach(async () => {
-	isolated = await isolatePancodeEnv("url-userinfo-hold-");
-});
-afterEach(() => {
-	isolated?.restore();
-	isolated = undefined;
+beforeEach(async (t) => {
+	await isolatePancodeEnvForTest(t, "url-userinfo-hold-");
 });
 
 const SEED = 0x5eed;
@@ -352,13 +347,18 @@ test("a JSON stream sends no URL credential in a delta, a message or a result", 
 	ok(wire.includes("postgres://u:[redacted]@h/db"), wire);
 });
 
+function assistantPanel(style?: "detailed"): ChatPanel {
+	const panel = createChatPanel({ now: () => 1_000, ...(style ? { getOutputStyle: () => style } : {}) });
+	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
+	return panel;
+}
+
 function proseFrame(panel: ChatPanel): string {
 	return JSON.stringify(panel.renderRegions(200)).replace(/\\u001b\[[0-9;:]*m/gu, "");
 }
 
 test("main prose hides URL credentials while it streams and keeps other text whole", () => {
-	const panel = createChatPanel({ now: () => 1_000 });
-	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
+	const panel = assistantPanel();
 	const text = "clone https://u:ZQXJ@h/r and postgres://u:ZQ/XJ@h/db\nBASE_TOKENS=100 and --token to pass it";
 	for (let at = 0; at < text.length; at += 3) {
 		panel.applyEvent({ type: "text_delta", contentIndex: 0, delta: text.slice(at, at + 3), partialText: "" });
@@ -376,8 +376,7 @@ test("main prose hides URL credentials while it streams and keeps other text who
 
 test("main prose cut off inside a URL keeps what it held", () => {
 	for (const stopReason of ["length", "error", "aborted"]) {
-		const panel = createChatPanel({ now: () => 1_000 });
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
+		const panel = assistantPanel();
 		panel.applyEvent({ type: "text_delta", contentIndex: 0, delta: "clone https://u:ZQXJ", partialText: "" });
 		const message = { role: "assistant", stopReason, content: [{ type: "text", text: "clone https://u:ZQXJ" }] };
 		panel.applyEvent({ type: "message_end", message } as never);
@@ -487,14 +486,16 @@ test("the tail guard outlives the delta that emptied the tail", () => {
 	strictEqual(liveCard(hole), "see words here now");
 });
 
+const liveBashRows = (raw: string) =>
+	new LiveToolView()
+		.outputRows((shapeBashProgress(raw, raw.length, "bounded") as { output: string }).output, 5, 400, {
+			rail: "",
+			railWidth: 0,
+		})
+		.join("\n");
+
 test("no frame of the bash live tail shows a secret, and a finished line past the cap releases", () => {
-	const shown = (raw: string) =>
-		new LiveToolView()
-			.outputRows((shapeBashProgress(raw, raw.length, "bounded") as { output: string }).output, 5, 400, {
-				rail: "",
-				railWidth: 0,
-			})
-			.join("\n");
+	const shown = liveBashRows;
 	const cap = 16 * 1024;
 	let sweep = 0;
 	for (const text of CORPUS) {
@@ -542,10 +543,18 @@ test("the hard-cap preview cannot cut a scheme off a password", () => {
 	}
 });
 
+function addThinking(panel: ChatPanel, delta: string, partialThinking = "x") {
+	panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta, partialThinking });
+}
+
+function openThinkingPanel(text: string, style?: "detailed"): ChatPanel {
+	const panel = assistantPanel(style);
+	addThinking(panel, text);
+	return panel;
+}
+
 test("/view holds open thinking the way the rail does", async () => {
-	const panel = createChatPanel({ now: () => 1_000 });
-	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta: "clone https://user:ZQXJ", partialThinking: "x" });
+	const panel = openThinkingPanel("clone https://user:ZQXJ");
 	const open = panel.inspectionArtifacts().find((artifact) => artifact.title.startsWith("Thinking"));
 	strictEqual(open?.title, "Thinking · clone https://user:");
 	strictEqual((await open?.load())?.lines.join("\n"), "clone https://user:");
@@ -561,24 +570,13 @@ test("a long open thinking stream hides a secret a line break parts from its nam
 		"sshpass\n-p ZQXJZQXJ x",
 	];
 	const text = leads.map((lead) => `${prose.repeat(30)}${lead}\n`).join("");
-	const open = (delta: string) => {
-		const panel = createChatPanel({ now: () => 1_000 });
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-		panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta, partialThinking: "x" });
-		return panel;
-	};
-	const streamed = open("");
+	const streamed = openThinkingPanel("");
 	for (let at = 0; at < text.length; at += 13) {
-		streamed.applyEvent({
-			type: "thinking_delta",
-			contentIndex: 0,
-			delta: text.slice(at, at + 13),
-			partialThinking: "x",
-		});
+		addThinking(streamed, text.slice(at, at + 13));
 		const rows = streamed.render(120);
 		strictEqual(rows.map(stripTerminalSequences).join("\n").match(SECRET_LETTERS), null, `at ${at}`);
 		// The rail reuses rows from earlier deltas, so it must match one drawn from the whole text at once.
-		deepStrictEqual(rows, open(text.slice(0, at + 13)).render(120), `at ${at}`);
+		deepStrictEqual(rows, openThinkingPanel(text.slice(0, at + 13)).render(120), `at ${at}`);
 	}
 });
 
@@ -794,7 +792,13 @@ test("the trim's bound keeps a key with its value and never leaves nothing", () 
 	strictEqual(tiny.modelContext.slice(-8), "xxxxxxxx");
 });
 
-test("run feed row fields are redacted before their bound cuts them", () => {
+interface CapturedJournalRow {
+	detail?: string;
+	reason?: string;
+	stopReason?: string;
+}
+
+function journalBridge(rows?: CapturedJournalRow[]) {
 	const handlers = new Map<string, (payload: unknown) => void>();
 	const bus = {
 		subscribe(name: string, handler: (payload: unknown) => void) {
@@ -803,37 +807,41 @@ test("run feed row fields are redacted before their bound cuts them", () => {
 		},
 		emit() {},
 	};
-	const details: unknown[] = [];
 	const journal = {
 		open() {},
-		append(_runId: string, entry: unknown) {
-			details.push(entry);
+		append(_id: string, entry: CapturedJournalRow) {
+			rows?.push(entry);
 		},
 		result() {},
 		terminal() {},
 	};
-	const bridge = attachRunEventJournalBridge(bus as never, { journal: journal as never, nowMs: () => 0 });
+	const bridge = attachRunEventJournalBridge(bus as never, {
+		nowMs: () => 0,
+		...(rows ? { journal: journal as never } : {}),
+	});
+	const send = (name: string, payload: unknown) => handlers.get(name)?.(payload);
+	const progress = (runId: string, event: unknown) => send("run.progressed", { runId, agentId: "a", event });
+	return { bridge, progress, send };
+}
+
+test("run feed row fields are redacted before their bound cuts them", () => {
+	const rows: CapturedJournalRow[] = [];
+	const { bridge, progress } = journalBridge(rows);
 	const secret = "https://user:ZQXJZQXJZQXJ@host/x";
 	for (let offset = 0; offset < 40; offset += 1) {
 		const text = `${"x".repeat(580 - offset)} ${secret} more`;
 		const usage = { input: 1, output: 1, totalTokens: 2 };
-		handlers.get("run.progressed")?.({
-			runId: `end${offset}`,
-			agentId: "a",
-			event: { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], usage } },
+		progress(`end${offset}`, {
+			type: "message_end",
+			message: { role: "assistant", content: [{ type: "text", text }], usage },
 		});
-		handlers.get("run.progressed")?.({
-			runId: `reason${offset}`,
-			agentId: "a",
-			event: {
-				type: "pancode_tool_finish",
-				payload: { tool: "bash", toolCallId: "c", outcome: "error", reason: `${"y".repeat(220 - offset)} ${secret} more` },
-			},
+		progress(`reason${offset}`, {
+			type: "pancode_tool_finish",
+			payload: { tool: "bash", toolCallId: "c", outcome: "error", reason: `${"y".repeat(220 - offset)} ${secret} more` },
 		});
 	}
 	bridge.stop();
-	strictEqual(details.length, 80);
-	const rows = details as { detail?: string; reason?: string }[];
+	strictEqual(rows.length, 80);
 	strictEqual(
 		rows
 			.map((row) => `${row.detail ?? ""}${row.reason ?? ""}`)
@@ -858,32 +866,44 @@ const message = (content: unknown[], stopReason?: string) => ({
 });
 
 function thinkingPanel(text: string, stopReason: string | undefined, streamed: boolean): ChatPanel {
-	const panel = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	if (streamed) panel.applyEvent({ type: "thinking_delta", contentIndex: 0, delta: text, partialThinking: text });
+	const panel = assistantPanel("detailed");
+	if (streamed) addThinking(panel, text, text);
 	panel.applyEvent(message([{ type: "thinking", thinking: text }], stopReason) as never);
 	return panel;
 }
 
-function killedBashPanel(output: string, details: Record<string, unknown> | undefined): ChatPanel {
-	const panel = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-	const text = details?.outcome === "success" ? output : `${output}\n\n${KILLED_STATUS}`;
-	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	panel.applyEvent({
-		type: "tool_execution_start",
-		toolCallId: "c",
-		toolName: "bash",
-		args: { command: "run" },
-	} as never);
-	panel.applyEvent({
-		type: "tool_execution_end",
-		toolCallId: "c",
-		toolName: "bash",
-		isError: details?.outcome !== "success",
-		result: { content: [{ type: "text", text }], ...(details === undefined ? {} : { details }) },
-	} as never);
+function finishedToolPanel(
+	toolName: string,
+	text: string,
+	options: { details?: unknown; isError: boolean; args?: object; panel?: ChatPanel },
+): ChatPanel {
+	const { details, isError, args = {}, panel = assistantPanel("detailed") } = options;
+	const call = { toolName, toolCallId: "c" };
+	panel.applyEvent({ type: "tool_execution_start", ...call, args } as never);
+	const result = { content: [{ type: "text", text }], ...(details === undefined ? {} : { details }) };
+	panel.applyEvent({ type: "tool_execution_end", ...call, isError, result } as never);
 	return panel;
 }
+
+function killedBashPanel(output: string, details: Record<string, unknown> | undefined): ChatPanel {
+	const isError = details?.outcome !== "success";
+	return finishedToolPanel("bash", isError ? `${output}\n\n${KILLED_STATUS}` : output, {
+		details,
+		isError,
+		args: { command: "run" },
+	});
+}
+
+const nonzero = (exitCode: number) => ({
+	outcome: "nonzero",
+	aborted: false,
+	timedOut: false,
+	exitCode,
+	signal: null,
+	outputEndsOpen: true,
+});
+const bashTranscript = (output: string, execution: object) =>
+	renderBashTranscriptExecution({ command: "run", output, ...execution } as never, 400).join("\n");
 
 test("a stream cut off at any offset shows no secret part in any frame, and a completed one equals one-shot", async () => {
 	for (const text of CORPUS) {
@@ -920,6 +940,30 @@ test("a stream cut off at any offset shows no secret part in any frame, and a co
 	}
 });
 
+function workerStreamFixture(connectionId: string, runtimeId: string) {
+	const stream = createWorkerStream({ readResult: () => null });
+	const worker = {
+		assignmentId: "w",
+		requestOrigin: "user",
+		agentId: "coder",
+		connectionId,
+		wireModelId: "m",
+		runtimeId,
+		runtimeKind: "http",
+		pid: 1,
+	};
+	return {
+		stream,
+		start: (runId: string, attempt: number) => stream.started({ ...worker, runId, attempt } as never),
+		progress: (runId: string, event: unknown) => stream.progress({ runId, agentId: "coder", event }),
+		frame: () => {
+			const entry = stream.get("w");
+			ok(entry !== undefined);
+			return renderWorkerEntryLines(entry, 200, { unbounded: true }).map(stripTerminalSequences).join("\n");
+		},
+	};
+}
+
 test("what ended a stream decides whether its last URL shows", async () => {
 	const url = "http://localhost:8080";
 	const done = "see http://localhost:8080";
@@ -929,14 +973,7 @@ test("what ended a stream decides whether its last URL shows", async () => {
 	const success = killedBashPanel(done, { outcome: "success", outputEndsOpen: true });
 	strictEqual(plainRows(success).includes(url), true);
 	strictEqual((await viewOf(success)).includes(url), true);
-	const failed = killedBashPanel(done, {
-		outcome: "nonzero",
-		exitCode: 1,
-		signal: null,
-		aborted: false,
-		timedOut: false,
-		outputEndsOpen: true,
-	});
+	const failed = killedBashPanel(done, nonzero(1));
 	strictEqual(plainRows(failed).includes(url), true);
 	for (const details of [
 		{ outcome: "abort", outputEndsOpen: true },
@@ -950,8 +987,7 @@ test("what ended a stream decides whether its last URL shows", async () => {
 	}
 	// A finished line is finished, however the process ended.
 	strictEqual(plainRows(killedBashPanel(done, { outcome: "abort", outputEndsOpen: false })).includes(url), true);
-	const local = (execution: object) =>
-		renderBashTranscriptExecution({ command: "run", output: done, ...execution } as never, 400).join("\n");
+	const local = (execution: object) => bashTranscript(done, execution);
 	strictEqual(local({ exitCode: 0 }).includes(url), true);
 	strictEqual(local({ cancelled: true }).includes(url), false);
 	strictEqual(local({ exitCode: null }).includes(url), false);
@@ -967,69 +1003,33 @@ test("what ended a stream decides whether its last URL shows", async () => {
 	resumed.observe(delta(" https://user:ZQ"), 1);
 	resumed.observe({ type: "agent_end" }, 2);
 	strictEqual(resumed.snapshot().completed, false);
-	const died = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-	died.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	died.applyEvent({
-		type: "message_update",
-		assistantMessageEvent: {
-			type: "toolcall_delta",
-			contentIndex: 0,
-			partial: {
-				content: [{ type: "toolCall", id: "d", name: "bash", arguments: { command: "curl https://u:ZQXJ" } }],
-			},
-		},
-	} as never);
+	const formingCall = (id: string) => {
+		const panel = assistantPanel("detailed");
+		const toolCall = { type: "toolCall", id, name: "bash", arguments: { command: "curl https://u:ZQXJ" } };
+		panel.applyEvent({
+			type: "message_update",
+			assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, partial: { content: [toolCall] } },
+		} as never);
+		return panel;
+	};
+	const died = formingCall("d");
 	died.applyEvent({ type: "agent_end", messages: [] } as never);
 	strictEqual(plainRows(died).match(SECRET_LETTERS), null);
-	const openThought = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-	openThought.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	openThought.applyEvent({
-		type: "thinking_delta",
-		contentIndex: 0,
-		delta: "see https://user:ZQXJ",
-		partialThinking: "x",
-	});
+	const openThought = openThinkingPanel("see https://user:ZQXJ", "detailed");
 	openThought.applyEvent({ type: "agent_end", messages: [] } as never);
 	strictEqual(plainRows(openThought).match(SECRET_LETTERS), null);
 	const worker = (settle: (stream: ReturnType<typeof createWorkerStream>) => void) => {
-		const stream = createWorkerStream({
-			readResult: () => null,
-		});
-		const started = stream.started({
-			runId: "r",
-			assignmentId: "w",
-			attempt: 0,
-			requestOrigin: "user",
-			agentId: "coder",
-			connectionId: "local",
-			wireModelId: "m",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			pid: 1,
-		} as never);
-		strictEqual(started !== null, true);
-		stream.progress({ runId: "r", agentId: "coder", event: delta(done) });
+		const { stream, start, progress, frame } = workerStreamFixture("local", "openai");
+		strictEqual(start("r", 0) !== null, true);
+		progress("r", delta(done));
 		settle(stream);
-		const entry = stream.get("w");
-		strictEqual(entry !== undefined, true);
-		return renderWorkerEntryLines(entry as never, 200, { unbounded: true })
-			.map(stripTerminalSequences)
-			.join("\n");
+		return frame();
 	};
 	const terminal = { runId: "r", outcomeCode: null, outcomeDetail: null };
 	strictEqual(worker((stream) => stream.aborted({ runId: "r" } as never)).includes(url), false);
 	strictEqual(worker((stream) => stream.failed({ ...terminal, outcome: "failed" } as never)).includes(url), false);
 	strictEqual(worker((stream) => stream.completed({ ...terminal, outcome: "succeeded" } as never)).includes(url), true);
-	const forming = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-	forming.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-	forming.applyEvent({
-		type: "message_update",
-		assistantMessageEvent: {
-			type: "toolcall_delta",
-			contentIndex: 0,
-			partial: { content: [{ type: "toolCall", id: "c", name: "bash", arguments: { command: "curl https://u:ZQXJ" } }] },
-		},
-	} as never);
+	const forming = formingCall("c");
 	forming.applyEvent(message([], "aborted") as never);
 	forming.applyEvent({ type: "agent_end", messages: [{ role: "assistant", stopReason: "aborted" }] } as never);
 	strictEqual(plainRows(forming).match(SECRET_LETTERS), null);
@@ -1060,26 +1060,12 @@ test("later text cannot close what a cut-off stream was holding", () => {
 	kept.observe(message([{ type: "text", text: "see http://localhost:8080" }], "stop"), 1);
 	kept.restart();
 	strictEqual(kept.snapshot().tailText, "see http://localhost:8080");
-	const stream = createWorkerStream({ readResult: () => null });
-	const started = {
-		assignmentId: "w",
-		requestOrigin: "user",
-		agentId: "coder",
-		connectionId: "t",
-		wireModelId: "m",
-		runtimeId: "o",
-		runtimeKind: "http",
-		pid: 1,
-	};
-	stream.started({ ...started, runId: "r1", attempt: 0 } as never);
-	stream.progress({ runId: "r1", agentId: "coder", event: delta("clone https://user:ZQXJ") });
-	stream.progress({ runId: "r1", agentId: "coder", event: message([{ type: "text", text: "x" }], "error") });
-	stream.started({ ...started, runId: "r2", attempt: 1 } as never);
-	stream.progress({ runId: "r2", agentId: "coder", event: delta("second attempt words") });
-	const frame = () =>
-		renderWorkerEntryLines(stream.get("w") as never, 200, { unbounded: true })
-			.map(stripTerminalSequences)
-			.join("\n");
+	const { stream, start, progress, frame } = workerStreamFixture("t", "o");
+	start("r1", 0);
+	progress("r1", delta("clone https://user:ZQXJ"));
+	progress("r1", message([{ type: "text", text: "x" }], "error"));
+	start("r2", 1);
+	progress("r2", delta("second attempt words"));
 	strictEqual(frame().match(SECRET_LETTERS), null);
 	stream.completed({ runId: "r2", outcome: "succeeded", outcomeCode: null, outcomeDetail: null } as never);
 	strictEqual(frame().match(SECRET_LETTERS), null);
@@ -1087,19 +1073,8 @@ test("later text cannot close what a cut-off stream was holding", () => {
 
 test("every killed tool result holds each stream's tail, and exit codes tell a kill from a failure", async () => {
 	const url = "http://localhost:8080";
-	const panelOf = (name: string, text: string, details: Record<string, unknown>) => {
-		const panel = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-		panel.applyEvent({ type: "tool_execution_start", toolCallId: "c", toolName: name, args: {} } as never);
-		panel.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: "c",
-			toolName: name,
-			isError: true,
-			result: { content: [{ type: "text", text }], details },
-		} as never);
-		return panel;
-	};
+	const panelOf = (name: string, text: string, details: object) =>
+		finishedToolPanel(name, text, { details, isError: true });
 	const script = (stdout: string, stderr: string) =>
 		`run_script aborted: python3 s.py\n--- stdout tail ---\n${stdout}\n--- stderr tail ---\n${stderr}\nthe run was cancelled; the logs end where the script was stopped`;
 	for (const details of [
@@ -1116,18 +1091,13 @@ test("every killed tool result holds each stream's tail, and exit codes tell a k
 			strictEqual((await viewOf(panel)).match(SECRET_LETTERS), null, JSON.stringify(details));
 		}
 	}
-	strictEqual(
-		plainRows(panelOf("run_script", script(`see ${url}\n`, "(empty)"), { outcome: "aborted", aborted: true })).includes(
-			url,
-		),
-		true,
-	);
-	strictEqual(
-		plainRows(panelOf("run_script", script(`see ${url}`, "(empty)"), { outcome: "succeeded", exitCode: 0 })).includes(
-			url,
-		),
-		true,
-	);
+	for (const [label, stdout, details] of [
+		["complete line on abort", `see ${url}\n`, { outcome: "aborted", aborted: true }],
+		["open line on success", `see ${url}`, { outcome: "succeeded", exitCode: 0 }],
+	] as const) {
+		const panel = panelOf("run_script", script(stdout, "(empty)"), details);
+		strictEqual(plainRows(panel).includes(url), true, label);
+	}
 	const verified = panelOf("verify", "verify: command exited with code 137 before judgement: clone https://user:ZQXJ", {
 		aborted: true,
 		timedOut: false,
@@ -1149,39 +1119,17 @@ test("every killed tool result holds each stream's tail, and exit codes tell a k
 	strictEqual(plainRows(running).match(SECRET_LETTERS), null);
 	const failed = (exitCode: number) => `see https://user:ZQXJ\n\nbash: command failed (exit ${exitCode})`;
 	for (const exitCode of [124, 128, 137, 143]) {
-		const panel = killedBashPanel("see https://user:ZQXJ", {
-			outcome: "nonzero",
-			aborted: false,
-			timedOut: false,
-			exitCode,
-			signal: null,
-			outputEndsOpen: true,
-		});
+		const panel = killedBashPanel("see https://user:ZQXJ", nonzero(exitCode));
 		strictEqual(plainRows(panel).match(SECRET_LETTERS), null, String(exitCode));
 		strictEqual((await viewOf(panel)).match(SECRET_LETTERS), null, String(exitCode));
 		strictEqual(plainRows(panelOf("bash", failed(exitCode), {})).match(SECRET_LETTERS), null, `no details ${exitCode}`);
-		const shell = renderBashTranscriptExecution(
-			{ command: "run", output: "see https://user:ZQXJ", exitCode } as never,
-			400,
-		).join("\n");
+		const shell = bashTranscript("see https://user:ZQXJ", { exitCode });
 		strictEqual(shell.match(SECRET_LETTERS), null, `operator ${exitCode}`);
 	}
 	for (const exitCode of [1, 2, 127]) {
-		const panel = killedBashPanel(`see ${url}`, {
-			outcome: "nonzero",
-			aborted: false,
-			timedOut: false,
-			exitCode,
-			signal: null,
-			outputEndsOpen: true,
-		});
+		const panel = killedBashPanel(`see ${url}`, nonzero(exitCode));
 		strictEqual(plainRows(panel).includes(url), true, String(exitCode));
-		strictEqual(
-			renderBashTranscriptExecution({ command: "run", output: `see ${url}`, exitCode } as never, 400)
-				.join("\n")
-				.includes(url),
-			true,
-		);
+		strictEqual(bashTranscript(`see ${url}`, { exitCode }).includes(url), true, `operator ${exitCode}`);
 	}
 	const cancelled = (output: string) => {
 		const panel = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
@@ -1216,75 +1164,41 @@ test("what finished stays shown: an earlier message, a finished stderr line, a t
 		fold.restart();
 		strictEqual(fold.snapshot().tailText, `Server at ${url}`, `restart ${stopReason}`);
 	}
-	const tool = (name: string, event: "tool_execution_end" | "tool_execution_update", text: string, details: unknown) => {
-		const panel = createChatPanel({ now: () => 1_000, getOutputStyle: () => "detailed" });
-		const result = { content: [{ type: "text", text }], details };
-		panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
-		panel.applyEvent({ type: "tool_execution_start", toolCallId: "c", toolName: name, args: {} } as never);
+	const running = (stdout: string, stderr: string) => {
+		const text = `run_script: running\n--- stdout tail ---\n${stdout}\n--- stderr tail ---\n${stderr}`;
+		const panel = assistantPanel("detailed");
+		const call = { toolCallId: "c", toolName: "run_script", args: {} };
+		panel.applyEvent({ type: "tool_execution_start", ...call } as never);
 		panel.applyEvent({
-			type: event,
-			toolCallId: "c",
-			toolName: name,
+			type: "tool_execution_update",
+			...call,
 			isError: false,
-			...(event === "tool_execution_end" ? { result } : { partialResult: result, args: {} }),
+			partialResult: { content: [{ type: "text", text }], details: { progress: { elapsedMs: 1 } } },
 		} as never);
 		return plainRows(panel);
 	};
-	const progress = { progress: { elapsedMs: 1 } };
-	const running = (stdout: string, stderr: string) =>
-		`run_script: running\n--- stdout tail ---\n${stdout}\n--- stderr tail ---\n${stderr}`;
-	strictEqual(
-		tool("run_script", "tool_execution_update", running("(no output yet)", `Listening on ${url}\n`), progress).includes(
-			url,
-		),
-		true,
-	);
-	strictEqual(
-		tool(
-			"run_script",
-			"tool_execution_update",
-			running("(no output yet)", `Listening on ${url}\nnext line\n`),
-			progress,
-		).includes(url),
-		true,
-	);
-	strictEqual(
-		tool("run_script", "tool_execution_update", running(`Listening on ${url}\n`, "(no output yet)"), progress).includes(
-			url,
-		),
-		true,
-	);
-	strictEqual(
-		tool("run_script", "tool_execution_update", running("(no output yet)", "clone https://user:ZQXJ"), progress).match(
-			SECRET_LETTERS,
-		),
-		null,
-	);
-	strictEqual(
-		tool("run_script", "tool_execution_update", running("clone https://user:ZQXJ", "(no output yet)"), progress).match(
-			SECRET_LETTERS,
-		),
-		null,
-	);
+	const empty = "(no output yet)";
+	const line = `Listening on ${url}\n`;
+	for (const [label, stdout, stderr] of [
+		["finished stderr", empty, line],
+		["multiline stderr", empty, `${line}next line\n`],
+		["finished stdout", line, empty],
+	] as const)
+		strictEqual(running(stdout, stderr).includes(url), true, label);
+	const open = "clone https://user:ZQXJ";
+	strictEqual(running(empty, open).match(SECRET_LETTERS), null, "open stderr");
+	strictEqual(running(open, empty).match(SECRET_LETTERS), null, "open stdout");
 	const collect = `worker r1 said: Server at ${url}\n\ncollect waited 5ms; the runs keep running normally.`;
-	strictEqual(tool("monitor", "tool_execution_end", collect, { timedOut: true, waitedMs: 5 }).includes(url), true);
-	strictEqual(
-		tool("monitor", "tool_execution_end", collect, {
-			outcome: "failed",
-			exitCode: 137,
-			timedOut: true,
-			waitedMs: 5,
-		}).includes(url),
-		true,
-	);
-	strictEqual(
-		tool("panes", "tool_execution_end", `Local: ${url}\n\nwaited`, {
-			action: "wait",
-			state: "running",
-			timedOut: true,
-		}).includes(url),
-		true,
-	);
+	for (const [tool, text, details] of [
+		["monitor", collect, { timedOut: true, waitedMs: 5 }],
+		["monitor", collect, { outcome: "failed", exitCode: 137, timedOut: true, waitedMs: 5 }],
+		["panes", `Local: ${url}\n\nwaited`, { action: "wait", state: "running", timedOut: true }],
+	] as const)
+		strictEqual(
+			plainRows(finishedToolPanel(tool, text, { details, isError: false })).includes(url),
+			true,
+			JSON.stringify(details),
+		);
 });
 
 test("replay and /resume hide what the live view hid", async () => {
@@ -1467,22 +1381,8 @@ test("no secret survives redaction wherever a styled line holds it, and every SG
 });
 
 test("a /view row whose redaction outgrows it is fitted to its width again", async () => {
-	const panel = createChatPanel({ now: () => 1_000 });
-	panel.applyEvent({ type: "message_start", message: { role: "assistant" } } as never);
 	const text = "it does not govern auth-token x refresh or login in any code path that exists and auth-token y";
-	panel.applyEvent({
-		type: "tool_execution_start",
-		toolCallId: "c",
-		toolName: "bash",
-		args: { command: "run" },
-	} as never);
-	panel.applyEvent({
-		type: "tool_execution_end",
-		toolCallId: "c",
-		toolName: "bash",
-		isError: false,
-		result: { content: [{ type: "text", text }] },
-	} as never);
+	const panel = finishedToolPanel("bash", text, { isError: false, args: { command: "run" }, panel: assistantPanel() });
 	for (const artifact of panel.inspectionArtifacts()) {
 		const { render } = await artifact.load();
 		for (let width = 20; width <= 120 && render !== undefined; width += 1) {
@@ -1602,36 +1502,16 @@ test("writer eviction keeps a run's held text and its discard", () => {
 });
 
 test("a cut-off message's text on its message_end row keeps its open URL back", () => {
-	const handlers = new Map<string, (payload: unknown) => void>();
-	const bus = {
-		subscribe(name: string, handler: (payload: unknown) => void) {
-			handlers.set(name, handler);
-			return () => {};
-		},
-		emit() {},
-	};
-	const rows: { type: string; detail?: string; stopReason?: string }[] = [];
-	const journal = {
-		open() {},
-		append(_runId: string, entry: { type: string; detail?: string; stopReason?: string }) {
-			rows.push(entry);
-		},
-		result() {},
-		terminal() {},
-	};
-	const bridge = attachRunEventJournalBridge(bus as never, { journal: journal as never, nowMs: () => 0 });
+	const rows: CapturedJournalRow[] = [];
+	const { bridge, progress } = journalBridge(rows);
 	const send = (runId: string, stopReason: string | undefined) =>
-		handlers.get("run.progressed")?.({
-			runId,
-			agentId: "a",
-			event: {
-				type: "message_end",
-				message: {
-					role: "assistant",
-					content: [{ type: "text", text: "clone https://user:ZQXJ" }],
-					usage: { input: 1, output: 1, totalTokens: 2 },
-					...(stopReason === undefined ? {} : { stopReason }),
-				},
+		progress(runId, {
+			type: "message_end",
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "clone https://user:ZQXJ" }],
+				usage: { input: 1, output: 1, totalTokens: 2 },
+				...(stopReason === undefined ? {} : { stopReason }),
 			},
 		});
 	for (const stopReason of ["length", "aborted", "error", undefined]) send(`cut-${stopReason}`, stopReason);
@@ -1651,15 +1531,7 @@ test("a cut-off message's text on its message_end row keeps its open URL back", 
 });
 
 test("live command output keeps stdout's open URL back past stderr, and a finished line still releases", () => {
-	const shown = (stdout: string, stderr: string) => {
-		const raw = combineLiveBashOutput({ stdout, stderr });
-		return new LiveToolView()
-			.outputRows((shapeBashProgress(raw, raw.length, "bounded") as { output: string }).output, 5, 400, {
-				rail: "",
-				railWidth: 0,
-			})
-			.join("\n");
-	};
+	const shown = (stdout: string, stderr: string) => liveBashRows(combineLiveBashOutput({ stdout, stderr }));
 	strictEqual(shown("curl https://user:ZQXJ", "retrying\n"), "curl https://user:\nretrying");
 	strictEqual(shown("curl https://user:ZQXJ", "retrying"), "curl https://user:\nretrying");
 	strictEqual(shown("curl https://user:ZQXJ@host/x\n", "retrying\n"), "curl https://user:[redacted]@host/x\nretrying");
@@ -1670,16 +1542,7 @@ test("live command output keeps stdout's open URL back past stderr, and a finish
 });
 
 test("a worker's stream reaches the feed file held when it dies and whole when it stops", () => {
-	const handlers = new Map<string, (payload: unknown) => void>();
-	const bus = {
-		subscribe(name: string, handler: (payload: unknown) => void) {
-			handlers.set(name, handler);
-			return () => {};
-		},
-		emit() {},
-	};
-	const bridge = attachRunEventJournalBridge(bus as never, { nowMs: () => 0 });
-	const progress = (runId: string, event: unknown) => handlers.get("run.progressed")?.({ runId, agentId: "a", event });
+	const { bridge, progress, send } = journalBridge();
 	const end = (stopReason: string) => ({
 		type: "message_end",
 		message: { role: "assistant", content: [], usage: { input: 1, output: 1, totalTokens: 2 }, stopReason },
@@ -1687,12 +1550,12 @@ test("a worker's stream reaches the feed file held when it dies and whole when i
 	const open = "clone https://user:ZQXJ";
 	progress("stopped", { type: "text_delta", delta: open });
 	progress("stopped", end("stop"));
-	handlers.get("run.completed")?.({ runId: "stopped", agentId: "a", outcome: "completed", outcomeDetail: null });
+	send("run.completed", { runId: "stopped", agentId: "a", outcome: "completed", outcomeDetail: null });
 	progress("aborted", { type: "text_delta", delta: open });
 	progress("aborted", end("aborted"));
-	handlers.get("run.failed")?.({ runId: "aborted", agentId: "a", outcome: "failed", outcomeDetail: null });
+	send("run.failed", { runId: "aborted", agentId: "a", outcome: "failed", outcomeDetail: null });
 	progress("killed", { type: "text_delta", delta: open });
-	handlers.get("run.failed")?.({ runId: "killed", agentId: "a", outcome: "failed", outcomeDetail: null });
+	send("run.failed", { runId: "killed", agentId: "a", outcome: "failed", outcomeDetail: null });
 	bridge.stop();
 	const text = (runId: string) => feedRows(runId).replace(/^\[open\]/u, "");
 	strictEqual(text("stopped"), `${open}[message_end][result][terminal]`);

@@ -3,7 +3,7 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -19,15 +19,25 @@ import { mainApprovalRequestView } from "../../src/session-control/approval-requ
 import { configurePancodeApplyRefusal, createConfigurePancodeTool } from "../../src/tools/configure-pancode.js";
 import type { RegistryVerdict } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { writeTool } from "../../src/tools/write.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-function yoloRegistry(cwd: string) {
-	return createRegistry({ safety: createWorkerSafety({ cwd }), autonomy: () => "yolo" });
+async function scratchProject(t: TestContext, prefix: string) {
+	const env = await isolatePancodeEnv(prefix);
+	const previousCwd = process.cwd();
+	const workspace = join(env.dir, "ws");
+	mkdirSync(join(workspace, ".pancode"), { recursive: true });
+	process.chdir(workspace);
+	t.after(() => {
+		process.chdir(previousCwd);
+		env.restore();
+	});
+	return workspace;
 }
 
-function defaultRegistry(cwd: string) {
-	return createRegistry({ safety: createWorkerSafety({ cwd }), autonomy: () => "default" });
+function settingsRegistry(cwd: string, autonomy: "default" | "yolo" = "default") {
+	return createRegistry({ safety: createWorkerSafety({ cwd }), autonomy: () => autonomy });
 }
 
 const attended = { interactive: true, getAutonomy: () => "default" as const };
@@ -48,16 +58,17 @@ async function settledWithin(verdict: Promise<RegistryVerdict>, ms: number): Pro
 	}
 }
 
-function proposalOf(verdict: RegistryVerdict): string {
-	const output = verdict.kind === "ok" && verdict.result.kind === "ok" ? verdict.result.output : "";
-	const id = /proposalId="([^"]+)"/.exec(output)?.[1];
-	if (!id) throw new Error(`preview omitted proposal id: ${JSON.stringify(verdict)}`);
+function proposalOf(preview: ToolResult | RegistryVerdict): string {
+	const diagnostic = `preview omitted proposal id: ${JSON.stringify(preview)}`;
+	ok(preview.kind === "ok", diagnostic);
+	const result = "result" in preview ? preview.result : preview;
+	const id = result.kind === "ok" && /proposalId="([^"]+)"/.exec(result.output)?.[1];
+	ok(id, diagnostic);
 	return id;
 }
 
 test("configure_pancode previews an exact change, applies it once and logs the save", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-preview-");
-	t.after(() => env.restore());
+	await isolatePancodeEnvForTest(t, "pancode-configure-preview-");
 	const tool = createConfigurePancodeTool(attended);
 	strictEqual(tool.name, ToolNames.ConfigurePancode);
 	const preview = await tool.run({ action: "preview", path: "chat.thinkingLevel", value: "high" }, { sessionId: "s-1" });
@@ -67,8 +78,7 @@ test("configure_pancode previews an exact change, applies it once and logs the s
 		/\n\nGuidance:\n[\s\S]*profile map first, then the binding map[\s\S]*effect\ntiming/,
 	);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
-	const proposalId = /proposalId="([^"]+)"/.exec(preview.kind === "ok" ? preview.output : "")?.[1];
-	if (!proposalId) throw new Error("preview omitted proposal id");
+	const proposalId = proposalOf(preview);
 	strictEqual(tool.confirmationFor?.({ action: "apply", proposalId })?.ruleId, "pancode-settings");
 	const applied = await tool.run({ action: "apply", proposalId }, { sessionId: "s-1" });
 	strictEqual(applied.kind, "ok");
@@ -85,8 +95,7 @@ test("configure_pancode previews an exact change, applies it once and logs the s
 });
 
 test("configure_pancode rejects stale proposals and sensitive paths, and a canceled card saves nothing", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-refusal-");
-	t.after(() => env.restore());
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-refusal-");
 	const tool = createConfigurePancodeTool(attended);
 	for (const path of [
 		"connections",
@@ -98,36 +107,23 @@ test("configure_pancode rejects stale proposals and sensitive paths, and a cance
 		strictEqual((await tool.run({ action: "preview", path, value: "[]" })).kind, "error", path);
 	}
 	const preview = await tool.run({ action: "preview", path: "chat.thinkingLevel", value: "high" });
-	const proposalId = /proposalId="([^"]+)"/.exec(preview.kind === "ok" ? preview.output : "")?.[1];
-	if (!proposalId) throw new Error("preview omitted proposal id");
+	const proposalId = proposalOf(preview);
 	updateSettings((settings) => {
 		settings.chat.thinkingLevel = "high";
 		return settings;
 	});
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "error");
-	const registry = defaultRegistry(env.dir);
-	registry.register(createConfigurePancodeTool(attended));
-	let asked = 0;
-	registry.onPermissionRequired(() => {
-		asked += 1;
-		registry.cancelParkedCalls("operator canceled");
-	});
-	const next = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "preview", path: "chat.thinkingLevel", value: "medium" },
-	});
-	const canceled = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "apply", proposalId: proposalOf(next) },
-	});
-	strictEqual(asked, 1);
+	const h = createApprovalHarness(env.dir);
+	h.cancelOnce();
+	const next = await h.invoke({ action: "preview", path: "chat.thinkingLevel", value: "medium" });
+	const canceled = await h.invoke({ action: "apply", proposalId: proposalOf(next) });
+	strictEqual(h.asks(), 1);
 	ok(canceled.kind !== "ok", JSON.stringify(canceled));
 	strictEqual(readSettings().chat.thinkingLevel, "high");
 });
 
 test("configure_pancode refuses autonomy at both levels, including padded values and apply", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-autonomy-refusal-");
-	t.after(() => env.restore());
+	await isolatePancodeEnvForTest(t, "pancode-configure-autonomy-refusal-");
 	for (const level of ["default", "yolo"] as const) {
 		const tool = createConfigurePancodeTool({ interactive: true, getAutonomy: () => level });
 		for (const value of ["default", "yolo", " yolo "]) {
@@ -145,24 +141,21 @@ test("configure_pancode refuses autonomy at both levels, including padded values
 });
 
 test("configure_pancode reports effect timing for live fleet settings and restart settings", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-effect-");
-	t.after(() => env.restore());
+	await isolatePancodeEnvForTest(t, "pancode-configure-effect-");
 	const tool = createConfigurePancodeTool(attended);
 	for (const [path, value, expected] of [
 		["fleet.limits.toolCallsPerRun", "7", /next request or dispatch/],
 		["fleet.concurrency", "3", /Exit and start a new PanCode session/],
 	] as const) {
 		const preview = await tool.run({ action: "preview", path, value });
-		const proposalId = /proposalId="([^"]+)"/.exec(preview.kind === "ok" ? preview.output : "")?.[1];
-		ok(proposalId, JSON.stringify(preview));
+		const proposalId = proposalOf(preview);
 		const result = await tool.run({ action: "apply", proposalId });
 		match(result.kind === "ok" ? result.output : "", expected);
 	}
 });
 
 test("configure_pancode Apply cards show sanitized changed leaves without unchanged maps", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-card-");
-	t.after(() => env.restore());
+	await isolatePancodeEnvForTest(t, "pancode-configure-card-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
 		settings.fleet.profiles = Object.fromEntries(
@@ -175,98 +168,58 @@ test("configure_pancode Apply cards show sanitized changed leaves without unchan
 		return settings;
 	});
 	const tool = createConfigurePancodeTool(attended);
-	const preview = await tool.run({
-		action: "preview",
-		path: "fleet.agentProfiles",
-		value: JSON.stringify({ coder: "fast-sol", verifier: "keep" }),
-	});
-	const proposalId = /proposalId="([^"]+)"/.exec(preview.kind === "ok" ? preview.output : "")?.[1];
-	ok(proposalId, JSON.stringify(preview));
+	const previewBindings = (bindings: Record<string, string>) =>
+		tool.run({ action: "preview", path: "fleet.agentProfiles", value: JSON.stringify(bindings) });
+	const proposalId = proposalOf(await previewBindings({ coder: "fast-sol", verifier: "keep" }));
 	// Fleet routing is approved on the registry's confirmation rail, so the card is its detail.
 	const card = tool.confirmationFor?.({ action: "apply", proposalId })?.detail ?? "";
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
 	match(card, /fleet.agentProfiles.coder: old → fast-sol/);
 	ok(!card.includes("verifier"));
 	ok(!card.includes("{"));
-	const escaped = await tool.run({
-		action: "preview",
-		path: "fleet.agentProfiles",
-		value: JSON.stringify({ "coder\u001b[31m\nspoof": "fast-sol" }),
-	});
+	const escaped = await previewBindings({ "coder\u001b[31m\nspoof": "fast-sol" });
 	ok(escaped.kind === "ok", JSON.stringify(escaped));
 	ok(!escaped.output.includes("\u001b"));
 	ok(!escaped.output.includes("\nspoof"));
 	const large = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`agent${i}${"x".repeat(160)}`, "fast-sol"]));
-	const bounded = await tool.run({ action: "preview", path: "fleet.agentProfiles", value: JSON.stringify(large) });
+	const bounded = await previewBindings(large);
 	ok(bounded.kind === "ok", JSON.stringify(bounded));
 	match(bounded.output, /more changed values/);
 	ok((bounded.output.split("\n\nGuidance:\n")[0] ?? "").length < 3600);
 });
 
 test("configure_pancode fleet routing apply parks for the operator while its preview stays free", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-routing-yolo-");
-	t.after(() => env.restore());
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-routing-yolo-");
 	updateSettings((settings) => {
 		settings.connections = [{ id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-sol" }];
 		settings.fleet.profiles = { fast: { connection: "openai-codex", model: "gpt-6-sol", thinkingLevel: "low" } };
 		return settings;
 	});
-	const registry = defaultRegistry(env.dir);
-	registry.register(createConfigurePancodeTool(attended));
-	const asked: Array<{ actionClass: ActionClass; requestId: string; detail: string; card: string; terms: string }> = [];
-	registry.onPermissionRequired((call, decision, meta) => {
-		// The operator's card carries the exact diff the apply saves, not only the proposal id.
-		const view = mainApprovalRequestView(call, decision, meta, "default", undefined);
-		const body = createPermissionOverlayBody(view);
-		const card = body.render(120).map(stripTerminalSequences).join("\n");
-		body.toggleTerms();
-		asked.push({
-			actionClass: decision.classification.actionClass,
-			requestId: meta.requestId,
-			detail: decision.kind === "ask" ? decision.rejection.detail : "",
-			card,
-			terms: body.render(120).map(stripTerminalSequences).join("\n"),
-		});
+	const h = createApprovalHarness(env.dir);
+	const preview = await h.invoke({
+		action: "preview",
+		path: "fleet.agentProfiles",
+		value: JSON.stringify({ coder: "fast" }),
 	});
-	const routingPreview = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "preview", path: "fleet.agentProfiles", value: JSON.stringify({ coder: "fast" }) },
+	strictEqual(h.asks(), 0, "previews stay free");
+	const proposalId = proposalOf(preview);
+	match(outputOf(preview), /per-call connection and model/);
+	const { verdict: settled } = await h.approve(h.invoke({ action: "apply", proposalId }), ({ detail, card, terms }) => {
+		strictEqual(h.asks(), 1);
+		match(detail, /settings\.yaml/);
+		match(detail, /fleet\.agentProfiles\.coder: fast/);
+		match(card, /Settings change/);
+		match(card, /fleet\.agentProfiles\.coder: fast/);
+		match(terms(), /saves this change to your settings/);
+		strictEqual(readSettings().fleet.agentProfiles?.coder, undefined);
 	});
-	strictEqual(asked.length, 0, "previews stay free");
-	const proposalId = proposalOf(routingPreview);
-	const previewText =
-		routingPreview.kind === "ok" && routingPreview.result.kind === "ok" ? routingPreview.result.output : "";
-	match(previewText, /per-call connection and model/);
-	const apply = registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId } });
-	strictEqual(await settledWithin(apply, 50), "pending");
-	strictEqual(asked.length, 1);
-	match(asked[0]?.detail ?? "", /settings\.yaml/);
-	match(asked[0]?.detail ?? "", /fleet\.agentProfiles\.coder: fast/);
-	match(asked[0]?.card ?? "", /Settings change/);
-	match(asked[0]?.card ?? "", /fleet\.agentProfiles\.coder: fast/);
-	match(asked[0]?.terms ?? "", /saves this change to your settings/);
-	strictEqual(readSettings().fleet.agentProfiles?.coder, undefined);
-	await registry.resumeParkedCalls({
-		actionClass: asked[0]?.actionClass as ActionClass,
-		requestId: asked[0]?.requestId as string,
-		requestedBy: "contract-operator",
-	});
-	const settled = await apply;
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
 	strictEqual(readSettings().fleet.agentProfiles?.coder, "fast");
 });
 
 test("a headless edit of project routing settings is refused with the dispatch pin hint", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-routing-headless-");
-	const previousCwd = process.cwd();
-	const workspace = join(env.dir, "ws");
-	mkdirSync(join(workspace, ".pancode"), { recursive: true });
-	process.chdir(workspace);
-	t.after(() => {
-		process.chdir(previousCwd);
-		env.restore();
-	});
-	const registry = yoloRegistry(workspace);
+	const workspace = await scratchProject(t, "pancode-configure-routing-headless-");
+	const registry = settingsRegistry(workspace, "yolo");
 	registry.register(writeTool);
 	registry.onPermissionRequired(() => registry.cancelParkedCalls(HEADLESS_PERMISSION_DENIED_REASON));
 	const local = join(workspace, ".pancode", "settings.local.yaml");
@@ -284,8 +237,7 @@ test("a headless edit of project routing settings is refused with the dispatch p
 });
 
 test("headless and read-only configure_pancode only propose, while attended default and yolo can ask to apply", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-propose-only-");
-	t.after(() => env.restore());
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-propose-only-");
 	for (const [context, expected] of [
 		[{ autonomy: "default", interactive: true, readOnly: false }, null],
 		[{ autonomy: "yolo", interactive: true, readOnly: false }, null],
@@ -306,7 +258,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 		match(text, /Operator steps: .*\/settings/);
 		ok(!/proposalId=/.test(text), text);
 	};
-	const headlessDefault = defaultRegistry(env.dir);
+	const headlessDefault = settingsRegistry(env.dir);
 	headlessDefault.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }));
 	const headlessYolo = createRegistry({
 		safety: createWorkerSafety({ cwd: env.dir }),
@@ -315,7 +267,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 		operatorAttends: () => false,
 	});
 	headlessYolo.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "yolo" }));
-	const attendedRegistry = defaultRegistry(env.dir);
+	const attendedRegistry = settingsRegistry(env.dir);
 	attendedRegistry.register(createConfigurePancodeTool(attended));
 	let asked = 0;
 	for (const registry of [headlessDefault, headlessYolo, attendedRegistry]) {
@@ -345,8 +297,7 @@ test("headless and read-only configure_pancode only propose, while attended defa
 });
 
 test("configure_pancode apply parks on the operator card in both contained and unconfined yolo, and denies when unattended", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-yolo-card-");
-	t.after(() => env.restore());
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-yolo-card-");
 	const judgeConfig: SafetyJudgeConfig = {
 		enabled: true,
 		connection: "local",
@@ -380,22 +331,21 @@ test("configure_pancode apply parks on the operator card in both contained and u
 		registry.onPermissionRequired((_call, decision, meta) => {
 			asked.push({ actionClass: decision.classification.actionClass, requestId: meta.requestId });
 		});
-		return { registry, asked };
+		const invoke = (args: Record<string, unknown>) => registry.invoke({ tool: ToolNames.ConfigurePancode, args });
+		return {
+			registry,
+			asked,
+			preview: (value: string) => invoke({ action: "preview", path: "chat.thinkingLevel", value }),
+			apply: (preview: RegistryVerdict) => invoke({ action: "apply", proposalId: proposalOf(preview) }),
+		};
 	};
 	for (const confinement of ["contained", "unconfined"] as const) {
 		updateSettings((settings) => {
 			settings.chat.thinkingLevel = "low";
 			return settings;
 		});
-		const { registry, asked } = makeYoloRegistry(confinement, true);
-		const preview = await registry.invoke({
-			tool: ToolNames.ConfigurePancode,
-			args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
-		});
-		const pending = registry.invoke({
-			tool: ToolNames.ConfigurePancode,
-			args: { action: "apply", proposalId: proposalOf(preview) },
-		});
+		const { registry, asked, preview, apply } = makeYoloRegistry(confinement, true);
+		const pending = apply(await preview("high"));
 		strictEqual(await settledWithin(pending, 50), "pending", `${confinement} yolo must park for approval`);
 		deepStrictEqual([asked.length, judgeCalls, readSettings().chat.thinkingLevel], [1, 0, "low"], confinement);
 		await registry.resumeParkedCalls({
@@ -408,27 +358,12 @@ test("configure_pancode apply parks on the operator card in both contained and u
 	}
 	// Unattended contained yolo auto-denies without showing a card.
 	const unattended = makeYoloRegistry("contained", false);
-	const preview = await unattended.registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "preview", path: "chat.thinkingLevel", value: "medium" },
-	});
-	const denied = await unattended.registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "apply", proposalId: proposalOf(preview) },
-	});
+	const denied = await unattended.apply(await unattended.preview("medium"));
 	deepStrictEqual([denied.kind, unattended.asked.length, readSettings().chat.thinkingLevel], ["blocked", 0, "high"]);
 });
 
 test("unconfined yolo asks for project settings, mcp.yaml and hooks.yaml while workers hard-deny them", async (t) => {
-	const env = await isolatePancodeEnv("pancode-project-config-safety-");
-	const previousCwd = process.cwd();
-	const workspace = join(env.dir, "ws");
-	mkdirSync(join(workspace, ".pancode"), { recursive: true });
-	process.chdir(workspace);
-	t.after(() => {
-		process.chdir(previousCwd);
-		env.restore();
-	});
+	const workspace = await scratchProject(t, "pancode-project-config-safety-");
 	const safety = createWorkerSafety({ cwd: workspace });
 	const unconfined = createRegistry({
 		safety,
@@ -478,22 +413,25 @@ test("unconfined yolo asks for project settings, mcp.yaml and hooks.yaml while w
 	}
 });
 
-test("configure_pancode sets a connection's routing fields, keeps the rest, and never takes a credential", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-target-");
-	t.after(() => env.restore());
+function seedGateway(defaultModel: string) {
 	updateSettings((settings) => {
 		settings.connections = [
 			{
 				id: "gw",
 				runtime: "openai-compat",
 				url: "http://192.0.2.1:4000/v1",
-				defaultModel: "old",
+				defaultModel,
 				pricing: "free",
 				auth: { apiKeyEnvVar: "OLD_KEY" },
 			},
 		];
 		return settings;
 	});
+}
+
+test("configure_pancode sets a connection's routing fields, keeps the rest, and never takes a credential", async (t) => {
+	await isolatePancodeEnvForTest(t, "pancode-configure-target-");
+	seedGateway("old");
 	const tool = createConfigurePancodeTool(attended);
 	const refused: Array<[string, string, RegExp]> = [
 		["connections.gw", JSON.stringify({ auth: { apiKey: "sk-live-123" } }), /never stores credentials/],
@@ -517,8 +455,7 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 	const text = preview.kind === "ok" ? preview.output : "";
 	match(text, /defaultModel: old → mini\/qwen/);
 	match(text, /apiKeyEnvVar: OLD_KEY → LITELLM_API_KEY/);
-	const proposalId = /proposalId="([^"]+)"/.exec(text)?.[1];
-	if (!proposalId) throw new Error(`preview omitted proposal id: ${text}`);
+	const proposalId = proposalOf(preview);
 	strictEqual((await tool.run({ action: "apply", proposalId })).kind, "ok");
 	const saved = readSettings().connections.find((connection) => connection.id === "gw");
 	strictEqual(saved?.defaultModel, "mini/qwen");
@@ -539,9 +476,10 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 });
 
 function createApprovalHarness(cwd: string) {
-	const registry = defaultRegistry(cwd);
+	const registry = settingsRegistry(cwd);
 	registry.register(createConfigurePancodeTool(attended));
-	let pending: { actionClass: ActionClass; requestId: string; detail: string; card: string } | null = null;
+	type Card = { detail: string; card: string; terms: () => string };
+	let pending: (Card & { actionClass: ActionClass; requestId: string }) | null = null;
 	let cancelNext = false;
 	let askCount = 0;
 	registry.onPermissionRequired((call, decision, meta) => {
@@ -552,11 +490,17 @@ function createApprovalHarness(cwd: string) {
 			return;
 		}
 		const view = mainApprovalRequestView(call, decision, meta, "default", undefined);
+		const body = createPermissionOverlayBody(view);
+		const render = () => body.render(120).map(stripTerminalSequences).join("\n");
 		pending = {
 			actionClass: decision.classification.actionClass,
 			requestId: meta.requestId,
 			detail: decision.kind === "ask" ? decision.rejection.detail : "",
-			card: createPermissionOverlayBody(view).render(120).map(stripTerminalSequences).join("\n"),
+			card: render(),
+			terms() {
+				body.toggleTerms();
+				return render();
+			},
 		};
 	});
 	return {
@@ -566,10 +510,7 @@ function createApprovalHarness(cwd: string) {
 			cancelNext = true;
 		},
 		invoke: (args: Record<string, unknown>) => registry.invoke({ tool: ToolNames.ConfigurePancode, args }),
-		async approve(
-			verdictPromise: Promise<RegistryVerdict>,
-			beforeApprove?: (ask: { detail: string; card: string }) => void,
-		) {
+		async approve(verdictPromise: Promise<RegistryVerdict>, beforeApprove?: (ask: Card) => void) {
 			strictEqual(await settledWithin(verdictPromise, 50), "pending");
 			ok(pending);
 			const ask = pending;
@@ -598,8 +539,7 @@ function logLine(id: string, path: string, before: Record<string, unknown>): str
 }
 
 test("configure_pancode previews and applies an atomic batch on one approval card with one unified diff", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-batch-");
-	t.after(() => env.restore());
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-batch-");
 	const h = createApprovalHarness(env.dir);
 
 	// Batch creates a connection, pins safety.judge.connection/model to it, and tunes context.compaction.* together.
@@ -669,20 +609,8 @@ test("configure_pancode previews and applies an atomic batch on one approval car
 });
 
 test("configure_pancode rollback requires approval, restores before snapshots atomically, and refuses tampered operator-only logs", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-rollback-");
-	t.after(() => env.restore());
-	updateSettings((settings) => {
-		settings.connections = [
-			{
-				id: "gw",
-				runtime: "openai-compat",
-				url: "http://192.0.2.1:4000/v1",
-				defaultModel: "orig-model",
-				pricing: "free",
-				auth: { apiKeyEnvVar: "OLD_KEY" },
-			},
-		];
-	});
+	const env = await isolatePancodeEnvForTest(t, "pancode-configure-rollback-");
+	seedGateway("orig-model");
 
 	const h = createApprovalHarness(env.dir);
 	const p1 = await h.invoke({ action: "preview", path: "chat.thinkingLevel", value: "high" });
@@ -756,15 +684,13 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 
 	// Headless and yolo refuse rollback without writing.
-	strictEqual(
-		(await createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }).run({ action: "rollback" }))
-			.kind,
-		"error",
-	);
-	strictEqual(
-		(await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }).run({ action: "rollback" })).kind,
-		"error",
-	);
+	for (const [mode, interactive] of [
+		["default", false],
+		["yolo", true],
+	] as const) {
+		const tool = createConfigurePancodeTool({ interactive, getAutonomy: () => mode });
+		strictEqual((await tool.run({ action: "rollback" })).kind, "error", mode);
+	}
 
 	// Tampered operator-only or credential-bearing entries raise no approval card and are refused without writing.
 	const tampered: ReadonlyArray<[string, string, Record<string, unknown>, RegExp]> = [

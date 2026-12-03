@@ -41,7 +41,7 @@ import {
 	redactUrlCredentials,
 	UrlCredentialStreamFilter,
 } from "../../src/lib/secrets/redaction.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 // Secrets draw on letters nothing else here uses, so one leaked character is enough to fail.
 const SECRET_LETTERS = /[ZQXJ]/u;
@@ -120,45 +120,37 @@ function feedText(runId: string, ...items: (string | RunEventJournalBody)[]): st
 		.map((row) => row.detail ?? "");
 }
 
-test("a run feed keeps every word of compact JSON longer than its carry", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-feed-");
-	try {
-		const body = "p".repeat(3000);
-		const head = `{"u":"https://x.io","d":"${body}`;
-		const tail = '","e":1} and the next words follow ';
-		strictEqual(feedText("compact", head, body, tail, MESSAGE_STOP).join(""), head + body + tail);
-		const credential = `{"u":"https://u:ZQXJ@h/x","d":"${body}`;
-		const rows = feedText("compact-secret", credential, body, tail, MESSAGE_STOP).join("");
-		ok(!SECRET_LETTERS.test(rows), rows.slice(0, 80));
-		ok(rows.endsWith(body + tail), rows.slice(-60));
-	} finally {
-		env.restore();
-	}
+test("a run feed keeps every word of compact JSON longer than its carry", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-feed-");
+	const body = "p".repeat(3000);
+	const head = `{"u":"https://x.io","d":"${body}`;
+	const tail = '","e":1} and the next words follow ';
+	strictEqual(feedText("compact", head, body, tail, MESSAGE_STOP).join(""), head + body + tail);
+	const credential = `{"u":"https://u:ZQXJ@h/x","d":"${body}`;
+	const rows = feedText("compact-secret", credential, body, tail, MESSAGE_STOP).join("");
+	ok(!SECRET_LETTERS.test(rows), rows.slice(0, 80));
+	ok(rows.endsWith(body + tail), rows.slice(-60));
 });
 
-test("a run feed bound never leaves a secret query value without its name", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-feed-");
-	try {
-		const long = "a".repeat(4090);
-		const rows = feedText(
-			"query",
-			`https://h/?x=${long}&token=ZQXJZQXJ`,
-			"ZQXJZQXJ&y=1 and the rest follows here ",
-			MESSAGE_STOP,
-		);
-		ok(!rows.join("\n").match(SECRET_LETTERS), JSON.stringify(rows.map((row) => row.slice(-40))));
-		ok(rows.join("").endsWith("&y=1 and the rest follows here "), rows.join("").slice(-60));
-		ok(rows.join("").includes(long));
-		const value = feedText(
-			"long-value",
-			`https://h/?token=ZQ${"X".repeat(5000)}`,
-			"ZQXJZQXJ more words to follow ",
-			MESSAGE_STOP,
-		);
-		ok(!value.join("\n").match(SECRET_LETTERS), JSON.stringify(value.map((row) => row.slice(0, 60))));
-	} finally {
-		env.restore();
-	}
+test("a run feed bound never leaves a secret query value without its name", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-feed-");
+	const long = "a".repeat(4090);
+	const rows = feedText(
+		"query",
+		`https://h/?x=${long}&token=ZQXJZQXJ`,
+		"ZQXJZQXJ&y=1 and the rest follows here ",
+		MESSAGE_STOP,
+	);
+	ok(!rows.join("\n").match(SECRET_LETTERS), JSON.stringify(rows.map((row) => row.slice(-40))));
+	ok(rows.join("").endsWith("&y=1 and the rest follows here "), rows.join("").slice(-60));
+	ok(rows.join("").includes(long));
+	const value = feedText(
+		"long-value",
+		`https://h/?token=ZQ${"X".repeat(5000)}`,
+		"ZQXJZQXJ more words to follow ",
+		MESSAGE_STOP,
+	);
+	ok(!value.join("\n").match(SECRET_LETTERS), JSON.stringify(value.map((row) => row.slice(0, 60))));
 });
 
 test("a feed's hold back checks each word of repeated secret names a bounded number of times", () => {
@@ -213,17 +205,18 @@ test("an append-only stream waits on a long token in linear time and joins to th
 	strictEqual(open.push("@h next "), "://u:[redacted]@h next ");
 });
 
-test("a stream cut off inside an opaque username sends none of it", () => {
+function filterChunks(chunks: Iterable<string>, completed: boolean): string {
 	const filter = new UrlCredentialStreamFilter();
-	const pushed = filter.push("clone https://abcdef0123456789abcdef0123456789");
-	strictEqual(pushed + filter.end(false), "clone https://");
-	const host = new UrlCredentialStreamFilter();
-	strictEqual(host.push("see https://example.com") + host.end(false), "see https://example.com");
-	const done = new UrlCredentialStreamFilter();
-	strictEqual(
-		done.push("https://abcdef0123456789abcdef0123456789") + done.end(true),
-		"https://abcdef0123456789abcdef0123456789",
-	);
+	let sent = "";
+	for (const chunk of chunks) sent += filter.push(chunk);
+	return sent + filter.end(completed);
+}
+
+test("a stream cut off inside an opaque username sends none of it", () => {
+	const opaque = "https://abcdef0123456789abcdef0123456789";
+	strictEqual(filterChunks([`clone ${opaque}`], false), "clone https://");
+	strictEqual(filterChunks(["see https://example.com"], false), "see https://example.com");
+	strictEqual(filterChunks([opaque], true), opaque);
 });
 
 test("--json tool progress holds an open URL and leaves complete args alone", () => {
@@ -374,23 +367,24 @@ test("a --json result frame holds partial output and keeps final output whole", 
 	strictEqual(output("final", "see https://u:ZQ@h/"), "see https://u:[redacted]@h/");
 });
 
-test("the human answer of a run that was cut off holds an open URL", () => {
+function humanAnswer(answer: string, fields: object): string {
 	const unknown = { kind: "unknown", reason: "not-observed" };
-	const receipt = (fields: object): never =>
-		({
-			runId: "r",
-			agentId: "a",
-			exitCode: 1,
-			connectionId: "t",
-			wireModelId: "m",
-			startedAt: "2026-01-01T00:00:00Z",
-			endedAt: "2026-01-01T00:00:01Z",
-			spend: { totalTokens: unknown, usage: { reasoning: unknown } },
-			quality: {},
-			...fields,
-		}) as never;
-	const first = (answer: string, fields: object): string =>
-		formatDispatchHumanOutput(answer, receipt(fields)).split("\n")[0] ?? "";
+	return formatDispatchHumanOutput(answer, {
+		runId: "r",
+		agentId: "a",
+		exitCode: 1,
+		connectionId: "t",
+		wireModelId: "m",
+		startedAt: "2026-01-01T00:00:00Z",
+		endedAt: "2026-01-01T00:00:01Z",
+		spend: { totalTokens: unknown, usage: { reasoning: unknown } },
+		quality: {},
+		...fields,
+	} as never);
+}
+
+test("the human answer of a run that was cut off holds an open URL", () => {
+	const first = (answer: string, fields: object) => humanAnswer(answer, fields).split("\n")[0] ?? "";
 	strictEqual(first("see https://u:hunter", { output: { state: "partial", text: "x" } }), "see https://u:");
 	strictEqual(first("see https://u:hunter", {}), "see https://u:");
 	strictEqual(first("see http://h:8080", { exitCode: 0 }), "see http://h:8080");
@@ -426,6 +420,22 @@ async function headlessStdout(
 		isStreaming: () => false,
 	};
 	const chat = new Proxy(stub, { get: (target, key) => (key in target ? target[key as string] : undefined) });
+	return captureOutput(
+		() =>
+			runHeadlessMainAgent(
+				chat as never,
+				{
+					prompt: "x",
+					mode,
+					shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+				} as never,
+			),
+		stderr,
+	);
+}
+
+/** Without a separate stderr sink, retain the order of writes to both streams. */
+async function captureOutput(run: () => Promise<unknown>, stderr?: string[]): Promise<string> {
 	const written: string[] = [];
 	const write = process.stdout.write;
 	const writeError = process.stderr.write;
@@ -434,19 +444,14 @@ async function headlessStdout(
 		for (const argument of rest) if (typeof argument === "function") argument();
 		return true;
 	}) as typeof process.stdout.write;
-	process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-		stderr.push(String(chunk));
-		return true;
-	}) as typeof process.stderr.write;
+	process.stderr.write = stderr
+		? (((chunk: string | Uint8Array): boolean => {
+				stderr.push(String(chunk));
+				return true;
+			}) as typeof process.stderr.write)
+		: process.stdout.write;
 	try {
-		await runHeadlessMainAgent(
-			chat as never,
-			{
-				prompt: "x",
-				mode,
-				shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
-			} as never,
-		);
+		await run();
 	} finally {
 		process.stdout.write = write;
 		process.stderr.write = writeError;
@@ -461,25 +466,20 @@ const assistantAnswer = (text: string, stopReason = "stop"): object => ({
 	usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { total: 0 } },
 });
 
-test("a headless main-agent answer hides URL credentials at both exits", async () => {
+test("a headless main-agent answer hides URL credentials at both exits", async (t) => {
 	const answer = `Use ${CREDENTIAL_URL} to clone, BASE_TOKENS=100 and --token to pass`;
 	const shown = `Use ${SAFE_URL} to clone, BASE_TOKENS=100 and --token to pass`;
-	const env = await isolatePancodeEnv("url-surfaces-headless-");
-	try {
-		const text = await headlessStdout("text", assistantAnswer(answer));
-		ok(!text.includes("hunter2"), text);
-		ok(text.includes(shown), text);
-		const terminal = await headlessStdout("json", assistantAnswer(answer));
-		ok(!terminal.includes("hunter2"), terminal);
-		ok(terminal.includes(shown), terminal);
-		const whole = await headlessStdout("text", assistantAnswer("open http://localhost:8080"));
-		ok(whole.includes("open http://localhost:8080"), whole);
-		const cut = await headlessStdout("text", assistantAnswer("see https://u:hunter", "length"));
-		ok(!cut.includes("hunter"), cut);
-		const endFrame = await headlessStdout("json", assistantAnswer("see https://u:hunter", "length"));
-		ok(!endFrame.includes("hunter"), endFrame);
-	} finally {
-		env.restore();
+	await isolatePancodeEnvForTest(t, "url-surfaces-headless-");
+	for (const mode of ["text", "json"] as const) {
+		const output = await headlessStdout(mode, assistantAnswer(answer));
+		ok(!output.includes("hunter2"), `${mode}: ${output}`);
+		ok(output.includes(shown), `${mode}: ${output}`);
+	}
+	const whole = await headlessStdout("text", assistantAnswer("open http://localhost:8080"));
+	ok(whole.includes("open http://localhost:8080"), whole);
+	for (const mode of ["text", "json"] as const) {
+		const cut = await headlessStdout(mode, assistantAnswer("see https://u:hunter", "length"));
+		ok(!cut.includes("hunter"), `${mode}: ${cut}`);
 	}
 });
 
@@ -519,87 +519,80 @@ function acpFake(): AcpFake {
 	};
 }
 
+async function livePromptUpdates(events: object[]): Promise<Record<string, unknown>[]> {
+	const live = acpFake();
+	let emit: (event: unknown) => void = () => {};
+	const served = servePancodeAcpAgent({
+		transport: live.transport,
+		cwd: process.cwd(),
+		chat: {
+			submit: async () => {
+				for (const event of events) emit(event);
+				emit({ type: "message_end", message: assistantAnswer("done") });
+			},
+			cancel: () => {},
+			onEvent: (handler: (event: unknown) => void) => {
+				emit = handler;
+				return () => {};
+			},
+			isStreaming: () => false,
+			getSessionId: () => null,
+		},
+	} as never);
+	try {
+		await live.call("initialize", { protocolVersion: 1 });
+		const created = (await live.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+		await live.call("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "go" }] });
+	} finally {
+		live.transport.close();
+		await served;
+	}
+	return live.updates();
+}
+
 test("ACP raw records carry no URL password on a live call", async () => {
 	const url = CREDENTIAL_URL;
 	const bashEnd = {
 		content: [{ type: "text", text: `fatal: ${url}` }],
 		details: { stderr: `fatal: ${url}`, nested: [{ deep: url }] },
 	};
-	const live = acpFake();
-	let emit: (event: unknown) => void = () => {};
-	const served = servePancodeAcpAgent({
-		transport: live.transport,
-		cwd: process.cwd(),
-		chat: {
-			submit: async () => {
-				emit({ type: "tool_execution_start", toolCallId: "c", toolName: "bash", args: { command: `git clone ${url}` } });
-				emit({ type: "tool_execution_end", toolCallId: "c", toolName: "bash", result: bashEnd, isError: true });
-				emit({ type: "message_end", message: assistantAnswer("done") });
-			},
-			cancel: () => {},
-			onEvent: (handler: (event: unknown) => void) => {
-				emit = handler;
-				return () => {};
-			},
-			isStreaming: () => false,
-			getSessionId: () => null,
-		},
-	} as never);
-	await live.call("initialize", { protocolVersion: 1 });
-	const created = (await live.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
-	await live.call("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "go" }] });
-	live.transport.close();
-	await served;
-	const wire = JSON.stringify(live.updates());
+	const updates = await livePromptUpdates([
+		{ type: "tool_execution_start", toolCallId: "c", toolName: "bash", args: { command: `git clone ${url}` } },
+		{ type: "tool_execution_end", toolCallId: "c", toolName: "bash", result: bashEnd, isError: true },
+	]);
+	const wire = JSON.stringify(updates);
 	ok(!wire.includes("hunter2"), wire);
-	const start = live.updates().find((update) => update.sessionUpdate === "tool_call");
+	const start = updates.find((update) => update.sessionUpdate === "tool_call");
 	deepStrictEqual(start?.rawInput, { command: `git clone ${SAFE_URL}` });
-	const settled = live.updates().find((update) => update.sessionUpdate === "tool_call_update");
+	const settled = updates.find((update) => update.sessionUpdate === "tool_call_update");
 	ok(JSON.stringify(settled?.rawOutput).includes(`fatal: ${SAFE_URL}`), JSON.stringify(settled?.rawOutput));
 });
 
 test("an ACP raw record redacts ahead of its bound, so a cut cannot strip a password's scheme", async () => {
-	const live = acpFake();
-	let emit: (event: unknown) => void = () => {};
-	const served = servePancodeAcpAgent({
-		transport: live.transport,
-		cwd: process.cwd(),
-		chat: {
-			submit: async () => {
-				const long = `${"x".repeat(ACP_MAX_STRING_BYTES - 64)} https://u:hunter2@h/ ${"y".repeat(64)}`;
-				emit({ type: "tool_execution_start", toolCallId: "c", toolName: "bash", args: { command: long } });
-				emit({ type: "message_end", message: assistantAnswer("done") });
-			},
-			cancel: () => {},
-			onEvent: (handler: (event: unknown) => void) => {
-				emit = handler;
-				return () => {};
-			},
-			isStreaming: () => false,
-			getSessionId: () => null,
-		},
-	} as never);
-	await live.call("initialize", { protocolVersion: 1 });
-	const created = (await live.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
-	await live.call("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "go" }] });
-	live.transport.close();
-	await served;
-	const start = live.updates().find((update) => update.sessionUpdate === "tool_call");
+	const long = `${"x".repeat(ACP_MAX_STRING_BYTES - 64)} https://u:hunter2@h/ ${"y".repeat(64)}`;
+	const updates = await livePromptUpdates([
+		{ type: "tool_execution_start", toolCallId: "c", toolName: "bash", args: { command: long } },
+	]);
+	const start = updates.find((update) => update.sessionUpdate === "tool_call");
 	ok(!JSON.stringify(start?.rawInput).includes("hunter"), "the raw input holds a piece of the password");
 });
 
-test("an ACP shell line hides URL passwords in its echo, its live output and its settled output", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-shell-");
+const sessionMeta = (id: string, cwd: string) => ({
+	id,
+	cwd,
+	cwdHash: "hash",
+	createdAt: "2026-11-04T00:00:00.000Z",
+	endedAt: null,
+	model: null,
+	connection: null,
+});
+
+function serveStoredSession(
+	meta: ReturnType<typeof sessionMeta>,
+	storage: object,
+	readSessionEntries: () => object[] = () => [],
+) {
 	const live = acpFake();
-	const meta = {
-		id: "acp-shell-446",
-		cwd: env.dir,
-		cwdHash: "hash",
-		createdAt: "2026-11-04T00:00:00.000Z",
-		endedAt: null,
-		model: null,
-		connection: null,
-	};
 	const session = {
 		current: () => meta,
 		create: () => meta,
@@ -608,14 +601,12 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 		flushAppends: () => {},
 		tree: () => ({ leafId: null }),
 		leafId: () => null,
-		appendEntry: (entry: object) => ({ ...entry, turnId: "shell" }),
-		history: () => [],
-		list: () => [],
+		...storage,
 	};
 	const served = servePancodeAcpAgent({
 		transport: live.transport,
 		session,
-		cwd: env.dir,
+		cwd: meta.cwd,
 		autonomy: () => "default",
 		chat: {
 			submit: async () => {},
@@ -627,9 +618,25 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 			resetForSession: () => {},
 		},
 		labelOperatorCommand: () => null,
-		readSessionEntries: () => [],
+		readSessionEntries,
 		buildReplayMessages: () => [],
 	} as never);
+	return { live, served };
+}
+
+test("an ACP shell line hides URL passwords in its echo, its live output and its settled output", async () => {
+	const env = await isolatePancodeEnv("url-surfaces-shell-");
+	const meta = sessionMeta("acp-shell-446", env.dir);
+	const { live, served } = serveStoredSession(meta, {
+		appendEntry: (entry: object) => ({ ...entry, turnId: "shell" }),
+		history: () => [],
+		list: () => [],
+	});
+	const progressFrames = () =>
+		live
+			.updates()
+			.filter((update) => update.status === "in_progress" && update.content !== undefined)
+			.map((update) => JSON.stringify(update.content));
 	try {
 		await live.call("initialize", {
 			protocolVersion: 1,
@@ -654,10 +661,7 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 			command: "printf 'https://u:hun'; printf 'ter'; sleep 1; printf '2@h/ done\\n'",
 		})) as { output: string };
 		strictEqual(held.output.trim(), "https://u:[redacted:url-userinfo]@h/ done");
-		const frames = live
-			.updates()
-			.filter((update) => update.status === "in_progress" && update.content !== undefined)
-			.map((update) => JSON.stringify(update.content));
+		const frames = progressFrames();
 		ok(frames.length > 0, "no live frame reached the client");
 		ok(!frames.some((frame) => frame.includes("hun")), JSON.stringify(frames));
 		// Stderr's newline closes no URL on stdout, which is still growing behind it.
@@ -665,10 +669,7 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 			sessionId: meta.id,
 			command: "printf 'https://alice:hunter2'; printf 'warn\\n' >&2; sleep 1; printf '@h/ done\\n'",
 		});
-		const merged = live
-			.updates()
-			.filter((update) => update.status === "in_progress" && update.content !== undefined)
-			.map((update) => JSON.stringify(update.content));
+		const merged = progressFrames();
 		ok(
 			merged.some((frame) => frame.includes("warn")),
 			JSON.stringify(merged),
@@ -684,40 +685,26 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 const FAILED_FETCH = "fetch failed for https://alice:hunter2@proxy.example/v1, BASE_TOKENS=100 and --token to pass";
 const SAFE_FETCH = "fetch failed for https://alice:[redacted]@proxy.example/v1, BASE_TOKENS=100 and --token to pass";
 
-test("a provider's error reaches no headless surface with its URL password, in any mode", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-error-");
-	try {
-		const failed = { role: "assistant", stopReason: "error", errorMessage: FAILED_FETCH, content: [] };
-		for (const mode of ["text", "json"] as const) {
-			const stderr: string[] = [];
-			const stdout = await headlessStdout(mode, failed, [], stderr);
-			const where = mode;
-			ok(!stdout.includes("hunter2"), `${where} stdout: ${stdout}`);
-			ok(!stderr.join("").includes("hunter2"), `${where} stderr: ${stderr.join("")}`);
-			ok(stderr.join("").includes(SAFE_FETCH), `${where} stderr: ${stderr.join("")}`);
-			// The JSON stream's run_end, which the schema v2 writer reads, carries the error.
-			if (mode === "json") {
-				const end = stdout.trim().split("\n").at(-1) ?? "";
-				strictEqual((JSON.parse(end) as { error?: string }).error, SAFE_FETCH);
-			}
+test("a provider's error reaches no headless surface with its URL password, in any mode", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-error-");
+	const failed = { role: "assistant", stopReason: "error", errorMessage: FAILED_FETCH, content: [] };
+	for (const mode of ["text", "json"] as const) {
+		const stderr: string[] = [];
+		const stdout = await headlessStdout(mode, failed, [], stderr);
+		const where = mode;
+		ok(!stdout.includes("hunter2"), `${where} stdout: ${stdout}`);
+		ok(!stderr.join("").includes("hunter2"), `${where} stderr: ${stderr.join("")}`);
+		ok(stderr.join("").includes(SAFE_FETCH), `${where} stderr: ${stderr.join("")}`);
+		// The JSON stream's run_end, which the schema v2 writer reads, carries the error.
+		if (mode === "json") {
+			const end = stdout.trim().split("\n").at(-1) ?? "";
+			strictEqual((JSON.parse(end) as { error?: string }).error, SAFE_FETCH);
 		}
-	} finally {
-		env.restore();
 	}
 });
 
 test("a run that fails before its output carries no URL password on stderr or its schema v2 envelope", async () => {
-	const written: string[] = [];
-	const write = process.stdout.write;
-	const writeError = process.stderr.write;
-	const capture = ((chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
-		written.push(String(chunk));
-		for (const argument of rest) if (typeof argument === "function") argument();
-		return true;
-	}) as typeof process.stdout.write;
-	process.stdout.write = capture;
-	process.stderr.write = capture;
-	try {
+	const output = await captureOutput(async () => {
 		strictEqual(
 			await withRunResultV2({ format: "json", mode: "main", verify: [] }, async () => {
 				writeRunDiagnostic(`pancode run failed: ${FAILED_FETCH}\n`);
@@ -728,91 +715,62 @@ test("a run that fails before its output carries no URL password on stderr or it
 		await withRunResultV2({ format: "json", mode: "main", verify: [] }, async () => {
 			throw new Error(FAILED_FETCH);
 		}).catch(() => {});
-	} finally {
-		process.stdout.write = write;
-		process.stderr.write = writeError;
-	}
-	const output = written.join("");
+	});
 	ok(!output.includes("hunter2"), output);
 	ok(output.includes(SAFE_FETCH), output);
 });
 
-test("a blocked call's reason and a transcript notice carry no URL password on a headless run", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-blocked-");
-	try {
-		const blocked = {
-			type: "tool_execution_end",
-			toolCallId: "c",
-			toolName: "bash",
-			isError: true,
-			outcome: "blocked",
-			blockReason: `refused ${CREDENTIAL_URL}, BASE_TOKENS=100`,
-			result: { content: [] },
-		};
-		const notice = { type: "notice", surface: "transcript", text: "retry https://alice:hunter2@h.example/r" };
-		const terminal = await headlessStdout("json", assistantAnswer("done"), [blocked, notice]);
-		ok(!terminal.includes("hunter2"), terminal);
-		const end = JSON.parse(terminal.trim().split("\n").at(-1) ?? "") as {
-			safety: { blockedAttempts: { reason?: string }[] };
-		};
-		strictEqual(end.safety.blockedAttempts[0]?.reason, `refused ${SAFE_URL}, BASE_TOKENS=100`);
-		const stderr: string[] = [];
-		const text = await headlessStdout("text", assistantAnswer("done"), [notice], stderr);
-		ok(!`${text}${stderr.join("")}`.includes("hunter2"), stderr.join(""));
-		ok(stderr.join("").includes("retry https://alice:[redacted]@h.example/r"), stderr.join(""));
-	} finally {
-		env.restore();
-	}
+test("a blocked call's reason and a transcript notice carry no URL password on a headless run", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-blocked-");
+	const blocked = {
+		type: "tool_execution_end",
+		toolCallId: "c",
+		toolName: "bash",
+		isError: true,
+		outcome: "blocked",
+		blockReason: `refused ${CREDENTIAL_URL}, BASE_TOKENS=100`,
+		result: { content: [] },
+	};
+	const notice = { type: "notice", surface: "transcript", text: "retry https://alice:hunter2@h.example/r" };
+	const terminal = await headlessStdout("json", assistantAnswer("done"), [blocked, notice]);
+	ok(!terminal.includes("hunter2"), terminal);
+	const end = JSON.parse(terminal.trim().split("\n").at(-1) ?? "") as {
+		safety: { blockedAttempts: { reason?: string }[] };
+	};
+	strictEqual(end.safety.blockedAttempts[0]?.reason, `refused ${SAFE_URL}, BASE_TOKENS=100`);
+	const stderr: string[] = [];
+	const text = await headlessStdout("text", assistantAnswer("done"), [notice], stderr);
+	ok(!`${text}${stderr.join("")}`.includes("hunter2"), stderr.join(""));
+	ok(stderr.join("").includes("retry https://alice:[redacted]@h.example/r"), stderr.join(""));
 });
 
 test("every ACP client string holds no URL password: notice, locations, tool name and raw record key", async () => {
-	const live = acpFake();
-	let emit: (event: unknown) => void = () => {};
-	const served = servePancodeAcpAgent({
-		transport: live.transport,
-		cwd: process.cwd(),
-		chat: {
-			submit: async () => {
-				emit({ type: "notice", surface: "transcript", text: "retry https://alice:hunter2@h.example/r" });
-				emit({
-					type: "tool_execution_start",
-					toolCallId: "c",
-					toolName: "read",
-					args: { path: CREDENTIAL_URL, [CREDENTIAL_URL]: "value" },
-				});
-				emit({
-					type: "tool_execution_start",
-					toolCallId: "d",
-					toolName: `tool ${CREDENTIAL_URL}`,
-					args: {},
-				});
-				emit({
-					type: "tool_execution_end",
-					toolCallId: "e",
-					toolName: `tool ${CREDENTIAL_URL}`,
-					result: {},
-					isError: true,
-				});
-				emit({ type: "message_end", message: assistantAnswer("done") });
-			},
-			cancel: () => {},
-			onEvent: (handler: (event: unknown) => void) => {
-				emit = handler;
-				return () => {};
-			},
-			isStreaming: () => false,
-			getSessionId: () => null,
+	const updates = await livePromptUpdates([
+		{ type: "notice", surface: "transcript", text: "retry https://alice:hunter2@h.example/r" },
+		{
+			type: "tool_execution_start",
+			toolCallId: "c",
+			toolName: "read",
+			args: { path: CREDENTIAL_URL, [CREDENTIAL_URL]: "value" },
 		},
-	} as never);
-	await live.call("initialize", { protocolVersion: 1 });
-	const created = (await live.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
-	await live.call("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "go" }] });
-	live.transport.close();
-	await served;
-	const wire = JSON.stringify(live.updates());
+		{
+			type: "tool_execution_start",
+			toolCallId: "d",
+			toolName: `tool ${CREDENTIAL_URL}`,
+			args: {},
+		},
+		{
+			type: "tool_execution_end",
+			toolCallId: "e",
+			toolName: `tool ${CREDENTIAL_URL}`,
+			result: {},
+			isError: true,
+		},
+	]);
+	const wire = JSON.stringify(updates);
 	ok(!wire.includes("hunter2"), wire);
 	ok(wire.includes("retry https://alice:[redacted]@h.example/r"), wire);
-	const read = live.updates().find((update) => update.sessionUpdate === "tool_call") as {
+	const read = updates.find((update) => update.sessionUpdate === "tool_call") as {
 		locations?: { path: string }[];
 		rawInput: Record<string, unknown>;
 	};
@@ -822,17 +780,8 @@ test("every ACP client string holds no URL password: notice, locations, tool nam
 
 test("ACP replay holds what a stored message that stopped short left open, and keeps what one that stopped finished", async () => {
 	const env = await isolatePancodeEnv("url-surfaces-replay-");
-	const live = acpFake();
-	const stamp = "2026-11-04T00:00:00.000Z";
-	const meta = {
-		id: "acp-replay-446",
-		cwd: env.dir,
-		cwdHash: "hash",
-		createdAt: stamp,
-		endedAt: null,
-		model: null,
-		connection: null,
-	};
+	const meta = sessionMeta("acp-replay-446", env.dir);
+	const stamp = meta.createdAt;
 	const turn = (id: string, stopReason: string, text: string, parent: string | null): object[] => [
 		{ kind: "message", role: "user", turnId: `u-${id}`, parentTurnId: parent, timestamp: stamp, payload: "go" },
 		{
@@ -844,41 +793,20 @@ test("ACP replay holds what a stored message that stopped short left open, and k
 			payload: { stopReason, content: [{ type: "text", text }] },
 		},
 	];
-	const session = {
-		current: () => meta,
-		create: () => meta,
-		resume: () => meta,
-		checkpoint: async () => {},
-		flushAppends: () => {},
-		tree: () => ({ leafId: null }),
-		leafId: () => null,
-		appendEntry: (entry: object) => entry,
-		history: () => [meta],
-		list: () => [meta],
-		close: async () => {},
-	};
-	const served = servePancodeAcpAgent({
-		transport: live.transport,
-		session,
-		cwd: env.dir,
-		autonomy: () => "default",
-		chat: {
-			submit: async () => {},
-			whenSettled: async () => {},
-			cancel: () => {},
-			onEvent: () => () => {},
-			isStreaming: () => false,
-			getSessionId: () => meta.id,
-			resetForSession: () => {},
+	const { live, served } = serveStoredSession(
+		meta,
+		{
+			appendEntry: (entry: object) => entry,
+			history: () => [meta],
+			list: () => [meta],
+			close: async () => {},
 		},
-		labelOperatorCommand: () => null,
-		readSessionEntries: () => [
+		() => [
 			...turn("1", "length", "see https://u:hunter", null),
 			...turn("2", "length", "clone https://abcdef0123456789abcdef0123456789", "a-1"),
 			...turn("3", "stop", "serve http://localhost:8080", "a-2"),
 		],
-		buildReplayMessages: () => [],
-	} as never);
+	);
 	try {
 		await live.call("initialize", { protocolVersion: 1 });
 		await live.call("session/load", { sessionId: meta.id, cwd: env.dir, mcpServers: [] });
@@ -894,7 +822,7 @@ test("ACP replay holds what a stored message that stopped short left open, and k
 	}
 });
 
-test("a journal hides a short secret query value as the display rule does", async () => {
+test("a journal hides a short secret query value as the display rule does", async (t) => {
 	const url = "https://h/?password=hunter2&token=abc1234";
 	const shown = "https://h/?password=[redacted:url-param]&token=[redacted:url-param]";
 	strictEqual(redactSecretsText(url, createRedactionTally()), shown);
@@ -915,118 +843,83 @@ test("a journal hides a short secret query value as the display rule does", asyn
 		redactSecretsText("pass BASE_TOKENS=100 or a&b?c", createRedactionTally()),
 		"pass BASE_TOKENS=100 or a&b?c",
 	);
-	const env = await isolatePancodeEnv("url-surfaces-journal-");
-	try {
-		const rows = feedText("short-secret", "get https://h/?password=hunter2&x=1 now", MESSAGE_STOP).join("");
-		ok(!rows.includes("hunter2"), rows);
-		ok(rows.includes("password=[redacted:url-param]&x=1 now"), rows);
-	} finally {
-		env.restore();
-	}
+	await isolatePancodeEnvForTest(t, "url-surfaces-journal-");
+	const rows = feedText("short-secret", "get https://h/?password=hunter2&x=1 now", MESSAGE_STOP).join("");
+	ok(!rows.includes("hunter2"), rows);
+	ok(rows.includes("password=[redacted:url-param]&x=1 now"), rows);
 });
 
-test("a run feed's bound loses nothing of a run ending in a colon, whatever that colon ends", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-colon-");
-	try {
-		const tail = " and then more words follow";
-		for (const name of ["key", "token"]) {
-			const json = `{${Array.from({ length: 4700 }, (_, i) => `"${name}${i}":${i}`).join(",")}}`;
-			const whole = redactSecretsText(json + tail, createRedactionTally());
-			const at = json.indexOf(`"${name}332":`) + `"${name}332":`.length;
-			strictEqual(feedText(`json-${name}`, json.slice(0, at), json.slice(at) + tail, MESSAGE_STOP).join(""), whole);
-			// In deltas every bound falls wherever it falls, on a key, a value or a comma.
-			const deltas = [...(json.match(/.{1,64}/gu) ?? []), tail];
-			strictEqual(feedText(`json-deltas-${name}`, ...deltas, MESSAGE_STOP).join(""), whole);
-		}
-		const minified = `function f(a){return{a:a,b:${"x".repeat(4100)}:`;
-		const code = feedText("minified", minified, "rest();} next word here more", MESSAGE_STOP).join("");
-		strictEqual(code, `${minified}rest();} next word here more`);
-		// A scheme kept back with what completes it still redacts, and a pathless URL is whole on a completed stream.
-		const long = "q".repeat(4100);
-		const scheme = feedText("scheme-split", `${long} https:`, "//alice:hunter2@h/x rest of it", MESSAGE_STOP).join("");
-		strictEqual(scheme, `${long} https://alice:[redacted:url-userinfo]@h/x rest of it`);
-		const assigned = feedText("equals-split", `${long},password=`, "hunter2hunter2,b rest of it", MESSAGE_STOP).join("");
-		ok(!assigned.includes("hunter2"), assigned);
-		const named = feedText("name-split", `${long}"token":`, '"hunter2hunter2","b":1 rest of it', MESSAGE_STOP).join("");
-		ok(!named.includes("hunter2"), named);
-		ok(named.endsWith('"b":1 rest of it'), named);
-		const pathless = feedText("pathless", `${long},"u":"https://x.io`, '","b":2 rest of it', MESSAGE_STOP).join("");
-		strictEqual(pathless, `${long},"u":"https://x.io","b":2 rest of it`);
-	} finally {
-		env.restore();
+test("a run feed's bound loses nothing of a run ending in a colon, whatever that colon ends", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-colon-");
+	const tail = " and then more words follow";
+	for (const name of ["key", "token"]) {
+		const json = `{${Array.from({ length: 4700 }, (_, i) => `"${name}${i}":${i}`).join(",")}}`;
+		const whole = redactSecretsText(json + tail, createRedactionTally());
+		const at = json.indexOf(`"${name}332":`) + `"${name}332":`.length;
+		strictEqual(feedText(`json-${name}`, json.slice(0, at), json.slice(at) + tail, MESSAGE_STOP).join(""), whole);
+		// In deltas every bound falls wherever it falls, on a key, a value or a comma.
+		const deltas = [...(json.match(/.{1,64}/gu) ?? []), tail];
+		strictEqual(feedText(`json-deltas-${name}`, ...deltas, MESSAGE_STOP).join(""), whole);
 	}
+	const minified = `function f(a){return{a:a,b:${"x".repeat(4100)}:`;
+	const code = feedText("minified", minified, "rest();} next word here more", MESSAGE_STOP).join("");
+	strictEqual(code, `${minified}rest();} next word here more`);
+	// A scheme kept back with what completes it still redacts, and a pathless URL is whole on a completed stream.
+	const long = "q".repeat(4100);
+	const scheme = feedText("scheme-split", `${long} https:`, "//alice:hunter2@h/x rest of it", MESSAGE_STOP).join("");
+	strictEqual(scheme, `${long} https://alice:[redacted:url-userinfo]@h/x rest of it`);
+	const assigned = feedText("equals-split", `${long},password=`, "hunter2hunter2,b rest of it", MESSAGE_STOP).join("");
+	ok(!assigned.includes("hunter2"), assigned);
+	const named = feedText("name-split", `${long}"token":`, '"hunter2hunter2","b":1 rest of it', MESSAGE_STOP).join("");
+	ok(!named.includes("hunter2"), named);
+	ok(named.endsWith('"b":1 rest of it'), named);
+	const pathless = feedText("pathless", `${long},"u":"https://x.io`, '","b":2 rest of it', MESSAGE_STOP).join("");
+	strictEqual(pathless, `${long},"u":"https://x.io","b":2 rest of it`);
 });
 
 const OPAQUE = "clone https://abcdef0123456789abcdef0123456789";
 
-test("a reply cut off inside an opaque token shows none of it at any headless or dispatch exit", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-opaque-");
-	try {
-		const answer = assistantAnswer(OPAQUE, "length");
-		const text = await headlessStdout("text", answer);
-		ok(!text.includes("abcdef0123"), text);
-		ok(text.includes("clone https://"), text);
-		const terminal = await headlessStdout("json", answer);
-		ok(!terminal.includes("abcdef0123"), terminal);
-		const finished = await headlessStdout("text", assistantAnswer(OPAQUE));
-		ok(finished.includes(OPAQUE), finished);
+test("a reply cut off inside an opaque token shows none of it at any headless or dispatch exit", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-opaque-");
+	const answer = assistantAnswer(OPAQUE, "length");
+	const text = await headlessStdout("text", answer);
+	ok(!text.includes("abcdef0123"), text);
+	ok(text.includes("clone https://"), text);
+	const terminal = await headlessStdout("json", answer);
+	ok(!terminal.includes("abcdef0123"), terminal);
+	const finished = await headlessStdout("text", assistantAnswer(OPAQUE));
+	ok(finished.includes(OPAQUE), finished);
 
-		const update = (inner: object): unknown =>
-			projectDispatchJsonEvent({ type: "message_update", assistantMessageEvent: inner } as never);
-		const cut = createJsonCredentialScrub();
-		const held = cut.scrub(update({ type: "text_end", contentIndex: 0, content: OPAQUE }));
-		deepStrictEqual(held, []);
-		const ended = cut.scrub(
-			projectDispatchJsonEvent({
-				type: "message_end",
-				message: { role: "assistant", stopReason: "length", content: [{ type: "text", text: OPAQUE }] },
-			} as never),
-		);
-		ok(!JSON.stringify(ended).includes("abcdef0123"), JSON.stringify(ended));
-		ok(JSON.stringify(ended).includes("clone https://"), JSON.stringify(ended));
+	const flushBlock = (stopReason: string, content: object[]) => {
+		const scrub = createJsonCredentialScrub();
+		const held = scrub.scrub(updateFrame({ type: "text_end", contentIndex: 0, content: OPAQUE }));
+		deepStrictEqual(held, [], stopReason);
+		const end = projectDispatchJsonEvent({ type: "message_end", message: { role: "assistant", stopReason, content } });
+		return JSON.stringify(scrub.scrub(end));
+	};
+	const ended = flushBlock("length", [{ type: "text", text: OPAQUE }]);
+	ok(!ended.includes("abcdef0123"), ended);
+	ok(ended.includes("clone https://"), ended);
+	const whole = flushBlock("stop", []);
+	ok(whole.includes(OPAQUE), whole);
 
-		const stopped = createJsonCredentialScrub();
-		stopped.scrub(update({ type: "text_end", contentIndex: 0, content: OPAQUE }));
-		const whole = stopped.scrub(
-			projectDispatchJsonEvent({
-				type: "message_end",
-				message: { role: "assistant", stopReason: "stop", content: [] },
-			} as never),
-		);
-		ok(JSON.stringify(whole).includes(OPAQUE), JSON.stringify(whole));
+	const partial = createJsonCredentialScrub().scrub({
+		type: "result",
+		result: { exitCode: 1, output: { state: "partial", text: OPAQUE } },
+	});
+	ok(!JSON.stringify(partial).includes("abcdef0123"), JSON.stringify(partial));
 
-		const partial = createJsonCredentialScrub().scrub({
-			type: "result",
-			result: { exitCode: 1, output: { state: "partial", text: OPAQUE } },
-		});
-		ok(!JSON.stringify(partial).includes("abcdef0123"), JSON.stringify(partial));
+	const human = humanAnswer(OPAQUE, { output: { state: "partial", text: OPAQUE } });
+	ok(!human.includes("abcdef0123"), human);
 
-		const unknown = { kind: "unknown", reason: "not-observed" };
-		const human = formatDispatchHumanOutput(OPAQUE, {
-			runId: "r",
-			agentId: "a",
-			exitCode: 1,
-			connectionId: "t",
-			wireModelId: "m",
-			startedAt: "2026-01-01T00:00:00Z",
-			endedAt: "2026-01-01T00:00:01Z",
-			spend: { totalTokens: unknown, usage: { reasoning: unknown } },
-			quality: {},
-			output: { state: "partial", text: OPAQUE },
-		} as never);
-		ok(!human.includes("abcdef0123"), human);
-
-		const rows = feedText("opaque-cut", `${OPAQUE} `.trimEnd(), {
-			kind: "event",
-			type: "message_end",
-			stopReason: "length",
-		}).join("");
-		ok(!rows.includes("abcdef0123"), rows);
-		// An open frame still reads it as a host until its `@`, by decision.
-		strictEqual(holdUnresolvedUserinfo(OPAQUE), OPAQUE);
-	} finally {
-		env.restore();
-	}
+	const rows = feedText("opaque-cut", `${OPAQUE} `.trimEnd(), {
+		kind: "event",
+		type: "message_end",
+		stopReason: "length",
+	}).join("");
+	ok(!rows.includes("abcdef0123"), rows);
+	// An open frame still reads it as a host until its `@`, by decision.
+	strictEqual(holdUnresolvedUserinfo(OPAQUE), OPAQUE);
 });
 
 test("a headless failure hides the password in the target URL it names", () => {
@@ -1101,80 +994,68 @@ test("an aborted ACP aside round stopped short, so an open URL and an opaque nam
 	);
 });
 
-test("a feed bound keeps a scheme's last character with the :// that follows it", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-bound-");
-	try {
-		const stop: RunEventJournalBody = { kind: "event", type: "message_end", stopReason: "stop" };
-		for (const scheme of ["https", "postgres"]) {
-			const head = `${"x".repeat(4100)}${scheme}`;
-			const rows = feedText(`bound-scheme-${scheme}`, head, "://alice:hunter2XY@h/ next words", stop);
-			ok(!rows.join("\n").includes("hunter2"), rows.join("\n").slice(-80));
-			strictEqual(rows.join(""), `${head}://alice:[redacted:url-userinfo]@h/ next words`);
-		}
-	} finally {
-		env.restore();
+test("a feed bound keeps a scheme's last character with the :// that follows it", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-bound-");
+	for (const scheme of ["https", "postgres"]) {
+		const head = `${"x".repeat(4100)}${scheme}`;
+		const rows = feedText(`bound-scheme-${scheme}`, head, "://alice:hunter2XY@h/ next words", MESSAGE_STOP);
+		ok(!rows.join("\n").includes("hunter2"), rows.join("\n").slice(-80));
+		strictEqual(rows.join(""), `${head}://alice:[redacted:url-userinfo]@h/ next words`);
 	}
 });
 
 const PARAM_SECRET = "hunter2XY";
+const BOUND_LEAD = "x".repeat(4090);
 
-test("a feed bound inside a URL with no credential loses nothing of a completed stream", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-bound-free-");
-	try {
-		const shapes = [
-			"http://localhost:8080/x next words",
-			"http://localhost:8080?a=1&b=2 next words",
-			"http://localhost:PORT/x next words",
-			'{"http://localhost:8080":1} next words',
-			"see-http://a.example,http://localhost:8080 next words",
-		];
-		for (const [index, shape] of shapes.entries()) {
-			for (let cut = 0; cut <= shape.length; cut += 1) {
-				const lead = "x".repeat(4090);
-				const rows = feedText(`bound-free-${index}-${cut}`, lead + shape.slice(0, cut), shape.slice(cut), MESSAGE_STOP);
-				strictEqual(rows.join(""), lead + shape, `${shape} cut at ${cut}`);
-			}
+/** Put each split across the feed's carry bound in a distinct run. */
+function* boundSplits(run: string, text: string) {
+	for (let cut = 0; cut <= text.length; cut += 1) {
+		const rows = feedText(`${run}-${cut}`, BOUND_LEAD + text.slice(0, cut), text.slice(cut), MESSAGE_STOP);
+		yield { cut, shown: rows.join("") };
+	}
+}
+
+test("a feed bound inside a URL with no credential loses nothing of a completed stream", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-bound-free-");
+	const shapes = [
+		"http://localhost:8080/x next words",
+		"http://localhost:8080?a=1&b=2 next words",
+		"http://localhost:PORT/x next words",
+		'{"http://localhost:8080":1} next words',
+		"see-http://a.example,http://localhost:8080 next words",
+	];
+	for (const [index, shape] of shapes.entries()) {
+		for (const { cut, shown } of boundSplits(`bound-free-${index}`, shape)) {
+			strictEqual(shown, BOUND_LEAD + shape, `${shape} cut at ${cut}`);
 		}
-		const json = JSON.stringify(
-			Array.from({ length: 150 }, (_, i) => ({ name: `svc${i}`, url: `http://localhost:${8000 + i}/x`, ok: true })),
-		);
-		for (let shift = 0; shift < 8; shift += 1) {
-			const text = "x".repeat(shift) + json;
-			const deltas = text.match(/.{1,8}/gu) ?? [];
-			strictEqual(feedText(`bound-free-json-${shift}`, ...deltas, MESSAGE_STOP).join(""), text);
-		}
-	} finally {
-		env.restore();
+	}
+	const json = JSON.stringify(
+		Array.from({ length: 150 }, (_, i) => ({ name: `svc${i}`, url: `http://localhost:${8000 + i}/x`, ok: true })),
+	);
+	for (let shift = 0; shift < 8; shift += 1) {
+		const text = "x".repeat(shift) + json;
+		const deltas = text.match(/.{1,8}/gu) ?? [];
+		strictEqual(feedText(`bound-free-json-${shift}`, ...deltas, MESSAGE_STOP).join(""), text);
 	}
 });
 
-test("a feed bound holds a password back whatever the URL around it, in every split", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-bound-secret-");
-	try {
-		for (const [index, shape] of [
-			`https://alice:${PARAM_SECRET}@h/ next words`,
-			`https://alice:${PARAM_SECRET}?x@h/ next words`,
-			`https://h?token=${PARAM_SECRET}&x=1 next words`,
-			`jdbc:sqlserver://db:1433;user=sa;password=${PARAM_SECRET}; next words`,
-		].entries()) {
-			for (let cut = 0; cut <= shape.length; cut += 1) {
-				const rows = feedText(
-					`bound-secret-${index}-${cut}`,
-					"x".repeat(4090) + shape.slice(0, cut),
-					shape.slice(cut),
-					MESSAGE_STOP,
-				);
-				ok(!rows.join("").includes("hunter"), `${shape} cut at ${cut}: ${rows.join("").slice(-60)}`);
-			}
+test("a feed bound holds a password back whatever the URL around it, in every split", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-bound-secret-");
+	for (const [index, shape] of [
+		`https://alice:${PARAM_SECRET}@h/ next words`,
+		`https://alice:${PARAM_SECRET}?x@h/ next words`,
+		`https://h?token=${PARAM_SECRET}&x=1 next words`,
+		`jdbc:sqlserver://db:1433;user=sa;password=${PARAM_SECRET}; next words`,
+	].entries()) {
+		for (const { cut, shown } of boundSplits(`bound-secret-${index}`, shape)) {
+			ok(!shown.includes("hunter"), `${shape} cut at ${cut}: ${shown.slice(-60)}`);
 		}
-		// Past the keep nothing tells a password from a host, so the run's tail goes and none of the password shows.
-		const long = `https://alice:${"p".repeat(5000)}${PARAM_SECRET}@h/ next words`;
-		const rows = feedText("bound-secret-long", "x".repeat(4090) + long.slice(0, 3000), long.slice(3000), MESSAGE_STOP);
-		ok(!rows.join("").includes("pp"), rows.join("").slice(-60));
-		ok(!rows.join("").includes("hunter"), rows.join("").slice(-60));
-	} finally {
-		env.restore();
 	}
+	// Past the keep nothing tells a password from a host, so the run's tail goes and none of the password shows.
+	const long = `https://alice:${"p".repeat(5000)}${PARAM_SECRET}@h/ next words`;
+	const rows = feedText("bound-secret-long", BOUND_LEAD + long.slice(0, 3000), long.slice(3000), MESSAGE_STOP);
+	ok(!rows.join("").includes("pp"), rows.join("").slice(-60));
+	ok(!rows.join("").includes("hunter"), rows.join("").slice(-60));
 });
 
 test("the URL rule hides a value by what its whole parameter name means", () => {
@@ -1263,10 +1144,9 @@ test("a name that only starts with a secret word keeps its value, so a completed
 	]) {
 		strictEqual(redactUrlCredentials(text), text);
 		strictEqual(redactFinalUrlCredentials(text, true), text);
-		const filter = new UrlCredentialStreamFilter();
-		let joined = "";
-		for (let at = 0; at < text.length; at += 3) joined += filter.push(text.slice(at, at + 3));
-		strictEqual(joined + filter.end(true), text);
+		const chunks: string[] = [];
+		for (let at = 0; at < text.length; at += 3) chunks.push(text.slice(at, at + 3));
+		strictEqual(filterChunks(chunks, true), text, "three code units per delta");
 	}
 	ok(!endsInOpenCredential("https://h/?author=ali"));
 	ok(endsInOpenCredential("https://h/?a=1&pwd=hun"));
@@ -1323,35 +1203,25 @@ test("the URL rule hides a fragment token, an escaped or scheme-relative URL and
 	}
 });
 
-test("no split of an escaped or JDBC shape shows its password on a streaming surface", async () => {
-	const env = await isolatePancodeEnv("url-surfaces-escaped-");
-	try {
-		for (const [index, [shape, redacted]] of ESCAPED_SHAPES.entries()) {
-			const text = `see ${shape} next words`;
-			for (let cut = 0; cut <= text.length; cut += 1) {
-				const head = text.slice(0, cut);
-				ok(!SECRET_LETTERS.test(redactStreamingUrlCredentials(head)), `frame ${head}`);
-				ok(!SECRET_LETTERS.test(redactFinalUrlCredentials(head, false)), `cut off ${head}`);
-				const filter = new UrlCredentialStreamFilter();
-				const sent = filter.push(head) + filter.push(text.slice(cut)) + filter.end(true);
-				strictEqual(sent, `see ${redacted} next words`, `append-only split at ${cut}`);
-				const segments = redactSecretSegments([head, text.slice(cut)], createRedactionTally());
-				ok(!SECRET_LETTERS.test(segments.join("")), `segments split at ${cut}`);
-			}
-			const filter = new UrlCredentialStreamFilter();
-			let sent = "";
-			for (const char of text) sent += filter.push(char);
-			strictEqual(sent + filter.end(true), `see ${redacted} next words`);
-			// A feed bound can land anywhere in the shape, which a quote sets apart from the run ahead of it.
-			const bounded = `"${shape}" next words`;
-			for (let cut = 0; cut <= bounded.length; cut += 1) {
-				const lead = "x".repeat(4090) + bounded.slice(0, cut);
-				const rows = feedText(`escaped-${index}-${cut}`, lead, bounded.slice(cut), MESSAGE_STOP).join("");
-				ok(!SECRET_LETTERS.test(rows), `${shape} bound split at ${cut}: ${rows.slice(-60)}`);
-			}
+test("no split of an escaped or JDBC shape shows its password on a streaming surface", async (t) => {
+	await isolatePancodeEnvForTest(t, "url-surfaces-escaped-");
+	for (const [index, [shape, redacted]] of ESCAPED_SHAPES.entries()) {
+		const text = `see ${shape} next words`;
+		for (let cut = 0; cut <= text.length; cut += 1) {
+			const head = text.slice(0, cut);
+			ok(!SECRET_LETTERS.test(redactStreamingUrlCredentials(head)), `frame ${head}`);
+			ok(!SECRET_LETTERS.test(redactFinalUrlCredentials(head, false)), `cut off ${head}`);
+			const sent = filterChunks([head, text.slice(cut)], true);
+			strictEqual(sent, `see ${redacted} next words`, `append-only split at ${cut}`);
+			const segments = redactSecretSegments([head, text.slice(cut)], createRedactionTally());
+			ok(!SECRET_LETTERS.test(segments.join("")), `segments split at ${cut}`);
 		}
-	} finally {
-		env.restore();
+		strictEqual(filterChunks(text, true), `see ${redacted} next words`, "one character per delta");
+		// A feed bound can land anywhere in the shape, which a quote sets apart from the run ahead of it.
+		const bounded = `"${shape}" next words`;
+		for (const { cut, shown } of boundSplits(`escaped-${index}`, bounded)) {
+			ok(!SECRET_LETTERS.test(shown), `${shape} bound split at ${cut}: ${shown.slice(-60)}`);
+		}
 	}
 });
 
@@ -1369,10 +1239,7 @@ test("ordinary URLs and prose near the escaped shapes stay whole on every surfac
 	]) {
 		strictEqual(redactUrlCredentials(text), text);
 		strictEqual(holdUnresolvedUserinfo(text), text);
-		const filter = new UrlCredentialStreamFilter();
-		let sent = "";
-		for (const char of text) sent += filter.push(char);
-		strictEqual(sent + filter.end(true), text);
+		strictEqual(filterChunks(text, true), text, "one character per delta");
 	}
 });
 
