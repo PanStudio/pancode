@@ -72,14 +72,6 @@ function procMountsType(path: string): string | null {
 	}
 }
 
-async function procMountsTypeAsync(path: string): Promise<string | null> {
-	try {
-		return parseProcMountsType(await readFile("/proc/mounts", "utf8"), path);
-	} catch {
-		return null;
-	}
-}
-
 function parseLsTreeBytes(listing: string): number {
 	let total = 0;
 	for (const entry of listing.split("\0")) {
@@ -247,14 +239,10 @@ export function resolveWorktreeRoot(input: ResolveWorktreeRootInput): ResolvedWo
 	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
 }
 
-/** Async twin of {@link resolveWorktreeRoot} so `git ls-tree` never blocks the event loop on worktree creation (265c). */
+/** Gather host facts asynchronously and delegate to {@link resolveWorktreeRoot} so `git ls-tree` never blocks (265c). */
 export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
-	if (input.facts !== undefined) return resolveWorktreeRoot(input);
-	const disk: ResolvedWorktreeRoot = { parent: diskWorktreeParent(input.projectRoot), kind: "disk" };
-	const { setting } = input;
-	if (setting === "disk") return disk;
-	if (input.remoteEligible) {
-		return { ...disk, notice: "fleet nodes are configured, so task worktrees stay under the project root" };
+	if (input.facts !== undefined || input.setting === "disk" || input.remoteEligible) {
+		return resolveWorktreeRoot(input);
 	}
 	const freeBytesAsync = async (target: string): Promise<number | null> => {
 		try {
@@ -264,38 +252,39 @@ export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput):
 			return null;
 		}
 	};
-	let cachedTreeBytes: Promise<number | null> | undefined;
-	const treeBytes = () => (cachedTreeBytes ??= workingTreeBytesAsync(input.projectRoot));
-	const checkSpace = async (base: string): Promise<string | null> => {
-		const [tree, free] = await Promise.all([treeBytes(), freeBytesAsync(base)]);
-		if (tree === null) return "the working tree could not be sized";
-		if (free === null) return `free space on ${base} could not be read`;
-		const needed = tree * 2 + WORKTREE_FREE_SPACE_MARGIN_BYTES;
-		return free >= needed ? null : `${base} has ${formatMiB(free)} free and a worktree needs ${formatMiB(needed)}`;
-	};
-	if (isAbsolute(setting)) {
-		const short = await checkSpace(setting);
-		if (short !== null) return { ...disk, notice: `${short}; using the project root` };
-		return { parent: customParent(setting, input.projectRoot), kind: "path", base: resolve(setting) };
+	if (isAbsolute(input.setting)) {
+		const [tree, free] = await Promise.all([workingTreeBytesAsync(input.projectRoot), freeBytesAsync(input.setting)]);
+		return resolveWorktreeRoot({
+			...input,
+			facts: { ...HOST_WORKTREE_ROOT_FACTS, workingTreeBytes: () => tree, freeBytes: () => free },
+		});
 	}
-	const reasons: string[] = [];
-	let sawTmpfs = false;
-	for (const base of HOST_WORKTREE_ROOT_FACTS.tmpfsCandidates()) {
-		const type = await procMountsTypeAsync(base);
-		if (type !== "tmpfs") {
-			reasons.push(`${base} is ${type ?? "not a readable mount"}, not tmpfs`);
-			continue;
-		}
-		sawTmpfs = true;
-		const short = await checkSpace(base);
-		if (short !== null) {
-			reasons.push(short);
-			continue;
-		}
-		return { parent: tmpfsParent(base, input.projectRoot, HOST_WORKTREE_ROOT_FACTS), kind: "tmpfs", base };
+	const candidates = HOST_WORKTREE_ROOT_FACTS.tmpfsCandidates();
+	let mountsText: string | null = null;
+	try {
+		mountsText = await readFile("/proc/mounts", "utf8");
+	} catch {
+		// Unreadable /proc/mounts leaves every candidate type null.
 	}
-	if (setting === "auto" && !sawTmpfs) return disk;
-	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
+	const types = new Map(
+		candidates.map((base) => [base, mountsText === null ? null : parseProcMountsType(mountsText, base)]),
+	);
+	const tmpfsBases = candidates.filter((base) => types.get(base) === "tmpfs");
+	const [tree, ...freeValues] =
+		tmpfsBases.length > 0
+			? await Promise.all([workingTreeBytesAsync(input.projectRoot), ...tmpfsBases.map(freeBytesAsync)])
+			: [null];
+	const frees = new Map(tmpfsBases.map((base, i) => [base, freeValues[i] ?? null]));
+	return resolveWorktreeRoot({
+		...input,
+		facts: {
+			...HOST_WORKTREE_ROOT_FACTS,
+			tmpfsCandidates: () => candidates,
+			filesystemType: (p) => types.get(p) ?? null,
+			freeBytes: (p) => frees.get(p) ?? null,
+			workingTreeBytes: () => tree,
+		},
+	});
 }
 
 /**

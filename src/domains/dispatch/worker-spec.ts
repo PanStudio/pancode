@@ -17,7 +17,7 @@ import { probedSandboxBackend } from "../../core/sandbox/availability.js";
 import type { ModelRouteBinding } from "../../core/sandbox/egress/model-route-client.js";
 import { egressGrants } from "../../core/sandbox/egress/policy.js";
 import { sandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
-import { withWorkerGitHookPaths, withWorkerGitHookPathsAsync } from "../../core/sandbox/git-hooks-fingerprint.js";
+import { withWorkerGitHookPathsAsync } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { homeReadList } from "../../core/sandbox/home-read-roots.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
 import type { SandboxAvailability, WorkerSandboxSpec } from "../../core/sandbox/types.js";
@@ -120,7 +120,7 @@ interface DispatchWorkerSpecInput {
 	/** Effective settings snapshot for this run; falls back to config.get(). */
 	settings?: Readonly<ReturnType<ConfigContract["get"]>>;
 	/** Precomputed sandbox from lifecycle resolution so admission never runs hooks/deps discovery twice (265c). */
-	workerSandbox?: ResolvedWorkerSandbox;
+	workerSandbox: ResolvedWorkerSandbox;
 	/** True when this process routes worker escalations to an operator; see DispatchBundleOptions. */
 	workerPermissionResponder: boolean;
 	/** The immutable permit this attempt was admitted under. */
@@ -216,31 +216,20 @@ export interface ResolvedWorkerSandbox {
 	spec: WorkerSandboxSpec | undefined;
 }
 
-type WorkerSandboxInput = {
+export async function workerSandboxForAsync(input: {
 	resultContract?: ResultContract | null;
 	runtimeKind: RuntimeDescriptor["kind"];
 	req: DispatchRequest;
 	pathScope: DispatchPathScope;
 	envelope: Pick<WorkerEnvelope, "write" | "network" | "read" | "sandbox">;
 	settings: Readonly<ReturnType<ConfigContract["get"]>> | undefined;
-};
-
-function prepareWorkerSandboxPolicy(input: WorkerSandboxInput):
-	| {
-			applies: false;
-	  }
-	| {
-			applies: true;
-			hoare: boolean;
-			policy: WorkerSandboxSpec | undefined;
-			hookRoot: string;
-	  } {
+}): Promise<ResolvedWorkerSandbox> {
 	const hoare = isHoareResultContract(input.resultContract);
 	if (hoare && input.runtimeKind !== "http")
 		throw new Error(
 			"dispatch: a verifier report with an assurance level needs a native runtime that can run its commands read-only with the network off",
 		);
-	if (input.runtimeKind !== "http") return { applies: false };
+	if (input.runtimeKind !== "http") return { applies: false, spec: undefined };
 	const mode = hoare ? "required" : (input.settings?.safety.sandbox ?? "auto");
 	const competeWorktreeTarget =
 		input.req.taskWorktree === undefined
@@ -282,14 +271,7 @@ function prepareWorkerSandboxPolicy(input: WorkerSandboxInput):
 		...(homeReads !== undefined ? { homeReads } : {}),
 		...(sharedDeps.sharedVenv ? { sharedVenv: true } : {}),
 	});
-	return { applies: true, hoare, policy, hookRoot: input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd() };
-}
-
-function finalizeWorkerSandbox(
-	spec: WorkerSandboxSpec | undefined,
-	hoare: boolean,
-	envelope: Pick<WorkerEnvelope, "sandbox">,
-): ResolvedWorkerSandbox {
+	const spec = await withWorkerGitHookPathsAsync(policy, input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd());
 	// The envelope names a backend only where the placed host, this one or a fleet node, reported one.
 	return {
 		applies: true,
@@ -299,31 +281,10 @@ function finalizeWorkerSandbox(
 				: {
 						...spec,
 						...(hoare ? { network: false } : {}),
-						...(envelope.sandbox.backend !== "none" ? { backendExpected: true } : {}),
-						...(envelope.sandbox.unconfined === true ? { unconfined: true as const } : {}),
+						...(input.envelope.sandbox.backend !== "none" ? { backendExpected: true } : {}),
+						...(input.envelope.sandbox.unconfined === true ? { unconfined: true as const } : {}),
 					},
 	};
-}
-
-export function workerSandboxFor(input: WorkerSandboxInput): ResolvedWorkerSandbox {
-	const prepared = prepareWorkerSandboxPolicy(input);
-	if (!prepared.applies) return { applies: false, spec: undefined };
-	return finalizeWorkerSandbox(
-		withWorkerGitHookPaths(prepared.policy, prepared.hookRoot),
-		prepared.hoare,
-		input.envelope,
-	);
-}
-
-/** Async twin of {@link workerSandboxFor} for async lifecycle admission (265c). */
-export async function workerSandboxForAsync(input: WorkerSandboxInput): Promise<ResolvedWorkerSandbox> {
-	const prepared = prepareWorkerSandboxPolicy(input);
-	if (!prepared.applies) return { applies: false, spec: undefined };
-	return finalizeWorkerSandbox(
-		await withWorkerGitHookPathsAsync(prepared.policy, prepared.hookRoot),
-		prepared.hoare,
-		input.envelope,
-	);
 }
 
 /** The sandbox sentence for the worker's safety line, from the sandbox where the worker runs. */
@@ -655,17 +616,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		};
 	}
 	assertWriteRootsEnforceable(input.connection.runtime, input.envelope.write.roots);
-	const sandbox = (
-		input.workerSandbox ??
-		workerSandboxFor({
-			resultContract: workerResultContract ?? null,
-			runtimeKind: input.connection.runtime.kind,
-			req: input.req,
-			pathScope: input.pathScope,
-			envelope: input.envelope,
-			settings,
-		})
-	).spec;
+	const sandbox = input.workerSandbox.spec;
 	const upstreamProxy = settings?.safety.egress.upstreamProxy ?? null;
 	// A local worker runs on the host this process probed, so it takes that answer rather than probing again.
 	const probedBackend =

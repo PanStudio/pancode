@@ -99,7 +99,7 @@ import { pancodeConfigPath } from "../../src/core/xdg.js";
 import { resolveWorkerEnvelope } from "../../src/domains/dispatch/envelope.js";
 import { workerIsolationRefusal } from "../../src/domains/dispatch/model-route-binding.js";
 import type { SpawnedWorker, SpawnOptions } from "../../src/domains/dispatch/worker-spawn.js";
-import { workerSandboxFor, workerSandboxForAsync } from "../../src/domains/dispatch/worker-spec.js";
+import { workerSandboxForAsync } from "../../src/domains/dispatch/worker-spec.js";
 import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -501,7 +501,7 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 		parentTokens: [],
 		provenance: { version: 1 as const, mode: "inferred" as const, workingContextPaths: [], writeBoundaries: [] },
 	});
-	const unsandboxed = workerSandboxFor({
+	const unsandboxed = await workerSandboxForAsync({
 		runtimeKind: "http",
 		req: {
 			agentId: "coder",
@@ -523,7 +523,7 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 	);
 	const consented = baseEnvelope("none", true);
 	assert.equal(consented.sandbox.unconfined, true);
-	const allowed = workerSandboxFor({
+	const allowed = await workerSandboxForAsync({
 		runtimeKind: "http",
 		req: { agentId: "coder", executionRole: "builder", task: "edit", cwd: root },
 		pathScope: emptyScope(root),
@@ -532,11 +532,11 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 	});
 	assert.equal(allowed.spec?.unconfined, true);
 
-	const sandboxedInput = {
-		runtimeKind: "http" as const,
+	const sandboxed = await workerSandboxForAsync({
+		runtimeKind: "http",
 		req: {
 			agentId: "coder",
-			executionRole: "builder" as const,
+			executionRole: "builder",
 			task: "edit",
 			cwd: sandboxedWorktree.path,
 			taskWorktree: sandboxedWorktree,
@@ -544,12 +544,10 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 		pathScope: emptyScope(sandboxedWorktree.path),
 		envelope: baseEnvelope("bwrap"),
 		settings: undefined,
-	};
-	const sandboxed = workerSandboxFor(sandboxedInput);
+	});
 	assert.equal(existsSync(join(sandboxedWorktree.path, "node_modules", "dep")), true);
 	assert.equal(sandboxed.spec?.backendExpected, true);
 	assert.equal(sandboxed.spec?.readableRoots.includes(root), true);
-	assert.deepEqual(await workerSandboxForAsync(sandboxedInput), sandboxed);
 });
 
 /** A fake home with a project, its sibling, a listed tool reached through a link, and a git identity. */

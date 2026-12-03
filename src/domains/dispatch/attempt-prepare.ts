@@ -130,6 +130,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 						: {}),
 					budget: lifecycle.budget,
 					...(lifecycle.settings ? { settings: lifecycle.settings } : {}),
+					// Respawn reuses the admission-time sandbox; worker/entry.ts re-applies hook paths inside the worker.
 					workerSandbox: lifecycle.workerSandbox,
 					workerPermissionResponder:
 						options?.workerPermissionResponder === true && !operatorContainedYolo(attempt.specAutonomySettings),

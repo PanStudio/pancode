@@ -255,6 +255,34 @@ function readContent(file: string, hash: ReturnType<typeof createHash>): { ok: b
 	}
 }
 
+/** Extract directory metadata from a `readdir(..., { withFileTypes: true })` listing. */
+function buildListedDirectory(dir: string, key: string, entries: ReadonlyArray<Dirent>): ListedDirectory {
+	return {
+		key,
+		repository: entries.some((entry) => entry.name === ".git"),
+		// A link to a directory is not followed: it could lead the walk anywhere.
+		subdirs: entries
+			.filter((entry) => entry.isDirectory() && !DISCOVERY_SKIPPED.has(entry.name))
+			.map((entry) => path.join(dir, entry.name)),
+	};
+}
+
+/** Record `listed` in the walk state and enqueue its child directories up to `DISCOVERY_MAX_DEPTH`. */
+function recordWalkedDirectory(
+	next: Map<string, ListedDirectory>,
+	tops: string[],
+	queue: Array<{ dir: string; depth: number }>,
+	dir: string,
+	depth: number,
+	listed: ListedDirectory,
+): boolean {
+	next.set(dir, listed);
+	if (listed.repository) tops.push(dir);
+	if (depth >= DISCOVERY_MAX_DEPTH) return listed.subdirs.length > 0;
+	for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1 });
+	return false;
+}
+
 /**
  * Impure: repository tops under `root`, breadth first so the bound spends
  * itself on shallow levels. A directory is read again only when its stat key
@@ -282,28 +310,13 @@ function createRepositoryWalker(root: string): () => { tops: string[]; capped: b
 			const key = statKey(stat);
 			let listed = walked.get(dir);
 			if (listed === undefined || listed.key !== key) {
-				let entries: Dirent[];
 				try {
-					entries = readdirSync(dir, { withFileTypes: true });
+					listed = buildListedDirectory(dir, key, readdirSync(dir, { withFileTypes: true }));
 				} catch {
 					continue;
 				}
-				listed = {
-					key,
-					repository: entries.some((entry) => entry.name === ".git"),
-					// A link to a directory is not followed: it could lead the walk anywhere.
-					subdirs: entries
-						.filter((entry) => entry.isDirectory() && !DISCOVERY_SKIPPED.has(entry.name))
-						.map((entry) => path.join(dir, entry.name)),
-				};
 			}
-			next.set(dir, listed);
-			if (listed.repository) tops.push(dir);
-			if (depth >= DISCOVERY_MAX_DEPTH) {
-				if (listed.subdirs.length > 0) capped = true;
-				continue;
-			}
-			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1 });
+			if (recordWalkedDirectory(next, tops, queue, dir, depth, listed)) capped = true;
 		}
 		walked = next;
 		return { tops, capped };
@@ -527,6 +540,26 @@ const DIRECTORY_WALKERS_KEPT = 16;
 const directoryWalkers = new Map<string, () => { tops: string[]; capped: boolean }>();
 const asyncDirectoryWalkers = new Map<string, () => Promise<{ tops: string[]; capped: boolean }>>();
 
+function cachedWalker<T>(cache: Map<string, T>, base: string, create: (root: string) => T): T {
+	let walk = cache.get(base);
+	if (walk === undefined) {
+		walk = create(base);
+		if (cache.size >= DIRECTORY_WALKERS_KEPT) {
+			const oldest = cache.keys().next().value;
+			if (oldest !== undefined) cache.delete(oldest);
+		}
+		cache.set(base, walk);
+	}
+	return walk;
+}
+
+function hookDirsFor(spec: WorkerSandboxSpec, base: string, tops: ReadonlyArray<string>): WorkerSandboxSpec {
+	const hooks = hooksDirectoriesOf(repositoryScopes(base, tops)).filter((dir) =>
+		spec.writableRoots.some((writable) => isStrictDescendant(dir, writable)),
+	);
+	return { ...spec, readOnlyPaths: [...new Set([...spec.readOnlyPaths, ...hooks])] };
+}
+
 function createRepositoryWalkerAsync(root: string): () => Promise<{ tops: string[]; capped: boolean }> {
 	let walked = new Map<string, ListedDirectory>();
 	return async () => {
@@ -549,27 +582,13 @@ function createRepositoryWalkerAsync(root: string): () => Promise<{ tops: string
 			const key = statKey(stat);
 			let listed = walked.get(dir);
 			if (listed === undefined || listed.key !== key) {
-				let entries: Dirent[];
 				try {
-					entries = await readdir(dir, { withFileTypes: true });
+					listed = buildListedDirectory(dir, key, await readdir(dir, { withFileTypes: true }));
 				} catch {
 					continue;
 				}
-				listed = {
-					key,
-					repository: entries.some((entry) => entry.name === ".git"),
-					subdirs: entries
-						.filter((entry) => entry.isDirectory() && !DISCOVERY_SKIPPED.has(entry.name))
-						.map((entry) => path.join(dir, entry.name)),
-				};
 			}
-			next.set(dir, listed);
-			if (listed.repository) tops.push(dir);
-			if (depth >= DISCOVERY_MAX_DEPTH) {
-				if (listed.subdirs.length > 0) capped = true;
-				continue;
-			}
-			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1 });
+			if (recordWalkedDirectory(next, tops, queue, dir, depth, listed)) capped = true;
 		}
 		walked = next;
 		return { tops, capped };
@@ -586,19 +605,7 @@ export function withWorkerGitHookPaths(
 ): WorkerSandboxSpec | undefined {
 	if (spec === undefined || spec.writableRoots.length === 0) return spec;
 	const base = path.resolve(root);
-	let walk = directoryWalkers.get(base);
-	if (walk === undefined) {
-		walk = createRepositoryWalker(base);
-		if (directoryWalkers.size >= DIRECTORY_WALKERS_KEPT) {
-			const oldest = directoryWalkers.keys().next().value;
-			if (oldest !== undefined) directoryWalkers.delete(oldest);
-		}
-		directoryWalkers.set(base, walk);
-	}
-	const hooks = hooksDirectoriesOf(repositoryScopes(base, walk().tops)).filter((dir) =>
-		spec.writableRoots.some((writable) => isStrictDescendant(dir, writable)),
-	);
-	return { ...spec, readOnlyPaths: [...new Set([...spec.readOnlyPaths, ...hooks])] };
+	return hookDirsFor(spec, base, cachedWalker(directoryWalkers, base, createRepositoryWalker)().tops);
 }
 
 /** Async twin of {@link withWorkerGitHookPaths} for async dispatch admission (265c). */
@@ -608,20 +615,8 @@ export async function withWorkerGitHookPathsAsync(
 ): Promise<WorkerSandboxSpec | undefined> {
 	if (spec === undefined || spec.writableRoots.length === 0) return spec;
 	const base = path.resolve(root);
-	let walk = asyncDirectoryWalkers.get(base);
-	if (walk === undefined) {
-		walk = createRepositoryWalkerAsync(base);
-		if (asyncDirectoryWalkers.size >= DIRECTORY_WALKERS_KEPT) {
-			const oldest = asyncDirectoryWalkers.keys().next().value;
-			if (oldest !== undefined) asyncDirectoryWalkers.delete(oldest);
-		}
-		asyncDirectoryWalkers.set(base, walk);
-	}
-	const { tops } = await walk();
-	const hooks = hooksDirectoriesOf(repositoryScopes(base, tops)).filter((dir) =>
-		spec.writableRoots.some((writable) => isStrictDescendant(dir, writable)),
-	);
-	return { ...spec, readOnlyPaths: [...new Set([...spec.readOnlyPaths, ...hooks])] };
+	const { tops } = await cachedWalker(asyncDirectoryWalkers, base, createRepositoryWalkerAsync)();
+	return hookDirsFor(spec, base, tops);
 }
 
 export interface GitHooksFingerprinter {

@@ -3,7 +3,7 @@
 
 import { sha256Hex } from "../../core/hash.js";
 import { workerBudgetFromEnvelope } from "../../core/run-budget-envelope.js";
-import type { SandboxAvailability } from "../../core/sandbox/types.js";
+import type { SandboxAvailability, WorkerSandboxSpec } from "../../core/sandbox/types.js";
 import { workerEgressMode, workerMcpNoNetworkNotice } from "../../core/sandbox/worker-policy.js";
 import { telemetryContext } from "../../core/telemetry/context.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
@@ -144,7 +144,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 	 */
 	function announceMcpSandboxNoNetwork(
 		effectiveTools: ReadonlyArray<ToolName>,
-		sandbox: import("../../core/sandbox/types.js").WorkerSandboxSpec | undefined,
+		sandbox: WorkerSandboxSpec | undefined,
 		mcp: WorkerMcpAttestation | undefined,
 		withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
 		placedSandbox: SandboxAvailability,

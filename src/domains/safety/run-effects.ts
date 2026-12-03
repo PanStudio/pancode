@@ -320,12 +320,6 @@ const GIT_HELPER_KEYS = "^(core\\.fsmonitor|diff\\.external|diff\\..+\\.(command
 /** `core.fsmonitor` set to a boolean names git's own daemon or nothing, never a program of the repository's. */
 const GIT_CONFIG_BOOLEAN = /^(?:true|false|yes|no|on|off|1|0|)$/iu;
 
-/**
- * Whether the effective git config at `cwd` names a program that `git status`, `git diff`, `git log` or
- * `git show` would run: a `core.fsmonitor` hook, `diff.external`, or a diff driver's `command` or `textconv`
- * (x1-3). Read once per run; planting such config later is a mutation of its own. No match, no git and no `cwd`
- * all answer false, because then no git command can run a helper there. Any other failure answers true.
- */
 function parseGitHelperListing(listing: string): boolean {
 	const effective = new Map<string, string>();
 	for (const line of listing.split("\n")) {
@@ -338,6 +332,12 @@ function parseGitHelperListing(listing: string): boolean {
 	);
 }
 
+/**
+ * Whether the effective git config at `cwd` names a program that `git status`, `git diff`, `git log` or
+ * `git show` would run: a `core.fsmonitor` hook, `diff.external`, or a diff driver's `command` or `textconv`
+ * (x1-3). Read once per run; planting such config later is a mutation of its own. No match, no git and no `cwd`
+ * all answer false, because then no git command can run a helper there. Any other failure answers true.
+ */
 export function gitRunsConfiguredHelpers(cwd: string, env: NodeJS.ProcessEnv = process.env): boolean {
 	let listing: string;
 	try {
