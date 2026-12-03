@@ -35,6 +35,8 @@ export type CodewikiBuildWorkerRequest =
 			language?: Codewiki["language"];
 			current: Codewiki | CodewikiArtifactRef | null;
 			previous: Fingerprint | null;
+			/** Build and transfer a compact NavIndex buffer instead of structured-cloning the full Codewiki graph. */
+			navOnly?: boolean;
 	  }
 	| {
 			kind: "incremental";
@@ -66,6 +68,10 @@ export interface CodewikiBuildWorkerResult {
  */
 export interface CodewikiBuildWorkerOutcome {
 	codewiki: Codewiki | null;
+	/** Packed NavIndex buffer transferred zero-copy when `navOnly` was requested. */
+	navIndex?: Uint8Array;
+	/** Artifact summary when `codewiki` was omitted by `navOnly`, for subsequent freshness checks. */
+	artifact?: Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
 	fingerprint: Fingerprint;
 	changed: boolean;
 }

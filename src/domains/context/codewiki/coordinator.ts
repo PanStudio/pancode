@@ -15,6 +15,7 @@ import type {
 	CodewikiBuildWorkerRequest,
 	CodewikiBuildWorkerResult,
 } from "./build-worker-protocol.js";
+import { type NavIndex, unpackNavIndex } from "./nav-index.js";
 import type { Codewiki } from "./schema.js";
 
 const BUILD_TIMEOUT_MS = 120_000;
@@ -315,6 +316,64 @@ export async function reconcileCodewikiCandidate(
 	const codewiki = outcome.codewiki ?? request.current;
 	if (!codewiki) throw new Error("codewiki reconciliation returned no artifact");
 	return { codewiki, fingerprint: outcome.fingerprint, changed: outcome.changed };
+}
+
+export interface NavIndexReconcileResult {
+	navIndex: NavIndex;
+	artifact: Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
+	fingerprint: import("../fingerprint.js").Fingerprint;
+	changed: boolean;
+}
+
+/**
+ * Reconcile a read-only compact NavIndex in the build worker without structured-cloning the full Codewiki graph onto
+ * the main thread. When `cached` is provided and the tree is unchanged, returns `cached` immediately.
+ */
+export async function reconcileNavIndexCandidate(options: {
+	cwd: string;
+	language?: Codewiki["language"];
+	hasDiskArtifact: boolean;
+	cached: {
+		navIndex: NavIndex;
+		artifact: Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
+		fingerprint: import("../fingerprint.js").Fingerprint;
+	} | null;
+	previous: import("../fingerprint.js").Fingerprint | null;
+}): Promise<NavIndexReconcileResult> {
+	if (options.cached !== null) {
+		const check = await executeInWorker({
+			kind: "check",
+			cwd: options.cwd,
+			current: options.cached.artifact,
+			previous: options.cached.fingerprint,
+		});
+		if (!check.changed) {
+			return {
+				navIndex: options.cached.navIndex,
+				artifact: options.cached.artifact,
+				fingerprint: check.fingerprint,
+				changed: false,
+			};
+		}
+	}
+	const current: CodewikiArtifactRef | null = options.hasDiskArtifact
+		? { source: "artifact", needsBackfill: false, loc: options.previous?.loc ?? 0 }
+		: null;
+	const outcome = await executeInWorker({
+		kind: "ensure",
+		cwd: options.cwd,
+		...(options.language ? { language: options.language } : {}),
+		current,
+		previous: options.hasDiskArtifact ? options.previous : null,
+		navOnly: true,
+	});
+	if (!outcome.navIndex || !outcome.artifact) throw new Error("codewiki nav reconciliation returned no index");
+	return {
+		navIndex: unpackNavIndex(outcome.navIndex),
+		artifact: outcome.artifact,
+		fingerprint: outcome.fingerprint,
+		changed: outcome.changed,
+	};
 }
 
 /**

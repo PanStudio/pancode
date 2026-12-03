@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parentPort, workerData } from "node:worker_threads";
+import { codewikiNeedsBackfill } from "./artifact.js";
 import { executeCodewikiBuildOutcome } from "./build-operation.js";
 import type { CodewikiBuildWorkerData, CodewikiBuildWorkerMessage } from "./build-worker-protocol.js";
+import { packNavIndex } from "./nav-index.js";
 
 const port = parentPort;
 if (!port) throw new Error("codewiki build worker requires a worker_threads parent");
@@ -20,6 +22,23 @@ executeCodewikiBuildOutcome(data.request, {
 	},
 }).then(
 	(result) => {
+		const navOnly = data.request.kind === "ensure" && data.request.navOnly === true;
+		if (navOnly && result.codewiki !== null) {
+			const navIndex = packNavIndex(result.codewiki);
+			const artifact = {
+				needsBackfill: codewikiNeedsBackfill(result.codewiki),
+				loc: result.codewiki.files.reduce((sum, file) => (file.lang === "config" ? sum : sum + file.loc), 0),
+			};
+			port.postMessage(
+				{
+					ok: true,
+					result: { codewiki: null, navIndex, artifact, fingerprint: result.fingerprint, changed: result.changed },
+				} satisfies CodewikiBuildWorkerMessage,
+				[navIndex.buffer],
+			);
+			port.close();
+			return;
+		}
 		// Unchanged means the artifact is the one the caller handed in; posting it
 		// back would clone the whole index again and hand the caller a copy.
 		const posted = result.changed ? result : { ...result, codewiki: null };

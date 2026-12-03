@@ -52,7 +52,7 @@ export function fetchedGrammarForFile(file: string): FetchedGrammar | undefined 
  * indexed before PanCode recorded it falls back to that cache file: without the
  * grammar on disk, no process could have parsed it.
  */
-export function missingGrammarNote(files: Iterable<CodewikiFile>): string | undefined {
+export function missingGrammarNote(files: Iterable<Pick<CodewikiFile, "lang" | "grammarMissing">>): string | undefined {
 	const recorded = new Set<string>();
 	const unrecorded = new Set<string>();
 	for (const file of files) {

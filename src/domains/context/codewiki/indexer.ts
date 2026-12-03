@@ -1075,7 +1075,7 @@ async function buildFromPaths(
 	return codewikiFromBuiltFiles(cwd, language, builtFiles, slicer);
 }
 
-function isReadablePath(path: string): boolean {
+export function isReadablePath(path: string): boolean {
 	try {
 		accessSync(path, constants.R_OK);
 		return true;
@@ -1085,9 +1085,7 @@ function isReadablePath(path: string): boolean {
 }
 
 export async function listIndexedPaths(cwd: string): Promise<string[]> {
-	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS))
-		.filter((relPath) => isIndexablePath(relPath) && isReadablePath(join(cwd, relPath)))
-		.sort(compareStrings);
+	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS)).filter(isIndexablePath).sort(compareStrings);
 }
 
 /** Build one file's summary metadata without loading tree-sitter. */

@@ -74,7 +74,10 @@ export async function executeCodewikiBuildOutcome(
 				? computeFingerprint(request.cwd, null, { artifactLoc: handed.loc })
 				: computeFingerprint(request.cwd, handed);
 			if (request.previous && !isStale(request.previous, fingerprint)) {
-				return { codewiki: isArtifactRef(handed) ? null : handed, fingerprint, changed: false };
+				const unchanged = isArtifactRef(handed) ? (request.navOnly ? resolveCurrent() : null) : handed;
+				if (!request.navOnly || unchanged !== null) {
+					return { codewiki: unchanged, fingerprint, changed: false };
+				}
 			}
 		}
 	}
