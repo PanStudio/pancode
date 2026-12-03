@@ -3001,6 +3001,22 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		strictEqual(engine.evaluate(bashCall(nonExecHeredoc), "yolo", OPERATOR_YOLO).kind, "allow", nonExecHeredoc);
 		notStrictEqual(engine.evaluate(bashCall(nonExecHeredoc), undefined).reasonCode, "trust-authority", nonExecHeredoc);
 	}
+	// >1 MiB executable edit projection and absent-oldText fallback fail closed; separate non-redirected echo stays free (223).
+	writeFileSync(join(cwd, "big.mk"), `${"# pad\n".repeat(260_000)}all:\n\tpancode config XYZ\n`);
+	const largeEdit: ClassifierCall = {
+		tool: ToolNames.Edit,
+		args: { path: "big.mk", edits: [{ oldText: "XYZ", newText: "trust" }] },
+	};
+	strictEqual(engine.evaluate(largeEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(largeEdit, undefined).reasonCode, "trust-authority");
+	const absentOldEdit: ClassifierCall = {
+		tool: ToolNames.Edit,
+		args: { path: "Makefile", edits: [{ oldText: "MISSING_RACE_TOKEN", newText: "trust" }] },
+	};
+	strictEqual(engine.evaluate(absentOldEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
+	strictEqual(engine.evaluate(absentOldEdit, undefined).reasonCode, "trust-authority");
+	const separateEcho = "echo done > build.sh && echo 'note: pancode config trust is operator-only'";
+	strictEqual(engine.evaluate(bashCall(separateEcho), "yolo", OPERATOR_YOLO).kind, "allow");
 });
 
 test("credential floor resolves tokens against cd landings while allowing extension manifest reads (65)", async (t) => {
@@ -3102,4 +3118,11 @@ test("credential floor resolves tokens against cd landings while allowing extens
 			`store-stem glob / env -C: ${cmd}`,
 		);
 	}
+	// Large brace-expansion products widen to * instead of hanging minimatch; benign src/ paths stay allowed while cred stems block (224).
+	const bigBrace = "{a,b}".repeat(17);
+	strictEqual(engine.evaluate(bashCall(`cat src/${bigBrace}.ts`), "yolo", OPERATOR_YOLO).kind, "allow");
+	strictEqual(
+		engine.evaluate(bashCall(`cd "$X" && cat c${bigBrace}`), "yolo", OPERATOR_YOLO).reasonCode,
+		"yolo-floor:yolo-floor-pancode-credentials",
+	);
 });

@@ -330,17 +330,16 @@ export function withoutDataHeredocBodies(
 	reader: HeredocReader = "base",
 ): string {
 	if (!command.includes("<<")) return command;
-	const { text, dataOutputs } = removeHeredocBodies(command, false, mode);
+	const { text, dataOutputs, bodyHasShebang } = removeHeredocBodies(command, false, mode);
 	if (text === command) return command;
 	if (
 		mode === "all" &&
 		(dataOutputs === null || scanShellLike(text).some((token) => token.operator && token.value === "<<"))
 	)
 		return command;
-	const bodyHasShebang = reader === "trust" && /^\t*#!/mu.test(command);
 	return mayRedefineHeredocCopier(text) ||
 		((reader === "rails" || reader === "trust") &&
-			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", bodyHasShebang))
+			!heredocDataTrusted(text, dataOutputs ?? [], reader === "trust", reader === "trust" && bodyHasShebang))
 		? command
 		: text;
 }

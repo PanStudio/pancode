@@ -119,13 +119,14 @@ export function removeHeredocBodies(
 	command: string,
 	keepSubstitutions: boolean,
 	dataMode?: HeredocDataMode,
-): { text: string; dataOutputs: string[] | null } {
+): { text: string; dataOutputs: string[] | null; bodyHasShebang: boolean } {
 	let text = command;
 	let dataOutputs: string[] | null = [];
+	let bodyHasShebang = false;
 	for (let pass = 0; pass < MAX_HEREDOCS; pass += 1) {
 		const tokens = scanShellLike(text);
 		const first = tokens.findIndex((token) => token.operator && token.value === "<<");
-		if (first === -1) return { text, dataOutputs };
+		if (first === -1) return { text, dataOutputs, bodyHasShebang };
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
@@ -140,11 +141,11 @@ export function removeHeredocBodies(
 				if (word.value === "-") word = tokens[index + 2];
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
-			if (word === undefined || word.operator) return { text, dataOutputs: null };
+			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang };
 			const outputs = word.quoted ? heredocDataOutputs(tokens, index, dataMode) : null;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
-			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null };
+			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang };
 			dataOutputs = outputs === null || dataOutputs === null ? null : [...dataOutputs, ...outputs];
 			const delimiter = stripTabs && text[word.start] === "-" ? word.value.slice(1) : word.value;
 			docs.push({ start: operator.start, end: word.end, word: delimiter, stripTabs, quoted: word.quoted });
@@ -163,12 +164,18 @@ export function removeHeredocBodies(
 		for (const doc of docs) {
 			const start = cursor;
 			let bodyEnd = cursor;
+			let firstBodyLine = true;
 			while (cursor < text.length) {
 				bodyEnd = cursor;
 				const newline = text.indexOf("\n", cursor);
 				const line = text.slice(cursor, newline === -1 ? text.length : newline);
 				cursor = newline === -1 ? text.length : newline + 1;
-				if ((doc.stripTabs ? line.replace(/^\t+/u, "") : line) === doc.word) break;
+				const effective = doc.stripTabs ? line.replace(/^\t+/u, "") : line;
+				if (effective === doc.word) break;
+				if (firstBodyLine) {
+					firstBodyLine = false;
+					if (effective.startsWith("#!")) bodyHasShebang = true;
+				}
 				bodyEnd = cursor;
 			}
 			if (keepSubstitutions && !doc.quoted)
@@ -176,5 +183,5 @@ export function removeHeredocBodies(
 		}
 		text = `${head.slice(0, bodyStart)}${substitutions.length > 0 ? `${substitutions.join("\n")}\n` : ""}${text.slice(cursor)}`;
 	}
-	return { text, dataOutputs: null };
+	return { text, dataOutputs: null, bodyHasShebang };
 }

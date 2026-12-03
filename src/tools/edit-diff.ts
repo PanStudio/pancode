@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { readFileSync, statSync } from "node:fs";
 import * as Diff from "diff";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
@@ -505,6 +506,50 @@ export function applyEditsToNormalizedContent(
 		);
 	}
 	return { baseContent, newContent };
+}
+
+const LARGE_EDIT_EXACT_THRESHOLD_BYTES = 1024 * 1024;
+const MAX_PROJECTED_EDIT_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Project `edits` onto an existing UTF-8 file on disk, returning the resulting LF-normalized text or null when the
+ * file is absent/unreadable/too large or any replacement fails to match. Files over 1 MiB use exact unique matching
+ * (mirroring `edit.ts`), so safety gates project >1 MiB edits identically to the edit tool (item 223).
+ */
+export function projectEditedFileContent(
+	filePath: string,
+	edits: ReadonlyArray<Edit>,
+	displayPath = filePath,
+): string | null {
+	if (edits.length === 0) return null;
+	try {
+		const size = statSync(filePath).size;
+		if (size > MAX_PROJECTED_EDIT_BYTES) return null;
+		const normalized = normalizeToLF(stripBom(readFileSync(filePath, "utf8")).text);
+		if (size <= LARGE_EDIT_EXACT_THRESHOLD_BYTES) {
+			return applyEditsToNormalizedContent(normalized, edits, displayPath).newContent;
+		}
+		const matches = edits
+			.map((edit) => {
+				const oldText = normalizeToLF(edit.oldText);
+				if (oldText.length === 0) throw new Error("empty oldText");
+				const index = normalized.indexOf(oldText);
+				if (index < 0 || normalized.indexOf(oldText, index + oldText.length) >= 0) throw new Error("unmatched");
+				return { index, length: oldText.length, newText: normalizeToLF(edit.newText) };
+			})
+			.sort((a, b) => a.index - b.index);
+		const pieces: string[] = [];
+		let cursor = 0;
+		for (const entry of matches) {
+			if (entry.index < cursor) return null;
+			pieces.push(normalized.slice(cursor, entry.index), entry.newText);
+			cursor = entry.index + entry.length;
+		}
+		pieces.push(normalized.slice(cursor));
+		return pieces.join("");
+	} catch {
+		return null;
+	}
 }
 
 function lineCount(content: string): number {

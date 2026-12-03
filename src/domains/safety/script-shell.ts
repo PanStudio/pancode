@@ -233,26 +233,16 @@ export function commandMoveBases(command: string, cwd: string): string[] | null 
 	const shell = newScriptShell([cwd]);
 	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
-	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command));
-	if (problem !== null || shell.cwds === null) return null;
-	// Also place `env -C` / `--chdir` directory moves only (plain `cd`/`pushd` were already applied by `moveShell`, item 224).
+	const envMoves: string[] = [];
 	for (const walk of extractCommandPathWalks(command)) {
 		for (const event of walk) {
-			if (event.kind !== "cd" || event.viaEnv !== true) continue;
-			const target = event.target.replace(/^~(?=\/|$)/u, homedir());
-			if (target === "" || target === "-" || target.startsWith("~") || /[$`*?[{]/u.test(target)) return null;
-			const relative = !target.startsWith("/");
-			const landed: Set<string> = new Set(shell.cwds);
-			for (const base of relative ? shell.cwds : ["/"]) {
-				const landing = canonicalizeRawPath(target, base);
-				if (landing === null) return null;
-				landed.add(landing);
+			if (event.kind === "cd" && event.viaEnv === true) {
+				envMoves.push(event.target.replace(/^~(?=\/|$)/u, homedir()));
 			}
-			if (landed.size > MAX_SCRIPT_CWDS) return null;
-			shell.cwds = [...landed];
 		}
 	}
-	return shell.cwds;
+	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command), envMoves);
+	return problem === null ? shell.cwds : null;
 }
 
 function moveShell(
@@ -260,6 +250,7 @@ function moveShell(
 	read: ScriptLine,
 	steps: ReturnType<typeof shellCommandSteps>,
 	tokens: ReadonlyArray<ShellToken>,
+	envMoves: ReadonlyArray<string> = [],
 ): string | null {
 	const moves = steps.filter((step) => SHELL_MOVES.has(step.executable));
 	// A move word the parser did not read as a command (`eval cd ..`) cannot be placed.
@@ -268,7 +259,8 @@ function moveShell(
 		shell.cwds = null;
 		return null;
 	}
-	for (const step of moves) {
+	const allMoves = [...moves, ...envMoves.map((target) => ({ executable: "cd", args: [target] }))];
+	for (const step of allMoves) {
 		// A loop repeats its moves and a function body moves the shell wherever it is called.
 		if (read.context === "loop") return "it changes directory inside a loop";
 		if (read.context === "function") {
@@ -277,7 +269,7 @@ function moveShell(
 		}
 		const target = moveTarget(step.executable, step.args, shell);
 		if (target === undefined) continue;
-		if (target === null || shell.cwds === null) {
+		if (target === null || target.startsWith("~") || shell.cwds === null) {
 			shell.cwds = null;
 			continue;
 		}

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { applyEditsToNormalizedContent, normalizeToLF, stripBom } from "../../tools/edit-diff.js";
+import { projectEditedFileContent } from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { scanShellLike } from "./shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**
@@ -182,9 +182,6 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	return false;
 }
 
-/** Maximum existing file size read when projecting Edit replacements for trust-authority scanning (item 223). */
-const MAX_EDIT_TRUST_SCAN_BYTES = 1024 * 1024;
-
 /** Read up to `bytes` from the start of a file as latin1, or null when unreadable. */
 function readFileHead(file: string, bytes: number): string | null {
 	try {
@@ -216,25 +213,11 @@ function textGrantsTrust(text: string): boolean {
 	return false;
 }
 
-/** Apply Edit `{ oldText, newText }` replacements via the edit tool's own matcher so fuzzy/split edits cannot hide trust grants. */
-function projectEditedFile(
-	filePath: string,
-	replacements: ReadonlyArray<{ oldText: string; newText: string }>,
-): string | null {
-	if (replacements.length === 0) return null;
-	try {
-		if (statSync(filePath).size > MAX_EDIT_TRUST_SCAN_BYTES) return null;
-		const normalized = normalizeToLF(stripBom(readFileSync(filePath, "utf8")).text);
-		return applyEditsToNormalizedContent(normalized, replacements, filePath).newContent;
-	} catch {
-		return null;
-	}
-}
-
 /**
  * True when a `write` or `edit` call writes a trust-grant command into an executable target (scripts, Makefile, hooks,
- * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). For `edit`, applies
- * replacements to the existing file so split edits (e.g. `XYZ -> trust`) are scanned in context (decision 52, item 223).
+ * package.json, `.envrc`, `.pancode/**`, or a shebang file, resolving symlinks; case-insensitive). For `edit`, projects
+ * replacements onto the existing file (including >1 MiB exact edits) and scans the projection; when no projection is
+ * possible (absent `oldText` or unreadable file), falls back to scanning snippets and blocking a trust verb (item 223).
  */
 export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boolean {
 	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return false;
@@ -273,12 +256,13 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 		(canonical !== null && isExecutableTrustTarget(canonical, snippetShebang)) ||
 		(call.tool === ToolNames.Edit && readFileHead(targetOnDisk, 2) === "#!");
 	if (!executable) return false;
-	if (snippets.some(textGrantsTrust)) return true;
 	if (call.tool === ToolNames.Edit) {
-		const projected = projectEditedFile(targetOnDisk, replacements);
-		if (projected !== null && textGrantsTrust(projected)) return true;
+		const projected = projectEditedFileContent(targetOnDisk, replacements, filePath);
+		if (projected !== null) return textGrantsTrust(projected);
+		// Fail closed on unprojected edits (absent oldText race or >32 MiB) if newText introduces a trust verb.
+		return snippets.some((snippet) => textGrantsTrust(snippet) || /\btrust\b/iu.test(snippet));
 	}
-	return false;
+	return snippets.some(textGrantsTrust);
 }
 
 /** Expand basic `printf` `%s` format placeholders and common escape sequences for trust-content scanning. */
@@ -303,25 +287,56 @@ const IGNORED_PRINT_REDIRECT_TARGETS: ReadonlySet<string> = new Set([
 	"/dev/tty",
 ]);
 
-/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh` / `( ... ) > run.sh`) or piping to `tee` into an executable target (item 223). */
-function redirectedPrintGrantsTrust(command: string): boolean {
-	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
-	const writeTargets: string[] = [];
-	collectRedirectTargets(scanShellLike(command), writeTargets);
-	const steps = shellCommandSteps(command);
-	for (const step of steps) {
-		if (step.executable === "tee") {
-			for (const arg of step.args) {
-				if (!arg.startsWith("-")) writeTargets.push(arg);
-			}
+/** Split a command on top-level list separators (`&&`, `||`, `;`, newline) while keeping `{ ...; }` and `( ... )` groups intact. */
+function topLevelCommandSlices(command: string): string[] {
+	const tokens = scanShellLike(command);
+	const slices: string[] = [];
+	let start = 0;
+	let depth = 0;
+	for (const token of tokens) {
+		if (token.operator && token.value === "(") depth += 1;
+		else if (token.operator && token.value === ")") depth = Math.max(0, depth - 1);
+		else if (!token.operator && !token.quoted && token.value === "{") depth += 1;
+		else if (!token.operator && !token.quoted && token.value === "}") depth = Math.max(0, depth - 1);
+		else if (
+			depth === 0 &&
+			token.operator &&
+			token.value !== "|" &&
+			token.value !== "|&" &&
+			COMMAND_SEPARATORS.has(token.value)
+		) {
+			const slice = command.slice(start, token.start).trim();
+			if (slice.length > 0) slices.push(slice);
+			start = token.end;
 		}
 	}
-	if (!writeTargets.some((target) => !IGNORED_PRINT_REDIRECT_TARGETS.has(target) && isExecutableTrustTarget(target))) {
-		return false;
-	}
-	for (const step of steps) {
-		if (!PRINTING_BUILTINS.has(step.executable)) continue;
-		if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
+	const tail = command.slice(start).trim();
+	if (tail.length > 0) slices.push(tail);
+	return slices;
+}
+
+/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh` / `( ... ) > run.sh`) or piping to `tee` into an executable target, scoped per top-level command item (item 223). */
+function redirectedPrintGrantsTrust(command: string): boolean {
+	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
+	for (const item of topLevelCommandSlices(command)) {
+		if (!/>/u.test(item) && !/\btee\b/u.test(item)) continue;
+		const writeTargets: string[] = [];
+		collectRedirectTargets(scanShellLike(item), writeTargets);
+		const steps = shellCommandSteps(item);
+		for (const step of steps) {
+			if (step.executable === "tee") {
+				for (const arg of step.args) {
+					if (!arg.startsWith("-")) writeTargets.push(arg);
+				}
+			}
+		}
+		if (!writeTargets.some((target) => !IGNORED_PRINT_REDIRECT_TARGETS.has(target) && isExecutableTrustTarget(target))) {
+			continue;
+		}
+		for (const step of steps) {
+			if (!PRINTING_BUILTINS.has(step.executable)) continue;
+			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
+		}
 	}
 	return false;
 }
