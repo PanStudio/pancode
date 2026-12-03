@@ -386,3 +386,80 @@ describe("settled continuation and actual request admission", () => {
 		match(last.errorMessage ?? "", /^x+$/);
 	});
 });
+
+describe("failed mutating tool call holds later mutations in the same response (item 241)", () => {
+	const anyArgs = Type.Object({}, { additionalProperties: true });
+
+	it("holds later mutating, dispatch, and MCP calls after a failed edit while allowing reads and steer cancel, and resets next response", async () => {
+		const ran: string[] = [];
+		const makeTool = (name: string, failIds: ReadonlySet<string> = new Set()): AgentTool<typeof anyArgs> => ({
+			name,
+			label: name,
+			description: name,
+			parameters: anyArgs,
+			async execute(id) {
+				ran.push(id);
+				return failIds.has(id)
+					? { content: [{ type: "text", text: `failed:${id}` }], details: {}, isError: true }
+					: { content: [{ type: "text", text: `ok:${id}` }], details: {} };
+			},
+		});
+		const run = fixture(
+			[
+				assistant(
+					[
+						call("r0", "read", { path: "missing.ts" }),
+						call("mr0", "mcp_gh__:read_resource", { uri: "file:///missing" }),
+						call("w0", "write", { path: "ok.ts", content: "x" }),
+						call("e1", "edit", { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] }),
+						call("r1", "read", { path: "a.ts" }),
+						call("b-ro", "bash", { command: "git status" }),
+						call("sc", "steer", { action: "cancel", run_id: "r1" }),
+						call("mr1", "mcp_gh__:list_resources", {}),
+						call("b-mut", "bash", { command: "git add a.ts && git commit -m fix" }),
+						call("w1", "write", { path: "b.ts", content: "y" }),
+						call("g-mut", "gateway", { op: "call", capability: "git", args: { op: "commit", message: "fix" } }),
+						call("d1", "dispatch", { task: "land fix" }),
+						call("m1", "mcp_gh__create_pull_request", { title: "fix" }),
+					],
+					"toolUse",
+				),
+				assistant([call("w2", "write", { path: "c.ts", content: "z" })], "toolUse"),
+				done(),
+			],
+			{
+				initialState: {
+					model: MODEL,
+					thinkingLevel: "off",
+					systemPrompt: "test",
+					tools: [
+						makeTool("read", new Set(["r0"])),
+						makeTool("edit", new Set(["e1"])),
+						makeTool("write"),
+						makeTool("bash"),
+						makeTool("gateway"),
+						makeTool("dispatch"),
+						makeTool("steer"),
+						makeTool("mcp_gh__:read_resource", new Set(["mr0"])),
+						makeTool("mcp_gh__:list_resources"),
+						makeTool("mcp_gh__create_pull_request"),
+					],
+				},
+			},
+		);
+
+		await run.agent.prompt("apply fix");
+		deepStrictEqual(ran, ["r0", "mr0", "w0", "e1", "r1", "b-ro", "sc", "mr1", "w2"]);
+		const results = new Map(
+			run.agent.state.messages
+				.filter((m) => m.role === "toolResult")
+				.map((m) => [
+					m.toolCallId,
+					{ text: m.content.map((b) => (b.type === "text" ? b.text : "")).join(""), isError: m.isError },
+				]),
+		);
+		for (const id of ["b-mut", "w1", "g-mut", "d1", "m1"]) {
+			deepStrictEqual(results.get(id), { text: "held: an earlier change in this response failed", isError: true });
+		}
+	});
+});
