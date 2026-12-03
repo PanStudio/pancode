@@ -163,7 +163,8 @@ function classifyBoardSubmissions(entries: ReadonlyArray<BoardEntry>): {
 	return { summary, byId: new Map(summary.items.map((item) => [item.submission.id, item])) };
 }
 
-function submissionDerivationLabel(item: ClassifiedSubmission, form: "summary" | "line"): string {
+function submissionDerivationLabel(item: ClassifiedSubmission, form: "summary" | "line"): string | null {
+	if (item.classification === undefined) return null;
 	if (item.source === undefined || item.classification === "distinct") return "distinct";
 	const ref = `${item.source.member}#${item.source.id}`;
 	if (form === "summary") {
@@ -188,6 +189,7 @@ function submissionSummaryLine(summary: DerivationSummary): string | null {
 	for (const item of summary.items) {
 		if (item.source === undefined) continue;
 		const label = submissionDerivationLabel(item, "summary");
+		if (label === null) continue;
 		const group = grouped.get(label) ?? { label, members: [] };
 		group.members.push(item.submission.member);
 		grouped.set(label, group);
@@ -325,10 +327,10 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 				body.check === undefined
 					? "check none"
 					: `check ${body.check.id}:${body.check.status}${body.check.value === undefined ? "" : ` ${body.check.metric ?? "value"}=${body.check.value}`}`;
-			const tag = classified === undefined ? "distinct" : submissionDerivationLabel(classified, "line");
+			const tag = classified === undefined ? null : submissionDerivationLabel(classified, "line");
 			const prefix = body.midRun === true ? "mid-run submission" : "submission";
 			const retention = body.retention === undefined ? "" : ` (${body.retention})`;
-			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check} [${tag}]`;
+			return `${entry.id} ${prefix} tree=${body.tree.slice(0, 12)} commit=${body.commit.slice(0, 12)}${retention} ${check}${tag === null ? "" : ` [${tag}]`}`;
 		}
 		default:
 			return null;

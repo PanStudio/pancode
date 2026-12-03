@@ -4,8 +4,9 @@
  * Pure derivation classification for host-authored ledger submissions (P3).
  *
  * Computes discovery provenance from ledger fields alone (`tree`, `patch`, `hunks`, `builtOn`, `end`, `seen`) with zero
- * I/O, so replaying a ledger always reproduces the same classes without Git access. Delivery (`seq(e.end) <= s.seen`)
- * records cursor exposure, never proof that the member read the entry.
+ * I/O, so replaying a ledger always reproduces the same classes without Git access. Delivery (`exposureSeq(e) <= s.seen`,
+ * where `exposureSeq` is `e.seq` for mid-run submissions and `seq(e.end)` for settlement submissions) records cursor
+ * exposure, never proof that the member read the entry. When `seen` is absent, no exposure or discovery class is claimed.
  */
 import { sha256Hex } from "../../core/hash.js";
 import { type BodyOf, SUBMISSION_MAX_HUNKS } from "../../lib/worker-wire/agentives.js";
@@ -27,7 +28,8 @@ export interface DerivationSource {
 
 export interface ClassifiedSubmission {
 	submission: SubmissionRecord;
-	classification: DerivationClass;
+	/** Omitted when `submission.seen` is absent so no exposure or discovery class is claimed. */
+	classification?: DerivationClass;
 	/** Earliest verified submission that established `reuse`, `derived` or `independent reproduction`. */
 	source?: DerivationSource;
 }
@@ -76,13 +78,16 @@ function toSource(entry: SubmissionRecord): DerivationSource {
 }
 
 /**
- * Classify submissions in settlement (`end`) order against every earlier verified submission.
+ * Classify submissions in exposure order against every earlier verified submission.
  *
- * Precedence when multiple earlier verified submissions match:
- * 1. `reuse` (same tree or non-empty patch id, delivered: `seq(e.end) <= s.seen`)
- * 2. `derived` (names `e.id` in `builtOn` or shares a hunk digest, delivered: `seq(e.end) <= s.seen`)
- * 3. `independent reproduction` (same tree or non-empty patch id, not delivered: `seq(e.end) > s.seen`)
+ * Precedence when `s.seen` is present and multiple earlier verified submissions match:
+ * 1. `reuse` (same tree or non-empty patch id, delivered: `exposureSeq(e) <= s.seen`)
+ * 2. `derived` (names `e.id` in `builtOn` or shares a hunk digest, delivered: `exposureSeq(e) <= s.seen`)
+ * 3. `independent reproduction` (same tree or non-empty patch id, not delivered: `exposureSeq(e) > s.seen`)
  * 4. `distinct` (none of the above)
+ *
+ * When `s.seen` is absent, `classification` is omitted and the submission does not count as a discovery,
+ * though if verified it can still serve as an earlier source for later members.
  */
 export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>): DerivationSummary {
 	const ordered = [...submissions].sort((left, right) => exposureSeq(left) - exposureSeq(right) || left.seq - right.seq);
@@ -94,11 +99,13 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 	for (const candidate of ordered) {
 		const verified = isVerifiedSubmission(candidate);
 		const candidateEndSeq = exposureSeq(candidate);
-		let reuseMatch: SubmissionRecord | undefined;
-		let derivedMatch: SubmissionRecord | undefined;
-		let independentMatch: SubmissionRecord | undefined;
+		let classification: DerivationClass | undefined;
+		let source: DerivationSource | undefined;
 
 		if (candidate.seen !== undefined) {
+			let reuseMatch: SubmissionRecord | undefined;
+			let derivedMatch: SubmissionRecord | undefined;
+			let independentMatch: SubmissionRecord | undefined;
 			for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
 				if (earlierEndSeq >= candidateEndSeq) continue;
 				if (earlier.member === candidate.member) continue;
@@ -115,26 +122,24 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 					independentMatch ??= earlier;
 				}
 			}
-		}
-
-		let classification: DerivationClass = "distinct";
-		let source: DerivationSource | undefined;
-		if (reuseMatch !== undefined) {
-			classification = "reuse";
-			source = toSource(reuseMatch);
-		} else if (derivedMatch !== undefined) {
-			classification = "derived";
-			source = toSource(derivedMatch);
-		} else if (independentMatch !== undefined) {
-			classification = "independent reproduction";
-			source = toSource(independentMatch);
-		} else if (verified) {
-			discoveries += 1;
+			if (reuseMatch !== undefined) {
+				classification = "reuse";
+				source = toSource(reuseMatch);
+			} else if (derivedMatch !== undefined) {
+				classification = "derived";
+				source = toSource(derivedMatch);
+			} else if (independentMatch !== undefined) {
+				classification = "independent reproduction";
+				source = toSource(independentMatch);
+			} else {
+				classification = "distinct";
+				if (verified) discoveries += 1;
+			}
 		}
 
 		items.push({
 			submission: candidate,
-			classification,
+			...(classification === undefined ? {} : { classification }),
 			...(source === undefined ? {} : { source }),
 		});
 		if (verified) {

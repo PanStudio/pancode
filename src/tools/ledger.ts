@@ -319,8 +319,11 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 					}
 				}
 			}
-			const builtOn = normalizeBuiltOn(prepared.builtOn);
-			if (builtOn !== undefined) prepared.builtOn = builtOn;
+			if (prepared.builtOn !== undefined) {
+				const builtOn = normalizeBuiltOn(prepared.builtOn);
+				if (builtOn !== undefined) prepared.builtOn = builtOn;
+				else delete prepared.builtOn;
+			}
 			return prepared;
 		},
 		async run(args): Promise<ToolResult> {
