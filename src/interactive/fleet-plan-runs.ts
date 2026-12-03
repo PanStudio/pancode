@@ -194,16 +194,16 @@ export function createFleetPlanRuns(
 				for (const plan of readDurable()) if (!plans.has(plan.rootId)) plans.set(plan.rootId, plan);
 			}
 			const activeSession = currentSessionId?.() ?? null;
-			return [...plans.values()].map((plan) => {
-				const fromEarlierSession =
-					activeSession !== null &&
-					plan.state !== "running" &&
-					plan.state !== "cancelling" &&
-					plan.sessionId !== undefined &&
-					plan.sessionId !== null &&
-					plan.sessionId !== activeSession;
-				return fromEarlierSession && plan.earlier !== true ? { ...plan, earlier: true as const } : plan;
-			});
+			return [...plans.values()].map((plan) =>
+				activeSession !== null &&
+				plan.earlier !== true &&
+				plan.state !== "running" &&
+				plan.state !== "cancelling" &&
+				typeof plan.sessionId === "string" &&
+				plan.sessionId !== activeSession
+					? { ...plan, earlier: true as const }
+					: plan,
+			);
 		},
 		live() {
 			return [...plans.values()].filter((plan) => plan.state === "running" || plan.state === "cancelling");
