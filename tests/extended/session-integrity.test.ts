@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -53,6 +54,7 @@ function trackFixtureDescriptors(): () => void {
 	const open = fs.openSync;
 	const close = fs.closeSync;
 	const fsync = fs.fsyncSync;
+	const openAsync = fsPromises.open;
 	fs.openSync = (path, flags, mode) => {
 		const fd = open(path, flags, mode);
 		descriptorPaths.set(fd, resolve(path instanceof URL ? fileURLToPath(path) : path.toString()));
@@ -66,11 +68,22 @@ function trackFixtureDescriptors(): () => void {
 		fsync(fd);
 		syncedPaths.push(descriptorPaths.get(fd));
 	};
+	fsPromises.open = async (path, flags, mode) => {
+		const handle = await openAsync(path, flags, mode);
+		const resolvedPath = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
+		const origSync = handle.sync.bind(handle);
+		handle.sync = async () => {
+			await origSync();
+			syncedPaths.push(resolvedPath);
+		};
+		return handle;
+	};
 	syncBuiltinESMExports();
 	return () => {
 		fs.openSync = open;
 		fs.closeSync = close;
 		fs.fsyncSync = fsync;
+		fsPromises.open = openAsync;
 		descriptorPaths.clear();
 		syncedPaths.length = 0;
 		syncBuiltinESMExports();
@@ -603,6 +616,7 @@ describe("session integrity", () => {
 				deepStrictEqual(fs.readFileSync(paths.current), before);
 				syncedPaths.length = 0;
 				const fsync = fs.fsyncSync;
+				const openAsync = fsPromises.open;
 				let hits = 0;
 				try {
 					if (failFlush) {
@@ -613,16 +627,29 @@ describe("session integrity", () => {
 							}
 							fsync(fd);
 						};
+						fsPromises.open = async (path, flags, mode) => {
+							const handle = await openAsync(path, flags, mode);
+							const resolvedPath = resolve(path instanceof URL ? fileURLToPath(path) : path.toString());
+							if (resolvedPath === paths.current) {
+								handle.sync = async () => {
+									hits += 1;
+									throw new Error("injected flush failure");
+								};
+							}
+							return handle;
+						};
 						syncBuiltinESMExports();
 						if (boundary === "flushAppends") throws(() => live.writer.flushAppends(), /injected flush failure/u);
 						else await rejects(live.writer[boundary](), /injected flush failure/u);
 						strictEqual(hits, 1);
 						strictEqual(readSessionMeta(live.meta.id).endedAt, null);
 						fs.fsyncSync = fsync;
+						fsPromises.open = openAsync;
 						syncBuiltinESMExports();
 					}
 					const completion = live.writer[boundary]();
-					// These effects must happen before the returned Promise settles.
+					// Async close finishes fsync/tree/meta off the event loop; sync boundaries finish before settling.
+					if (boundary === "close") await completion;
 					ok(syncedPaths.includes(paths.current));
 					if (boundary === "persistTree" || boundary === "close") {
 						deepStrictEqual(
@@ -631,10 +658,11 @@ describe("session integrity", () => {
 						);
 					}
 					if (boundary === "close") ok(readSessionMeta(live.meta.id).endedAt);
-					await completion;
+					else await completion;
 					deepStrictEqual(fs.readFileSync(paths.current), before);
 				} finally {
 					fs.fsyncSync = fsync;
+					fsPromises.open = openAsync;
 					syncBuiltinESMExports();
 					await live.writer.close();
 				}

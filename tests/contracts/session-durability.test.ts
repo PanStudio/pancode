@@ -137,6 +137,52 @@ describe("session durability boundary", () => {
 		strictEqual(tree.length, 1);
 	});
 
+	it("createAsync seals the prior session first, folds initial thinkingLevel, and seeds workspace without blocking", async () => {
+		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const bundle = createSessionBundle({
+			bus: {
+				emit: () => {},
+				subscribe: () => () => {},
+			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
+			getContract: () => undefined,
+		});
+		const createAsync = bundle.contract.createAsync;
+		ok(createAsync !== undefined);
+		const first = await createAsync({
+			cwd: scratch.dir,
+			connection: "copilot",
+			model: "gemini-4-neon",
+			thinkingLevel: { level: "high", effectiveLevel: "medium" },
+		});
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
+		const second = await createAsync({
+			cwd: scratch.dir,
+			connection: "copilot",
+			model: "gemini-4-neon",
+			thinkingLevel: { level: "low", effectiveLevel: "low" },
+		});
+		const firstMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof firstMeta.endedAt, "string");
+		const firstTree = JSON.parse(readFileSync(sessionPaths(first).tree, "utf8")) as Array<{ id?: string }>;
+		strictEqual(firstTree.length, 1);
+		strictEqual(second.workspace?.cwd, scratch.dir);
+		const secondMeta = JSON.parse(readFileSync(sessionPaths(second).meta, "utf8")) as Record<string, unknown>;
+		strictEqual(secondMeta.id, second.id);
+		const entries = bundle.contract.readEntries();
+		strictEqual(entries.length, 1);
+		strictEqual(entries[0]?.kind, "thinkingLevelChange");
+		if (entries[0]?.kind === "thinkingLevelChange") {
+			strictEqual(entries[0].thinkingLevel, "low");
+			strictEqual(entries[0].configurationInitial, true);
+		}
+		const firstEntries = readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>;
+		const firstThinking = firstEntries.find((entry) => entry.kind === "thinkingLevelChange");
+		strictEqual(firstThinking?.thinkingLevel, "medium");
+		strictEqual(firstThinking?.requestedThinkingLevel, "high");
+		strictEqual(firstThinking?.configurationInitial, true);
+		await bundle.extension.stop?.();
+	});
+
 	it("writes canonical protected-artifact seals and reconciles them", () => {
 		const handle = stagePendingProtectedArtifact("protection-session", {
 			kind: "protect",

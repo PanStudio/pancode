@@ -10,7 +10,7 @@ import type {
 	SessionParkReason as ParkReason,
 	SessionResumeVia as ResumeVia,
 } from "../../core/telemetry/live-events.js";
-import { cwdHash, noteSessionDeleted } from "../../engine/session.js";
+import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
@@ -26,19 +26,28 @@ import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "
 import {
 	appendEntry,
 	appendTurn,
+	buildInitialThinkingEntries,
 	newTurnId,
 	persistSessionMeta,
+	persistSessionMetaAsync,
 	readCurrentEntries,
 	replaceEntries,
 	resumeSessionState,
 	type SessionManagerState,
 	startSession,
+	startSessionAsync,
 } from "./manager.js";
 import { forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
 import { buildEntryPreviews } from "./tree/preview.js";
-import { probeWorkspace, WORKSPACE_PROBE_REUSE_MS, type WorkspaceSnapshot } from "./workspace/index.js";
+import {
+	emptyWorkspaceSnapshot,
+	probeWorkspace,
+	probeWorkspaceAsync,
+	WORKSPACE_PROBE_REUSE_MS,
+	type WorkspaceSnapshot,
+} from "./workspace/index.js";
 
 /** Matches the session JSONL's append fsync debounce, so an activation's two records share one durability window. */
 const SKILL_META_PERSIST_DEBOUNCE_MS = 500;
@@ -208,6 +217,37 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
 	}
 
+	const closingWriters = new Map<string, { writer: PancodeSessionWriter; done: Promise<void> }>();
+
+	function closeInBackground(prior: SessionManagerState): void {
+		const id = prior.meta.id;
+		const done = prior.writer
+			.close()
+			.catch(() => {
+				// Best-effort background close; stop() awaits every pending close.
+			})
+			.finally(() => {
+				if (closingWriters.get(id)?.done === done) closingWriters.delete(id);
+			});
+		closingWriters.set(id, { writer: prior.writer, done });
+	}
+
+	function fenceBackgroundClose(sessionId: string): void {
+		closingWriters.get(sessionId)?.writer.fence();
+	}
+
+	function scheduleWorkspaceProbe(target: SessionManagerState, cwd: string): void {
+		void probeWorkspaceAsync(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS })
+			.then((snapshot) => {
+				if (state !== target || target.writer.fenced) return;
+				target.meta.workspace = snapshot;
+				persistMetaSoon();
+			})
+			.catch(() => {
+				// Keep the seeded empty snapshot; an unprobeable workspace is not an error state.
+			});
+	}
+
 	// A skill activation's copy in meta.json is written on a debounce, as the JSONL append fsync is: the activation's
 	// own entry is already in current.jsonl and the writer persists this meta object on close. One fsync'd meta.json
 	// rewrite per activation ran inside the after_tool observer and crossed its 25 ms budget on NTFS when a turn
@@ -218,23 +258,23 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		metaPersistTimer = setTimeout(() => {
 			metaPersistTimer = null;
 			if (!state) return;
-			try {
-				persistSessionMeta(state);
-			} catch {
+			void persistSessionMetaAsync(state).catch(() => {
 				// The writer persists the same meta object on close and on the next metadata write.
-			}
+			});
 		}, SKILL_META_PERSIST_DEBOUNCE_MS);
 		metaPersistTimer.unref?.();
 	}
 
 	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
-		if (!state) return;
-		const s = state;
-		emitPark(s.meta.id, reason, s.meta);
-		state = null;
-		binding = null;
-		currentTurnId = null;
-		await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
+		if (state) {
+			const s = state;
+			emitPark(s.meta.id, reason, s.meta);
+			state = null;
+			binding = null;
+			currentTurnId = null;
+			await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
+		}
+		if (closingWriters.size > 0) await Promise.all([...closingWriters.values()].map((entry) => entry.done));
 	}
 
 	async function flushIfCurrent(sessionId: string): Promise<void> {
@@ -246,40 +286,66 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		}
 	}
 
+	function finishCreate(next: SessionManagerState, cwd: string): SessionMeta {
+		state = next;
+		binding = null;
+		currentTurnId = null;
+		flushPackActivities();
+		if (pendingName !== null) {
+			const name = pendingName;
+			pendingName = null;
+			contract.setName(name);
+		}
+		const opened = hashOf(next.meta).cwdHash;
+		if (opened !== undefined)
+			context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
+		scheduleWorkspaceProbe(next, cwd);
+		return next.meta;
+	}
+
 	const contract: SessionContract = {
 		current: () => (state ? presented(state.meta) : null),
 		readEntries: () => (state ? readCurrentEntries(state) : []),
 		create(input) {
 			const cwd = input?.cwd ?? process.cwd();
-			const startInput: { cwd: string; model?: string | null; connection?: string | null } = { cwd };
-			if (input?.model !== undefined) startInput.model = input.model;
-			if (input?.connection !== undefined) startInput.connection = input.connection;
-			// Close any prior writer first so tree.json + meta.json get the
-			// endedAt + final-tree flush. Without this, the old session leaks
-			// its in-memory tree to disk and /tree on a resume would miss
-			// every append since the last checkpoint.
+			const initialEntries = buildInitialThinkingEntries(input?.thinkingLevel);
 			if (state) {
 				const prior = state;
 				emitPark(prior.meta.id, "create_new", prior.meta);
 				state = null;
 				binding = null;
-				void prior.writer.close();
+				closeInBackground(prior);
 			}
-			const workspace = probeWorkspace(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
-			const next = startSession({ ...startInput, workspace });
-			state = next;
-			binding = null;
-			currentTurnId = null;
-			flushPackActivities();
-			if (pendingName !== null) {
-				const name = pendingName;
-				pendingName = null;
-				contract.setName(name);
+			const next = startSession({
+				cwd,
+				...(input?.model !== undefined ? { model: input.model } : {}),
+				...(input?.connection !== undefined ? { connection: input.connection } : {}),
+				workspace: emptyWorkspaceSnapshot(cwd),
+				...(initialEntries !== undefined ? { initialEntries } : {}),
+			});
+			return finishCreate(next, cwd);
+		},
+		async createAsync(input) {
+			const cwd = input?.cwd ?? process.cwd();
+			const initialEntries = buildInitialThinkingEntries(input?.thinkingLevel);
+			// Close and seal the prior session before creating the successor so a crash mid-/new
+			// leaves the old session sealed and the new meta either complete or absent.
+			if (state) {
+				const prior = state;
+				emitPark(prior.meta.id, "create_new", prior.meta);
+				state = null;
+				binding = null;
+				currentTurnId = null;
+				await prior.writer.close();
 			}
-			const opened = hashOf(next.meta).cwdHash;
-			if (opened !== undefined)
-				context.bus.emit("session.created", { sessionId: next.meta.id, cwdHash: opened, at: Date.now() });
-			return next.meta;
+			const next = await startSessionAsync({
+				cwd,
+				...(input?.model !== undefined ? { model: input.model } : {}),
+				...(input?.connection !== undefined ? { connection: input.connection } : {}),
+				workspace: emptyWorkspaceSnapshot(cwd),
+				...(initialEntries !== undefined ? { initialEntries } : {}),
+			});
+			return finishCreate(next, cwd);
 		},
 		append(turn: TurnInput) {
 			if (!state) throw new Error("session.append: no current session");
@@ -347,6 +413,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		},
 		resume(sessionId) {
 			if (state && state.meta.id === sessionId) return presented(state.meta);
+			fenceBackgroundClose(sessionId);
 			// Open the target before touching the current session: resumeSessionState
 			// reads the target's meta.json and can throw (unsupported format version,
 			// unreadable entries, missing files). Closing the prior session first would
@@ -357,7 +424,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state) {
 				const prior = state;
 				emitPark(prior.meta.id, "resume_other", prior.meta);
-				void prior.writer.close();
+				closeInBackground(prior);
 			}
 			context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
 			state = resumed.state;
@@ -390,6 +457,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				parentTurnId,
 				...(cwd !== undefined ? { cwd } : {}),
 				beforeClose: () => emitPark(prior.meta.id, "fork", prior.meta),
+				closeParent: closeInBackground,
 			});
 			state = next;
 			binding = null;
@@ -413,7 +481,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state) {
 				const prior = state;
 				emitPark(prior.meta.id, "fork", prior.meta);
-				void prior.writer.close();
+				closeInBackground(prior);
 			}
 			state = next;
 			binding = null;
@@ -451,12 +519,13 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// without changing resume's semantics. Same open-before-close ordering
 			// as resume() above and for the same reason.
 			if (state?.meta.id === sessionId) return presented(state.meta);
+			fenceBackgroundClose(sessionId);
 			const resumed = resumeSessionState(sessionId);
 			const leafTurnId = resolveLeafOnOpen(resumed);
 			if (state) {
 				const prior = state;
 				emitPark(prior.meta.id, "switch_branch", prior.meta);
-				void prior.writer.close();
+				closeInBackground(prior);
 			}
 			context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
 			state = resumed.state;
@@ -537,6 +606,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state?.meta.id === id) {
 				throw new Error("session.deleteSession: refusing to delete the currently open session; close() first");
 			}
+			fenceBackgroundClose(id);
 			const options: DeleteSessionOptions = opts ?? {};
 			// Its resumable Copilot conversation (bt-10) goes with it, records and all.
 			noteSessionDeleted(id);

@@ -7,7 +7,9 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import {
 	atomicWrite,
+	atomicWriteAsync,
 	createSession as engineCreateSession,
+	createSessionAsync as engineCreateSessionAsync,
 	resumeSession as engineResumeSession,
 	findSessionDir,
 	openSession,
@@ -18,6 +20,7 @@ import {
 	SESSION_FILE_MODE,
 	type SessionTreeNode,
 	sessionPaths,
+	sessionPathsAsync,
 	UnreadableSessionError,
 } from "../../engine/session.js";
 import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
@@ -31,6 +34,7 @@ import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
+import { initialThinkingLevelEntry } from "./thinking-route.js";
 
 /**
  * Wraps engine/session.ts so the session domain can track the single in-memory
@@ -54,7 +58,7 @@ export function newTurnId(): string {
 	return uuidv7();
 }
 
-export function startSession(input: {
+interface StartSessionInput {
 	cwd: string;
 	model?: string | null;
 	connection?: string | null;
@@ -63,8 +67,20 @@ export function startSession(input: {
 	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;
 	parentTurnId?: string;
-}): SessionManagerState {
-	const { meta, writer } = engineCreateSession({
+}
+
+export function buildInitialThinkingEntries(
+	thinkingLevel: { level: string; effectiveLevel?: string } | undefined,
+): ReadonlyArray<SessionEntry> | undefined {
+	if (thinkingLevel === undefined) return undefined;
+	const input = initialThinkingLevelEntry(thinkingLevel.level, thinkingLevel.effectiveLevel);
+	const entry = { ...input, turnId: newTurnId(), timestamp: new Date().toISOString() } as SessionEntry;
+	if (!isSessionEntry(entry)) throw new Error(`session.create: invalid ${String(input.kind)} entry`);
+	return [entry];
+}
+
+function engineCreateInput(input: StartSessionInput) {
+	return {
 		cwd: input.cwd,
 		model: input.model ?? null,
 		connection: input.connection ?? null,
@@ -73,7 +89,16 @@ export function startSession(input: {
 		...(input.initialTree !== undefined ? { initialTree: input.initialTree } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),
 		...(input.parentTurnId !== undefined ? { parentTurnId: input.parentTurnId } : {}),
-	});
+	};
+}
+
+export function startSession(input: StartSessionInput): SessionManagerState {
+	const { meta, writer } = engineCreateSession(engineCreateInput(input));
+	return { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
+}
+
+export async function startSessionAsync(input: StartSessionInput): Promise<SessionManagerState> {
+	const { meta, writer } = await engineCreateSessionAsync(engineCreateInput(input));
 	return { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
 }
 
@@ -98,6 +123,13 @@ export function persistSessionMeta(state: SessionManagerState): void {
 	// A fenced writer lost the session to a forced release (#439); its meta is no longer ours to write.
 	if (stateRootRemoved() || state.writer.fenced) return;
 	atomicWrite(sessionPaths(state.meta).meta, JSON.stringify(state.meta, null, 2), SESSION_FILE_MODE);
+}
+
+export async function persistSessionMetaAsync(state: SessionManagerState): Promise<void> {
+	if (stateRootRemoved() || state.writer.fenced) return;
+	const paths = await sessionPathsAsync(state.meta);
+	if (stateRootRemoved() || state.writer.fenced) return;
+	await atomicWriteAsync(paths.meta, JSON.stringify(state.meta, null, 2), SESSION_FILE_MODE);
 }
 
 export function resumeSessionState(sessionId: string): {

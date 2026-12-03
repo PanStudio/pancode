@@ -144,7 +144,8 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	const startNewSession = async (): Promise<void> => {
-		if (!deps.onNewSession) {
+		const createNew = deps.onNewSessionAsync ?? deps.onNewSession;
+		if (!createNew) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
 			return;
 		}
@@ -156,7 +157,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 		const settlement = settleChatBeforeSessionSwitch(deps.chat);
 		if (settlement) await settlement;
 		unsent.push(...deps.chat.clearQueuedFollowUps());
-		deps.onNewSession();
+		await createNew();
 		presentation.resetForNewSession();
 		exitSummary.sessionChanged();
 		resetTranscript();

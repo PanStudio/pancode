@@ -441,7 +441,7 @@ function runWorkspaceScope(
 	let snap: WorkspaceSnapshot | null;
 	if (workspace?.hasSession()) {
 		snap = workspace.getSnapshot();
-		if (!snap) {
+		if (!snap || snap.pending === true) {
 			snap = workspace.probeWorkspace();
 			workspace.saveSnapshot(snap);
 		}
