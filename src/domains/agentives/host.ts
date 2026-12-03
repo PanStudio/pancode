@@ -255,6 +255,7 @@ async function streamSubmissionDiffDigest(
 			"--full-index",
 			"--no-color",
 			"--no-ext-diff",
+			"--no-textconv",
 			"--src-prefix=a/",
 			"--dst-prefix=b/",
 			`${base}..${commit}`,
@@ -265,6 +266,8 @@ async function streamSubmissionDiffDigest(
 			env: dropHostTerminalEnv(withoutRepositoryEnv()),
 		},
 	);
+	const { stdout, stderr: stderrStream } = child;
+	if (stdout === null || stderrStream === null) throw new Error("git diff stdio unavailable");
 	const digester = createSubmissionDiffDigester();
 	let tail = "";
 	let stderr = "";
@@ -273,14 +276,18 @@ async function streamSubmissionDiffDigest(
 		timedOut = true;
 		child.kill("SIGKILL");
 	}, 30_000);
-	child.stdout?.setEncoding("latin1");
-	child.stderr?.setEncoding("utf8");
-	child.stdout?.on("data", (chunk: string) => {
-		const lines = (tail + chunk).split("\n");
-		tail = lines.pop() ?? "";
-		for (const line of lines) digester.pushLine(line);
+	stdout.setEncoding("latin1");
+	stderrStream.setEncoding("utf8");
+	stdout.on("data", (chunk: string) => {
+		let start = 0;
+		for (let nl = chunk.indexOf("\n"); nl !== -1; nl = chunk.indexOf("\n", start)) {
+			digester.pushLine(tail + chunk.slice(start, nl));
+			tail = "";
+			start = nl + 1;
+		}
+		tail += chunk.slice(start);
 	});
-	child.stderr?.on("data", (chunk: string) => {
+	stderrStream.on("data", (chunk: string) => {
 		if (stderr.length < 4096) stderr += chunk;
 	});
 	try {

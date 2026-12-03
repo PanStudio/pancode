@@ -517,7 +517,7 @@ async function releaseCompeteWorktrees(
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index && worktree.member === winnerAtFinalization.member) continue;
 				try {
-					removeCandidateWorktree(ownership, worktree, true);
+					await removeCandidateWorktree(ownership, worktree, true);
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -1383,7 +1383,7 @@ export async function runApplyWinner(
 	}
 	try {
 		const cleanupOwnership = markCompeteGroupCleanupReady(ownership);
-		cleanupCompeteGroup(cleanupOwnership);
+		await cleanupCompeteGroup(cleanupOwnership);
 	} catch (err) {
 		return {
 			kind: "error",

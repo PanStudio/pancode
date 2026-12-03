@@ -561,9 +561,9 @@ describe("fleet lifecycle boundary", () => {
 		writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 		const current = loadCompeteGroup(root, "naming-group");
 		if (current === null) throw new Error("current compete ownership was not accepted");
-		removeCandidateWorktree(current, candidate, true);
+		await removeCandidateWorktree(current, candidate, true);
 		strictEqual(git(root, "branch", "--list", candidate.branch), "");
-		cleanupCompeteGroup(markCompeteGroupCleanupReady(current));
+		await cleanupCompeteGroup(markCompeteGroupCleanupReady(current));
 	});
 
 	it("invalidates recorded eligibility when any connection fact changes", async () => {
