@@ -666,6 +666,7 @@ describe("ask_user tool", () => {
 		let leaf: string | null = null;
 		const session = {
 			current: () => ({ id: "xr5-session", cwd: scratch.dir, cwdHash: "xr5-repo" }),
+			pendingCreate: () => null,
 			tree: () => ({ leafId: leaf }),
 			leafId: () => leaf,
 			append(turn: TurnInput) {

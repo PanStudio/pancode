@@ -3,12 +3,10 @@
 import path from "node:path";
 import { resolvePathBoundary } from "../../core/path-boundary.js";
 import { canonicalizeExistingPath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
-import type { YoloScriptSandboxState } from "../../core/sandbox/main-session.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { ActionClass, Classification, ClassifierCall } from "./action-classifier.js";
 import { classify } from "./action-classifier.js";
 import type { DamageControlMatch, DamageControlRule } from "./damage-control.js";
-import type { GitHookDriftGuard } from "./hook-drift.js";
 import type { FlowRestrictionSet, InformationFlowPolicy } from "./information-flow.js";
 import { flowRestrictionsForCall } from "./information-flow.js";
 import { evaluatePathPolicy } from "./path-policy.js";
@@ -113,8 +111,7 @@ export interface SafetyPolicyDecision {
 	 * (`src/core/sandbox/main-session.ts`), which may write only the canonical
 	 * workspace, these scratch roots, the package caches and the repository's
 	 * git dirs: a contained bash or run_script call of the operator's session
-	 * at default, or a script under the operator's yolo with
-	 * `safety.sandbox: required` (#419). `readOnly` marks a call of a read-only
+	 * at default or contained yolo. `readOnly` marks a call of a read-only
 	 * main session, which runs in the read-only sandbox instead and writes
 	 * nothing the operator owns.
 	 */
@@ -152,10 +149,10 @@ export interface SafetyPolicyMetadata {
 }
 
 /**
- * The operator's yolo (#407, #419). With a scope the engine judges a call the
+ * The operator's unconfined yolo (#407, #419). With a scope the engine judges a call the
  * skip-permissions way: only the yolo floor, operator-authored rules and the
- * run's ceilings (write roots, a required sandbox the host lacks) block, and
- * nothing asks. Admission passes it for a call the operator's session
+ * run's ceilings (write roots, an invalid approved policy) block, nothing
+ * asks, and nothing runs sandboxed. Admission passes it for a call the operator's session
  * registry makes at yolo, which includes the turns that scheduled `main` jobs
  * and `main_turn` deliveries run in that session, and for a worker whose
  * permit inherited the operator's yolo. A worker grant and a scheduled
@@ -168,19 +165,6 @@ export interface OperatorYoloScope {
 	scratchRoots: ReadonlyArray<string>;
 	/** True when a dispatched worker inherits yolo; keeps protected startup paths hard-denied. */
 	worker?: boolean;
-	/**
-	 * How a command runs on this host under the operator's yolo; absent reads
-	 * as `unsandboxed`. `sandboxed` and `refused` come from `safety.sandbox:
-	 * required` and cover every command the default contains plus every script.
-	 */
-	scriptSandbox?: YoloScriptSandboxState;
-	/**
-	 * The main session's git hook drift guard. Under a required sandbox an
-	 * outward git or gh line leaves it only while no hook file or executable
-	 * git config value changed since the operator's baseline: git would run
-	 * them outside, with the credentials the line keeps.
-	 */
-	hookDrift?: Pick<GitHookDriftGuard, "check">;
 }
 
 /**

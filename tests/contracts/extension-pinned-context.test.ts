@@ -108,6 +108,7 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 	let turns = 0;
 	const session = {
 		current: () => current,
+		pendingCreate: () => null,
 		create: (input?: { cwd?: string }) => {
 			current = {
 				id: "pinned-context",

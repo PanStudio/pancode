@@ -317,12 +317,16 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	[ToolNames.Tasks]: {
 		objective: "Declare and track the session task board with completion claims and separate validation evidence.",
 		discoveryHint:
-			"For three or more authorized steps: plan them here, reuse rows, and mark done only finished work, naming unrun checks.",
+			"3+ authorized steps or any dispatch: start a step; mark done when checked, one per response. Add or drop steps.",
 		examples: [
 			{ goal: "Inspect the existing session task board without changing it", args: { action: "list" }, startup: true },
 			{
 				goal: "Plan authorized work before edits when no board exists",
-				args: { action: "plan", title: "Implement the requested change", tasks: ["Inspect", "Implement", "Verify"] },
+				args: {
+					action: "plan",
+					title: "Fix retries",
+					tasks: ["Reproduce the timeout", "Test the fix", "Check the CLI example"],
+				},
 			},
 		],
 		uiLabel: "Tasks",
@@ -334,11 +338,11 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			followUpHint: 'Use the advertised tasks route with action="list" to re-read the board.',
 		},
 		promptHint:
-			"For an operator handoff, pick the intended uN before work and use its linked tN; CLI hand alone does not pick it. " +
-			"Leave unrelated inbox tasks alone. Before claiming completion, confirm from the state a successful tasks call returned (list only when you hold none) that the linked board row is completed " +
-			"and the durable operator task is done with the same session/board link; report the IDs and actual state. " +
-			'For 3+ authorized steps without a board, use action="plan" before edits through the advertised tasks route; add steps to an existing board to preserve pickup links. ' +
-			"Start work; done needs a note describing the work and any failed or unrun checks. Verification receipts record observed checks separately. " +
+			"For an operator handoff, pick the intended uN before work, no others; CLI hand alone does not pick it. " +
+			"Report its linked tN completed and uN done only after confirming both states and the same session/board link in the returned board. " +
+			"For 3+ authorized steps or any dispatch, plan before work if no board exists. Start one checkable row; " +
+			"mark it done as soon as you check the result, at most one done per response. Name failed or unrun checks; only receipts prove checks. " +
+			"Read the returned board; add missing steps, drop moot ones. Use list when state is missing or stale. " +
 			"Plans/reminders grant no scope: block proposal-only implementation pending explicit operator go-ahead, or drop it. " +
 			"Skill-install choices do not authorize implementation.",
 	},
