@@ -79,8 +79,8 @@ export const COORDINATOR_DISPATCH_ARGUMENTS = {
 export function coordinatorDispatchParameters() {
 	const intent = Type.Object({
 		// No description: intent renders twice here and every request resends it.
-		// The Scout absolute-checkout form is taught on demand by the admission
-		// refusals for an outside read root (scout-workspace.ts, intent.ts) (#433).
+		// An absolute outside read root and the Scout's outside cwd are taught on demand by the admission
+		// refusals that meet an absolute path (OUTSIDE_READ_FORMS) (#433).
 		read_roots: Type.Optional(Type.Array(Type.String())),
 		write_roots: Type.Optional(Type.Array(Type.String())),
 		expected_outputs: Type.Optional(Type.Array(Type.String())),

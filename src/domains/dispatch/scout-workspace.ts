@@ -8,6 +8,7 @@ import { isSameOrDescendant, relativePathEscapes } from "../../core/path-contain
 import { repositoryIdentity, repositoryRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
 import { HOME_SECRET_RELATIVE_PATHS, workerSecretPaths } from "../../lib/secrets/secret-paths.js";
+import { OUTSIDE_READ_FORMS } from "./path-scope.js";
 
 const SYSTEM_TREES = ["/proc", "/sys", "/dev", "/run", "/etc"];
 /** Names of credential stores a directory tree may hold anywhere (`.ssh`, `.gnupg`, `.aws`, ...). */
@@ -121,7 +122,12 @@ function grantedReadRoots(
 	return { ok: true, cwd, intent: { ...raw, read_roots: readRoots }, extraReadRoots: [...new Set(roots)] };
 }
 
-/** Keep external inspection in one read-only worker workspace pending consent (#433). */
+/**
+ * Where a task works and which outside directories it reads (#433). Absolute `intent.read_roots` never move a worker:
+ * it reads them beside its workspace. Only a read-only Scout takes a `cwd` outside the workspace, which is then its
+ * whole workspace pending the operator's consent. A Scout that a read root moved could not read the workspace it was
+ * asked to trace findings into (323).
+ */
 export function scoutReadWorkspace(input: {
 	agentId: string;
 	readOnlyScout: boolean;
@@ -142,13 +148,12 @@ export function scoutReadWorkspace(input: {
 	const outsideCwd = relativePathEscapes(relative);
 	if (absolute.length === 0 && !outsideCwd) return { ok: true, cwd: requested, intent: raw };
 	const refuse = (reason: string, message: string) => ({ ok: false as const, reason, message: `${reason}: ${message}` });
-	if (!input.readOnlyScout) {
-		if (!outsideCwd && isRecord(raw)) return grantedReadRoots(raw, absolute, requested, workspace, refuse);
+	if (!outsideCwd && isRecord(raw)) return grantedReadRoots(raw, absolute, requested, workspace, refuse);
+	if (!input.readOnlyScout)
 		return refuse(
 			"intent_path_absolute",
-			'For an outside checkout, dispatch agent "scout" with one absolute directory in intent.read_roots and no write_roots, expected_outputs or verification; the host asks the operator once per run and headless runs refuse that task. Write roots and outputs must remain repository-relative.',
+			`${OUTSIDE_READ_FORMS} Write roots and outputs must remain repository-relative.`,
 		);
-	}
 	if (!isRecord(raw))
 		return refuse("intent_path_malformed", "An outside Scout workspace requires typed read-only intent.");
 	if (
@@ -162,45 +167,15 @@ export function scoutReadWorkspace(input: {
 			"An external Scout cannot declare writes, outputs, verification, or a task worktree.",
 		);
 	}
-	if (absolute.some((root) => Buffer.byteLength(root.trim(), "utf8") > 512 || root.includes("\\"))) {
-		return refuse("intent_path_malformed", "External read roots must be POSIX directory paths within the 512-byte cap.");
-	}
-	// A Scout that keeps a cwd in the workspace, or names outside directories that do not nest in one root, stays in
-	// the workspace and reads them beside it, as any worker does. The pilot's Scouts, each placed in its one root,
-	// could not read the workspace they were asked to trace findings into (323).
-	const [first, ...rest] = absolute.map((root) => physicalOrSelf(root.trim()));
-	if (!outsideCwd && (input.cwd !== undefined || rest.some((root) => !isSameOrDescendant(root, first ?? root))))
-		return grantedReadRoots(raw, absolute, requested, workspace, refuse);
+	let root: string;
 	try {
-		const firstAbsolute = absolute[0];
-		const root = realpathSync(input.cwd === undefined && firstAbsolute !== undefined ? firstAbsolute.trim() : requested);
-		if (!statSync(root).isDirectory())
-			return refuse(
-				"external_read_root_invalid",
-				"The external read root in intent.read_roots must be one existing directory (not a file path); name specific files under it in intent.relevant_paths or task text.",
-			);
-		const rebase = (value: unknown): unknown => {
-			if (!Array.isArray(value)) return value;
-			return value.map((entry: unknown) => {
-				if (typeof entry !== "string" || !path.isAbsolute(entry.trim())) return entry;
-				const physical = realpathSync(entry.trim());
-				const rel = path.relative(root, physical);
-				if (relativePathEscapes(rel))
-					throw new Error(
-						"Use one external directory in intent.read_roots per Scout task; all declared paths must stay inside that directory.",
-					);
-				return rel === "" ? "." : `${rel.split(path.sep).join("/")}${statSync(physical).isDirectory() ? "/" : ""}`;
-			});
-		};
-		return {
-			ok: true,
-			cwd: root,
-			externalReadRoot: root,
-			intent: { ...raw, read_roots: rebase(raw.read_roots), relevant_paths: rebase(raw.relevant_paths) },
-		};
-	} catch (error) {
-		return refuse("external_read_root_invalid", error instanceof Error ? error.message : String(error));
+		root = realpathSync(requested);
+		if (!statSync(root).isDirectory()) throw new Error("not a directory");
+	} catch {
+		return refuse("external_read_root_invalid", `A Scout's outside cwd ${requested} must be an existing directory.`);
 	}
+	const granted = grantedReadRoots(raw, absolute, root, root, refuse);
+	return granted.ok ? { ...granted, externalReadRoot: root } : granted;
 }
 
 const DECLARED_PATH_FIELDS = ["read_roots", "write_roots", "relevant_paths", "expected_outputs"] as const;

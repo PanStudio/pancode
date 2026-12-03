@@ -209,11 +209,12 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 			},
 			getAgentSpecs: () => context.getContract("agents")?.listSpecs() ?? [],
 		});
-		const scout = { agent: "scout", mode: "parallel", intent: { read_roots: [`${link}/`] } };
+		// Only cwd places a Scout in an outside checkout; an absolute read root would be read beside the workspace.
+		const scout = { agent: "scout", mode: "parallel", cwd: link, intent: { read_roots: ["."] } };
 		const writing = tool.prepareAdmissionArguments?.({
 			...scout,
 			task: "Inspect and fix the sibling checkout.",
-			intent: { read_roots: [`${link}/`], write_roots: ["src/"] },
+			intent: { read_roots: ["."], write_roots: ["src/"] },
 		});
 		const refused = writing === undefined ? null : await tool.run(writing);
 		equal(refused?.kind, "error", JSON.stringify(refused));

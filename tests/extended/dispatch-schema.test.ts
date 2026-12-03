@@ -59,7 +59,7 @@ function modeEnum(schema: unknown): string[] {
 }
 
 describe("dispatch schema composition", () => {
-	it("grants absolute intent.read_roots as read-only extra roots, to a Scout that stays in the workspace too, and still refuses an outside cwd", () => {
+	it("grants absolute intent.read_roots as read-only extra roots, to a Scout too, and refuses an outside cwd to every other agent", () => {
 		const base = mkdtempSync(join(tmpdir(), "pancode-read-roots-"));
 		try {
 			const workspace = join(base, "repo");
@@ -88,11 +88,8 @@ describe("dispatch schema composition", () => {
 			assert.ok(spec?.readableRoots.includes(realpathSync(outside)));
 			assert.ok(spec?.readOnlyPaths.includes(realpathSync(outside)));
 			assert.ok(!spec?.writableRoots.includes(realpathSync(outside)));
-			// A Scout is placed in its one outside root; with a cwd it keeps, or roots that do not nest, it stays in the
-			// workspace and reads them beside it (323).
-			const other = join(base, "notes");
-			mkdirSync(other);
-			const real = [outside, other].map((root) => realpathSync(root));
+			// A read root never moves a Scout: it stays in the workspace and reads the directory beside it. Only a cwd
+			// places it in an outside checkout, where a further outside directory is still a read root (323).
 			const scout = (cwd: string | undefined, ...read_roots: string[]) => {
 				const placed = scoutReadWorkspace({
 					agentId: "scout",
@@ -104,11 +101,11 @@ describe("dispatch schema composition", () => {
 					...(cwd !== undefined ? { cwd } : {}),
 				});
 				assert.ok(placed.ok);
-				return [placed.externalReadRoot, placed.extraReadRoots];
+				return [placed.cwd, placed.externalReadRoot, placed.extraReadRoots];
 			};
-			assert.deepEqual(scout(undefined, outside), [real[0], undefined]);
-			assert.deepEqual(scout(undefined, outside, other), [undefined, real]);
-			assert.deepEqual(scout(".", outside), [undefined, [real[0]]]);
+			const real = realpathSync(outside);
+			assert.deepEqual(scout(undefined, outside), [workspace, undefined, [real]]);
+			assert.deepEqual(scout(outside, workspace), [real, real, [realpathSync(workspace)]]);
 			for (const refused of [
 				{ intent: { read_roots: [join(base, "missing")] } },
 				{ intent: { read_roots: [workspace] } },

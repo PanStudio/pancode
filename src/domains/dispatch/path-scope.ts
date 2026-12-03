@@ -110,16 +110,17 @@ export interface InferredScopeParentTokenNotice {
 
 export type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope_path_malformed";
 
+/** How a task reaches a directory outside the workspace; the refusals that meet an absolute path teach it (#433). */
+export const OUTSIDE_READ_FORMS =
+	'To read a directory outside the workspace, name its absolute path in that task\'s intent.read_roots; to work inside an outside checkout, dispatch agent "scout" with cwd set to it. The host asks the operator once per run, and a headless run refuses that task while its independent siblings continue.';
+
 export class DispatchPathScopeInferenceError extends Error {
 	readonly code: DispatchPathScopeInferenceErrorCode;
 	readonly source: "task" | "briefing";
 	readonly token: string;
 
 	constructor(code: DispatchPathScopeInferenceErrorCode, source: "task" | "briefing", token: string, detail: string) {
-		const hint =
-			code === "scope_path_absolute"
-				? " (for an outside directory, put that single absolute directory in intent.read_roots with no write_roots, expected_outputs or verification on Scout)"
-				: "";
+		const hint = code === "scope_path_absolute" ? `. ${OUTSIDE_READ_FORMS}` : "";
 		super(`${code}: ${source} contains ${detail} '${token}'; declare intent explicitly${hint}`);
 		this.name = "DispatchPathScopeInferenceError";
 		this.code = code;
