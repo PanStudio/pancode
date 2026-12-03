@@ -91,10 +91,7 @@ export interface DispatchBoardRow {
 	validationFailure?: string;
 	/** A completed review's failing checks, so the row reads as a review that found issues, not a failed run. */
 	reviewFindings?: number;
-	/** Succeeded conforming checker/reviewer verdict; failing checks are findings/caveats, never a failed run (item 237). */
-	checkerVerdict?: true;
-	/** Caveat when a succeeded checker passed while one of its own checks failed (item 237). */
-	checkerCaveat?: string;
+	checkerVerdict?: true | string;
 	/** How the settled run finished beside its outcome, for the caveat the worker card shows too. */
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	/** Read back from the run ledger because it settled before this PanCode process started (J2-F16). */

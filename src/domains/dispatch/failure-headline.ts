@@ -248,35 +248,31 @@ export function reviewFindingsWords(found: number): string {
 	return `review found ${found} ${found === 1 ? "issue" : "issues"}`;
 }
 
+const isCheckerExempt = (result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">): boolean =>
+	result.checkerVerdict !== undefined || result.reviewFindings !== undefined;
+
 /** A run's trust record less a succeeded checker's failed validationGrounding, which is a finding or caveat, never a failed run. */
 export function trustBesideReviewVerdict(
 	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "checkerVerdict">,
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (
-		result.trust === undefined ||
-		(result.checkerVerdict !== true && result.reviewFindings === undefined) ||
-		result.trust.validationGrounding.state !== "failed"
-	) {
+	if (result.trust === undefined || !isCheckerExempt(result) || result.trust.validationGrounding.state !== "failed") {
 		return result.trust;
 	}
 	const { validationGrounding: _verdict, ...rest } = result.trust;
 	return rest;
 }
 
-/** Projected `TrustSummaryProjection` equivalent of `trustBesideReviewVerdict` for board/card/exit surfaces (item 237). */
+/** Projected `TrustSummaryProjection` equivalent of `trustBesideReviewVerdict`, graded via `trustVerdictOf`. */
 export function trustSummaryBesideReviewVerdict<T extends Pick<TrustSummaryProjection, "verdict" | "axes">>(
 	trust: T,
-	result: { checkerVerdict?: true; reviewFindings?: number },
+	result: Pick<RunResultSummary, "checkerVerdict" | "reviewFindings">,
 ): T {
-	if (
-		(result.checkerVerdict !== true && result.reviewFindings === undefined) ||
-		trust.axes.validationGrounding !== "failed"
-	) {
-		return trust;
-	}
+	if (!isCheckerExempt(result) || trust.axes.validationGrounding !== "failed") return trust;
 	const axes = { ...trust.axes, validationGrounding: "absent" };
-	const anyFailed = Object.values(axes).includes("failed");
-	return { ...trust, axes, verdict: anyFailed ? "compromised" : "unverified" };
+	const partial = Object.fromEntries(
+		Object.entries(axes).map(([axis, state]) => [axis, { state }]),
+	) as Partial<CanonicalTrustStatus>;
+	return { ...trust, axes, verdict: trustVerdictOf(partial).verdict };
 }
 
 /**

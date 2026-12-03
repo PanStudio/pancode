@@ -780,18 +780,17 @@ export function dispatchDetails(
 			const view = finishedRun(receipt);
 			const trustStatus = finishedRunTrustStatus(view, PRODUCER_INTEGRITY);
 			const helperResult = runHelperResult(view, PRODUCER_INTEGRITY);
-			const found = reviewFindingCount(trustStatus, view);
 			const checkerVerdict = isSucceededCheckerVerdict({
 				outcome: receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"),
+				executionRole: view.facts.executionRole,
 				contract: receipt.quality?.resultContract?.conformance,
 				contractSourceId: receipt.quality?.resultContract?.sourceId,
-				hostRejected:
-					("authority" in trustStatus.validationGrounding &&
-						trustStatus.validationGrounding.authority.id === "host-verification") ||
-					receipt.hostVerification?.status === "rejected",
+				grounding: trustStatus.validationGrounding,
+				hostStatus: receipt.hostVerification?.status,
 				text: receipt.output?.state === "final" ? receipt.output.text : null,
 				refusedCalls: (view.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0),
 			});
+			const found = reviewFindingCount(trustStatus, view, checkerVerdict);
 			return {
 				...(helperResult !== null ? { helperResult } : {}),
 				runId: receipt.runId,

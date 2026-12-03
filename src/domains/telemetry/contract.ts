@@ -80,10 +80,7 @@ export interface TelemetryRunSummary {
 	validationFailure?: string;
 	/** A completed review's failing checks: what it found, which no surface reads as a failed run. */
 	reviewFindings?: number;
-	/** Succeeded conforming checker/reviewer verdict; failing checks are findings/caveats, never a failed run (item 237). */
-	checkerVerdict?: true;
-	/** Caveat when a succeeded checker passed while one of its own checks failed (item 237). */
-	checkerCaveat?: string;
+	checkerVerdict?: true | string;
 	/** How a settled run finished beside its outcome: the facts every surface reads the same caveat from. */
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	rerouteCount?: number;
@@ -129,8 +126,7 @@ export interface TelemetryRunReaders {
 		contract?: string;
 		validationFailure?: string;
 		reviewFindings?: number;
-		checkerVerdict?: true;
-		checkerCaveat?: string;
+		checkerVerdict?: true | string;
 		toolCalls?: number;
 		refusedCalls?: number;
 		guardedCalls?: number;

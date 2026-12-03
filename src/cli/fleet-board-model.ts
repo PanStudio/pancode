@@ -556,7 +556,7 @@ function runRecordView(runId: string, stateDir: string): RunRecordView | null {
 		integrity: integrityInput(integrity?.state),
 		// A succeeded checker's failing check is a finding/caveat, not a failed check of its own work.
 		validationState:
-			(facts.checkerVerdict === true || facts.reviewFindings !== undefined) &&
+			(facts.checkerVerdict !== undefined || facts.reviewFindings !== undefined) &&
 			facts.trust?.validationGrounding.state === "failed"
 				? "none"
 				: validationInput(facts.trust?.validationGrounding.state),
@@ -566,8 +566,8 @@ function runRecordView(runId: string, stateDir: string): RunRecordView | null {
 		...(facts.trust !== undefined
 			? facts.reviewFindings !== undefined
 				? { validation: reviewFindingsWords(facts.reviewFindings) }
-				: facts.checkerCaveat !== undefined
-					? { validation: facts.checkerCaveat }
+				: typeof facts.checkerVerdict === "string"
+					? { validation: facts.checkerVerdict }
 					: { verdict: trustVerdictWord(facts.trust), validation: validationClause(facts.trust) }
 			: {}),
 		...(facts.failureMessage !== undefined ? { failure: facts.failureMessage } : {}),

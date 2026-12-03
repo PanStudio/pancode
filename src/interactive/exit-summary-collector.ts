@@ -514,7 +514,11 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		const caveat = settledRunCaveat(record);
 		// A succeeded checker's verdict/caveat is what it found, not a failed validation of the checker (settledRunCaveat agrees).
 		const review =
-			record.reviewFindings !== undefined ? reviewFindingsWords(record.reviewFindings) : (record.checkerCaveat ?? null);
+			record.reviewFindings !== undefined
+				? reviewFindingsWords(record.reviewFindings)
+				: typeof record.checkerVerdict === "string"
+					? record.checkerVerdict
+					: null;
 		const trust =
 			record.trust && review === null ? trustSummaryBesideReviewVerdict(summarizeTrustStatus(record.trust), record) : null;
 		const recordFailure = trust === null ? null : trustFailureWords(trust);

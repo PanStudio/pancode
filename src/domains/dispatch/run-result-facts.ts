@@ -92,15 +92,10 @@ export interface RunResultSummary {
 	 */
 	reviewFindings?: number;
 	/**
-	 * True when a succeeded run returned a conforming `review-verdict` or `verifier-report` without a host-verification
-	 * rejection or unrun verifier check (item 237): failing checks it observed are findings/caveats, never a failed run.
+	 * Succeeded conforming `review-verdict` or `verifier-report` on a non-builder role: `true`, or the caveat wording
+	 * when the verdict passed while its own check failed.
 	 */
-	checkerVerdict?: true;
-	/**
-	 * Caveat for a succeeded checker whose verdict passed while one of its own checks failed (item 237):
-	 * `"review passed, but its own <check> failed"`. Absent for fail verdicts (where the failing check is the finding).
-	 */
-	checkerCaveat?: string;
+	checkerVerdict?: true | string;
 	/**
 	 * The PanCode task worktree the run worked in, and whether it is still on disk when the result is read: a cancelled or
 	 * no-work run's worktree with nothing in it is removed at settlement, one holding changes is kept on its branch.
@@ -141,16 +136,24 @@ function contractKindOf(sourceId: string | undefined): RunPresentedResultContrac
 
 type SettledRun = RunTelemetryV1 & { settled: NonNullable<RunTelemetryV1["settled"]> };
 
-/** Single predicate for whether a settled run is a succeeded conforming checker/reviewer verdict (item 237). */
+/** Single predicate for whether a settled run is a succeeded conforming checker/reviewer verdict. */
 export function isSucceededCheckerVerdict(input: {
 	outcome: string;
+	executionRole: string | undefined;
 	contract: RunResultContract | undefined;
 	contractSourceId: string | undefined;
-	hostRejected: boolean;
+	grounding: CanonicalTrustStatus["validationGrounding"];
+	hostStatus: string | undefined;
 	text: string | null | undefined;
 	refusedCalls: number;
 }): boolean {
-	if (input.outcome !== "succeeded" || input.contract !== "pass" || input.hostRejected) return false;
+	if (input.outcome !== "succeeded" || input.executionRole === "builder" || input.contract !== "pass") return false;
+	if (
+		input.hostStatus === "rejected" ||
+		("authority" in input.grounding && input.grounding.authority.id === "host-verification")
+	) {
+		return false;
+	}
 	const kind = contractKindOf(input.contractSourceId);
 	if (kind !== "review-verdict" && kind !== "verifier-report") return false;
 	return (
@@ -210,20 +213,22 @@ function runResultFactsOf(record: RunTelemetryV1 | null, gates: ReadonlyArray<Ga
 	const guardedCalls = Math.min(refusedCalls, settled.guardBlockedAttempts?.length ?? 0);
 	const trust = readRunTrust(record, gates).trust;
 	const grounding = trust.validationGrounding;
-	const found =
-		settled.outcome === "succeeded" && grounding.state === "failed" && grounding.authority.id !== "host-verification"
-			? reviewFindings(quality?.resultContract?.sourceId, text ?? null, { refusedCalls })?.length
-			: undefined;
 	const checkerVerdict = isSucceededCheckerVerdict({
 		outcome: settled.outcome,
+		executionRole: settled.executionRole,
 		contract,
 		contractSourceId: quality?.resultContract?.sourceId,
-		hostRejected:
-			("authority" in grounding && grounding.authority.id === "host-verification") ||
-			settled.hostVerification?.status === "rejected",
+		grounding,
+		hostStatus: settled.hostVerification?.status,
 		text,
 		refusedCalls,
 	});
+	const found =
+		settled.outcome === "succeeded" &&
+		grounding.state === "failed" &&
+		(grounding.authority.id === "result-quality" || checkerVerdict)
+			? reviewFindings(quality?.resultContract?.sourceId, text ?? null, { refusedCalls })?.length
+			: undefined;
 	return {
 		trust,
 		outcome: settled.outcome,
@@ -400,11 +405,11 @@ export function runResultReader(stateDir = pancodeStateDir()): (runId: string) =
 			const facts = runResultFactsOf(record, gates(runId));
 			if (facts === null) return { record, facts: null };
 			if (facts.checkerVerdict === true) {
-				const checkerCaveat =
+				const caveat =
 					facts.reviewFindings === undefined && facts.trust?.validationGrounding.state === "failed"
 						? checkerCaveatOf(runId, record, stateDir)
 						: undefined;
-				return { record, facts: checkerCaveat === undefined ? facts : { ...facts, checkerCaveat } };
+				return { record, facts: caveat === undefined ? facts : { ...facts, checkerVerdict: caveat } };
 			}
 			const validationFailure =
 				facts.reviewFindings === undefined ? validationFailureOf(runId, record, facts, stateDir) : null;
@@ -502,8 +507,8 @@ export function runResultWireFacts(runId: string, facts: RunResultFacts | null):
 		validation:
 			facts.reviewFindings !== undefined
 				? reviewFindingsWords(facts.reviewFindings)
-				: facts.checkerCaveat !== undefined
-					? facts.checkerCaveat
+				: typeof facts.checkerVerdict === "string"
+					? facts.checkerVerdict
 					: facts.trust
 						? validationClause(facts.trust)
 						: null,

@@ -235,7 +235,9 @@ export function trustCardLines(
 	const reason =
 		row.reviewFindings !== undefined
 			? reviewFindingsWords(row.reviewFindings)
-			: (row.checkerCaveat ?? row.validationFailure);
+			: typeof row.checkerVerdict === "string"
+				? row.checkerVerdict
+				: row.validationFailure;
 	const why =
 		reason === undefined
 			? []

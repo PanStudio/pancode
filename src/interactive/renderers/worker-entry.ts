@@ -435,9 +435,10 @@ function inspectQualityLines(entry: WorkerEntryState, width: number): string[] {
 	if (result === undefined || isPending(entry) || isStopping(result)) return [];
 	const grounding = result.trust?.validationGrounding;
 	if (grounding === undefined) return railLines("quality validation unknown", "body", width);
+	const checkerCaveat = typeof result.checkerVerdict === "string" ? result.checkerVerdict : undefined;
 	const why =
-		grounding.state === "failed" && (result.validationFailure ?? result.checkerCaveat) !== undefined
-			? `: ${result.validationFailure ?? result.checkerCaveat} ${GLYPH.sep} /view dispatch:${entry.runId}`
+		grounding.state === "failed" && (result.validationFailure ?? checkerCaveat) !== undefined
+			? `: ${result.validationFailure ?? checkerCaveat} ${GLYPH.sep} /view dispatch:${entry.runId}`
 			: "";
 	return railLines(`quality ${validationClause({ validationGrounding: grounding })}${why}`, "body", width);
 }
@@ -693,7 +694,7 @@ function validationOf(entry: WorkerEntryState): RunValidation {
 	const grounding = entry.result?.trust?.validationGrounding;
 	if (
 		grounding?.state === "failed" &&
-		(entry.result?.checkerVerdict === true || entry.result?.reviewFindings !== undefined)
+		(entry.result?.checkerVerdict !== undefined || entry.result?.reviewFindings !== undefined)
 	) {
 		return "none";
 	}
@@ -767,7 +768,11 @@ function runFactsOf(
 			reason: result.validationFailure === undefined ? caveat.words : `${caveat.words}: ${result.validationFailure}`,
 		};
 	const checkerNote =
-		result.reviewFindings !== undefined ? reviewFindingsWords(result.reviewFindings) : result.checkerCaveat;
+		result.reviewFindings !== undefined
+			? reviewFindingsWords(result.reviewFindings)
+			: typeof result.checkerVerdict === "string"
+				? result.checkerVerdict
+				: undefined;
 	if (checkerNote !== undefined) {
 		return {
 			...base,

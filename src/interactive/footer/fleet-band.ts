@@ -79,7 +79,7 @@ function isTerminal(row: DispatchBoardRow): boolean {
 function validationOf(row: DispatchBoardRow): RunValidation {
 	if (row.hostVerification === "rejected" || row.validationFailure !== undefined) return "failed";
 	if (
-		(row.checkerVerdict === true || row.reviewFindings !== undefined) &&
+		(row.checkerVerdict !== undefined || row.reviewFindings !== undefined) &&
 		row.trust?.axes.validationGrounding === "failed"
 	) {
 		return "none";
@@ -201,7 +201,12 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 		case "dead":
 			return { ...base, outcome: "failed", ...(reason === undefined ? {} : { reason }) };
 		case "completed": {
-			const note = row.reviewFindings !== undefined ? reviewFindingsWords(row.reviewFindings) : row.checkerCaveat;
+			const note =
+				row.reviewFindings !== undefined
+					? reviewFindingsWords(row.reviewFindings)
+					: typeof row.checkerVerdict === "string"
+						? row.checkerVerdict
+						: undefined;
 			return {
 				...base,
 				outcome: "succeeded",

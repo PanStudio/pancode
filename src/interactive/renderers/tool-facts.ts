@@ -262,7 +262,7 @@ function runFactsOf(run: unknown): RunFacts {
 		integrity: seal === "verified" ? "verified" : seal === "failed" ? "compromised" : "unverified",
 		// A succeeded checker's failing check is a finding/caveat, not a failed validation of the checker run.
 		validation:
-			(entry.checkerVerdict === true || typeof entry.reviewFindings === "number") && grounding === "failed"
+			(entry.checkerVerdict !== undefined || typeof entry.reviewFindings === "number") && grounding === "failed"
 				? "none"
 				: (RUN_VALIDATION[grounding] ?? "unknown"),
 	};
