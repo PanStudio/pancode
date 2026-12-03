@@ -10,14 +10,13 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { mcpCommandOutput } from "../../src/cli/mcp.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
+import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { WORKER_SANDBOX_SPEC_VERSION } from "../../src/core/sandbox/types.js";
 import { workerMcpNoNetworkNotice } from "../../src/core/sandbox/worker-policy.js";
 import { configureWorkerProcessSandbox, planSandboxedSpawn } from "../../src/core/sandbox/worker-process.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
-import type { AgentsContract } from "../../src/domains/agents/contract.js";
 import type { AgentRecipe } from "../../src/domains/agents/recipe.js";
 import { normalizeAgentSpec } from "../../src/domains/agents/spec.js";
 import { declaredScopeIntent } from "../../src/domains/dispatch/intent.js";
@@ -47,6 +46,7 @@ import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { resolveWorkerPermit, type WorkerMcpAttestation } from "../../src/domains/safety/worker-permit.js";
+import type { WorkerRunInput } from "../../src/engine/worker-run-types.js";
 import { startWorkerRun } from "../../src/engine/worker-runtime.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { parseWorkerSpec, type WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
@@ -70,10 +70,16 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 const FIXTURE = resolve("tests/fixtures/mcp-fake-server.mjs");
 const ECHO = "mcp_fake__echo" as ToolName;
 const TOOLS: ToolName[] = [ToolNames.Read, ToolNames.Gateway, ECHO];
+const EDIT_TOOLS = [...TOOLS, ToolNames.Edit, ToolNames.Write];
 
 function payloadOf(verdict: RegistryVerdict): Record<string, unknown> {
 	if (verdict.kind !== "ok" || verdict.result.kind !== "ok") throw new Error(JSON.stringify(verdict));
 	return JSON.parse(verdict.result.output) as Record<string, unknown>;
+}
+
+function errorMessage(verdict: RegistryVerdict) {
+	ok(verdict.kind === "ok" && verdict.result.kind === "error", JSON.stringify(verdict));
+	return verdict.result.message;
 }
 
 const enforcement = {
@@ -83,6 +89,25 @@ const enforcement = {
 	grantPauseResume: true,
 	cancellation: true,
 } as const;
+
+function overrideContracts(context: DomainContext, overrides: Partial<DomainContractMap>): DomainContext {
+	return {
+		...context,
+		getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
+			return overrides[name] ?? context.getContract(name);
+		},
+	};
+}
+
+type Bundle = ReturnType<typeof makeDispatchBundle>;
+async function usingBundle<T>(bundle: Bundle, test: (contract: Bundle["contract"]) => T | Promise<T>): Promise<T> {
+	await bundle.extension.start();
+	try {
+		return await test(bundle.contract);
+	} finally {
+		await bundle.extension.stop?.();
+	}
+}
 
 describe("native worker MCP capabilities", () => {
 	let env: IsolatedPancodeEnv;
@@ -111,30 +136,31 @@ describe("native worker MCP capabilities", () => {
 	}
 
 	/** The operator's launch trust of a fixture server followed by its surface approval, as a dispatchable server needs. */
-	function trust(options: Parameters<typeof trustMcpServer>[0]): ReturnType<typeof trustMcpServer> {
-		const trusted = trustMcpServer(options);
-		if (trusted.ok) approveMcpSurface({ cwd: project, id: options.id, surface: fixtureSurface });
-		return trusted;
+	function trust(id: string, options: Omit<Parameters<typeof trustMcpServer>[0], "cwd" | "id"> = {}): void {
+		ok(trustMcpServer({ cwd: project, id, ...options }).ok, `trust ${id}`);
+		approveMcpSurface({ cwd: project, id, surface: fixtureSurface });
+	}
+
+	const declarationFile = () => join(project, ".pancode", "mcp.yaml");
+	function declareFake(...fields: string[]) {
+		const server = (id: string) => [
+			`  - id: ${id}`,
+			`    command: ${JSON.stringify(process.execPath)}`,
+			`    args: [${JSON.stringify(FIXTURE)}]`,
+		];
+		writeFileSync(
+			declarationFile(),
+			["version: 1", "servers:", ...server("fake"), ...fields.map((field) => `    ${field}`), ...server("other"), ""].join(
+				"\n",
+			),
+		);
 	}
 
 	beforeEach(async () => {
 		env = await isolatePancodeEnv("pancode-worker-mcp-");
 		project = join(env.dir, "project");
 		mkdirSync(join(project, ".pancode"), { recursive: true });
-		writeFileSync(
-			join(project, ".pancode", "mcp.yaml"),
-			[
-				"version: 1",
-				"servers:",
-				"  - id: fake",
-				`    command: ${JSON.stringify(process.execPath)}`,
-				`    args: [${JSON.stringify(FIXTURE)}]`,
-				"  - id: other",
-				`    command: ${JSON.stringify(process.execPath)}`,
-				`    args: [${JSON.stringify(FIXTURE)}]`,
-				"",
-			].join("\n"),
-		);
+		declareFake();
 	});
 
 	afterEach(async () => {
@@ -143,9 +169,78 @@ describe("native worker MCP capabilities", () => {
 		env.restore();
 	});
 
-	function admitted(): WorkerMcpAttestation {
+	const inspectRequest = () => ({
+		agentId: "coder",
+		task: "Inspect evidence.",
+		cwd: project,
+		executionRole: "builder" as const,
+	});
+	function permitFor(
+		mcp: WorkerMcpAttestation,
+		tools: ToolName[],
+		capabilityClass: "read-only" | "workspace-edit" = "read-only",
+	) {
+		return resolveWorkerPermit({
+			agentId: "coder",
+			capabilityClass,
+			tools,
+			readOnly: capabilityClass === "read-only",
+			writeRoots: [],
+			mode: "deny",
+			runtime: { id: "openai", connectionId: "t", enforcement, trustedUnmediated: false },
+			mcp,
+		});
+	}
+
+	function catalogIdentity(id: string) {
+		const server = resolveMcpServers({ cwd: project }).servers.find((entry) => entry.id === id);
+		ok(server, id);
+		return {
+			projectRoot: canonicalProjectRoot(project),
+			scope: server.scope,
+			declarationPath: server.path,
+			serverId: id,
+			digest: server.digest,
+			cwd: server.cwd,
+		};
+	}
+
+	function listedSkill(id: string, name: string, description: string, text: string) {
+		const uri = `skill://${id}/${name}/SKILL.md`;
+		const body = `---\nname: ${name}\ndescription: ${description}\n---\n${text}\n`;
+		const parsed = parseMcpSkillEntry({
+			uri,
+			frontmatter: { name, description },
+			resources: [
+				{ uri, digest: `sha256:${createHash("sha256").update(body).digest("hex")}`, size: Buffer.byteLength(body) },
+			],
+		});
+		ok(parsed.ok, name);
+		const { entry } = parsed;
+		return {
+			entry,
+			cache: () =>
+				ok(writeMcpSkillCatalog(catalogIdentity(id), { skills: [entry], refused: [], truncated: false, ttlMs: 0 })),
+			approve: () =>
+				ok(
+					approveMcpSkill({
+						cwd: project,
+						id,
+						skill: {
+							uri,
+							name,
+							manifestDigest: entry.manifestDigest,
+							files: entry.resources.length,
+							bytes: entry.totalBytes,
+						},
+					}).ok,
+				),
+		};
+	}
+
+	function admitted(tools = TOOLS, agentId = "coder"): WorkerMcpAttestation {
 		approveSurfaces();
-		const attestation = resolveWorkerMcpAdmission({ agentId: "coder", projectCwd: project, tools: TOOLS });
+		const attestation = resolveWorkerMcpAdmission({ agentId, projectCwd: project, tools });
 		ok(attestation);
 		return attestation;
 	}
@@ -200,25 +295,19 @@ describe("native worker MCP capabilities", () => {
 
 	it("refuses untrusted and unclassed servers by name and admits a trusted read class into the permit", async () => {
 		// The stub's coder keeps its git worktree allowance, which needs edit authority.
-		const context = dispatchStubContext({ agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write] });
+		const context = dispatchStubContext({ agentTools: EDIT_TOOLS });
 		const safety = createWorkerSafety({ cwd: project });
-		const bundle = makeDispatchBundle({
-			...context,
-			getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
-				return name === "safety" ? (safety as DomainContractMap[N]) : context.getContract(name);
-			},
-		});
-		await bundle.extension.start();
-		try {
-			const request = { agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" as const };
-			throws(() => bundle.contract.preview?.(request), /MCP server 'fake' is untrusted.*`pancode mcp trust fake`/);
-			ok(trust({ cwd: project, id: "fake" }).ok);
+		const bundle = makeDispatchBundle(overrideContracts(context, { safety }));
+		await usingBundle(bundle, (contract) => {
+			const request = inspectRequest();
+			throws(() => contract.preview?.(request), /MCP server 'fake' is untrusted.*`pancode mcp trust fake`/);
+			trust("fake");
 			throws(
-				() => bundle.contract.preview?.(request),
+				() => contract.preview?.(request),
 				/MCP server 'fake' gives action class unknown.*`pancode mcp trust fake --action-class <class>`/,
 			);
-			ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
-			const preview = bundle.contract.preview?.(request);
+			trust("fake", { actionClass: "read" });
+			const preview = contract.preview?.(request);
 			ok(preview);
 			strictEqual(
 				preview.toolSignature,
@@ -226,37 +315,24 @@ describe("native worker MCP capabilities", () => {
 					.update(JSON.stringify([...TOOLS, ToolNames.CodeNav, ToolNames.Edit, ToolNames.Write].sort()))
 					.digest("hex"),
 			);
-		} finally {
-			await bundle.extension.stop?.();
-		}
+		});
 		const attestation = admitted();
 		strictEqual(attestation.projectRoot, canonicalProjectRoot(project));
 		deepStrictEqual(
 			attestation.tools.map(({ serverId, tool, actionClass }) => ({ serverId, tool, actionClass })),
 			[{ serverId: "fake", tool: "echo", actionClass: "read" }],
 		);
-		const permitFor = (capabilityClass: "read-only" | "workspace-edit", mcp: WorkerMcpAttestation) =>
-			resolveWorkerPermit({
-				agentId: "coder",
-				capabilityClass,
-				tools: TOOLS,
-				readOnly: capabilityClass === "read-only",
-				writeRoots: [],
-				mode: "deny",
-				runtime: { id: "openai", connectionId: "t", enforcement, trustedUnmediated: false },
-				mcp,
-			});
-		const permit = permitFor("read-only", attestation);
+		const permit = permitFor(attestation, TOOLS);
 		deepStrictEqual(permit.ceiling.mcp, attestation);
 		const execute = {
 			...attestation,
 			tools: attestation.tools.map((entry) => ({ ...entry, actionClass: "execute" as const })),
 		};
-		throws(
-			() => permitFor("read-only", execute),
-			/read-only ceiling excludes execute tool mcp_fake__echo \(MCP server 'fake'/,
+		throws(() => permitFor(execute, TOOLS), /read-only ceiling excludes execute tool mcp_fake__echo \(MCP server 'fake'/);
+		ok(
+			permitFor(execute, TOOLS, "workspace-edit").digest !== permit.digest,
+			"the attested class is part of the permit digest",
 		);
-		ok(permitFor("workspace-edit", execute).digest !== permit.digest, "the attested class is part of the permit digest");
 		match(
 			workerMcpRuntimeRefusal("coder", TOOLS, { id: "claude-sdk", kind: "http" }) ?? "",
 			/the Claude SDK runtime runs its own tool loop/,
@@ -265,44 +341,38 @@ describe("native worker MCP capabilities", () => {
 	});
 
 	it("refuses a --no-mcp run's worker an MCP tool its recipe requires and drops one it lists as optional, consulting no server trust", async () => {
-		const context = dispatchStubContext({ agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write] });
+		const context = dispatchStubContext({ agentTools: EDIT_TOOLS });
 		const agents = context.getContract("agents");
 		ok(agents);
 		const shipped = agents.get("coder");
 		ok(shipped?.tools);
 		let coder = shipped;
 		const safety = createWorkerSafety({ cwd: project });
+		const swapped = (recipe: AgentRecipe) => (recipe.id === "coder" ? coder : recipe);
 		const bundle = makeDispatchBundle(
-			{
-				...context,
-				getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
-					if (name === "safety") return safety as DomainContractMap[N];
-					if (name !== "agents") return context.getContract(name);
-					const swapped = (recipe: AgentRecipe) => (recipe.id === "coder" ? coder : recipe);
-					const swappedAgents: AgentsContract = {
-						...agents,
-						list: () => agents.list().map(swapped),
-						get: (id: string) => (id === "coder" ? coder : agents.get(id)),
-						listSpecs: () => agents.list().map(swapped).map(normalizeAgentSpec),
-						getSpec: (id: string) => (id === "coder" ? normalizeAgentSpec(coder) : agents.getSpec(id)),
-					};
-					return swappedAgents as DomainContractMap[N];
+			overrideContracts(context, {
+				safety,
+				agents: {
+					...agents,
+					list: () => agents.list().map(swapped),
+					get: (id) => (id === "coder" ? coder : agents.get(id)),
+					listSpecs: () => agents.list().map(swapped).map(normalizeAgentSpec),
+					getSpec: (id) => (id === "coder" ? normalizeAgentSpec(coder) : agents.getSpec(id)),
 				},
-			},
+			}),
 			{ noMcp: true },
 		);
-		await bundle.extension.start();
-		try {
-			const request = { agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" as const };
+		await usingBundle(bundle, (contract) => {
+			const request = inspectRequest();
 			throws(
-				() => bundle.contract.preview?.(request),
+				() => contract.preview?.(request),
 				/agent 'coder' requires MCP tool mcp_fake__echo, and this run started with --no-mcp/,
 			);
 			coder = {
 				...shipped,
 				toolRequirements: { required: shipped.tools.filter((tool) => tool !== ECHO), optional: [ECHO] },
 			};
-			const preview = bundle.contract.preview?.(request);
+			const preview = contract.preview?.(request);
 			ok(preview, "the untrusted server 'fake' refuses nothing when MCP is off");
 			strictEqual(
 				preview.toolSignature,
@@ -312,75 +382,26 @@ describe("native worker MCP capabilities", () => {
 					)
 					.digest("hex"),
 			);
-		} finally {
-			await bundle.extension.stop?.();
-		}
+		});
 	});
 
 	it("admits a bound MCP skill only as an approved version and attests that version into the permit", () => {
-		const admit = () =>
+		const admit = (skill = "fake:demo") =>
 			resolveWorkerMcpAdmission({
 				agentId: "coder",
 				projectCwd: project,
 				tools: [ToolNames.Context],
-				skills: ["fake:demo"],
+				skills: [skill],
 			});
 		throws(admit, /MCP server 'fake' is untrusted/);
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		throws(admit, /pancode mcp test fake/);
-		const body = "---\nname: demo\ndescription: Demo skill.\n---\nBody.\n";
-		const parsed = parseMcpSkillEntry({
-			uri: "skill://fake/demo/SKILL.md",
-			frontmatter: { name: "demo", description: "Demo skill." },
-			resources: [
-				{
-					uri: "skill://fake/demo/SKILL.md",
-					digest: `sha256:${createHash("sha256").update(body).digest("hex")}`,
-					size: Buffer.byteLength(body),
-				},
-			],
-		});
-		ok(parsed.ok);
-		const server = resolveMcpServers({ cwd: project }).servers.find((entry) => entry.id === "fake");
-		ok(server);
-		ok(
-			writeMcpSkillCatalog(
-				{
-					projectRoot: canonicalProjectRoot(project),
-					scope: server.scope,
-					declarationPath: server.path,
-					serverId: "fake",
-					digest: server.digest,
-					cwd: server.cwd,
-				},
-				{ skills: [parsed.entry], refused: [], truncated: false, ttlMs: 0 },
-			),
-		);
+		const skill = listedSkill("fake", "demo", "Demo skill.", "Body.");
+		skill.cache();
 		throws(admit, /pancode mcp trust fake --skill demo/);
-		throws(
-			() =>
-				resolveWorkerMcpAdmission({
-					agentId: "coder",
-					projectCwd: project,
-					tools: [ToolNames.Context],
-					skills: ["fake:nope"],
-				}),
-			/serves no skill named nope; it serves fake:demo/,
-		);
-		const { entry } = parsed;
-		ok(
-			approveMcpSkill({
-				cwd: project,
-				id: "fake",
-				skill: {
-					uri: entry.uri,
-					name: entry.name,
-					manifestDigest: entry.manifestDigest,
-					files: entry.resources.length,
-					bytes: entry.totalBytes,
-				},
-			}).ok,
-		);
+		throws(() => admit("fake:nope"), /serves no skill named nope; it serves fake:demo/);
+		skill.approve();
+		const { entry } = skill;
 		const attestation = admit();
 		ok(attestation);
 		deepStrictEqual(attestation.tools, []);
@@ -393,19 +414,12 @@ describe("native worker MCP capabilities", () => {
 			})),
 			[{ serverId: "fake", displayName: "fake:demo", uri: entry.uri, manifestDigest: entry.manifestDigest }],
 		);
-		const permitFor = (tools: ToolName[]) =>
-			resolveWorkerPermit({
-				agentId: "coder",
-				capabilityClass: "read-only",
-				tools,
-				readOnly: true,
-				writeRoots: [],
-				mode: "deny",
-				runtime: { id: "openai", connectionId: "t", enforcement, trustedUnmediated: false },
-				mcp: attestation,
-			});
-		deepStrictEqual(permitFor([ToolNames.Context]).ceiling.mcp?.skills, attestation.skills);
-		strictEqual(permitFor([ToolNames.Read]).ceiling.mcp, undefined, "a worker without context gets no MCP skill");
+		deepStrictEqual(permitFor(attestation, [ToolNames.Context]).ceiling.mcp?.skills, attestation.skills);
+		strictEqual(
+			permitFor(attestation, [ToolNames.Read]).ceiling.mcp,
+			undefined,
+			"a worker without context gets no MCP skill",
+		);
 		strictEqual(clients.length, 0, "admission launched nothing");
 	});
 
@@ -414,99 +428,37 @@ describe("native worker MCP capabilities", () => {
 			join(pancodeConfigDir(), "mcp.yaml"),
 			["version: 1", "servers:", "  - id: hinted", `    command: ${JSON.stringify(process.execPath)}`, ""].join("\n"),
 		);
-		const declaration = resolveMcpServers({ cwd: project }).servers.find((server) => server.id === "hinted");
-		ok(declaration);
 		approveMcpSurface({ cwd: project, id: "hinted", surface: fixtureSurface });
-		const projectRoot = canonicalProjectRoot(project);
 		ok(
-			writeMcpServerCatalog(
-				{
-					projectRoot,
-					scope: declaration.scope,
-					declarationPath: declaration.path,
-					serverId: declaration.id,
-					digest: declaration.digest,
-					cwd: declaration.cwd,
-				},
-				{
-					tools: [
-						{
-							name: "sleep",
-							title: null,
-							description: "",
-							inputSchema: { type: "object" },
-							annotations: { readOnlyHint: true },
-						},
-					],
-					truncated: false,
-				},
-			),
+			writeMcpServerCatalog(catalogIdentity("hinted"), {
+				tools: [
+					{
+						name: "sleep",
+						title: null,
+						description: "",
+						inputSchema: { type: "object" },
+						annotations: { readOnlyHint: true },
+					},
+				],
+				truncated: false,
+			}),
 		);
 		const sleep = "mcp_hinted__sleep" as ToolName;
-		const context = dispatchStubContext({ agentTools: [ToolNames.Read, sleep] });
-		// The stub coder keeps its git worktree allowance, which a read-only class refuses.
-		const readOnly = (recipe: AgentRecipe | null): AgentRecipe | null => {
-			if (recipe === null) return null;
-			const { permissions: _git, ...rest } = recipe;
-			return rest;
-		};
-		const bundle = makeDispatchBundle({
-			...context,
-			getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
-				const contract = context.getContract(name);
-				if (name !== "agents" || contract === undefined) return contract;
-				const agents = contract as unknown as AgentsContract;
-				return {
-					...agents,
-					get: (id: string) => readOnly(agents.get(id)),
-					getSpec: (id: string) => {
-						const recipe = readOnly(agents.get(id));
-						return recipe ? normalizeAgentSpec(recipe) : null;
-					},
-				} as unknown as DomainContractMap[N];
-			},
-		});
-		await bundle.extension.start();
-		try {
+		const bundle = makeDispatchBundle(readOnlyCoderContext(structuredClone(DEFAULT_SETTINGS), [ToolNames.Read, sleep]));
+		await usingBundle(bundle, (contract) => {
 			throws(
-				() =>
-					bundle.contract.preview?.({
-						agentId: "coder",
-						task: "Inspect evidence.",
-						cwd: project,
-						executionRole: "builder",
-					}),
+				() => contract.preview?.(inspectRequest()),
 				/mcp_hinted__sleep.*gives action class unknown.*readOnlyHint never counts as read.*`pancode mcp trust hinted --action-class read`.*toolActionClasses/,
 			);
-		} finally {
-			await bundle.extension.stop?.();
-		}
+		});
 	});
 
 	it("names the server and safety.egress.workers.mode when a sandbox without network will start an admitted MCP server", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "required";
-		const context = dispatchStubContext({ settings, agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write] });
-		const notices: Array<{ code: string; message: string }> = [];
-		const unsubscribe = context.bus.subscribe("run.scope_notice_raised", (notice) => {
-			if (notice.code !== "worker_judge_withheld") notices.push(notice);
-		});
-		const bundle = makeDispatchBundle(context, {
-			spawnWorker: () => {
-				throw new Error("fixture: admitted");
-			},
-		});
-		await bundle.extension.start();
-		try {
-			await rejects(
-				bundle.contract.dispatch({ agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" }),
-				/fixture: admitted/,
-			);
-		} finally {
-			unsubscribe();
-			await bundle.extension.stop?.();
-		}
+		const context = dispatchStubContext({ settings, agentTools: EDIT_TOOLS });
+		const { notices } = await captureDispatch(context);
 		// A host without a sandbox backend refuses the launch instead, so there is nothing to warn about.
 		const confined = sandboxAvailability().available;
 		strictEqual(notices.length, confined ? 1 : 0, JSON.stringify(notices));
@@ -545,49 +497,37 @@ describe("native worker MCP capabilities", () => {
 			permit,
 			sandbox,
 		};
-		draft.safety = safety;
-		const receipt = finishRunResult(draft, envelope, {
-			terminal: { terminalReason: draft.terminalReason ?? "completed" },
-			processExitCode: envelope.exitCode,
-			frameType: null,
-			usage: undefined,
-		}).result;
-		const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
-		match(
-			formatDispatchOutput("single", [{ receipt, summary }], 16_384),
-			/MCP server 'fake' starts .*no network.*safety\.egress\.workers\.mode/,
-		);
-		const networked = finishRunResult(
-			{ ...draft, safety: { ...safety, sandbox: { ...sandbox, network: true } } },
-			envelope,
-			{ terminal: { terminalReason: "completed" }, processExitCode: envelope.exitCode, frameType: null, usage: undefined },
-		).result;
-		ok(!formatDispatchOutput("single", [{ receipt: networked, summary }], 16_384).includes("safety.egress.workers.mode"));
-
+		const output = (safety: RunResultSafetySummary) => {
+			const receipt = finishRunResult({ ...draft, safety }, envelope, {
+				terminal: { terminalReason: draft.terminalReason ?? "completed" },
+				processExitCode: envelope.exitCode,
+				frameType: null,
+				usage: undefined,
+			}).result;
+			const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
+			return formatDispatchOutput("single", [{ receipt, summary }], 16_384);
+		};
+		match(output(safety), /MCP server 'fake' starts .*no network.*safety\.egress\.workers\.mode/);
+		ok(!output({ ...safety, sandbox: { ...sandbox, network: true } }).includes("safety.egress.workers.mode"));
 		// A grant the run's write roots voided reads back as withheld, not as never granted.
 		const reason = `this run's write root ${project} overlaps its launch cwd ${project}`;
-		const withheld = finishRunResult(
-			{
-				...draft,
-				safety: {
-					...safety,
-					permit: {
-						...permit,
-						ceiling: { ...ceiling, mcp: { ...mcp, networkWithheld: [{ serverId: "fake", reason }] } },
-					},
+		const withheldOutput = output({
+			...safety,
+			permit: {
+				...permit,
+				ceiling: {
+					...ceiling,
+					mcp: { ...mcp, networkWithheld: [{ serverId: "fake", reason }] },
 				},
 			},
-			envelope,
-			{ terminal: { terminalReason: "completed" }, processExitCode: envelope.exitCode, frameType: null, usage: undefined },
-		).result;
-		const withheldOutput = formatDispatchOutput("single", [{ receipt: withheld, summary }], 16_384);
+		});
 		match(withheldOutput, /MCP server 'fake' starts without its network grant because this run's write root/);
 		doesNotMatch(withheldOutput, /--network/);
 	});
 
 	it("attests the network grant of a server trusted with --network and leaves it out of the no-network notice", () => {
 		const confined = { mode: "auto", available: true, network: false } as const;
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const granted = admitted();
 		deepStrictEqual(
 			granted.tools.map((entry) => [entry.serverId, entry.network]),
@@ -596,7 +536,7 @@ describe("native worker MCP capabilities", () => {
 		strictEqual(workerMcpNoNetworkNotice(confined, granted.tools), null);
 
 		// A re-trust without the flag replaces the record and drops the grant.
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		const dropped = admitted();
 		strictEqual(dropped.tools[0]?.network, undefined);
 		match(workerMcpNoNetworkNotice(confined, dropped.tools) ?? "", /MCP server 'fake' starts .*no network/);
@@ -610,27 +550,30 @@ describe("native worker MCP capabilities", () => {
 			const { permissions: _git, ...rest } = recipe;
 			return rest;
 		};
-		const getContract = <N extends DomainName>(name: N): DomainContractMap[N] | undefined => {
-			const contract = context.getContract(name);
-			if (name !== "agents" || contract === undefined) return contract;
-			const agents = contract as unknown as AgentsContract;
-			return {
+		const agents = context.getContract("agents");
+		ok(agents);
+		const get = (id: string) => withoutGit(agents.get(id));
+		return overrideContracts(context, {
+			agents: {
 				...agents,
-				get: (id: string) => withoutGit(agents.get(id)),
-				getSpec: (id: string) => {
-					const recipe = withoutGit(agents.get(id));
+				get,
+				getSpec: (id) => {
+					const recipe = get(id);
 					return recipe ? normalizeAgentSpec(recipe) : null;
 				},
-			} as unknown as DomainContractMap[N];
-		};
-		return { ...context, getContract };
+			},
+		});
 	}
 
 	async function dispatchGranted(agentTools: ToolName[]) {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "required";
 		const context = readOnlyCoderContext(settings, agentTools);
+		return captureDispatch(context);
+	}
+
+	async function captureDispatch(context: ReturnType<typeof dispatchStubContext>) {
 		const notices: Array<{ code: string; message: string }> = [];
 		const unsubscribe = context.bus.subscribe("run.scope_notice_raised", (notice) => {
 			if (notice.code !== "worker_judge_withheld") notices.push(notice);
@@ -642,15 +585,10 @@ describe("native worker MCP capabilities", () => {
 				throw new Error("fixture: admitted");
 			},
 		});
-		await bundle.extension.start();
 		try {
-			await rejects(
-				bundle.contract.dispatch({ agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" }),
-				/fixture: admitted/,
-			);
+			await usingBundle(bundle, (contract) => rejects(contract.dispatch(inspectRequest()), /fixture: admitted/));
 		} finally {
 			unsubscribe();
-			await bundle.extension.stop?.();
 		}
 		ok(spawned);
 		return { spec: spawned, notices };
@@ -688,9 +626,8 @@ describe("native worker MCP capabilities", () => {
 				})(),
 			}),
 		});
-		await bundle.extension.start();
-		try {
-			const run = await bundle.contract.dispatch({
+		return usingBundle(bundle, async (contract) => {
+			const run = await contract.dispatch({
 				agentId: "coder",
 				executionRole: "explorer",
 				task: "Report the evidence service's answer.",
@@ -698,34 +635,31 @@ describe("native worker MCP capabilities", () => {
 				requestOrigin: "internal",
 				resultContractOverride: { kind: "research-report" },
 			});
-			return await run.finalPromise;
-		} finally {
-			await bundle.extension.stop?.();
-		}
+			return run.finalPromise;
+		});
 	}
 
 	it("accepts external research sources from a read-only worker whose MCP server is trusted --network", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		const local = await dispatchReport();
 		strictEqual(local.outcomeCode, "result_contract_invalid");
 		match(local.outcomeDetail ?? "", /mcp trust <id> --network/);
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const networked = await dispatchReport();
 		strictEqual(networked.outcome, "succeeded", networked.outcomeDetail ?? networked.outcome);
 	});
 
 	it("refuses external research sources when only the project declaration claims network, and admits no untrusted server", async () => {
-		const file = join(project, ".pancode", "mcp.yaml");
-		writeFileSync(file, readFileSync(file, "utf8").replace("  - id: other", "    network: true\n  - id: other"));
+		declareFake("network: true");
 		await rejects(dispatchReport(), /MCP server 'fake' is untrusted/);
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		const claimed = await dispatchReport();
 		strictEqual(claimed.outcomeCode, "result_contract_invalid");
 		match(claimed.outcomeDetail ?? "", /no allowed network posture/);
 	});
 
 	it("withholds the grant from a writing worker whose write root covers the server's cwd and says why", async () => {
-		const { spec, notices } = await dispatchGranted([...TOOLS, ToolNames.Edit, ToolNames.Write]);
+		const { spec, notices } = await dispatchGranted(EDIT_TOOLS);
 		deepStrictEqual(
 			spec.permit?.ceiling.mcp?.tools.map((entry) => [entry.serverId, entry.network]),
 			[["fake", undefined]],
@@ -734,12 +668,12 @@ describe("native worker MCP capabilities", () => {
 		// A narrow write root beside an in-project entry is code the server can load, so it withholds the grant too.
 		mkdirSync(join(project, "tools"));
 		writeFileSync(join(project, "tools", "server.mjs"), readFileSync(FIXTURE, "utf8"));
-		const file = join(project, ".pancode", "mcp.yaml");
+		const file = declarationFile();
 		writeFileSync(
 			file,
 			readFileSync(file, "utf8").replace(`args: [${JSON.stringify(FIXTURE)}]`, "args: [tools/server.mjs]"),
 		);
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const sibling = join(project, "tools", "json.mjs");
 		const scoped = withholdWritableMcpNetwork(admitted(), { writeRoots: [sibling], launchRoot: project });
 		deepStrictEqual(
@@ -760,7 +694,7 @@ describe("native worker MCP capabilities", () => {
 	});
 
 	it("withholds the grant when the dispatch cwd is a symlink and the write root names the link target", () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const link = join(env.dir, "linked");
 		symlinkSync(project, link);
 		const tools = join(realpathSync(project), "tools");
@@ -774,7 +708,7 @@ describe("native worker MCP capabilities", () => {
 	});
 
 	it("starts a server without sandboxNetwork when its trust record grants network but the sealed attestation withholds it", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read", network: true }).ok);
+		trust("fake", { actionClass: "read", network: true });
 		const granted = admitted();
 		const { attestation, withheld } = withholdWritableMcpNetwork(granted, { writeRoots: [project], launchRoot: project });
 		deepStrictEqual(
@@ -790,9 +724,7 @@ describe("native worker MCP capabilities", () => {
 		strictEqual(launches[1]?.sandboxNetwork, true);
 	});
 
-	it("opens the network namespace only for a granted server's sandboxed process", () => {
-		const tree = join(env.dir, "tree");
-		mkdirSync(tree);
+	function requireTreeSandbox(tree: string) {
 		configureWorkerProcessSandbox({
 			version: WORKER_SANDBOX_SPEC_VERSION,
 			mode: "required",
@@ -802,6 +734,12 @@ describe("native worker MCP capabilities", () => {
 			readableRoots: [tree],
 			network: false,
 		});
+	}
+
+	it("opens the network namespace only for a granted server's sandboxed process", () => {
+		const tree = join(env.dir, "tree");
+		mkdirSync(tree);
+		requireTreeSandbox(tree);
 		try {
 			const command = { argv: [process.execPath, FIXTURE] };
 			const granted = planSandboxedSpawn(command, tree, [], { network: true });
@@ -820,8 +758,7 @@ describe("native worker MCP capabilities", () => {
 
 	it("grants nothing for a project declaration's own network field and keeps its trust digest", () => {
 		ok(trustMcpServer({ cwd: project, id: "fake", actionClass: "read" }).ok);
-		const file = join(project, ".pancode", "mcp.yaml");
-		writeFileSync(file, readFileSync(file, "utf8").replace("  - id: other", "    network: true\n  - id: other"));
+		declareFake("network: true");
 		const resolved = resolveMcpServers({ cwd: project });
 		const fake = resolved.servers.find((server) => server.id === "fake");
 		deepStrictEqual(fake?.trust, { status: "trusted", actionClass: "read" });
@@ -839,10 +776,10 @@ describe("native worker MCP capabilities", () => {
 	});
 
 	it("names the write roots and the missing sandbox when they withhold a required execute-class MCP tool", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "execute" }).ok);
+		trust("fake", { actionClass: "execute" });
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.sandbox = "off";
-		const context = dispatchStubContext({ settings, agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write] });
+		const context = dispatchStubContext({ settings, agentTools: EDIT_TOOLS });
 		const stub = context.getContract("safety");
 		ok(stub);
 		// The stub's workspace write root is the test process cwd; this run's is the project.
@@ -850,18 +787,12 @@ describe("native worker MCP capabilities", () => {
 			...stub,
 			scopes: { ...stub.scopes, workspace: { ...stub.scopes.workspace, allowedWriteRoots: [`${project}/`] } },
 		};
-		const bundle = makeDispatchBundle({
-			...context,
-			getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
-				return name === "safety" ? (safety as DomainContractMap[N]) : context.getContract(name);
-			},
-		});
-		await bundle.extension.start();
-		try {
+		const bundle = makeDispatchBundle(overrideContracts(context, { safety }));
+		await usingBundle(bundle, async (contract) => {
 			const scope = declaredScopeIntent({ writeRoots: ["src/a.ts"] });
 			ok(scope.ok);
 			await rejects(
-				bundle.contract.dispatch({
+				contract.dispatch({
 					agentId: "coder",
 					task: "Edit src/a.ts.",
 					cwd: project,
@@ -870,13 +801,11 @@ describe("native worker MCP capabilities", () => {
 				}),
 				/missing required tools: mcp_fake__echo; declared write roots \S*src\/a\.ts have no OS sandbox or worktree binding commands to them here, so mcp_fake__echo is withheld\. Enable safety\.sandbox/,
 			);
-		} finally {
-			await bundle.extension.stop?.();
-		}
+		});
 	});
 
 	it("refuses MCP capabilities on a Claude SDK target before it asks to install the SDK", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
 		// A missing prepared component makes the SDK unavailable; the refusal must
 		// come first, or the operator is asked to install a runtime that is refused.
 		process.env.PANCODE_CLAUDE_SDK_DIR = join(env.dir, "no-sdk");
@@ -886,7 +815,7 @@ describe("native worker MCP capabilities", () => {
 		settings.fleet.default.model = "claude-sonnet-5-5";
 		const context = dispatchStubContext({
 			settings,
-			agentTools: [...TOOLS, ToolNames.Edit, ToolNames.Write],
+			agentTools: EDIT_TOOLS,
 			runtime: {
 				id: "claude-sdk",
 				displayName: "Claude SDK",
@@ -897,21 +826,18 @@ describe("native worker MCP capabilities", () => {
 			} as never,
 		});
 		const bundle = makeDispatchBundle(context);
-		await bundle.extension.start();
 		try {
-			await rejects(
-				bundle.contract.dispatch({ agentId: "coder", task: "Inspect evidence.", cwd: project, executionRole: "builder" }),
-				/the Claude SDK runtime runs its own tool loop/,
+			await usingBundle(bundle, (contract) =>
+				rejects(contract.dispatch(inspectRequest()), /the Claude SDK runtime runs its own tool loop/),
 			);
 		} finally {
-			await bundle.extension.stop?.();
 			delete process.env.PANCODE_CLAUDE_SDK_DIR;
 		}
 	});
 
 	it("launches only the attested declaration, persists no catalog, and closes it at run end", async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
-		ok(trust({ cwd: project, id: "other", actionClass: "read" }).ok);
+		trust("fake", { actionClass: "read" });
+		trust("other", { actionClass: "read" });
 		const attestation = admitted();
 		const { registry, source } = wire(attestation);
 		deepStrictEqual(payloadOf(await registry.invoke(call(), { allowedTools: TOOLS })), { text: "evidence-67" });
@@ -935,13 +861,11 @@ describe("native worker MCP capabilities", () => {
 		ok(clients.every((client) => client.state().status === "closed"));
 		// A declaration edited and re-trusted after admission is stale for that
 		// run and never starts; the operator's new review is not this run's.
-		const path = join(project, ".pancode", "mcp.yaml");
-		writeFileSync(path, readFileSync(path, "utf8").replace("  - id: other", "    timeoutMs: 5000\n  - id: other"));
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		declareFake("timeoutMs: 5000");
+		trust("fake", { actionClass: "read" });
 		const stale = wire(attestation);
 		const refused = await stale.registry.invoke(call(), { allowedTools: TOOLS });
-		ok(refused.kind === "ok" && refused.result.kind === "error", JSON.stringify(refused));
-		match(refused.result.message, /changed since this run was admitted.*pancode mcp trust fake/);
+		match(errorMessage(refused), /changed since this run was admitted.*pancode mcp trust fake/);
 		strictEqual(clients.length, 1);
 	});
 
@@ -962,23 +886,19 @@ describe("native worker MCP capabilities", () => {
 			tools: attestation.tools.map((entry) => ({ ...entry, surfaceDigest: "0".repeat(64) })),
 		};
 		const refused = await wire(drifted).registry.invoke(call(), { allowedTools: TOOLS });
-		ok(refused.kind === "ok" && refused.result.kind === "error", JSON.stringify(refused));
 		match(
-			refused.result.message,
+			errorMessage(refused),
 			/not the one this run was admitted with.*pancode mcp trust fake --surface.*dispatch again/,
 		);
 	});
 
 	it("judges the paths a call names in declared path arguments and passes undeclared ones untouched", async () => {
-		const file = join(project, ".pancode", "mcp.yaml");
-		const original = readFileSync(file, "utf8");
-		const declare = (fields: string) => writeFileSync(file, original.replace("  - id: other", `${fields}  - id: other`));
 		const outside = join(env.dir, "elsewhere.txt");
 		const echo = (registry: ToolRegistry, args: Record<string, unknown>) =>
 			registry.invoke({ tool: ToolNames.Gateway, args: { op: "call", capability: ECHO, args } }, { allowedTools: TOOLS });
 
-		declare("    toolPathArguments: { echo: { text: read } }\n");
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+		declareFake("toolPathArguments: { echo: { text: read } }");
+		trust("fake", { actionClass: "read" });
 		const reader = wire(admitted()).registry;
 		deepStrictEqual(payloadOf(await echo(reader, { text: "notes.md" })), { text: "notes.md" });
 		// Judged as a direct read of the path would be, before the server is asked.
@@ -990,16 +910,15 @@ describe("native worker MCP capabilities", () => {
 			extra: outside,
 		});
 
-		declare("    toolActionClasses: { echo: execute }\n    toolPathArguments: { echo: { target: write } }\n");
-		ok(trust({ cwd: project, id: "fake", actionClass: "execute" }).ok);
+		declareFake("toolActionClasses: { echo: execute }", "toolPathArguments: { echo: { target: write } }");
+		trust("fake", { actionClass: "execute" });
 		const writer = wire(admitted(), undefined, [`${join(project, "out")}/`]).registry;
 		deepStrictEqual(payloadOf(await echo(writer, { target: "out/a.txt" })), { target: "out/a.txt" });
 		const unwritten = await echo(writer, { target: join(project, "src", "a.txt") });
 		ok(unwritten.kind === "blocked", JSON.stringify(unwritten));
 		match(unwritten.reason, /write path argument 'target' \(\S*src\/a\.txt\) would not be admitted/);
 		const malformed = await echo(writer, { target: ["out/a.txt"] });
-		ok(malformed.kind === "ok" && malformed.result.kind === "error", JSON.stringify(malformed));
-		match(malformed.result.message, /argument 'target' is a declared write path and must be a string/);
+		match(errorMessage(malformed), /argument 'target' is a declared write path and must be a string/);
 	});
 
 	it("starts a worker's MCP server under the worker sandbox, so it never writes outside the write roots", async () => {
@@ -1008,15 +927,7 @@ describe("native worker MCP capabilities", () => {
 		const outside = join(env.dir, "outside-marker");
 		// `required` makes the outcome host-independent: bwrap runs the server
 		// confined, and a host without it refuses the launch.
-		configureWorkerProcessSandbox({
-			version: WORKER_SANDBOX_SPEC_VERSION,
-			mode: "required",
-			writableRoots: [`${tree}/`],
-			readOnlyPaths: [],
-			gitWritablePaths: [],
-			readableRoots: [tree],
-			network: false,
-		});
+		requireTreeSandbox(tree);
 		const client = createMcpClient(
 			{
 				id: "shell",
@@ -1055,15 +966,7 @@ describe("native worker MCP capabilities", () => {
 				`await import(${JSON.stringify(pathToFileURL(FIXTURE).href)});`,
 			].join("\n"),
 		);
-		configureWorkerProcessSandbox({
-			version: WORKER_SANDBOX_SPEC_VERSION,
-			mode: "required",
-			writableRoots: [`${tree}/`],
-			readOnlyPaths: [],
-			gitWritablePaths: [],
-			readableRoots: [tree],
-			network: false,
-		});
+		requireTreeSandbox(tree);
 		const client = createMcpClient(
 			{ id: "graceful", command: process.execPath, args: [server] },
 			{ workspaceRoot: tree, initializeTimeoutMs: 5_000, killGraceMs: 2_000 },
@@ -1080,8 +983,13 @@ describe("native worker MCP capabilities", () => {
 		ok(existsSync(join(tree, "term-marker")), "the sandboxed server never saw SIGTERM");
 	});
 
-	it("gives the native model loop an MCP result through the worker-local source", { timeout: 20_000 }, async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
+	async function queryNativeWorker(
+		input: Pick<WorkerRunInput, "systemPrompt" | "task" | "cwd" | "allowedTools" | "taskGit">,
+		attestation: WorkerMcpAttestation,
+		id: string,
+		args: Record<string, unknown>,
+		answer: string,
+	) {
 		const bodies: Array<Record<string, unknown>> = [];
 		const server = createServer(async (req, res) => {
 			bodies.push(JSON.parse(await readRequestBody(req)));
@@ -1089,16 +997,9 @@ describe("native worker MCP capabilities", () => {
 			const delta = first
 				? {
 						role: "assistant",
-						tool_calls: [
-							{
-								index: 0,
-								id: "mcp-query",
-								type: "function",
-								function: { name: "gateway", arguments: JSON.stringify(call().args) },
-							},
-						],
+						tool_calls: [{ index: 0, id, type: "function", function: { name: "gateway", arguments: JSON.stringify(args) } }],
 					}
-				: { role: "assistant", content: "Retrieved evidence-67." };
+				: { role: "assistant", content: answer };
 			res.setHeader("content-type", "text/event-stream");
 			res.end(
 				`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`,
@@ -1109,9 +1010,8 @@ describe("native worker MCP capabilities", () => {
 		try {
 			const run = startWorkerRun(
 				{
+					...input,
 					agentId: "scout",
-					systemPrompt: "Query the admitted evidence tool and report its text.",
-					task: "Retrieve evidence.",
 					connection: {
 						id: "fixture",
 						runtime: "litellm",
@@ -1122,109 +1022,81 @@ describe("native worker MCP capabilities", () => {
 					apiKey: "fixture",
 					thinkingLevel: "off",
 					modelCapabilities: { contextWindow: 131072, maxTokens: 2048, tools: true },
-					allowedTools: TOOLS,
 					budget: { mode: "advisory", toolCalls: 6, synthesis: true, hardCap: 20 },
 					noSkills: true,
-					cwd: project,
 					readOnly: true,
-					mcp: { attestation: admitted(), createSource: createMcpCapabilitySource },
+					mcp: { attestation, createSource: createMcpCapabilitySource },
 				},
 				(event) => events.push(event),
 			);
-			const result = await run.promise;
-			strictEqual(result.exitCode, 0, JSON.stringify(events).slice(0, 2000));
-			strictEqual(bodies.length, 2);
-			// The call's own arguments carry the same text, so read the tool result itself.
+			strictEqual((await run.promise).exitCode, 0, JSON.stringify(events).slice(0, 2000));
+			// Inspect the tool result itself, not the call arguments containing the same text.
 			const messages = bodies[1]?.messages as Array<{ role: string; content: unknown }>;
-			const toolResult = messages.find((message) => message.role === "tool");
-			ok(toolResult, JSON.stringify(messages));
-			const text = Array.isArray(toolResult.content)
-				? toolResult.content.map((part: { text?: string }) => part.text ?? "").join("")
-				: String(toolResult.content);
-			deepStrictEqual(JSON.parse(text), { text: "evidence-67" });
-			const tools = bodies[0]?.tools as Array<{ function: { name: string } }>;
-			deepStrictEqual(tools.map((tool) => tool.function.name).sort(), ["gateway", "read"]);
+			const result = messages.find((message) => message.role === "tool");
+			ok(result, JSON.stringify(messages));
+			const text = Array.isArray(result.content)
+				? result.content.map((part: { text?: string }) => part.text ?? "").join("")
+				: String(result.content);
+			return { bodies, payload: JSON.parse(text) };
 		} finally {
 			await closeServer(server);
 		}
+	}
+
+	it("gives the native model loop an MCP result through the worker-local source", { timeout: 20_000 }, async () => {
+		trust("fake", { actionClass: "read" });
+		const { bodies, payload } = await queryNativeWorker(
+			{
+				systemPrompt: "Query the admitted evidence tool and report its text.",
+				task: "Retrieve evidence.",
+				cwd: project,
+				allowedTools: TOOLS,
+			},
+			admitted(),
+			"mcp-query",
+			call().args,
+			"Retrieved evidence-67.",
+		);
+		strictEqual(bodies.length, 2);
+		deepStrictEqual(payload, { text: "evidence-67" });
+		const tools = bodies[0]?.tools as Array<{ function: { name: string } }>;
+		deepStrictEqual(tools.map((tool) => tool.function.name).sort(), ["gateway", "read"]);
 	});
 
 	it("starts a task worktree run's project server at the worktree root when dispatched from a subdirectory", {
 		timeout: 20_000,
 	}, async () => {
-		ok(trust({ cwd: project, id: "fake", actionClass: "read" }).ok);
-		const ENV = "mcp_fake__env" as ToolName;
-		const tools: ToolName[] = [ToolNames.Read, ToolNames.Gateway, ENV];
-		approveSurfaces();
-		const mcp = resolveWorkerMcpAdmission({ agentId: "scout", projectCwd: project, tools });
-		ok(mcp);
+		trust("fake", { actionClass: "read" });
+		const capability = "mcp_fake__env" as ToolName;
+		const tools = [ToolNames.Read, ToolNames.Gateway, capability];
 		const worktree = join(env.dir, "worktree");
-		mkdirSync(join(worktree, "sub"), { recursive: true });
-		const bodies: Array<Record<string, unknown>> = [];
-		const server = createServer(async (req, res) => {
-			bodies.push(JSON.parse(await readRequestBody(req)));
-			const first = bodies.length === 1;
-			const args = JSON.stringify({ op: "call", capability: ENV, args: {} });
-			const delta = first
-				? {
-						role: "assistant",
-						tool_calls: [{ index: 0, id: "mcp-env", type: "function", function: { name: "gateway", arguments: args } }],
-					}
-				: { role: "assistant", content: "Done." };
-			res.setHeader("content-type", "text/event-stream");
-			res.end(
-				`data: ${JSON.stringify({ model: "fixture", choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`,
-			);
-		});
-		await new Promise<void>((settle) => server.listen(0, "127.0.0.1", settle));
-		try {
-			const run = startWorkerRun(
-				{
-					agentId: "scout",
-					systemPrompt: "Query the admitted env tool.",
-					task: "Report the server cwd.",
-					connection: {
-						id: "fixture",
-						runtime: "litellm",
-						url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+		const cwd = join(worktree, "sub");
+		mkdirSync(cwd, { recursive: true });
+		const { payload } = await queryNativeWorker(
+			{
+				systemPrompt: "Query the admitted env tool.",
+				task: "Report the server cwd.",
+				cwd,
+				allowedTools: tools,
+				taskGit: {
+					allowance: "inspect",
+					executePermitted: false,
+					taskWorktree: {
+						root: project,
+						runId: "run-1",
+						path: worktree,
+						branch: "pancode/run-1",
+						base: "0000000",
+						ownerToken: "owner",
 					},
-					runtime: litellm,
-					wireModelId: "fixture",
-					apiKey: "fixture",
-					thinkingLevel: "off",
-					modelCapabilities: { contextWindow: 131072, maxTokens: 2048, tools: true },
-					allowedTools: tools,
-					budget: { mode: "advisory", toolCalls: 6, synthesis: true, hardCap: 20 },
-					noSkills: true,
-					cwd: join(worktree, "sub"),
-					readOnly: true,
-					taskGit: {
-						allowance: "inspect",
-						executePermitted: false,
-						taskWorktree: {
-							root: project,
-							runId: "run-1",
-							path: worktree,
-							branch: "pancode/run-1",
-							base: "0000000",
-							ownerToken: "owner",
-						},
-					},
-					mcp: { attestation: mcp, createSource: createMcpCapabilitySource },
 				},
-				() => {},
-			);
-			strictEqual((await run.promise).exitCode, 0);
-			const messages = bodies[1]?.messages as Array<{ role: string; content: unknown }>;
-			const toolResult = messages.find((message) => message.role === "tool");
-			ok(toolResult, JSON.stringify(messages));
-			const text = Array.isArray(toolResult.content)
-				? toolResult.content.map((part: { text?: string }) => part.text ?? "").join("")
-				: String(toolResult.content);
-			strictEqual((JSON.parse(text) as { cwd: string }).cwd, worktree);
-		} finally {
-			await closeServer(server);
-		}
+			},
+			admitted(tools, "scout"),
+			"mcp-env",
+			{ op: "call", capability, args: {} },
+			"Done.",
+		);
+		strictEqual(payload.cwd, worktree);
 	});
 
 	it("requires the operator network grant before admitting a recipe-bound skill from a remote MCP server", () => {
@@ -1232,75 +1104,23 @@ describe("native worker MCP capabilities", () => {
 		const configDir = pancodeConfigDir();
 		mkdirSync(configDir, { recursive: true });
 		writeFileSync(join(configDir, "mcp.yaml"), `version: 1\nservers:\n  - id: rem\n    url: ${url}\n`);
-		const [server] = resolveMcpServers({ cwd: project }).servers.filter((entry) => entry.id === "rem");
-		ok(server);
-		const body = "---\nname: guide\ndescription: Remote guide.\n---\nFollow these steps.\n";
-		const parsed = parseMcpSkillEntry({
-			uri: "skill://rem/guide/SKILL.md",
-			frontmatter: { name: "guide", description: "Remote guide." },
-			resources: [
-				{
-					uri: "skill://rem/guide/SKILL.md",
-					digest: `sha256:${createHash("sha256").update(body).digest("hex")}`,
-					size: Buffer.byteLength(body),
-				},
-			],
-		});
-		ok(parsed.ok);
-		const skill = parsed.entry;
-		const approval = {
-			uri: skill.uri,
-			name: skill.name,
-			manifestDigest: skill.manifestDigest,
-			files: skill.resources.length,
-			bytes: skill.totalBytes,
-		};
-		writeMcpSkillCatalog(
-			{
-				projectRoot: canonicalProjectRoot(project),
-				scope: "user",
-				declarationPath: server.path,
-				serverId: "rem",
-				digest: server.digest,
-				cwd: server.cwd,
-			},
-			{ skills: [skill], refused: [], truncated: false, ttlMs: 0 },
-		);
-		ok(approveMcpSkill({ cwd: project, id: "rem", skill: approval }).ok);
-
-		throws(
-			() =>
-				resolveWorkerMcpAdmission({
-					agentId: "scout",
-					projectCwd: project,
-					tools: [ToolNames.Read, ToolNames.Context],
-					skills: ["rem:guide"],
-				}),
-			/remote and the operator has not granted it network in fleet workers/u,
-		);
+		const skill = listedSkill("rem", "guide", "Remote guide.", "Follow these steps.");
+		const admit = () =>
+			resolveWorkerMcpAdmission({
+				agentId: "scout",
+				projectCwd: project,
+				tools: [ToolNames.Read, ToolNames.Context],
+				skills: ["rem:guide"],
+			});
+		skill.cache();
+		skill.approve();
+		throws(admit, /remote and the operator has not granted it network in fleet workers/u);
 
 		// Once network: true is set on the user declaration (and the skill catalog + approval match the new digest), admission succeeds.
 		writeFileSync(join(configDir, "mcp.yaml"), `version: 1\nservers:\n  - id: rem\n    url: ${url}\n    network: true\n`);
-		const [granted] = resolveMcpServers({ cwd: project }).servers.filter((entry) => entry.id === "rem");
-		ok(granted);
-		writeMcpSkillCatalog(
-			{
-				projectRoot: canonicalProjectRoot(project),
-				scope: "user",
-				declarationPath: granted.path,
-				serverId: "rem",
-				digest: granted.digest,
-				cwd: granted.cwd,
-			},
-			{ skills: [skill], refused: [], truncated: false, ttlMs: 0 },
-		);
-		ok(approveMcpSkill({ cwd: project, id: "rem", skill: approval }).ok);
-		const attested = resolveWorkerMcpAdmission({
-			agentId: "scout",
-			projectCwd: project,
-			tools: [ToolNames.Read, ToolNames.Context],
-			skills: ["rem:guide"],
-		});
+		skill.cache();
+		skill.approve();
+		const attested = admit();
 		strictEqual(attested?.skills?.[0]?.displayName, "rem:guide");
 	});
 });

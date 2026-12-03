@@ -18,8 +18,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
-import type { Interview } from "@pancode/sdk/extension";
+import { describe, it, type TestContext } from "node:test";
+import type { ExtensionRunRequest, Interview } from "@pancode/sdk/extension";
 import {
 	capabilityEnvelope,
 	envelopeGrowth,
@@ -27,13 +27,16 @@ import {
 	parseExtensionRuntimeV2,
 	RUNTIME_V2_LIMITS,
 } from "@pancode/sdk/pack";
-import { runHomes, runPackVerb } from "../../src/cli/extensions.js";
+import { runHomes, type runPackVerb } from "../../src/cli/extensions.js";
 import type { RunCommandVectorOptions, SafeCommandResult } from "../../src/core/safe-exec.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { applyToolEnvControls, EXTENSION_RUN_DEPTH_ENV } from "../../src/core/tool-env-controls.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionInvocation } from "../../src/domains/extensions/operator-commands.js";
-import { OperatorExtensions } from "../../src/domains/extensions/operator-extensions.js";
+import {
+	OperatorExtensions,
+	type OperatorExtensionsOptions,
+} from "../../src/domains/extensions/operator-extensions.js";
 import {
 	createWriteRoots,
 	PathGrantError,
@@ -55,7 +58,7 @@ import {
 	type ExtensionRunServiceDeps,
 } from "../../src/domains/extensions/services/runs.js";
 import { createExtensionRequestScope } from "../../src/domains/extensions/services/scope.js";
-import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
 import {
 	CLAUDE_AGENT_SDK_VERSION,
 	ClaudeAgentSdkUnavailableError,
@@ -71,7 +74,8 @@ import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { foldRunDigest } from "../../src/domains/session/run-digest.js";
 import { findPinnedProgram, resolveVendoredBinary } from "../../src/lib/programs/index.js";
 import { runParkedInterview } from "../../src/tools/extension-interview.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { runCli } from "../harness/headless-run.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 interface Call {
 	file: string;
@@ -97,22 +101,30 @@ function result(partial: Partial<SafeCommandResult>): SafeCommandResult {
 	};
 }
 
-function harness(
-	ceilings: Partial<ExtensionRunCeilings> = {},
-	yolo: string | null = null,
-	readOnly = false,
-	env: Record<string, string> = {},
-	extra: Partial<ExtensionRunServiceDeps> = {},
-) {
-	const tempRoot = mkdtempSync(join(tmpdir(), "run-service-"));
+function scratchDir(t: TestContext, prefix: string) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	return root;
+}
+
+const sourceEnv = { PATH: "/bin", SECRET_TOKEN: "x" };
+const depth = (value: string) => ({ ...sourceEnv, [EXTENSION_RUN_DEPTH_ENV]: value });
+const yolo = { autonomy: ["default", "yolo"] } as const;
+const runError = (code: ExtensionRunError["code"], message?: RegExp) => (error: ExtensionRunError) =>
+	error.code === code && (!message || message.test(error.message));
+
+type RunHarnessOptions = Partial<Omit<ExtensionRunServiceDeps, "ceilings">> & {
+	ceilings?: Partial<ExtensionRunCeilings>;
+};
+function harness(t: TestContext, { ceilings, spawn, ...overrides }: RunHarnessOptions = {}) {
+	const tempRoot = scratchDir(t, "run-service-");
 	const calls: Call[] = [];
 	const service = createExtensionRunService({
 		ceilings: { maxConcurrent: 2, autonomy: ["default"], maxCostUsd: 2, maxTimeoutSeconds: 600, ...ceilings },
 		launch: { file: "node", args: ["/pancode.js"], env: { PANCODE_SELF: "1" } },
-		sourceEnv: { PATH: "/bin", SECRET_TOKEN: "x", ...env },
+		sourceEnv,
 		envPolicy: { connections: [], passEnv: [] },
-		yoloRefusal: () => yolo,
-		...(readOnly ? { readOnly: () => true } : {}),
+		yoloRefusal: () => null,
 		resolvePlace: (place) =>
 			place === "workspace"
 				? { cwd: "/w", workspaceRoot: "/w" }
@@ -120,12 +132,13 @@ function harness(
 					? { cwd: place.path, workspaceRoot: place.path, envPolicy: { connections: [], passEnv: ["PLACE_ONLY"] } }
 					: { cwd: `/t/${place.worktree}`, workspaceRoot: "/t" },
 		tempRoot,
-		...extra,
-		spawn: (file, args, options = {}) =>
-			new Promise((resolve) => {
-				const index = args.indexOf("--answers");
-				const answers = index >= 0 ? readFileSync(args[index + 1] as string, "utf8") : null;
-				calls.push({ file, args: [...args], options, answers });
+		...overrides,
+		spawn: (file, args, options = {}) => {
+			const index = args.indexOf("--answers");
+			const answers = index >= 0 ? readFileSync(args[index + 1] as string, "utf8") : null;
+			calls.push({ file, args: [...args], options, answers });
+			if (spawn) return spawn(file, args, options);
+			return new Promise((resolve) => {
 				const emit = (text: string) => options.output?.onStdout?.(Buffer.from(text));
 				const finish = (partial: Partial<SafeCommandResult>) => resolve(result(partial));
 				const prompt = args.at(-1);
@@ -144,16 +157,18 @@ function harness(
 					emit('end","text":"hi"}\n{"type":"run_end","outcome":"succeeded","exitCode":0}');
 					finish({});
 				});
-			}),
+			});
+		},
 	});
-	return { service, calls, tempRoot, cleanup: () => rmSync(tempRoot, { recursive: true, force: true }) };
+	t.after(() => service.dispose());
+	return { service, calls, tempRoot };
 }
 
 const base = { prompt: "do it", connection: "openai-codex", model: "gpt-6-luna", timeoutSeconds: 60 };
 
 describe("extension run service", () => {
-	it("launches a headless stream-json run and pages its frames to run_end", async () => {
-		const h = harness();
+	it("launches a headless stream-json run and pages its frames to run_end", async (t) => {
+		const h = harness(t);
 		const { id } = await h.service.start({ ...base, thinking: "high", answers: "yes\n", cwd: { worktree: "a1" } });
 		const end = await h.service.wait(id);
 		assert.equal(end.outcome, "succeeded");
@@ -175,85 +190,76 @@ describe("extension run service", () => {
 		const rest = await h.service.frames(id, { cursor: page.next });
 		assert.equal(rest.frames[0]?.type, "run_end");
 		assert.equal(rest.done, true);
-		h.cleanup();
 	});
 
-	it("refuses requests past the manifest's ceilings", async () => {
-		const h = harness({ maxConcurrent: 1 });
-		await assert.rejects(h.service.start({ ...base, autonomy: "yolo" }), (error: ExtensionRunError) => {
-			return error.code === "refused";
-		});
+	it("refuses requests past the manifest's ceilings", async (t) => {
+		const h = harness(t, { ceilings: { maxConcurrent: 1 } });
+		await assert.rejects(h.service.start({ ...base, autonomy: "yolo" }), runError("refused"));
 		await assert.rejects(h.service.start({ ...base, timeoutSeconds: 601 }), /timeoutSeconds/u);
 		await assert.rejects(h.service.start({ ...base, connection: "--evil" }), /connection/u);
 		const { id } = await h.service.start({ ...base, prompt: "hang", maxCostUsd: 50 });
 		const call = h.calls[0] as Call;
 		assert.equal(call.args[call.args.indexOf("--max-cost-usd") + 1], "2");
-		await assert.rejects(h.service.start(base), (error: ExtensionRunError) => error.code === "busy");
+		await assert.rejects(h.service.start(base), runError("busy"));
 		await h.service.cancel(id);
 		assert.equal((await h.service.wait(id)).outcome, "canceled");
-		h.cleanup();
 	});
 
-	it("passes the yolo gate's refusal through and pins contained yolo when allowed", async () => {
-		const refused = harness({ autonomy: ["default", "yolo"] }, "yolo is not contained here");
+	it("passes the yolo gate's refusal through and pins contained yolo when allowed", async (t) => {
+		const refused = harness(t, { ceilings: yolo, yoloRefusal: () => "yolo is not contained here" });
 		await assert.rejects(refused.service.start({ ...base, autonomy: "yolo" }), /not contained/u);
-		refused.cleanup();
-		const h = harness({ autonomy: ["default", "yolo"] });
+		const h = harness(t, { ceilings: yolo });
 		await h.service.wait((await h.service.start({ ...base, autonomy: "yolo" })).id);
 		const call = h.calls[0] as Call;
 		assert.ok(call.args.includes("yolo"));
 		assert.equal(call.options.env?.PANCODE_YOLO_CONFINEMENT, "contained");
-		h.cleanup();
 	});
 
-	it("refuses a run nested two extension runs deep and counts the depth into each run it starts", async () => {
-		const nested = harness({}, null, false, { PANCODE_EXTENSION_RUN_DEPTH: "1" });
+	it("refuses a run nested two extension runs deep and counts the depth into each run it starts", async (t) => {
+		const nested = harness(t, { sourceEnv: depth("1") });
 		await nested.service.wait((await nested.service.start(base)).id);
 		assert.equal(nested.calls[0]?.options.env?.PANCODE_EXTENSION_RUN_DEPTH, "2");
-		nested.cleanup();
-		const deep = harness({}, null, false, { PANCODE_EXTENSION_RUN_DEPTH: "2" });
-		await assert.rejects(
-			deep.service.start(base),
-			(error: ExtensionRunError) => error.code === "refused" && /2 extension runs deep/u.test(error.message),
-		);
-		assert.equal(deep.calls.length, 0);
-		deep.cleanup();
-		for (const bad of ["-5", "abc"]) {
-			const malformed = harness({}, null, false, { PANCODE_EXTENSION_RUN_DEPTH: bad });
-			await assert.rejects(
-				malformed.service.start(base),
-				(error: ExtensionRunError) =>
-					error.code === "refused" && /invalid PANCODE_EXTENSION_RUN_DEPTH/u.test(error.message),
-			);
-			assert.equal(malformed.calls.length, 0);
-			malformed.cleanup();
+		for (const [value, reason] of [
+			["2", /2 extension runs deep/u],
+			["-5", /invalid PANCODE_EXTENSION_RUN_DEPTH/u],
+			["abc", /invalid PANCODE_EXTENSION_RUN_DEPTH/u],
+		] as const) {
+			const blocked = harness(t, { sourceEnv: depth(value) });
+			await assert.rejects(blocked.service.start(base), runError("refused", reason), value);
+			assert.equal(blocked.calls.length, 0, value);
 		}
 	});
 
 	it("preserves PANCODE_EXTENSION_RUN_DEPTH across tool-env-controls without allowing downgrades", () => {
 		const previous = process.env[EXTENSION_RUN_DEPTH_ENV];
 		try {
-			delete process.env[EXTENSION_RUN_DEPTH_ENV];
-			assert.equal(applyToolEnvControls({})[EXTENSION_RUN_DEPTH_ENV], undefined);
-			assert.equal(applyToolEnvControls({ [EXTENSION_RUN_DEPTH_ENV]: "1" })[EXTENSION_RUN_DEPTH_ENV], "1");
-
-			process.env[EXTENSION_RUN_DEPTH_ENV] = "1";
-			assert.equal(applyToolEnvControls({})[EXTENSION_RUN_DEPTH_ENV], "1");
-			assert.equal(applyToolEnvControls({ [EXTENSION_RUN_DEPTH_ENV]: "0" })[EXTENSION_RUN_DEPTH_ENV], "1");
-			assert.equal(applyToolEnvControls({ [EXTENSION_RUN_DEPTH_ENV]: "2" })[EXTENSION_RUN_DEPTH_ENV], "2");
-			assert.equal(applyToolEnvControls({ [EXTENSION_RUN_DEPTH_ENV]: "-5" })[EXTENSION_RUN_DEPTH_ENV], "2");
-
-			process.env[EXTENSION_RUN_DEPTH_ENV] = "2";
-			assert.equal(applyToolEnvControls({})[EXTENSION_RUN_DEPTH_ENV], "2");
-			assert.equal(applyToolEnvControls({ [EXTENSION_RUN_DEPTH_ENV]: "1" })[EXTENSION_RUN_DEPTH_ENV], "2");
+			for (const [parent, supplied, expected] of [
+				[undefined, undefined, undefined],
+				[undefined, "1", "1"],
+				["1", undefined, "1"],
+				["1", "0", "1"],
+				["1", "2", "2"],
+				["1", "-5", "2"],
+				["2", undefined, "2"],
+				["2", "1", "2"],
+			] as const) {
+				if (parent === undefined) delete process.env[EXTENSION_RUN_DEPTH_ENV];
+				else process.env[EXTENSION_RUN_DEPTH_ENV] = parent;
+				const suppliedEnv = supplied === undefined ? {} : { [EXTENSION_RUN_DEPTH_ENV]: supplied };
+				assert.equal(
+					applyToolEnvControls(suppliedEnv)[EXTENSION_RUN_DEPTH_ENV],
+					expected,
+					`parent=${parent}, supplied=${supplied}`,
+				);
+			}
 		} finally {
 			if (previous === undefined) delete process.env[EXTENSION_RUN_DEPTH_ENV];
 			else process.env[EXTENSION_RUN_DEPTH_ENV] = previous;
 		}
 	});
 
-	it("ends a run when the starting request ends", async () => {
-		const h = harness();
+	it("ends a run when the starting request ends", async (t) => {
+		const h = harness(t);
 		const scope = createExtensionRequestScope();
 		const { id } = await h.service.start({ ...base, prompt: "hang" }, scope);
 		const waiting = h.service.frames(id, { cursor: Number.NaN, limit: Number.NaN, waitMs: 30_000 }, scope);
@@ -262,43 +268,33 @@ describe("extension run service", () => {
 		assert.equal(page.next, 0);
 		assert.equal(page.dropped, 0);
 		assert.equal((await h.service.wait(id)).outcome, "canceled");
-		h.cleanup();
 	});
 
-	it("answers in advance the refusal start would give, without starting a run", async () => {
-		const defaultOnly = harness();
+	it("answers in advance the refusal start would give, without starting a run", async (t) => {
+		const defaultOnly = harness(t);
 		assert.equal(await defaultOnly.service.refusal(), null);
 		assert.match((await defaultOnly.service.refusal({ autonomy: "yolo" })) ?? "", /does not allow autonomy yolo/u);
-		defaultOnly.cleanup();
-		const gated = harness({ autonomy: ["default", "yolo"] }, "yolo is not contained here");
+		const gated = harness(t, { ceilings: yolo, yoloRefusal: () => "yolo is not contained here" });
 		assert.equal(await gated.service.refusal({ autonomy: "yolo" }), "yolo is not contained here");
-		gated.cleanup();
-		const readOnly = harness({}, null, true);
+		const readOnly = harness(t, { readOnly: () => true });
 		assert.match((await readOnly.service.refusal()) ?? "", /read-only session/u);
 		assert.equal(await readOnly.service.refusal({ readOnly: true }), null);
-		readOnly.cleanup();
-		const deep = harness({}, null, false, { PANCODE_EXTENSION_RUN_DEPTH: "2" });
+		const deep = harness(t, { sourceEnv: depth("2") });
 		assert.match((await deep.service.refusal()) ?? "", /2 extension runs deep/u);
 		assert.equal(deep.calls.length + readOnly.calls.length + gated.calls.length + defaultOnly.calls.length, 0);
-		deep.cleanup();
 	});
 
-	it("refuses writable or yolo runs in a read-only session while allowing read-only runs", async () => {
-		const h = harness({ autonomy: ["default", "yolo"] }, null, true);
-		await assert.rejects(h.service.start(base), (error: ExtensionRunError) => error.code === "refused");
-		await assert.rejects(
-			h.service.start({ ...base, readOnly: true, autonomy: "yolo" }),
-			(error: ExtensionRunError) => error.code === "refused",
-		);
+	it("refuses writable or yolo runs in a read-only session while allowing read-only runs", async (t) => {
+		const h = harness(t, { ceilings: yolo, readOnly: () => true });
+		await assert.rejects(h.service.start(base), runError("refused"));
+		await assert.rejects(h.service.start({ ...base, readOnly: true, autonomy: "yolo" }), runError("refused"));
 		const { id } = await h.service.start({ ...base, readOnly: true });
 		assert.equal((await h.service.wait(id)).outcome, "succeeded");
 		assert.ok((h.calls[0] as Call).args.includes("--read-only"));
-		h.cleanup();
 	});
 
 	it("keeps a run's PanCode data in a home inside a granted write root, and digests it once the run ended", async (t) => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "run-home-")));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = scratchDir(t, "run-home-");
 		const read: Array<[string, string]> = [];
 		const homes: ExtensionRunHomes = {
 			writeRoots: [root],
@@ -309,19 +305,17 @@ describe("extension run service", () => {
 				return { sessionId: "s1", gates, refusals: { hookBlocks: 0, toolRefusals: 0 }, loopGuardBlocks: 0, tokens: null };
 			},
 		};
-		const bare = harness();
+		const bare = harness(t);
 		await assert.rejects(
 			bare.service.start({ ...base, home: join(root, "a") }),
 			/home needs a write root the operator granted/u,
 		);
-		bare.cleanup();
-		const h = harness({}, null, false, { PLACE_ONLY: "p", PANCODE_REQUIRE_HOME_PREFIX: "1" }, { homes });
+		const h = harness(t, { sourceEnv: { ...sourceEnv, PLACE_ONLY: "p", PANCODE_REQUIRE_HOME_PREFIX: "1" }, homes });
 		await assert.rejects(h.service.start({ ...base, home: "rel" }), /home must be an absolute path/u);
 		await assert.rejects(h.service.start({ ...base, home: tmpdir() }), /outside every path the operator granted/u);
 		writeFileSync(join(root, "file"), "");
 		await assert.rejects(h.service.start({ ...base, home: join(root, "file") }), /is not a directory/u);
-		const outside = realpathSync(mkdtempSync(join(tmpdir(), "run-home-outside-")));
-		t.after(() => rmSync(outside, { recursive: true, force: true }));
+		const outside = scratchDir(t, "run-home-outside-");
 		const escapeLink = join(root, "escape");
 		symlinkSync(join(outside, "sub"), escapeLink);
 		await assert.rejects(h.service.start({ ...base, home: `${escapeLink}/..` }), /outside every path/u);
@@ -351,22 +345,19 @@ describe("extension run service", () => {
 		await h.service.wait(plain.id);
 		assert.equal(h.calls[1]?.options.env?.PLACE_ONLY, undefined);
 		await assert.rejects(h.service.digest(plain.id), /started without a home/u);
-		h.cleanup();
 	});
 
 	it("runs another extension's command only when declared, and counts it toward the run depth", async (t) => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "run-command-")));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = scratchDir(t, "run-command-");
 		const homes: ExtensionRunHomes = {
 			writeRoots: [root],
 			env: (home) => ({ PANCODE_DATA_DIR: join(home, "data") }),
 			digest: () => assert.fail("not read"),
 		};
 		const request = { extension: "desk", command: "status", timeoutSeconds: 30 };
-		const undeclared = harness();
+		const undeclared = harness(t);
 		await assert.rejects(undeclared.service.command(request), /does not declare runs\.commands/u);
-		undeclared.cleanup();
-		const h = harness({ commands: true }, null, false, {}, { homes });
+		const h = harness(t, { ceilings: { commands: true }, homes });
 		await assert.rejects(h.service.command({ ...request, extension: "--evil" }), /extension must be/u);
 		await assert.rejects(h.service.command({ ...request, timeoutSeconds: 601 }), /timeoutSeconds/u);
 		const home = join(root, "home");
@@ -380,31 +371,27 @@ describe("extension run service", () => {
 		assert.equal(call.options.env?.PANCODE_DATA_DIR, join(home, "data"));
 		assert.equal(call.options.env?.PANCODE_EXTENSION_RUN_DEPTH, "1");
 		assert.equal(call.options.env?.SECRET_TOKEN, undefined);
-		h.cleanup();
-		const deep = harness({ commands: true }, null, false, { PANCODE_EXTENSION_RUN_DEPTH: "2" });
+		const deep = harness(t, { ceilings: { commands: true }, sourceEnv: depth("2") });
 		await assert.rejects(deep.service.command(request), /runs\.command: .*2 extension runs deep/u);
 		assert.equal(deep.calls.length, 0);
-		deep.cleanup();
 	});
 
-	it("says why an answers text is no valid answers file before any run starts", async () => {
-		const h = harness();
+	it("says why an answers text is no valid answers file before any run starts", async (t) => {
+		const h = harness(t);
 		assert.equal(await h.service.refusal({ answers: "answers: []\n" }), null);
 		assert.match((await h.service.refusal({ answers: "answers: 5\n" })) ?? "", /answers/u);
 		assert.match((await h.service.refusal({ answers: "x".repeat(65 * 1024) })) ?? "", /exceed 64 KiB/u);
 		await assert.rejects(h.service.start({ ...base, answers: "x".repeat(65 * 1024) }), /exceed 64 KiB/u);
 		assert.equal(h.calls.length, 0);
-		h.cleanup();
 	});
 
-	it("reports frames a slow reader lost to the window", async () => {
-		const h = harness();
+	it("reports frames a slow reader lost to the window", async (t) => {
+		const h = harness(t);
 		const { id } = await h.service.start({ ...base, prompt: "flood" });
 		await h.service.wait(id);
 		const page = await h.service.frames(id, { cursor: 0, limit: 1 });
 		assert.ok(page.dropped > 0);
 		assert.equal(page.next, page.dropped + 1);
-		h.cleanup();
 	});
 });
 
@@ -616,10 +603,58 @@ const driverSource = `export default (api) => {
 };
 `;
 
+async function extensionFixture(t: TestContext, prefix: string) {
+	const env = await isolatePancodeEnv(prefix);
+	const previous = process.cwd();
+	const operators: OperatorExtensions[] = [];
+	t.after(async () => {
+		try {
+			for (const operator of operators.reverse()) await operator.dispose();
+		} finally {
+			process.chdir(previous);
+			env.restore();
+		}
+	});
+	process.env.HOME = env.dir;
+	return {
+		dir: env.dir,
+		operator(
+			workspace: string,
+			sessionId: string,
+			options: Pick<OperatorExtensionsOptions, "onlyId" | "readOnly" | "work"> = {},
+		) {
+			const operator = new OperatorExtensions({
+				list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+				context: () => ({ workspace, sessionId, mode: "interactive" }),
+				isIdle: () => true,
+				...options,
+			});
+			operators.push(operator);
+			return operator;
+		},
+	};
+}
+
+function installPack(
+	root: string,
+	cwd: string,
+	id: string,
+	description: string,
+	runtime: Record<string, unknown>,
+	source: string,
+) {
+	mkdirSync(root);
+	writeFileSync(
+		join(root, "pancode-extension.json"),
+		JSON.stringify({ id, description, version: "1.0.0", runtime: { api: 2, entrypoint: "extension.mjs", ...runtime } }),
+	);
+	writeFileSync(join(root, "extension.mjs"), source);
+	assert.ok(installExtension(root, { cwd, scope: "user" }).extension?.loadable, id);
+}
+
 describe("an extension's project directory", () => {
 	it("sits under the repository root's .pancode/data, and refuses a component that is not a plain directory", (t) => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "ext-project-")));
-		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const root = scratchDir(t, "ext-project-");
 		execFileSync("git", ["-C", root, "init", "-q"]);
 		mkdirSync(join(root, "sub"));
 		const project = extensionProjectDir(join(root, "sub"), "arena");
@@ -644,39 +679,23 @@ describe("an extension's project directory", () => {
 	});
 
 	it("isolates ctx.projectDir between two packs and enforces read-only sessions", async (t) => {
-		const env = await isolatePancodeEnv("pancode-ext-proj-iso-");
-		const previous = process.cwd();
-		const cleanup: Array<() => Promise<void>> = [];
-		t.after(async () => {
-			for (const step of cleanup.reverse()) await step();
-			process.chdir(previous);
-			env.restore();
-		});
+		const env = await extensionFixture(t, "pancode-ext-proj-iso-");
 		const repo = join(env.dir, "repo");
 		const sub = join(repo, "sub");
 		mkdirSync(sub, { recursive: true });
 		execFileSync("git", ["init", "-q"], { cwd: repo });
-		process.env.HOME = env.dir;
 		const makePack = (id: string, readWorkspace: boolean) => {
 			const src = join(env.dir, `src-${id}`);
-			mkdirSync(src);
-			writeFileSync(
-				join(src, "pancode-extension.json"),
-				JSON.stringify({
-					id,
-					version: "1.0.0",
-					description: `Pack ${id}`,
-					runtime: {
-						api: 2,
-						entrypoint: "extension.mjs",
-						state: { project: true },
-						permissions: readWorkspace ? { fs: { read: ["workspace"] } } : {},
-						commands: [{ name: "probe", description: "probe projectDir" }],
-					},
-				}),
-			);
-			writeFileSync(
-				join(src, "extension.mjs"),
+			installPack(
+				src,
+				repo,
+				id,
+				`Pack ${id}`,
+				{
+					state: { project: true },
+					permissions: readWorkspace ? { fs: { read: ["workspace"] } } : {},
+					commands: [{ name: "probe", description: "probe projectDir" }],
+				},
 				`import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 export default function (api) {
@@ -699,18 +718,12 @@ export default function (api) {
 }
 `,
 			);
-			assert.ok(installExtension(src, { cwd: repo, scope: "user" }).extension?.loadable);
 		};
 		makePack("pack-alpha", false);
 		makePack("pack-beta", true);
 		process.chdir(repo);
 
-		const writer = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: repo, sessionId: "s1", mode: "interactive" }),
-			isIdle: () => true,
-		});
-		cleanup.push(() => writer.dispose());
+		const writer = env.operator(repo, "s1");
 		assert.equal((await writer.reload("startup")).status, "committed");
 
 		const wroteA = await writer.invoke(extensionInvocation("pack-alpha", "probe"), "write secret.txt alpha-secret");
@@ -723,14 +736,7 @@ export default function (api) {
 		assert.match(peekB.text, /^blocked:/, `pack-beta unexpectedly read pack-alpha's file: ${peekB.text}`);
 
 		// In a read-only session from a subdirectory, pack-alpha reads its own projectDir but cannot write to it.
-		const reader = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: sub, sessionId: "s2", mode: "interactive" }),
-			isIdle: () => true,
-			onlyId: "pack-alpha",
-			readOnly: () => true,
-		});
-		cleanup.push(() => reader.dispose());
+		const reader = env.operator(sub, "s2", { onlyId: "pack-alpha", readOnly: () => true });
 		assert.equal((await reader.reload("startup")).status, "committed");
 		const readA = await reader.invoke(extensionInvocation("pack-alpha", "probe"), "read secret.txt");
 		assert.equal(readA.text, "alpha-secret");
@@ -744,14 +750,7 @@ export default function (api) {
 		await reader.dispose();
 		rmSync(join(repo, ".pancode", "data", "pack-alpha"), { recursive: true });
 		symlinkSync(tmpdir(), join(repo, ".pancode", "data", "pack-alpha"));
-		const badReader = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: repo, sessionId: "s3", mode: "interactive" }),
-			isIdle: () => true,
-			onlyId: "pack-alpha",
-			readOnly: () => true,
-		});
-		cleanup.push(() => badReader.dispose());
+		const badReader = env.operator(repo, "s3", { onlyId: "pack-alpha", readOnly: () => true });
 		await badReader.reload("startup");
 		await assert.rejects(
 			() => badReader.invoke(extensionInvocation("pack-alpha", "probe"), "read secret.txt"),
@@ -760,54 +759,67 @@ export default function (api) {
 	});
 });
 
+type VerbStep = [expected: number | null, ...args: Parameters<typeof runPackVerb>] | { disable: string };
+/** Exercise the same source API, in order, without redirecting the reporter's streams. */
+async function checkVerbs(cwd: string, steps: VerbStep[]) {
+	const probe = `
+		import assert from "node:assert/strict";
+		import { runPackVerb } from ${JSON.stringify(new URL("../../src/cli/extensions.ts", import.meta.url).href)};
+		import { disableExtension } from ${JSON.stringify(new URL("../../src/domains/extensions/state.ts", import.meta.url).href)};
+		for (const step of JSON.parse(process.argv[1])) {
+			if (Array.isArray(step)) {
+				const [expected, ...args] = step;
+				assert.equal(await runPackVerb(...args), expected, JSON.stringify(args));
+			} else {
+				assert.equal(disableExtension(step.disable, { cwd: process.cwd(), scope: "user" }).extension?.enabled, false);
+			}
+		}
+	`;
+	const result = await runCli([probe, JSON.stringify(steps)], {
+		cwd,
+		env: process.env,
+		cli: "--eval",
+		node: ["--import", import.meta.resolve("tsx"), "--input-type=module"],
+		timeoutMs: 120_000,
+	});
+	assert.equal(result.code, 0, result.stderr);
+	return result;
+}
+
 describe("an installed extension's work services", () => {
-	async function installDriver(t: { after(fn: () => unknown): void }) {
-		const env = await isolatePancodeEnv("pancode-ext-runs-");
-		const previous = process.cwd();
-		const cleanup: Array<() => Promise<void>> = [];
-		t.after(async () => {
-			for (const step of cleanup.reverse()) await step();
-			process.chdir(previous);
-			env.restore();
-		});
+	async function installDriver(t: TestContext) {
+		const env = await extensionFixture(t, "pancode-ext-runs-");
 		const root = join(env.dir, "source");
 		const cwd = join(env.dir, "workspace");
-		process.env.HOME = env.dir;
-		mkdirSync(root);
 		mkdirSync(cwd);
-		writeFileSync(
-			join(root, "pancode-extension.json"),
-			JSON.stringify({
-				id: "driver",
-				version: "1.0.0",
-				description: "Drives headless runs",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					commands: [
-						{ name: "drive", description: "drive", long: true, timeoutMs: 120_000 },
-						{ name: "plain", description: "plain" },
-						{ name: "grant", description: "grant" },
-					],
-					permissions: { fs: { write: ["store"] } },
-					services: { runs: { maxTimeoutSeconds: 600 } },
-					cli: [
-						{ verb: "drive-plain", command: "plain", summary: "a plain answer" },
-						{
-							verb: "drive-grant",
-							command: "grant",
-							summary: "reads and writes what it is granted",
-							paths: [
-								{ flag: "--in", access: "read" },
-								{ flag: "--out", access: "write" },
-							],
-						},
-					],
-				},
-			}),
+		installPack(
+			root,
+			cwd,
+			"driver",
+			"Drives headless runs",
+			{
+				commands: [
+					{ name: "drive", description: "drive", long: true, timeoutMs: 120_000 },
+					{ name: "plain", description: "plain" },
+					{ name: "grant", description: "grant" },
+				],
+				permissions: { fs: { write: ["store"] } },
+				services: { runs: { maxTimeoutSeconds: 600 } },
+				cli: [
+					{ verb: "drive-plain", command: "plain", summary: "a plain answer" },
+					{
+						verb: "drive-grant",
+						command: "grant",
+						summary: "reads and writes what it is granted",
+						paths: [
+							{ flag: "--in", access: "read" },
+							{ flag: "--out", access: "write" },
+						],
+					},
+				],
+			},
+			driverSource,
 		);
-		writeFileSync(join(root, "extension.mjs"), driverSource);
-		assert.ok(installExtension(root, { cwd, scope: "user" }).extension?.loadable);
 		process.chdir(cwd);
 		// Stands in for \`pancode run --output-format stream-json\`: one run_end frame, whatever it was asked.
 		const fakeRun = join(env.dir, "fake-run.mjs");
@@ -815,19 +827,15 @@ describe("an installed extension's work services", () => {
 			fakeRun,
 			'process.stdout.write(JSON.stringify({ type: "run_end", outcome: "succeeded", exitCode: 0 }) + "\\n");\n',
 		);
-		return { cwd, cleanup, launch: { file: process.execPath, args: [fakeRun] } };
+		return { cwd, env, launch: { file: process.execPath, args: [fakeRun] } };
 	}
 
 	it("a long command reports progress and waits on a run it started; others get no progress", async (t) => {
-		const { cleanup, launch } = await installDriver(t);
-		const operator = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: process.cwd(), sessionId: "attended", mode: "interactive" }),
-			isIdle: () => true,
+		const { cwd, env, launch } = await installDriver(t);
+		const operator = env.operator(cwd, "attended", {
 			onlyId: "driver",
 			work: { launch, env: { PATH: process.env.PATH ?? "" } },
 		});
-		cleanup.push(() => operator.dispose());
 		assert.equal((await operator.reload("startup")).status, "committed");
 		const progress: string[] = [];
 		const signal = new AbortController().signal;
@@ -848,59 +856,40 @@ describe("an installed extension's work services", () => {
 
 	it("a declared verb passes its arguments as given and prints the answer verbatim", async (t) => {
 		const { cwd } = await installDriver(t);
-		const out: string[] = [];
-		const err: string[] = [];
-		const write = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr) };
-		process.stdout.write = ((chunk: string) => out.push(String(chunk)) > 0) as typeof process.stdout.write;
-		process.stderr.write = ((chunk: string) => err.push(String(chunk)) > 0) as typeof process.stderr.write;
-		try {
-			assert.equal(await runPackVerb("drive-plain", ["sub", "--help", "--cwd", cwd, "--", "-x y"]), 4);
-			assert.equal(await runPackVerb("drive-plain", [], "--no-skills is not honored"), 2);
-			assert.equal(await runPackVerb("drive-plain", ["--cwd", join(cwd, "absent")]), 2);
-			assert.equal(await runPackVerb("not-a-verb", []), null);
-			assert.equal(disableExtension("driver", { cwd, scope: "user" }).extension?.enabled, false);
-			assert.equal(await runPackVerb("drive-plain", []), 2);
-		} finally {
-			process.stdout.write = write.out;
-			process.stderr.write = write.err;
-		}
-		// The test reporter shares stdout; the verb's answer is the chunk its handler wrote.
 		const argv = ["sub", "--help", "--cwd", cwd, "--", "-x y"];
-		assert.deepEqual(
-			out.filter((chunk) => chunk.startsWith("undefined object")),
-			[`undefined object ${argv.join(" ")} ${JSON.stringify(argv)}\n`],
-		);
-		assert.equal(err[0], "plain: a note\n");
-		assert.ok(err.some((line) => line.includes("--no-skills is not honored")));
-		assert.ok(
-			err.includes(
-				`pancode drive-plain: --cwd ${join(cwd, "absent")}: not a directory\nsee: pancode drive-plain --help\n`,
-			),
-			err.join(""),
-		);
+		const absent = join(cwd, "absent");
+		const { stdout, stderr } = await checkVerbs(cwd, [
+			[4, "drive-plain", argv],
+			[2, "drive-plain", [], "--no-skills is not honored"],
+			[2, "drive-plain", ["--cwd", absent]],
+			[null, "not-a-verb", []],
+			{ disable: "driver" },
+			[2, "drive-plain", []],
+		]);
+		assert.equal(stdout, `undefined object ${argv.join(" ")} ${JSON.stringify(argv)}\n`);
 		assert.equal(
-			err.at(-1),
-			"pancode drive-plain: extension:driver is disabled; pancode extensions enable driver enables it\n",
+			stderr,
+			[
+				"plain: a note",
+				"error: --no-skills is not honored",
+				`pancode drive-plain: --cwd ${absent}: not a directory`,
+				"see: pancode drive-plain --help",
+				"pancode drive-plain: extension:driver is disabled; pancode extensions enable driver enables it",
+				"",
+			].join("\n"),
 		);
 	});
 
 	it("a verb reads and writes only the paths its command line grants, and parses YAML in the host", async (t) => {
 		const { cwd } = await installDriver(t);
 		writeFileSync(join(cwd, "in.yaml"), "a: [1, 2]\n");
-		const out: string[] = [];
-		const err: string[] = [];
-		const write = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr) };
-		process.stdout.write = ((chunk: string) => out.push(String(chunk)) > 0) as typeof process.stdout.write;
-		process.stderr.write = ((chunk: string) => err.push(String(chunk)) > 0) as typeof process.stderr.write;
-		try {
-			assert.equal(await runPackVerb("drive-grant", ["--in", "in.yaml", "--out", "made/out", "--keep"]), 0);
-			assert.equal(await runPackVerb("drive-grant", ["--in", "in.yaml", "--out", "released"]), 0);
-			assert.equal(await runPackVerb("drive-grant", ["--in", "in.yaml", "--out", ".pancode/x"]), 2);
-		} finally {
-			process.stdout.write = write.out;
-			process.stderr.write = write.err;
-		}
-		const answers = out.filter((chunk) => chunk.startsWith('{"paths"'));
+		const grant = (out: string, ...args: string[]) => ["--in", "in.yaml", "--out", out, ...args];
+		const { stdout, stderr } = await checkVerbs(cwd, [
+			[0, "drive-grant", grant("made/out", "--keep")],
+			[0, "drive-grant", grant("released")],
+			[2, "drive-grant", grant(".pancode/x")],
+		]);
+		const answers = stdout.split("\n").filter((line) => line.startsWith('{"paths"'));
 		assert.deepEqual(JSON.parse(answers[0] ?? "null"), {
 			paths: [
 				["--in", "read"],
@@ -912,40 +901,24 @@ describe("an installed extension's work services", () => {
 		assert.equal(readFileSync(join(cwd, "made", "out", "copy.yaml"), "utf8"), "a: [1, 2]\n");
 		assert.equal(existsSync(join(cwd, "released")), false, "an unused write root the runner made is removed");
 		assert.match(
-			err.join(""),
+			stderr,
 			/pancode drive-grant: --out \.pancode\/x: overlaps PanCode-managed path .*\nsee: pancode drive-grant --help\n/u,
 		);
 	});
 
-	it("a verb the bundled index lists names the pack to install when it is absent", async () => {
-		const env = await isolatePancodeEnv("pancode-ext-absent-");
-		const err: string[] = [];
-		const write = process.stderr.write.bind(process.stderr);
-		process.stderr.write = ((chunk: string) => err.push(String(chunk)) > 0) as typeof process.stderr.write;
-		try {
-			assert.equal(await runPackVerb("arena", ["list"]), 2);
-		} finally {
-			process.stderr.write = write;
-			env.restore();
-		}
-		assert.deepEqual(err, [
+	it("a verb the bundled index lists names the pack to install when it is absent", async (t) => {
+		await isolatePancodeEnvForTest(t, "pancode-ext-absent-");
+		const { stderr } = await checkVerbs(process.cwd(), [[2, "arena", ["list"]]]);
+		assert.equal(
+			stderr,
 			"pancode arena: extension:arena is not installed; pancode hub install extension:arena installs it\n",
-		]);
+		);
 	});
 
 	it("transient worktrees created by a command are removed before invoke resolves", async (t) => {
-		const env = await isolatePancodeEnv("ext-scope-cleanup-");
-		const priorCwd = process.cwd();
-		const cleanup: Array<() => Promise<void> | void> = [];
-		t.after(async () => {
-			for (const fn of cleanup.reverse()) await fn();
-			process.chdir(priorCwd);
-			env.restore();
-		});
+		const env = await extensionFixture(t, "ext-scope-cleanup-");
 		const root = join(env.dir, "pack");
 		const repo = join(env.dir, "repo");
-		process.env.HOME = env.dir;
-		mkdirSync(root);
 		mkdirSync(repo);
 		const git = (args: string[]): void => {
 			execFileSync("git", args, {
@@ -964,22 +937,15 @@ describe("an installed extension's work services", () => {
 		writeFileSync(join(repo, "f.txt"), "hello\n");
 		git(["add", "f.txt"]);
 		git(["commit", "-q", "-m", "init"]);
-		writeFileSync(
-			join(root, "pancode-extension.json"),
-			JSON.stringify({
-				id: "wt-scope",
-				version: "1.0.0",
-				description: "Creates a transient worktree and returns its path",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					commands: [{ name: "make", description: "make" }],
-					services: { worktrees: true },
-				},
-			}),
-		);
-		writeFileSync(
-			join(root, "extension.mjs"),
+		installPack(
+			root,
+			repo,
+			"wt-scope",
+			"Creates a transient worktree and returns its path",
+			{
+				commands: [{ name: "make", description: "make" }],
+				services: { worktrees: true },
+			},
 			`export default (api) => {
 				api.handle("make", async (_args, ctx) => {
 					const wt = await ctx.worktrees.create({ base: "HEAD" });
@@ -987,15 +953,8 @@ describe("an installed extension's work services", () => {
 				});
 			};`,
 		);
-		assert.ok(installExtension(root, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
-		const operator = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
-			isIdle: () => true,
-			onlyId: "wt-scope",
-		});
-		cleanup.push(() => operator.dispose());
+		const operator = env.operator(repo, "attended", { onlyId: "wt-scope" });
 		assert.equal((await operator.reload("startup")).status, "committed");
 		const output = await operator.invoke(extensionInvocation("wt-scope", "make"), "", [], new AbortController().signal);
 		assert.ok(output.text);
@@ -1008,112 +967,77 @@ describe("extension run service: routes a run may leave to the operator", () => 
 		{ id: "chat", runtime: "openai-compatible", auth: { apiKeyEnvVar: "CHAT_KEY" } },
 		{ id: "other", runtime: "openai-compatible", auth: { apiKeyEnvVar: "OTHER_KEY" } },
 	] as const;
-	function routed(defaultConnection: string | null, placeConnection?: string) {
-		const tempRoot = mkdtempSync(join(tmpdir(), "run-service-route-"));
-		const calls: Call[] = [];
-		const service = createExtensionRunService({
-			ceilings: { maxConcurrent: 2, autonomy: ["default"], maxCostUsd: null, maxTimeoutSeconds: 600 },
+	function routed(t: TestContext, defaultConnection: string | null, placeConnection?: string) {
+		const policy = (id: string | null) => ({ connections: CONNECTIONS, passEnv: [], defaultConnection: id });
+		return harness(t, {
+			ceilings: { maxCostUsd: null },
 			launch: { file: "node", args: ["/pancode.js"] },
 			sourceEnv: { PATH: "/bin", CHAT_KEY: "c", OTHER_KEY: "o" },
-			envPolicy: { connections: [...CONNECTIONS], passEnv: [], defaultConnection: defaultConnection },
-			yoloRefusal: () => null,
+			envPolicy: policy(defaultConnection),
 			resolvePlace: () => ({
 				cwd: "/w",
 				workspaceRoot: "/w",
-				...(placeConnection !== undefined
-					? { envPolicy: { connections: [...CONNECTIONS], passEnv: [], defaultConnection: placeConnection } }
-					: {}),
+				...(placeConnection === undefined ? {} : { envPolicy: policy(placeConnection) }),
 			}),
-			tempRoot,
-			spawn: (file, args, options = {}) => {
-				calls.push({ file, args: [...args], options, answers: null });
+			spawn: async (_file, _args, options = {}) => {
 				options.output?.onStdout?.(Buffer.from('{"type":"run_end","outcome":"succeeded","exitCode":0}\n'));
-				return Promise.resolve(result({}));
+				return result({});
 			},
 		});
-		return { service, calls, cleanup: () => rmSync(tempRoot, { recursive: true, force: true }) };
+	}
+	const go = { prompt: "go", timeoutSeconds: 60 };
+	async function startRouted(t: TestContext, request: ExtensionRunRequest, placeConnection?: string) {
+		const h = routed(t, "chat", placeConnection);
+		await h.service.wait((await h.service.start(request)).id);
+		const call = h.calls[0];
+		assert.ok(call);
+		return call;
 	}
 
-	it("omits --connection and --model when a run names neither, and passes the default connection's credentials", async () => {
-		const h = routed("chat");
-		try {
-			const { id } = await h.service.start({ prompt: "go", timeoutSeconds: 60, delegate: false });
-			await h.service.wait(id);
-			const call = h.calls[0] as Call;
-			assert.equal(call.args.includes("--connection"), false);
-			assert.equal(call.args.includes("--model"), false);
-			assert.deepEqual(call.args.slice(1, 5), ["run", "--cwd", "/w", "--no-delegate"]);
-			assert.equal(call.options.env?.CHAT_KEY, "c");
-			assert.equal(call.options.env?.OTHER_KEY, undefined);
-		} finally {
-			h.cleanup();
-		}
+	it("omits --connection and --model when a run names neither, and passes the default connection's credentials", async (t) => {
+		const call = await startRouted(t, { ...go, delegate: false });
+		assert.equal(call.args.includes("--connection"), false);
+		assert.equal(call.args.includes("--model"), false);
+		assert.deepEqual(call.args.slice(1, 5), ["run", "--cwd", "/w", "--no-delegate"]);
+		assert.equal(call.options.env?.CHAT_KEY, "c");
+		assert.equal(call.options.env?.OTHER_KEY, undefined);
 	});
 
-	it("takes the default connection of a place that brings its own settings", async () => {
-		const h = routed("chat", "other");
-		try {
-			await h.service.wait((await h.service.start({ prompt: "go", timeoutSeconds: 60 })).id);
-			const call = h.calls[0] as Call;
-			assert.equal(call.options.env?.OTHER_KEY, "o");
-			assert.equal(call.options.env?.CHAT_KEY, undefined);
-		} finally {
-			h.cleanup();
-		}
+	it("takes the default connection of a place that brings its own settings", async (t) => {
+		const call = await startRouted(t, go, "other");
+		assert.equal(call.options.env?.OTHER_KEY, "o");
+		assert.equal(call.options.env?.CHAT_KEY, undefined);
 	});
 
-	it("keeps dispatch unless delegate is false, and a named route gets only its own credentials", async () => {
-		const h = routed("chat");
-		try {
-			const { id } = await h.service.start({ prompt: "go", connection: "other", model: "m", timeoutSeconds: 60 });
-			await h.service.wait(id);
-			const call = h.calls[0] as Call;
-			assert.equal(call.args.includes("--no-delegate"), false);
-			assert.deepEqual(call.args.slice(4, 8), ["--connection", "other", "--model", "m"]);
-			assert.equal(call.options.env?.OTHER_KEY, "o");
-			assert.equal(call.options.env?.CHAT_KEY, undefined);
-		} finally {
-			h.cleanup();
-		}
+	it("keeps dispatch unless delegate is false, and a named route gets only its own credentials", async (t) => {
+		const call = await startRouted(t, { ...go, connection: "other", model: "m" });
+		assert.equal(call.args.includes("--no-delegate"), false);
+		assert.deepEqual(call.args.slice(4, 8), ["--connection", "other", "--model", "m"]);
+		assert.equal(call.options.env?.OTHER_KEY, "o");
+		assert.equal(call.options.env?.CHAT_KEY, undefined);
 	});
 
-	it("refuses half a route and a delegate other than false", async () => {
-		const h = routed(null);
-		try {
-			await assert.rejects(
-				h.service.start({ prompt: "go", connection: "chat", timeoutSeconds: 60 }),
-				(error: ExtensionRunError) => error.code === "invalid" && /connection and model go together/u.test(error.message),
-			);
-			await assert.rejects(
-				h.service.start({ prompt: "go", model: "m", timeoutSeconds: 60 }),
-				(error: ExtensionRunError) => error.code === "invalid",
-			);
-			await assert.rejects(
-				h.service.start({ prompt: "go", timeoutSeconds: 60, delegate: true as unknown as false }),
-				(error: ExtensionRunError) => error.code === "invalid" && /delegate may only be false/u.test(error.message),
-			);
-			assert.equal(h.calls.length, 0);
-		} finally {
-			h.cleanup();
-		}
+	it("refuses half a route and a delegate other than false", async (t) => {
+		const h = routed(t, null);
+		await assert.rejects(
+			h.service.start({ ...go, connection: "chat" }),
+			runError("invalid", /connection and model go together/u),
+		);
+		await assert.rejects(h.service.start({ ...go, model: "m" }), runError("invalid"));
+		await assert.rejects(
+			h.service.start({ ...go, delegate: true as unknown as false }),
+			runError("invalid", /delegate may only be false/u),
+		);
+		assert.equal(h.calls.length, 0);
 	});
 });
 
 describe("a runtime that declares worktrees", () => {
 	it("reads its own worktrees but no other extension's, and learns the PanCode version", async (t) => {
-		const env = await isolatePancodeEnv("ext-own-worktrees-");
-		const priorCwd = process.cwd();
-		const cleanup: Array<() => Promise<void> | void> = [];
-		t.after(async () => {
-			for (const fn of cleanup.reverse()) await fn();
-			process.chdir(priorCwd);
-			env.restore();
-		});
+		const env = await extensionFixture(t, "ext-own-worktrees-");
 		const root = join(env.dir, "pack");
 		mkdirSync(join(env.dir, "repo"));
 		const repo = realpathSync(join(env.dir, "repo"));
-		process.env.HOME = env.dir;
-		mkdirSync(root);
 		execFileSync("git", ["init", "-q"], { cwd: repo });
 		writeFileSync(join(repo, "f.txt"), "hello\n");
 		execFileSync("git", ["add", "f.txt"], { cwd: repo });
@@ -1121,22 +1045,15 @@ describe("a runtime that declares worktrees", () => {
 		const other = join(repo, ".pancode", "worktrees", "ext-other");
 		mkdirSync(other, { recursive: true });
 		writeFileSync(join(other, "secret.txt"), "no\n");
-		writeFileSync(
-			join(root, "pancode-extension.json"),
-			JSON.stringify({
-				id: "wt-read",
-				version: "1.0.0",
-				description: "Reads a file in its own worktree",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					commands: [{ name: "read", description: "read" }],
-					services: { worktrees: true },
-				},
-			}),
-		);
-		writeFileSync(
-			join(root, "extension.mjs"),
+		installPack(
+			root,
+			repo,
+			"wt-read",
+			"Reads a file in its own worktree",
+			{
+				commands: [{ name: "read", description: "read" }],
+				services: { worktrees: true },
+			},
 			`import { readFileSync, writeFileSync } from "node:fs";
 			import { join } from "node:path";
 			export default (api) => {
@@ -1152,23 +1069,15 @@ describe("a runtime that declares worktrees", () => {
 			};`,
 		);
 		const noservice = join(env.dir, "pack-noservice");
-		mkdirSync(noservice);
-		writeFileSync(
-			join(noservice, "pancode-extension.json"),
-			JSON.stringify({
-				id: "wt-noservice",
-				version: "1.0.0",
-				description: "Workspace reader without services.worktrees",
-				runtime: {
-					api: 2,
-					entrypoint: "extension.mjs",
-					permissions: { fs: { read: ["workspace"] } },
-					commands: [{ name: "peek", description: "peek" }],
-				},
-			}),
-		);
-		writeFileSync(
-			join(noservice, "extension.mjs"),
+		installPack(
+			noservice,
+			repo,
+			"wt-noservice",
+			"Workspace reader without services.worktrees",
+			{
+				permissions: { fs: { read: ["workspace"] } },
+				commands: [{ name: "peek", description: "peek" }],
+			},
 			`import { readFileSync } from "node:fs";
 			export default (api) => {
 				api.handle("peek", (args) => {
@@ -1177,15 +1086,8 @@ describe("a runtime that declares worktrees", () => {
 				});
 			};`,
 		);
-		assert.ok(installExtension(root, { cwd: repo, scope: "user" }).extension?.loadable);
-		assert.ok(installExtension(noservice, { cwd: repo, scope: "user" }).extension?.loadable);
 		process.chdir(repo);
-		const operator = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: repo, sessionId: "attended", mode: "interactive" }),
-			isIdle: () => true,
-		});
-		cleanup.push(() => operator.dispose());
+		const operator = env.operator(repo, "attended");
 		assert.equal((await operator.reload("startup")).status, "committed");
 		const output = await operator.invoke(extensionInvocation("wt-read", "read"), "", [], new AbortController().signal);
 		const read = JSON.parse(output.text ?? "{}") as {
@@ -1216,14 +1118,7 @@ describe("a runtime that declares worktrees", () => {
 		const parent = extensionWorktreeParent(repo, "wt-read");
 		assert.ok(parent !== undefined);
 		assert.throws(() => assertPlainWorktreeParent(parent), /not a plain directory/u);
-		const badReader = new OperatorExtensions({
-			list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
-			context: () => ({ workspace: repo, sessionId: "ro", mode: "interactive" }),
-			isIdle: () => true,
-			onlyId: "wt-read",
-			readOnly: () => true,
-		});
-		cleanup.push(() => badReader.dispose());
+		const badReader = env.operator(repo, "ro", { onlyId: "wt-read", readOnly: () => true });
 		await badReader.reload("startup");
 		await assert.rejects(
 			() => badReader.invoke(extensionInvocation("wt-read", "read"), "", [], new AbortController().signal),
