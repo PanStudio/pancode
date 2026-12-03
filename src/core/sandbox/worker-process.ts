@@ -675,11 +675,15 @@ function isDirectoryPath(entry: string): boolean {
 	}
 }
 
+/** Shared wall-clock budget for scanning sibling checkouts before refusing a worker spawn. */
+const WORKER_SIBLING_SCAN_BUDGET_MS = 4_000;
+
 /** Secret files under the worker's own trees, on top of the home credential masks. */
 export function workerSpawnMasks(
 	policy: WorkerSandboxSpec,
 	backend: SandboxBackend | null,
 	cwd: string,
+	siblingBudgetMs: number = WORKER_SIBLING_SCAN_BUDGET_MS,
 ): SandboxMaskedPath[] {
 	const config =
 		backend === "bwrap"
@@ -695,21 +699,27 @@ export function workerSpawnMasks(
 	const ownRoots = workerOwnSecretRoots(policy) ?? [];
 	const ownPhysical = new Set(ownRoots.map(physicalSandboxPath));
 	const siblingRoots = workerSiblingSecretRoots(policy).filter((root) => !ownPhysical.has(physicalSandboxPath(root)));
-	const siblingPhysical = new Set(siblingRoots.map(physicalSandboxPath));
-	const scan = discoverSecretMasks({ workspaceRoots: [...ownRoots, ...siblingRoots], bounds: { siblingRoots } }, base);
-	if (scan.overflow !== undefined) {
-		const { root, total } = scan.overflow;
-		const isSibling = siblingPhysical.has(root);
+	const scan = discoverSecretMasks(
+		{
+			workspaceRoots: [...ownRoots, ...siblingRoots],
+			...(siblingRoots.length > 0 ? { siblingBounds: { roots: siblingRoots, budgetMs: siblingBudgetMs } } : {}),
+		},
+		base,
+	);
+	if (scan.siblingRefusal !== undefined) {
+		const refusal = scan.siblingRefusal;
+		if (refusal.kind === "mask-limit") {
+			throw new Error(
+				`sandbox: sibling checkout ${refusal.root} exceeded the secret mask limit (> ${SECRET_MASK_LIMIT}); reduce secret files under ${refusal.root} or remove that linked worktree`,
+			);
+		}
+		if (refusal.kind === "timeout") {
+			throw new Error(
+				`sandbox: secret scan of ${refusal.root} exceeded ${Math.round(siblingBudgetMs / 1_000)} s; retry, or move the workspace off the slow filesystem`,
+			);
+		}
 		throw new Error(
-			`sandbox: ${isSibling ? "sibling checkout" : "workspace"} ${root} exceeded the secret mask limit (${total} > ${SECRET_MASK_LIMIT}); reduce secret files under ${root}${isSibling ? " or remove that linked worktree" : ""}`,
-		);
-	}
-	if (scan.incomplete !== undefined) {
-		const { reason, root } = scan.incomplete;
-		throw new Error(
-			reason === "timeout"
-				? `sandbox: the secret scan of ${root} exceeded 4 s; retry or move the workspace off the slow filesystem`
-				: `sandbox: the secret scan of ${root} hit its walk limit above an excluded nested worktree; prune generated directories under ${root} or remove that linked worktree`,
+			`sandbox: git could not list files in ${refusal.root} (${refusal.reason}); fix the repository or remove that linked worktree`,
 		);
 	}
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];

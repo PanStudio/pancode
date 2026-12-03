@@ -514,138 +514,37 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
 });
 
-test("scoped secret scan invalidation clears only the worker's own root while siblings keep their cache", () => {
+test("scoped secret scan invalidation clears own and nested roots while siblings keep their cache", () => {
 	const [own, sibling] = ["own", "sib"].map((tag) => {
 		const dir = realpathSync(mkdtempSync(join(tmpdir(), `pancode-secret-${tag}-`)));
 		execFileSync("git", ["init", "-q"], { cwd: dir });
+		execFileSync("git", ["config", "user.email", "t@t"], { cwd: dir });
+		execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
 		mkdirSync(join(dir, "sub"));
 		writeFileSync(join(dir, "sub", "a.txt"), "a\n");
 		execFileSync("git", ["add", "sub/a.txt"], { cwd: dir });
+		execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
 		return dir;
 	}) as [string, string];
+	const nested = join(own, ".pancode", "worktrees", "t1");
+	mkdirSync(join(own, ".pancode", "worktrees"), { recursive: true });
+	execFileSync("git", ["worktree", "add", "-q", "-b", "t1", nested], { cwd: own });
 	const t0 = 1_500_000;
 	strictEqual(discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0).masks.length, 0);
 	writeFileSync(join(own, "sub", "own.pem"), FAKE_PRIVATE_KEY);
+	writeFileSync(join(nested, "sub", "nested.pem"), FAKE_PRIVATE_KEY);
 	writeFileSync(join(sibling, "sub", "sib.pem"), FAKE_PRIVATE_KEY);
 	invalidateWorkspaceSecretScans([own]);
 	deepStrictEqual(
-		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 1_000).masks.map((m) => m.path),
-		[join(own, "sub", "own.pem")],
+		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 1_000)
+			.masks.map((m) => m.path)
+			.sort(),
+		[join(nested, "sub", "nested.pem"), join(own, "sub", "own.pem")].sort(),
 	);
 });
 
-test("when git ls-files is exhausted or fails, sibling worktrees fail closed at both depth and count caps while own roots keep git", () => {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-failclosed-")));
-	const repo = join(root, "repo");
-	const deepRel = join("d1", "d2", "d3", "d4", "d5", "d6", "d7");
-	mkdirSync(join(repo, deepRel), { recursive: true });
-	execFileSync("git", ["init", "-q"], { cwd: repo });
-	execFileSync("git", ["config", "user.email", "t@t"], { cwd: repo });
-	execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
-	writeFileSync(join(repo, deepRel, "tracked.txt"), "ok\n");
-	execFileSync("git", ["add", "-A"], { cwd: repo });
-	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
-
-	const countRel = join("big", "p2049", "q");
-	const seedBig = (wt: string, tag: string) => {
-		for (let j = 0; j < 2_050; j += 1) mkdirSync(join(wt, "big", `p${String(j).padStart(4, "0")}`), { recursive: true });
-		mkdirSync(join(wt, countRel), { recursive: true });
-		writeFileSync(join(wt, countRel, ".env"), `C=${tag}\n`);
-	};
-	const siblings: string[] = [];
-	for (let i = 0; i < 14; i += 1) {
-		const wt = join(root, `wt-${i}`);
-		execFileSync("git", ["worktree", "add", "-q", "-b", `b${i}`, wt], { cwd: repo });
-		writeFileSync(join(wt, deepRel, ".env"), `D=${i}\n`);
-		if (i >= 10) seedBig(wt, String(i));
-		siblings.push(wt);
-	}
-	const own = join(root, "own");
-	execFileSync("git", ["worktree", "add", "-q", "-b", "own", own], { cwd: repo });
-	writeFileSync(join(own, deepRel, ".env"), "OWN_D=1\n");
-	seedBig(own, "own");
-
-	const shimDir = join(root, "shim");
-	mkdirSync(shimDir);
-	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-	const shimGit = join(shimDir, "git");
-	const writeShim = (body: string) => writeFileSync(shimGit, body, { mode: 0o755 });
-	const covers = (masks: ReadonlyArray<{ path: string; kind: string }>, target: string): boolean =>
-		masks.some((m) => m.path === target || (m.kind === "directory" && target.startsWith(`${m.path}/`)));
-
-	const prevPath = process.env.PATH ?? "";
-	process.env.PATH = `${shimDir}:${prevPath}`;
-	try {
-		// 1. Slow git (0.3 s/call) exhausts the 2 s shared budget: own root keeps git, all 14 siblings fail closed on depth-7 and late siblings fail closed on count-cap (>2,000 dirs).
-		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`);
-		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings], bounds: { siblingRoots: siblings } });
-		strictEqual(covers(slow.masks, join(own, deepRel, ".env")), true);
-		strictEqual(covers(slow.masks, join(own, deepRel, "tracked.txt")), false);
-		for (const [i, wt] of siblings.entries()) {
-			strictEqual(covers(slow.masks, join(wt, deepRel, ".env")), true, `${wt} depth-7 .env must be masked`);
-			if (i >= 10)
-				strictEqual(covers(slow.masks, join(wt, countRel, ".env")), true, `${wt} count-cap .env must be masked`);
-		}
-
-		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside an explicit worker sibling fails closed,
-		// while non-worker callers (no bounds) and worker own roots keep depth-6 tracked source readable.
-		invalidateWorkspaceSecretScans();
-		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) exit 1 ;; esac\nexec "${realGit}" "$@"\n`);
-		const sib10 = siblings[10] as string;
-		const failedSib = discoverSecretMasks({ workspaceRoots: [sib10], bounds: { siblingRoots: [sib10] } });
-		strictEqual(covers(failedSib.masks, join(sib10, deepRel, ".env")), true);
-		strictEqual(covers(failedSib.masks, join(sib10, countRel, ".env")), true);
-
-		const javaOwn = join(root, "java-own");
-		execFileSync("git", ["worktree", "add", "-q", "-b", "java-own", javaOwn], { cwd: repo });
-		for (let m = 0; m < 40; m += 1) {
-			const pkg = join(javaOwn, "src", "main", "java", "com", "acme", `m${m}`);
-			mkdirSync(pkg, { recursive: true });
-			writeFileSync(join(pkg, "App.java"), `class App${m} {}\n`);
-		}
-		writeFileSync(join(javaOwn, ".env"), "JAVA_OWN=1\n");
-		invalidateWorkspaceSecretScans();
-		const plainJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn] });
-		deepStrictEqual(plainJavaScan.masks, [{ path: join(javaOwn, ".env"), kind: "file" }]);
-		invalidateWorkspaceSecretScans();
-		const ownJavaScan = discoverSecretMasks({ workspaceRoots: [javaOwn], bounds: { siblingRoots: [] } });
-		deepStrictEqual(ownJavaScan.masks, [{ path: join(javaOwn, ".env"), kind: "file" }]);
-
-		// 3. Over-cap roots (>512 masks) never collapse whole (preserving external main/.git, own cwd, and
-		// writable scratch roots); discoverSecretMasks caps masks at 512 and sets maskLimitHit + overflow.
-		const manySecrets = join(root, "many-secrets");
-		mkdirSync(join(manySecrets, "work"), { recursive: true });
-		writeFileSync(join(manySecrets, "work", "out.txt"), "keep\n");
-		for (let i = 0; i < 600; i += 1) {
-			mkdirSync(join(manySecrets, `p${i}`), { recursive: true });
-			writeFileSync(join(manySecrets, `p${i}`, ".env"), `K=${i}\n`);
-		}
-		for (const roots of [
-			{ workspaceRoots: [manySecrets], bounds: { siblingRoots: [] } },
-			{ workspaceRoots: [javaOwn, manySecrets], bounds: { siblingRoots: [manySecrets] } },
-			{ workspaceRoots: [javaOwn], scratchRoots: [manySecrets], bounds: { siblingRoots: [] } },
-		]) {
-			invalidateWorkspaceSecretScans();
-			const overflow = discoverSecretMasks(roots);
-			strictEqual(overflow.maskLimitHit, true);
-			deepStrictEqual(overflow.overflow, {
-				root: manySecrets,
-				total: 600 + (roots.workspaceRoots.includes(javaOwn) ? 1 : 0),
-			});
-			strictEqual(overflow.masks.length, 512);
-			strictEqual(
-				overflow.masks.some((m) => m.path === manySecrets),
-				false,
-			);
-			strictEqual(covers(overflow.masks, join(manySecrets, "work", "out.txt")), false);
-		}
-	} finally {
-		process.env.PATH = prevPath;
-	}
-});
-
-test("workerSpawnMasks refuses when a sibling main checkout exceeds the secret mask limit, naming that root", () => {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worker-refuse-")));
+test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while own-root over-cap keeps v097 parity", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-worker-bounds-")));
 	const mainRepo = join(root, "main");
 	mkdirSync(mainRepo, { recursive: true });
 	execFileSync("git", ["init", "-q"], { cwd: mainRepo });
@@ -654,13 +553,9 @@ test("workerSpawnMasks refuses when a sibling main checkout exceeds the secret m
 	writeFileSync(join(mainRepo, "README.md"), "ok\n");
 	execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
 	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
-	for (let i = 0; i < 600; i += 1) {
-		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
-		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
-	}
 	const wt = join(root, "wt-outside");
 	execFileSync("git", ["worktree", "add", "-q", "-b", "wt", wt], { cwd: mainRepo });
-	const spec = resolveWorkerSandboxSpec({
+	const wtSpec = resolveWorkerSandboxSpec({
 		mode: "auto",
 		cwd: wt,
 		taskWorktree: { path: wt, branch: "wt" },
@@ -668,50 +563,83 @@ test("workerSpawnMasks refuses when a sibling main checkout exceeds the secret m
 		writeBoundaries: [],
 		network: false,
 	});
-	ok(spec !== undefined);
+	ok(wtSpec !== undefined);
+
+	// 1. Sibling timeout refusal (expired sibling budget).
 	invalidateWorkspaceSecretScans();
 	throws(
-		() => workerSpawnMasks(spec, "bwrap", wt),
+		() => workerSpawnMasks(wtSpec, "bwrap", wt, 0),
 		(error: unknown) => {
 			ok(error instanceof Error);
 			ok(error.message.includes(mainRepo), error.message);
-			match(error.message, /sibling checkout .*600 > 512.*remove that linked worktree/u);
+			match(error.message, /secret scan of .* exceeded \d+ s; retry, or move the workspace off the slow filesystem/u);
 			return true;
 		},
 	);
-});
 
-test("expired git and walk deadlines skip git ls-files and fail closed without masking the root", () => {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-deadlines-")));
-	const deepRel = join("d1", "d2", "d3", "d4", "d5", "d6", "d7");
-	mkdirSync(join(root, deepRel), { recursive: true });
-	execFileSync("git", ["init", "-q"], { cwd: root });
-	execFileSync("git", ["config", "user.email", "t@t"], { cwd: root });
-	execFileSync("git", ["config", "user.name", "t"], { cwd: root });
-	writeFileSync(join(root, deepRel, "tracked.txt"), "ok\n");
-	execFileSync("git", ["add", "-A"], { cwd: root });
-	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: root });
-	writeFileSync(join(root, deepRel, ".env"), "DEEP=1\n");
+	// 2. Sibling git-failure refusal (non-zero ls-files exit).
+	const shimDir = join(root, "shim");
+	mkdirSync(shimDir);
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const shimGit = join(shimDir, "git");
+	writeFileSync(
+		shimGit,
+		`#!/bin/sh\ncase "$*" in *ls-files*) echo "dubious ownership" >&2; exit 128 ;; esac\nexec "${realGit}" "$@"\n`,
+		{ mode: 0o755 },
+	);
+	const prevPath = process.env.PATH ?? "";
+	process.env.PATH = `${shimDir}:${prevPath}`;
+	try {
+		invalidateWorkspaceSecretScans();
+		throws(
+			() => workerSpawnMasks(wtSpec, "bwrap", wt),
+			(error: unknown) => {
+				ok(error instanceof Error);
+				ok(error.message.includes(mainRepo), error.message);
+				match(
+					error.message,
+					/git could not list files in .* \(dubious ownership\); fix the repository or remove that linked worktree/u,
+				);
+				return true;
+			},
+		);
+	} finally {
+		process.env.PATH = prevPath;
+	}
 
-	// Expired git budget skips git ls-files (depth-6 frontier directory masked instead of exact depth-7 file).
+	// 3. Sibling over-cap refusal (>512 secrets in sibling main checkout).
+	for (let i = 0; i < 600; i += 1) {
+		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
+		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
+	}
 	invalidateWorkspaceSecretScans();
-	const gitExpired = discoverSecretMasks({
-		workspaceRoots: [root],
-		bounds: { gitMs: 0, totalMs: 4_000, siblingRoots: [root] },
-	});
-	strictEqual(gitExpired.capped, true);
-	strictEqual(gitExpired.incomplete, undefined);
-	deepStrictEqual(gitExpired.masks, [{ path: join(root, "d1", "d2", "d3", "d4", "d5", "d6"), kind: "directory" }]);
+	throws(
+		() => workerSpawnMasks(wtSpec, "bwrap", wt),
+		(error: unknown) => {
+			ok(error instanceof Error);
+			ok(error.message.includes(mainRepo), error.message);
+			match(error.message, /sibling checkout .* exceeded the secret mask limit \(> 512\).*remove that linked worktree/u);
+			return true;
+		},
+	);
 
-	// Expired walk budget stops immediately and reports incomplete timeout without masking the root directory.
-	invalidateWorkspaceSecretScans();
-	const walkExpired = discoverSecretMasks({
-		workspaceRoots: [root],
-		bounds: { gitMs: 0, totalMs: 0, siblingRoots: [root] },
+	// 4. Own-root over-cap keeps v097 parity (caps at 512 and spawns without throwing).
+	const own600 = join(root, "own600");
+	for (let i = 0; i < 600; i += 1) {
+		mkdirSync(join(own600, `p${i}`), { recursive: true });
+		writeFileSync(join(own600, `p${i}`, ".env"), `K=${i}\n`);
+	}
+	const ownSpec = resolveWorkerSandboxSpec({
+		mode: "auto",
+		cwd: own600,
+		readOnly: false,
+		writeBoundaries: [],
+		network: false,
 	});
-	strictEqual(walkExpired.capped, true);
-	deepStrictEqual(walkExpired.incomplete, { reason: "timeout", root });
-	deepStrictEqual(walkExpired.masks, []);
+	ok(ownSpec !== undefined);
+	invalidateWorkspaceSecretScans();
+	const ownMasks = workerSpawnMasks(ownSpec, "bwrap", own600);
+	strictEqual(ownMasks.filter((m) => m.path.startsWith(`${own600}/`)).length, 512);
 });
 
 test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {
