@@ -3352,6 +3352,23 @@ test("yolo and credential floors honor exported TMPDIR and non-leading pins with
 			`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
 			"yolo-floor:pancode-owned-state",
 		],
+		// Dynamic cd/pushd/popd drops relative pins so they cannot land in PanCode's real config/state dirs (255g).
+		[
+			`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd "$(echo ${dirname(cfg)})"; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+			"yolo-floor:pancode-owned-state",
+		],
+		[
+			`export PANCODE_CONFIG_DIR=${basename(cfg)}; pushd "$(echo ${dirname(cfg)})"; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
+			"yolo-floor:yolo-floor-pancode-credentials",
+		],
+		[
+			`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd -; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+			"yolo-floor:pancode-owned-state",
+		],
+		[
+			`export PANCODE_CONFIG_DIR=${basename(cfg)}; popd; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+			"yolo-floor:pancode-owned-state",
+		],
 	];
 	for (const [command, expected] of cases) {
 		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
