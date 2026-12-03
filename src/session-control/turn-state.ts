@@ -22,6 +22,7 @@
 import type { CompletionDeclaration } from "../core/completion.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { PendingSkillToolPolicy } from "../core/skill-activation.js";
+import type { TurnAbortSource } from "../core/telemetry/live-events.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { TurnOrigin } from "../core/turn-origin.js";
 import type {
@@ -255,21 +256,12 @@ export interface ChatTurnState {
 	 */
 	activeInterruptReason: string | null;
 	/**
-	 * Whether the operator asked for the interrupt, as opposed to the loop
-	 * guard. Read only while `activeInterruptReason` is set; cancel writes both
-	 * and `clearActiveInterrupt` clears both.
+	 * Who stopped the turn (`TurnAbortSource`), read only while `activeInterruptReason` is set; cancel writes both and
+	 * `clearActiveInterrupt` clears both.
 	 */
-	activeInterruptByOperator: boolean;
-	/** Whether steering triage read a queued message as a stop and interrupted to deliver it (bt-41). Written with the reason. */
-	activeInterruptByTriage: boolean;
-	/** Whether the autonomy window halted the run at a cap or a judge streak (bt-26 N2d). Written with the reason. */
-	activeInterruptByAutonomy: boolean;
+	activeInterruptSource: TurnAbortSource | null;
 	/** Typed abort reason carried by a tool-boundary autonomy halt (items 238, 247). Written with the reason. */
 	activeInterruptAbortReason: AutonomyBoundaryAbortReason | null;
-	/** Whether a scheduled job's own clock ended the run (SC-2), as opposed to a person or the host. Written with the reason. */
-	activeInterruptByJobClock: boolean;
-	/** Whether the loop guard stopped the run mid-tool (C-10), so the refused next call names it. Written with the reason. */
-	activeInterruptByLoopGuard: boolean;
 	/** The provider's nonempty aborted message closes this interrupt without a synthetic second assistant. */
 	interruptedAssistantMessage: AgentMessage | null;
 	/** Accounting for the hollow call carried by the interrupt's closing turn (#430). */
@@ -371,12 +363,8 @@ type TurnStateView<Reads extends keyof ChatTurnState, Writes extends keyof ChatT
 
 /** turn-runtime: builds or swaps the runtime, runs the stream, and owns its watchdog and tool-prose scan. */
 export type TurnRuntimeState = TurnStateView<
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
-	| "activeInterruptByAutonomy"
+	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
 	| "activeInterruptReason"
 	| "activeUserTurnId"
 	| "continuation"
@@ -476,12 +464,8 @@ export type TurnPrewarmState = TurnStateView<"lastTurnId" | "streaming">;
 
 /** chat-loop/composition: builds the turn modules and hands each its own view; reads and writes what they do. */
 export type ChatLoopCompositionState = TurnStateView<
-	| "activeInterruptByAutonomy"
+	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
 	| "activeInterruptReason"
 	| "activeSkillSurface"
 	| "continuation"
@@ -593,12 +577,8 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "runtime"
 	| "synthesisToolLock"
 	| "toolBudgetLock"
-	| "activeInterruptByAutonomy"
+	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
 	| "activeInterruptReason"
 	| "activeUserTurnId"
 	| "currentAskUserPolicy"
@@ -632,12 +612,8 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnSharedWorkerNote"
 	| "turnToolCalls"
 	| "turnToolNames",
-	| "activeInterruptByAutonomy"
+	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
 	| "activeInterruptReason"
 	| "activeUserTurnId"
 	| "currentAskUserPolicy"
@@ -700,23 +676,13 @@ export type ChatLoopToolOptionsState = TurnStateView<
 
 /** chat-loop/cancel: stops the running turn and records which cause asked. */
 export type ChatLoopCancelState = TurnStateView<
-	| "activeInterruptByAutonomy"
+	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
 	| "activeInterruptReason"
 	| "activeUserTurnId"
 	| "runtime"
 	| "streaming",
-	| "activeInterruptByAutonomy"
-	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
-	| "activeInterruptReason"
+	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason"
 >;
 
 /** chat-loop/route-move: reads the running request a route move would carry. */
@@ -728,15 +694,7 @@ export type ChatLoopRouteMoveState = TurnStateView<
 /** chat-loop/context-commands: reads the idle turn an operator context command runs between. */
 export type ChatLoopContextCommandsState = TurnStateView<
 	"activeUserTurnId" | "lastTurnId" | "streaming" | "turnPreparation",
-	| "activeInterruptByAutonomy"
-	| "activeInterruptAbortReason"
-	| "activeInterruptByJobClock"
-	| "activeInterruptByLoopGuard"
-	| "activeInterruptByOperator"
-	| "activeInterruptByTriage"
-	| "activeInterruptReason"
-	| "activeUserTurnId"
-	| "streaming"
+	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason" | "activeUserTurnId" | "streaming"
 >;
 
 /** chat-loop/session-reset: clears the turn when the session under the loop changes. */
@@ -796,12 +754,8 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		continuityAtMs: null,
 		activeUserTurnId: null,
 		activeInterruptReason: null,
-		activeInterruptByOperator: false,
-		activeInterruptByTriage: false,
-		activeInterruptByAutonomy: false,
+		activeInterruptSource: null,
 		activeInterruptAbortReason: null,
-		activeInterruptByJobClock: false,
-		activeInterruptByLoopGuard: false,
 		interruptedAssistantMessage: null,
 		interruptedCall: null,
 		synthesisToolLock: false,
@@ -851,22 +805,9 @@ export function takeInterruptedCall(state: TurnStateView<never, "interruptedCall
 
 /** Clear an interrupt with the actor flags written alongside it, so a later stop never inherits an earlier actor (x7-3). */
 export function clearActiveInterrupt(
-	state: TurnStateView<
-		never,
-		| "activeInterruptReason"
-		| "activeInterruptByOperator"
-		| "activeInterruptByTriage"
-		| "activeInterruptByAutonomy"
-		| "activeInterruptAbortReason"
-		| "activeInterruptByJobClock"
-		| "activeInterruptByLoopGuard"
-	>,
+	state: TurnStateView<never, "activeInterruptReason" | "activeInterruptSource" | "activeInterruptAbortReason">,
 ): void {
 	state.activeInterruptReason = null;
-	state.activeInterruptByOperator = false;
-	state.activeInterruptByTriage = false;
-	state.activeInterruptByAutonomy = false;
+	state.activeInterruptSource = null;
 	state.activeInterruptAbortReason = null;
-	state.activeInterruptByJobClock = false;
-	state.activeInterruptByLoopGuard = false;
 }

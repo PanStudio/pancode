@@ -31,7 +31,11 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../core/host-verification.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { refusedCallsWords, reviewFindingsWords } from "../domains/dispatch/failure-headline.js";
+import {
+	isCheckerValidationExempt,
+	refusedCallsWords,
+	reviewFindingsWords,
+} from "../domains/dispatch/failure-headline.js";
 import {
 	RUN_FEED_READ_TAIL_BYTES,
 	type RunFeedLine,
@@ -555,11 +559,9 @@ function runRecordView(runId: string, stateDir: string): RunRecordView | null {
 		outcome: facts.outcome,
 		integrity: integrityInput(integrity?.state),
 		// A succeeded checker's failing check is a finding/caveat, not a failed check of its own work.
-		validationState:
-			(facts.checkerVerdict !== undefined || facts.reviewFindings !== undefined) &&
-			facts.trust?.validationGrounding.state === "failed"
-				? "none"
-				: validationInput(facts.trust?.validationGrounding.state),
+		validationState: isCheckerValidationExempt(facts, facts.trust?.validationGrounding.state)
+			? "none"
+			: validationInput(facts.trust?.validationGrounding.state),
 		...(facts.outcomeCode !== undefined ? { outcomeCode: facts.outcomeCode } : {}),
 		...(facts.contract !== undefined ? { contract: facts.contract } : {}),
 		...(integrity !== undefined ? { seal: trustStateWord("artifactIntegrity", integrity.state) } : {}),

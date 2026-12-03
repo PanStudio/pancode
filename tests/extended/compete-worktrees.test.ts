@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldLedger, readAgentLedgerFiles } from "../../src/domains/agentives/index.js";
 import { gateDecisionsDirectory, readGateDecisionArtifacts } from "../../src/domains/dispatch/gate-decisions.js";
+import { workspaceCheckpointRef } from "../../src/domains/dispatch/workspace-checkpoint.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
@@ -25,6 +26,7 @@ import {
 	createCandidateWorktree,
 	loadCompeteGroup,
 	markCompeteGroupCleanupReady,
+	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 	parseCompeteBranch,
 } from "../../src/tools/compete-worktrees.js";
@@ -1721,6 +1723,87 @@ it("compete admits --allow-tools dispatch,finish with delegated write and refuse
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("host dispatch discard archives winner-preserved compete group tips and refuses active group (78)", async () => {
+	const env = await isolatePancodeEnv("pancode-compete-discard-78-");
+	const root = join(env.dir, "project");
+	mkdirSync(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Discard");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "tracked.txt"), "baseline\n");
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+
+	const base = git(root, "rev-parse", "HEAD");
+	const active = claimCompeteGroup(root, "compete-active78");
+	createCandidateWorktree(active, 1, base);
+
+	const preserved = claimCompeteGroup(root, "compete-kept78");
+	const c1 = createCandidateWorktree(preserved, 1, base);
+	const c2 = createCandidateWorktree(preserved, 2, base);
+	for (const [idx, candidate] of [c1, c2].entries()) {
+		writeFileSync(join(candidate.path, "tracked.txt"), `cand-${idx + 1}\n`);
+		git(candidate.path, "add", "tracked.txt");
+		git(candidate.path, "commit", "-qm", `cand ${idx + 1}`);
+	}
+	markCompeteGroupWinnerPreserved(preserved, 1);
+
+	let asked = 0;
+	const bundle = makeDispatchBundle(dispatchStubContext(), {
+		operatorAsk: {
+			available: () => true,
+			ask: async () => {
+				asked += 1;
+				return { answers: [{ question: "q", answer: "Delete", options: ["Delete"] }] };
+			},
+		},
+	});
+	await bundle.extension.start();
+	try {
+		const fn = bundle.contract.discardKeptTasks;
+		ok(fn);
+		// Active group with live coordinator is refused before any card.
+		const refusedActive = await fn({ refs: [active.group], cwd: root });
+		strictEqual(refusedActive.outcome, "refused");
+		match(refusedActive.detail, /live coordinator/u);
+		strictEqual(asked, 0);
+
+		// Winner-preserved group archives both candidate tips under refs/pancode/compete/* and removes branches/worktrees.
+		const discarded = await fn({ refs: [preserved.group], cwd: root });
+		strictEqual(discarded.outcome, "discarded", discarded.detail);
+		strictEqual(asked, 1);
+		strictEqual(git(root, "branch", "--list", `pancode/compete/${preserved.group}/*`), "");
+		const archivedRefs = git(root, "for-each-ref", "--format=%(refname)", "refs/pancode/compete/")
+			.split("\n")
+			.filter(Boolean);
+		strictEqual(archivedRefs.length, 2, `expected 2 archived refs, got ${archivedRefs.join(",")}`);
+		const archivedContents = archivedRefs.map((ref) => git(root, "show", `${ref}:tracked.txt`)).sort();
+		deepStrictEqual(archivedContents, ["cand-1", "cand-2"]);
+
+		// Must-fix #1 (78 r3): if an existing archive ref does not contain the branch tip, refuse before branch -D.
+		const stale = claimCompeteGroup(root, "compete-stale78");
+		const sc1 = createCandidateWorktree(stale, 1, base);
+		writeFileSync(join(sc1.path, "tracked.txt"), "initial\n");
+		git(sc1.path, "add", "tracked.txt");
+		git(sc1.path, "commit", "-qm", "initial");
+		markCompeteGroupWinnerPreserved(stale, 1);
+		const staleRef = workspaceCheckpointRef("compete", `${stale.group}:1`);
+		git(root, "update-ref", staleRef, git(sc1.path, "rev-parse", "HEAD"), "");
+		writeFileSync(join(sc1.path, "tracked.txt"), "op work\n");
+		git(sc1.path, "add", "tracked.txt");
+		git(sc1.path, "commit", "-qm", "op work");
+		const opTip = git(sc1.path, "rev-parse", "HEAD");
+		await rejects(
+			() => cleanupCompeteGroup(stale),
+			/archive ref refs\/pancode\/compete\/.*does not contain pancode\/compete\/compete-stale78\/1/u,
+		);
+		strictEqual(git(root, "rev-parse", sc1.branch), opTip);
+	} finally {
+		await bundle.extension.stop?.();
 		env.restore();
 	}
 });

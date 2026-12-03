@@ -16,6 +16,7 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { freshCachedTokens } from "../../core/telemetry/render.js";
 import { isCouncilSeatNotRun, parseCouncilReport } from "../../domains/agents/index.js";
 import {
+	isCheckerValidationExempt,
 	plainOutcomeLabel,
 	refusedCallsWords,
 	reviewFindingsWords,
@@ -692,12 +693,7 @@ function reportedPassingCheck(entry: WorkerEntryState): string | null {
 /** The validation verdict for the run row: a check that passed only on the worker's word is `self-reported`. */
 function validationOf(entry: WorkerEntryState): RunValidation {
 	const grounding = entry.result?.trust?.validationGrounding;
-	if (
-		grounding?.state === "failed" &&
-		(entry.result?.checkerVerdict !== undefined || entry.result?.reviewFindings !== undefined)
-	) {
-		return "none";
-	}
+	if (isCheckerValidationExempt(entry.result, grounding?.state)) return "none";
 	switch (grounding?.state) {
 		case "validated":
 			return "passed";

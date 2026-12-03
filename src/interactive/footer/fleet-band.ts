@@ -22,7 +22,11 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
-import { reviewFindingsWords, workerFailureHeadline } from "../../domains/dispatch/failure-headline.js";
+import {
+	isCheckerValidationExempt,
+	reviewFindingsWords,
+	workerFailureHeadline,
+} from "../../domains/dispatch/failure-headline.js";
 import type { Component } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -78,12 +82,7 @@ function isTerminal(row: DispatchBoardRow): boolean {
 
 function validationOf(row: DispatchBoardRow): RunValidation {
 	if (row.hostVerification === "rejected" || row.validationFailure !== undefined) return "failed";
-	if (
-		(row.checkerVerdict !== undefined || row.reviewFindings !== undefined) &&
-		row.trust?.axes.validationGrounding === "failed"
-	) {
-		return "none";
-	}
+	if (isCheckerValidationExempt(row, row.trust?.axes.validationGrounding)) return "none";
 	switch (row.trust?.axes.validationGrounding) {
 		case "validated":
 			return "passed";

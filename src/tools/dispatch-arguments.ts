@@ -278,23 +278,15 @@ function dispatchRequestFromArgs(
 	}
 	if (args.tags !== undefined) {
 		// Weak models send `tags` as a JSON array string or as one bare tag name.
-		let tags: unknown = args.tags;
-		// The schema validator coerces that string into a one-element array before it reaches here.
-		if (Array.isArray(tags) && tags.length === 1 && typeof tags[0] === "string" && tags[0].trim().startsWith("[")) {
-			tags = tags[0];
-		}
-		if (typeof tags === "string") {
-			const raw = tags.trim();
-			let parsed: unknown = [raw];
-			if (raw.startsWith("[")) {
-				try {
-					parsed = JSON.parse(raw) as unknown;
-				} catch {
-					// Left as the one-element list; validation names the bad tag.
-				}
-			}
-			tags = parsed;
-		}
+		const unwrapped =
+			Array.isArray(args.tags) &&
+			args.tags.length === 1 &&
+			typeof args.tags[0] === "string" &&
+			args.tags[0].trim().startsWith("[")
+				? args.tags[0]
+				: args.tags;
+		const parsed = parseJsonStringArg(unwrapped);
+		const tags = typeof parsed === "string" ? [parsed.trim()] : parsed;
 		if (!Array.isArray(tags)) return { ok: false, message: "tags must be an array of store tag names" };
 		for (const tag of tags) {
 			const problem = typeof tag === "string" ? validateTagName(tag) : "A tag name must be a string.";
@@ -571,20 +563,23 @@ export function dispatchRequestsFromArgs(
 	return { ok: true, requests, positions, rejectedTasks };
 }
 
+/** Parse a weak-model JSON-stringified array (or object when `allowObject` is set); leaves invalid JSON intact. */
+export function parseJsonStringArg(value: unknown, allowObject = false): unknown {
+	if (typeof value !== "string") return value;
+	const raw = value.trim();
+	if (!raw.startsWith("[") && !(allowObject && raw.startsWith("{"))) return value;
+	try {
+		return JSON.parse(raw) as unknown;
+	} catch {
+		return value;
+	}
+}
+
 /** Normalize weak-model task containers. Pure and idempotent. */
 export function prepareDispatchArguments(args: Record<string, unknown>): Record<string, unknown> {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
 	const next: Record<string, unknown> = { ...args };
-	if (typeof next.tasks === "string") {
-		const raw = next.tasks.trim();
-		if (raw.startsWith("[") || raw.startsWith("{")) {
-			try {
-				next.tasks = JSON.parse(raw) as unknown;
-			} catch {
-				// Leave the string; run() reports the shape error.
-			}
-		}
-	}
+	if (typeof next.tasks === "string") next.tasks = parseJsonStringArg(next.tasks, true);
 	if (isRecord(next.tasks)) next.tasks = [next.tasks];
 	if (typeof next.tasks === "string") next.tasks = [next.tasks];
 	if (next.tasks === undefined && typeof next.task === "string") {

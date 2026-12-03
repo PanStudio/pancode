@@ -194,6 +194,14 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			// that should leak into an embedding command's stderr.
 			return { scheduled: false };
 		}
+		if (run.remoteCleanupIncomplete === true) {
+			retryBackoff.delete(controlRoot);
+			return {
+				scheduled: false,
+				settlementDetail:
+					"automatic retry suppressed because remote worker cleanup could not be verified, so the previous remote worker may still be running",
+			};
+		}
 		if (receipt.safety?.grants?.some((grant) => grant.execution === "unknown") === true) {
 			retryBackoff.delete(controlRoot);
 			return {

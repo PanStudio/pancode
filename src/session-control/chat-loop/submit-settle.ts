@@ -131,9 +131,10 @@ export async function settleSubmittedTurn(
 			);
 	}
 	recovery.settleOpenForecast();
-	const canceled = state.activeInterruptReason !== null && state.activeInterruptByOperator;
-	const autonomyStopped = state.activeInterruptReason !== null && state.activeInterruptByAutonomy;
-	const jobClockStopped = state.activeInterruptReason !== null && state.activeInterruptByJobClock;
+	const interruptSource = state.activeInterruptReason !== null ? state.activeInterruptSource : null;
+	const canceled = interruptSource === "stream_cancel";
+	const autonomyStopped = interruptSource === "autonomy";
+	const jobClockStopped = interruptSource === "job_clock";
 	// Esc on an interview resolves it as cancelled and the tool ends the turn
 	// itself, so no interrupt is raised and `canceled` stays false. The turn
 	// still ended on the operator's say-so, which the outcome has to show.
@@ -176,6 +177,7 @@ export async function settleSubmittedTurn(
 	loop.boundaryStop = null;
 	if (state.activeInterruptReason !== null) {
 		const reason = state.activeInterruptReason;
+		const byOperator = state.activeInterruptSource === "stream_cancel";
 		state.activeInterruptReason = null;
 		// A partial response already closed with the cancellation reason.
 		// Only a hollow abort needs a synthetic assistant, after all tool
@@ -192,7 +194,7 @@ export async function settleSubmittedTurn(
 				Object.assign(closing, { pancodeAbortReason: state.activeInterruptAbortReason });
 			}
 			persistence.appendAssistantTurn(closing, interrupted?.timing, undefined, {
-				operatorCancel: state.activeInterruptByOperator,
+				operatorCancel: byOperator,
 			});
 			emit({
 				type: "notice",
@@ -200,10 +202,8 @@ export async function settleSubmittedTurn(
 				surface: "transcript",
 				text: reason,
 				key: "turn.interrupted",
-				...(state.activeInterruptByOperator ? { operatorCancel: true as const } : {}),
-				...(isRedirectReason(reason) || (loop.budgetRoll !== null && !state.activeInterruptByOperator)
-					? { redirect: true as const }
-					: {}),
+				...(byOperator ? { operatorCancel: true as const } : {}),
+				...(isRedirectReason(reason) || (loop.budgetRoll !== null && !byOperator) ? { redirect: true as const } : {}),
 			});
 		}
 		state.interruptedAssistantMessage = null;

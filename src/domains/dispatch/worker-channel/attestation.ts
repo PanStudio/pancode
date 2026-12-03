@@ -29,7 +29,7 @@ export interface AttestationGate {
 	readonly preAnnounce: BoundedEventQueue;
 	clearAnnounceDeadline(): void;
 	clearTimers(): void;
-	startAnnounceDeadline(): void;
+	startAnnounceDeadline(force?: boolean, timeoutMessage?: string): void;
 	failAttestation(message: string): void;
 	releaseHeldFrames(): void;
 	startAttestationGrace(): void;
@@ -71,13 +71,14 @@ export function createAttestationGate(scope: AttestationGateScope, push: BulkLan
 	 * announces. This bound starts with the spec write, which for a held worker
 	 * is adoption rather than spawn.
 	 */
-	function startAnnounceDeadline(): void {
-		if (announceDeadlineTimer !== null || scope.announceAccepted || scope.announceFailed) return;
+	function startAnnounceDeadline(force = false, timeoutMessage?: string): void {
+		if (announceDeadlineTimer !== null || (!force && scope.announceAccepted) || scope.announceFailed) return;
 		announceDeadlineTimer = setTimeout(() => {
 			announceDeadlineTimer = null;
-			if (scope.announceAccepted || scope.announceFailed) return;
+			if ((!force && scope.announceAccepted) || scope.announceFailed) return;
 			failAttestation(
-				`Missing worker attestation: the peer did not announce its route identity within ${announceDeadlineMs} ms of receiving its spec`,
+				timeoutMessage ??
+					`Missing worker attestation: the peer did not announce its route identity within ${announceDeadlineMs} ms of receiving its spec`,
 			);
 		}, announceDeadlineMs);
 		announceDeadlineTimer.unref?.();

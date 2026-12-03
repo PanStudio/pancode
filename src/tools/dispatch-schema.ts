@@ -594,6 +594,12 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 					"Kept task branch to land, as its run id or pancode/task/<run id>: the operator answers a Land card and PanCode lands it on the host with the checks fleet land runs. Use this, never fleet land through a shell.",
 			}),
 		),
+		discard: Type.Optional(
+			Type.Union([Type.String({ minLength: 1 }), Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })], {
+				description:
+					"Kept task branch(es) or compete group(s) to discard on the host (one run id, branch, compete group, or array of them): one Discard card asks the operator once and removes their worktrees and branches without a sandbox escape. Use this, never fleet land --discard through a shell.",
+			}),
+		),
 		agent: Type.Optional(
 			Type.String({
 				description: composition.council
