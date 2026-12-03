@@ -78,11 +78,6 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 			return { block: true, reason: flowViolation };
 		}
 		if (state.lastRunSnapshot) delete state.lastRunSnapshot.outcomeCode;
-		if (deps.hasQueuedSteering?.() && deps.continuity?.admission().block === false) {
-			const handoff = deps.continuity.admission();
-			if (!handoff.block && handoff.correlationId)
-				return { block: true, reason: "Operator steering arrived during handoff preparation; handoff paused." };
-		}
 		// One settled stretch (SC-6): nothing from the view to the anchored count edits a message in place, so the
 		// anchored count reads the history the view just checked instead of walking every message again.
 		const { view, resolved, actual, anchored } = withSettledHistory(() => {

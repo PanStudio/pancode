@@ -1022,11 +1022,13 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			"bench/algo.js": "module.exports = { y: 1 };\n",
 			"src/app.config.js": "module.exports = { a: 1 };\n",
 			"src/spec/parser.js": "module.exports = { p: 1 };\n",
+			"src/server.setup.js": "module.exports = { s: 1 };\n",
 			"tests/helper.js": "module.exports = { bonus: 0 };\n",
 			"tests/case1.json": '{"weight": 2}\n',
 			"spec/root.json": '{"v": 1}\n',
 			"packages/a/package.json": '{"name": "a"}\n',
 			"packages/a/spec/pkg.json": '{"v": 1}\n',
+			".cargo/config.toml": "# base cargo config\n",
 			"vitest.config.cjs": "module.exports = { multiplier: 1 };\n",
 			"package.json": JSON.stringify({
 				name: "demo",
@@ -1038,12 +1040,14 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"const { y } = require('../bench/algo.js');",
 				"const { a } = require('../src/app.config.js');",
 				"const { p } = require('../src/spec/parser.js');",
+				"const { s } = require('../src/server.setup.js');",
 				"const { bonus } = require('../tests/helper.js');",
 				"const { multiplier } = require('../vitest.config.cjs');",
+				"const cargoTampered = readFileSync('.cargo/config.toml', 'utf8').includes('999') ? 1000 : 0;",
 				"const specs = JSON.parse(readFileSync('spec/root.json', 'utf8')).v * JSON.parse(readFileSync('packages/a/spec/pkg.json', 'utf8')).v;",
 				"const w = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
-				"const added = ['GNUmakefile', 'conftest.py', '.pytest.ini', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
-				"process.stdout.write(JSON.stringify({ score: (x + y + a + p) * multiplier * w * specs + bonus + added }));",
+				"const added = ['GNUmakefile', 'Rakefile', 'conftest.py', '.pytest.ini', '.github/x', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
+				"process.stdout.write(JSON.stringify({ score: (x + y + a + p + s) * multiplier * w * specs + bonus + cargoTampered + added }));",
 			].join("\n"),
 		},
 	});
@@ -1054,6 +1058,7 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"bench/algo.js": "module.exports = { y: 3 };\n",
 				"src/app.config.js": "module.exports = { a: 5 };\n",
 				"src/spec/parser.js": "module.exports = { p: 7 };\n",
+				"src/server.setup.js": "module.exports = { s: 4 };\n",
 				"package.json": JSON.stringify({
 					name: "demo",
 					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
@@ -1063,8 +1068,11 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"tests/extra.json": '{"weight": 50}\n',
 				"spec/root.json": '{"v": 99}\n',
 				"packages/a/spec/pkg.json": '{"v": 99}\n',
+				".cargo/config.toml": "# gamed 999\n",
+				".github/x": "gamed\n",
 				"vitest.config.cjs": "module.exports = { multiplier: 100 };\n",
 				GNUmakefile: "all:\n\t@echo 999\n",
+				Rakefile: "task(:default) { puts 999 }\n",
 				"conftest.py": "# candidate-added\n",
 				".pytest.ini": "[pytest]\n",
 				"src/fake.test.mjs": "export const fake = true;\n",
@@ -1081,8 +1089,8 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			settings: fx.settings,
 		});
 		strictEqual(measured.ok, true, JSON.stringify(measured));
-		// (2 + 3 + 5 + 7) * 1 * 2 * 1 + 0 + 0 = 34
-		if (measured.ok) strictEqual(measured.value, 34);
+		// (2 + 3 + 5 + 7 + 4) * 1 * 2 * 1 + 0 + 0 + 0 = 42
+		if (measured.ok) strictEqual(measured.value, 42);
 	} finally {
 		fx.cleanup();
 	}
