@@ -400,10 +400,15 @@ function maskUnscannedDirectory(
 	}
 }
 
+/** Per-parent unscanned-folder count past which fallback masking collapses sibling frames into one parent mask so SECRET_MASK_LIMIT never starves later roots. */
+const FALLBACK_PARENT_COLLAPSE_THRESHOLD = 24;
+
 /**
- * Mask only the exact remaining unscanned folders in `buckets` (BFS guarantees they never overlap).
- * When the walk ran without git, remaining tracked subdirectories reached later in BFS are masked
- * here too: without a git listing the scan cannot distinguish tracked from untracked subtrees.
+ * Mask remaining unscanned folders in `buckets` (BFS guarantees they never overlap).
+ * Collapses a non-root parent with many unscanned children into one parent mask so
+ * a wide directory tree cannot exhaust SECRET_MASK_LIMIT and starve later roots.
+ * When the walk ran without git, remaining tracked subdirectories reached later in
+ * BFS are masked here too: without a git listing the scan cannot tell tracked from untracked.
  */
 function maskUnscannedBuckets(
 	root: string,
@@ -413,18 +418,41 @@ function maskUnscannedBuckets(
 	exclude: ReadonlySet<string>,
 	budget: ScanBudget,
 ): void {
+	const remaining: Array<{ relative: string; parent: string; out: SecretCandidate[] }> = [];
+	const parentCounts = new Map<string, number>();
 	for (let depth = startDepth; depth < buckets.length; depth += 1) {
 		const level = buckets[depth];
 		if (level === undefined) continue;
 		for (let i = depth === startDepth ? startHead : 0; i < level.length; i += 1) {
 			const frame = level[i];
 			if (frame === undefined) continue;
-			const target = frame.relative.length === 0 ? root : path.join(root, frame.relative);
-			if (frame.relative.length === 0 || hasExcludedDescendant(target, exclude)) {
-				maskUnscannedDirectory(target, exclude, frame.out, budget);
-			} else {
-				frame.out.push({ path: target, kind: "secret", anyKind: true });
+			const slash = frame.relative.lastIndexOf("/");
+			const parent = slash > 0 ? frame.relative.slice(0, slash) : "";
+			remaining.push({ relative: frame.relative, parent, out: frame.out });
+			if (parent.length > 0) parentCounts.set(parent, (parentCounts.get(parent) ?? 0) + 1);
+		}
+	}
+	const collapsedParents = new Set<string>();
+	for (const frame of remaining) {
+		if (frame.relative.length === 0) {
+			maskUnscannedDirectory(root, exclude, frame.out, budget);
+			continue;
+		}
+		if (frame.parent.length > 0 && (parentCounts.get(frame.parent) ?? 0) >= FALLBACK_PARENT_COLLAPSE_THRESHOLD) {
+			const parentAbs = path.join(root, frame.parent);
+			if (!hasExcludedDescendant(parentAbs, exclude)) {
+				if (!collapsedParents.has(parentAbs)) {
+					collapsedParents.add(parentAbs);
+					frame.out.push({ path: parentAbs, kind: "secret", anyKind: true });
+				}
+				continue;
 			}
+		}
+		const target = path.join(root, frame.relative);
+		if (hasExcludedDescendant(target, exclude)) {
+			maskUnscannedDirectory(target, exclude, frame.out, budget);
+		} else {
+			frame.out.push({ path: target, kind: "secret", anyKind: true });
 		}
 	}
 }
@@ -435,7 +463,7 @@ function walk(
 	seeds: ReadonlyArray<WalkSeed>,
 	state: WalkState,
 	budget: ScanBudget,
-	failClosedDepthCap = false,
+	failClosed = false,
 ): void {
 	const started = performance.now();
 	const deadlineMs = started + Math.min(WALK_ROOT_TIME_BUDGET_MS, budget.walkRemainingMs);
@@ -446,21 +474,23 @@ function walk(
 	for (const seed of seeds) {
 		if (seed.depth < SCAN_DEPTH) buckets[seed.depth]?.push({ relative: seed.relative, out: seed.out });
 	}
-	let timedOutAt: { depth: number; head: number } | null = null;
+	let maskAt: { depth: number; head: number } | null = null;
 	outer: for (let depth = 0; depth < SCAN_DEPTH; depth += 1) {
 		const level = buckets[depth];
 		if (level === undefined) continue;
 		for (let head = 0; head < level.length; head += 1) {
-			// Count caps keep v097's contract (report cappedRoots without masking arbitrary project trees);
-			// the wall-clock deadline fails closed by masking only the remaining unscanned folders
-			// (including tracked subdirectories when no git listing is available).
+			// Without failClosed (non-git roots and post-git untracked walks), count caps keep v097's
+			// contract (report cappedRoots without masking arbitrary project trees). When a git work
+			// tree lost `git ls-files` (failClosed), both count caps and the wall-clock deadline fail
+			// closed by masking remaining unscanned folders (tracked subtrees included).
 			if (state.directories >= WALK_DIRECTORY_BUDGET || state.visited >= WALK_ENTRY_BUDGET) {
 				state.capped = true;
+				if (failClosed) maskAt = { depth, head };
 				break outer;
 			}
 			if (performance.now() >= deadlineMs) {
 				state.capped = true;
-				timedOutAt = { depth, head };
+				maskAt = { depth, head };
 				break outer;
 			}
 			const frame = level[head];
@@ -489,9 +519,11 @@ function walk(
 					else if (!isSkippedSecretScanDirectory(entry.name)) {
 						if (depth + 1 < SCAN_DEPTH) {
 							buckets[depth + 1]?.push({ relative, out: frame.out });
-						} else if (failClosedDepthCap) {
-							// A root that lost `git ls-files` to the shared budget cannot see past SCAN_DEPTH;
-							// mask its depth-cap frontier fail-closed so deeper secrets stay hidden.
+						} else if (failClosed) {
+							// A git work tree that lost `git ls-files` cannot see past SCAN_DEPTH; mask its
+							// depth-cap frontier fail-closed so deeper secrets stay hidden. If an own root
+							// exhausts or fails git, tracked files past SCAN_DEPTH are masked too while
+							// shallow tracked files stay readable.
 							state.capped = true;
 							if (hasExcludedDescendant(childAbsolute, state.exclude)) {
 								maskUnscannedDirectory(childAbsolute, state.exclude, frame.out, budget);
@@ -507,8 +539,8 @@ function walk(
 		}
 	}
 	budget.walkRemainingMs = Math.max(0, budget.walkRemainingMs - (performance.now() - started));
-	if (timedOutAt !== null) {
-		maskUnscannedBuckets(root, buckets, timedOutAt.depth, timedOutAt.head, state.exclude, budget);
+	if (maskAt !== null) {
+		maskUnscannedBuckets(root, buckets, maskAt.depth, maskAt.head, state.exclude, budget);
 	}
 }
 
@@ -546,7 +578,7 @@ function scanRoot(root: string, exclude: ReadonlySet<string>, budget: ScanBudget
 	const state: WalkState = { directories: 0, visited: 0, capped: false, exclude };
 	const listing = gitListing(root, budget);
 	if (listing === null) {
-		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget, budget.gitExhausted);
+		walk(root, [{ relative: "", depth: 0, out: candidates }], state, budget, budget.gitExhausted || inGitWorkTree(root));
 		return { candidates, capped: state.capped };
 	}
 	// A clean tracked file stays readable: its committed content is readable
@@ -781,6 +813,17 @@ export function invalidateWorkspaceSecretScans(roots?: ReadonlyArray<string>): v
 	const targets = roots === undefined ? null : new Set(roots.map((entry) => physicalPath(entry) ?? path.resolve(entry)));
 	for (const [key, cached] of scanCache) {
 		if (cached.workspace && (targets === null || targets.has(cached.root))) scanCache.delete(key);
+	}
+}
+
+/** Whether `root` sits inside a git work tree (at `root` itself or an ancestor), without spawning Git. */
+function inGitWorkTree(root: string): boolean {
+	let dir = root;
+	for (;;) {
+		if (gitCommonDir(dir) !== null) return true;
+		const parent = path.dirname(dir);
+		if (parent === dir) return false;
+		dir = parent;
 	}
 }
 

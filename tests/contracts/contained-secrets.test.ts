@@ -533,8 +533,8 @@ test("scoped secret scan invalidation clears only the worker's own root while si
 	);
 });
 
-test("when slow git exhausts the shared budget, later sibling worktrees fail closed at the depth-cap frontier while own roots keep git", () => {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-depth7-")));
+test("when git ls-files is exhausted or fails, sibling worktrees fail closed at both depth and count caps while own roots keep git", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-failclosed-")));
 	const repo = join(root, "repo");
 	const deepRel = join("d1", "d2", "d3", "d4", "d5", "d6", "d7");
 	mkdirSync(join(repo, deepRel), { recursive: true });
@@ -542,41 +542,56 @@ test("when slow git exhausts the shared budget, later sibling worktrees fail clo
 	execFileSync("git", ["config", "user.email", "t@t"], { cwd: repo });
 	execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
 	writeFileSync(join(repo, deepRel, "tracked.txt"), "ok\n");
-	execFileSync("git", ["add", join(deepRel, "tracked.txt")], { cwd: repo });
+	execFileSync("git", ["add", "-A"], { cwd: repo });
 	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
 
+	const countRel = join("big", "p2049", "q");
+	const seedBig = (wt: string, tag: string) => {
+		for (let j = 0; j < 2_050; j += 1) mkdirSync(join(wt, "big", `p${String(j).padStart(4, "0")}`), { recursive: true });
+		mkdirSync(join(wt, countRel), { recursive: true });
+		writeFileSync(join(wt, countRel, ".env"), `C=${tag}\n`);
+	};
 	const siblings: string[] = [];
-	for (let i = 0; i < 22; i += 1) {
+	for (let i = 0; i < 14; i += 1) {
 		const wt = join(root, `wt-${i}`);
 		execFileSync("git", ["worktree", "add", "-q", "-b", `b${i}`, wt], { cwd: repo });
-		writeFileSync(join(wt, deepRel, ".env"), `S=${i}\n`);
+		writeFileSync(join(wt, deepRel, ".env"), `D=${i}\n`);
+		if (i >= 10) seedBig(wt, String(i));
 		siblings.push(wt);
 	}
 	const own = join(root, "own");
 	execFileSync("git", ["worktree", "add", "-q", "-b", "own", own], { cwd: repo });
-	writeFileSync(join(own, deepRel, ".env"), "OWN=1\n");
+	writeFileSync(join(own, deepRel, ".env"), "OWN_D=1\n");
+	seedBig(own, "own");
 
 	const shimDir = join(root, "shim");
 	mkdirSync(shimDir);
 	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 	const shimGit = join(shimDir, "git");
-	writeFileSync(shimGit, `#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`, {
-		mode: 0o755,
-	});
+	const writeShim = (body: string) => writeFileSync(shimGit, body, { mode: 0o755 });
+	const covers = (masks: ReadonlyArray<{ path: string; kind: string }>, target: string): boolean =>
+		masks.some((m) => m.path === target || (m.kind === "directory" && target.startsWith(`${m.path}/`)));
 
 	const prevPath = process.env.PATH ?? "";
 	process.env.PATH = `${shimDir}:${prevPath}`;
 	try {
-		const scan = discoverSecretMasks({ workspaceRoots: [own, ...siblings] });
-		const covers = (target: string): boolean =>
-			scan.masks.some((m) => m.path === target || (m.kind === "directory" && target.startsWith(`${m.path}/`)));
-		// Own root got git first: its deep untracked .env is masked while its tracked sibling file stays readable.
-		strictEqual(covers(join(own, deepRel, ".env")), true);
-		strictEqual(covers(join(own, deepRel, "tracked.txt")), false);
-		// Every one of the 22 sibling depth-7 secrets is masked (directly via git or via depth-cap frontier).
-		for (const wt of siblings) {
-			strictEqual(covers(join(wt, deepRel, ".env")), true, `sibling ${wt} depth-7 .env must be masked`);
+		// 1. Slow git (0.3 s/call) exhausts the 2 s shared budget: own root keeps git, all 14 siblings fail closed on depth-7 and late siblings fail closed on count-cap (>2,000 dirs).
+		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) sleep 0.3 ;; esac\nexec "${realGit}" "$@"\n`);
+		const slow = discoverSecretMasks({ workspaceRoots: [own, ...siblings] });
+		strictEqual(covers(slow.masks, join(own, deepRel, ".env")), true);
+		strictEqual(covers(slow.masks, join(own, deepRel, "tracked.txt")), false);
+		for (const [i, wt] of siblings.entries()) {
+			strictEqual(covers(slow.masks, join(wt, deepRel, ".env")), true, `${wt} depth-7 .env must be masked`);
+			if (i >= 10)
+				strictEqual(covers(slow.masks, join(wt, countRel, ".env")), true, `${wt} count-cap .env must be masked`);
 		}
+
+		// 2. Fast non-zero git exit (e.g. safe.directory refusal) inside a work tree also fails closed.
+		invalidateWorkspaceSecretScans();
+		writeShim(`#!/bin/sh\ncase "$*" in *ls-files*) exit 1 ;; esac\nexec "${realGit}" "$@"\n`);
+		const failed = discoverSecretMasks({ workspaceRoots: [own] });
+		strictEqual(covers(failed.masks, join(own, deepRel, ".env")), true);
+		strictEqual(covers(failed.masks, join(own, countRel, ".env")), true);
 	} finally {
 		process.env.PATH = prevPath;
 	}
