@@ -48,8 +48,7 @@ function boundExitTail(text: string, truncated: boolean): BoundedExitTail | unde
 }
 
 async function readOwnPaneTail(): Promise<BoundedExitTail | undefined> {
-	const socketPath = process.env.HERDR_SOCKET_PATH;
-	const paneId = process.env.HERDR_PANE_ID;
+	const { HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: paneId } = process.env;
 	if (!socketPath || !paneId) return undefined;
 	const client = createMuxClient({ socketPath, requestTimeoutMs: EXIT_TAIL_READ_TIMEOUT_MS });
 	try {
@@ -62,12 +61,7 @@ async function readOwnPaneTail(): Promise<BoundedExitTail | undefined> {
 	}
 }
 
-interface ParsedRunnerArgs {
-	dirs?: CliDirs;
-	specPath: string;
-}
-
-function parseRunnerArgs(argv: ReadonlyArray<string>): ParsedRunnerArgs | string {
+function parseRunnerArgs(argv: ReadonlyArray<string>): { dirs?: CliDirs; specPath: string } | string {
 	let dirs: CliDirs | undefined;
 	let specPath: string | undefined;
 	for (let i = 0; i < argv.length; i += 1) {
@@ -249,14 +243,13 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 		const rawDetailText = notes.length > 0 ? notes.join("; ") : undefined;
 		const secrets =
 			rawDetailText !== undefined || rawTail !== undefined ? await bashSecretValues(shellSandbox.env.secretNames) : [];
-		const detail = rawDetailText !== undefined ? maskCommandOutput(rawDetailText, secrets) : undefined;
-		const tail =
-			rawTail !== undefined ? maskOutputWindow(rawTail.text, secrets, rawTail.truncated, rawTail.omittedBytes) : undefined;
 		const exitRecord = {
 			outcome,
 			exitCode,
-			...(detail !== undefined ? { detail } : {}),
-			...(tail !== undefined ? { tail } : {}),
+			...(rawDetailText !== undefined ? { detail: maskCommandOutput(rawDetailText, secrets) } : {}),
+			...(rawTail !== undefined
+				? { tail: maskOutputWindow(rawTail.text, secrets, rawTail.truncated, rawTail.omittedBytes) }
+				: {}),
 			...(result.sandbox !== undefined ? { sandbox: result.sandbox } : {}),
 		};
 		try {

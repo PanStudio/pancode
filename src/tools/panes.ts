@@ -85,25 +85,19 @@ function formatExitStatus(exit: Pick<PanesCommandExitSummary, "outcome" | "exitC
 		: `exited (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
 }
 
-function formatExitedCommandOutput(
-	name: string,
-	exit: PanesCommandExitSummary | undefined,
-	secrets: ReadonlyArray<string>,
-): string {
+async function formatExitedCommandOutput(name: string, exit: PanesCommandExitSummary | undefined): Promise<string> {
 	if (exit === undefined) return `pane '${name}' has closed or exited`;
+	const secrets = exit.detail || exit.tail ? await bashSecretValues() : [];
 	const parts = [`pane '${name}' ${formatExitStatus(exit)}`];
-	if (exit.detail !== undefined && exit.detail.length > 0) {
-		parts.push(maskCommandOutput(exit.detail, secrets));
-	}
-	if (exit.tail !== undefined && exit.tail.length > 0) {
+	if (exit.detail) parts.push(maskCommandOutput(exit.detail, secrets));
+	if (exit.tail) {
 		parts.push(`${UNTRUSTED_CONTENT_BANNER}\n--- ${name} last output ---\n${maskCommandOutput(exit.tail, secrets)}`);
 	}
 	return parts.join("\n");
 }
 
 async function formatGoneError(name: string, exit: PanesCommandExitSummary | undefined): Promise<ToolResult> {
-	const secrets = exit !== undefined ? await bashSecretValues() : [];
-	return { kind: "error", message: `panes: ${formatExitedCommandOutput(name, exit, secrets)}` };
+	return { kind: "error", message: `panes: ${await formatExitedCommandOutput(name, exit)}` };
 }
 
 async function handleWaitCommandOutput(
@@ -134,10 +128,9 @@ async function handleWaitCommandOutput(
 			waited.matchedLine !== null && !(waited.truncated && waited.matchedLine === firstLine)
 				? maskCommandOutput(waited.matchedLine, secrets)
 				: null;
-		const output = `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`;
 		return {
 			kind: "ok",
-			output,
+			output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`,
 			details: { action: "wait", name: waited.name, matched: true, truncated: waited.truncated },
 		};
 	}
@@ -519,7 +512,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					if (cmdRead.exit === undefined) return await formatGoneError(cmdRead.target, undefined);
 					return {
 						kind: "ok",
-						output: formatExitedCommandOutput(cmdRead.target, cmdRead.exit, await bashSecretValues()),
+						output: await formatExitedCommandOutput(cmdRead.target, cmdRead.exit),
 						details: {
 							action: "read",
 							name: cmdRead.target,

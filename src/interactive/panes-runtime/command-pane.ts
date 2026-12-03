@@ -23,7 +23,7 @@ import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryContext } from "../../core/telemetry/hub.js";
 import { captureToolControlEnv } from "../../core/tool-env-controls.js";
 import { isRecord } from "../../core/type-guards.js";
-import { type PancodeDirs, resolvePancodeDirs } from "../../core/xdg.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import type {
 	MuxContract,
 	MuxOpenedPaneRef,
@@ -58,17 +58,12 @@ interface PendingLaunchRecord {
 	telemetryCtx: TelemetryContext | undefined;
 }
 
-function parsePaneCommandRecord(
-	raw: unknown,
-): { summary: PanesCommandExitSummary; sandbox: SandboxLaunchRecord | null } | null {
-	if (!isRecord(raw) || typeof raw.outcome !== "string") return null;
-	const summary: PanesCommandExitSummary = {
-		outcome: raw.outcome as PanesCommandExitSummary["outcome"],
-		exitCode: typeof raw.exitCode === "number" ? raw.exitCode : null,
-		...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
-		...(typeof raw.tail === "string" ? { tail: raw.tail } : {}),
-	};
-	return { summary, sandbox: parseSandboxLaunchRecord(raw.sandbox) };
+function removeBestEffort(filePath: string): void {
+	try {
+		rmSync(filePath, { force: true });
+	} catch {
+		// Best-effort cleanup of transient command-pane spec or record files.
+	}
 }
 
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
@@ -84,11 +79,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			unsubPaneGone?.();
 			unsubPaneGone = null;
 		}
-		try {
-			rmSync(pending.specPath, { force: true });
-		} catch {
-			// Best-effort cleanup if the pane exited before `_run` removed the spec.
-		}
+		removeBestEffort(pending.specPath);
 		let raw: string;
 		try {
 			raw = readFileSync(pending.recordPath, "utf8");
@@ -96,44 +87,30 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			// An operator kill can fire onPaneGone before the runner writes its record; accept quietly.
 			return;
 		} finally {
-			try {
-				rmSync(pending.recordPath, { force: true });
-			} catch {
-				// Best-effort cleanup of companion launch record.
-			}
+			removeBestEffort(pending.recordPath);
 		}
 		try {
-			const parsed = parsePaneCommandRecord(JSON.parse(raw));
-			if (parsed !== null) {
-				if (parsed.sandbox !== null) recordSandboxLaunch(parsed.sandbox, pending.telemetryCtx);
-				exitedSummaries.set(pending.name.toLowerCase(), parsed.summary);
-			}
+			const parsed: unknown = JSON.parse(raw);
+			if (!isRecord(parsed) || typeof parsed.outcome !== "string") return;
+			const sandbox: SandboxLaunchRecord | null = parseSandboxLaunchRecord(parsed.sandbox);
+			if (sandbox !== null) recordSandboxLaunch(sandbox, pending.telemetryCtx);
+			exitedSummaries.set(pending.name.toLowerCase(), {
+				outcome: parsed.outcome as PanesCommandExitSummary["outcome"],
+				exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : null,
+				...(typeof parsed.detail === "string" ? { detail: parsed.detail } : {}),
+				...(typeof parsed.tail === "string" ? { tail: parsed.tail } : {}),
+			});
 		} catch {
 			// Ignore malformed launch record files.
 		}
 	};
 
-	const trackPendingRecord = (paneId: string, entry: PendingLaunchRecord): void => {
-		pendingRecords.set(paneId, entry);
-		if (unsubPaneGone === null) {
-			unsubPaneGone = ctx.mux.onPaneGone?.((record) => collectLaunchRecord(record.ref.paneId)) ?? null;
-		}
-	};
-
 	const pruneExitedSummaries = (): void => {
-		const tracked = new Set<string>([
-			...ctx.mux
-				.exitedPanes()
-				.filter((e) => e.kind === "command")
-				.map((e) => e.name.toLowerCase()),
-			...ctx.mux
-				.list()
-				.filter((r) => r.kind === "command")
-				.map((r) => paneDisplayName(r).toLowerCase()),
-		]);
-		for (const key of exitedSummaries.keys()) {
-			if (!tracked.has(key)) exitedSummaries.delete(key);
-		}
+		const tracked = new Set<string>();
+		for (const entry of ctx.mux.exitedPanes()) if (entry.kind === "command") tracked.add(entry.name.toLowerCase());
+		for (const record of ctx.mux.list())
+			if (record.kind === "command") tracked.add(paneDisplayName(record).toLowerCase());
+		for (const key of exitedSummaries.keys()) if (!tracked.has(key)) exitedSummaries.delete(key);
 	};
 
 	const getExitedSummary = (name: string): PanesCommandExitSummary | undefined => {
@@ -185,7 +162,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		if ("refused" in policy) return { status: "refused", reason: policy.refused };
 		const resourceLimits = resourceLimitsFromSettings(ctx.getSettings().safety.resources.main);
 
-		const dirs: PancodeDirs = { ...resolvePancodeDirs(), state: ctx.stateDir() };
+		const dirs = { ...resolvePancodeDirs(), state: ctx.stateDir() };
 		const runsDir = paneRunSpecsDir(dirs.state);
 		makeDirectorySync(runsDir, 0o700);
 		const id = randomUUID();
@@ -223,7 +200,8 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			if ("refused" in ref) return { status: "refused", reason: ref.refused };
 			opened = true;
 			exitedSummaries.delete(resolved.name.toLowerCase());
-			trackPendingRecord(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: capturedCtx });
+			pendingRecords.set(ref.paneId, { name: resolved.name, specPath, recordPath, telemetryCtx: capturedCtx });
+			unsubPaneGone ??= ctx.mux.onPaneGone?.((record) => collectLaunchRecord(record.ref.paneId)) ?? null;
 			if (!ctx.mux.list().some((pane) => pane.ref.paneId === ref.paneId)) {
 				collectLaunchRecord(ref.paneId);
 			}
@@ -238,13 +216,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 			};
 		} finally {
 			ctx.endPendingOpen(pendingId);
-			if (!opened) {
-				try {
-					rmSync(specPath, { force: true });
-				} catch {
-					// Best-effort cleanup of the unused spec file.
-				}
-			}
+			if (!opened) removeBestEffort(specPath);
 		}
 	}
 

@@ -708,18 +708,12 @@ export function workerSpawnMasks(
 	);
 	if (scan.siblingRefusal !== undefined) {
 		const refusal = scan.siblingRefusal;
-		if (refusal.kind === "mask-limit") {
-			throw new Error(
-				`sandbox: sibling checkout ${refusal.root} exceeded the secret mask limit (> ${SECRET_MASK_LIMIT}); reduce secret files under ${refusal.root} or remove that linked worktree`,
-			);
-		}
-		if (refusal.kind === "timeout") {
-			throw new Error(
-				`sandbox: secret scan of ${refusal.root} exceeded ${Math.round(siblingBudgetMs / 1_000)} s; retry, or move the workspace off the slow filesystem`,
-			);
-		}
 		throw new Error(
-			`sandbox: git could not list files in ${refusal.root} (${refusal.reason}); fix the repository or remove that linked worktree`,
+			refusal.kind === "mask-limit"
+				? `sandbox: sibling checkout ${refusal.root} exceeded the secret mask limit (> ${SECRET_MASK_LIMIT}); reduce secret files under ${refusal.root} or remove that linked worktree`
+				: refusal.kind === "timeout"
+					? `sandbox: secret scan of ${refusal.root} exceeded ${Math.round(siblingBudgetMs / 1_000)} s; retry, or move the workspace off the slow filesystem`
+					: `sandbox: git could not list files in ${refusal.root} (${refusal.reason}); fix the repository or remove that linked worktree`,
 		);
 	}
 	return [...base, ...(config !== null ? [config] : []), ...scan.masks];
