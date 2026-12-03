@@ -1275,7 +1275,10 @@ test("a read-only worker admits confined verify of declared checks while denying
 	const cwd = workspace("pancode-read-only-worker-verify-");
 	writeFileSync(
 		join(cwd, "package.json"),
-		JSON.stringify({ name: "ro-verify", scripts: { typecheck: "tsc --noEmit", lint: "biome check .", build: "tsc" } }),
+		JSON.stringify({
+			name: "ro-verify",
+			scripts: { typecheck: "tsc --noEmit", lint: "biome check .", build: "tsc", "test:file": "node --test" },
+		}),
 	);
 	mkdirSync(join(cwd, ".pancode"), { recursive: true });
 	writeFileSync(
@@ -1307,11 +1310,16 @@ test("a read-only worker admits confined verify of declared checks while denying
 		});
 	for (const check of ["typecheck", "lint"]) strictEqual(admitVerify({ check }).kind, "allow", check);
 	strictEqual(admitVerify({ check: "lint", args: ["src/index.ts"] }).kind, "allow");
+	// A lane's single-token numeric option passes; every other option shape stays refused (324).
+	strictEqual(admitVerify({ check: "test:file", args: ["--test-timeout=120000", "tests/x.test.ts"] }).kind, "allow");
 	for (const denied of [
 		admitVerify({ check: "typecheck" }, false),
 		admitVerify({ check: "typecheck", unsandboxed: true }),
 		admitVerify({ check: "typecheck", args: ["--import", "/tmp/evil.js"] }),
 		admitVerify({ check: "typecheck", args: '["--import","/tmp/evil.js"]' }),
+		admitVerify({ check: "test:file", args: ["--import", "/tmp/evil.js"] }),
+		admitVerify({ check: "test:file", args: ["--inspect=9229"] }),
+		admitVerify({ check: "test:file", args: ["--test-timeout", "5"] }),
 		admitVerify({ check: "build" }),
 		admitVerify({ check: "ui" }),
 	]) {
