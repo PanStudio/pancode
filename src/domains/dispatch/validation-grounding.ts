@@ -269,18 +269,26 @@ function claimsCheckRun(name: string): boolean {
 	return CHECK_NOUN.test(name) && (ENDS_IN_CHECK_NOUN.test(name.trim()) || RUN_OUTCOME.test(name));
 }
 
+const HUNK_HEADER = /@@\s*-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s*@@/gu;
+
 /**
  * A passing claim that is inspection prose, not a validation: it names no command the grounding vocabulary detects (in
  * the whole claim or one of its parenthesised or listed parts) and no `verify`, and it reads as an inspection ("Inspect
  * supplied Scout findings", "read src/math.ts", a reviewer's "clamp implementation and scope" or "test coverage") or
- * names neither a script path nor a check run ("fixture"). It neither grounds nor lowers assurance (DESIGN 4.8): a
- * builder's rests on its change, a reviewer's on the reads the cited-evidence obligation counts. "tests pass", "npm
- * test: 12 passing" and "./gradlew" stay claims, so a check claimed and never run is still ungrounded.
+ * names neither a script path nor a check run ("fixture"). The reviewer recipe's judgement check, `necessity: <path>
+ * <hunk header>`, cites a hunk, so its path is no script (321); only that shape is one, and the words beside its hunk
+ * header still read as any name. It neither grounds nor lowers assurance (DESIGN 4.8): a builder's rests on its
+ * change, a reviewer's on the reads the cited-evidence obligation counts. "tests pass", "npm test: 12 passing",
+ * "./gradlew", "necessity: npm test", "necessity: ./gradlew" and "unit tests pass (necessity)" stay claims, so a
+ * check claimed and never run is still ungrounded.
  */
 function isInspectionProse(name: string): boolean {
 	if (/^(?:tool:)?verify$/iu.test(name.trim()) || namedVerifyChecks(name).length > 0) return false;
 	const parts = [name, ...name.split(/[(),;:`"']/u)];
 	if (parts.some((part) => detectValidationCommand(part, "grounding").kind === "validation")) return false;
+	const cited = /^necessity:\s*\S+\s(.*)$/iu.exec(name.trim())?.[1];
+	const uncited = cited?.replace(HUNK_HEADER, " ");
+	if (uncited !== undefined && uncited !== cited) return !claimsCheckRun(uncited);
 	if (
 		/^(?:read|inspect(?:ed)?|review(?:ed)?|source|file)\b|^checked\s+\S+\.(?:[cm]?[jt]sx?|md|txt|json|yaml|yml)\b/iu.test(
 			name.trim(),

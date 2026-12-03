@@ -145,8 +145,28 @@ it("a reviewer's inspection claim rests on its reads, gateway git included; a co
 		}),
 		null,
 	);
-	for (const name of ["npm test", "tests pass", "unit tests"])
+	// 321: the reviewer recipe's own necessity check cites a hunk and names no command, so a review that ran none
+	// still passes. A necessity check that names a command, a script or a check run, or cites no hunk, needs its run,
+	// whoever reports it.
+	for (const name of [
+		"necessity: src/tools/registry.ts hunk at @@ -313,7 +313,12 @@",
+		"necessity: src/test-run/errors.ts @@ -1 +1 @@ export function runTests()",
+	])
+		strictEqual(groundClaimedValidations({ ...input, output: verdict(name, "read the hunk") }), null, name);
+	for (const name of ["npm test", "tests pass", "unit tests", "necessity: npm test"])
 		strictEqual(groundClaimedValidations({ ...input, output: verdict(name) })?.basis, "no-command-executed", name);
+	for (const contractKind of ["review-verdict", "mutation-report", "verifier-report"] as const)
+		for (const name of [
+			"necessity: tests pass",
+			"unit tests pass (necessity)",
+			"necessity: ./gradlew",
+			"necessity: src/x.ts @@ -1 +1 @@ tests pass",
+		])
+			strictEqual(
+				groundClaimedValidations({ ...input, contractKind, readOnly: true, output: verdict(name) })?.basis,
+				"no-command-executed",
+				`${contractKind}: ${name}`,
+			);
 });
 it("mutation reports accept omitted denied checks as an empty array without asserting validation", () => {
 	const contract = { kind: "mutation-report" as const };
