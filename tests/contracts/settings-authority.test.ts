@@ -40,6 +40,7 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode reset --settings --force",
 		"pancode config set nope.key 1",
 		"pancode config --scope project unset safety.scratchRoots",
+		"pancode config import loose.yaml",
 		"pancode interop adopt claude-code -y",
 		"pancode interop adopt claude-code --yes",
 		"pancode interop adopt claude-code --kind mcp -y",
@@ -108,6 +109,7 @@ test("a settings CLI call is blocked at default, unsandboxed or not, and on the 
 	const engine = createSafetyPolicyEngine({ cwd, projectPolicy: loadProjectSafetyPolicy(cwd) });
 	for (const command of [
 		"pancode configure --id litellm --runtime litellm --url http://192.0.2.1:4000 --model m --api-key-env LITELLM_API_KEY --set-fleet-default 2>&1",
+		"pancode config import loose.yaml",
 		"pancode interop adopt claude-code -y",
 		"pancode interop adopt claude-code --yes",
 	]) {

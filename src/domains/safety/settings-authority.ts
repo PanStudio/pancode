@@ -152,8 +152,10 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 		case "auth":
 			return home(sub === "login" || sub === "logout");
 		case "config": {
-			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb.
+			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb;
+			// `config import` always writes user settings.yaml regardless of flags (274).
 			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
+			if (verb === "import") return "home";
 			return verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
 		}
 		case "mcp":
