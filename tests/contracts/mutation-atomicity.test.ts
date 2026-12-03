@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -165,6 +165,22 @@ describe("atomic file mutations", () => {
 		if (result.kind !== "ok") return;
 		match(result.output, /no longer ends with a newline/);
 		match(String(result.details?.diff), /new/);
+	});
+
+	it("asks for validation only after an edit inside the working directory (335)", async (t) => {
+		const cwd = process.cwd();
+		t.after(() => process.chdir(cwd));
+		const elsewhere = join(scratch.dir, "elsewhere");
+		mkdirSync(elsewhere);
+		writeFileSync(target, "old\n");
+		process.chdir(elsewhere);
+		const outside = await editTool.run({ path: target, edits: [{ oldText: "old", newText: "new" }] });
+		strictEqual(outside.kind, "ok");
+		if (outside.kind === "ok") doesNotMatch(outside.output, /Validate now/);
+		process.chdir(scratch.dir);
+		const inside = await editTool.run({ path: target, edits: [{ oldText: "new", newText: "newer" }] });
+		strictEqual(inside.kind, "ok");
+		if (inside.kind === "ok") match(inside.output, /Validate now/);
 	});
 
 	it("refuses NUL and invalid UTF-8 at a zero-based byte offset without changing bytes", async () => {
