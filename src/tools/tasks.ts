@@ -258,15 +258,15 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		name: ToolNames.Tasks,
 		description:
 			"Session task board: chain known start -> work and done -> start -> next work with gateway op=chain and after dependencies; " +
-			"done needs observed evidence; successful returned state is authoritative (no immediate list). " +
+			"done needs note with observed results; successful returned state is authoritative (no immediate list). " +
 			"When IDs and arguments are known, include bookkeeping with the next substantive operation in the same model response. " +
 			'Example chain steps: {id:"close",capability:"tasks",args:{action:"done",id:"t1",note:"Observed prior result; no checks required"}}, ' +
 			'{id:"start",capability:"tasks",args:{action:"start",id:"t2"},after:["close"]}, ' +
-			'{id:"work",capability:"read",args:{path:"known.txt"},after:["start"]}; substitute actual known IDs, paths and evidence. ' +
+			'{id:"work",capability:"read",args:{path:"known.txt"},after:["start"]}; substitute actual known IDs, paths and note. ' +
 			"plan declares a titled board (replaces any prior board); add appends tasks; " +
 			"pick moves one operator task uN onto the board; start marks one task active (the current focus); " +
-			"done requires a completion claim with failed or unrun checks; only verification receipts prove observed checks. " +
-			"block parks it with a required reason; drop cancels it; list shows the board. " +
+			"done requires note with the completion claim and any failed or unrun checks; only verification receipts prove observed checks. " +
+			"block parks it with a required note; drop cancels it; list shows the board. " +
 			"For operator handoff, pick the intended uN before work and use its linked tN; CLI hand alone does not pick it. Never pick unrelated tasks. " +
 			"A successful mutation's returned board and operator-task snapshot are authoritative; list only if that state is missing, stale or inconsistent. " +
 			"Before claiming completion, confirm from that state that the linked row is completed and the operator task done on the same session/board link; report IDs and states. " +
