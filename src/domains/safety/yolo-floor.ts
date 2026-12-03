@@ -6,7 +6,7 @@ import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks
 import type { DamageControlRule } from "./damage-control.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { parseShellScript, staticCommandName } from "./shell-syntax.js";
+import { commandHasPart, parseShellScript, staticCommandName, staticWordValue } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -176,6 +176,69 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	return false;
 }
 
+/** Prose extensions whose quoted heredoc copies carry documentation, not executable code (item 52). */
+const PROSE_HEREDOC_EXT = /\.(?:md|txt|rst|adoc)$/iu;
+
+/**
+ * Strip quoted heredoc bodies copied by an unpiped `cat`/`tee` whose every write target is a static prose file
+ * (`.md`, `.txt`, `.rst`, `.adoc`), keeping Makefiles, scripts, `.envrc`, hooks and `.pancode/**` blocked (item 52).
+ */
+function withoutProseHeredocBodies(command: string): string {
+	const script = parseShellScript(command);
+	if (script === null || script.heredocs.length === 0) return command;
+	const spans: Array<{ start: number; end: number }> = [];
+	for (const item of script.items) {
+		if (item.background) return command;
+		for (const pipeline of item.andOr.pipelines) {
+			if (pipeline.commands.length !== 1) return command;
+			const step = pipeline.commands[0];
+			if (step === undefined || step.assignments.length > 0 || commandHasPart(step, ["command", "opaque"])) return command;
+			const cmd = staticCommandName(step);
+			const heredocs = step.redirects.filter((r) => r.heredoc !== undefined);
+			if (heredocs.length === 0 || (cmd !== "cat" && cmd !== "tee")) return command;
+			const targets: string[] = [];
+			for (const r of step.redirects) {
+				if (r.heredoc !== undefined) continue;
+				if (r.op !== ">" && r.op !== ">>" && r.op !== ">|") return command;
+				const target = staticWordValue(r.target);
+				if (target === null) return command;
+				if (target === "/dev/null" && (r.fd === 2 || (cmd === "tee" && (r.fd === null || r.fd === 1)))) continue;
+				if (r.fd !== null && r.fd !== 1) return command;
+				targets.push(target);
+			}
+			if (cmd === "tee") {
+				for (const word of step.words.slice(1)) {
+					const val = staticWordValue(word);
+					if (val === null) return command;
+					if (val.startsWith("-")) {
+						if (val !== "-a" && val !== "--append") return command;
+						continue;
+					}
+					targets.push(val);
+				}
+			}
+			if (
+				targets.length === 0 ||
+				!targets.every(
+					(t) => PROSE_HEREDOC_EXT.test(t) && !t.split("/").some((p) => p === ".pancode" || p.startsWith(".git")),
+				)
+			) {
+				return command;
+			}
+			for (const r of heredocs) {
+				if (r.heredoc?.quoted !== true) return command;
+				spans.push({ start: r.heredoc.bodyStart, end: r.heredoc.bodyEnd });
+			}
+		}
+	}
+	if (spans.length !== script.heredocs.length) return command;
+	let text = command;
+	for (const span of spans.sort((left, right) => right.start - left.start)) {
+		text = `${text.slice(0, span.start)}${text.slice(span.end)}`;
+	}
+	return text;
+}
+
 /**
  * True when a command runs PanCode's `config trust` (CLI-P31): a parsed step of any program whose arguments hold
  * `config` with the verb `trust`, not a help request. Words in a `for` list, a `case` pattern, an `echo` or `printf`
@@ -184,8 +247,12 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
  * its quotes dropped, where only `config` as the program's verb counts.
  */
 export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
-	const texts = [command];
-	if (/<<(?!<)/u.test(command)) texts.push(...withoutDataHeredocBodies(command, "all", "rails").split(/\r?\n/u));
+	const hasHeredoc = /<<(?!<)/u.test(command);
+	const stripped = hasHeredoc ? withoutProseHeredocBodies(command) : command;
+	const texts = [stripped];
+	if (hasHeredoc && stripped === command) {
+		texts.push(...withoutDataHeredocBodies(command, "all", "rails").split(/\r?\n/u));
+	}
 	return texts.some((text) =>
 		shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)),
 	);
