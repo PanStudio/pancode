@@ -145,7 +145,14 @@ it("a reviewer's inspection claim rests on its reads, gateway git included; a co
 		}),
 		null,
 	);
-	for (const name of ["npm test", "tests pass", "unit tests"])
+	// 321: the reviewer recipe's own necessity check cites a hunk and names no command, so a review that ran none
+	// still passes. A necessity check that names a command needs its run.
+	for (const name of [
+		"necessity: src/tools/registry.ts hunk at @@ -313,7 +313,12 @@",
+		"necessity: src/test-run/errors.ts @@ -1 +1 @@",
+	])
+		strictEqual(groundClaimedValidations({ ...input, output: verdict(name, "read the hunk") }), null, name);
+	for (const name of ["npm test", "tests pass", "unit tests", "necessity: npm test"])
 		strictEqual(groundClaimedValidations({ ...input, output: verdict(name) })?.basis, "no-command-executed", name);
 });
 it("mutation reports accept omitted denied checks as an empty array without asserting validation", () => {

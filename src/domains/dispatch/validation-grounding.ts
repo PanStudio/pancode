@@ -273,16 +273,18 @@ function claimsCheckRun(name: string): boolean {
  * A passing claim that is inspection prose, not a validation: it names no command the grounding vocabulary detects (in
  * the whole claim or one of its parenthesised or listed parts) and no `verify`, and it reads as an inspection ("Inspect
  * supplied Scout findings", "read src/math.ts", a reviewer's "clamp implementation and scope" or "test coverage") or
- * names neither a script path nor a check run ("fixture"). It neither grounds nor lowers assurance (DESIGN 4.8): a
- * builder's rests on its change, a reviewer's on the reads the cited-evidence obligation counts. "tests pass", "npm
- * test: 12 passing" and "./gradlew" stay claims, so a check claimed and never run is still ungrounded.
+ * names neither a script path nor a check run ("fixture"). The reviewer recipe's own judgement check, `necessity:
+ * <path> <hunk header>`, is one: it cites a hunk, and reading its path as a script failed every review that reported
+ * one without running a command (321). It neither grounds nor lowers assurance (DESIGN 4.8): a builder's rests on its
+ * change, a reviewer's on the reads the cited-evidence obligation counts. "tests pass", "npm test: 12 passing",
+ * "./gradlew" and "necessity: npm test" stay claims, so a check claimed and never run is still ungrounded.
  */
 function isInspectionProse(name: string): boolean {
 	if (/^(?:tool:)?verify$/iu.test(name.trim()) || namedVerifyChecks(name).length > 0) return false;
 	const parts = [name, ...name.split(/[(),;:`"']/u)];
 	if (parts.some((part) => detectValidationCommand(part, "grounding").kind === "validation")) return false;
 	if (
-		/^(?:read|inspect(?:ed)?|review(?:ed)?|source|file)\b|^checked\s+\S+\.(?:[cm]?[jt]sx?|md|txt|json|yaml|yml)\b/iu.test(
+		/^(?:read|inspect(?:ed)?|review(?:ed)?|source|file)\b|^checked\s+\S+\.(?:[cm]?[jt]sx?|md|txt|json|yaml|yml)\b|\bnecessity\b/iu.test(
 			name.trim(),
 		)
 	)
