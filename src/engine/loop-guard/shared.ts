@@ -121,14 +121,14 @@ export function collectBlockedLongEnough(input: MiddlewareHookInput): boolean {
 	);
 }
 
-// A result whose observation envelope shows zero items is either a cap stub /
-// budget-exhausted notice or an empty search (such as a zero-match grep whose
-// explanatory footer exceeds CROSS_ARGUMENT_RESULT_MIN_BYTES): the call
-// returned "ok" but delivered no items, so it must not anchor a success or
-// count as "same substantial result" (item 288).
+// A result whose observation envelope shows a truncated body with zero
+// items is a cap stub or a budget-exhausted notice: the call technically
+// returned "ok" but the model saw none of the payload. Counting it as a
+// success would make the block reason claim "this exact call already
+// succeeded; re-read that result" about a result that holds nothing.
 export function resultCarriesEvidence(details: MiddlewareHookInput["toolResultDetails"]): boolean {
 	const observation = details?.observation;
 	if (observation === null || typeof observation !== "object" || Array.isArray(observation)) return true;
-	const record = observation as { shownCount?: unknown };
-	return record.shownCount !== 0;
+	const record = observation as { truncated?: unknown; shownCount?: unknown };
+	return !(record.truncated === true && record.shownCount === 0);
 }

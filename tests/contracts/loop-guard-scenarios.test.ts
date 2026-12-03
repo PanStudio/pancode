@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { parseExtensionRuntimeV2 } from "@pancode/sdk/pack";
 import { Type } from "typebox";
@@ -19,6 +19,7 @@ import {
 	createAutonomyWindow,
 } from "../../src/domains/safety/autonomy-window.js";
 import { callChangesTree } from "../../src/domains/safety/index.js";
+import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
 import {
 	type CreateLoopGuardRegistrationOptions,
 	callRepeatsAsRead,
@@ -950,4 +951,21 @@ test("loop guard ignores zero-match greps for cross-argument substantial-result 
 	deepStrictEqual(runGrep("two", 2), []);
 	const hit = runGrep("three", 2);
 	ok(hit.some((e) => e.kind === "annotate_tool_result" && e.message.includes("same substantial result")));
+	// The exclusion is cross-argument only: a zero-match grep still anchors its success, so the
+	// third identical one is refused as a redundant repeat of a call that already succeeded.
+	const admit = (pattern: string) =>
+		guard.evaluate({
+			hook: "before_tool",
+			turnId: "t-288",
+			toolName: ToolNames.Grep,
+			toolArgs: { pattern, path: "src" },
+			metadata: { actionClass: "read", callFingerprint: hashToolCall(ToolNames.Grep, { pattern, path: "src" }) },
+		});
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		ok(!admit("delta").some((e) => e.kind === "block_tool"));
+		runGrep("delta", 0);
+	}
+	const repeat = admit("delta").find((e) => e.kind === "block_tool");
+	ok(repeat?.kind === "block_tool" && repeat.redundantRepeat === true);
+	match(repeat.reason, /This exact call already succeeded 2 times this run/u);
 });
