@@ -41,7 +41,7 @@ import {
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
 import type { FleetRunLauncher, FleetRunLaunchInput } from "../../src/domains/dispatch/fleet-run-launcher.js";
-import { compileFleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
+import { compileFleetRunPreview, fleetRouteResolver } from "../../src/domains/dispatch/fleet-run-preview.js";
 import {
 	isBoundedGateRolePrompt,
 	REVIEWER_GATE_PROMPT,
@@ -851,16 +851,26 @@ describe("dispatch admission boundary", () => {
 				} as unknown as FleetRunLauncher,
 				workspaceRoot: () => root,
 				detachable: true,
-				preview: (name, vars) =>
+				preview: (name, vars, intent) =>
 					compileFleetRunPreview({
 						workspaceRoot: root,
 						name,
 						vars,
+						...(intent !== undefined ? { intent } : {}),
 						getAgentSpec: (id) => agents.getSpec(id),
 						roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
+						// The request a step's route preflight sends, which is the one its run sends.
+						resolveRoute: fleetRouteResolver(
+							(request) => {
+								previewed.push(request);
+								return null as never;
+							},
+							agentRoleFactsResolver((id) => agents.getSpec(id)),
+						),
 						load: () => ({ playbook: book, commands: null }),
 					}),
 			};
+			const previewed: DispatchRequest[] = [];
 			let autonomy: AutonomyLevel = "default";
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => autonomy });
 			registry.register(
@@ -922,6 +932,19 @@ describe("dispatch admission boundary", () => {
 			autonomy = "yolo";
 			ok((await call({})).kind === "ok");
 			deepStrictEqual([asks.length, launched.length], [3, 2]);
+
+			// The call's intent is every step's declared scope, sealed with the plan, so no step reads its scope out of
+			// the task prose. The playbook keeps its own write boundary, checks and outputs: write roots arrive as scope
+			// and a named check is refused.
+			const scoped = (intent: Record<string, unknown>) =>
+				registry.invoke({ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } }, intent } });
+			strictEqual(previewed.at(-1)?.intent, undefined);
+			ok((await scoped({ read_roots: ["docs"], write_roots: ["src"], relevant_paths: ["src/parser"] })).kind === "ok");
+			deepStrictEqual(launched[2]?.preview.intent?.writeRoots, ["src"]);
+			const sent = previewed.at(-1)?.intent;
+			deepStrictEqual([sent?.readRoots, sent?.writeRoots, sent?.relevantPaths], [["docs"], [], ["src", "src/parser"]]);
+			match(JSON.stringify(await scoped({ verification: [{ check: "test" }] })), /so omit verification/u);
+			strictEqual(launched.length, 3);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			await bundle.extension.stop?.();

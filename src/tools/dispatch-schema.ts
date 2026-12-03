@@ -387,7 +387,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 				{
 					additionalProperties: false,
 					description:
-						"Start a playbook: the fleet card /fleet run shows, parked once for approval; use with no other argument.",
+						"Start a playbook: the fleet card /fleet run shows, parked once for approval. Only intent may ride beside it, as every step's scope.",
 				},
 			),
 		),

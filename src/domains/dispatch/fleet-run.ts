@@ -51,7 +51,7 @@ import type {
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
-import { fleetPlanWaveIndex, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
+import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
 import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
@@ -74,6 +74,7 @@ function preflightAgentStep(
 		task: step.task,
 		cwd: workspaceRoot,
 		requestOrigin: "user",
+		...fleetStepIntent(step.writes, input.intent),
 		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 		...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 		lineage: { parentRunId: input.resume?.record.id ?? fleetRootId, rootRunId: fleetRootId, attempt: 0, depth: 1 },

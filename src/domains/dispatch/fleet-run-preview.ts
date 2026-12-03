@@ -49,6 +49,8 @@ import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { hasConcurrentAgentSteps } from "./execution-scheduler.js";
 import { compileFleetExecutionPlan } from "./fleet-plan.js";
 import { describeFleetResumeDiff, planFleetResume } from "./fleet-resume.js";
+import { fleetStepIntent } from "./fleet-step-run.js";
+import type { DispatchIntent } from "./intent.js";
 import { type FleetRunRecord, readFleetRun } from "./state.js";
 import { preflightWriteBoundaries } from "./write-boundary-enforcer.js";
 
@@ -120,6 +122,8 @@ export interface FleetRunPreview {
 		record: FleetRunRecord;
 		replayed: ReadonlyMap<string, ExecutionStepResult>;
 	};
+	/** The scope the caller declared for every step, sealed with the plan it was approved with. */
+	intent?: DispatchIntent;
 }
 
 export type FleetRunPreviewResult =
@@ -144,10 +148,14 @@ export interface FleetRunPreviewInput {
 		/** The compiled step task; a route preview validates the request it would send, and an empty task is refused. */
 		task: string;
 		scope: "readonly" | "workspace";
+		/** The scope the step's run declares, so the route is resolved for the request the run sends. */
+		intent?: DispatchIntent;
 		connection?: string;
 		profile?: string;
 		ledger?: DispatchRequest["ledger"];
 	}) => FleetRunPreviewRoute | null;
+	/** Scope the caller declares for every step, such as a `dispatch(playbook=..., intent=...)` call's. */
+	intent?: DispatchIntent;
 	/** Playbook and registry loaders, overridable so tests project a fixture. */
 	load?: (workspaceRoot: string, name: string) => { playbook: Playbook; commands: PlaybookCommandRegistry | null };
 	/** A prior root to resume. Every surface validates it here, the way `fleet run --resume` does. */
@@ -264,6 +272,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 					agentId: step.agentId,
 					task: step.task,
 					scope: step.scope,
+					...fleetStepIntent(step.writes, input.intent),
 					...(ledger !== undefined ? { ledger } : {}),
 					...(step.connection !== undefined ? { connection: step.connection } : {}),
 					...(step.profile !== undefined ? { profile: step.profile } : {}),
@@ -416,6 +425,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 			// Ceilings belong to the approved plan; live session spend is re-checked for admissibility on compile
 			// rather than invalidating an approval when the turn that proposed the playbook finishes folding its own cost.
 			budget: { ceilingUsd: budget.ceilingUsd, playbookUsd: budget.playbookUsd },
+			...(input.intent !== undefined ? { intent: input.intent } : {}),
 			// Absent for a fresh run, so its approval identity is unchanged.
 			...(resume !== undefined
 				? {
@@ -441,6 +451,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 			commands,
 			task,
 			...(resume !== undefined ? { resume } : {}),
+			...(input.intent !== undefined ? { intent: input.intent } : {}),
 		},
 	};
 }
@@ -463,6 +474,7 @@ export function fleetRouteResolver(
 				task: step.task,
 				// The origin fleet run dispatches each step under, so the audience gate a run applies refuses here too.
 				requestOrigin: "user",
+				...(step.intent !== undefined ? { intent: step.intent } : {}),
 				...(step.ledger !== undefined ? { ledger: step.ledger } : {}),
 				...(turnConstraints !== undefined ? { turnConstraints } : {}),
 				...(step.scope === "readonly" ? { readOnly: true as const } : {}),

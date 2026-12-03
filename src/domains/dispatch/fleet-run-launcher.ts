@@ -317,6 +317,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				: {}),
 			...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 			...(input.parentToolCallId !== undefined ? { parentToolCallId: input.parentToolCallId } : {}),
+			...(preview.intent !== undefined ? { intent: preview.intent } : {}),
 			...(approvedRoutes.size > 0 ? { approvedRoutes } : {}),
 			beforeStepAdmission: checkRootStop,
 			onStarted: () => {
