@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { BROWSER_INSTALL_COMMAND, resolveBrowserComponent } from "../../domains/install/browser-component.js";
 import type {
@@ -131,6 +132,13 @@ export async function runBrowserCheck(
 ): Promise<BrowserCheckOutcome> {
 	const spec = check.browser;
 	if (spec === undefined) return { kind: "unavailable", message: "the check has kind browser without its parameters" };
+	if (options.shellSandbox === undefined && workerSandboxConfigured()) {
+		return {
+			kind: "unavailable",
+			message:
+				"browser checks cannot run inside a sandboxed worker because the browser driver cannot start under the worker sandbox; run this check from the main session",
+		};
+	}
 	const assertions = spec.assert ?? [...BROWSER_CHECK_DEFAULT_ASSERTIONS];
 	const component = resolveBrowserComponent();
 	if (component === null)
