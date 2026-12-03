@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve, sep } from "node:path";
-import { attributeCommitMessage, PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
-import { autonomousLandAuthorship } from "../../core/git-commit-attribution.js";
+import { PANCODE_COMMIT_EMAIL, PANCODE_COMMIT_NAME } from "../../core/commit-attribution.js";
+import { attributeLandCommitMessage, autonomousLandAuthorship } from "../../core/git-commit-attribution.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -101,10 +101,11 @@ function remoteCommitAttribution(w: TaskWorktree): { identity: RemoteCommitIdent
 	const { author, committer } = hostCommitIdents(w.root, COMMIT_IDENTITY);
 	const message = `PanCode remote task ${w.runId}`;
 	const authorship = autonomousLandAuthorship(w.root);
-	if (authorship === null) return { identity: { author, committer }, message };
+	const attributed = attributeLandCommitMessage(message, authorship);
+	if (authorship === null) return { identity: { author, committer }, message: attributed };
 	return {
 		identity: { author: { name: PANCODE_COMMIT_NAME, email: PANCODE_COMMIT_EMAIL }, committer },
-		message: attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human }),
+		message: attributed,
 	};
 }
 

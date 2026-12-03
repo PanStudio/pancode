@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import { attributeCommitMessage } from "../core/commit-attribution.js";
-import { autonomousLandAuthorship } from "../core/git-commit-attribution.js";
+import { attributeLandCommitMessage, autonomousLandAuthorship } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
@@ -174,10 +173,8 @@ export function commitWorktreePath(
 	}
 	const committed = git(path, ["diff", "--cached", "--name-only", "-z"]).length > 0;
 	if (committed) {
-		// Landing dispatched work is autonomous: under `auto` PanCode authors it and the human co-authors.
 		const authorship = autonomousLandAuthorship(path);
-		const attributed =
-			authorship === null ? message : attributeCommitMessage(message, {}, true, { pancodeAuthorFor: authorship.human });
+		const attributed = attributeLandCommitMessage(message, authorship);
 		git(
 			path,
 			[...hostCommitIdentity(path, identity), "commit", "-m", attributed, "--no-verify"],
