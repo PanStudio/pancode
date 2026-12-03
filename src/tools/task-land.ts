@@ -431,14 +431,21 @@ export type PlannedDiscardTarget =
 
 export type DiscardResult = { ok: true; summary: string } | { ok: false; partial: boolean; reason: string };
 
-function foreignWorktreeForBranch(root: string, branch: string, allowedDir?: string): string | null {
+function foreignWorktreeForBranches(
+	root: string,
+	branches: ReadonlyArray<string>,
+	allowedDir?: string,
+): [string, string] | null {
+	const wanted = new Set(branches);
 	const allowed = allowedDir !== undefined && existsSync(allowedDir) ? realpathSync(allowedDir) : null;
 	let currentPath: string | null = null;
 	for (const line of run(root, ["worktree", "list", "--porcelain"]).stdout.split("\n")) {
 		if (line.startsWith("worktree ")) currentPath = line.slice("worktree ".length);
-		else if (line === `branch refs/heads/${branch}` && currentPath !== null) {
+		else if (line.startsWith("branch refs/heads/") && currentPath !== null) {
+			const branch = line.slice("branch refs/heads/".length);
+			if (!wanted.has(branch)) continue;
 			const real = existsSync(currentPath) ? realpathSync(currentPath) : currentPath;
-			if (allowed === null || (real !== allowed && !real.startsWith(`${allowed}${sep}`))) return currentPath;
+			if (allowed === null || (real !== allowed && !real.startsWith(`${allowed}${sep}`))) return [branch, currentPath];
 		} else if (line.length === 0) currentPath = null;
 	}
 	return null;
@@ -452,14 +459,11 @@ export function planDiscardTarget(
 ): PlannedDiscardTarget {
 	const compete = planCompeteGroupDiscard(root, ref);
 	if (compete !== null) {
-		for (const branch of compete.branches) {
-			const foreignWt = foreignWorktreeForBranch(compete.ownership.root, branch, compete.ownership.directory);
-			if (foreignWt !== null) {
-				throw new Error(
-					`${branch} is checked out in ${foreignWt}, outside ${compete.ownership.directory}; remove that worktree first`,
-				);
-			}
-		}
+		const foreign = foreignWorktreeForBranches(compete.ownership.root, compete.branches, compete.ownership.directory);
+		if (foreign !== null)
+			throw new Error(
+				`${foreign[0]} is checked out in ${foreign[1]}, outside ${compete.ownership.directory}; remove that worktree first`,
+			);
 		const tips = git(compete.ownership.root, [
 			"for-each-ref",
 			"--format=%(refname:short)=%(objectname)",
@@ -470,22 +474,20 @@ export function planDiscardTarget(
 			ref,
 			plan: compete,
 			label: compete.group,
-			pin: `${compete.state}\0${compete.ownership.token}\0${tips}`,
+			pin: `${compete.ownership.state}\0${compete.ownership.token}\0${tips}`,
 		};
 	}
 	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents ? { allowedParents } : {}) });
 	if (!task.worktree) {
-		if (!configured(task.root, `branch.${task.branch}.pancode-base`)) {
+		if (!configured(task.root, `branch.${task.branch}.pancode-base`))
 			throw new Error(
 				`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
 			);
-		}
-		const foreignWt = foreignWorktreeForBranch(task.root, task.branch);
-		if (foreignWt !== null) {
+		const foreign = foreignWorktreeForBranches(task.root, [task.branch]);
+		if (foreign !== null)
 			throw new Error(
-				`${task.branch} is checked out in ${foreignWt}, outside PanCode's allowed worktree root; remove that worktree first`,
+				`${task.branch} is checked out in ${foreign[1]}, outside PanCode's allowed worktree root; remove that worktree first`,
 			);
-		}
 	}
 	if (task.offBranch !== null) throw new Error(task.offBranch);
 	const ignoredPaths =
@@ -497,8 +499,8 @@ export function planDiscardTarget(
 					.sort()
 			: [];
 	const leftOut = [...task.leftOut.entries()]
-		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([f, s]) => `${f}=${s}`)
+		.sort()
 		.join("\0");
 	return {
 		kind: "task",

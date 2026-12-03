@@ -344,16 +344,15 @@ export function admitDiscardCall(
 ): Record<string, unknown> {
 	const raw = parseJsonStringArg(args.discard);
 	const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : null;
-	if (!list?.length || list.some((item) => typeof item !== "string" || !item.trim())) {
+	if (!list?.length || !list.every((item): item is string => typeof item === "string" && item.trim().length > 0)) {
 		return admission.fail(
 			args,
 			"dispatch: discard must name one or more non-empty run ids, task branches, or compete groups",
 		);
 	}
-	const refs = [...new Set((list as string[]).map((item) => item.trim()))];
 	return admission.trustExecution(admission.markPrepared(args), {
 		kind: "discard",
-		refs,
+		refs: [...new Set(list.map((item) => item.trim()))],
 		cwd: workspaceCwd(admission.deps),
 	});
 }

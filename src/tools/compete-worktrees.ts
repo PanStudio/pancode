@@ -863,7 +863,6 @@ export interface CompeteDiscardPlan {
 	group: string;
 	branches: string[];
 	archiveRefs: string[];
-	state: string;
 }
 
 /**
@@ -880,11 +879,10 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
 	}
 	const branches = exactGroupBranches(ownership.root, group);
-	const archiveRefs = branches.map((branch) => {
-		const index = branch.split("/").at(-1) ?? "1";
-		return workspaceCheckpointRef("compete", `${group}:${index}`);
-	});
-	return { ownership, group, branches, archiveRefs, state: manifest.state };
+	const archiveRefs = branches.map((branch) =>
+		workspaceCheckpointRef("compete", `${group}:${branch.split("/").at(-1) ?? "1"}`),
+	);
+	return { ownership, group, branches, archiveRefs };
 }
 
 const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;

@@ -44,28 +44,34 @@ import { createWorkerApprovalWindows } from "./worker-approval-window.js";
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
 
+function cardOperatorFor(rt: DispatchRuntime, cardName: string) {
+	const operator = rt.options?.operatorAsk;
+	if (!operator?.available()) return `no operator is attached to answer a ${cardName}`;
+	if (operatorContainedYolo(rt.core.withLiveAutonomy(rt.core.getEffectiveSettings())))
+		return `contained yolo never waits on a ${cardName}`;
+	return operator;
+}
+
 /** `dispatch discard` (#78): plan 1..N targets, show one Discard card, re-verify pins, and delete on the host. */
 async function runDiscardKeptTasks(
 	rt: DispatchRuntime,
 	mergeCardQueue: <T>(task: () => Promise<T>) => Promise<T>,
 	input: { refs: ReadonlyArray<string>; cwd: string; signal?: AbortSignal },
 ): Promise<DiscardOutcome> {
-	const { getEffectiveSettings, withLiveAutonomy } = rt.core;
 	const refused = (why: string, targets?: ReadonlyArray<string>, hint?: string): DiscardOutcome => ({
 		outcome: "refused",
 		...(targets ? { targets } : {}),
 		detail: `${why}; nothing discarded${hint ? `, and the operator can preview and discard with \`pancode fleet land ${hint} --discard\`` : ""}`,
 	});
-	const operator = rt.options?.operatorAsk;
-	if (!operator?.available()) return refused("no operator is attached to answer a Discard card", undefined, "<run>");
-	if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings())))
-		return refused("contained yolo never waits on a Discard card", undefined, "<run>");
-	const parents = allowedWorktreeParents(getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd);
+	const operator = cardOperatorFor(rt, "Discard card");
+	if (typeof operator === "string") return refused(operator, undefined, "<run>");
+	const parents = allowedWorktreeParents(rt.core.getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd);
 	const planAll = (refs: ReadonlyArray<string>): PlannedDiscardTarget[] => {
 		const map = new Map<string, PlannedDiscardTarget>();
 		for (const ref of refs) {
 			const item = planDiscardTarget(input.cwd, ref, parents);
-			if (!map.has(`${item.kind}:${item.label}`)) map.set(`${item.kind}:${item.label}`, item);
+			const key = `${item.kind}:${item.label}`;
+			if (!map.has(key)) map.set(key, item);
 		}
 		return [...map.values()];
 	};
@@ -112,14 +118,13 @@ async function runDiscardKeptTasks(
 	}
 	for (const [idx, shown] of planned.entries()) {
 		const fresh = replanned[idx];
-		if (!fresh || fresh.kind !== shown.kind || fresh.label !== shown.label || fresh.pin !== shown.pin) {
-			const moved =
-				fresh?.kind === "task" && shown.kind === "task" && fresh.label === shown.label && fresh.plan.tip !== shown.plan.tip;
-			const why = moved
-				? `${shown.label} moved while the card was open (${shown.plan.tip.slice(0, 9)} -> ${fresh.plan.tip.slice(0, 9)})`
-				: `${shown.label} changed while the card was open`;
-			return refused(`the operator chose Delete, but ${why}`, targets, hintOf(shown));
-		}
+		if (fresh?.kind === shown.kind && fresh.label === shown.label && fresh.pin === shown.pin) continue;
+		const moved =
+			fresh?.kind === "task" && shown.kind === "task" && fresh.label === shown.label && fresh.plan.tip !== shown.plan.tip;
+		const why = moved
+			? `${shown.label} moved while the card was open (${shown.plan.tip.slice(0, 9)} -> ${fresh.plan.tip.slice(0, 9)})`
+			: `${shown.label} changed while the card was open`;
+		return refused(`the operator chose Delete, but ${why}`, targets, hintOf(shown));
 	}
 	const summaries: string[] = [];
 	const done: string[] = [];
@@ -133,7 +138,6 @@ async function runDiscardKeptTasks(
 		if (done.length === 0 && !res.partial)
 			return refused(`the operator chose Delete, but ${res.reason}`, targets, hintOf(item));
 		const rest = replanned.slice(idx + 1).map((i) => i.label);
-		const left = rest.length > 0 ? `; left ${rest.join(", ")} untouched` : "";
 		const head =
 			done.length > 0
 				? `the operator chose Delete; discarded ${done.join(", ")} (${summaries.join("; ")}), then failed on ${item.label}: ${res.reason}`
@@ -141,7 +145,7 @@ async function runDiscardKeptTasks(
 		return {
 			outcome: "partial",
 			targets: done.length > 0 ? done : [item.label],
-			detail: `${head}${left}; preview remaining targets with \`pancode fleet land ${hintOf(item)} --discard\``,
+			detail: `${head}${rest.length > 0 ? `; left ${rest.join(", ")} untouched` : ""}; preview remaining targets with \`pancode fleet land ${hintOf(item)} --discard\``,
 		};
 	}
 	return { outcome: "discarded", targets, detail: summaries.join("; ") };
@@ -235,10 +239,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			outcome: "refused",
 			detail: `${why}; nothing landed, and the operator can land it with \`pancode fleet land ${input.ref}\``,
 		});
-		const operator = options?.operatorAsk;
-		if (operator === undefined || !operator.available()) return refused("no operator is attached to answer a Land card");
-		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings())))
-			return refused("contained yolo never waits on a Land card");
+		const operator = cardOperatorFor(rt, "Land card");
+		if (typeof operator === "string") return refused(operator);
 		const protectedNow = (): string[] => getProtectedArtifactState().artifacts.map((artifact) => artifact.path);
 		const planNow = (): TaskLandPlan =>
 			planTaskLand({
