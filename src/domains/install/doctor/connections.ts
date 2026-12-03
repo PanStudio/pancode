@@ -211,11 +211,11 @@ async function probeAdvertisedModels(
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;
+	if (runtime.kind !== "http" || typeof passiveProbe !== "function") return null;
 	const passiveConnection = { ...connection };
 	// llama.cpp router /props?model=<id> can load an unloaded model. Metadata
 	// checks must not select weights or displace an already resident model.
 	if (runtime.id.startsWith("llamacpp")) delete passiveConnection.defaultModel;
-	if (runtime.kind !== "http" || typeof passiveProbe !== "function") return null;
 	let probe: ProbeResult;
 	try {
 		const controller = new AbortController();
@@ -308,18 +308,17 @@ export function compactionWindowFinding(
 	if (!override || !chatConn || !chatModel) return null;
 	const slash = override.indexOf("/");
 	const matchedConn = slash > 0 ? settings.connections.find((e) => e.id === override.slice(0, slash)) : undefined;
-	const compConn = matchedConn ?? chatConn;
 	const compModel = matchedConn ? override.slice(slash + 1) : override;
 	if (!compModel) return null;
-	const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
 	const windowFor = (c: ConnectionDescriptor, id: string): number | null =>
-		pos(observations.get(c.id)?.probe?.modelCapabilities?.[id]?.contextWindow) ??
+		pos(observations.get(c.id)?.probe.modelCapabilities?.[id]?.contextWindow) ??
 		pos(snapshots.get(c.id)?.modelCapabilities?.[id]?.contextWindow) ??
-		pos(observations.get(c.id)?.probe?.discoveredCapabilities?.contextWindow) ??
+		pos(observations.get(c.id)?.probe.discoveredCapabilities?.contextWindow) ??
 		pos(c.capabilities?.contextWindow);
 	const chatWindow = windowFor(chatConn, chatModel);
-	const compWindow = windowFor(compConn, compModel);
+	const compWindow = windowFor(matchedConn ?? chatConn, compModel);
 	const threshold = settings.context.compaction.threshold;
 	if (chatWindow === null || compWindow === null || compWindow >= chatWindow * threshold) return null;
 	return {
@@ -470,11 +469,9 @@ export async function runDoctorModelChecks(
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
+			observations.set(connection.id, observation);
 			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
 			snapshots.set(connection.id, snapshot);
-			const acpFinding =
-				runtime.kind === "acp" ? await acpAgentConnectionFinding(settings, connection, active, snapshot) : null;
-			observations.set(connection.id, observation);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
 				? ""
@@ -486,8 +483,8 @@ export async function runDoctorModelChecks(
 						? " PanCode does not gate this CLI's tool calls (trustedUnmediated: true)."
 						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
-				acpFinding !== null
-					? acpFinding
+				runtime.kind === "acp"
+					? await acpAgentConnectionFinding(settings, connection, active, snapshot)
 					: projectKeyUnset !== null
 						? {
 								ok: !active,
@@ -542,27 +539,20 @@ export async function runDoctorModelChecks(
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
 			const cachedModels = snapshot?.models ?? [];
-			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
-			const advertised = live
-				? observation.advertised
-				: catalogOnly
-					? catalog
+			const wireModels = connection.wireModels ?? [];
+			const catalogSource = "provider catalog, not this account's live model list";
+			const [advertised, source]: [readonly string[], string] = live
+				? [
+						observation.advertised,
+						`live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`,
+					]
+				: !runtimeListsModelsLive(runtime) && catalog.length > 0
+					? [catalog, catalogSource]
 					: cachedModels.length > 0
-						? cachedModels
-						: (connection.wireModels ?? []).length > 0
-							? (connection.wireModels ?? [])
-							: catalog;
-			const source = live
-				? `live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`
-				: catalogOnly
-					? "provider catalog, not this account's live model list"
-					: cachedModels.length > 0
-						? `cached list from ${snapshot?.observedAt}, not verified live now`
-						: (connection.wireModels ?? []).length > 0
-							? "list recorded by configure, not verified live now"
-							: catalog.length > 0
-								? "provider catalog, not this account's live model list"
-								: "";
+						? [cachedModels, `cached list from ${snapshot?.observedAt}, not verified live now`]
+						: wireModels.length > 0
+							? [wireModels, "list recorded by configure, not verified live now"]
+							: [catalog, catalogSource];
 			if (advertised.length === 0) {
 				return [
 					connectionFinding,
@@ -637,9 +627,9 @@ export async function runDoctorModelChecks(
 		)
 			continue;
 		try {
-			const result = repairSettingsCoercions([repair]);
-			if (result.rewritten.some((entry) => entry.path === repair.path)) applied.add(repair);
-			row.detail += result.rewritten.some((entry) => entry.path === repair.path)
+			const rewritten = repairSettingsCoercions([repair]).rewritten.some((entry) => entry.path === repair.path);
+			if (rewritten) applied.add(repair);
+			row.detail += rewritten
 				? ` Applied ${repair.path}: '${repair.to}'.`
 				: ` ${repair.path} was changed meanwhile or cannot be safely edited; run \`pancode configure\`.`;
 		} catch (error) {

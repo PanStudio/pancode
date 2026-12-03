@@ -415,7 +415,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 				...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
 				...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
 				isolation: options.isolation,
-				...(teamLimits !== undefined ? { limits: teamLimits } : {}),
+				...(teamLimits !== undefined ? { envelope: teamLimits } : {}),
 				tasks: Array.from({ length: teamSize }, (_, memberIndex) => ({
 					title: `${options.title} (slot ${slot} member ${memberIndex + 1})`,
 					brief: options.brief,
