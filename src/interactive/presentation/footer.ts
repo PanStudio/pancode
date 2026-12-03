@@ -137,12 +137,16 @@ export function createPresentationFooter(scope: PresentationScope) {
 				scope.footer?.refresh();
 				requestRender();
 			}),
-			deps.bus.subscribe("compaction.started", () => {
+			deps.bus.subscribe("compaction.started", (_payload, context) => {
+				if (context?.sessionId && scope.sessionId() && context.sessionId !== scope.sessionId()) return;
 				scope.lastCompactionStop = null;
+				harnessFacts.bump();
 			}),
-			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload) => {
+			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+				if (context?.sessionId && scope.sessionId() && context.sessionId !== scope.sessionId()) return;
 				scope.lastCompactionStop =
 					payload?.outcome === "cancelled" || payload?.outcome === "failed" ? payload.outcome : null;
+				harnessFacts.bump();
 				scope.footer?.refresh();
 				requestRender();
 			}),

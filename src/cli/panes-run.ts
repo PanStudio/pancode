@@ -159,7 +159,7 @@ function readValidatedSpec(
 		try {
 			closeSync(fd);
 		} catch {
-			// Ignore close error.
+			// Descriptor may already be closed; spec bytes were already read.
 		}
 	}
 	try {

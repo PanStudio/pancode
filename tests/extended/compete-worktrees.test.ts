@@ -1304,6 +1304,18 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 				["2.2", 2],
 			]),
 		});
+		const refusedTokens = await tool.run({
+			agent: "coder",
+			task: "Write value.txt.",
+			mode: "compete",
+			candidates: 2,
+			team: 2,
+			envelope: { tokens: 3, runs: 4, deadline_ms: 60_000 },
+			select: { check: "score", metric: "score", direction: "min" },
+			cwd: fx.root,
+		});
+		strictEqual(refusedTokens.kind, "error");
+		match(refusedTokens.message, /envelope\.tokens \(3\) must be at least the candidate run count \(4\)/u);
 		const result = await withTelemetryContext(
 			{ sessionId: "compete-team-s2", agent: { role: "main", id: "compete-team-s2" } },
 			() =>
@@ -1313,7 +1325,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 					mode: "compete",
 					candidates: 2,
 					team: 2,
-					envelope: { tokens: 20_000, runs: 8, deadline_ms: 60_000 },
+					envelope: { tokens: 20_000, runs: 4, deadline_ms: 60_000 },
 					select: { check: "score", metric: "score", direction: "min" },
 					cwd: fx.root,
 				}),
@@ -1348,9 +1360,11 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 					runs: peer.policy.limits.runs,
 					deadlineAt: peer.policy.limits.deadlineAt,
 				},
-				{ tokens: 10_000, runs: 4, deadlineAt: contest.policy.limits.deadlineAt },
+				{ tokens: 10_000, runs: 2, deadlineAt: contest.policy.limits.deadlineAt },
 			);
 		}
+		ok(peers.reduce((sum, peer) => sum + (peer.policy.limits.runs ?? 0), 0) <= (contest.policy.limits.runs ?? 0));
+		ok(peers.reduce((sum, peer) => sum + (peer.policy.limits.tokens ?? 0), 0) <= (contest.policy.limits.tokens ?? 0));
 		strictEqual(observedByTag.get("1.1")?.collective, observedByTag.get("1.2")?.collective);
 		strictEqual(observedByTag.get("2.1")?.collective, observedByTag.get("2.2")?.collective);
 		ok(observedByTag.get("1.1")?.collective !== observedByTag.get("2.1")?.collective);
