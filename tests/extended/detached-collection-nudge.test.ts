@@ -38,6 +38,36 @@ test("finished detached batches retain ownership filtering and request continuat
 	);
 });
 
+test("only a headless reply asks once per user turn to collect still-running work", () => {
+	const open = ["slow", "fleet-r1"];
+	const make = (endsWithTurn: boolean) =>
+		createDetachedDispatchNudgeRegistration({
+			endsWithTurn,
+			getOpenBatches: () => open.map((id) => ({ id, terminal: 0, total: 1 })),
+		});
+	const end = {
+		hook: "turn_end",
+		text: "My reply.",
+		metadata: { activeCapabilityNames: "gateway,monitor", activeToolNames: "gateway" },
+	} as const;
+	assert.deepEqual(make(false).evaluate?.(end), []);
+	const hook = make(true);
+	for (const metadata of [{ activeCapabilityNames: "gateway" }, { terminalToolResult: true }, { stopReason: "aborted" }])
+		assert.deepEqual(hook.evaluate?.({ ...end, metadata: { ...end.metadata, ...metadata } }), []);
+	const [asked] = hook.evaluate?.({ ...end, turnId: "assistant-1" }) ?? [];
+	assert.ok(asked?.kind === "request_continuation");
+	for (const target of ['"batch_id":"slow"', '"run_id":"fleet-r1"'])
+		assert.ok(asked.message.includes(`gateway(op="call", capability="monitor", args={"mode":"collect",${target}})`));
+	hook.evaluate?.({ hook: "turn_start", metadata: { requestContinuation: true } });
+	assert.deepEqual(hook.evaluate?.({ ...end, turnId: "assistant-2" }), []);
+	hook.evaluate?.({ hook: "turn_start" });
+	open.shift(); // Already collected; only the fleet root is still open.
+	const [next] = hook.evaluate?.({ ...end, metadata: { activeToolNames: "monitor" } }) ?? [];
+	assert.ok(next?.kind === "request_continuation");
+	assert.match(next.message, /monitor\(mode="collect", run_id="fleet-r1"\)/u);
+	assert.doesNotMatch(next.message, /slow/u);
+});
+
 test("the tool-boundary notice names a settled batch once, never a collected one, and reads nothing unwatched", () => {
 	// A deferred contract's owner() throws before its engine loads, so `touched` counts every reach into dispatch.
 	const ended = new Set<string>();
