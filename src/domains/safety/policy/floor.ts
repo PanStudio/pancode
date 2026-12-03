@@ -160,7 +160,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(target) &&
-				(target.includes("credentials.yaml") || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(target))
+				(target.includes("credentials.yaml") ||
+					/^\$\{?(?:PANCODE_CONFIG_DIR|PANCODE_HOME\}?\/config|XDG_CONFIG_HOME\}?\/pancode)\}?\/?\*?$/u.test(target))
 			);
 		}
 		const wildcard = target.search(/[*?[{]/u);
@@ -321,13 +322,14 @@ export function createEngineFloor(
 			policySource: hit.source,
 			...(floorBasis !== undefined ? { floorBasis } : {}),
 		});
+		let ownedReadings: string[] | undefined;
 		if (command !== null) {
 			const decoded = [decodedAnsiCCommand(command), decodedLocaleQuoting(command)].filter(
 				(text): text is string => text !== null,
 			);
 			const commands = [...new Set([command, ...decoded])];
 			// Each decoded spelling gets its own pin reading: a pin read only from the text as written misses what `$'...'` spells.
-			const owned =
+			ownedReadings =
 				pins === null
 					? undefined
 					: [
@@ -340,7 +342,7 @@ export function createEngineFloor(
 				trees,
 				false,
 				gitOnly,
-				owned,
+				ownedReadings,
 				homes,
 			);
 			if (hit !== null) return held(hit);
@@ -352,9 +354,18 @@ export function createEngineFloor(
 				}),
 			);
 		}
-		const floorCall = command === originalCommand ? call : { ...call, args: { ...call.args, command } };
-		const credentials = gitOnly ? null : credentialReadHit(floorCall, callCwd, command);
-		if (credentials !== null) return held(floorMatch(credentials, "read"));
+		if (!gitOnly) {
+			if (command === null) {
+				const credentials = credentialReadHit(call, callCwd, null);
+				if (credentials !== null) return held(floorMatch(credentials, "read"));
+			} else {
+				for (const reading of ownedReadings ?? [command]) {
+					const floorCall = reading === originalCommand ? call : { ...call, args: { ...call.args, command: reading } };
+					const credentials = credentialReadHit(floorCall, callCwd, reading);
+					if (credentials !== null) return held(floorMatch(credentials, "read"));
+				}
+			}
+		}
 		const raw = command === null || gitOnly ? null : yoloFloorRawCandidates(command);
 		if (raw?.overflow === true) {
 			return held(
@@ -367,9 +378,14 @@ export function createEngineFloor(
 			);
 		}
 		for (const candidate of raw?.candidates ?? []) {
-			const read = credentialReadHit({ tool: ToolNames.Bash, args: { command: candidate } }, callCwd, candidate);
+			const candidateReadings = pins?.apply(candidate) ?? [candidate];
+			let read: YoloFloorHit | null = null;
+			for (const reading of candidateReadings) {
+				read = credentialReadHit({ tool: ToolNames.Bash, args: { command: reading } }, callCwd, reading);
+				if (read !== null) break;
+			}
 			const hit =
-				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, pins?.apply(candidate)) ??
+				commandFloorHit([candidate], [candidate], callCwd, trees, true, false, candidateReadings) ??
 				(read === null ? null : floorMatch(read, "read"));
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
