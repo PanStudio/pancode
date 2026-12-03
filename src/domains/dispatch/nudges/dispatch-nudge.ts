@@ -378,6 +378,7 @@ export function openDetachedBatchViews(
 	} catch {
 		return [];
 	}
+	// Nothing named reaches no owner: a deferred contract's owner() throws and starts the engine load.
 	if (records.length === 0) return [];
 	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch));
 	const owned = records.filter((record) => ownership.collectsBatch(record));
@@ -514,6 +515,9 @@ export interface CreateDetachedDispatchNudgeRegistrationOptions {
 	getOpenBatches: (only?: Iterable<string>) => ReadonlyArray<DetachedBatchNudgeView>;
 }
 
+const isReady = (view: DetachedBatchNudgeView): boolean =>
+	view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total;
+
 function settledBatchNotice(view: DetachedBatchNudgeView): string {
 	const outcomes = Object.entries(view.terminalOutcomes ?? {}).map(([outcome, count]) => `${count} ${outcome}`);
 	const runs = `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
@@ -536,15 +540,10 @@ export function createDetachedDispatchNudgeRegistration(
 		} catch {
 			return [];
 		}
-		// A batch gone from the open list was collected, by the model or by the turn controller.
-		for (const id of watching) if (!views.some((view) => view.id === id)) watching.delete(id);
-		const settled = views.filter(
-			(view) => view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total && !told.has(view.id),
-		);
-		for (const view of settled) {
-			told.add(view.id);
-			watching.delete(view.id);
-		}
+		const settled = views.filter((view) => isReady(view) && !told.has(view.id));
+		for (const view of settled) told.add(view.id);
+		// Stop reading a batch once named, or once gone from the open list (collected, by the model or the turn controller).
+		for (const id of watching) if (told.has(id) || !views.some((view) => view.id === id)) watching.delete(id);
 		return settled.map((view) => ({ kind: "inject_reminder", audience: "model", message: settledBatchNotice(view) }));
 	};
 	return {
@@ -572,9 +571,7 @@ export function createDetachedDispatchNudgeRegistration(
 				return [];
 			}
 			const unsaved = views.filter((view) => view.resultNotSaved !== undefined);
-			const ready = views.filter(
-				(view) => view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total,
-			);
+			const ready = views.filter(isReady);
 			const running = views.filter((view) => view.resultNotSaved === undefined && view.terminal < view.total);
 			const effects: MiddlewareEffect[] = [];
 			if (unsaved.length > 0) {

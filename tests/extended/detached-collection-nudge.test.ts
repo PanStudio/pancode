@@ -3,11 +3,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import type { FleetRunUncollected } from "../../src/domains/dispatch/fleet-run-launcher.js";
 import {
 	claimsWorkerResults,
 	createDetachedDispatchNudgeRegistration,
 	finishedDetachedBatchIds,
 	openDetachedBatchViews,
+	uncollectedFleetRootViews,
 } from "../../src/domains/dispatch/nudges/dispatch-nudge.js";
 import { fixtureEnvelope } from "../harness/receipt.js";
 
@@ -36,45 +38,56 @@ test("finished detached batches retain ownership filtering and request continuat
 	);
 });
 
-test("a detached batch that settles while the turn goes on is named once at the next tool boundary", () => {
-	// The per-call read names its batches, so it never folds every ledger on the machine.
+test("the tool-boundary notice names a settled batch once, never a collected one, and reads nothing unwatched", () => {
+	// A deferred contract's owner() throws before its engine loads, so `touched` counts every reach into dispatch.
+	const ended = new Set<string>();
+	const collected = new Set<string>();
+	let touched = 0;
 	const dispatch = {
-		owner: () => ({ sessionId: "owner", cwd: "/workspace" }),
-		getRun: () => fixtureEnvelope(),
+		owner: () => {
+			touched += 1;
+			return { sessionId: "owner", cwd: "/workspace" };
+		},
+		getRun: (id: string) => ({ ...fixtureEnvelope(id), ...(ended.has(id) ? {} : { endedAt: null, status: "running" }) }),
 		detached: {
 			list: () => assert.fail("machine-wide scan"),
-			get: (id: string) => ({
-				id,
-				sessionId: "owner",
-				runs: [{ runId: "done" }],
-				collectedAt: id === "open" ? null : "t",
-			}),
+			get: (id: string) => {
+				touched += 1;
+				return { id, sessionId: "owner", runs: [{ runId: `${id}-run` }], collectedAt: collected.has(id) ? "t" : null };
+			},
 		},
 	} as unknown as DispatchContract;
-	assert.deepEqual(
-		openDetachedBatchViews(dispatch, ["open", "collected"]).map((view) => view.id),
-		["open"],
-	);
-	let terminal = 0;
-	const read: string[][] = [];
+	const roots: FleetRunUncollected[] = [];
 	const registration = createDetachedDispatchNudgeRegistration({
-		getOpenBatches: (only) => {
-			read.push([...(only ?? [])]);
-			return read.at(-1)?.map((id) => ({ id, total: 2, terminal, terminalOutcomes: { succeeded: terminal } })) ?? [];
-		},
+		getOpenBatches: (only) => [
+			...openDetachedBatchViews(dispatch, only),
+			...uncollectedFleetRootViews({ uncollected: () => roots }),
+		],
 	});
-	const afterTool = (toolResultDetails?: Record<string, unknown>) =>
-		registration.evaluate?.({ hook: "after_tool", ...(toolResultDetails ? { toolResultDetails } : {}) }) ?? [];
-	assert.deepEqual(afterTool({ mode: "detached", batchId: "s1/c1" }), [], "still running");
-	terminal = 2;
-	const settled = afterTool();
-	assert.equal(settled.length, 1);
+	const afterTool = (batchId?: string) =>
+		(
+			registration.evaluate?.({
+				hook: "after_tool",
+				...(batchId ? { toolResultDetails: { mode: "detached", batchId } } : {}),
+			}) ?? []
+		).map((effect) => (effect.kind === "inject_reminder" ? effect.message : effect.kind));
+	assert.deepEqual(afterTool(), []);
+	assert.equal(touched, 0, "nothing watched reads nothing");
+	assert.deepEqual(afterTool("s1/c1"), [], "still running");
+	assert.deepEqual(afterTool("s1/c2"), []);
+	collected.add("s1/c2");
+	for (const run of ["s1/c1-run", "s1/c2-run"]) ended.add(run);
+	roots.push({ rootId: "fleet-r1", name: "build-review", sealed: true });
+	const named = afterTool();
+	assert.equal(named.length, 2, "the batch collected before it settled is never named");
 	assert.match(
-		settled[0]?.kind === "inject_reminder" ? settled[0].message : "",
-		/Detached batch s1\/c1 finished \(2 run\(s\): 2 succeeded\)\..*monitor\(mode="collect", batch_id="s1\/c1"\) returns them\./u,
+		named[0] ?? "",
+		/^\[PanCode\] Detached batch s1\/c1 finished \(1 run\(s\): 1 succeeded\)\..*monitor\(mode="collect", batch_id="s1\/c1"\) returns them\.$/u,
 	);
+	assert.match(named[1] ?? "", /fleet-r1 finished \(1 run\(s\)\)\..*run_id="fleet-r1"/u);
+	touched = 0;
 	assert.deepEqual(afterTool(), [], "named once");
-	assert.deepEqual(read, [["s1/c1"], ["s1/c1"], []]);
+	assert.equal(touched, 0, "a named or collected batch is no longer read");
 });
 
 test("worker result claims need a definite worker and a result, not an explanation of dispatch", () => {
