@@ -10,9 +10,9 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.6. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.7. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.6), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.7), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -288,7 +288,7 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 
 A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway. Local runtimes probe the server, report the loaded models, and price usage as free; the compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
 
-When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -425,7 +425,7 @@ Tool results are bounded. Each reading tool has a size cap per call, and all of 
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/view` shows what the tools produced, a cut result in full included.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -930,7 +930,7 @@ Some failures retry automatically and some never do:
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
-A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -1185,13 +1185,13 @@ These launch options are the operator's limits; a client can narrow them but nev
 | `--delegate-tools NAMES` | Limits the tools the session's dispatched workers may hold. |
 | `--read-only` | Holds every session at the read-only ceiling. No file outside PanCode's own home changes. |
 
-`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
-## Built on the Pi SDK
+## Pi libraries and the optional CLI
 
-PanCode's model connections, agent loop, and terminal interface are built on the Pi SDK. PanCode pins the Pi 1.5.2 packages to exact versions and bundles the one terminal package it patches, so an npm install needs no patch step. PanCode owns everything above that layer: permissions, workers, sessions, run records, and its own handling for local model servers.
+PanCode runs its own agent loop. It uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering. Both versions are pinned; npm installs include the patched `pi-tui`. See the [library boundary](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/architecture/pi-boundary.md) for upgrade checks.
 
-Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/architecture/pi-boundary.md).
+To use the separate `pi` CLI as a worker, install it, sign in and configure a `pi-cli` connection. For writes, set `trustedUnmediated: true` on that user connection: the peer runs its own tools.
 
 ---
 
@@ -2018,20 +2018,20 @@ Source: https://pancode.dev/hub.html
 
 > The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it.
 
-The 52 packs listed in the index bundled with PanCode v0.9.6, from `hub/index.yaml` (sha256 5da55d0c36541a7d3cc042883ce2a592ddf9ec9890e20e1b5beb64c63b056804). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 52 packs listed in the index bundled with PanCode v0.9.7, from `hub/index.yaml` (sha256 7fe37bbfdd3b565b9dee7a612523a6304161b5907d424554574342804545a335). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
-- `extension:arena` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
+- `extension:arena` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
 - `extension:campaign` v0.1.7, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. Install: `pancode hub install extension:campaign`
 - `extension:local-status` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: A small local status command and ambient status example. Install: `pancode hub install extension:local-status`
-- `extension:music` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Focus radio in a dock pane below PanCode, played by cliamp. Install: `pancode hub install extension:music`
+- `extension:music` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Focus radio in a dock pane below PanCode, played by cliamp. Install: `pancode hub install extension:music`
 - `extension:panwrite` v1.2.0, verified, panstudio, Apache-2.0: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code. Install: `pancode hub install extension:panwrite`
-- `extension:research` v0.1.8, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. Install: `pancode hub install extension:research`
+- `extension:research` v0.1.9, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. Install: `pancode hub install extension:research`
 - `plugin:autotldr` v0.2.2, verified, panstudio, Apache-2.0: Point it at anything. Get back what it means, in the shape you asked for. Install: `pancode hub install plugin:autotldr`
 - `plugin:data-analytics` v0.2.1, core, pancode, LicenseRef-PanCode-1.0: General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook. Install: `pancode hub install plugin:data-analytics`
 - `plugin:hpc` v0.5.1, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
 - `plugin:keepindex` v1.3.0, verified, panstudio, Apache-2.0: Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves. Install: `pancode hub install plugin:keepindex`
 - `plugin:life-science` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable. Install: `pancode hub install plugin:life-science`
-- `plugin:literature` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
+- `plugin:literature` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
 - `plugin:pancite` v0.4.0, verified, panstudio, Apache-2.0: PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. Install: `pancode hub install plugin:pancite`
 - `plugin:panwrite` v1.2.0, verified, panstudio, Apache-2.0: Portable, evidence-grounded academic research and writing workflows. Install: `pancode hub install plugin:panwrite`
 - `plugin:science-data` v0.5.1, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
@@ -2053,7 +2053,7 @@ The 52 packs listed in the index bundled with PanCode v0.9.6, from `hub/index.ya
 - `skill:find-skills` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Install: `pancode hub install skill:find-skills`
 - `skill:fix-issue` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship. Install: `pancode hub install skill:fix-issue`
 - `skill:map-codebase` v0.2.2, core, pancode, LicenseRef-PanCode-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Install: `pancode hub install skill:map-codebase`
-- `skill:pancode-dev` v0.7.7, core, pancode, LicenseRef-PanCode-1.0: Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation. Install: `pancode hub install skill:pancode-dev`
+- `skill:pancode-dev` v0.7.8, core, pancode, LicenseRef-PanCode-1.0: Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation. Install: `pancode hub install skill:pancode-dev`
 - `skill:pancode-test` v0.5.5, core, pancode, LicenseRef-PanCode-1.0: Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself. Install: `pancode hub install skill:pancode-test`
 - `skill:pancode-tour` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed. Install: `pancode hub install skill:pancode-tour`
 - `skill:plan-interview` v0.5.7, core, pancode, LicenseRef-PanCode-1.0: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council. Install: `pancode hub install skill:plan-interview`
@@ -4473,7 +4473,7 @@ Native workers check each model request. Coding agents that make their own model
 **Next steps**
 
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html)
-- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/fa4d461a5207d9825b38c8cefe520db67aba48ed/docs/guide/information-flow.md)
+- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/275ae31b08298720da5bbdcffa42bc5c0a5e9bd2/docs/guide/information-flow.md)
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
 - [How protection works](https://pancode.dev/research/protection.html)
 
