@@ -56,6 +56,7 @@ export interface TokenThroughputSnapshot {
  */
 export interface TelemetryRunSummary {
 	runId: string;
+	sessionId?: string;
 	agentId: string;
 	connectionId?: string;
 	modelId?: string;

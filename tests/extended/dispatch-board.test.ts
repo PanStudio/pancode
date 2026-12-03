@@ -25,6 +25,7 @@ import { councilGroupBody } from "../../src/interactive/council-grid.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import { createDispatchBoardStore } from "../../src/interactive/dispatch-board-store.js";
 import { type DispatchBoardRow, dispatchStatusPresentation } from "../../src/interactive/dispatch-row-model.js";
+import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { dispatchSegment } from "../../src/interactive/footer-panel.js";
 import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
@@ -915,4 +916,74 @@ it("Fleet Runs moves off a finished run when a live one appears, unless the oper
 	strictEqual(view.selectedRow()?.runId, "old-cancelled");
 	rows = [...rows, base("fresher", "enqueued")];
 	strictEqual(view.selectedRow()?.runId, "old-cancelled", "a row the operator chose stays chosen");
+});
+
+it("filters sessionWorkerRows by currentSessionId so /new drops prior-session failures from the Fleet band while keeping them in /fleet history (256)", () => {
+	const bus = createTelemetryHub();
+	const projection = createTelemetryProjection(bus, {});
+	let activeSessionId: string | null = "session-old";
+	const store = createDispatchBoardStore(projection, undefined, undefined, undefined, () => activeSessionId);
+	const band = createFleetBand({
+		getRows: () => store.liveRows(),
+		getSettledRows: () => store.sessionWorkerRows(),
+		getTerminalRows: () => 40,
+	});
+	const emitFailed = (runId: string, sessionId: string) => {
+		bus.emit("run.enqueued", { ...IDENTITY, runId, sessionId, agentAudience: "base", council: undefined });
+		bus.emit("run.started", {
+			...IDENTITY,
+			runId,
+			sessionId,
+			agentAudience: "base",
+			council: undefined,
+			assignmentId: runId,
+			attempt: 0,
+			pid: null,
+		});
+		bus.emit("run.failed", {
+			...COMPLETED,
+			runId,
+			sessionId,
+			agentAudience: "base",
+			council: undefined,
+			outcome: "failed",
+			reason: "failed",
+			outcomeDetail: "boom",
+		});
+		store.reconcile();
+	};
+	try {
+		emitFailed("old-fail", "session-old");
+		deepStrictEqual(
+			store.sessionWorkerRows().map((r) => r.runId),
+			["old-fail"],
+		);
+		strictEqual(band.isVisible(), true);
+
+		// Simulate /new switching to a new session: old failure stops pinning the band but remains in /fleet history.
+		activeSessionId = "session-new";
+		deepStrictEqual(store.sessionWorkerRows(), []);
+		strictEqual(band.isVisible(), false);
+		strictEqual(band.render(120).length, 0);
+		deepStrictEqual(
+			store.rows().map((r) => [r.runId, r.earlier]),
+			[["old-fail", true]],
+		);
+		deepStrictEqual(
+			store.workerRows().map((r) => [r.runId, r.earlier]),
+			[["old-fail", true]],
+		);
+
+		// A failure in the new session pins the band again without reviving the old session's failure.
+		emitFailed("new-fail", "session-new");
+		deepStrictEqual(
+			store.sessionWorkerRows().map((r) => r.runId),
+			["new-fail"],
+		);
+		strictEqual(band.isVisible(), true);
+		ok(band.render(120).map(stripTerminalSequences).join("\n").includes("coder"));
+	} finally {
+		store.unsubscribe();
+		projection.stop();
+	}
 });
