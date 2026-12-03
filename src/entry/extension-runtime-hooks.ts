@@ -418,7 +418,9 @@ function landingFields(
 					? { kind: "apply-winner", branch: dispatch.branch, cwd: dispatch.cwd }
 					: dispatch.kind === "land"
 						? { kind: "land", ref: dispatch.ref, cwd: dispatch.cwd }
-						: { kind: "list" };
+						: dispatch.kind === "discard"
+							? { kind: "discard", refs: [...dispatch.refs], cwd: dispatch.cwd }
+							: { kind: "list" };
 	}
 	return fields;
 }

@@ -50,7 +50,7 @@ import {
 	type DispatchToolDeps,
 	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
-import { configuredBranchBase, discardTaskLand, planTaskLand } from "./task-land.js";
+import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 import { git } from "./worktree-git.js";
 
@@ -381,7 +381,10 @@ export async function runPipeline(
 						const earlierWt = runs[i]?.receipt.worktree;
 						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 						try {
-							discardTaskLand(planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }));
+							const res = discardTaskLandResult(
+								planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }),
+							);
+							if (!res.ok) reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, res.reason);
 						} catch (error) {
 							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
 						}
