@@ -436,4 +436,10 @@ describe("task board done", () => {
 			{ id: "r2", agent: "scout", outcome: "failed" },
 		]);
 	});
+	it("opens a board when add comes before any plan", () => {
+		const board = createTaskBoardStore();
+		strictEqual(board.apply({ op: "add", tasks: ["Clamp"] }).ok, true);
+		deepStrictEqual([board.snapshot()?.title, board.snapshot()?.tasks.map((task) => task.id)], ["Tasks", ["t1"]]);
+		strictEqual(board.apply({ op: "start", id: "t9" }).ok, false);
+	});
 });

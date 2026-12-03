@@ -488,7 +488,12 @@ function applyMutation(
 			notes: [],
 		};
 	}
-	if (board === null) return { error: 'no task board yet; declare one with action="plan" first' };
+	if (board === null) {
+		// A model that reaches for add first means plan: refusing it cost 6 of 229 overnight calls a round trip each.
+		if (mutation.op !== "add") return { error: 'no task board yet; declare one with action="plan" first' };
+		const { op: _op, after: _after, origin: _origin, ...rest } = mutation;
+		return applyMutation(null, { op: "plan", title: "Tasks", ...rest }, observed);
+	}
 	if (mutation.op === "add") {
 		const titles = normalizeTitles(mutation.tasks);
 		if (titles.length === 0) return { error: 'add requires tasks=["<task title>"]' };
