@@ -703,29 +703,35 @@ function gitCommonDir(root: string): string | null {
 /**
  * The work trees linked to `root`'s repository that lie inside it (PanCode's
  * task worktrees under `.pancode/worktrees` by default), read from each
- * `<common>/worktrees/<id>/gitdir`. None inside a `.git` directory.
+ * `<common>/worktrees/<id>/gitdir`. None inside a `.git` directory. `linked` keeps a repository's trees for one
+ * scan: a worker's scan has every sibling checkout as a root, and reading the list again for each one was 58 x 58
+ * file reads, 105 of the 132 ms a cached scan took before every command in a repository with 58 worktrees.
  */
-function nestedLinkedWorktrees(root: string): string[] {
+function nestedLinkedWorktrees(root: string, linked: Map<string, string[]>): string[] {
 	const commonDir = gitCommonDir(root);
 	if (commonDir === null) return [];
-	let ids: string[];
-	try {
-		ids = readdirSync(path.join(commonDir, "worktrees"));
-	} catch {
-		return [];
-	}
-	const trees: string[] = [];
-	for (const id of ids) {
+	let trees = linked.get(commonDir);
+	if (trees === undefined) {
+		trees = [];
+		linked.set(commonDir, trees);
+		let ids: string[] = [];
 		try {
-			const gitFile = readFileSync(path.join(commonDir, "worktrees", id, "gitdir"), "utf8").trim();
-			if (gitFile.length === 0) continue;
-			const tree = realpathSync(path.dirname(path.resolve(commonDir, "worktrees", id, gitFile)));
-			if (isStrictDescendant(tree, root) && !path.relative(root, tree).split(path.sep).includes(".git")) trees.push(tree);
+			ids = readdirSync(path.join(commonDir, "worktrees"));
 		} catch {
-			// A pruned or half-made entry names no tree to scan.
+			// A repository with no linked worktree has no such directory.
+		}
+		for (const id of ids) {
+			try {
+				const gitFile = readFileSync(path.join(commonDir, "worktrees", id, "gitdir"), "utf8").trim();
+				if (gitFile.length > 0) trees.push(realpathSync(path.dirname(path.resolve(commonDir, "worktrees", id, gitFile))));
+			} catch {
+				// A pruned or half-made entry names no tree to scan.
+			}
 		}
 	}
-	return trees;
+	return trees.filter(
+		(tree) => isStrictDescendant(tree, root) && !path.relative(root, tree).split(path.sep).includes(".git"),
+	);
 }
 
 type SiblingSecretRefusal = (SiblingFailure | { kind: "mask-limit" }) & { root: string };
@@ -773,8 +779,9 @@ export function discoverSecretMasks(
 	// Task worktrees nested in a workspace are full checkouts: walked as part
 	// of it they use up its budget before its own secrets, so each is a root
 	// of its own, where the git listing is cheap.
+	const linked = new Map<string, string[]>();
 	for (const root of [...workspaceRoots]) {
-		for (const tree of nestedLinkedWorktrees(root)) if (!workspaceRoots.includes(tree)) workspaceRoots.push(tree);
+		for (const tree of nestedLinkedWorktrees(root, linked)) if (!workspaceRoots.includes(tree)) workspaceRoots.push(tree);
 	}
 	const existingDirs = existing
 		.filter((mask) => mask.kind === "directory")
