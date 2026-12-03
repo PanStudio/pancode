@@ -210,6 +210,18 @@ export function checkoutRootLookup(seed?: ReadonlyMap<string, string | null>): C
 	};
 }
 
+const pendingCheckoutRoots = new Map<string, Promise<string | null>>();
+
+function gitCheckoutRootAsyncSingleFlight(dir: string): Promise<string | null> {
+	const inflight = pendingCheckoutRoots.get(dir);
+	if (inflight !== undefined) return inflight;
+	const pending = gitCheckoutRootAsync(dir).finally(() => {
+		if (pendingCheckoutRoots.get(dir) === pending) pendingCheckoutRoots.delete(dir);
+	});
+	pendingCheckoutRoots.set(dir, pending);
+	return pending;
+}
+
 /** Pre-populate a {@link CheckoutRootLookup} asynchronously so downstream sync stages never fork `git` (265c). */
 export async function createAsyncCheckoutRootLookup(
 	cwds: ReadonlyArray<string>,
@@ -219,7 +231,7 @@ export async function createAsyncCheckoutRootLookup(
 	const unique = [...new Set(cwds.map((cwd) => resolvePath(cwd)))].filter((dir) => !seed.has(dir));
 	await Promise.all(
 		unique.map(async (dir) => {
-			seed.set(dir, await gitCheckoutRootAsync(dir));
+			seed.set(dir, await gitCheckoutRootAsyncSingleFlight(dir));
 		}),
 	);
 	return checkoutRootLookup(seed);
@@ -348,6 +360,15 @@ function taskWorktreeClaimJson(worktree: TaskWorktree, apply: TaskWorktreeApply)
 	)}\n`;
 }
 
+function taskWorktreeConfigArgvs(worktree: TaskWorktree): string[][] {
+	return [
+		["config", `branch.${worktree.branch}.pancode-base`, worktree.base],
+		...(worktree.sourceBranch !== undefined
+			? [["config", `branch.${worktree.branch}.pancode-source`, worktree.sourceBranch]]
+			: []),
+	];
+}
+
 export function createTaskWorktree(
 	root: string,
 	runId: string,
@@ -377,8 +398,7 @@ export function createTaskWorktree(
 	// released still names where it was cut and which branch it lands on.
 	// `git branch -D` removes the section with the branch.
 	try {
-		git(canonical, ["config", `branch.${worktree.branch}.pancode-base`, worktree.base]);
-		if (sourceBranch.length > 0) git(canonical, ["config", `branch.${worktree.branch}.pancode-source`, sourceBranch]);
+		for (const argv of taskWorktreeConfigArgvs(worktree)) git(canonical, argv);
 	} catch {
 		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
 	}
@@ -422,9 +442,7 @@ export async function createTaskWorktreeAsync(
 	await excludeProjectWorktreesFromStatusAsync(canonical);
 	await gitAsync(canonical, taskWorktreeAddArgv(worktree, resolvedBase, worktree.parent !== claimParent));
 	try {
-		await gitAsync(canonical, ["config", `branch.${worktree.branch}.pancode-base`, worktree.base]);
-		if (sourceBranch.length > 0)
-			await gitAsync(canonical, ["config", `branch.${worktree.branch}.pancode-source`, sourceBranch]);
+		for (const argv of taskWorktreeConfigArgvs(worktree)) await gitAsync(canonical, argv);
 	} catch {
 		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
 	}

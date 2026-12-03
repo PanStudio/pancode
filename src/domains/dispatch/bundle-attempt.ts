@@ -11,6 +11,7 @@ import { openAttemptRun } from "./attempt-run.js";
 import { startAttemptSettlement } from "./attempt-settle.js";
 import { spawnAttemptWorker } from "./attempt-spawn.js";
 import type { NativeAttemptState } from "./attempt-state.js";
+import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -25,6 +26,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 		preparation?: DispatchPreparationOptions,
 		settlement?: BatchVerificationGate,
 		checkoutRoot?: CheckoutRootLookup,
+		admissionTicket?: AdmissionOrderTicket,
 	): Promise<{
 		runId: string;
 		events: AsyncIterableIterator<unknown>;
@@ -33,6 +35,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 	}> {
 		// Filled phase by phase; each phase reads only what an earlier one set.
 		const attempt = {} as NativeAttemptState;
+		attempt.admissionTicket = admissionTicket;
 		attempt.checkoutRoot = checkoutRoot ?? (await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]));
 		const openedAttempt = Object.assign(
 			attempt,

@@ -420,6 +420,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		timing,
 		endpoint,
 		preparation?.signal,
+		attempt.admissionTicket,
 	);
 	const runRegistryRef = launch.ledger;
 	// The permit was resolved before capacity admission and launch

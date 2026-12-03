@@ -562,36 +562,43 @@ function hookDirsFor(spec: WorkerSandboxSpec, base: string, tops: ReadonlyArray<
 
 function createRepositoryWalkerAsync(root: string): () => Promise<{ tops: string[]; capped: boolean }> {
 	let walked = new Map<string, ListedDirectory>();
-	return async () => {
-		const next = new Map<string, ListedDirectory>();
-		const tops: string[] = [];
-		let capped = false;
-		const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-		for (let at = 0; at < queue.length; at += 1) {
-			if (next.size >= DISCOVERY_MAX_DIRECTORIES) {
-				capped = true;
-				break;
-			}
-			const { dir, depth } = queue[at] as { dir: string; depth: number };
-			let stat: Stats;
-			try {
-				stat = await statAsync(dir);
-			} catch {
-				continue;
-			}
-			const key = statKey(stat);
-			let listed = walked.get(dir);
-			if (listed === undefined || listed.key !== key) {
+	let inflight: Promise<{ tops: string[]; capped: boolean }> | null = null;
+	return () => {
+		if (inflight !== null) return inflight;
+		inflight = (async () => {
+			const next = new Map<string, ListedDirectory>();
+			const tops: string[] = [];
+			let capped = false;
+			const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+			for (let at = 0; at < queue.length; at += 1) {
+				if (next.size >= DISCOVERY_MAX_DIRECTORIES) {
+					capped = true;
+					break;
+				}
+				const { dir, depth } = queue[at] as { dir: string; depth: number };
+				let stat: Stats;
 				try {
-					listed = buildListedDirectory(dir, key, await readdir(dir, { withFileTypes: true }));
+					stat = await statAsync(dir);
 				} catch {
 					continue;
 				}
+				const key = statKey(stat);
+				let listed = walked.get(dir);
+				if (listed === undefined || listed.key !== key) {
+					try {
+						listed = buildListedDirectory(dir, key, await readdir(dir, { withFileTypes: true }));
+					} catch {
+						continue;
+					}
+				}
+				if (recordWalkedDirectory(next, tops, queue, dir, depth, listed)) capped = true;
 			}
-			if (recordWalkedDirectory(next, tops, queue, dir, depth, listed)) capped = true;
-		}
-		walked = next;
-		return { tops, capped };
+			walked = next;
+			return { tops, capped };
+		})().finally(() => {
+			inflight = null;
+		});
+		return inflight;
 	};
 }
 
