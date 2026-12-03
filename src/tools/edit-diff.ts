@@ -419,38 +419,64 @@ function resolveMatch(content: string, oldText: string, newText: string, cache: 
 	return findIndentationRelaxedMatch(content, oldText, newText, cache);
 }
 
+function clipCodePoints(text: string, max = 80): string {
+	if (text.length <= max) return text;
+	const points = Array.from(text.slice(0, max * 2 + 2));
+	return points.length > max ? `${points.slice(0, max - 3).join("")}...` : text;
+}
+
+function findTrimmedLineOffset(content: string, needle: string): number {
+	let from = 0;
+	for (;;) {
+		const hit = content.indexOf(needle, from);
+		if (hit === -1) return -1;
+		const lineStart = content.lastIndexOf("\n", hit - 1) + 1;
+		const nl = content.indexOf("\n", hit + needle.length);
+		const lineEnd = nl === -1 ? content.length : nl;
+		if (content.slice(lineStart, lineEnd).trim() === needle) return lineStart;
+		from = lineEnd + 1;
+		if (from > content.length) return -1;
+	}
+}
+
+function lineNumberAt(content: string, offset: number): number {
+	let line = 1;
+	for (let pos = content.indexOf("\n"); pos !== -1 && pos < offset; pos = content.indexOf("\n", pos + 1)) line += 1;
+	return line;
+}
+
+function nextNonEmptyLineAfter(content: string, anchorStart: number): { offset: number; text: string } | null {
+	let nl = content.indexOf("\n", anchorStart);
+	while (nl !== -1) {
+		const start = nl + 1;
+		nl = content.indexOf("\n", start);
+		const end = nl === -1 ? content.length : nl;
+		const trimmed = content.slice(start, end).trim();
+		if (trimmed.length > 0) return { offset: start, text: trimmed };
+	}
+	return null;
+}
+
 function notFoundHint(content: string, oldText: string): string {
-	const clip = (s: string): string => (s.length > 80 ? `${s.slice(0, 77)}...` : s);
-	const fileLines = content.split("\n").map((line) => line.trim());
-	const fileSet = new Set(fileLines);
 	const oldLines = oldText.split("\n").map((line) => line.trim());
-	const missIdx = oldLines.findIndex((line) => line.length > 0 && !fileSet.has(line));
-	if (missIdx === -1) {
-		const first = oldLines.find((line) => line.length > 0) ?? "";
-		const hit = first.length > 0 ? fileLines.indexOf(first) : -1;
-		return hit >= 0 ? ` Every line exists separately (first line matches near line ${hit + 1}).` : "";
-	}
-	const missing = oldLines[missIdx] ?? "";
-	const prev = missIdx > 0 ? (oldLines[missIdx - 1] ?? "") : "";
-	const prevAnchor = prev.length > 0 ? fileLines.indexOf(prev) : -1;
-	let bestLine = prevAnchor >= 0 && prevAnchor + 1 < fileLines.length ? prevAnchor + 1 : -1;
-	let bestScore = bestLine >= 0 ? 1 : 0;
-	const tokens = [...new Set(missing.split(/\W+/u).filter((tok) => tok.length >= 2))];
-	if (tokens.length > 0) {
-		for (let i = 0; i < fileLines.length; i += 1) {
-			const candidate = fileLines[i] ?? "";
-			if (candidate.length === 0) continue;
-			let score = 0;
-			for (const tok of tokens) if (candidate.includes(tok)) score += 1;
-			if (score > bestScore) {
-				bestScore = score;
-				bestLine = i;
-			}
+	let firstHit = -1;
+	let prevHit = -1;
+	for (const line of oldLines) {
+		if (line.length === 0) continue;
+		const hit = findTrimmedLineOffset(content, line);
+		if (hit === -1) {
+			const next = prevHit >= 0 ? nextNonEmptyLineAfter(content, prevHit) : null;
+			const closest = next
+				? ` (closest: line ${lineNumberAt(content, next.offset)}: ${JSON.stringify(clipCodePoints(next.text))})`
+				: "";
+			return ` First missing line: ${JSON.stringify(clipCodePoints(line))}${closest}.`;
 		}
+		if (firstHit === -1) firstHit = hit;
+		prevHit = hit;
 	}
-	const closest =
-		bestLine >= 0 ? ` (closest: line ${bestLine + 1}: ${JSON.stringify(clip(fileLines[bestLine] ?? ""))})` : "";
-	return ` First missing line: ${JSON.stringify(clip(missing))}${closest}.`;
+	return firstHit >= 0
+		? ` Every line exists separately (first line matches near line ${lineNumberAt(content, firstHit)}).`
+		: "";
 }
 
 function notFoundError(path: string, editIndex: number, totalEdits: number, content: string, oldText: string): Error {

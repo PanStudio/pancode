@@ -241,6 +241,17 @@ describe("atomic file mutations", () => {
 		});
 		strictEqual(nonAdjacent.kind, "error");
 		if (nonAdjacent.kind === "error") match(nonAdjacent.message, /Every line exists separately.*line 1/u);
+		// Blank lines after the anchor are skipped, and clipping preserves surrogate pairs (277 r1).
+		writeFileSync(target, "function alpha() {\n\n\n\treturn 42;\n}\n");
+		const skippedBlank = await editTool.run({
+			path: target,
+			edits: [{ oldText: `function alpha() {\n${"🎉".repeat(100)}`, newText: "x" }],
+		});
+		strictEqual(skippedBlank.kind, "error");
+		if (skippedBlank.kind === "error") {
+			match(skippedBlank.message, new RegExp(`First missing line: "${"🎉".repeat(77)}\\.\\.\\."`, "u"));
+			match(skippedBlank.message, /closest: line 4: "return 42;"/u);
+		}
 	});
 
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
