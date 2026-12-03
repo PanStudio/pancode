@@ -562,9 +562,9 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			const detail = (event.payload ?? {}) as Record<string, unknown>;
 			const tool = parseNonEmptyString(detail.tool);
 			const toolCallId = parseNonEmptyString(detail.toolCallId);
-			if (detail.reason === "opaque_tool_succeeded" && tool !== undefined && toolCallId !== undefined) {
+			if (detail.reason === "opaque_tool_ran" && tool !== undefined && toolCallId !== undefined) {
 				summary.writeRecordDowngrade = {
-					reason: "opaque_tool_succeeded",
+					reason: "opaque_tool_ran",
 					tool: sanitizeCallTargetText(tool),
 					toolCallId: sanitizeCallTargetText(toolCallId),
 				};

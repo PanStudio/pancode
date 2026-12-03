@@ -40,7 +40,7 @@ export interface DispatchSteerAcknowledgement {
 }
 
 export interface DispatchWriteRecordDowngrade {
-	reason: "opaque_tool_succeeded";
+	reason: "opaque_tool_ran";
 	tool: string;
 	toolCallId: string;
 }

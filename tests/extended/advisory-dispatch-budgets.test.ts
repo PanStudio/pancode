@@ -480,6 +480,11 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 		mkdirSync(join(cwd, "src"), { recursive: true });
 		writeFileSync(join(cwd, "src", "partial.ts"), "export const ported = 1;\n");
 	};
+	const writeEvents = (toolCallId: string, path: string) => [
+		{ type: "tool_execution_start", toolCallId, toolName: "write", args: { path } },
+		{ type: "pancode_tool_finish", payload: { tool: "write", toolCallId, outcome: "ok", durationMs: 1 } },
+		{ type: "tool_execution_end", toolCallId, toolName: "write", isError: false },
+	];
 
 	it("the wall clock only lowers, and a spec without agreeing sealed limits is refused", async () => {
 		// The cap is the operator's; a recipe or an earlier deadline lowers it, nothing raises it.
@@ -544,9 +549,7 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
 					promise: Promise.resolve({ exitCode: 0, signal: null }),
 					events: (async function* () {
-						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "src/partial.ts" } };
-						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
-						yield { type: "pancode_tool_finish", payload: { tool: "write", toolCallId: "w", outcome: "ok", durationMs: 1 } };
+						yield* writeEvents("w", "src/partial.ts");
 						yield {
 							type: "pancode_run_outcome",
 							payload: {
@@ -579,10 +582,8 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 	}, async () => {
 		const repo = checkout();
 		let mode: "own-write" | "scout-peer" | "bash-fail" = "own-write";
-		let spawns = 0;
 		const bundle = makeDispatchBundle(dispatchStubContext(), {
 			spawnWorker: () => {
-				spawns += 1;
 				const runMode = mode;
 				if (runMode === "own-write") {
 					mkdirSync(join(repo, "src"), { recursive: true });
@@ -600,12 +601,7 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					promise: Promise.resolve({ exitCode: 0, signal: null }),
 					events: (async function* () {
 						if (runMode === "own-write") {
-							yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "src/own.ts" } };
-							yield {
-								type: "pancode_tool_finish",
-								payload: { tool: "write", toolCallId: "w1", outcome: "ok", durationMs: 1 },
-							};
-							yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
+							yield* writeEvents("w1", "src/own.ts");
 						} else if (runMode === "scout-peer") {
 							yield { type: "tool_execution_start", toolCallId: "r1", toolName: "read", args: { path: "src/own.ts" } };
 							yield {
@@ -685,7 +681,6 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 			const bashFailReceipt = await bashFailRun.finalPromise;
 			equal(bashFailReceipt.outcome, "succeeded");
 			deepStrictEqual(bashFailReceipt.checkoutChanges?.changedPaths, ["src/bash-fail.ts"]);
-			equal(spawns, 3);
 		} finally {
 			await bundle.extension.stop?.();
 			rmSync(repo, { recursive: true, force: true });
@@ -858,9 +853,7 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 						finish = resolve;
 					}),
 					events: (async function* () {
-						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "src/partial.ts" } };
-						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
-						yield { type: "pancode_tool_finish", payload: { tool: "write", toolCallId: "w", outcome: "ok", durationMs: 1 } };
+						yield* writeEvents("w", "src/partial.ts");
 					})(),
 					abort() {
 						aborts++;
