@@ -1342,6 +1342,7 @@ test("a collected block is persisted before the first model call while operator 
 	let leaf: string | null = null;
 	const session = {
 		current: () => ({ id: "orientation-session", cwd: process.cwd() }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: leaf }),
 		leafId: () => leaf,
 		append(turn: Parameters<SessionContract["append"]>[0]) {
