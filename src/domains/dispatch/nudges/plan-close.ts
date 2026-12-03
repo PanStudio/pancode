@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isPlanCloseQuestion, isPlanOnlyRequest } from "../../../core/plan-request.js";
+import {
+	isPlanCloseQuestion,
+	isPlanOnlyRequest,
+	isPlanRequest,
+	operatorPlanRequestText,
+} from "../../../core/plan-request.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
 import type { MiddlewareHookRegistration } from "../../middleware/index.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 
-// Pasted documents are evidence, not operator intent (#431).
-const PLAN_REQUEST = /\bplan(?:s|ning)?\b/iu;
-const DISCUSSION_REQUEST =
-	/^\s*(?:(?:let['’]s|let us|please|(?:can|could|would) (?:we|you)|i want to)\s+)?discuss\b|^\s*(?:(?:this is|for|just|only|continue the)\s+)?discussion\b|^\s*.{0,100}\b(?:me|i(?:['’]m| am))\s+sharing\b/iu;
-const LONG_MESSAGE_CHARS = 4_000;
 // A full 128K request is too expensive to repeat solely for a closing card (#431).
 const PLAN_CLOSE_CONTEXT_THRESHOLD = 128_000;
 // Match the exploration advisory's short follow-up scope; a new task drops the close (#431).
@@ -18,25 +18,6 @@ const PLAN_CLOSE_REMINDER_IDLE_MS = 5 * 60_000;
 // "Interview me first, then give me the plan": the plan waits on the operator's answers.
 const INTERVIEW_FIRST_REQUEST = /\binterview\s+me\b|\bask\s+me\s+(?:first|about|some|a\s+few|questions)\b/iu;
 const PLAN_CLOSE_FOLLOW_UP = /^(?:continue|go on|keep going|carry on|proceed)(?:[.!]|\s+please[.!]?)?$/iu;
-
-function operatorRequest(text: string, promptChars: unknown): string {
-	const long = typeof promptChars === "number" ? promptChars > LONG_MESSAGE_CHARS : text.length > LONG_MESSAGE_CHARS;
-	const prose =
-		text
-			.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*(?:\n|$)|$)/gmu, "\n")
-			.replace(/<file\b[^>]*>[\s\S]*?(?:<\/file>|$)/giu, "\n")
-			.replace(/<(?:paste|pasted|attachment)\b[^>]*>[\s\S]*?(?:<\/(?:paste|pasted|attachment)>|$)/giu, "\n")
-			.replace(/^[ \t]*>[^\n]*/gmu, "")
-			.split(/\[paste #\d+(?: (?:\+\d+ lines|\d+ chars))?\]/iu)[0] ?? "";
-	// Pi expands its visible paste tokens before submit. Headless input has no
-	// provenance either, so a long unmarked tail belongs to the document (#431).
-	return long
-		? (prose
-				.trimStart()
-				.split(/\n[ \t]*\n/u)[0]
-				?.slice(0, LONG_MESSAGE_CHARS) ?? "")
-		: prose;
-}
 
 /**
  * Close a requested plan through ask_user once. Proposal mode arms it, and so
@@ -82,8 +63,9 @@ export function createPlanCloseRegistration(deps: { canAsk: () => boolean }): Mi
 					return [{ kind: "inject_reminder", audience: "model", message: reminder.message }];
 				}
 				if (input.metadata?.requestContinuation !== true) {
-					const request = operatorRequest(input.text ?? "", input.metadata?.promptChars);
-					const wantsPlan = PLAN_REQUEST.test(request) && !DISCUSSION_REQUEST.test(request);
+					const rawText = input.text ?? "";
+					const request = operatorPlanRequestText(rawText, input.metadata?.promptChars);
+					const wantsPlan = isPlanRequest(rawText, input.metadata?.promptChars);
 					planOnly = wantsPlan && isPlanOnlyRequest(request);
 					interviewFirst = wantsPlan && INTERVIEW_FIRST_REQUEST.test(request);
 					const proposal = input.metadata?.turnMode === "proposal";

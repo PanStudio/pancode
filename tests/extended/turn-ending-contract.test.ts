@@ -170,6 +170,16 @@ it("does not arm on a long pasted document that mentions planning", () => {
 	strictEqual(armed(`Summarize the risks in this design doc in five bullets.\n\n${doc}`), false);
 	// Positive control: a short operator request for a plan still arms.
 	strictEqual(armed("Write a plan for adding a cache in front of the index."), true);
+	// Item 287: identifier/path tokens and approval phrasing do not arm plan-close.
+	for (const nonPlan of [
+		"The 227 PLAN is OK; implement it now.",
+		"Fix fleet-plan-runs.ts and update src/domains/dispatch/nudges/plan-close.ts.",
+		"Your plan looks good, go ahead with the plan.",
+		"Check `plan` in plan_close.ts.",
+	]) {
+		strictEqual(armed(nonPlan), false, nonPlan);
+	}
+	strictEqual(armed("Plan-only: refactor auth."), true);
 });
 
 describe("turn_end effects inside one chat-loop run", () => {

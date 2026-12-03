@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isPlanOnlyRequest } from "../../core/plan-request.js";
+import { isPlanOnlyRequest, isPlanRequest } from "../../core/plan-request.js";
 import { isReadOnlyCall } from "../../core/read-only-calls.js";
 import { requestProse } from "../../core/request-prose.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -205,7 +205,12 @@ export function parallelPartsCount(input: MiddlewareHookInput): number {
 	if (input.metadata?.turnStepPolicy === true) return 0;
 	if ((metadataNumber(input, "pendingSkillRequests") ?? 0) > 0) return 0;
 	const text = requestProse(input.text ?? "");
-	if (isPlanOnlyRequest(text) || forbidsFileWrites(text)) return 0;
+	if (
+		isPlanOnlyRequest(text) ||
+		forbidsFileWrites(text) ||
+		(turnCanCallTool(input, ToolNames.AskUser) && isPlanRequest(input.text ?? "", input.metadata?.promptChars))
+	)
+		return 0;
 	if (turnCapabilities(input)?.has(ToolNames.Dispatch) !== true || NO_DELEGATION.test(text)) return 0;
 	const parts = enumeratedParts(text);
 	const substantive = parts.filter((part) => words(part) >= PART_MIN_WORDS);
@@ -258,7 +263,12 @@ export function createTurnPlanCueRegistration(
 			if (input.metadata?.turnStepPolicy === true) return NONE;
 			if ((metadataNumber(input, "pendingSkillRequests") ?? 0) > 0) return NONE;
 			const text = requestProse(input.text ?? "");
-			if (isPlanOnlyRequest(text) || forbidsFileWrites(text)) return NONE;
+			if (
+				isPlanOnlyRequest(text) ||
+				forbidsFileWrites(text) ||
+				(turnCanCallTool(input, ToolNames.AskUser) && isPlanRequest(input.text ?? "", input.metadata?.promptChars))
+			)
+				return NONE;
 			const capabilities = turnCapabilities(input);
 			if (capabilities === null) return NONE;
 			const attached = reported(input, "activeToolNames");

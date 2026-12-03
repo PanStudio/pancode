@@ -543,4 +543,35 @@ describe("reminders gate on the turn's callable tools", () => {
 		deepStrictEqual(afterWrite("ok"), []);
 		ok(afterWrite("error").some((e) => e.kind === "inject_reminder" && e.message.includes("Before the first edit")));
 	});
+
+	it("turn-plan cue stays silent when plan-close is armed and fires on non-plan approval/path mentions (287)", () => {
+		const metadata = {
+			conversationMessages: 0,
+			activeCapabilityNames: surface(
+				ToolNames.Dispatch,
+				ToolNames.AskUser,
+				ToolNames.Edit,
+				ToolNames.CodeNav,
+				ToolNames.Tasks,
+				ToolNames.Gateway,
+			),
+		};
+		deepStrictEqual(
+			turnPlan().evaluate({
+				hook: "turn_start",
+				sessionId: "s-plan-close",
+				text: "Write a plan for:\n1. Refactor the cache layer in src/cache.\n2. Update the retry helper in src/retry.",
+				metadata,
+			}),
+			[],
+		);
+		const approvalEffects = turnPlan().evaluate({
+			hook: "turn_start",
+			sessionId: "s-approval",
+			text:
+				"The 227 PLAN is OK. Now implement:\n1. Fix fleet-plan-runs.ts in dispatch.\n2. Update the retry helper in src/retry.",
+			metadata,
+		});
+		ok(approvalEffects.some((e) => e.kind === "inject_reminder" && e.message.includes("request lists 2 parts")));
+	});
 });
