@@ -51,6 +51,7 @@ import type {
 	SafetyBlockedAttempt,
 	ToolActivitySummary,
 } from "./types.js";
+import { cloneValidationGrounding } from "./validation-grounding.js";
 
 /** The facts and the object a run settles with; the journal adds the object's reference as `result`. */
 export interface RunSettlement {
@@ -458,15 +459,7 @@ export function settleFinishedRun(
 				responseSchema: { ...receipt.quality.responseSchema },
 				resultContract: receipt.quality.resultContract ? { ...receipt.quality.resultContract } : null,
 			},
-			validationGrounding: receipt.validationGrounding
-				? {
-						...receipt.validationGrounding,
-						ungrounded: [...receipt.validationGrounding.ungrounded],
-						...(receipt.validationGrounding.staleEditedPaths
-							? { staleEditedPaths: [...receipt.validationGrounding.staleEditedPaths] }
-							: {}),
-					}
-				: null,
+			validationGrounding: receipt.validationGrounding ? cloneValidationGrounding(receipt.validationGrounding) : null,
 			...(receipt.unclassifiedAfterLastCheck
 				? {
 						unclassifiedAfterLastCheck: {
@@ -766,15 +759,7 @@ export function receiptAssurance(receipt: {
 			responseSchema: { sourceId: null, schemaDigest: null, runtimeEnforceable: false, enforcementPassed: null },
 			resultContract: receipt.quality.resultContract ? { ...receipt.quality.resultContract } : null,
 		},
-		validationGrounding: receipt.validationGrounding
-			? {
-					...receipt.validationGrounding,
-					ungrounded: [...receipt.validationGrounding.ungrounded],
-					...(receipt.validationGrounding.staleEditedPaths
-						? { staleEditedPaths: [...receipt.validationGrounding.staleEditedPaths] }
-						: {}),
-				}
-			: null,
+		validationGrounding: receipt.validationGrounding ? cloneValidationGrounding(receipt.validationGrounding) : null,
 		hostVerification: settledHostVerification(receipt.hostVerification),
 	});
 }

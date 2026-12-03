@@ -544,6 +544,9 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
 					promise: Promise.resolve({ exitCode: 0, signal: null }),
 					events: (async function* () {
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "src/partial.ts" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", toolCallId: "w", outcome: "ok", durationMs: 1 } };
 						yield {
 							type: "pancode_run_outcome",
 							payload: {
@@ -634,14 +637,13 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 			const coderReceipt = await coderRun.finalPromise;
 			deepStrictEqual(coderReceipt.checkoutChanges?.changedPaths, ["src/own.ts"]);
 
-			const roIntent = normalizeDispatchIntent({ version: 2, read_roots: ["src/own.ts"], write_roots: [] }, new Map());
+			// Read-only worker with no declared intent.writeRoots and zero own writes still returns [] (263f).
 			const scoutRun = await bundle.contract.dispatch({
 				agentId: "scout",
 				executionRole: "explorer",
 				task: "Inspect src/own.ts",
 				cwd: repo,
 				readOnly: true,
-				...(roIntent.ok ? { intent: roIntent.intent } : {}),
 			});
 			const scoutReceipt = await scoutRun.finalPromise;
 			deepStrictEqual(scoutReceipt.checkoutChanges?.changedPaths, []);
@@ -816,7 +818,11 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 					promise: new Promise((resolve) => {
 						finish = resolve;
 					}),
-					events: (async function* () {})(),
+					events: (async function* () {
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "src/partial.ts" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", toolCallId: "w", outcome: "ok", durationMs: 1 } };
+					})(),
 					abort() {
 						aborts++;
 						finish({ exitCode: 1, signal: null });

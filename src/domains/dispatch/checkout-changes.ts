@@ -262,8 +262,8 @@ export function scopeCheckoutChangedPaths(input: {
 		return relative(root, resolved).replace(/\\/gu, "/");
 	};
 	const own = new Set([...mutatedPaths].map(toRel));
-	if (runtimeKind !== "subprocess" && writeRecordComplete && own.size > 0) {
-		return changedPaths.filter((path) => own.has(path));
+	if (runtimeKind !== "subprocess" && writeRecordComplete) {
+		return own.size === 0 ? [] : changedPaths.filter((path) => own.has(path));
 	}
 	if (writeRoots !== undefined) {
 		if (writeRoots.length === 0) return own.size === 0 ? [] : changedPaths.filter((path) => own.has(path));
