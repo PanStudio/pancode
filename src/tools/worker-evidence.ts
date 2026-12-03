@@ -582,12 +582,16 @@ export function checksAreReviewJudgments(readOnly: boolean, resultContractSource
  * fourteen coder runs in one night, none dispatched again. What remains is the worker's own list when its report
  * carries one, because the answer excerpt above can end before it; the report is read the way the grader read it, so a
  * fenced report keeps its list. An assurance failure is a failed or unobserved validation, which the run's detail names.
+ * A task-worktree builder's changes are committed on its kept branch, and a fresh `worktree: true` worker is cut from
+ * the checkout without them, so its line names the kept worktree as the next worker's cwd.
  */
 function keptChangeContinuation(run: FinishedRun, answerText: string): string | null {
 	const code = run.facts.outcomeCode;
 	if (code !== "worker_partial_work" && code !== "assurance_compromised") return null;
-	const changed = run.delivered?.checkoutChanges?.changedPaths.length ?? 0;
-	if (changed === 0 || run.delivered?.worktree) return null;
+	const worktree = run.delivered?.worktree;
+	const kept = worktree?.commit !== undefined && run.facts.worktree?.applied !== true;
+	const changed = (kept ? worktree.changedPaths : run.delivered?.checkoutChanges?.changedPaths)?.length ?? 0;
+	if (changed === 0 || (worktree && !kept)) return null;
 	const report = parseJsonObjectPayload(answerText);
 	const declared = report.ok ? parseCompletionDeclaration(report.value.completion) : null;
 	const remaining = declared?.ok === true ? (declared.completion.remaining ?? []) : [];
@@ -597,7 +601,10 @@ function keptChangeContinuation(run: FinishedRun, answerText: string): string | 
 			: remaining.length > 0
 				? `what remains: ${truncateUtf8(remaining.join("; "), 600, "…")}`
 				: "what its report says remains";
-	return `next step: its ${changed} changed ${changed === 1 ? "path stays" : "paths stay"} in the checkout and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
+	const [place, cwd] = kept
+		? [`its kept worktree, committed on ${worktree.branch},`, `cwd=${JSON.stringify(worktree.path)}, `]
+		: ["the checkout", ""];
+	return `next step: its ${changed} changed ${changed === 1 ? "path stays" : "paths stay"} in ${place} and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with ${cwd}the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
 }
 
 /**

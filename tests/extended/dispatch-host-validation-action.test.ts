@@ -173,11 +173,11 @@ describe("dispatch host validation action", () => {
 		match(output, /validations=claimed:1 grounded:0/);
 	});
 
-	it("names the continuation dispatch only for a builder that failed with its changes kept in the checkout", () => {
+	it("names the continuation dispatch only for a builder that failed with its changes kept in the checkout or on its task branch", () => {
 		const block = (
 			outcomeCode: "worker_partial_work" | "assurance_compromised" | null,
 			changedPaths: string[],
-			placement: "checkout" | "worktree" = "checkout",
+			placement: "checkout" | "worktree" | "committed" = "checkout",
 		) => {
 			const failure = outcomeCode === null ? {} : { outcome: "failed" as const, outcomeCode, exitCode: 1 };
 			const envelope = {
@@ -197,13 +197,14 @@ describe("dispatch host validation action", () => {
 			const changes =
 				changedPaths.length === 0
 					? {}
-					: placement === "worktree"
+					: placement !== "checkout"
 						? {
 								worktree: {
 									path: "/worktree",
 									branch: "pancode/task/run-partial",
 									diffHash: "hash",
 									changedPaths,
+									...(placement === "committed" ? { commit: "c".repeat(40) } : {}),
 									apply: "preserve" as const,
 									applied: false,
 								},
@@ -234,6 +235,11 @@ describe("dispatch host validation action", () => {
 		match(
 			block("assurance_compromised", ["src/a.ts"]),
 			/its 1 changed path stays.*and the check its detail names, unless/u,
+		);
+		// The pilot's parent continued three kept task branches this way, having worked the cwd out itself.
+		match(
+			block("worker_partial_work", ["src/a.ts"], "committed"),
+			/its 1 changed path stays in its kept worktree, committed on pancode\/task\/run-partial, and the host will not rerun it; dispatch a fresh coder with cwd="\/worktree", the original assignment/u,
 		);
 		for (const output of [
 			block("worker_partial_work", []),
