@@ -209,8 +209,9 @@ function pinsHold(
 ): boolean {
 	const names = [...pins.keys()];
 	const homePin = pins.get("HOME");
+	const anchored = /^(?:[~/]|\$\{)/u;
 	const hasRelativePin = [...pins.values()].some(
-		(pin) => !/^(?:[~/]|\$\{)/u.test(pin.fresh) || (pin.failed !== "" && !/^(?:[~/]|\$\{)/u.test(pin.failed)),
+		(pin) => !anchored.test(pin.fresh) || (pin.failed !== "" && !anchored.test(pin.failed)),
 	);
 	// A pin whose value a failed mktemp moves is not a fixed word.
 	const lookup = (name: string): string | undefined => {
@@ -528,13 +529,13 @@ function renderPins(
 	respectFrom: boolean,
 ): string[] {
 	const pinned = pins.get("HOME");
-	const home = pinned === undefined ? undefined : tildePin(pinned);
+	const home = pinned === undefined ? undefined : { ...tildePin(pinned), from: pinned.from };
 	const edits: Array<{ start: number; end: number; pin: PinValue }> = [];
 	for (const item of script.items) {
 		for (const pipeline of item.andOr.pipelines) {
 			for (const command of pipeline.commands) {
 				for (const word of commandWords(command)) {
-					if (home !== undefined && (!respectFrom || word.start >= (pinned as PinnedEntry).from) && isUnquotedTilde(word))
+					if (home !== undefined && (!respectFrom || word.start >= home.from) && isUnquotedTilde(word))
 						edits.push({ start: word.start, end: word.start + 1, pin: home });
 					for (const part of word.parts) {
 						if (part.kind !== "param") continue;
