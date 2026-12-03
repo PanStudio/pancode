@@ -609,12 +609,12 @@ export interface DispatchContract {
 	 * Land a kept task branch as the operator's own action: on a Land card answer the host runs `pancode fleet land`'s
 	 * checks outside any agent sandbox. Refuses when no operator can answer a card.
 	 */
-	landKeptTask?(input: { ref: string; cwd: string; signal?: AbortSignal }): Promise<DispatchLandOutcome>;
+	landKeptTask(input: { ref: string; cwd: string; signal?: AbortSignal }): Promise<DispatchLandOutcome>;
 	/**
 	 * Discard one or more kept task branches or compete groups on the host under one operator Discard card, outside any
 	 * agent sandbox (#78). Refuses when no operator can answer a card or any target is active/invalid.
 	 */
-	discardKeptTasks?(input: {
+	discardKeptTasks(input: {
 		refs: ReadonlyArray<string>;
 		cwd: string;
 		signal?: AbortSignal;

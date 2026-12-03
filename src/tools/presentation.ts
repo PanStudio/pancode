@@ -627,14 +627,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 						? // Only a Land the operator accepted lands; a kept or refused branch stays where it was.
 							["landing", details?.outcome === "landed" ? "landed" : "kept"]
 						: args.discard !== undefined
-							? [
-									"discarding",
-									details?.outcome === "discarded"
-										? "discarded"
-										: details?.outcome === "partial"
-											? "partially discarded"
-											: "kept",
-								]
+							? ["discarding", { discarded: "discarded", partial: "partially discarded" }[String(details?.outcome)] ?? "kept"]
 							: isRecord(args.from_scout)
 								? ["planning", "planned"]
 								: null,

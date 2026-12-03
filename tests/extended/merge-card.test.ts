@@ -221,7 +221,7 @@ test("host verification passed and the worker's own check failed: merge, exit co
 });
 
 test("askDiscardCard opens on Keep branch, deletes only on labelled Delete, and keeps on Esc or typed text (78)", async () => {
-	const input = { entries: [{ label: "pancode/task/t1", detail: "1 commit, 1 file changed" }], hasCompete: false };
+	const input = { entries: [{ label: "pancode/task/t1", detail: "1 commit, 1 file changed" }] };
 	const keepRun = scripted([pick("Keep branch")]);
 	deepStrictEqual(await askDiscardCard({ ask: keepRun.ask }, input), { choice: "keep", cause: "answered" });
 	strictEqual(labelAt(keepRun.asked[0]), "Keep branch");

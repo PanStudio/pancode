@@ -4,7 +4,7 @@ import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
-import { stringArg } from "../dispatch-arguments.js";
+import { parseJsonStringArg, stringArg } from "../dispatch-arguments.js";
 import type { DependencyPlanAdmission } from "../dispatch-dependency-plan.js";
 import type {
 	DispatchCompeteSettings,
@@ -268,15 +268,7 @@ export function admitDiscardCall(
 	admission: Pick<DependencyPlanAdmission, "deps" | "markPrepared" | "trustExecution" | "fail">,
 	args: Record<string, unknown>,
 ): Record<string, unknown> {
-	let raw: unknown = args.discard;
-	if (typeof raw === "string" && raw.trim().startsWith("[")) {
-		try {
-			const parsed: unknown = JSON.parse(raw.trim());
-			if (Array.isArray(parsed)) raw = parsed;
-		} catch {
-			// Not JSON; validate as a literal ref string below.
-		}
-	}
+	const raw = parseJsonStringArg(args.discard);
 	const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : null;
 	if (!list?.length || list.some((item) => typeof item !== "string" || !item.trim())) {
 		return admission.fail(

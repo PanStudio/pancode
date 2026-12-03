@@ -89,16 +89,9 @@ async function runWorktreeCardSnapshot(
 	const signal = options?.signal !== undefined ? { signal: options.signal } : {};
 	const land = snapshot.kind === "land";
 	const res = land
-		? await deps.dispatch.landKeptTask?.({ ref: snapshot.ref, cwd: snapshot.cwd, ...signal })
-		: await deps.dispatch.discardKeptTasks?.({ refs: snapshot.refs, cwd: snapshot.cwd, ...signal });
+		? await deps.dispatch.landKeptTask({ ref: snapshot.ref, cwd: snapshot.cwd, ...signal })
+		: await deps.dispatch.discardKeptTasks({ refs: snapshot.refs, cwd: snapshot.cwd, ...signal });
 	const refText = land ? snapshot.ref : snapshot.refs.join(", ");
-	if (res === undefined) {
-		const hint = land ? snapshot.ref : `${snapshot.refs[0] ?? "<run>"} --discard`;
-		return {
-			kind: "error",
-			message: `dispatch: ${snapshot.kind} is unavailable here; the operator can run \`pancode fleet land ${hint}\``,
-		};
-	}
 	const details = {
 		mode: snapshot.kind,
 		outcome: res.outcome,

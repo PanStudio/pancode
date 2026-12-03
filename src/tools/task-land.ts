@@ -410,19 +410,50 @@ export type PlannedDiscardTarget =
 	| { kind: "compete"; ref: string; plan: CompeteDiscardPlan; label: string; pin: string }
 	| { kind: "task"; ref: string; plan: TaskLandPlan; label: string; pin: string };
 
-/** Resolve one discard target, refusing non-PanCode branches and computing a destination-independent pin (#78). */
+/** Keep only the first `error:` line (or first non-empty line) so multi-line git stderr never hides failure context. */
+export function firstErrorLine(error: unknown): string {
+	const text = error instanceof Error ? error.message : String(error);
+	const lines = text
+		.split(/\r?\n/u)
+		.map((l) => l.trim())
+		.filter(Boolean);
+	return lines.find((l) => /^error:/iu.test(l)) ?? lines[0] ?? text;
+}
+
+/** Resolve one discard target, refusing non-PanCode or off-branch worktrees and pinning live contents (#78). */
 export function planDiscardTarget(
 	root: string,
 	ref: string,
 	allowedParents?: ReadonlyArray<string>,
 ): PlannedDiscardTarget {
 	const compete = planCompeteGroupDiscard(root, ref);
-	if (compete !== null) return { kind: "compete", ref, plan: compete, label: compete.group, pin: compete.pin };
-	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents !== undefined ? { allowedParents } : {}) });
-	if (task.worktree === null && configured(task.root, `branch.${task.branch}.pancode-base`) === null) {
+	if (compete !== null) {
+		const tips = git(compete.ownership.root, [
+			"for-each-ref",
+			"--format=%(refname:short)=%(objectname)",
+			`refs/heads/pancode/compete/${compete.group}/`,
+		]);
+		return {
+			kind: "compete",
+			ref,
+			plan: compete,
+			label: compete.group,
+			pin: `${compete.state}\0${compete.ownership.token}\0${tips}`,
+		};
+	}
+	const task = planTaskLand({ root, ref, mode: "merge", ...(allowedParents ? { allowedParents } : {}) });
+	if (!task.worktree && !configured(task.root, `branch.${task.branch}.pancode-base`)) {
 		throw new Error(
 			`${task.branch} has neither a PanCode worktree claim nor branch.${task.branch}.pancode-base config; refusing to discard a branch PanCode did not create`,
 		);
+	}
+	if (task.worktree && existsSync(task.worktree.path)) {
+		const head = run(task.worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
+		if (head !== `refs/heads/${task.branch}`) {
+			throw new Error(
+				`the kept worktree ${task.worktree.path} is on ${head || "a detached HEAD"}, not ${task.branch}; move its work onto ${task.branch} first`,
+			);
+		}
 	}
 	const leftOut = [...task.leftOut.entries()]
 		.sort(([a], [b]) => a.localeCompare(b))
@@ -437,29 +468,41 @@ export function planDiscardTarget(
 	};
 }
 
-/**
- * Delete a task the operator chose not to land: its kept worktree with any uncommitted work, its branch and its
- * claim. Nothing on the destination changes, so a plan's refusal to land does not stop a discard. Returns what went.
- */
+/** Structured task discard so `dispatch discard` separates untouched refusals from partial deletions without string matching. */
+export function discardTaskLandResult(
+	plan: TaskLandPlan,
+): { ok: true; summary: string } | { ok: false; partial: boolean; reason: string } {
+	if (git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]) !== plan.tip) {
+		return { ok: false, partial: false, reason: `${plan.branch} moved since it was planned; plan again` };
+	}
+	if (!plan.worktree) {
+		try {
+			git(plan.root, ["branch", "-D", plan.branch]);
+			return { ok: true, summary: `removed ${plan.branch}` };
+		} catch (err) {
+			return { ok: false, partial: false, reason: firstErrorLine(err) };
+		}
+	}
+	const d = discardTaskWorktree(plan.worktree);
+	if (d.outcome === "discarded")
+		return {
+			ok: true,
+			summary: `removed ${plan.branch} and its worktree${d.claimReleased ? " and claim" : "; its claim file could not be removed"}`,
+		};
+	if (d.outcome === "branch_kept")
+		return {
+			ok: false,
+			partial: true,
+			reason: `removed the worktree ${plan.worktree.path} but not ${plan.branch}: ${firstErrorLine(d.error)}`,
+		};
+	return { ok: false, partial: false, reason: d.outcome === "changed" ? d.detail : firstErrorLine(d.error) };
+}
+
+/** Delete a kept task's worktree, branch and claim without landing anything. Returns what went. */
 export function discardTaskLand(plan: TaskLandPlan): string {
-	const tipNow = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
-	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
-	if (plan.worktree === null) {
-		git(plan.root, ["branch", "-D", plan.branch]);
-		return `removed ${plan.branch}`;
-	}
-	const discard = discardTaskWorktree(plan.worktree);
-	const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-	switch (discard.outcome) {
-		case "discarded":
-			return `removed ${plan.branch} and its worktree${discard.claimReleased ? " and claim" : "; its claim file could not be removed"}`;
-		case "branch_kept":
-			throw new Error(`removed the worktree ${plan.worktree.path} but not ${plan.branch}: ${reason(discard.error)}`);
-		case "kept":
-			throw new Error(`nothing was removed: ${reason(discard.error)}`);
-		case "changed":
-			throw new Error(discard.detail);
-	}
+	const result = discardTaskLandResult(plan);
+	if (!result.ok) throw new Error(result.reason);
+	return result.summary;
 }
 
 /**

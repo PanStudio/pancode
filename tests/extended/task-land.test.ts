@@ -276,16 +276,31 @@ describe("fleet land", () => {
 		doesNotMatch(driftRes.detail, /--yes/u);
 		match(git(root, "branch", "--list", tDrift.branch), /pancode\/task\/d2/u);
 
-		// 5. Partial deletion (branch checked out in another worktree so git branch -D fails after worktree removal) -> outcome partial, names what was removed.
-		const tPart = keptTask("d3", "b.txt", "task-d3\n");
+		// 5. Must-fix 1: kept worktree detached or on another branch is refused before any card (precious work untouched).
+		const tOff = keptTask("d-off", "b.txt", "task-doff\n");
+		git(tOff.path, "checkout", "-q", "--detach");
+		writeFileSync(join(tOff.path, "precious.txt"), "keep me\n");
+		const offRes = await runHost(["d-off"], async () => del);
+		strictEqual(offRes.outcome, "refused", offRes.detail);
+		match(offRes.detail, /detached HEAD/u);
+		strictEqual(existsSync(join(tOff.path, "precious.txt")), true);
+
+		// 6. Must-fix 2: batch [x1, x2, x3] with x2 branch checked out elsewhere -> partial, single-line detail naming removed x1, failed x2 error:, and untouched x3.
+		keptTask("x1", "a.txt", "task-x1\n");
+		const tX2 = keptTask("x2", "b.txt", "task-x2\n");
+		const tX3 = keptTask("x3", "b.txt", "task-x3\n");
 		const blocker = join(root, "..", `blocker-${Date.now()}`);
-		git(root, "worktree", "add", "--force", blocker, tPart.branch);
+		git(root, "worktree", "add", "--force", blocker, tX2.branch);
 		try {
-			const partRes = await runHost(["d3"], async () => del);
+			const partRes = await runHost(["x1", "x2", "x3"], async () => del);
 			strictEqual(partRes.outcome, "partial", partRes.detail);
-			match(partRes.detail, /removed the worktree/u);
+			strictEqual(partRes.detail.includes("\n"), false, "partial detail must be single-line for failureExcerpt");
+			match(partRes.detail, /discarded pancode\/task\/x1/u);
+			match(partRes.detail, /failed on pancode\/task\/x2:.*error:/u);
+			match(partRes.detail, /left pancode\/task\/x3 untouched/u);
 			doesNotMatch(partRes.detail, /nothing discarded/u);
 			doesNotMatch(partRes.detail, /--yes/u);
+			strictEqual(existsSync(tX3.path), true);
 		} finally {
 			rmSync(blocker, { recursive: true, force: true });
 		}
