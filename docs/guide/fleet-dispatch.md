@@ -676,7 +676,7 @@ of four inputs:
 | cpu | usable CPUs from `os.availableParallelism()`, which honors affinity masks such as a Slurm cpuset, capped by a cgroup v2 CPU quota: the tightest `cpu.max` quota divided by its period, rounded up, in this process's cgroup or any parent, so a container granted four CPUs on a 16-CPU host counts four |
 | memory | (available memory minus a 2 GiB reserve) divided by 1 GiB per worker |
 | cgroup | when a cgroup memory limit is set: (the headroom minus a 512 MiB reserve) divided by 1 GiB per worker. The headroom is `memory.max` minus the working set, `anon` plus `shmem` (plus `kernel` where reported) from `memory.stat`, so file pages the kernel can reclaim do not count; without `memory.stat` it is Node's `process.availableMemory()`. The reserve is smaller than the host's because the host kernel is not charged to the cgroup |
-| cap | 8 |
+| cap | 16 |
 
 The 1 GiB per-worker estimate covers workers that run compilers, type checkers
 and test suites. The result never falls below one worker. Under `auto` the global
@@ -694,7 +694,7 @@ fleet.concurrency to pin it`. A numeric setting or the cap adds no such note.
 
 When a host input binds the limit, the `/settings` fleet row for `local` shows
 it after the busy count (`ready · 1/2 busy · memory-bound at 2`), and the
-Details page's workers line ends with `cap 2 · memory` (`cap 8 · built-in max`
+Details page's workers line ends with `cap 2 · memory` (`cap 16 · built-in max`
 when only the built-in maximum binds). The footer chip shows
 only the live worker count. `pancode configure` shows what `auto` resolves to on
 the current host, and `pancode doctor` reports it as the local worker capacity.
@@ -897,6 +897,8 @@ Some shapes a model sends name admissible work in a non-canonical form. Before t
 
 A rewrite to read-only never applies to a request with `worktree: true`, store tags, an outside read root, an `artifact-write` recipe or checks it declared. When the operator named a check in the turn, the request stays as parsed and admission decides with the check in place.
 
+A verification-class task, such as `debugger`, also runs read-only when it declares no writes, or its text forbids file writes or asks for read-only diagnosis, and it asks for no checks, no worktree and no store tags. Checks the operator named in the turn are not added to it, so parallel read-only debuggers do not meet `writer_set_conflict` ([dispatch-arguments.ts](../../src/tools/dispatch-arguments.ts)).
+
 ### Single-writer token
 
 A parallel dispatch may declare `writers: 1`. One is the only accepted value, the
@@ -966,11 +968,14 @@ itself keeps its own value, and a single task keeps the top-level values
 ([dispatch-arguments.ts](../../src/tools/dispatch-arguments.ts)).
 
 A sandboxed worker in a task worktree cannot read the secret files of the checkout
-the worktree was cut from. Its sandbox masks the secret files of the worktree, of
-that source checkout and of every other worktree linked to the same repository,
-whatever the repository layout: a plain checkout, a bare repository with
+the worktree was cut from. Its sandbox masks the secret files of its own worktree and
+of the roots it was granted, and hides the other worktrees linked to the same
+repository whole instead of scanning them: an unrelated sibling worktree is masked
+as a directory, and the checkout that encloses the task worktree is hidden except
+for the paths the worker keeps, such as its worktree and the git directory. This
+holds whatever the repository layout: a plain checkout, a bare repository with
 worktrees, or a submodule
-([safety-model.md](../architecture/safety-model.md) lists the names that count as secret files).
+([worker-process.ts](../../src/core/sandbox/worker-process.ts); [safety-model.md](../architecture/safety-model.md) lists the names that count as secret files).
 
 The host commit takes changes to tracked files, whatever the worker staged, and the
 new files the run's own edit and write calls made. Any other new file, such as bytecode

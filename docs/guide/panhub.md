@@ -274,7 +274,7 @@ The bundled index carries four science plugins, published by `pancode` at tier `
 | --- | --- | --- | --- |
 | `plugin:hpc` (0.5.0) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
 | `plugin:science-data` (0.5.0) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
-| `plugin:literature` (0.3.4) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
+| `plugin:literature` (0.3.5) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
 | `plugin:life-science` (0.1.1) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
 
 ```bash
