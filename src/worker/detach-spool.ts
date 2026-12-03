@@ -493,7 +493,7 @@ export async function runWorkerReap(stateDir: string = pancodeStateDir()): Promi
 	}
 	const inboxAge = mtimeAgeMs(paths.inbox);
 	if (inboxAge !== null && inboxAge < ATTACH_LIVE_MS) {
-		// A reap refused right after an owner crash is bounded by the worker's orphan cap (src/worker/entry.ts:297).
+		// A reap refused right after an owner crash is bounded by the worker's orphan cap (startWorkerHeartbeat in src/worker/entry.ts).
 		process.stderr.write(`[worker] reap refused: live attach active for run '${runId}'\n`);
 		return 1;
 	}
