@@ -472,25 +472,28 @@ on the workstation, and treat the laptop as an SSH terminal client:
    `herdr session attach <name>`) to see the finished or still-running turn.
 
 From that workstation session you can still register additional machines as SSH
-fleet nodes (`fleet.nodes`) over LAN or Tailscale (`pancode fleet nodes discover`)
-to scale workers across machines.
+fleet nodes (`fleet.nodes`) over LAN or Tailscale (use
+`pancode fleet nodes discover` to list Tailscale peers) to scale workers across
+machines.
 
 #### PanCode's private pane host over `ssh -tt`
 
-If you launch bare `pancode` directly over `ssh -tt` without an outer `herdr`
-session, PanCode opens its own private pane host on the workstation
-([Panes and the Files Pane](panes-and-files.md)):
+If you launch bare `pancode` directly over `ssh -tt` (not inside `herdr`,
+`tmux`, `zellij` or `screen`), PanCode opens its own private pane host on the
+workstation ([Panes and the Files Pane](panes-and-files.md)):
 
 - When the SSH link drops (`SIGHUP`), PanCode detaches the SSH client and leaves
   the hosted session and its panes running on the workstation. Closing a local
   (non-SSH) terminal window still ends the workspace as before.
-- Running `pancode` again over SSH in the same project directory sends `SIGHUP`
-  to a previous live SSH launcher for that folder and rejoins the running
-  session instead of opening a second host. If a frozen SSH launcher ignores
+- On POSIX hosts, running `pancode` again over SSH in the same project directory
+  sends `SIGHUP` to a previous live SSH launcher for that folder and rejoins the
+  running session instead of opening a second host. This applies only to a
+  previous SSH launcher; a local terminal starts its own session in the next
+  slot instead of taking over an SSH session. If a frozen SSH launcher ignores
   `SIGHUP`, PanCode refuses rather than starting a duplicate and prints the
   `kill -HUP <pid>` command to detach it.
 - Ending a hosted session intentionally (`/quit` or `SIGTERM`) stops PanCode and
-  its active shell command groups before tearing down the pane host.
+  its running command, then tears down the host.
 
 #### Synced folders and workstation readiness
 
