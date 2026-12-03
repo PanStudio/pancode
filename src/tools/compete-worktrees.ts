@@ -798,8 +798,11 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
 		const parsed = parseCompeteBranch(branch);
-		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+		if (parsed === null) continue;
+		const ref = workspaceCheckpointRef(
+			"compete",
+			`${ownership.group}:${competeCandidateTag(parsed.index, parsed.member)}`,
+		);
 		const tip = `refs/heads/${branch}^{commit}`;
 		let archived = false;
 		try {

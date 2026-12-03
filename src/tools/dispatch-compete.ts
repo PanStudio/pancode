@@ -79,14 +79,14 @@ import {
 	pipelineFailureReason,
 	subjectRef,
 } from "./dispatch-gate-runs.js";
+import { envelopeLimitsFor } from "./dispatch-modes.js";
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
-import {
-	type DispatchCompeteSettings,
-	type DispatchEnvelopeSettings,
-	type DispatchResultForm,
-	type DispatchToolDeps,
-	effectiveDispatchTimeoutMs,
+import type {
+	DispatchCompeteSettings,
+	DispatchEnvelopeSettings,
+	DispatchResultForm,
+	DispatchToolDeps,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
@@ -243,6 +243,9 @@ async function scoreCompeteCandidates(
 			...(worktree.member !== undefined ? { member: worktree.member } : {}),
 			runId: run.receipt.runId,
 		};
+		const out = (reason: string): void => {
+			records.push({ position, worktree, subject: baseSubject, entry: { ...tag, status: "out", reason } });
+		};
 		const failure = candidateGateFailure(
 			worktree,
 			run,
@@ -252,18 +255,13 @@ async function scoreCompeteCandidates(
 			true,
 		);
 		if (failure !== null) {
-			records.push({ position, worktree, subject: baseSubject, entry: { ...tag, status: "out", reason: failure } });
+			out(failure);
 			continue;
 		}
 		const commit =
 			gate.commits.get(candidateKey) ?? git(gate.root, ["rev-parse", "--verify", `${worktree.branch}^{commit}`]);
 		if (git(gate.root, ["rev-parse", `${commit}^{tree}`]) === baselineTree) {
-			records.push({
-				position,
-				worktree,
-				subject: baseSubject,
-				entry: { ...tag, status: "out", reason: "candidate produced no changes relative to baseline" },
-			});
+			out("candidate produced no changes relative to baseline");
 			continue;
 		}
 		settings ??= readLayeredSettings(gate.root).settings;
@@ -283,22 +281,12 @@ async function scoreCompeteCandidates(
 						});
 		} catch (error) {
 			if (isStopped()) return null;
-			records.push({
-				position,
-				worktree,
-				subject: baseSubject,
-				entry: { ...tag, status: "out", reason: `measure failed: ${competeErrorMessage(error)}` },
-			});
+			out(`measure failed: ${competeErrorMessage(error)}`);
 			continue;
 		}
 		if (isStopped()) return null;
 		if (!measured.ok) {
-			records.push({
-				position,
-				worktree,
-				subject: baseSubject,
-				entry: { ...tag, status: "out", reason: `measure failed: ${measured.reason}` },
-			});
+			out(`measure failed: ${measured.reason}`);
 			continue;
 		}
 		const score: RunGateSubjectScore = { check, metric, value: measured.value, receipt: measured.receipt };
@@ -756,12 +744,9 @@ export async function runCompete(
 	deadlineAt?: number,
 ): Promise<CompeteOutcome> {
 	const startedAtMs = Date.now();
-	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
-	const effectiveDeadlineAt =
-		deadlineAt ?? (effectiveTimeoutMs === undefined ? undefined : startedAtMs + effectiveTimeoutMs);
 	const timeoutStop: CompeteStop = {
-		message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
-		reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
+		message: `compete dispatch timed out after ${timeoutMs ?? 0}ms`,
+		reason: { cause: "timeout", detail: `timed out after ${timeoutMs ?? 0}ms` },
 	};
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {
@@ -780,14 +765,7 @@ export async function runCompete(
 	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	let effectiveIsolation: ContestIsolation = configuredIsolation;
 	const teamSize = compete.team ?? 1;
-	const contestLimits =
-		envelope === undefined
-			? undefined
-			: {
-					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
-					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-				};
+	const contestLimits = envelopeLimitsFor(envelope, startedAtMs);
 	const board = await openContestBoard({
 		ledgerId: sessionId ?? base.ownerSessionId ?? group,
 		collectiveRoot: group,
@@ -905,8 +883,8 @@ export async function runCompete(
 	let outcome: CompeteOutcome | null = null;
 	try {
 		outcome = await (async (): Promise<CompeteOutcome> => {
-			if (effectiveDeadlineAt !== undefined) {
-				timer = setTimeout(() => requestStop(timeoutStop), Math.max(0, effectiveDeadlineAt - Date.now()));
+			if (deadlineAt !== undefined) {
+				timer = setTimeout(() => requestStop(timeoutStop), Math.max(0, deadlineAt - Date.now()));
 			}
 			signal?.addEventListener("abort", onSignalAbort, { once: true });
 			signalListenerInstalled = signal !== undefined;

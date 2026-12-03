@@ -56,7 +56,12 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import {
+	type DispatchEnvelopeSettings,
+	type DispatchMode,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
+} from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitDiscardCall,
@@ -622,8 +627,7 @@ export function prepareStrippedArguments(
 				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
 		}
 		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
-		const timeoutsMs = [timeoutMsArg(args), envelopeResult.envelope?.deadlineMs].filter((ms) => ms !== undefined);
-		const effectiveTimeoutMs = timeoutsMs.length > 0 ? Math.min(...timeoutsMs) : undefined;
+		const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMsArg(args), envelopeResult.envelope);
 		if (effectiveTimeoutMs !== undefined)
 			for (const task of tasks)
 				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, effectiveTimeoutMs);
