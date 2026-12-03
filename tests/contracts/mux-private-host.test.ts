@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, equal, match, notEqual, ok } from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
@@ -20,7 +20,7 @@ import {
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
@@ -44,7 +44,7 @@ import {
 	workspaceSessionFor,
 } from "../../src/domains/panes/workspace/exit-marker.js";
 import { holdExitSummaryForLauncher } from "../../src/domains/panes/workspace/exit-summary-handoff.js";
-import { launchWorkspace } from "../../src/domains/panes/workspace/launch.js";
+import { launchWorkspace, type WorkspaceLaunchOptions } from "../../src/domains/panes/workspace/launch.js";
 import {
 	createPosixHostPlatform,
 	noRuntimeDirMessage,
@@ -72,6 +72,15 @@ const SESSION = "pancode-0123456789ab";
 /** The hashed name the short fallbacks carry: the uid and PanCode's state root. */
 const short = (uid: number, state = "") => createHash("sha256").update(`${uid}\0${state}`).digest("hex").slice(0, 8);
 const shell = { defaultShell: "/state/mux/0123456789ab/pane-shell", shellMode: "non_login" } as const;
+
+function scratchDir(t: TestContext, prefix: string) {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+const linuxHost = (scratch: string) =>
+	createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
 
 describe("private pane host layout (POSIX)", () => {
 	it("prefers the runtime dir and falls back to /tmp when the socket path would be too long", () => {
@@ -159,9 +168,8 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("lays the socket out in TMPDIR when the runtime dir is too long for one", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "h"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
-		const platform = createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
+		const scratch = scratchDir(t, "h");
+		const platform = linuxHost(scratch);
 		const tmp = tmpdir();
 		const candidates = posixRuntimeDirCandidates({ TMPDIR: tmp }, SESSION, "linux", process.getuid?.() ?? 0);
 		// The harness tmp root may itself be too long for a socket; then only the fallback case applies.
@@ -232,14 +240,11 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("lays out a private root, socket and shim, and hands the operator's XDG roots to the shim", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-private-host-"));
+		const scratch = scratchDir(t, "pancode-private-host-");
 		// A short fixture session keeps Unix sockets inside the harness root.
 		const session = "pancode-a";
 		const runtime = tmpdir();
-		t.after(() => {
-			rmSync(scratch, { recursive: true, force: true });
-		});
-		const platform = createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
+		const platform = linuxHost(scratch);
 		const layout = platform.hostLayout({
 			session,
 			env: { XDG_RUNTIME_DIR: runtime, XDG_CONFIG_HOME: "/home/me/.cfg" },
@@ -273,7 +278,7 @@ describe("private pane host layout (POSIX)", () => {
 			server.close();
 			for (const dir of [scratch, second]) rmSync(dir, { recursive: true, force: true });
 		});
-		const platform = createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
+		const platform = linuxHost(scratch);
 		const live = platform.hostLayout({ session, env: { XDG_RUNTIME_DIR: first } }).socketPath;
 		await new Promise<void>((resolve) => server.listen(live, resolve));
 		equal(platform.hostLayout({ session, env: { XDG_RUNTIME_DIR: second } }).socketPath, live);
@@ -285,8 +290,7 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("the shim restores set XDG roots, unsets unset ones, and execs the operator's shell", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-shim-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-shim-");
 		const shim = join(scratch, "pane-shell");
 		const fake = join(scratch, "fake-shell");
 		writeFileSync(shim, renderPosixShellShim("linux"), { mode: 0o755 });
@@ -312,8 +316,7 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("preserves the operator's runtime directory or its absence in user shells and inner PanCode", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-runtime-env-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-runtime-env-");
 		const fake = join(scratch, "fake-shell");
 		const preload = join(scratch, "runtime.mjs");
 		writeFileSync(
@@ -323,7 +326,7 @@ describe("private pane host layout (POSIX)", () => {
 			{ mode: 0o755 },
 		);
 		writeFileSync(preload, 'console.log("pancode-runtime=" + (process.env.XDG_RUNTIME_DIR ?? "unset"));\n');
-		const platform = createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
+		const platform = linuxHost(scratch);
 		for (const runtime of [tmpdir(), undefined]) {
 			const env: NodeJS.ProcessEnv = { HOME: scratch, PATH: "/usr/bin:/bin", SHELL: fake, TMPDIR: tmpdir() };
 			if (runtime !== undefined) env.XDG_RUNTIME_DIR = runtime;
@@ -379,8 +382,7 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("the shim runs the handed command word for word, then the operator's shell, and leaves no launch variable", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-shim-launch-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-shim-launch-");
 		const shim = join(scratch, "pane-shell");
 		const shell = join(scratch, "fake-shell");
 		const pancode = join(scratch, "fake pancode");
@@ -409,8 +411,7 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("the shim records the status of a PanCode that ended without its exit marker, and keeps one PanCode wrote", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-shim-marker-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-shim-marker-");
 		const shim = join(scratch, "pane-shell");
 		const pancode = join(scratch, "fake-pancode");
 		const socket = join(scratch, `${SESSION}.sock`);
@@ -451,9 +452,8 @@ describe("private pane host layout (POSIX)", () => {
 	});
 
 	it("replaces a changed shell shim without truncating an existing reader's inode", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "host-atomic-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
-		const platform = createPosixHostPlatform({ platform: "linux", stateDir: () => join(scratch, "state") });
+		const scratch = scratchDir(t, "host-atomic-");
+		const platform = linuxHost(scratch);
 		const input = { session: "pancode-atomic", env: { XDG_RUNTIME_DIR: tmpdir() } };
 		const layout = platform.hostLayout(input);
 		const shim = layout.shell.defaultShell;
@@ -471,6 +471,144 @@ describe("private pane host layout (POSIX)", () => {
 	});
 });
 
+interface FixtureRequest {
+	id: number;
+	method: string;
+	params: { workspace_id: string; pid: number; tokens: Record<string, string> & { pancode_workspace: string } };
+}
+
+function onRequest(socket: Socket, handle: (request: FixtureRequest) => void) {
+	let pending = "";
+	socket.on("data", (chunk) => {
+		pending += chunk.toString();
+		if (pending.includes("\n")) handle(JSON.parse(pending.trim()));
+	});
+}
+
+/** Attached fake clients hold their socket open. Other RPCs return one reply and close. */
+function attachedHost(
+	t: TestContext,
+	scratch: string,
+	socketPath: string,
+	handle: (request: FixtureRequest, reply: (result: unknown) => void) => void,
+) {
+	const methods: string[] = [];
+	const attached = new Set<Socket>();
+	const pids = new Set<number>();
+	const connections = new Set<Socket>();
+	const launches: ReturnType<typeof launchWorkspace>[] = [];
+	const server = createServer((socket) => {
+		connections.add(socket);
+		socket.on("close", () => {
+			connections.delete(socket);
+			attached.delete(socket);
+		});
+		onRequest(socket, (request) => {
+			if (request.method === "test.attach") {
+				attached.add(socket);
+				pids.add(request.params.pid);
+				return;
+			}
+			methods.push(request.method);
+			handle(request, (result) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`));
+		});
+	});
+	t.after(async () => {
+		for (const pid of pids) {
+			try {
+				if (Number.isSafeInteger(pid) && pid > 0) process.kill(pid, "SIGKILL");
+			} catch {}
+		}
+		for (const socket of connections) socket.destroy();
+		if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+		await Promise.allSettled(launches);
+		rmSync(socketPath, { force: true });
+		rmSync(scratch, { recursive: true, force: true });
+	});
+	return {
+		server,
+		attached,
+		methods,
+		sawClient: () => pids.size > 0,
+		listen: () =>
+			new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(socketPath, resolve);
+			}),
+		launch(options: WorkspaceLaunchOptions) {
+			const promise = launchWorkspace(options);
+			launches.push(promise);
+			return promise;
+		},
+	};
+}
+
+const ping = { version: "fixture", protocol: 21 };
+const fakePane = (cwd: string, id: string, tokens: Record<string, string>) => ({
+	pane_id: `${id}:p1`,
+	tab_id: "t1",
+	workspace_id: id,
+	cwd,
+	tokens,
+});
+
+function addedSignalHandler(signal: "SIGTERM" | "SIGHUP") {
+	const before = new Set(process.listeners(signal));
+	return () => process.listeners(signal).find((handler) => !before.has(handler));
+}
+
+function writeNodeProgram(binary: string, body: string) {
+	const program = `${binary}.mjs`;
+	writeFileSync(program, body);
+	writeFileSync(
+		binary,
+		`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
+		{ mode: 0o755 },
+	);
+}
+
+/** Common launcher wiring; each fake server owns the state and transitions its test exercises. */
+function hostOptions(
+	cwd: string,
+	socketPath: string,
+	herdrPath: string,
+	options: {
+		version?: string | null;
+		ssh?: boolean;
+		layoutRoot?: string;
+		hostEnv?: Record<string, string>;
+		disposableDirs?: string[];
+		line?: string | null;
+		detach?: (child: ChildProcess) => void;
+	} = {},
+): WorkspaceLaunchOptions {
+	const root = options.layoutRoot ?? cwd;
+	return {
+		herdrPath,
+		herdrVersion: options.version === undefined ? "fixture" : options.version,
+		nested: false,
+		...(options.ssh ? { ssh: true } : {}),
+		outputStyle: "standard",
+		cwd,
+		pancodeArgv: ["unused"],
+		platform: {
+			hostLayout: () => ({
+				socketPath,
+				herdrArgs: [],
+				hostEnv: options.hostEnv ?? { HERDR_SOCKET_PATH: socketPath },
+				configPath: join(root, "config.toml"),
+				shell: { defaultShell: null, shellMode: "non_login" },
+				sessionFile: join(root, "session.json"),
+				disposableDirs: options.disposableDirs ?? [],
+				cleanupArgs: null,
+			}),
+			paneLaunch: () => ({ env: {}, line: options.line === undefined ? "" : options.line }),
+			detach: options.detach ?? (() => {}),
+			afterClientExit: () => {},
+		},
+	};
+}
+
 describe("private host startup cleanup", () => {
 	it("reaps a spawned server that never becomes ready before falling back", {
 		skip: process.platform === "win32",
@@ -480,15 +618,9 @@ describe("private host startup cleanup", () => {
 		const pidFile = join(scratch, "server.pid");
 		const layoutRoot = join(scratch, "layout");
 		const socketPath = join(tmpdir(), "start.sock");
-		const program = join(scratch, "host.mjs");
-		writeFileSync(
-			program,
-			`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nwriteFileSync(${JSON.stringify(socketPath)}, "");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
-		);
-		writeFileSync(
+		writeNodeProgram(
 			binary,
-			`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
-			{ mode: 0o755 },
+			`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nwriteFileSync(${JSON.stringify(socketPath)}, "");\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
 		);
 		t.after(() => {
 			if (existsSync(pidFile)) {
@@ -500,29 +632,14 @@ describe("private host startup cleanup", () => {
 			rmSync(scratch, { recursive: true, force: true });
 			rmSync(socketPath, { force: true });
 		});
-		const result = await launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: null,
-			nested: false,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform: {
-				hostLayout: () => ({
-					socketPath,
-					herdrArgs: [],
-					hostEnv: {},
-					configPath: join(layoutRoot, "config.toml"),
-					shell: { defaultShell: null, shellMode: "non_login" },
-					sessionFile: join(layoutRoot, "session.json"),
-					disposableDirs: [layoutRoot],
-					cleanupArgs: null,
-				}),
-				paneLaunch: () => ({ env: {}, line: "" }),
-				detach: () => undefined,
-				afterClientExit: () => undefined,
-			},
-		});
+		const result = await launchWorkspace(
+			hostOptions(scratch, socketPath, binary, {
+				version: null,
+				layoutRoot,
+				hostEnv: {},
+				disposableDirs: [layoutRoot],
+			}),
+		);
 		equal(result.status, "fallback");
 		const pid = Number(readFileSync(pidFile, "utf8"));
 		let alive = true;
@@ -550,11 +667,11 @@ describe("private host second terminal", () => {
 				const request = JSON.parse(chunk.toString().trim());
 				methods.push(request.method);
 				let result: unknown = {};
-				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
+				if (request.method === "ping") result = ping;
 				if (request.method === "workspace.list") result = { workspaces: [{ workspace_id: "w1" }] };
 				if (request.method === "pane.list") {
 					const tokens = { pancode_workspace: "00000000-0000-0000-0000-000000000000", pancode_launcher: holder };
-					result = { panes: [{ pane_id: "w1:p1", tab_id: "t1", workspace_id: "w1", cwd: scratch, tokens }] };
+					result = { panes: [fakePane(scratch, "w1", tokens)] };
 				}
 				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
 			});
@@ -565,29 +682,7 @@ describe("private host second terminal", () => {
 			rmSync(scratch, { recursive: true, force: true });
 		});
 		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-		const result = await launchWorkspace({
-			herdrPath: join(scratch, "never-run"),
-			herdrVersion: "fixture",
-			nested: false,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform: {
-				hostLayout: () => ({
-					socketPath,
-					herdrArgs: [],
-					hostEnv: { HERDR_SOCKET_PATH: socketPath },
-					configPath: join(scratch, "config.toml"),
-					shell: { defaultShell: null, shellMode: "non_login" },
-					sessionFile: join(scratch, "session.json"),
-					disposableDirs: [],
-					cleanupArgs: null,
-				}),
-				paneLaunch: () => ({ env: {}, line: "" }),
-				detach: () => undefined,
-				afterClientExit: () => undefined,
-			},
-		});
+		const result = await launchWorkspace(hostOptions(scratch, socketPath, join(scratch, "never-run")));
 		equal(result.status, "fallback");
 		if (result.status === "fallback") match(result.reason, new RegExp(`another terminal, pid ${process.ppid}`));
 		for (const joins of ["pane.report_metadata", "workspace.focus", "workspace.create"])
@@ -610,9 +705,8 @@ describe("private host attached-client shutdown", () => {
 			const scratch = mkdtempSync(join(tmpdir(), "host-clients-"));
 			const socketPath = join(tmpdir(), `${SESSION}.sock`);
 			const binary = join(scratch, "client");
-			const program = join(scratch, "client.mjs");
-			writeFileSync(
-				program,
+			writeNodeProgram(
+				binary,
 				[
 					'import { createConnection } from "node:net";',
 					'if (process.argv[2] === "pane") process.exit(0);',
@@ -623,142 +717,71 @@ describe("private host attached-client shutdown", () => {
 					'process.on("SIGHUP", () => setTimeout(() => { socket.end(); process.exit(0); }, Number(process.env.DETACH_DELAY ?? 0)));',
 				].join("\n"),
 			);
-			writeFileSync(
-				binary,
-				`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
-				{ mode: 0o755 },
-			);
-			const connections = new Set<Socket>();
-			const attached = new Set<Socket>();
-			const pids = new Set<number>();
-			const methods: string[] = [];
 			const detaches: Array<{ delay: number; marked: boolean }> = [];
 			let replacements = 0;
 			let stopped = false;
 			let workspace = false;
 			const other = scenario === "another workspace";
 			let nonce = "";
-			const pane = () => ({
-				pane_id: "w1:p1",
-				tab_id: "t1",
-				workspace_id: "w1",
-				cwd: scratch,
-				tokens: { pancode_workspace: nonce },
-			});
-			const server = createServer((socket) => {
-				connections.add(socket);
-				socket.on("close", () => {
-					connections.delete(socket);
-					attached.delete(socket);
-				});
-				let pending = "";
-				socket.on("data", (chunk) => {
-					pending += chunk.toString();
-					if (!pending.includes("\n")) return;
-					const request = JSON.parse(pending.trim());
-					if (request.method === "test.attach") {
-						attached.add(socket);
-						pids.add(request.params.pid);
-						return;
-					}
-					methods.push(request.method);
-					let result: unknown = {};
-					if (request.method === "ping") result = { version: "fixture", protocol: 21 };
-					if (request.method === "workspace.list") {
-						result = {
-							workspaces: [...(workspace ? [{ workspace_id: "w1" }] : []), ...(other ? [{ workspace_id: "other" }] : [])],
-						};
-					}
-					if (request.method === "pane.list") result = { panes: request.params.workspace_id === "w1" ? [pane()] : [] };
-					if (request.method === "workspace.create") {
-						workspace = true;
-						result = { workspace: { workspace_id: "w1" }, root_pane: pane() };
-					}
-					if (request.method === "pane.report_metadata") nonce = request.params.tokens.pancode_workspace;
-					if (request.method === "workspace.close") {
-						workspace = false;
-						if (!other && attached.size > 0) {
-							replacements += 1;
-							workspace = true;
-							nonce = "replacement";
-						}
-					}
-					socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-					if (request.method === "server.stop") {
-						stopped = true;
-						workspace = false;
-						server.close();
-						for (const connection of attached) connection.end();
-					}
-				});
-			});
-			const launches: Array<ReturnType<typeof launchWorkspace>> = [];
-			t.after(async () => {
-				for (const pid of pids) {
-					try {
-						process.kill(pid, "SIGKILL");
-					} catch {}
+			const pane = () => fakePane(scratch, "w1", { pancode_workspace: nonce });
+			const { server, attached, methods, listen, launch } = attachedHost(t, scratch, socketPath, (request, reply) => {
+				let result: unknown = {};
+				if (request.method === "ping") result = ping;
+				if (request.method === "workspace.list") {
+					result = {
+						workspaces: [...(workspace ? [{ workspace_id: "w1" }] : []), ...(other ? [{ workspace_id: "other" }] : [])],
+					};
 				}
-				for (const socket of connections) socket.destroy();
-				if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
-				await Promise.allSettled(launches);
-				rmSync(socketPath, { force: true });
-				rmSync(scratch, { recursive: true, force: true });
+				if (request.method === "pane.list") result = { panes: request.params.workspace_id === "w1" ? [pane()] : [] };
+				if (request.method === "workspace.create") {
+					workspace = true;
+					result = { workspace: { workspace_id: "w1" }, root_pane: pane() };
+				}
+				if (request.method === "pane.report_metadata") nonce = request.params.tokens.pancode_workspace;
+				if (request.method === "workspace.close") {
+					workspace = false;
+					if (!other && attached.size > 0) {
+						replacements += 1;
+						workspace = true;
+						nonce = "replacement";
+					}
+				}
+				reply(result);
+				if (request.method === "server.stop") {
+					stopped = true;
+					workspace = false;
+					server.close();
+					for (const connection of attached) connection.end();
+				}
 			});
-			await new Promise<void>((resolve, reject) => {
-				server.once("error", reject);
-				server.listen(socketPath, resolve);
-			});
+			await listen();
 			const sshHangup = scenario === "ssh terminal hangup";
-			const base = {
-				herdrPath: binary,
-				herdrVersion: "fixture",
-				nested: false,
-				...(sshHangup ? { ssh: true } : {}),
-				outputStyle: "standard" as const,
-				cwd: scratch,
-				pancodeArgv: ["unused"],
-			};
-			const host = (delay: number) => ({
-				...base,
-				platform: {
-					hostLayout: () => ({
-						socketPath,
-						herdrArgs: [],
-						hostEnv: { HERDR_SOCKET_PATH: socketPath, DETACH_DELAY: String(delay) },
-						configPath: join(scratch, "config.toml"),
-						shell: { defaultShell: null, shellMode: "non_login" as const },
-						sessionFile: join(scratch, "session.json"),
-						disposableDirs: [],
-						cleanupArgs: null,
-					}),
-					paneLaunch: () => ({ env: {}, line: "" }),
-					detach: (child: import("node:child_process").ChildProcess) => {
+			const host = (delay: number) =>
+				hostOptions(scratch, socketPath, binary, {
+					ssh: sshHangup,
+					hostEnv: { HERDR_SOCKET_PATH: socketPath, DETACH_DELAY: String(delay) },
+					detach(child) {
 						detaches.push({ delay, marked: existsSync(exitMarkerPath(socketPath, "w1:p1")) });
 						child.kill("SIGHUP");
 					},
-					afterClientExit: () => undefined,
-				},
-			});
+				});
 			const waitForClients = async (count: number): Promise<void> => {
 				for (let attempt = 0; attempt < 400 && attached.size !== count; attempt++) await sleep(25);
 				equal(attached.size, count, "fixture clients did not attach");
 			};
-			const before = new Set(process.listeners("SIGTERM"));
-			const beforeHangup = new Set(process.listeners("SIGHUP"));
-			const creator = launchWorkspace(host(0));
-			launches.push(creator);
+			const creatorTerm = addedSignalHandler("SIGTERM");
+			const creatorHup = addedSignalHandler("SIGHUP");
+			const creator = launch(host(0));
 			await waitForClients(1);
-			const terminate = process.listeners("SIGTERM").find((handler) => !before.has(handler));
+			const terminate = creatorTerm();
 			ok(terminate);
-			const hangup = process.listeners("SIGHUP").find((handler) => !beforeHangup.has(handler));
+			const hangup = creatorHup();
 			ok(hangup, "a closed terminal must end the launch, not orphan its host");
-			const beforeFollower = new Set(process.listeners("SIGTERM"));
-			const follower = launchWorkspace(host(1_200));
-			launches.push(follower);
+			const followerTerm = addedSignalHandler("SIGTERM");
+			const follower = launch(host(1_200));
 			await waitForClients(2);
 			if (scenario === "reused workspace") nonce = "00000000-0000-0000-0000-000000000000";
-			const terminateFollower = process.listeners("SIGTERM").find((handler) => !beforeFollower.has(handler));
+			const terminateFollower = followerTerm();
 			ok(terminateFollower);
 			const reattached = scenario === "reattached launcher";
 			const hungUp = scenario === "terminal hangup" || sshHangup;
@@ -791,9 +814,8 @@ describe("private host attached-client shutdown", () => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-ssh-rejoin-"));
 		const socketPath = join(tmpdir(), `${SESSION}.sock`);
 		const binary = join(scratch, "client");
-		const program = join(scratch, "client.mjs");
-		writeFileSync(
-			program,
+		writeNodeProgram(
+			binary,
 			[
 				'import { createConnection } from "node:net";',
 				'if (process.argv[2] === "pane") process.exit(0);',
@@ -803,26 +825,17 @@ describe("private host attached-client shutdown", () => {
 				'process.on("SIGHUP", () => { socket.end(); process.exit(0); });',
 			].join("\n"),
 		);
-		writeFileSync(
-			binary,
-			`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
-			{ mode: 0o755 },
-		);
 		let workspace = true;
 		let tokens: Record<string, string> = { pancode_workspace: "00000000-0000-0000-0000-000000000000" };
 		let stopped = false;
 		let hostedExitedBeforeStop = false;
 		let hostedRef: ReturnType<typeof spawn> | null = null;
 		const server = createServer((socket) => {
-			let pending = "";
-			socket.on("data", (chunk) => {
-				pending += chunk.toString();
-				if (!pending.includes("\n")) return;
-				const request = JSON.parse(pending.trim());
+			onRequest(socket, (request) => {
 				if (request.method === "test.attach") return;
 				let result: unknown = {};
-				const pane = () => ({ pane_id: "w1:p1", tab_id: "t1", workspace_id: "w1", cwd: scratch, tokens: { ...tokens } });
-				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
+				const pane = () => fakePane(scratch, "w1", { ...tokens });
+				if (request.method === "ping") result = ping;
 				if (request.method === "workspace.list") result = { workspaces: workspace ? [{ workspace_id: "w1" }] : [] };
 				if (request.method === "pane.list") result = { panes: workspace ? [pane()] : [] };
 				if (request.method === "workspace.create") {
@@ -852,61 +865,36 @@ describe("private host attached-client shutdown", () => {
 			rmSync(scratch, { recursive: true, force: true });
 		});
 		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-		const platform = {
-			hostLayout: () => ({
-				socketPath,
-				herdrArgs: [],
-				hostEnv: { HERDR_SOCKET_PATH: socketPath },
-				configPath: join(scratch, "config.toml"),
-				shell: { defaultShell: null, shellMode: "non_login" as const },
-				sessionFile: join(scratch, "session.json"),
-				disposableDirs: [],
-				cleanupArgs: null,
-			}),
-			paneLaunch: () => ({ env: {}, line: "" }),
-			detach: (child: import("node:child_process").ChildProcess) => child.kill("SIGHUP"),
-			afterClientExit: () => undefined,
+		const opts = (ssh = false) =>
+			hostOptions(scratch, socketPath, binary, { ssh, detach: (child) => child.kill("SIGHUP") });
+
+		const signalChild = async (signal: "SIGHUP" | "SIGTERM", exitCode: number | null) => {
+			const handler = exitCode === null ? "() => {}" : `() => process.exit(${exitCode})`;
+			const child = spawn(process.execPath, ["-e", `process.on("${signal}", ${handler}); setInterval(() => {}, 1000);`], {
+				stdio: "ignore",
+			});
+			spawned.push(child);
+			await sleep(100);
+			return child;
 		};
-		const opts = (ssh = false) => ({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			...(ssh ? { ssh: true } : {}),
-			outputStyle: "standard" as const,
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform,
-		});
 
 		// 1. A local launch must NOT hijack an SSH-held session.
-		const holder = spawn(
-			process.execPath,
-			["-e", 'process.on("SIGHUP", () => process.exit(129)); setInterval(() => {}, 1000);'],
-			{
-				stdio: "ignore",
-			},
-		);
-		spawned.push(holder);
-		await sleep(100);
+		const holder = await signalChild("SIGHUP", 129);
 		tokens.pancode_launcher = `${holder.pid}:${processBirthToken(holder.pid) ?? ""}:ssh`;
 		equal((await launchWorkspace(opts(false))).status, "fallback");
 		equal(holder.exitCode, null, "local launch must not signal an SSH holder");
 
 		// 2. An SSH relaunch detaches the live SSH holder via SIGHUP and rejoins.
-		const beforeHup = new Set(process.listeners("SIGHUP"));
+		const rejoinHup = addedSignalHandler("SIGHUP");
 		const rejoin = launchWorkspace(opts(true));
 		equal(await new Promise((resolve) => holder.once("exit", resolve)), 129);
-		while (!process.listeners("SIGHUP").some((handler) => !beforeHup.has(handler))) await sleep(20);
-		process.listeners("SIGHUP").find((handler) => !beforeHup.has(handler))?.("SIGHUP");
+		while (!rejoinHup()) await sleep(20);
+		rejoinHup()?.("SIGHUP");
 		equal((await rejoin).status, "closed");
 		equal(stopped, false);
 
 		// 3. A stuck SSH holder that ignores SIGHUP refuses clearly with kill -HUP.
-		const stuck = spawn(process.execPath, ["-e", 'process.on("SIGHUP", () => {}); setInterval(() => {}, 1000);'], {
-			stdio: "ignore",
-		});
-		spawned.push(stuck);
-		await sleep(100);
+		const stuck = await signalChild("SIGHUP", null);
 		tokens.pancode_launcher = `${stuck.pid}:${processBirthToken(stuck.pid) ?? ""}:ssh`;
 		const refused = await launchWorkspace(opts(true));
 		equal(refused.status, "refused");
@@ -915,20 +903,12 @@ describe("private host attached-client shutdown", () => {
 		// 4. Ending a created session (SIGTERM) stops the hosted PanCode PID before server.stop.
 		workspace = false;
 		tokens = {};
-		hostedRef = spawn(
-			process.execPath,
-			["-e", 'process.on("SIGTERM", () => process.exit(143)); setInterval(() => {}, 1000);'],
-			{
-				stdio: "ignore",
-			},
-		);
-		spawned.push(hostedRef);
-		await sleep(100);
+		hostedRef = await signalChild("SIGTERM", 143);
 		writeFileSync(`${workspacePidStem(socketPath)}w1_p1`, `${hostedRef.pid}:${processBirthToken(hostedRef.pid) ?? ""}`);
-		const beforeTerm = new Set(process.listeners("SIGTERM"));
+		const launcherTerm = addedSignalHandler("SIGTERM");
 		const endRun = launchWorkspace(opts(false));
-		while (!process.listeners("SIGTERM").some((handler) => !beforeTerm.has(handler))) await sleep(20);
-		process.listeners("SIGTERM").find((handler) => !beforeTerm.has(handler))?.("SIGTERM");
+		while (!launcherTerm()) await sleep(20);
+		launcherTerm()?.("SIGTERM");
 		await endRun;
 		equal(stopped, true);
 		equal(hostedExitedBeforeStop, true, "hosted PanCode must be stopped before server.stop");
@@ -942,9 +922,8 @@ describe("private host after the PanCode pane's shell exits", () => {
 		const scratch = mkdtempSync(join(tmpdir(), "host-replaced-"));
 		const socketPath = join(tmpdir(), `${SESSION}.sock`);
 		const binary = join(scratch, "client");
-		const program = join(scratch, "client.mjs");
-		writeFileSync(
-			program,
+		writeNodeProgram(
+			binary,
 			[
 				'import { createConnection } from "node:net";',
 				"const socket = createConnection(process.env.HERDR_SOCKET_PATH);",
@@ -954,96 +933,31 @@ describe("private host after the PanCode pane's shell exits", () => {
 				'process.on("SIGHUP", () => { socket.end(); process.exit(0); });',
 			].join("\n"),
 		);
-		writeFileSync(
-			binary,
-			`#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${program.replaceAll("'", "'\\''")}' "$@"\n`,
-			{ mode: 0o755 },
-		);
-		const pids = new Set<number>();
-		const methods: string[] = [];
 		let nonce = "";
 		// The PanCode pane, until the operator ends its shell and herdr puts an untagged shell workspace in its place.
 		let workspaces: Array<{ id: string; tokens: () => Record<string, string> }> = [];
-		let attached = false;
-		const server = createServer((socket) => {
-			let pending = "";
-			socket.on("data", (chunk) => {
-				pending += chunk.toString();
-				if (!pending.includes("\n")) return;
-				const request = JSON.parse(pending.trim());
-				if (request.method === "test.attach") {
-					pids.add(request.params.pid);
-					attached = true;
-					return;
-				}
-				methods.push(request.method);
-				const pane = (id: string, tokens: Record<string, string>) => ({
-					pane_id: `${id}:p1`,
-					tab_id: "t1",
-					workspace_id: id,
-					cwd: scratch,
-					tokens,
-				});
-				let result: unknown = {};
-				if (request.method === "ping") result = { version: "fixture", protocol: 21 };
-				if (request.method === "workspace.list") result = { workspaces: workspaces.map((w) => ({ workspace_id: w.id })) };
-				if (request.method === "pane.list") {
-					const found = workspaces.find((w) => w.id === request.params.workspace_id);
-					result = { panes: found ? [pane(found.id, found.tokens())] : [] };
-				}
-				if (request.method === "workspace.create") {
-					workspaces = [{ id: "w1", tokens: () => ({ pancode_workspace: nonce }) }];
-					result = { workspace: { workspace_id: "w1" }, root_pane: pane("w1", {}) };
-				}
-				if (request.method === "pane.report_metadata") nonce = request.params.tokens.pancode_workspace;
-				socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
-				if (request.method === "server.stop") server.close();
-			});
-		});
-		const launches: Array<ReturnType<typeof launchWorkspace>> = [];
-		t.after(async () => {
-			for (const pid of pids) {
-				try {
-					process.kill(pid, "SIGKILL");
-				} catch {}
+		const host = attachedHost(t, scratch, socketPath, (request, reply) => {
+			let result: unknown = {};
+			if (request.method === "ping") result = ping;
+			if (request.method === "workspace.list") result = { workspaces: workspaces.map((w) => ({ workspace_id: w.id })) };
+			if (request.method === "pane.list") {
+				const found = workspaces.find((w) => w.id === request.params.workspace_id);
+				result = { panes: found ? [fakePane(scratch, found.id, found.tokens())] : [] };
 			}
-			if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
-			await Promise.allSettled(launches);
-			rmSync(socketPath, { force: true });
-			rmSync(scratch, { recursive: true, force: true });
+			if (request.method === "workspace.create") {
+				workspaces = [{ id: "w1", tokens: () => ({ pancode_workspace: nonce }) }];
+				result = { workspace: { workspace_id: "w1" }, root_pane: fakePane(scratch, "w1", {}) };
+			}
+			if (request.method === "pane.report_metadata") nonce = request.params.tokens.pancode_workspace;
+			reply(result);
+			if (request.method === "server.stop") host.server.close();
 		});
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(socketPath, resolve);
-		});
-		const launch = launchWorkspace({
-			herdrPath: binary,
-			herdrVersion: "fixture",
-			nested: false,
-			outputStyle: "standard",
-			cwd: scratch,
-			pancodeArgv: ["unused"],
-			platform: {
-				hostLayout: () => ({
-					socketPath,
-					herdrArgs: [],
-					hostEnv: { HERDR_SOCKET_PATH: socketPath },
-					configPath: join(scratch, "config.toml"),
-					shell: { defaultShell: null, shellMode: "non_login" },
-					sessionFile: join(scratch, "session.json"),
-					disposableDirs: [],
-					cleanupArgs: null,
-				}),
-				paneLaunch: () => ({ env: {}, line: null }),
-				detach: (child) => {
-					child.kill("SIGHUP");
-				},
-				afterClientExit: () => undefined,
-			},
-		});
-		launches.push(launch);
-		for (let attempt = 0; attempt < 400 && !attached; attempt++) await sleep(25);
-		ok(attached, "fixture client did not attach");
+		await host.listen();
+		const launch = host.launch(
+			hostOptions(scratch, socketPath, binary, { line: null, detach: (child) => child.kill("SIGHUP") }),
+		);
+		for (let attempt = 0; attempt < 400 && !host.sawClient(); attempt++) await sleep(25);
+		ok(host.sawClient(), "fixture client did not attach");
 		// PanCode was killed without its marker and the operator typed `exit` at the pane's shell.
 		workspaces = [{ id: "w2", tokens: () => ({}) }];
 		const result = await launch;
@@ -1052,8 +966,8 @@ describe("private host after the PanCode pane's shell exits", () => {
 			equal(result.exitCode, 0);
 			equal(result.workspaceLeftRunning, false);
 		}
-		ok(methods.includes("server.stop"), "the replacement workspace must not keep the host running");
-		equal(methods.includes("workspace.close"), false);
+		ok(host.methods.includes("server.stop"), "the replacement workspace must not keep the host running");
+		equal(host.methods.includes("workspace.close"), false);
 	});
 });
 
@@ -1083,8 +997,7 @@ describe("managed herdr config", () => {
 	});
 
 	it("re-renders for a new style keeping the launch's nesting, and refuses to guess without it", (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-host-config-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-host-config-");
 		const configPath = join(scratch, "herdr", "config.toml");
 		equal(rerenderWorkspaceConfig(configPath, shell, "detailed"), false);
 		writeWorkspaceConfig(configPath, { shell, nested: true, outputStyle: "compact" });
@@ -1354,8 +1267,7 @@ describe("toolchain mirror", () => {
 	});
 
 	it("installs tools whose same-named LICENSE files differ from one mirror and never reads a flat mirror", async (t) => {
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-toolchain-mirror-"));
-		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const scratch = scratchDir(t, "pancode-toolchain-mirror-");
 		const fixture = (id: string, version: string) => {
 			const program = `${id} program`;
 			const license = `${id} license text`;

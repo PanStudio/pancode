@@ -31,6 +31,7 @@ import type { CallEconomics, EconomyGroup } from "../../src/core/telemetry/econo
 import { callEconomicsOf } from "../../src/core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
+import type { JournalEventName, JournalPayload } from "../../src/core/telemetry/events.js";
 import type { FactSum } from "../../src/core/telemetry/fact.js";
 import { settingsFingerprintCommitment } from "../../src/core/telemetry/host-schemas.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
@@ -69,15 +70,24 @@ import {
 	unparsableRefs,
 	verdictsWithoutTokens,
 } from "../harness/telemetry-lies.js";
-import { goldenTelemetryRecords, telemetryCall } from "../harness/telemetry-view.js";
+import { goldenTelemetryRecords, type TelemetryCallOptions, telemetryCall } from "../harness/telemetry-view.js";
 
-const imported = { records: goldenTelemetryRecords() };
-const source: SessionSource = {
-	sessionId: "golden-p0",
-	journal: { present: true, records: imported.records, modes: ["standard"], skipped: 0, damaged: 0 },
-	runs: new Map(),
-	parent: null,
-};
+const mainContext = (sessionId: string) => ({ sessionId, agent: { role: "main" as const, id: sessionId } });
+
+function journal(records: readonly TelemetryRecord[]): SessionSource["journal"] {
+	return { present: true, records, modes: ["standard"], skipped: 0, damaged: 0 };
+}
+
+function sessionOf(
+	sessionId: string,
+	records: readonly TelemetryRecord[],
+	options: Partial<Pick<SessionSource, "runs" | "parent" | "accountQuota">> = {},
+): SessionSource {
+	return { sessionId, journal: journal(records), runs: new Map(), parent: null, ...options };
+}
+
+const golden = goldenTelemetryRecords();
+const source = sessionOf("golden-p0", golden);
 const now = { now: new Date("2026-10-30T00:00:00.000Z") };
 const dtos: Array<[string, TSchema, unknown]> = [
 	["session", SessionTelemetrySchema, sessionTelemetry(source, now)],
@@ -89,6 +99,10 @@ const dtos: Array<[string, TSchema, unknown]> = [
 	["timeline", TimelineSchema, timeline(source, null, now)],
 	["why-stopped", WhyStoppedSchema, whyStopped(source, now)],
 ];
+
+function assertSchema(schema: TSchema, dto: unknown, name = "DTO") {
+	ok(Value.Check(schema, dto), `${name}: ${[...Value.Errors(schema, dto)][0]?.message}`);
+}
 
 const all = dtos.flatMap(([, , dto]) => quantitiesOf(dto));
 
@@ -112,8 +126,8 @@ test("model and target rows split a worker's actual routes, including token fiel
 	].map((record) => ({ ...record, ctx: { ...record.ctx, runId } }) as TelemetryRecord);
 	const recorded: SessionSource = {
 		...source,
-		journal: { ...source.journal, records: [] },
-		runs: new Map([[runId, { ...source.journal, records: worker }]]),
+		journal: journal([]),
+		runs: new Map([[runId, journal(worker)]]),
 	};
 	for (const by of ["model", "connection"] as const) {
 		const report = costReport(recorded, by, now);
@@ -139,7 +153,7 @@ test("model and target rows split a worker's actual routes, including token fiel
 		ctx: { sessionId: source.sessionId, runId: "main-run", agent: { role: "main", id: source.sessionId } },
 		data: { callIds },
 	} as unknown as TelemetryRecord;
-	const mainRun = withSettledCalls({ ...source.journal, records: [settledRun] }, { ...source.journal, records: main });
+	const mainRun = withSettledCalls(journal([settledRun]), journal(main));
 	for (const by of ["model", "role"] as const) {
 		const report = runCostReport("main-run", mainRun, by, now);
 		deepStrictEqual(
@@ -154,11 +168,7 @@ test("model and target rows split a worker's actual routes, including token fiel
 		strictEqual(report.total.tokens.display, "350");
 	}
 	const unpriced = telemetryCall("unknown-cache", { usage: { input: null, cacheRead: 100 }, usd: null });
-	const unknown = costReport(
-		{ ...source, sessionId: "unknown-cache", journal: { ...source.journal, records: unpriced } },
-		"model",
-		now,
-	).groups[0];
+	const unknown = costReport(sessionOf("unknown-cache", unpriced), "model", now).groups[0];
 	ok(unknown);
 	ok(/unknown/.test(unknown.cacheShare?.display ?? ""));
 	ok(/unknown|not measured/.test(unknown.usd.display));
@@ -201,11 +211,7 @@ test("operator metrics fold settlements once, keep blocked calls separate, and l
 		first.ctx,
 		{ t: "2026-10-30T00:00:05.000Z", mono: 0 },
 	);
-	const recorded: SessionSource = {
-		...source,
-		sessionId: "operator-metrics",
-		journal: { ...source.journal, records: [...calls, ...tools, ...tools.slice(0, 1), compact] },
-	};
+	const recorded: SessionSource = sessionOf("operator-metrics", [...calls, ...tools, ...tools.slice(0, 1), compact]);
 	const performance = sessionOperatorMetrics(recorded).performance;
 	strictEqual(performance.totals.toolCalls.display, "3");
 	strictEqual(performance.tools[0]?.success.display, "50.0%");
@@ -223,8 +229,7 @@ test("operator metrics fold settlements once, keep blocked calls separate, and l
 });
 
 test("every DTO matches its published schema", () => {
-	for (const [name, schema, dto] of dtos)
-		ok(Value.Check(schema, dto), `${name}: ${[...Value.Errors(schema, dto)][0]?.message}`);
+	for (const [name, schema, dto] of dtos) assertSchema(schema, dto, name);
 	ok(all.length > 100);
 });
 
@@ -283,13 +288,10 @@ test("L4, L6, L7, L8 and L10: every DTO's labels, booleans, prices, hashes and c
 	);
 });
 
-test("live equals CLI: the live model folds exactly the batches a cold read of the same journal holds (#434 §11)", {
-	timeout: 10_000,
-}, async () => {
-	const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-live-"));
+async function openSessionWriter(stateDir: string, sessionId: string) {
 	const writer = await openCallJournal({
-		directory: telemetrySessionDirectory(stateDir, "golden-p0"),
-		context: { sessionId: "golden-p0", agent: { role: "main", id: "golden-p0" } },
+		directory: telemetrySessionDirectory(stateDir, sessionId),
+		context: mainContext(sessionId),
 		writer: { pancodeVersion: "test", piVersion: "test" },
 	});
 	const write = async (records: readonly TelemetryRecord[]) => {
@@ -306,8 +308,16 @@ test("live equals CLI: the live model folds exactly the batches a cold read of t
 			);
 		await writer.flush();
 	};
-	const third = Math.ceil(imported.records.length / 3);
-	await write(imported.records.slice(0, third));
+	return { write, close: () => writer.close() };
+}
+
+test("live equals CLI: the live model folds exactly the batches a cold read of the same journal holds (#434 §11)", {
+	timeout: 10_000,
+}, async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-live-"));
+	const { write, close } = await openSessionWriter(stateDir, "golden-p0");
+	const third = Math.ceil(golden.length / 3);
+	await write(golden.slice(0, third));
 	const model = createLiveTelemetryModel({ stateDir: () => stateDir });
 	try {
 		model.bind("golden-p0");
@@ -318,9 +328,9 @@ test("live equals CLI: the live model folds exactly the batches a cold read of t
 		);
 		// Before the seed merges, live() is the hub-buffered view marked partial, never null.
 		strictEqual(model.live()?.session().journal.seeding, true);
-		await write(imported.records.slice(third, 2 * third));
+		await write(golden.slice(third, 2 * third));
 		await seeded;
-		await write(imported.records.slice(2 * third));
+		await write(golden.slice(2 * third));
 		const timeless = (dto: unknown) =>
 			JSON.parse(JSON.stringify(dto, (key, value: unknown) => (key === "generatedAt" ? undefined : value))) as unknown;
 		const equalsCold = (records: number) => {
@@ -339,14 +349,14 @@ test("live equals CLI: the live model folds exactly the batches a cold read of t
 			];
 			for (const [name, actual, expected] of pairs) deepStrictEqual(timeless(actual), timeless(expected), name);
 		};
-		equalsCold(imported.records.length);
+		equalsCold(golden.length);
 		// The live fold extends per batch: one record per batch, read between batches, with a later side call settling
 		// before the main call it overlapped, still folds to the cold read's exact sums and order (#434 §11).
 		const main = telemetryCall("golden-p0", { turnId: "turn-late", usage: { input: 7, output: null }, usd: 0.0137 });
 		const side = telemetryCall("golden-p0", { role: "memory", turnId: "turn-late", usd: 0.0021 });
 		// The main call's tool settles after it, so the call's tool time and round-trip facts move on a later batch.
-		const golden = main[1] as Extract<TelemetryRecord, { k: "call.settled" }>;
-		const settledMain: TelemetryRecord = { ...golden, data: { ...golden.data, stop: { reason: "toolUse" } } };
+		const settled = main[1] as Extract<TelemetryRecord, { k: "call.settled" }>;
+		const settledMain: TelemetryRecord = { ...settled, data: { ...settled.data, stop: { reason: "toolUse" } } };
 		main[1] = settledMain;
 		const tool = makeTelemetryRecord(
 			"tool.settled",
@@ -358,10 +368,10 @@ test("live equals CLI: the live model folds exactly the batches a cold read of t
 			await write([record as TelemetryRecord]);
 			model.live()?.cost("turn");
 		}
-		equalsCold(imported.records.length + 5);
+		equalsCold(golden.length + 5);
 	} finally {
 		model.stop();
-		await writer.close();
+		await close();
 	}
 });
 
@@ -370,12 +380,7 @@ for (const buffered of [true, false]) {
 		const sessionId = `overlap-${buffered}`;
 		const stateDir = mkdtempSync(join(tmpdir(), "pancode-telemetry-overlap-"));
 		const records = telemetryCall(sessionId, { usd: 0.25 });
-		const cold: SessionSource = {
-			sessionId,
-			journal: { present: true, records: records.slice(0, 1), modes: ["standard"], skipped: 0, damaged: 0 },
-			runs: new Map(),
-			parent: null,
-		};
+		const cold = sessionOf(sessionId, records.slice(0, 1));
 		let resolveSeed!: (source: SessionSource) => void;
 		const seed = new Promise<SessionSource>((resolve) => {
 			resolveSeed = resolve;
@@ -394,11 +399,7 @@ for (const buffered of [true, false]) {
 				loadRunTelemetrySourceAsync: async () => cold.journal,
 			}),
 		});
-		const writer = await openCallJournal({
-			directory: telemetrySessionDirectory(stateDir, sessionId),
-			context: { sessionId, agent: { role: "main", id: sessionId } },
-			writer: { pancodeVersion: "test", piVersion: "test" },
-		});
+		const { write, close } = await openSessionWriter(stateDir, sessionId);
 		try {
 			model.bind(sessionId);
 			const settled = model.settled();
@@ -408,18 +409,7 @@ for (const buffered of [true, false]) {
 				await settled;
 			}
 			// A cold read may see a complete-line prefix before the writer publishes the whole fsync'd batch.
-			for (const record of records)
-				ok(
-					writer.enqueue({
-						kind: record.k,
-						data: record.data,
-						ctx: record.ctx,
-						wallMs: Date.parse(record.t),
-						mono: record.mono,
-						recordId: record.id,
-					} as PendingTelemetry),
-				);
-			await writer.flush();
+			await write(records);
 			resolveSeed(cold);
 			await settled;
 			const live = model.live();
@@ -429,19 +419,14 @@ for (const buffered of [true, false]) {
 		} finally {
 			resolveSeed(cold);
 			model.stop();
-			await writer.close();
+			await close();
 		}
 	});
 }
 
 test("a long session keeps a bounded set of running turn selections, and a turn read again folds to its cold sums (#434 §11)", () => {
 	const sessionId = "many-turns";
-	const sourceOf = (records: readonly TelemetryRecord[]): SessionSource => ({
-		sessionId,
-		journal: { present: true, records, modes: ["standard"], skipped: 0, damaged: 0 },
-		runs: new Map(),
-		parent: null,
-	});
+	const sourceOf = (records: readonly TelemetryRecord[]) => sessionOf(sessionId, records);
 	const turns = 150;
 	const records = Array.from({ length: turns }, (_, turn) =>
 		telemetryCall(sessionId, { turnId: `turn-${turn}`, usage: { input: turn + 1, output: 2 }, usd: 0.001 * (turn + 1) }),
@@ -493,20 +478,17 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 	const turnEnd = makeTelemetryRecord(
 		"turn.settled",
 		{ stopReason: "stop", terminal: { cause: null, stage: "streaming", retries: 0, callIds: [] } },
-		{ sessionId: source.sessionId, agent: { role: "main", id: source.sessionId } },
+		mainContext(source.sessionId),
 		{ t: "2026-10-29T00:00:00.000Z", mono: 0 },
 	);
-	const ended = whyStopped({ ...source, journal: { ...source.journal, records: [...imported.records, turnEnd] } }, now);
+	const ended = whyStopped({ ...source, journal: journal([...golden, turnEnd]) }, now);
 	ok(ended.findings.includes("The last turn ended normally (stop)."), ended.findings.join("\n"));
 	// bt-session-res J1: a normal stop that answered nothing failed the run; why-stopped says so, never "normally".
 	const markupEnd = {
 		...turnEnd,
 		data: { ...turnEnd.data, terminal: { ...turnEnd.data.terminal, noAnswer: "tool_call_as_text" as const } },
 	} as TelemetryRecord;
-	const failed = whyStopped(
-		{ ...source, journal: { ...source.journal, records: [...imported.records, markupEnd] } },
-		{ ...now, alive: () => true },
-	);
+	const failed = whyStopped({ ...source, journal: journal([...golden, markupEnd]) }, { ...now, alive: () => true });
 	strictEqual(failed.lastTurn?.noAnswer, "tool_call_as_text");
 	ok(
 		failed.findings.includes(
@@ -517,71 +499,52 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 	ok(!failed.findings.some((line) => line.includes("ended normally")), failed.findings.join("\n"));
 	ok(Value.Check(WhyStoppedSchema, failed));
 	// cf1h-D3: the worker that turn dispatched settles in its own run journal; why-stopped names its stop too.
-	const turnCtx = {
-		sessionId: source.sessionId,
-		turnId: "turn-worker",
-		agent: { role: "main" as const, id: source.sessionId },
-	};
+	const turnCtx = { ...mainContext(source.sessionId), turnId: "turn-worker" };
 	const [workerStarted, workerSettled] = telemetryCall(source.sessionId, {
 		role: "worker",
 		at: "2026-10-28T00:00:01.000Z",
 	});
 	if (workerSettled?.k !== "call.settled" || !workerStarted) throw new Error("fixture call missing");
-	const workerCut = {
+	const workerCut: TelemetryRecord = {
 		...workerSettled,
 		data: { ...workerSettled.data, stop: { reason: "aborted", failure: "turn_timeout" } },
 	};
-	const withWorker = whyStopped(
-		{
-			...source,
-			journal: {
-				...source.journal,
-				records: [
-					...imported.records,
-					makeTelemetryRecord("run.linked", { runId: "run-cut" }, turnCtx, { t: "2026-10-28T00:00:00.000Z", mono: 0 }),
-					{ ...turnEnd, ctx: turnCtx },
-				],
-			},
-			runs: new Map([["run-cut", { ...source.journal, records: [workerStarted, workerCut as TelemetryRecord] }]]),
-		},
-		now,
+	const whyWithWorker = (runId: string, ...links: TelemetryRecord[]) =>
+		whyStopped(
+			sessionOf(source.sessionId, [...golden, ...links, { ...turnEnd, ctx: turnCtx }], {
+				runs: new Map([[runId, journal([workerStarted, workerCut])]]),
+			}),
+			now,
+		);
+	const withWorker = whyWithWorker(
+		"run-cut",
+		makeTelemetryRecord("run.linked", { runId: "run-cut" }, turnCtx, { t: "2026-10-28T00:00:00.000Z", mono: 0 }),
 	);
 	ok(withWorker.findings.includes("The last turn ended normally (stop)."), withWorker.findings.join("\n"));
 	ok(withWorker.findings.includes("Worker run run-cut stopped: turn_timeout."), withWorker.findings.join("\n"));
 	// D3-b: a real dispatch writes no run.linked. The parent's run.enqueued carries the turn, and the call.linked that
 	// links the worker's call carries the worker's context, which has no turn.
 	const workerCtx = { sessionId: source.sessionId, agent: { role: "worker" as const, id: "run-real" } };
-	const dispatched = whyStopped(
-		{
-			...source,
-			journal: {
-				...source.journal,
-				records: [
-					...imported.records,
-					makeTelemetryRecord(
-						"run.enqueued",
-						{
-							runId: "run-real",
-							agentId: "debugger",
-							requestOrigin: "agent",
-							connectionId: "fixture",
-							wireModelId: "fixture-model",
-							runtimeId: "fixture",
-							runtimeKind: "http",
-						},
-						turnCtx,
-						{ t: "2026-10-28T00:00:00.000Z", mono: 0 },
-					),
-					makeTelemetryRecord("call.linked", { runId: "run-real", callId: workerSettled.data.callId }, workerCtx, {
-						t: "2026-10-28T00:00:00.500Z",
-						mono: 0,
-					}),
-					{ ...turnEnd, ctx: turnCtx },
-				],
+	const dispatched = whyWithWorker(
+		"run-real",
+		makeTelemetryRecord(
+			"run.enqueued",
+			{
+				runId: "run-real",
+				agentId: "debugger",
+				requestOrigin: "agent",
+				connectionId: "fixture",
+				wireModelId: "fixture-model",
+				runtimeId: "fixture",
+				runtimeKind: "http",
 			},
-			runs: new Map([["run-real", { ...source.journal, records: [workerStarted, workerCut as TelemetryRecord] }]]),
-		},
-		now,
+			turnCtx,
+			{ t: "2026-10-28T00:00:00.000Z", mono: 0 },
+		),
+		makeTelemetryRecord("call.linked", { runId: "run-real", callId: workerSettled.data.callId }, workerCtx, {
+			t: "2026-10-28T00:00:00.500Z",
+			mono: 0,
+		}),
 	);
 	ok(dispatched.findings.includes("Worker run run-real stopped: turn_timeout."), dispatched.findings.join("\n"));
 	deepStrictEqual(dispatched.workerStops, [{ runId: "run-real", cause: "turn_timeout" }]);
@@ -600,13 +563,10 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 			stopReason: "aborted",
 			terminal: { cause: "shutdown", stage: "streaming", retries: 0, callIds: [cutSettled.data.callId] },
 		},
-		{ sessionId: source.sessionId, agent: { role: "main", id: source.sessionId } },
+		mainContext(source.sessionId),
 		{ t: "2026-10-29T00:00:02.000Z", mono: 0 },
 	);
-	const stopped = whyStopped(
-		{ ...source, journal: { ...source.journal, records: [...imported.records, cutStarted, cut, shutdownEnd] } },
-		now,
-	);
+	const stopped = whyStopped({ ...source, journal: journal([...golden, cutStarted, cut, shutdownEnd]) }, now);
 	ok(
 		stopped.findings.includes("The last turn stopped (aborted) on shutdown while streaming."),
 		stopped.findings.join("\n"),
@@ -620,14 +580,11 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 	const stalled = makeTelemetryRecord(
 		"step_pipeline.settled",
 		{ stepTool: "wtfp_step", template: "wtfp:advance", done: false, stoppedBy: "cap" },
-		{ sessionId: source.sessionId, agent: { role: "main", id: source.sessionId } },
+		mainContext(source.sessionId),
 		{ t: "2026-10-29T00:00:00.000Z", mono: 0 },
 	);
-	const capped = whyStopped(
-		{ ...source, journal: { ...source.journal, records: [...imported.records, turnEnd, stalled] } },
-		now,
-	);
-	ok(Value.Check(WhyStoppedSchema, capped), [...Value.Errors(WhyStoppedSchema, capped)][0]?.message);
+	const capped = whyStopped({ ...source, journal: journal([...golden, turnEnd, stalled]) }, now);
+	assertSchema(WhyStoppedSchema, capped);
 	strictEqual(capped.stepPipeline?.stoppedBy, "cap");
 	strictEqual(
 		capped.findings[1],
@@ -638,9 +595,19 @@ test("a session's lifetime tells a clean close, an open owner, an abnormal end a
 	ok(crashed.findings.includes("The session's process ended without closing it."));
 });
 
+function timelineEvents(sessionId: string, turnId?: string) {
+	const ctx = { ...mainContext(sessionId), ...(turnId ? { turnId } : {}) };
+	return <K extends JournalEventName>(
+		second: number,
+		kind: K,
+		data: JournalPayload<K>,
+		context: TelemetryRecord["ctx"] = ctx,
+	) =>
+		makeTelemetryRecord(kind, data, context, { t: `2026-10-30T00:00:${String(second).padStart(2, "0")}.000Z`, mono: 0 });
+}
+
 test("the timeline and why-stopped carry config, budget and quota records, spend marked as its calls were priced (#434 §8, §12.6)", () => {
-	const ctx = { sessionId: "timeline-records", agent: { role: "main" as const, id: "timeline-records" } };
-	const clock = (t: string) => ({ t, mono: 0 });
+	const event = timelineEvents("timeline-records");
 	const object = {
 		label: "resolvable" as const,
 		function: "sha256" as const,
@@ -651,38 +618,27 @@ test("the timeline and why-stopped carry config, budget and quota records, spend
 	const priced = telemetryCall("timeline-records", { at: "2026-10-30T00:00:01.000Z", usd: 4, pricedBy: "catalog" });
 	const unpriced = telemetryCall("timeline-records", { at: "2026-10-30T00:00:02.000Z", usd: null });
 	const records: TelemetryRecord[] = [
-		makeTelemetryRecord(
-			"config.snapshotted",
-			{ settings: object, settingsFingerprint: settingsFingerprintCommitment("f".repeat(64)) },
-			ctx,
-			clock("2026-10-30T00:00:00.000Z"),
-		),
+		event(0, "config.snapshotted", {
+			settings: object,
+			settingsFingerprint: settingsFingerprintCommitment("f".repeat(64)),
+		}),
 		...priced,
 		...unpriced,
-		makeTelemetryRecord(
-			"budget.crossed",
-			{ level: "at", spendUsd: 5, ceilingUsd: 5, contextTokens: 1200 },
-			ctx,
-			clock("2026-10-30T00:00:03.000Z"),
-		),
-		makeTelemetryRecord(
-			"budget.held",
-			{
-				level: "at",
-				spendUsd: 5,
-				ceilingUsd: 5,
-				outcome: "raised",
-				waitedMs: 1500,
-				raisedToUsd: 10,
-				raisedBy: "settings-ui",
-			},
-			ctx,
-			clock("2026-10-30T00:00:04.000Z"),
-		),
+		event(3, "budget.crossed", { level: "at", spendUsd: 5, ceilingUsd: 5, contextTokens: 1200 }),
+		event(4, "budget.held", {
+			level: "at",
+			spendUsd: 5,
+			ceilingUsd: 5,
+			outcome: "raised",
+			waitedMs: 1500,
+			raisedToUsd: 10,
+			raisedBy: "settings-ui",
+		}),
 	];
 	// A quota window belongs to the account, so the process journal keeps the reading the session reads (#434).
 	const accountQuota: TelemetryRecord[] = [
-		makeTelemetryRecord(
+		event(
+			5,
 			"quota.read",
 			{
 				provider: "codex",
@@ -697,17 +653,11 @@ test("the timeline and why-stopped carry config, budget and quota records, spend
 				overage: "unknown",
 			},
 			{ sessionId: null, processId: "prc_fixture", agent: { role: "main", id: "prc_fixture" } },
-			clock("2026-10-30T00:00:05.000Z"),
 		),
 	];
-	const recorded: SessionSource = {
-		...source,
-		sessionId: "timeline-records",
-		journal: { ...source.journal, records },
-		accountQuota,
-	};
+	const recorded: SessionSource = sessionOf("timeline-records", records, { accountQuota });
 	const dto = timeline(recorded, null, now);
-	ok(Value.Check(TimelineSchema, dto), [...Value.Errors(TimelineSchema, dto)][0]?.message);
+	assertSchema(TimelineSchema, dto);
 	deepStrictEqual(
 		dto.entries.filter((entry) => entry.kind !== "call").map((entry) => entry.kind),
 		["config", "budget", "budget", "quota"],
@@ -719,7 +669,7 @@ test("the timeline and why-stopped carry config, budget and quota records, spend
 	strictEqual(wait?.kind === "budget" ? wait.raisedBy : null, "settings-ui");
 	// why-stopped reads the same records: the crossing, the held request's release and the limited account (#434 §12.6).
 	const why = whyStopped(recorded, now);
-	ok(Value.Check(WhyStoppedSchema, why), [...Value.Errors(WhyStoppedSchema, why)][0]?.message);
+	assertSchema(WhyStoppedSchema, why);
 	deepStrictEqual(
 		why.budget.map((entry) => entry.event),
 		["crossing", "wait"],
@@ -736,31 +686,20 @@ test("the timeline and why-stopped carry config, budget and quota records, spend
 });
 
 test("why-stopped names a yolo halt still standing and the open decisions it left (ob-yolo D7)", () => {
-	const ctx = { sessionId: "yolo-records", agent: { role: "main" as const, id: "yolo-records" } };
-	const at = (t: string) => ({ t: `2026-10-30T00:00:0${t}.000Z`, mono: 0 });
+	const event = timelineEvents("yolo-records");
 	const usage = { toolCalls: 4, activeMs: 9000, tokens: 1200 };
 	const records: TelemetryRecord[] = [
-		makeTelemetryRecord(
-			"autonomy.entered",
-			{ confinement: "contained", capToolCalls: 4, capMinutes: 0, capTokens: 0 },
-			ctx,
-			at("0"),
-		),
-		makeTelemetryRecord("autonomy.cap_reached", { kind: "calls", limit: 2, ...usage, openDecisions: 0 }, ctx, at("1")),
-		makeTelemetryRecord("autonomy.resumed", { cleared: "calls" }, ctx, at("2")),
-		makeTelemetryRecord("autonomy.open_decision", { tool: "bash", kind: "operator-only", seq: 1 }, ctx, at("3")),
-		makeTelemetryRecord(
-			"autonomy.open_decision",
-			{ tool: "bash", kind: "judge-block", rule: "exfil", seq: 2 },
-			ctx,
-			at("4"),
-		),
-		makeTelemetryRecord("autonomy.open_decision", { tool: "write", kind: "judge-block", seq: 3 }, ctx, at("5")),
-		makeTelemetryRecord("autonomy.cap_reached", { kind: "judge", ...usage, openDecisions: 3 }, ctx, at("6")),
-		makeTelemetryRecord("autonomy.ended", { reason: "judge-streak", ...usage, openDecisions: 3 }, ctx, at("7")),
+		event(0, "autonomy.entered", { confinement: "contained", capToolCalls: 4, capMinutes: 0, capTokens: 0 }),
+		event(1, "autonomy.cap_reached", { kind: "calls", limit: 2, ...usage, openDecisions: 0 }),
+		event(2, "autonomy.resumed", { cleared: "calls" }),
+		event(3, "autonomy.open_decision", { tool: "bash", kind: "operator-only", seq: 1 }),
+		event(4, "autonomy.open_decision", { tool: "bash", kind: "judge-block", rule: "exfil", seq: 2 }),
+		event(5, "autonomy.open_decision", { tool: "write", kind: "judge-block", seq: 3 }),
+		event(6, "autonomy.cap_reached", { kind: "judge", ...usage, openDecisions: 3 }),
+		event(7, "autonomy.ended", { reason: "judge-streak", ...usage, openDecisions: 3 }),
 	];
-	const why = whyStopped({ ...source, sessionId: "yolo-records", journal: { ...source.journal, records } }, now);
-	ok(Value.Check(WhyStoppedSchema, why), [...Value.Errors(WhyStoppedSchema, why)][0]?.message);
+	const why = whyStopped(sessionOf("yolo-records", records), now);
+	assertSchema(WhyStoppedSchema, why);
 	deepStrictEqual(why.autonomy, {
 		halt: { at: "2026-10-30T00:00:06.000Z", kind: "judge" },
 		ended: { at: "2026-10-30T00:00:07.000Z", reason: "judge-streak" },
@@ -781,12 +720,7 @@ test("why-stopped names a yolo halt still standing and the open decisions it lef
 });
 
 test("the timeline carries tool, middleware, auth, prompt, context, System One and worker channel records (#434 §8)", () => {
-	const ctx = {
-		sessionId: "timeline-signals",
-		agent: { role: "main" as const, id: "timeline-signals" },
-		turnId: "turn-1",
-	};
-	const clock = (second: number) => ({ t: `2026-10-30T00:00:0${second}.000Z`, mono: 0 });
+	const event = timelineEvents("timeline-signals", "turn-1");
 	const structure = {
 		label: "resolvable" as const,
 		function: "sha256" as const,
@@ -795,100 +729,78 @@ test("the timeline carries tool, middleware, auth, prompt, context, System One a
 		id: `obj_${"b".repeat(64)}`,
 	};
 	const records: TelemetryRecord[] = [
-		makeTelemetryRecord(
-			"auth.refreshed",
-			{
-				provider: "openai-codex",
-				trigger: "expiry",
-				attempted: true,
-				outcome: "refreshed",
-				writerPid: 7,
-				durationMs: 210,
+		event(1, "auth.refreshed", {
+			provider: "openai-codex",
+			trigger: "expiry",
+			attempted: true,
+			outcome: "refreshed",
+			writerPid: 7,
+			durationMs: 210,
+		}),
+		event(2, "prompt.compiled", { structure, layoutVersion: 1, tokenEstimate: 9000, sections: 12 }),
+		event(3, "context.snapshotted", {
+			snapshotId: "snap-1",
+			providerId: "local",
+			runtimeId: "fixture",
+			modelId: "model",
+			splits: {},
+			categories: {
+				system: 1,
+				tools: 1,
+				agents: 0,
+				skills: 0,
+				memory: 0,
+				project: 0,
+				messages: 1,
+				reserve: 0,
+				free: 0,
+				streaming: 500,
 			},
-			ctx,
-			clock(1),
-		),
-		makeTelemetryRecord(
-			"prompt.compiled",
-			{ structure, layoutVersion: 1, tokenEstimate: 9000, sections: 12 },
-			ctx,
-			clock(2),
-		),
-		makeTelemetryRecord(
-			"context.snapshotted",
-			{
-				snapshotId: "snap-1",
-				providerId: "local",
-				runtimeId: "fixture",
-				modelId: "model",
-				splits: {},
-				categories: {
-					system: 1,
-					tools: 1,
-					agents: 0,
-					skills: 0,
-					memory: 0,
-					project: 0,
-					messages: 1,
-					reserve: 0,
-					free: 0,
-					streaming: 500,
-				},
-				window: { desired: 10_000, effective: 10_000, source: "catalog" },
-				source: "reconciled",
-				estimatedTokens: 900,
-				reconciledTokens: 1000,
-			},
-			ctx,
-			clock(3),
-		),
-		makeTelemetryRecord(
-			"system_one.decided",
-			{
-				point: "consult",
-				set: "consult-v1",
-				askId: "dc_1",
-				outcome: "timeout",
-				latencyMs: 900,
-				deadlineMs: 800,
-				asked: 2,
-				abstained: 2,
-				routes: [{ engine: "local", kind: "systemone", profile: "generic", outcome: "timeout", breaker: "opened" }],
-				callIds: [],
-			},
-			ctx,
-			clock(4),
-		),
-		makeTelemetryRecord(
-			"middleware.fired",
-			{ hook: "turn_start", phase: "sync", ruleId: "plan-request", effects: ["inject_reminder"], severity: "advisory" },
-			ctx,
-			clock(5),
-		),
-		makeTelemetryRecord(
+			window: { desired: 10_000, effective: 10_000, source: "catalog" },
+			source: "reconciled",
+			estimatedTokens: 900,
+			reconciledTokens: 1000,
+		}),
+		event(4, "system_one.decided", {
+			point: "consult",
+			set: "consult-v1",
+			askId: "dc_1",
+			outcome: "timeout",
+			latencyMs: 900,
+			deadlineMs: 800,
+			asked: 2,
+			abstained: 2,
+			routes: [{ engine: "local", kind: "systemone", profile: "generic", outcome: "timeout", breaker: "opened" }],
+			callIds: [],
+		}),
+		event(5, "middleware.fired", {
+			hook: "turn_start",
+			phase: "sync",
+			ruleId: "plan-request",
+			effects: ["inject_reminder"],
+			severity: "advisory",
+		}),
+		event(
+			6,
 			"tool.settled",
 			{ tool: "bash", outcome: "ok", durationMs: 1250, resultBytes: 512 },
-			{ ...ctx, toolCallId: "tc-1" },
-			clock(6),
+			{ ...mainContext("timeline-signals"), turnId: "turn-1", toolCallId: "tc-1" },
 		),
-		makeTelemetryRecord("run.linked", { runId: "run-signals" }, ctx, clock(7)),
+		event(7, "run.linked", { runId: "run-signals" }),
 	];
 	const run = [
-		makeTelemetryRecord(
+		event(
+			8,
 			"worker.channel_failed",
 			{ lane: "stdin", frameType: "steer", errno: "EPIPE", afterExit: true, failure: "write-failed" },
 			{ sessionId: "timeline-signals", runId: "run-signals", agent: { role: "worker", id: "run-signals" } },
-			clock(8),
 		),
 	];
-	const recorded: SessionSource = {
-		...source,
-		sessionId: "timeline-signals",
-		journal: { ...source.journal, records },
-		runs: new Map([["run-signals", { present: true, records: run, modes: ["standard"], skipped: 0, damaged: 0 }]]),
-	};
+	const recorded: SessionSource = sessionOf("timeline-signals", records, {
+		runs: new Map([["run-signals", journal(run)]]),
+	});
 	const dto = timeline(recorded, null, now);
-	ok(Value.Check(TimelineSchema, dto), [...Value.Errors(TimelineSchema, dto)][0]?.message);
+	assertSchema(TimelineSchema, dto);
 	deepStrictEqual(
 		dto.entries.map((entry) => entry.kind),
 		["auth", "prompt", "context", "system-one", "middleware", "tool", "run", "worker-channel"],
@@ -946,7 +858,7 @@ test("the main loop's time splits into harness, network, model and tools, and bo
 		...round("2026-10-30T00:00:01.000Z", ToolNames.Tasks, 5),
 		...round("2026-10-30T00:00:02.000Z", ToolNames.Bash, 1250),
 	];
-	const recorded: SessionSource = { ...source, sessionId: "overhead", journal: { ...source.journal, records } };
+	const recorded: SessionSource = sessionOf("overhead", records);
 	const overhead = sessionTelemetry(recorded, now).overhead;
 	ok(Value.Check(SessionTelemetrySchema, sessionTelemetry(recorded, now)));
 	strictEqual(overhead.harness.display, "60ms");
@@ -962,25 +874,13 @@ test("the main loop's time splits into harness, network, model and tools, and bo
 });
 
 test("a model's cost splits into the sessions' own calls and the worker runs, in a session and a repository window (#434 §11.3)", () => {
-	const journal = (records: readonly TelemetryRecord[]) => ({
-		present: true,
-		records,
-		modes: ["standard" as const],
-		skipped: 0,
-		damaged: 0,
-	});
 	const inRun = (runId: string, records: TelemetryRecord[]) =>
 		records.map((record) => ({ ...record, ctx: { ...record.ctx, runId } }) as TelemetryRecord);
 	const main = telemetryCall("split-session", { model: "shared", usd: 0.5 });
-	const ref = makeTelemetryRecord(
-		"run.linked",
-		{ runId: "run-owned" },
-		main[0]?.ctx ?? { sessionId: "split-session", agent: { role: "main", id: "split-session" } },
-		{
-			t: main[0]?.t ?? now.now.toISOString(),
-			mono: 0,
-		},
-	);
+	const ref = makeTelemetryRecord("run.linked", { runId: "run-owned" }, main[0]?.ctx ?? mainContext("split-session"), {
+		t: main[0]?.t ?? now.now.toISOString(),
+		mono: 0,
+	});
 	const session: SessionSource = {
 		...source,
 		sessionId: "split-session",
@@ -1003,7 +903,7 @@ test("a model's cost splits into the sessions' own calls and the worker runs, in
 	};
 	const usd = (quantity: { fact: unknown }) => (quantity.fact as FactSum).measured;
 	const check = (report: CostReportV1, own: number, runs: number, explainIn: Parameters<typeof explain>[1]) => {
-		ok(Value.Check(CostReportSchema, report), [...Value.Errors(CostReportSchema, report)][0]?.message);
+		assertSchema(CostReportSchema, report);
 		const [group] = report.groups;
 		strictEqual(report.groups.length, 1, "one model, whoever called it");
 		const audience = group?.audience;
@@ -1022,13 +922,6 @@ test("a model's cost splits into the sessions' own calls and the worker runs, in
 });
 
 test("economics fold once: unknown history survives, cuts reconcile, a run's aggregate never repeats its calls, a fee stands once per pool and period, and a share keeps no pool (token economy S10)", () => {
-	const journal = (records: readonly TelemetryRecord[]) => ({
-		present: true,
-		records,
-		modes: ["standard" as const],
-		skipped: 0,
-		damaged: 0,
-	});
 	const economics = (charge: number, kwh: number): CallEconomics => ({
 		additive: {
 			providerCharge: { currency: "USD", amount: { kind: "measured", value: charge, source: "provider" } },
@@ -1076,12 +969,7 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	const settledRun = (runId: string, at: string, callIds: string[], value: CallEconomics) => {
 		const unknown = { kind: "unknown", reason: "not-captured" } as const;
 		return {
-			...makeTelemetryRecord(
-				"run.linked",
-				{ runId },
-				{ sessionId: "economy", agent: { role: "main", id: "economy" } },
-				{ t: at, mono: 0 },
-			),
+			...makeTelemetryRecord("run.linked", { runId }, mainContext("economy"), { t: at, mono: 0 }),
 			k: "run.settled",
 			ctx: { sessionId: "economy", runId, agent: { role: "main", id: "economy" } },
 			data: {
@@ -1105,12 +993,10 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	// A call settled before economics were captured: unknown, never zero.
 	const beta = telemetryCall("economy", { model: "beta", at: "2026-10-06T10:00:00.000Z" });
 	const alphaCall = alpha.flatMap((record) => (record.k === "call.started" ? [record.data.callId] : []));
-	const link = makeTelemetryRecord(
-		"run.linked",
-		{ runId: "main-run" },
-		{ sessionId: "economy", agent: { role: "main", id: "economy" } },
-		{ t: "2026-10-05T10:00:01.000Z", mono: 0 },
-	);
+	const link = makeTelemetryRecord("run.linked", { runId: "main-run" }, mainContext("economy"), {
+		t: "2026-10-05T10:00:01.000Z",
+		mono: 0,
+	});
 	const session: SessionSource = {
 		...source,
 		sessionId: "economy",
@@ -1131,19 +1017,16 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 			],
 		]),
 	};
+	const pool = (amount: number, payer?: "personal" | "sponsor") => ({
+		scheme: "declared" as const,
+		...(payer ? { payer } : {}),
+		fee: { amount, currency: "USD", period: "month" as const },
+	});
 	const pools = {
-		"team-plan": {
-			scheme: "declared" as const,
-			payer: "personal" as const,
-			fee: { amount: 20, currency: "USD", period: "month" as const },
-		},
-		"idle-grant": {
-			scheme: "declared" as const,
-			payer: "sponsor" as const,
-			fee: { amount: 5, currency: "USD", period: "month" as const },
-		},
+		"team-plan": pool(20, "personal"),
+		"idle-grant": pool(5, "sponsor"),
 		// No payer declared: the fee may be the user's, so cash counts it unknown rather than leaving it out.
-		"open-plan": { scheme: "declared" as const, fee: { amount: 7, currency: "USD", period: "month" as const } },
+		"open-plan": pool(7),
 	};
 	const from = Date.parse("2026-10-01T00:00:00.000Z");
 	const to = Date.parse("2026-11-01T00:00:00.000Z") - 1;
@@ -1170,21 +1053,22 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	strictEqual(betaRow?.display.extra, "extra unknown");
 	strictEqual(betaRow?.display.apiEquivalent, "API equiv unknown");
 	for (const cut of ["role", "model", "connection", "pool"] as const) {
-		const rows: ReadonlyArray<EconomyGroup> = economy.groups[cut];
+		const acrossRows = (value: (row: EconomyGroup) => number): number =>
+			economy.groups[cut].reduce((n, row) => n + value(row), 0);
 		strictEqual(
-			rows.reduce((n, row) => n + row.contributions, 0),
+			acrossRows((row) => row.contributions),
 			total.contributions,
-			cut,
+			`${cut} contributions`,
 		);
 		strictEqual(
-			rows.reduce((n, row) => n + sum(row.marginalCharge).measured, 0),
+			acrossRows((row) => sum(row.marginalCharge).measured),
 			0.75,
-			cut,
+			`${cut} marginal charge`,
 		);
 		strictEqual(
-			rows.reduce((n, row) => n + row.energyKwh.estimated, 0),
+			acrossRows((row) => row.energyKwh.estimated),
 			0.75,
-			cut,
+			`${cut} energy`,
 		);
 	}
 	deepStrictEqual(
@@ -1249,58 +1133,49 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	deepStrictEqual(economyLines(unmeasured), ["economy: not measured"]);
 });
 
+function orderedCalls(sessionId: string) {
+	let second = 0;
+	return (options: TelemetryCallOptions) =>
+		telemetryCall(sessionId, {
+			...options,
+			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		});
+}
+
 test("a cache break re-prefills past the shared band, or an unknown amount on a missed cache, never a boundary loss (#423, #434 §13.2)", () => {
+	const nextCall = orderedCalls("cache-breaks");
 	// Attempts sort by start time, then attempt id; ids minted in one millisecond are random
 	// UUIDv7s, so each call gets its own start second to keep the journal order.
-	let second = 0;
 	const call = (
 		verdict: CallSettled["cache"]["verdict"],
 		rePrefilled: CallSettled["cache"]["rePrefilledTokens"],
 		cacheRead: number | null = 0,
 		timed?: { input: number; uncached: number },
 	) =>
-		telemetryCall("cache-breaks", {
-			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		nextCall({
 			usage: { cacheRead, ...(timed ? { input: timed.input } : {}) },
-		}).map((record) =>
-			record.k === "call.settled"
-				? ({
-						...record,
-						data: {
-							...record.data,
-							cache: {
-								...record.data.cache,
-								verdict,
-								rePrefilledTokens: rePrefilled,
-								...(timed ? { uncachedPrefillTokens: { kind: "measured", value: timed.uncached, source: "provider" } } : {}),
-							},
-						},
-					} as TelemetryRecord)
-				: record,
-		);
+			cache: {
+				verdict,
+				rePrefilledTokens: rePrefilled,
+				...(timed ? { uncachedPrefillTokens: { kind: "measured", value: timed.uncached, source: "provider" } } : {}),
+			},
+		});
 	const measured = (value: number) => ({ kind: "measured" as const, value, source: "local-count" as const });
 	const unknown = { kind: "unknown" as const, reason: "not-observed" as const };
 	const report = cacheReport(
-		{
-			...source,
-			sessionId: "cache-breaks",
-			journal: {
-				...source.journal,
-				records: [
-					// An ordinary tool-result append on a warm prefix.
-					...call("partial", measured(0)),
-					// What an append loses at the provider's 128-token boundaries, and a loss under a tenth of the prefix.
-					...call("partial", measured(849), 200_000),
-					...call("partial", measured(5_000), 100_000),
-					// A server whose usage omits its read, which read its prompt less the prefill its timings measured.
-					...call("partial", measured(5_000), null, { input: 100_000, uncached: 5_000 }),
-					...call("partial", measured(4_096)),
-					...call("partial", unknown),
-					...call("cold", unknown),
-					...call("hot", unknown),
-				],
-			},
-		},
+		sessionOf("cache-breaks", [
+			// An ordinary tool-result append on a warm prefix.
+			...call("partial", measured(0)),
+			// What an append loses at the provider's 128-token boundaries, and a loss under a tenth of the prefix.
+			...call("partial", measured(849), 200_000),
+			...call("partial", measured(5_000), 100_000),
+			// A server whose usage omits its read, which read its prompt less the prefill its timings measured.
+			...call("partial", measured(5_000), null, { input: 100_000, uncached: 5_000 }),
+			...call("partial", measured(4_096)),
+			...call("partial", unknown),
+			...call("cold", unknown),
+			...call("hot", unknown),
+		]),
 		now,
 	);
 	deepStrictEqual(
@@ -1314,27 +1189,19 @@ test("a cache break re-prefills past the shared band, or an unknown amount on a 
 });
 
 test("C-05: an omitted read leaves the cached share a lower bound, and whole-block reads learn the engine floor", () => {
-	let second = 0;
+	const nextCall = orderedCalls("cache-floor");
 	const call = (cacheRead: number | null, input: number, verdict: CallSettled["cache"]["verdict"]) =>
-		telemetryCall("cache-floor", {
-			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		nextCall({
 			usage: { cacheRead, input },
 			cache: { verdict, uncachedPrefillTokens: { kind: "unknown", reason: "not-observed" } },
 		});
 	const report = cacheReport(
-		{
-			...source,
-			sessionId: "cache-floor",
-			journal: {
-				...source.journal,
-				records: [
-					...call(null, 9_000, "unknown"),
-					...call(6_144, 2_600, "partial"),
-					...call(6_144, 2_700, "partial"),
-					...call(8_192, 2_100, "partial"),
-				],
-			},
-		},
+		sessionOf("cache-floor", [
+			...call(null, 9_000, "unknown"),
+			...call(6_144, 2_600, "partial"),
+			...call(6_144, 2_700, "partial"),
+			...call(8_192, 2_100, "partial"),
+		]),
 		now,
 	);
 	deepStrictEqual(
@@ -1350,18 +1217,13 @@ test("C-05: an omitted read leaves the cached share a lower bound, and whole-blo
 });
 
 test("a cause's re-prefill counts only its breaks, not the calls that fell short of the engine floor", () => {
-	let second = 0;
+	const nextCall = orderedCalls("cache-floor-cause");
 	const call = (cacheRead: number, input: number, verdict: CallSettled["cache"]["verdict"], rePrefilled: number) =>
-		telemetryCall("cache-floor-cause", {
-			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		nextCall({
 			usage: { cacheRead, input },
 			cache: { verdict, rePrefilledTokens: { kind: "measured", value: rePrefilled, source: "local-count" } },
 		});
-	const sourceOf = (records: readonly TelemetryRecord[]): SessionSource => ({
-		...source,
-		sessionId: "cache-floor-cause",
-		journal: { ...source.journal, records },
-	});
+	const sourceOf = (records: readonly TelemetryRecord[]) => sessionOf("cache-floor-cause", records);
 	// Whole 2,048-token blocks, each short by under two blocks: hot once three calls teach the engine floor, though
 	// each alone re-prefilled enough to be a break.
 	const early = [...call(6_144, 2_600, "partial", 2_600), ...call(6_144, 2_700, "partial", 2_700)];
@@ -1389,29 +1251,22 @@ test("a cause's re-prefill counts only its breaks, not the calls that fell short
 });
 
 test("a resumed request that departs from the last journaled one mid-transcript is a replay mismatch", () => {
-	let second = 0;
+	const nextCall = orderedCalls("cache-replay");
 	const d = (c: string) => c.repeat(16);
 	const call = (structure: NonNullable<CallSettled["cache"]["structure"]>) =>
-		telemetryCall("cache-replay", {
-			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		nextCall({
 			usage: { cacheRead: 0, input: 9_000 },
 			cache: { verdict: "cold", rePrefilledTokens: { kind: "unknown", reason: "not-observed" }, structure },
 		});
 	const head = { system: d("a"), tools: d("b") };
-	const sourceOf = (resumed: string[]): SessionSource => ({
-		...source,
-		sessionId: "cache-replay",
-		journal: {
-			...source.journal,
-			records: [
-				// One process: the first request lists its transcript, the next only what it appended.
-				...call({ ...head, entries: [`user:${d("1")}`] }),
-				...call({ ...head, base: 1, entries: [`assistant:${d("2")}`, `toolResult:${d("3")}`] }),
-				// The next process lists the whole transcript again.
-				...call({ ...head, entries: resumed }),
-			],
-		},
-	});
+	const sourceOf = (resumed: string[]): SessionSource =>
+		sessionOf("cache-replay", [
+			// One process: the first request lists its transcript, the next only what it appended.
+			...call({ ...head, entries: [`user:${d("1")}`] }),
+			...call({ ...head, base: 1, entries: [`assistant:${d("2")}`, `toolResult:${d("3")}`] }),
+			// The next process lists the whole transcript again.
+			...call({ ...head, entries: resumed }),
+		]);
 	const report = (resumed: string[]) => cacheReport(sourceOf(resumed), now);
 	const mismatched = [`user:${d("1")}`, `assistant:${d("9")}`, `toolResult:${d("3")}`, `user:${d("4")}`];
 	const replayed = report(mismatched);
@@ -1439,30 +1294,22 @@ test("a resumed request that departs from the last journaled one mid-transcript 
 });
 
 test("a replayed call that only fell short of the engine floor is no break in the report or the session DTO", () => {
-	let second = 0;
+	const nextCall = orderedCalls("cache-replay-floor");
 	const d = (c: string) => c.repeat(16);
 	const call = (cacheRead: number, input: number, structure: NonNullable<CallSettled["cache"]["structure"]>) =>
-		telemetryCall("cache-replay-floor", {
-			at: new Date(Date.UTC(2026, 10, 6, 12, 0, second++)).toISOString(),
+		nextCall({
 			usage: { cacheRead, input },
 			cache: { verdict: "partial", rePrefilledTokens: { kind: "unknown", reason: "not-observed" }, structure },
 		});
 	const head = { system: d("a"), tools: d("b") };
-	const floored: SessionSource = {
-		...source,
-		sessionId: "cache-replay-floor",
-		journal: {
-			...source.journal,
-			records: [
-				...call(6_144, 2_600, { ...head, entries: [`user:${d("1")}`] }),
-				...call(6_144, 2_700, { ...head, base: 1, entries: [`assistant:${d("2")}`, `toolResult:${d("3")}`] }),
-				...call(8_192, 2_100, {
-					...head,
-					entries: [`user:${d("1")}`, `assistant:${d("9")}`, `toolResult:${d("3")}`, `user:${d("4")}`],
-				}),
-			],
-		},
-	};
+	const floored: SessionSource = sessionOf("cache-replay-floor", [
+		...call(6_144, 2_600, { ...head, entries: [`user:${d("1")}`] }),
+		...call(6_144, 2_700, { ...head, base: 1, entries: [`assistant:${d("2")}`, `toolResult:${d("3")}`] }),
+		...call(8_192, 2_100, {
+			...head,
+			entries: [`user:${d("1")}`, `assistant:${d("9")}`, `toolResult:${d("3")}`, `user:${d("4")}`],
+		}),
+	]);
 	const report = cacheReport(floored, now);
 	deepStrictEqual([report.engineFloor?.[0]?.calls, report.breaks.length], [3, 0]);
 	strictEqual(report.replayMismatch, undefined);
@@ -1474,103 +1321,63 @@ test("per-turn index keeps missing, empty and hyphen turnIds distinct across inc
 	const iso = (sec: number) => new Date(t0 + sec * 1000).toISOString();
 	const makeCall = (
 		sessionId: string,
-		opts: {
-			turnId?: string;
-			omitTurn?: boolean;
-			at: string;
-			settledAt?: string;
-			input: number;
-			usd: number;
-			role?: "main" | "worker";
-			runId?: string;
-		},
+		turnId: string | undefined,
+		start: number,
+		settle: number,
+		facts: { input: number; usd: number; runId?: string },
 	) => {
-		const [rawStarted, rawSettled] = telemetryCall(sessionId, {
-			...(opts.turnId !== undefined ? { turnId: opts.turnId } : {}),
-			...(opts.role ? { role: opts.role } : {}),
-			at: opts.at,
-			usage: { input: opts.input, output: 10 },
-			usd: opts.usd,
-		}) as [TelemetryRecord<"call.started">, TelemetryRecord<"call.settled">];
-		const started = structuredClone(rawStarted);
-		const settled = structuredClone(rawSettled);
-		if (opts.omitTurn) {
-			delete started.ctx.turnId;
-			delete settled.ctx.turnId;
-		} else if (opts.turnId !== undefined) {
-			started.ctx.turnId = opts.turnId;
-			settled.ctx.turnId = opts.turnId;
+		const [started, settled] = telemetryCall(sessionId, {
+			at: iso(start),
+			usage: { input: facts.input, output: 10 },
+			usd: facts.usd,
+			...(facts.runId ? { role: "worker" } : {}),
+		});
+		ok(started?.k === "call.started" && settled?.k === "call.settled");
+		for (const record of [started, settled]) {
+			if (turnId === undefined) delete record.ctx.turnId;
+			else record.ctx.turnId = turnId;
+			if (facts.runId !== undefined) record.ctx.runId = facts.runId;
 		}
-		if (opts.runId !== undefined) {
-			started.ctx.runId = opts.runId;
-			settled.ctx.runId = opts.runId;
-		}
-		if (opts.settledAt !== undefined) settled.t = opts.settledAt;
+		settled.t = iso(settle);
 		return { started, settled };
 	};
-	const missing = makeCall("turn-index", { omitTurn: true, at: iso(1), settledAt: iso(2), input: 100, usd: 0.01 });
-	const empty = makeCall("turn-index", { turnId: "", at: iso(3), settledAt: iso(4), input: 200, usd: 0.02 });
-	const hyphen = makeCall("turn-index", { turnId: "-", at: iso(5), settledAt: iso(6), input: 300, usd: 0.03 });
-	const t1a = makeCall("turn-index", { turnId: "t1", at: iso(4), settledAt: iso(5), input: 400, usd: 0.04 });
-	const t1b = makeCall("turn-index", { turnId: "t1", at: iso(8), settledAt: iso(9), input: 500, usd: 0.05 });
-	const t2 = makeCall("turn-index", { turnId: "t2", at: iso(2), settledAt: iso(3), input: 600, usd: 0.06 });
-	const worker = makeCall("turn-index", {
-		turnId: "t1",
-		role: "worker",
-		runId: "run-1",
-		at: iso(6),
-		settledAt: iso(7),
-		input: 700,
-		usd: 0.07,
-	});
+	const missing = makeCall("turn-index", undefined, 1, 2, { input: 100, usd: 0.01 });
+	const empty = makeCall("turn-index", "", 3, 4, { input: 200, usd: 0.02 });
+	const hyphen = makeCall("turn-index", "-", 5, 6, { input: 300, usd: 0.03 });
+	const t1a = makeCall("turn-index", "t1", 4, 5, { input: 400, usd: 0.04 });
+	const t1b = makeCall("turn-index", "t1", 8, 9, { input: 500, usd: 0.05 });
+	const t2 = makeCall("turn-index", "t2", 2, 3, { input: 600, usd: 0.06 });
+	const worker = makeCall("turn-index", "t1", 6, 7, { runId: "run-1", input: 700, usd: 0.07 });
 	const runLinked = makeTelemetryRecord(
 		"run.linked",
 		{ runId: "run-1" },
 		{ sessionId: "turn-index", turnId: "t1", agent: { role: "main", id: "turn-index" } },
 		{ t: iso(6), mono: 600 },
 	);
-	const baseRecords: TelemetryRecord[] = [
-		missing.started,
-		missing.settled,
-		empty.started,
-		empty.settled,
-		hyphen.started,
-		hyphen.settled,
-		t1a.started,
-		t1a.settled,
-		t1b.started,
-		t1b.settled,
-		t2.started,
-		t2.settled,
-		runLinked,
-	];
-	const runs = new Map([["run-1", { ...source.journal, records: [worker.started, worker.settled] }]]);
-	const sourceOf = (records: readonly TelemetryRecord[]): SessionSource => ({
-		...source,
-		sessionId: "turn-index",
-		journal: { ...source.journal, records },
-		runs,
-	});
+	const recordsOf = (...pairs: (typeof missing)[]) => pairs.flatMap(({ started, settled }) => [started, settled]);
+	const baseRecords = [...recordsOf(missing, empty, hyphen, t1a, t1b, t2), runLinked];
+	const runs = new Map([["run-1", journal(recordsOf(worker))]]);
+	const sourceOf = (records: readonly TelemetryRecord[]) => sessionOf("turn-index", records, { runs });
 	const s0 = sourceOf(baseRecords);
+	function assertAttempts(
+		session: SessionSource,
+		filter: Parameters<typeof callsReport>[1],
+		expected: (typeof missing)[],
+		scope?: "lineage",
+	) {
+		deepStrictEqual(
+			callsReport(session, filter, now, scope).calls.map((call) => call.attemptId),
+			expected.map((pair) => pair.started.data.attemptId),
+			JSON.stringify(filter),
+		);
+	}
 
 	// matches() maps undefined -> "", so turnIds: [""] hits missing + "" (not "-"), while turnIds: ["-"] hits "-" alone.
-	deepStrictEqual(
-		callsReport(s0, { turnIds: [""] }, now).calls.map((c) => c.attemptId),
-		[missing.started.data.attemptId, empty.started.data.attemptId],
-	);
-	deepStrictEqual(
-		callsReport(s0, { turnIds: ["-"] }, now).calls.map((c) => c.attemptId),
-		[hyphen.started.data.attemptId],
-	);
+	assertAttempts(s0, { turnIds: [""] }, [missing, empty]);
+	assertAttempts(s0, { turnIds: ["-"] }, [hyphen]);
 	// Multi and duplicate turnIds merge in byStart order without duplicating attempts; limit keeps newest.
-	deepStrictEqual(
-		callsReport(s0, { turnIds: ["t1", "t2", "t1"] }, now).calls.map((c) => c.attemptId),
-		[t2.started.data.attemptId, t1a.started.data.attemptId, t1b.started.data.attemptId],
-	);
-	deepStrictEqual(
-		callsReport(s0, { turnIds: ["t1", "t2", "t1"], limit: 2 }, now).calls.map((c) => c.attemptId),
-		[t1a.started.data.attemptId, t1b.started.data.attemptId],
-	);
+	assertAttempts(s0, { turnIds: ["t1", "t2", "t1"] }, [t2, t1a, t1b]);
+	assertAttempts(s0, { turnIds: ["t1", "t2", "t1"], limit: 2 }, [t1a, t1b]);
 	strictEqual(callsReport(s0, { turnIds: [] }, now).matched, 0);
 	strictEqual(callRecords(s0, { turnIds: [""] }).length, 4);
 	// economyReport with roles: ["worker"] still includes referenced run attempts matching turnIds.
@@ -1592,33 +1399,18 @@ test("per-turn index keeps missing, empty and hyphen turnIds distinct across inc
 			["t2", "1"],
 		],
 	);
-	deepStrictEqual(
-		quantityOf(
-			factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turns", key: "-" } }),
-			s0,
-		)?.fact,
-		{ kind: "unknown", reason: "not-observed" },
-	);
-	const firstTurnMissing = quantityOf(
-		factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turn", key: "-" } }),
-		s0,
-	);
-	const firstTurnsMulti = quantityOf(
-		factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turns", key: "t2,-" } }),
-		s0,
-	);
-	strictEqual(firstTurnMissing?.display, firstTurnsMulti?.display);
+	const firstToken = (by: "turn" | "turns", key: string) =>
+		quantityOf(factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by, key } }), s0);
+	deepStrictEqual(firstToken("turns", "-")?.fact, { kind: "unknown", reason: "not-observed" });
+	strictEqual(firstToken("turn", "-")?.display, firstToken("turns", "t2,-")?.display);
 	strictEqual(turnsSum(s0, ["t1", "t2"], "calls").display, "4");
 
 	// extendAnalysis: settle before start, then late call.started moves startedAt earlier inside t1, plus late tool.settled.
-	const outOfOrder = makeCall("turn-index", { turnId: "t1", at: iso(1), settledAt: iso(20), input: 999, usd: 0.09 });
+	const outOfOrder = makeCall("turn-index", "t1", 1, 20, { input: 999, usd: 0.09 });
 	const s1Records = [...baseRecords, outOfOrder.settled];
 	const s1 = sourceOf(s1Records);
 	continueSource(s1, s0);
-	deepStrictEqual(
-		callsReport(s1, { turnIds: ["t1"] }, now).calls.map((c) => c.attemptId),
-		[t1a.started.data.attemptId, t1b.started.data.attemptId, outOfOrder.started.data.attemptId],
-	);
+	assertAttempts(s1, { turnIds: ["t1"] }, [t1a, t1b, outOfOrder]);
 	const lateTool = makeTelemetryRecord(
 		"tool.settled",
 		{ tool: ToolNames.Read, outcome: "ok", durationMs: 15, resultBytes: 64 },
@@ -1637,28 +1429,14 @@ test("per-turn index keeps missing, empty and hyphen turnIds distinct across inc
 	deepStrictEqual(callsReport(s3, { turnIds: [""] }, now), callsReport(sourceOf(s3Records), { turnIds: [""] }, now));
 
 	// Fork lineage: parent owns pt-1, child adds ct-1 and a late call under pt-1, then extends and collides with parent tail.
-	const pCall = makeCall("parent-s", { turnId: "pt-1", at: iso(1), settledAt: iso(2), input: 120, usd: 0.01 });
-	const cParentTurn = makeCall("child-s", { turnId: "pt-1", at: iso(10), settledAt: iso(11), input: 130, usd: 0.02 });
-	const cOwnTurn = makeCall("child-s", { turnId: "ct-1", at: iso(12), settledAt: iso(13), input: 140, usd: 0.03 });
-	const parentSource: SessionSource = {
-		...source,
-		sessionId: "parent-s",
-		journal: { ...source.journal, records: [pCall.started, pCall.settled] },
-		runs: new Map(),
-	};
-	const childOf = (records: readonly TelemetryRecord[]): SessionSource => ({
-		...source,
-		sessionId: "child-s",
-		journal: { ...source.journal, records },
-		runs: new Map(),
-		parent: { sessionId: "parent-s", turnId: "pt-1", at: iso(9), source: parentSource },
-	});
-	const child0 = childOf([cParentTurn.started, cParentTurn.settled]);
-	deepStrictEqual(
-		callsReport(child0, { turnIds: ["pt-1"] }, now, "lineage").calls.map((c) => c.attemptId),
-		[pCall.started.data.attemptId, cParentTurn.started.data.attemptId],
-	);
-	const child1Records = [cParentTurn.started, cParentTurn.settled, cOwnTurn.started, cOwnTurn.settled];
+	const pCall = makeCall("parent-s", "pt-1", 1, 2, { input: 120, usd: 0.01 });
+	const cParentTurn = makeCall("child-s", "pt-1", 10, 11, { input: 130, usd: 0.02 });
+	const cOwnTurn = makeCall("child-s", "ct-1", 12, 13, { input: 140, usd: 0.03 });
+	const parent = { sessionId: "parent-s", turnId: "pt-1", at: iso(9), source: sessionOf("parent-s", recordsOf(pCall)) };
+	const childOf = (records: readonly TelemetryRecord[]) => sessionOf("child-s", records, { parent });
+	const child0 = childOf(recordsOf(cParentTurn));
+	assertAttempts(child0, { turnIds: ["pt-1"] }, [pCall, cParentTurn], "lineage");
+	const child1Records = recordsOf(cParentTurn, cOwnTurn);
 	const child1 = childOf(child1Records);
 	continueSource(child1, child0);
 	deepStrictEqual(
