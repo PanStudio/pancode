@@ -5,12 +5,37 @@ import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import { createContinuityPersistencePorts } from "../../domains/session/continuity/ports.js";
 import { continuityReplayText } from "../../domains/session/continuity/projection.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
 import { isGatewayChain } from "../../tools/gateway-display.js";
 import { ContinuityController } from "../continuity-controller.js";
 import type { TurnContext } from "../turn-context.js";
 import type { ChatLoopCompositionState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
+
+function isSameRunTurn(
+	entries: ReadonlyArray<SessionEntry>,
+	activeTurnId: string | null,
+	originTurnId: string,
+): boolean {
+	if (activeTurnId === originTurnId) return true;
+	if (activeTurnId === null) return false;
+	const byId = new Map(entries.map((entry) => [entry.turnId, entry]));
+	const visited = new Set<string>();
+	let cursor: string | null = activeTurnId;
+	while (cursor !== null && cursor !== originTurnId && !visited.has(cursor)) {
+		visited.add(cursor);
+		const entry = byId.get(cursor);
+		if (!entry) return false;
+		if (entry.kind === "message" && entry.role === "user") {
+			const queued =
+				entry.payload && typeof entry.payload === "object" ? (entry.payload as { queued?: unknown }).queued : undefined;
+			if (queued !== "steer" && queued !== "follow-up") return false;
+		}
+		cursor = entry.parentTurnId;
+	}
+	return cursor === originTurnId;
+}
 
 /** The chat loop's continuity controller over the turn context. */
 export function createChatLoopContinuity(
@@ -46,7 +71,7 @@ export function createChatLoopContinuity(
 						stillCurrent: () =>
 							context.navigationRevision() === revision &&
 							state.runtime === runtime &&
-							state.activeUserTurnId === operator &&
+							isSameRunTurn(deps.readSessionEntries?.() ?? [], state.activeUserTurnId, operator) &&
 							`${deps.getSettings().chat.connection}/${deps.getSettings().chat.model}` === route,
 					},
 				}),

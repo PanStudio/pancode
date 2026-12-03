@@ -42,7 +42,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		const hostMessages = deps.queueHandOver?.takeHostMessages?.() ?? [];
 		try {
 			if (!scope.currentRun() || signal?.aborted || state.activeInterruptReason !== null) return undefined;
-			if (deps.hasQueuedSteering?.()) await deps.continuity?.pause();
+			if (deps.hasQueuedSteering?.() && !deps.continuity?.activeDeliveryId()) await deps.continuity?.pause();
 			const handoffChanged = (await deps.continuity?.settle(signal)) ?? false;
 			if (!scope.currentRun() || signal?.aborted || state.activeInterruptReason !== null) return undefined;
 			const continued = await deliverInRunContinuation(signal);
@@ -158,7 +158,11 @@ export function createContinuation(scope: AgentBuildScope) {
 		}
 		const terminal = scope.pendingTerminalToolResult;
 		scope.pendingTerminalToolResult = null;
-		if (terminal) persistence.appendTerminalToolAssistantTurn(terminal);
+		if (terminal) {
+			const deliveryId = deps.continuity?.activeDeliveryId();
+			const terminalTurnId = persistence.appendTerminalToolAssistantTurn(terminal, deliveryId);
+			await deps.continuity?.response(terminalTurnId, deliveryId);
+		}
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;

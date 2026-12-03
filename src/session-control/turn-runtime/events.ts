@@ -560,14 +560,19 @@ export function createAgentEventHandler(
 					: null;
 		}
 		if (enrichedEvent.type === "agent_end") {
-			await deps.continuity?.pause();
 			clearStallTimer();
-			if (!scope.currentRun()) return;
+			if (!scope.currentRun()) {
+				await deps.continuity?.pause();
+				return;
+			}
 			const terminal = scope.pendingTerminalToolResult;
 			scope.pendingTerminalToolResult = null;
 			if (terminal) {
-				persistence.appendTerminalToolAssistantTurn(terminal);
+				const deliveryId = deps.continuity?.activeDeliveryId();
+				const terminalTurnId = persistence.appendTerminalToolAssistantTurn(terminal, deliveryId);
+				await deps.continuity?.response(terminalTurnId, deliveryId);
 			}
+			await deps.continuity?.pause();
 			context.flushReconciledSnapshot();
 			const finalAssistant = [...enrichedEvent.messages].reverse().find((message) => message.role === "assistant");
 			if (terminal !== null || finalAssistant === undefined || finalAssistant !== scope.turnEndFiredFor) {
