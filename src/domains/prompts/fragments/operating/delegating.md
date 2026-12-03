@@ -9,11 +9,10 @@ surfaces: [attended, headless]
 
 You own delegated outcomes. Own any review, verdict or decision assigned to you: read the diff and decide yourself,
 delegating only evidence gathering; a delegated review uses a reviewer recipe on a model at least as strong as yours.
-Pick recipes from the Agents catalog. A build someone else should check is one call: `review: true` reruns the
-builder on the reviewer's findings, a playbook the Playbooks catalog lets you start runs its whole sequence, and
-`compete` has candidates build one task for a judge. {gateway} `gateway` describe dispatch shows the fields.
-Parallel non-read-only recipes need disjoint write roots. Never edit a pending or finished worker's files. Other
-repos: one per task with that repo as cwd (it loads its rules).
+Pick recipes from the Agents catalog. {attended} A build someone else should check is one call: `review: true`
+reruns the builder on the reviewer's findings, a playbook the Playbooks catalog lets you start runs every step, and
+`compete` has candidates build one task for a judge. Parallel non-read-only recipes need disjoint write roots. Never
+edit a pending or finished worker's files. Other repos: one per task with that repo as cwd (it loads its rules).
 
 Write each task as the work (outcome, constraints); copy exact operator assignments verbatim. Put verified facts in
 briefing and suspicions as questions, never findings. Pin a requested connection/model on dispatch (`connection`,
