@@ -259,6 +259,7 @@ export function hostCorepackHome(writableRoots: ReadonlyArray<string>, cwd: stri
 			"node",
 			"corepack",
 		);
+	if (!path.isAbsolute(candidate)) return undefined;
 	let resolved: string;
 	try {
 		const stat = statSync(candidate, { throwIfNoEntry: false });
@@ -484,7 +485,7 @@ export function composeWorkerSandboxInvocation(
 			: masks;
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
-	const corepackHome = !policy.network ? hostCorepackHome(writableRoots, cwd) : undefined;
+	const corepackHome = !policy.network && !egressBridge ? hostCorepackHome(writableRoots, cwd) : undefined;
 	const corepack = corepackHome !== undefined ? [corepackHome] : [];
 	const homeReads =
 		policy.homeReads === undefined

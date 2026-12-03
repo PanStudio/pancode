@@ -1388,7 +1388,7 @@ function planMainSandboxLaunch(
 			message: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
 		};
 	}
-	const corepackHome = !physicalPolicy.network ? hostCorepackHome(physicalPolicy.writableRoots, cwd) : undefined;
+	const corepackHome = egress === "off" ? hostCorepackHome(physicalPolicy.writableRoots, cwd) : undefined;
 	const corepack = corepackHome !== undefined ? [corepackHome] : [];
 	const npmUserConfig =
 		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
