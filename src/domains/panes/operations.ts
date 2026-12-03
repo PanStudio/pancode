@@ -375,6 +375,13 @@ export type PanesOutputWaitResult =
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
+export type PanesCommandReadResult =
+	| { status: "read"; name: string; text: string; truncated: boolean }
+	| { status: "gone"; target: string }
+	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
+	| { status: "unavailable"; reason: string };
+
 export type PanesCloseResult =
 	| { status: "closed"; closed: number; labels: ReadonlyArray<string>; kind?: "pane" | "tab"; keptForeign?: boolean }
 	| { status: "not-found"; target: string }
@@ -498,6 +505,8 @@ export interface PanesOperations {
 		timeoutMs?: number;
 		signal?: AbortSignal;
 	}): Promise<PanesOutputWaitResult>;
+	/** Read recent output from a command pane by exact name. */
+	readCommand(target: string, lines?: number): Promise<PanesCommandReadResult>;
 	/**
 	 * The files pane as one operator verb. `toggle` is the keybinding's single
 	 * tap: it opens or reveals the pane and moves the keyboard in, or parks it

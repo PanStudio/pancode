@@ -14,28 +14,30 @@ import {
 	type MuxPaneRecord,
 	PANE_LAYOUTS,
 } from "../../domains/panes/index.js";
-import type {
-	BoundFocusTarget,
-	BoundKeyboardTarget,
-	BoundZoomTarget,
-	KeyboardTargetMiss,
-	PanesArrangeResult,
-	PanesBoardController,
-	PanesCloseResult,
-	PanesDockReport,
-	PanesFocusResult,
-	PanesFullInventory,
-	PanesInventoryPane,
-	PanesInventoryTab,
-	PanesOperations,
-	PanesOutputWaitResult,
-	PanesParkResult,
-	PanesRenameResult,
-	PanesResizeResult,
-	PanesWakeResult,
-	PanesWatchController,
-	PanesYaziController,
-	PanesZoomResult,
+import {
+	type BoundFocusTarget,
+	type BoundKeyboardTarget,
+	type BoundZoomTarget,
+	type KeyboardTargetMiss,
+	PANE_HANDOFF_LABEL_SUFFIX,
+	type PanesArrangeResult,
+	type PanesBoardController,
+	type PanesCloseResult,
+	type PanesCommandReadResult,
+	type PanesDockReport,
+	type PanesFocusResult,
+	type PanesFullInventory,
+	type PanesInventoryPane,
+	type PanesInventoryTab,
+	type PanesOperations,
+	type PanesOutputWaitResult,
+	type PanesParkResult,
+	type PanesRenameResult,
+	type PanesResizeResult,
+	type PanesWakeResult,
+	type PanesWatchController,
+	type PanesYaziController,
+	type PanesZoomResult,
 } from "../../domains/panes/operations.js";
 
 const PANE_NAME_MAX_CHARS = 48;
@@ -44,6 +46,8 @@ const MIN_OUTPUT_WAIT_MS = 100;
 const MAX_OUTPUT_WAIT_MS = 600_000;
 const DEFAULT_OUTPUT_WAIT_LINES = 200;
 const MAX_OUTPUT_WAIT_LINES = 400;
+const DEFAULT_COMMAND_READ_LINES = 120;
+const MAX_COMMAND_READ_LINES = 400;
 /** Reserved targets, anchor names and singleton dock names that user-named panes or tabs cannot claim. */
 const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"self",
@@ -276,6 +280,35 @@ async function waitPaneOutput(
 	}
 }
 
+async function readCommandPane(
+	ctx: PanesLayoutOperationsContext,
+	target: string,
+	lines?: number,
+): Promise<PanesCommandReadResult> {
+	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
+	const trimmed = target.trim();
+	const pane = matchExactPane(ctx.mux.list(), target);
+	if (!pane) {
+		const needle = trimmed.toLowerCase();
+		const exited = ctx.mux.exitedPanes().find((entry) => entry.kind === "command" && entry.name.toLowerCase() === needle);
+		if (exited) return { status: "gone", target: exited.name };
+		return { status: "not-found", target: trimmed };
+	}
+	const kind = paneRecordKind(pane);
+	if (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX)) {
+		return { status: "not-found", target: trimmed };
+	}
+	const name = paneDisplayName(pane);
+	if (kind !== "command") {
+		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; read applies only to command panes` };
+	}
+	const rawLines = lines !== undefined && Number.isFinite(lines) ? lines : DEFAULT_COMMAND_READ_LINES;
+	const clampedLines = Math.min(MAX_COMMAND_READ_LINES, Math.max(1, Math.floor(rawLines)));
+	const read = await ctx.mux.readPane(pane.ref.paneId, clampedLines);
+	if (read === null) return { status: "unavailable", reason: `could not read pane '${name}'` };
+	return { status: "read", name, text: read.text, truncated: read.truncated };
+}
+
 export function createPanesLayoutOperations(
 	ctx: PanesLayoutOperationsContext,
 ): Pick<
@@ -293,6 +326,7 @@ export function createPanesLayoutOperations(
 	| "wake"
 	| "close"
 	| "waitOutput"
+	| "readCommand"
 > {
 	/** Resolve singleton dock controllers strictly by owned pane identity, never by user-supplied name. */
 	const isFilesControllerPane = (record: MuxPaneRecord): boolean => {
@@ -761,5 +795,6 @@ export function createPanesLayoutOperations(
 		},
 
 		waitOutput: (request) => waitPaneOutput(ctx, request),
+		readCommand: (target, lines) => readCommandPane(ctx, target, lines),
 	};
 }

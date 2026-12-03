@@ -113,7 +113,7 @@ async function handleWaitCommandOutput(
 	if (waited.status === "timed-out") {
 		return {
 			kind: "ok",
-			output: `pane '${waited.name}' did not match within the wait budget. Call action=wait again.`,
+			output: `pane '${waited.name}' did not match within the wait budget. Call action=read or action=wait again.`,
 			details: { action: "wait", name: waited.name, matched: false, timedOut: true },
 		};
 	}
@@ -500,7 +500,23 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 			}
 			if (action === "read") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=read requires target" };
-				const result = await deps.panes.read(target, typeof args.lines === "number" ? args.lines : undefined);
+				const lines = typeof args.lines === "number" ? args.lines : undefined;
+				const cmdRead = await deps.panes.readCommand(target, lines);
+				if (cmdRead.status === "read") {
+					const text = maskCommandOutput(cmdRead.text, await bashSecretValues(options?.shellSandbox?.env.secretNames));
+					return {
+						kind: "ok",
+						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${cmdRead.name}${cmdRead.truncated ? ", truncated" : ""} ---\n${text}`,
+						details: { action: "read", name: cmdRead.name, truncated: cmdRead.truncated },
+					};
+				}
+				if (cmdRead.status === "gone") {
+					return { kind: "error", message: `panes: pane '${cmdRead.target}' has closed or exited` };
+				}
+				if (cmdRead.status === "refused" || cmdRead.status === "unavailable") {
+					return { kind: "error", message: `panes: ${cmdRead.reason}` };
+				}
+				const result = await deps.panes.read(target, lines);
 				if (result.status === "read") {
 					// A peer's terminal shows whatever its commands printed, so it is masked as bash output is.
 					const text = maskCommandOutput(result.text, await bashSecretValues());

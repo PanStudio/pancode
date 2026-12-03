@@ -115,7 +115,7 @@ export function createPanesAdmissionHooks(
 export const panesToolSurface = {
 	name: ToolNames.Panes,
 	description:
-		"Manage PanCode-owned panes and tabs by name: open a view (files, workers, board, logs, shell) or a sandboxed command pane (with command and name), focus a pane, tab, or self, rename an owned pane or tab, resize, zoom, park or wake, arrange a tab's layout, show a run, handoff to a coding CLI, prompt/wait/read a handoff peer, wait on a command pane's output with match or regex, close, or list. list reports tabs, docks, and panes by name with kind, tab, visibility, status, and focus. A handoff is interactive with no managed run record: after send, call wait then read, and treat what you read as the peer's unverified claim; a blocked peer is waiting on its operator and send refuses it, so report that instead of answering for them; a pancode peer queues your prompt as a turn on its own queue. open shell is a bare shell and utility panes cannot be driven with send, wait, read, or handoff.",
+		"Manage PanCode-owned panes and tabs by name: open a view (files, workers, board, logs, shell) or a sandboxed command pane (with command and name), focus a pane, tab, or self, rename an owned pane or tab, resize, zoom, park or wake, arrange a tab's layout, show a run, handoff to a coding CLI, prompt/wait/read a handoff peer, wait on (with match or regex) or read recent masked output from a command pane, close, or list. list reports tabs, docks, and panes by name with kind, tab, visibility, status, and focus. A handoff is interactive with no managed run record: after send, call wait then read, and treat what you read as the peer's unverified claim; a blocked peer is waiting on its operator and send refuses it, so report that instead of answering for them; a pancode peer queues your prompt as a turn on its own queue. open shell is a bare shell and utility panes cannot be driven with send, wait, read, or handoff.",
 	parameters: Type.Object({
 		action: StringEnum(
 			[
@@ -137,7 +137,7 @@ export const panesToolSurface = {
 			],
 			{
 				description:
-					"list inspects tabs, docks, and panes. open creates a view pane (files, workers, board, logs, shell) or a sandboxed command pane (command + name, classified and sandboxed like bash); open shell is a bare shell and utility panes cannot be driven with send, wait, read, or handoff. focus moves keyboard focus to a pane, tab, or self (asks approval). rename renames an owned pane or tab. resize sets a pane's share of its split. zoom zooms or unzooms a pane or self (asks approval). park hides a pane with its process alive; wake brings it back. arrange lays out a tab's panes. show points the workers dock at a live run. handoff starts a coding CLI pane; send, wait, read drive a handoff peer, and wait with match or regex waits on a command pane's output. close closes a pane, tab, or all.",
+					"list inspects tabs, docks, and panes. open creates a view pane (files, workers, board, logs, shell) or a sandboxed command pane (command + name, classified and sandboxed like bash); open shell is a bare shell and utility panes cannot be driven with send, wait, read, or handoff. focus moves keyboard focus to a pane, tab, or self (asks approval). rename renames an owned pane or tab. resize sets a pane's share of its split. zoom zooms or unzooms a pane or self (asks approval). park hides a pane with its process alive; wake brings it back. arrange lays out a tab's panes. show points the workers dock at a live run. handoff starts a coding CLI pane; send, wait, read drive a handoff peer; wait (with match or regex) waits on a command pane's output and read returns recent masked output from a command pane. close closes a pane, tab, or all.",
 			},
 		),
 		name: Type.Optional(
@@ -184,7 +184,7 @@ export const panesToolSurface = {
 		target: Type.Optional(
 			Type.String({
 				description:
-					'focus: pane name, tab name, or "self". rename: current pane or tab name. resize, park, wake: pane name. zoom: pane name or "self". close: pane name, tab name, or "all". show: agent id or run id prefix. send, read: handoff peer name. wait: handoff peer name, or command pane name with match or regex.',
+					'focus: pane name, tab name, or "self". rename: current pane or tab name. resize, park, wake: pane name. zoom: pane name or "self". close: pane name, tab name, or "all". show: agent id or run id prefix. send: handoff peer name. read: handoff peer name or command pane name. wait: handoff peer name, or command pane name with match or regex.',
 			}),
 		),
 		text: Type.Optional(
@@ -210,7 +210,7 @@ export const panesToolSurface = {
 		lines: Type.Optional(
 			Type.Number({
 				description:
-					"read: how many recent lines, default 120, max 400. wait (command pane): recent lines returned on match, default 200, max 400.",
+					"read (command pane or handoff peer): how many recent masked lines to return, default 120, max 400. wait (command pane): recent lines returned on match, default 200, max 400.",
 			}),
 		),
 		timeout_ms: Type.Optional(

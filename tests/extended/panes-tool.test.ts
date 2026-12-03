@@ -83,6 +83,11 @@ interface RecordedWaitRequest {
 	signal?: AbortSignal;
 }
 
+interface RecordedReadRequest {
+	paneId: string;
+	lines: number;
+}
+
 function fakeMux(
 	available = true,
 	options: {
@@ -94,11 +99,13 @@ function fakeMux(
 			paneId: string,
 			request: Omit<RecordedWaitRequest, "paneId">,
 		) => Promise<MuxPaneOutputWaitOutcome>;
+		readPane?: (paneId: string, lines: number) => Promise<{ text: string; truncated: boolean } | null>;
 	} = {},
 ) {
 	const calls: string[] = [];
 	const openRequests: RecordedOpenRequest[] = [];
 	const waitRequests: RecordedWaitRequest[] = [];
+	const readRequests: RecordedReadRequest[] = [];
 	const records: MuxPaneRecord[] = [];
 	const goneHandlers: Array<(record: MuxPaneRecord) => void> = [];
 	const exitedPanes = [...(options.exited ?? [])];
@@ -126,6 +133,11 @@ function fakeMux(
 			waitRequests.push({ paneId, ...request });
 			if (options.waitForPaneOutput) return await options.waitForPaneOutput(paneId, request);
 			return { status: "timed-out" };
+		},
+		async readPane(paneId: string, lines: number): Promise<{ text: string; truncated: boolean } | null> {
+			readRequests.push({ paneId, lines });
+			if (options.readPane) return await options.readPane(paneId, lines);
+			return null;
 		},
 		async openUtilityPane(request: RecordedOpenRequest) {
 			openRequests.push(request);
@@ -179,6 +191,7 @@ function fakeMux(
 		calls,
 		openRequests,
 		waitRequests,
+		readRequests,
 		emitPaneGone(paneId: string) {
 			const record = records.find((entry) => entry.ref.paneId === paneId);
 			if (!record) return;
@@ -215,14 +228,16 @@ function fixture(
 			paneId: string,
 			request: Omit<RecordedWaitRequest, "paneId">,
 		) => Promise<MuxPaneOutputWaitOutcome>;
+		readPane?: (paneId: string, lines: number) => Promise<{ text: string; truncated: boolean } | null>;
 	} = {},
 ) {
-	const { mux, calls, openRequests, waitRequests, emitPaneGone } = fakeMux(options.available ?? true, {
+	const { mux, calls, openRequests, waitRequests, readRequests, emitPaneGone } = fakeMux(options.available ?? true, {
 		...(options.refuseReason !== undefined ? { refuseReason: options.refuseReason } : {}),
 		...(options.refuseNull !== undefined ? { refuseNull: options.refuseNull } : {}),
 		...(options.placement !== undefined ? { placement: options.placement } : {}),
 		...(options.exited !== undefined ? { exited: options.exited } : {}),
 		...(options.waitForPaneOutput !== undefined ? { waitForPaneOutput: options.waitForPaneOutput } : {}),
+		...(options.readPane !== undefined ? { readPane: options.readPane } : {}),
 	});
 	const settings = options.settings ?? DEFAULT_SETTINGS;
 	const sandboxOk = options.sandboxAvailable ?? true;
@@ -260,6 +275,7 @@ function fixture(
 		calls,
 		openRequests,
 		waitRequests,
+		readRequests,
 		emitPaneGone,
 		invoke(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<RegistryVerdict> {
 			return registry.invoke(
@@ -1087,7 +1103,10 @@ describe("command pane output wait (S4.2)", () => {
 			// Timed out
 			nextOutcome = { status: "timed-out" };
 			const timedOut = await f.call({ action: "wait", target: "dev", match: "ready" });
-			strictEqual(output(timedOut), "pane 'dev' did not match within the wait budget. Call action=wait again.");
+			strictEqual(
+				output(timedOut),
+				"pane 'dev' did not match within the wait budget. Call action=read or action=wait again.",
+			);
 			deepStrictEqual(timedOut.kind === "ok" ? timedOut.details : null, {
 				action: "wait",
 				name: "dev",
@@ -1245,5 +1264,105 @@ describe("command pane output wait (S4.2)", () => {
 		});
 		strictEqual(rethrown.length, 1);
 		strictEqual(rethrown[0], transportErr);
+	});
+});
+
+describe("command pane output read (S4.3)", () => {
+	it("clamps lines (default 120, [1, 400]), masks env secrets, and wraps with UNTRUSTED_CONTENT_BANNER and truncation flag", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-read-"));
+		const prevSecret = process.env.PANCODE_READ_TEST_API_KEY;
+		const secretValue = "sk-read-test-secret-1122334455";
+		process.env.PANCODE_READ_TEST_API_KEY = secretValue;
+		try {
+			const f = fixture({
+				stateDir: () => stateDir,
+				readPane: async (_paneId, lines) => ({
+					text: `line1 token=${secretValue}\nlines=${lines}`,
+					truncated: lines >= 400,
+				}),
+			});
+			strictEqual((await f.call({ action: "open", command: "node server.js", name: "server" })).kind, "ok");
+
+			// Default 120 lines, non-truncated
+			const defRes = await f.call({ action: "read", target: "server" });
+			const defOut = output(defRes);
+			ok(defOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server ---\n`));
+			strictEqual(defOut.includes(secretValue), false, "env secret must be masked");
+			ok(defOut.includes("lines=120"));
+			deepStrictEqual(defRes.kind === "ok" ? defRes.details : null, {
+				action: "read",
+				name: "server",
+				truncated: false,
+			});
+
+			// Clamp low (<= 0 -> 1) and high (> 400 -> 400, truncated: true)
+			await f.call({ action: "read", target: "server", lines: 0 });
+			const highRes = await f.call({ action: "read", target: "server", lines: 999 });
+			const highOut = output(highRes);
+			ok(highOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server, truncated ---\n`));
+			strictEqual(highOut.includes(secretValue), false);
+			deepStrictEqual(highRes.kind === "ok" ? highRes.details : null, {
+				action: "read",
+				name: "server",
+				truncated: true,
+			});
+
+			deepStrictEqual(f.readRequests, [
+				{ paneId: "p1", lines: 120 },
+				{ paneId: "p1", lines: 1 },
+				{ paneId: "p1", lines: 400 },
+			]);
+		} finally {
+			if (prevSecret === undefined) delete process.env.PANCODE_READ_TEST_API_KEY;
+			else process.env.PANCODE_READ_TEST_API_KEY = prevSecret;
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses non-command view panes and reports exited command panes as closed or exited", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-read-refuse-"));
+		try {
+			const f = fixture({
+				stateDir: () => stateDir,
+				exited: [{ name: "done-job", kind: "command", tabName: "main" }],
+				readPane: async () => ({ text: "unused", truncated: false }),
+			});
+			strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
+
+			match(
+				errorMessage(await f.call({ action: "read", target: "notes" })),
+				/pane 'notes' is a view pane; read applies only to command panes/,
+			);
+			match(errorMessage(await f.call({ action: "read", target: "DONE-JOB" })), /pane 'done-job' has closed or exited/);
+			deepStrictEqual(f.readRequests, []);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	it("falls through to handoff peer read when reading a handoff pane by its exact label", async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-read-peer-"));
+		const workDir = join(root, "work");
+		mkdirSync(workDir, { recursive: true });
+		try {
+			const f = fixture({
+				cwd: workDir,
+				readPane: async () => ({ text: "peer output ready", truncated: false }),
+			});
+			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
+
+			const res = await f.call({ action: "read", target: "codex handoff", lines: 50 });
+			const text = output(res);
+			ok(text.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff ---\n`));
+			ok(text.includes("peer output ready"));
+			deepStrictEqual(res.kind === "ok" ? res.details : null, {
+				action: "read",
+				name: "codex handoff",
+				truncated: false,
+			});
+			deepStrictEqual(f.readRequests, [{ paneId: "p1", lines: 50 }]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
