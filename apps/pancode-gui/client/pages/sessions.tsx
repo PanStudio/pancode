@@ -167,7 +167,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	// Home is gone once this screen has committed, so clearing its draft can no longer blank the request.
 	useEffect(() => settleStarted(id), [id]);
 	const ids = { changes: useId(), pane: useId(), transcript: useId() };
-	const pane = usePaneState(ids.pane);
+	const pane = usePaneState(id, ids.pane);
 	const paneActions = useMemo(
 		() => ({ show: (target: PaneTarget) => pane.show(target, ids.pane) }),
 		[pane.show, ids.pane],

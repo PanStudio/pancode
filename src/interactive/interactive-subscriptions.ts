@@ -271,21 +271,18 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			`route-move:${payload.runId}`,
 		);
 	};
-	const isTrackedByStream = (runId: string, assignmentId?: string, rootRunId?: string): boolean => {
-		const mapped = assignmentOfRun.get(runId);
-		return (
-			(assignmentId !== undefined && workers.get(assignmentId) !== undefined) ||
-			(mapped !== undefined && workers.get(mapped) !== undefined) ||
-			(rootRunId !== undefined && workers.get(rootRunId) !== undefined) ||
-			workers.get(runId) !== undefined
-		);
-	};
+	const isTracked = (...ids: Array<string | undefined>): boolean =>
+		ids.some((id) => id !== undefined && workers.get(id) !== undefined);
 	// While getSessionId() is null after /new (before the first message), an old helper's run.failed or a late
-	// run.started cannot be distinguished by session id alone; workers.reset() is the guard for existing cards in that
-	// window. Once an active session exists, skip foreign runs unless the stream tracks/adopted them (or their root).
-	const isForeignSession = (sessionId: string | null | undefined): boolean => {
+	// run.started cannot be distinguished by session id alone; workers.reset() guards existing cards in that window.
+	const isForeignUntracked = (sessionId: string | null | undefined, runId: string, extraId?: string): boolean => {
 		const active = deps.getSessionId?.() ?? null;
-		return active !== null && typeof sessionId === "string" && sessionId.length > 0 && sessionId !== active;
+		return (
+			active !== null &&
+			Boolean(sessionId) &&
+			sessionId !== active &&
+			!isTracked(extraId, assignmentOfRun.get(runId), runId)
+		);
 	};
 	const clearSessionState = (preserveLive: boolean): void => {
 		if (workerPaintTimer !== null) {
@@ -304,9 +301,9 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			return;
 		}
 		// session.parked and session.reattached fire before workers.reset(), so live runs are still in workers here.
-		for (const runId of [...cardedRuns]) if (!isTrackedByStream(runId)) cardedRuns.delete(runId);
-		for (const runId of [...assignmentOfRun.keys()]) if (!isTrackedByStream(runId)) assignmentOfRun.delete(runId);
-		for (const runId of [...councilRuns]) if (!isTrackedByStream(runId)) councilRuns.delete(runId);
+		for (const col of [cardedRuns, councilRuns, assignmentOfRun] as const) {
+			for (const id of col.keys()) if (!isTracked(assignmentOfRun.get(id), id)) col.delete(id);
+		}
 	};
 	// A settled operation can reach the bus more than once (replayed progress); its card renders once.
 	const renderedContextResults = new Set<string>();
@@ -318,10 +315,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		// Every attempt writes its own session entry: a failover is history, and
 		// the attempt trail a resumed block shows is that history read back.
 		deps.bus.subscribe("run.started", (payload) => {
-			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.assignmentId)) {
-				repaint();
-				return;
-			}
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.assignmentId)) return repaint();
 			// The block is placed first, so the helper notice knows whether a card already says the helper is working.
 			folded(workers.started, (change) => {
 				cardedRuns.add(payload.runId);
@@ -361,33 +355,23 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (
-				isForeignSession(payload.sessionId) &&
-				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
-			) {
-				repaint();
-				deps.onDispatchSettled?.();
-				return;
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
+			else {
+				helperNotice(payload, "completed");
+				folded(workers.completed, recordSettled)(payload);
 			}
-			helperNotice(payload, "completed");
-			folded(workers.completed, recordSettled)(payload);
 			deps.onDispatchSettled?.();
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (
-				isForeignSession(payload.sessionId) &&
-				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
-			) {
-				repaint();
-				deps.onDispatchSettled?.();
-				return;
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
+			else {
+				helperNotice(payload, "failed");
+				folded(workers.failed, (change) => {
+					recordSettled(change);
+					runFailureNotice(payload, change.entry);
+				})(payload);
 			}
-			helperNotice(payload, "failed");
-			folded(workers.failed, (change) => {
-				recordSettled(change);
-				runFailureNotice(payload, change.entry);
-			})(payload);
 			deps.onDispatchSettled?.();
 		}),
 		deps.bus.subscribe("context.activity_changed", (event) => {

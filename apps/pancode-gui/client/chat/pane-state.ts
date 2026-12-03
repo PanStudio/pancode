@@ -4,7 +4,7 @@
 // open state is the shell's per-browser preference; as a slide-over on a narrow screen it opens only
 // when asked, for this view.
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMediaQuery } from "../design/use-media-query.js";
 import { readPref, writePref } from "../interaction/prefs.js";
 import { ASIDE_DOCK_QUERY, setAsideExpanded, useAsideExpanded } from "../shell/aside-state.js";
@@ -18,15 +18,17 @@ function initialView(): PaneView {
 	return isPaneView(stored) ? stored : ROOT_VIEW;
 }
 
-// The section the last show asked for, until the drill that holds it has shown it. The page that
-// owns the pane hands it only the view, so the request is kept here beside it; one session page is
-// mounted at a time, and any other navigation of the pane drops it.
-let requestedSection: PaneSection | null = null;
+// The section the last show asked for, until the drill that holds it has shown it. Keyed by
+// session id and cleared on SessionView unmount so an unsettled jump in one session cannot scroll
+// another session's pane.
+let requestedSection: { sessionId: string; section: PaneSection } | null = null;
 const sectionListeners = new Set<() => void>();
 
-function requestSection(section: PaneSection | null): void {
-	if (requestedSection === section) return;
-	requestedSection = section;
+function requestSection(sessionId: string, section: PaneSection | null): void {
+	const next = section === null ? null : { sessionId, section };
+	if (next === null && requestedSection?.sessionId !== sessionId) return;
+	if (requestedSection?.sessionId === next?.sessionId && requestedSection?.section === next?.section) return;
+	requestedSection = next;
 	for (const listener of sectionListeners) listener();
 }
 
@@ -35,12 +37,11 @@ function subscribeSection(listener: () => void): () => void {
 	return () => sectionListeners.delete(listener);
 }
 
-const settleSection = () => requestSection(null);
-
 /** The section a show asked the pane to open at, and how its drill says it has been shown. */
-export function usePaneSection(): { section: PaneSection | null; settle: () => void } {
-	const section = useSyncExternalStore(subscribeSection, () => requestedSection);
-	return { section, settle: settleSection };
+export function usePaneSection(sessionId: string): { section: PaneSection | null; settle: () => void } {
+	const pending = useSyncExternalStore(subscribeSection, () => requestedSection);
+	const settle = useCallback(() => requestSection(sessionId, null), [sessionId]);
+	return { section: pending?.sessionId === sessionId ? pending.section : null, settle };
 }
 
 export interface PaneState {
@@ -57,7 +58,8 @@ export interface PaneState {
 	setView(view: PaneView): void;
 }
 
-export function usePaneState(fallbackTrigger: string): PaneState {
+export function usePaneState(sessionId: string, fallbackTrigger: string): PaneState {
+	useEffect(() => () => requestSection(sessionId, null), [sessionId]);
 	const [view, setViewState] = useState<PaneView>(initialView);
 	const expanded = useAsideExpanded();
 	const wide = useMediaQuery(ASIDE_DOCK_QUERY);
@@ -83,13 +85,13 @@ export function usePaneState(fallbackTrigger: string): PaneState {
 	}, []);
 	const setView = useCallback(
 		(next: PaneView) => {
-			requestSection(null);
+			requestSection(sessionId, null);
 			storeView(next);
 		},
-		[storeView],
+		[sessionId, storeView],
 	);
 	const close = useCallback(() => {
-		requestSection(null);
+		requestSection(sessionId, null);
 		const dismissed = document.activeElement;
 		setOpen(false);
 		requestAnimationFrame(() => {
@@ -97,16 +99,16 @@ export function usePaneState(fallbackTrigger: string): PaneState {
 			if (current === dismissed || current === document.body || current?.closest(".pane"))
 				document.getElementById(opener.current ?? fallbackTrigger)?.focus();
 		});
-	}, [fallbackTrigger, setOpen]);
+	}, [sessionId, fallbackTrigger, setOpen]);
 	const show = useCallback(
 		(target: PaneTarget, trigger: string) => {
 			const { view: next, section } = paneTargetParts(target);
 			opener.current = trigger;
-			requestSection(section);
+			requestSection(sessionId, section);
 			storeView(next);
 			setOpen(true);
 		},
-		[storeView, setOpen],
+		[sessionId, storeView, setOpen],
 	);
 	const toggle = useCallback(
 		(next: PaneView, trigger: string) => {

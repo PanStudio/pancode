@@ -492,3 +492,23 @@ test("a page entering the back/forward cache closes its event stream and a resto
 	await setTimeout(20);
 	assert.equal(sources.length, 2);
 });
+
+test("a branch reset clears cached board view documents and figure lists for that session only (260)", async (t) => {
+	const queries = new QueryClient();
+	t.after(() => queries.clear());
+	const stream = await liveStream(t, queries);
+	queries.setQueryData(["session-board-view", "board-s1", "overview", "", 1], { document: { title: "old" } });
+	queries.setQueryData(["session-board-figures", "board-s1"], { figures: [{ path: "a.png" }] });
+	queries.setQueryData(["session-board-view", "board-s2", "overview", "", 1], { document: { title: "other" } });
+	queries.setQueryData(["session-board-figures", "board-s2"], { figures: [{ path: "b.png" }] });
+	stream.deliver({
+		type: "session.reset",
+		payload: { resource: "board-s1", revision: 1, reason: "branch" },
+	});
+	assert.equal(queries.getQueryData(["session-board-view", "board-s1", "overview", "", 1]), undefined);
+	assert.equal(queries.getQueryData(["session-board-figures", "board-s1"]), undefined);
+	assert.deepEqual(queries.getQueryData(["session-board-view", "board-s2", "overview", "", 1]), {
+		document: { title: "other" },
+	});
+	assert.deepEqual(queries.getQueryData(["session-board-figures", "board-s2"]), { figures: [{ path: "b.png" }] });
+});
