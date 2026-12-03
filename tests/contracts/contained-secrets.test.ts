@@ -592,6 +592,31 @@ test("when git ls-files is exhausted or fails, sibling worktrees fail closed at 
 		const failed = discoverSecretMasks({ workspaceRoots: [own] });
 		strictEqual(covers(failed.masks, join(own, deepRel, ".env")), true);
 		strictEqual(covers(failed.masks, join(own, countRel, ".env")), true);
+
+		// 3. Wide siblings hitting >512 raw fallback folders under exit-1 git collapse per root and
+		// never starve a real untracked .env in a later sibling.
+		const wideRoots: string[] = [];
+		for (let w = 0; w < 3; w += 1) {
+			const wt = join(root, `wide-${w}`);
+			execFileSync("git", ["worktree", "add", "-q", "-b", `wide-${w}`, wt], { cwd: repo });
+			for (let g = 0; g < 10; g += 1) {
+				for (let c = 0; c < 21; c += 1) {
+					mkdirSync(join(wt, `g${g}`, "d2", "d3", "d4", "d5", "d6", `c${c}`), { recursive: true });
+				}
+			}
+			writeFileSync(join(wt, "g9", "d2", "d3", "d4", "d5", "d6", "c20", ".env"), `WIDE=${w}\n`);
+			wideRoots.push(wt);
+		}
+		const lastSibling = join(root, "wide-last");
+		execFileSync("git", ["worktree", "add", "-q", "-b", "wide-last", lastSibling], { cwd: repo });
+		writeFileSync(join(lastSibling, ".env"), "LAST=1\n");
+		invalidateWorkspaceSecretScans();
+		const wideScan = discoverSecretMasks({ workspaceRoots: [...wideRoots, lastSibling] });
+		strictEqual(covers(wideScan.masks, join(lastSibling, ".env")), true);
+		for (const wt of wideRoots) {
+			strictEqual(covers(wideScan.masks, join(wt, "g9", "d2", "d3", "d4", "d5", "d6", "c20", ".env")), true);
+		}
+		ok(wideScan.masks.length <= 512, `expected collapsed masks <= 512, got ${wideScan.masks.length}`);
 	} finally {
 		process.env.PATH = prevPath;
 	}
