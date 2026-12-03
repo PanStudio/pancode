@@ -652,4 +652,27 @@ describe("changing-offset EOF loops", () => {
 		}
 		strictEqual(f.locks(), 0);
 	});
+
+	// 289: parallel page reads in one batch were issued before any returned; their past-end hits are one hit.
+	it("counts a batch of parallel past-end page reads as one hit", () => {
+		const f = coverageGuard();
+		const eof = (offset: number, correlationId: string): MiddlewareHookInput => ({
+			hook: "after_tool",
+			turnId: "eof",
+			correlationId,
+			toolName: ToolNames.Read,
+			toolArgs: { path: "a.ts", offset },
+			metadata: { resultKind: "error" },
+			toolResultDetails: { code: "read_past_eof", totalLines: 2, file: { bytes: 8, mtimeMs: 1 } },
+		});
+		const warned = (input: MiddlewareHookInput) =>
+			f.guard.evaluate(input).some((effect) => effect.kind === "annotate_tool_result");
+		deepStrictEqual(
+			[100, 140, 180, 220].map((offset) => warned(eof(offset, "batch-1"))),
+			[false, false, false, false],
+		);
+		// The next round repeats what the batch showed, so it is the second hit.
+		strictEqual(warned(eof(260, "batch-2")), true);
+		strictEqual(f.locks(), 0);
+	});
 });
