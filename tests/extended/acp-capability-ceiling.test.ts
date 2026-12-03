@@ -49,6 +49,7 @@ test("an ACP client's session and prompt ceilings narrow the operator's limits a
 	let turns = 0;
 	const session = {
 		current: () => current,
+		pendingCreate: () => null,
 		create: () => {
 			current = {
 				id: "acp-ceiling",
