@@ -23,7 +23,7 @@ import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
 import type { AgentEvent, AgentMessage, Usage } from "../../engine/types.js";
 import { closeAskUserInterviewOnAssistantTurn } from "../../tools/ask-user.js";
-import { completionOfToolResult } from "../../tools/finish.js";
+import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
 import {
 	type AssistantCallTiming,
 	backendCacheVerdict,
@@ -235,7 +235,11 @@ export function createAgentEventHandler(
 			});
 			// CLI-P49: the turn has replied exactly when the headless answer has a segment, read by the same typed
 			// predicate after the written-calls stamp: no narration beside a work call, failed message or dead markup.
-			if (replySegment(event.message) !== null) state.turnReplied = true;
+			if (replySegment(event.message) !== null) {
+				state.turnReplied = true;
+				if (state.activeInterruptReason === null)
+					state.turnCompletion ??= closingCompletion(event.message, state.runEvidence.previousMessage());
+			}
 		}
 		// Every user message starts the turn whose replies are the answer, as the headless reader counts it (CLI-P43), so
 		// a continuation's prompt clears the reply the bare-finish check reads too.
@@ -545,23 +549,15 @@ export function createAgentEventHandler(
 			persistence.appendToolResultTurn(enrichedEvent);
 			const resultDetails =
 				isRecord(enrichedEvent.result) && isRecord(enrichedEvent.result.details) ? enrichedEvent.result.details : null;
-			if (
-				enrichedEvent.toolName === ToolNames.Finish &&
-				enrichedEvent.isError &&
-				isRecord(resultDetails?.refusal) &&
-				resultDetails.refusal.kind === "no_reply"
-			) {
-				const active = state.activeUserTurnId;
-				// Keyed like turnCalls (bt-26 N2h): a refusal after a steer settles under the user turn the run started under.
-				const refusedTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
-				if (refusedTurn)
-					scope.rt.bareFinishRefusals.set(refusedTurn, (scope.rt.bareFinishRefusals.get(refusedTurn) ?? 0) + 1);
-			}
-			// The typed completion declaration (fleet design 4.3): read from the settled result, never from reply text.
 			const completion = enrichedEvent.isError
 				? null
 				: completionOfToolResult(enrichedEvent.toolName, enrichedEvent.result);
-			if (completion !== null) state.turnCompletion = completion;
+			if (completion !== null && resultDetails?.replyPending === true) {
+				const active = state.activeUserTurnId;
+				// Keyed like turnCalls (bt-26 N2h): a bare finish after a steer counts under the user turn the run started under.
+				const bareTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
+				if (bareTurn) scope.rt.bareFinishRefusals.set(bareTurn, (scope.rt.bareFinishRefusals.get(bareTurn) ?? 0) + 1);
+			} else if (completion !== null) state.turnCompletion = completion;
 			scope.pendingTerminalToolResult =
 				(enrichedEvent.result as { terminate?: boolean } | undefined)?.terminate === true
 					? { toolCallId: enrichedEvent.toolCallId, toolName: enrichedEvent.toolName }

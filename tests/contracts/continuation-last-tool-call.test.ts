@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { Context } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
@@ -35,7 +35,7 @@ import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-co
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { ContinuationState } from "../../src/session-control/turn-state.js";
-import { FINISH_WITHOUT_REPLY_REFUSAL, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
+import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { loopSafety } from "../harness/loop-guard.js";
@@ -159,8 +159,16 @@ async function stoppedTurn(
 					result,
 					isError,
 				} as unknown as AgentEvent);
+				await push({
+					...result,
+					role: "toolResult",
+					toolName: call.name,
+					toolCallId: call.id,
+					isError,
+					timestamp: Date.now(),
+				} as AgentMessage);
 				const text = result.content.find((block) => block.type === "text")?.text ?? "";
-				gates.push(isError ? text : "ran");
+				gates.push(text);
 			};
 			const push = async (message: AgentMessage) => {
 				state.messages.push(message);
@@ -292,9 +300,9 @@ async function stoppedTurn(
 						const text = typeof input === "string" ? input : "";
 						await push({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() } as AgentMessage);
 						const finish = { type: "toolCall" as const, id: "call-b", name: "finish", arguments: { state: "done" } };
-						// Bare finish is refused by finish.run itself, shown as an ordinary failed row (never protocolRetry).
+						// Bare finish records its declaration and asks for the reply, an ordinary row (never protocolRetry).
 						await gate({ ...finish, id: "call-r" });
-						// An operator message handed into the run starts a new user turn; bare finish is still refused every time.
+						// An operator message handed into the run starts a new user turn; a bare finish there asks again.
 						await push({
 							role: "user",
 							content: [{ type: "text", text: "what changed?" }],
@@ -302,8 +310,15 @@ async function stoppedTurn(
 						} as AgentMessage);
 						await gate({ ...finish, id: "call-g" });
 						await gate(finish);
-						const last = state.messages.at(-1);
-						if (last) decisions.push(await agent.finishTurn?.({ message: last, toolResults: [] }));
+						// #316: the reply that follows ends the turn on the declaration already recorded.
+						const reply = {
+							role: "assistant",
+							content: [{ type: "text", text: "Nothing changed: CI is green." }],
+							stopReason: "stop",
+							timestamp: Date.now(),
+						} as AgentMessage;
+						await push(reply);
+						decisions.push(await agent.finishTurn?.({ message: reply, toolResults: [] }));
 						await listener({ type: "agent_end", messages: state.messages });
 						return;
 					}
@@ -476,21 +491,25 @@ test("a turn declared through finish is never continued: no required-tool round,
 	ok(terminal >= 0 && followUp > terminal, `terminal row ${terminal}, follow-up row ${followUp}`);
 });
 
-test("a bare finish is refused every time inside finish.run, counted on turn.settled, and shown as a failed row", async (t) => {
+test("a bare finish records its declaration and asks for the reply, counted on turn.settled; the reply ends the turn declared (#316)", async (t) => {
 	const scratch = await isolatePancodeEnv("pancode-continuation-bare-");
 	t.after(() => scratch.restore());
-	const { submitted, gates, sealed, entries, turns } = await stoppedTurn(scratch.dir, "bare");
+	const { submitted, decisions, gates, sealed, entries, turns } = await stoppedTurn(scratch.dir, "bare");
 	strictEqual(submitted[1]?.origin.origin, "continuation");
-	deepStrictEqual(gates, [FINISH_WITHOUT_REPLY_REFUSAL, FINISH_WITHOUT_REPLY_REFUSAL, FINISH_WITHOUT_REPLY_REFUSAL]);
-	// CLI-P50: every refusal journals on the turn.settled of the run that refused them, keyed like the run's calls.
+	const asked = `completion declared: done\n${FINISH_REPLY_REQUEST}\n`;
+	deepStrictEqual(gates, [asked, asked, asked]);
+	// CLI-P50: every bare finish journals on the turn.settled of the run that made them, keyed like the run's calls.
 	deepStrictEqual(
 		turns.map((turn) => turn.bareFinishRefusals ?? 0),
 		[0, 3],
 		JSON.stringify(turns),
 	);
-	// A bare finish never declares.
-	strictEqual(sealed?.declared, false);
-	// Refused bare finishes are ordinary failed rows, never hidden as protocolRetry.
+	// The first call was not wasted: the turn is declared, and the reply after it asks for no further round.
+	strictEqual(sealed?.declared, true);
+	strictEqual(sealed?.claimed, "done");
+	deepStrictEqual(decisions, [undefined]);
+	strictEqual(submitted.length, 2);
+	// Bare finishes are ordinary rows, never hidden as protocolRetry.
 	const retries = entries.flatMap((entry) => {
 		const payload = (entry as { payload?: { toolCallId?: string; protocolRetry?: boolean } }).payload;
 		return entry.kind === "message" && entry.role === "tool_result" && payload?.protocolRetry === true
@@ -500,7 +519,7 @@ test("a bare finish is refused every time inside finish.run, counted on turn.set
 	deepStrictEqual(retries, []);
 });
 
-test("repeated bare finish with reworded summaries ends red finish_without_reply within the repeat-detector bound (attended and headless)", async (t) => {
+test("repeated bare finish with reworded summaries ends undeclared on abort within the repeat-detector bound (attended and headless)", async (t) => {
 	for (const headless of [false, true] as const) {
 		const scratch = await isolatePancodeEnv(`pancode-bare-finish-bound-${headless ? "headless" : "attended"}-`);
 		const faux = registerEngineFauxProvider({
@@ -544,35 +563,14 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 			} as unknown as SessionContract;
 
 			let requests = 0;
+			const finish = (index: number) => ({
+				type: "toolCall" as const,
+				id: `fin-${index}`,
+				name: "finish",
+				arguments: { state: "partly_done", unverified: [`reworded summary ${index}`] },
+			});
 			faux.setResponses(
-				Array.from({ length: 20 }, (_, index) => (_context: Context) => {
-					requests += 1;
-					return {
-						role: "assistant" as const,
-						content: [
-							{ type: "thinking" as const, thinking: `attempt ${index + 1}` },
-							{
-								type: "toolCall" as const,
-								id: `fin-${index + 1}`,
-								name: "finish",
-								arguments: { state: "done", unverified: [`reworded summary ${index + 1}`] },
-							},
-						],
-						api: faux.api,
-						provider: "fixture",
-						model: "chat",
-						stopReason: "toolUse" as const,
-						timestamp: Date.now(),
-						usage: {
-							input: 1,
-							output: 1,
-							cacheRead: 0,
-							cacheWrite: 0,
-							totalTokens: 2,
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-						},
-					};
-				}),
+				Array.from({ length: 20 }, () => () => fauxAssistantMessage(finish(++requests), { stopReason: "toolUse" })),
 			);
 
 			const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
@@ -666,9 +664,10 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 			try {
 				await loop.submit("finish without replying");
 				await loop.whenSettled();
-				// Exact repeat-detector bound: 2 bare-finish refusals + 2 repeat blocks (entering synthesis lockout) +
-				// 2 lockout denials + 1 backstop stop = 7 requests, never the 60-call budget.
+				// Exact repeat-detector bound: 2 bare finishes that ask for the reply + 2 repeat blocks (entering synthesis
+				// lockout) + 2 lockout denials + 1 backstop stop = 7 requests, never the 60-call budget.
 				strictEqual(requests, 7, `headless=${headless}: expected 7 requests, got ${requests}`);
+				// #316: the backstop cancelled the run before any reply, so no pending claim is sealed.
 				strictEqual(loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
 				strictEqual(settledTurns.at(-1)?.bareFinishRefusals, 2, `headless=${headless}: ${JSON.stringify(settledTurns)}`);
 				strictEqual(settledTurns.at(-1)?.terminal?.cause, "loop_guard", `headless=${headless}`);
@@ -678,7 +677,7 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 					{ kind: "no_answer", cause: "finish_without_reply", toolsRan: 0 },
 					`headless=${headless}`,
 				);
-				// Refused bare finishes are visible failed rows, never marked protocolRetry.
+				// Bare finishes are visible rows, never marked protocolRetry.
 				const retries = entries.filter(
 					(entry) =>
 						entry.kind === "message" &&
@@ -686,6 +685,27 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 						(entry as { payload?: { protocolRetry?: boolean } }).payload?.protocolRetry === true,
 				);
 				deepStrictEqual(retries, [], `headless=${headless}`);
+
+				// A fresh turn cannot inherit the cancelled declaration. A fresh finish seals the same claim
+				// in one request beside a reply, or two with the reply following the tool result.
+				const reply = { type: "text" as const, text: "The checks are still outstanding." };
+				for (const [responses, claimed] of [
+					[[fauxAssistantMessage(reply)], null],
+					[[fauxAssistantMessage([reply, finish(21)], { stopReason: "toolUse" })], "partly_done"],
+					[[fauxAssistantMessage(finish(22), { stopReason: "toolUse" }), fauxAssistantMessage(reply)], "partly_done"],
+				] as const) {
+					requests = 0;
+					faux.setResponses(
+						responses.map((response) => () => {
+							requests++;
+							return response;
+						}),
+					);
+					await loop.submit("Report status.");
+					await loop.whenSettled();
+					strictEqual(requests, responses.length);
+					strictEqual(loop.lastTurnCompletion?.()?.claimed, claimed);
+				}
 			} finally {
 				unsubStop();
 				loop.dispose();
@@ -704,12 +724,13 @@ test("repeated bare finish with reworded summaries ends red finish_without_reply
 test("a headless turn has replied only when its answer has a reply, read through the turn runtime (CLI-P49)", async (t) => {
 	const scratch = await isolatePancodeEnv("pancode-continuation-headless-reply-");
 	t.after(() => scratch.restore());
-	// Narration beside a read is no reply, so the bare finish after it is refused.
-	deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, [FINISH_WITHOUT_REPLY_REFUSAL]);
+	// Narration beside a read is no reply, so the bare finish after it asks for one.
+	const asked = [`completion declared: done\n${FINISH_REPLY_REQUEST}\n`];
+	deepStrictEqual((await stoppedTurn(scratch.dir, "narrated")).gates, asked);
 	// A continuation's prompt starts the turn the answer is read from, so the reply before it no longer counts.
 	const continued = await stoppedTurn(scratch.dir, "continued");
 	strictEqual(continued.submitted[1]?.origin.origin, "continuation");
-	deepStrictEqual(continued.gates, [FINISH_WITHOUT_REPLY_REFUSAL]);
+	deepStrictEqual(continued.gates, asked);
 });
 
 test("yolo continuations of one operator prompt share its finish round and nudges (FX-41)", async (t) => {

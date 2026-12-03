@@ -26,7 +26,7 @@ function repeatArgs(
 	tool: string,
 	args: Readonly<Record<string, unknown>> | undefined,
 ): Readonly<Record<string, unknown>> | undefined {
-	// Rewording finish's summary/limitations must not reset the repeat streak after bare-finish refusals.
+	// Rewording finish's limitations must not reset the repeat streak of bare finish calls that each ask for the reply.
 	if (tool === ToolNames.Finish) return {};
 	if (tool !== ToolNames.Bash || typeof args?.command !== "string") return args;
 	const base =

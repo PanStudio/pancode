@@ -495,8 +495,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		resultSizePolicy: {
 			kind: "exact",
 			maxBytes: 1_024,
-			followUpHint:
-				"Write your reply to the user as text, then call finish with a valid state as the only tool call in that response.",
+			followUpHint: "Call finish with a valid state as the only tool call.",
 		},
 	},
 	[ToolNames.Consult]: {
