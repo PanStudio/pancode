@@ -50,7 +50,8 @@ export const COLLECT_BLOCKED_EPOCH_MS = 5_000;
  * A bash call that ran this long spent real time rather than tokens, so a slow
  * identical command is a poll and not a spiral. The maintainer chose this for
  * every autonomy level knowing a slow identical command no longer trips the
- * guard; the tool budget and the cost ceiling still bound it (#445).
+ * guard; the tool budget and the cost ceiling still bound it (#445). The same
+ * wait between two identical monitor or ledger reads earns them an epoch (307).
  */
 export const BASH_REPEAT_CREDIT_MS = 5_000;
 

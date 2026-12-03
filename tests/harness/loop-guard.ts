@@ -32,6 +32,8 @@ export interface GuardCall {
 	args: Record<string, unknown>;
 	traits?: { readOnly: boolean; idempotent: boolean };
 	batch?: string;
+	/** Wall time that passes before this call reaches the guard; the scenario clock moves only by these. */
+	waitMs?: number;
 	/** Extra before_tool metadata, as the registry carries it from the chat loop's invoke options. */
 	metadata?: Record<string, string | number | boolean>;
 	result?: GuardResult;
@@ -47,7 +49,9 @@ export function runGuardScenario(
 	options: Omit<CreateLoopGuardRegistrationOptions, "safety">,
 	calls: ReadonlyArray<GuardCall>,
 ): { admitted: boolean[]; reasons: string[] } {
-	const guard = createLoopGuardRegistration({ safety: loopSafety(), ...options });
+	const start = Date.now();
+	let waited = 0;
+	const guard = createLoopGuardRegistration({ safety: loopSafety(), now: () => start + waited, ...options });
 	const admitted: boolean[] = [];
 	const reasons: string[] = [];
 	const traitsOf = (call: GuardCall) =>
@@ -80,6 +84,7 @@ export function runGuardScenario(
 		while (batch !== undefined && end < calls.length && calls[end]?.batch === batch) end++;
 		const round = calls.slice(start, end);
 		const verdicts = round.map((call) => {
+			waited += call.waitMs ?? 0;
 			const block = guard
 				.evaluate({
 					...base(call),
