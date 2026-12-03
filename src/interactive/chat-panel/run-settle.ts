@@ -6,7 +6,12 @@
  * ending run closes, and the receipt the run's last assistant entry carries.
  */
 
-import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, EXPLORATION_STALLED_REASON } from "../../domains/safety/index.js";
+import {
+	AUTONOMOUS_CAP_REASON,
+	type AutonomyBoundaryAbortReason,
+	BUDGET_ROLL_REASON,
+	EXPLORATION_STALLED_REASON,
+} from "../../domains/safety/index.js";
 import type { AgentMessage } from "../../engine/types.js";
 import {
 	classifyTurnEnding,
@@ -26,6 +31,18 @@ import {
 import { turnEndedWithWorkers } from "../chat-turn-receipt.js";
 import { isGenerationGuardAbort } from "../status/index.js";
 import type { ChatPanelScope } from "./scope.js";
+
+const ABORT_OUTCOME: Record<AutonomyBoundaryAbortReason, string> = {
+	[AUTONOMOUS_CAP_REASON]: "Paused at YOLO cap",
+	[EXPLORATION_STALLED_REASON]: "Paused: exploration stalled",
+	[BUDGET_ROLL_REASON]: "Rolled over at turn budget",
+};
+
+function abortOutcome(reason: string | undefined): string | undefined {
+	return reason !== undefined && Object.hasOwn(ABORT_OUTCOME, reason)
+		? ABORT_OUTCOME[reason as AutonomyBoundaryAbortReason]
+		: undefined;
+}
 
 export function createChatRunSettle(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, workerEntries, liveReceipts, now } = scope;
@@ -186,31 +203,26 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(ending === null ? {} : { ending }),
 					outcome:
 						run.outcome ??
-						(abortReason === AUTONOMOUS_CAP_REASON
-							? "Paused at YOLO cap"
-							: abortReason === EXPLORATION_STALLED_REASON
-								? "Paused: exploration stalled"
-								: abortReason === BUDGET_ROLL_REASON
-									? "Rolled over at call budget"
-									: stop?.stopReason === "error"
-										? "Failed"
-										: stop?.stopReason === "aborted"
-											? isGenerationGuardAbort(stop.pancodeAbortReason)
-												? "Generation stopped"
-												: "Cancelled"
-											: stop?.stopReason === "length"
-												? "Output limit"
-												: ending?.kind === "no_answer"
-													? "No answer"
-													: endedOnCancelledInterview(messages)
-														? "Cancelled"
-														: endedOnToolCallBudget(messages)
-															? "Stopped at call budget"
-															: endedWithFailedChange(messages)
-																? "Done, last change failed"
-																: workersRunning > 0
-																	? turnEndedWithWorkers(workersRunning)
-																	: "Done"),
+						abortOutcome(abortReason) ??
+						(stop?.stopReason === "error"
+							? "Failed"
+							: stop?.stopReason === "aborted"
+								? isGenerationGuardAbort(stop.pancodeAbortReason)
+									? "Generation stopped"
+									: "Cancelled"
+								: stop?.stopReason === "length"
+									? "Output limit"
+									: ending?.kind === "no_answer"
+										? "No answer"
+										: endedOnCancelledInterview(messages)
+											? "Cancelled"
+											: endedOnToolCallBudget(messages)
+												? "Stopped at call budget"
+												: endedWithFailedChange(messages)
+													? "Done, last change failed"
+													: workersRunning > 0
+														? turnEndedWithWorkers(workersRunning)
+														: "Done"),
 				};
 				// Only the newest failure is one ↑ away; a later turn's prompt sits in front of an older one.
 				if (scope.promptRecallReceipt?.turnUsage) {

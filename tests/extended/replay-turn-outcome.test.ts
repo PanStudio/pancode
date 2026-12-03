@@ -1682,7 +1682,7 @@ test("ansiLinesToHtml converts http/https OSC 8 hyperlinks to escaped anchors an
 	);
 });
 
-test("rolled-over turn receipt renders Rolled over at call budget live and on replay instead of Done (286)", () => {
+test("rolled-over turn receipt renders Rolled over at turn budget live and on replay instead of Done (286)", () => {
 	const assistantMsg = {
 		role: "assistant" as const,
 		content: [{ type: "text" as const, text: "continuing work" }],
@@ -1699,7 +1699,7 @@ test("rolled-over turn receipt renders Rolled over at call budget live and on re
 		pancodeAbortReason: BUDGET_ROLL_REASON,
 	} as never);
 	const liveRendered = live.render(120).map(stripTerminalSequences).join("\n");
-	assert.match(liveRendered, /Rolled over at call budget/u);
+	assert.match(liveRendered, /Rolled over at turn budget/u);
 	assert.doesNotMatch(liveRendered, /✓ Done/u);
 
 	const replayed = replay([
@@ -1709,6 +1709,6 @@ test("rolled-over turn receipt renders Rolled over at call budget live and on re
 			payload: { ...assistantMsg, pancodeAbortReason: BUDGET_ROLL_REASON },
 		},
 	]);
-	assert.match(replayed, /Rolled over at call budget/u);
+	assert.match(replayed, /Rolled over at turn budget/u);
 	assert.doesNotMatch(replayed, /✓ Done/u);
 });
