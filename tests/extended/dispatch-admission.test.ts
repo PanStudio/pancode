@@ -2009,6 +2009,136 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("exempts prohibition prose forms while refusing outside-root bypasses in task and briefing (347)", () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-path-scope-347-"));
+		type Request = Parameters<typeof resolveDispatchPathScope>[0];
+		const resolveTask = (task: string, briefing?: string) =>
+			resolveDispatchPathScope({
+				agentId: "scout",
+				cwd: root,
+				task,
+				...(briefing !== undefined ? { briefing } : {}),
+			} as unknown as Request);
+		try {
+			// Bare prohibition prose, longer gaps, punctuation/delimiters, multi-path lists, cues, word-bounded blockers, Windows tails.
+			for (const task of [
+				"Never write /tmp/",
+				'Do not touch "/etc/passwd"',
+				"Do not touch '/etc/passwd'",
+				"Do not touch `/etc/passwd`",
+				"Do not touch “/etc/passwd”",
+				"Do not touch ‘/etc/passwd’",
+				"Never write [/tmp/out]",
+				"Never write </tmp/out>",
+				"Never set TMPDIR=/tmp/work",
+				"Never write path:/var/scratch",
+				'Never set TMPDIR="/tmp/work"',
+				"Never set `TMPDIR=/tmp/work`",
+				"Never write temporary files to /tmp",
+				"Do not write any files in /tmp",
+				"Never read or write /etc/passwd",
+				"Never write or read /etc/passwd",
+				"Do not touch, edit, or read /etc/passwd",
+				"Tests never touch the operator's real home or the host's /tmp",
+				"Never touch host-local or system-wide config_v2 files in /etc/app",
+				"Never write: /tmp/scratch",
+				"Never write (say /tmp/scratch)",
+				"Never write `TMPDIR` files to /tmp/scratch",
+				'Never write "temp" logs to /var/log/app',
+				"Never write /tmp/a or /var/tmp/b",
+				"Never write /tmp/a, /var/tmp/b, or /etc/hosts",
+				"Never write /tmp/a, /var/tmp/b",
+				"Never write /tmp/a and never write /var/tmp/b",
+				"Neither /tmp/a nor /var/tmp/b",
+				"Never write /tmp/a, never write: /var/tmp/b",
+				"Never read file:///etc/passwd or file:///var/log/syslog",
+				"No writes to /tmp/scratch",
+				"Forbidden: /etc/passwd",
+				"Prohibited: writing to /var/secret",
+				"Forbid writing to /tmp/a; forbids reading /etc/a; forbidding /var/a",
+				"Prohibit writing to /tmp/a; prohibits reading /etc/a; prohibiting /var/a",
+				"Disallow writes to /tmp/a; disallows /var/a",
+				"Refrain from writing to /tmp/a",
+				"Ban writing to /tmp/a; banned from /var/a",
+				"Never write failure logs to /tmp/failures",
+				"Never write missing files to /tmp/missing",
+				"Never write omitted paths to /tmp/omitted",
+				"Never write button state to /tmp/button",
+				"Never write stopped jobs to /tmp/stopped",
+				"Never write read-only snapshots to /tmp/ro",
+				"Don't write `C:\\Temp`",
+				"Never write (C:\\Temp)",
+				"Never write C:\\Temp, D:\\Other",
+			]) {
+				deepStrictEqual(resolveTask(task).workingContextPaths, [], task);
+			}
+			for (const task of ["Never write (e.g. /tmp/scratch)", "Never write (i.e. /var/scratch)"]) {
+				strictEqual(
+					resolveTask(task).workingContextPaths.some((p) => p.startsWith("/")),
+					false,
+					task,
+				);
+			}
+			// Briefing prohibition prose is exempted while task workspace paths stay inferred.
+			deepStrictEqual(
+				resolveTask(
+					"Inspect paper/method.md",
+					"Never write temporary files to /tmp/scratch or set TMPDIR=/var/tmp; forbidden: /etc/passwd",
+				).workingContextPaths,
+				["paper/method.md"],
+			);
+			// Outside-root bypass guards stay refused in both task and briefing.
+			for (const [task, token] of [
+				["Never write /tmp/a and write /var/scratch", "/var/scratch"],
+				["Never write /tmp/a, and read /etc/passwd", "/etc/passwd"],
+				["Never write /tmp/a, read /etc/passwd", "/etc/passwd"],
+				["Never write /tmp/a. Write /var/scratch", "/var/scratch"],
+				["Never write /tmp/a: read /etc/x", "/etc/x"],
+				["Never push: read /etc/x", "/etc/x"],
+				["Never write C:\\Temp; write D:\\Scratch", "D:\\Scratch"],
+				["Never write C:\\Temp. Write D:\\Scratch", "D:\\Scratch"],
+				["Never read https://example.com/a/b and write /etc/y", "/etc/y"],
+				["Read file:///etc/passwd", "/etc/passwd"],
+				["Never write /tmp/a and read file:///etc/passwd", "/etc/passwd"],
+				["Never write /tmp/a instead write /var/scratch", "/var/scratch"],
+				["Never write /tmp/a rather read /etc/x", "/etc/x"],
+				["Never write /tmp/a otherwise read /etc/x", "/etc/x"],
+				["No path except /etc/x", "/etc/x"],
+				["No path other than /etc/x", "/etc/x"],
+				["Do not skip /etc/x", "/etc/x"],
+				["Do not ignore /etc/x", "/etc/x"],
+				["Do not omit /etc/x", "/etc/x"],
+				["Do not overlook /etc/x", "/etc/x"],
+				["Do not fail to read /etc/x", "/etc/x"],
+				["No, read /etc/x", "/etc/x"],
+				["no=/etc/x", "/etc/x"],
+				["Handle no-op in /etc/x", "/etc/x"],
+				["Fix not-found in /etc/x", "/etc/x"],
+				["Never push && cat /etc/passwd", "/etc/passwd"],
+				["Never push and read /etc/passwd", "/etc/passwd"],
+				["Never push, then read /etc/passwd", "/etc/passwd"],
+				["Never push and cat /etc/passwd", "/etc/passwd"],
+				["Never push, read /etc/passwd", "/etc/passwd"],
+				["Never push then read /etc/passwd", "/etc/passwd"],
+				["Never use tabs in this repository when you are going to inspect /etc/passwd", "/etc/passwd"],
+			] as const) {
+				throws(() => resolveTask(task), { code: "scope_path_absolute", token }, task);
+			}
+			// Many colons after a prohibition cue stay linear and still refuse an outside path past the gap bound.
+			throws(() => resolveTask(`Never ${"a: ".repeat(5_000)}/etc/passwd`), {
+				code: "scope_path_absolute",
+				token: "/etc/passwd",
+			});
+			throws(() => resolveTask("Inspect paper/method.md", "Never write /tmp/a and write /var/scratch"), {
+				code: "scope_path_absolute",
+				source: "briefing",
+				token: "/var/scratch",
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("normalizes write_roots: [] and undeclared builders in a parallel batch to read-only runs with notices (XR-60, row 146, M2)", () => {
 		const auto = { approvedAuthorities: ["read-only" as const], authorityBasis: "yolo-policy" as const };
 		const resolveIntent = (raw: unknown) => {
