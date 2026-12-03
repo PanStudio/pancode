@@ -118,12 +118,6 @@ function competeCorrelation(
 	};
 }
 
-export const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly one task";
-
-export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
-
-type CompeteSettings = DispatchCompeteSettings;
-
 const PRESERVED_CANDIDATE_DIFF_MAX_BYTES = 16_384;
 
 interface PreservedCandidateDiff {
@@ -195,11 +189,7 @@ function candidateGateFailure(
 			: `changes outside write roots (${outside}); host verification ran on the wider worktree and is stale`;
 	}
 	if (scoreMode && run.leftUncommitted !== undefined) {
-		const more =
-			run.leftUncommitted.count > run.leftUncommitted.paths.length
-				? `, +${run.leftUncommitted.count - run.leftUncommitted.paths.length} more`
-				: "";
-		return `left uncommitted changes (${run.leftUncommitted.count}: ${run.leftUncommitted.paths.join(", ")}${more})`;
+		return `left uncommitted changes (${run.leftUncommitted.count}: ${formatPathSummary(run.leftUncommitted)})`;
 	}
 	const host = run.receipt.hostVerification;
 	if (host !== undefined && host.status !== "verified") return `declared host checks did not pass (${host.status})`;
@@ -318,11 +308,13 @@ async function scoreCompeteCandidates(
 	};
 }
 
+function formatPathSummary({ count, paths }: NonNullable<ReturnType<typeof leftUncommittedReport>>): string {
+	return `${paths.join(", ")}${count > paths.length ? `, +${count - paths.length} more` : ""}`;
+}
+
 function formatOutsideRootsSummary(paths: ReadonlyArray<string>): string {
 	const report = leftUncommittedReport(paths);
-	if (report === undefined) return "";
-	const more = report.count > report.paths.length ? `, +${report.count - report.paths.length} more` : "";
-	return `${report.count} (${report.paths.join(", ")}${more})`;
+	return report === undefined ? "" : `${report.count} (${formatPathSummary(report)})`;
 }
 
 function truncateCandidateDiff(patch: string): string {
@@ -353,6 +345,7 @@ function competeJudgeTieInputs(
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	candidateEvidence: Parameters<typeof buildCompeteJudgePacket>[1],
 	decisionSubjects: ReadonlyArray<RunGateSubjectRef>,
+	judgePacket: ReturnType<typeof buildCompeteJudgePacket>,
 ) {
 	const judgedPositions = scoreEval !== null ? scoreEval.bestPositions : worktrees.map((_, p) => p);
 	const judged = judgedPositions.map((p) => worktrees[p] as CandidateWorktree);
@@ -361,7 +354,7 @@ function competeJudgeTieInputs(
 	const judgeWorktrees = judged.map((worktree, idx) => ({ ...worktree, index: idx + 1 }));
 	const judgeEvidence = judgedPositions.map((p) => candidateEvidence[p] as (typeof candidateEvidence)[number]);
 	const judgeSubjects = judgedPositions.map((p) => decisionSubjects[p] as RunGateSubjectRef);
-	const activeJudgePacket = buildCompeteJudgePacket(judgeWorktrees, judgeEvidence);
+	const activeJudgePacket = scoreEval === null ? judgePacket : buildCompeteJudgePacket(judgeWorktrees, judgeEvidence);
 	const tiedTags = judged.map((worktree) => competeCandidateTag(worktree.index, worktree.member)).join(", ");
 	const tiePrefix =
 		scoreEval !== null
@@ -540,7 +533,7 @@ interface CompeteJudgeDecisionRef {
 function buildCompeteCandidateRequests(input: {
 	deps: RegisteredDispatchToolDeps;
 	base: DispatchRequest;
-	compete: CompeteSettings;
+	compete: DispatchCompeteSettings;
 	group: string;
 	root: string;
 	baseline: string;
@@ -580,7 +573,7 @@ function buildCompeteCandidateRequests(input: {
 
 function buildCompeteJudgeRequest(input: {
 	base: DispatchRequest;
-	compete: CompeteSettings;
+	compete: DispatchCompeteSettings;
 	group: string;
 	root: string;
 	worktrees: ReadonlyArray<CandidateWorktree>;
@@ -735,7 +728,7 @@ function captureCompeteCandidates(input: {
 export async function runCompete(
 	deps: RegisteredDispatchToolDeps,
 	base: DispatchRequest,
-	compete: CompeteSettings,
+	compete: DispatchCompeteSettings,
 	autonomy: AutonomyLevel,
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
@@ -1088,7 +1081,7 @@ export async function runCompete(
 					);
 			}
 			const { judgedPositions, judgeWorktrees, judgeEvidence, judgeSubjects, activeJudgePacket, tiePrefix } =
-				competeJudgeTieInputs(scoreEval, worktrees, candidateEvidence, decisionSubjects);
+				competeJudgeTieInputs(scoreEval, worktrees, candidateEvidence, decisionSubjects, judgePacket);
 			const judgeRequest = buildCompeteJudgeRequest({
 				base,
 				compete,
@@ -1440,13 +1433,11 @@ export function competeResult(
 		};
 	}
 	if (outcome.winner !== null && outcome.needsDecision === undefined) {
-		const lines = [
-			`compete winner: ${winnerLabel(outcome.winner)} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}`,
-			`Apply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.`,
-			...(outcome.isolation === "unenforced" ? ["isolation: unenforced (sandbox off or unavailable)"] : []),
-			...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard)] : []),
-		];
-		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
+		return {
+			kind: "ok",
+			output: `compete winner: ${winnerLabel(outcome.winner)} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}\nApply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.${isolationNotice}${scoreboardNote}\n\n${body}`,
+			details,
+		};
 	}
 	const preservedNote = formatPreservedCandidateDiffs(outcome.preservedDiffs ?? []);
 	return {

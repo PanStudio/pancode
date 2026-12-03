@@ -183,12 +183,12 @@ function envelopeRefusal(
 	if (mode !== "parallel" && mode !== "compete")
 		return `dispatch: envelope is supported only for parallel or compete dispatch; got '${mode}'`;
 	if (detach === true) return "dispatch: envelope cannot combine with detach: true";
-	const subject = mode === "compete" ? "candidate run count" : "task count";
 	if (envelope.runs !== undefined && envelope.runs < expectedRuns) {
+		const subject = mode === "compete" ? "candidate run count" : "task count";
 		return `dispatch: envelope.runs (${envelope.runs}) must be at least the ${subject} (${expectedRuns})`;
 	}
 	if (envelope.tokens !== undefined && envelope.tokens < expectedRuns) {
-		return `dispatch: envelope.tokens (${envelope.tokens}) must be at least the ${subject} (${expectedRuns})`;
+		return `dispatch: envelope.tokens (${envelope.tokens}) must allow at least 1 token per run (${expectedRuns} runs)`;
 	}
 	return null;
 }

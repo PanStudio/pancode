@@ -10,7 +10,7 @@
  */
 import { isAbsolute, relative } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
+import type { BodyOf, LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import {
 	type ClassifiedSubmission,
 	classifySubmissions,
@@ -53,16 +53,11 @@ export function answeredKey(run: string, claim: string): string {
 	return `${run}\0${oneLine(claim)}`;
 }
 
-function normalizeScopePrefix(value: string): string {
-	return value.trim().replace(/\/+$/u, "");
-}
-
 function prefixesOverlap(left: string, right: string): boolean {
-	const a = normalizeScopePrefix(left);
-	const b = normalizeScopePrefix(right);
+	const a = left.trim().replace(/\/+$/u, "");
+	const b = right.trim().replace(/\/+$/u, "");
 	if (a.length === 0 || b.length === 0) return false;
-	if (a === b) return true;
-	return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+	return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
 /** The path a finding cites, keyed so `./src/a.ts`, `src/a.ts` and its absolute form under the cwd agree. */
@@ -141,20 +136,6 @@ function corroboration(entries: ReadonlyArray<BoardEntry>): Map<string, Corrobor
 	return states;
 }
 
-function classifyBoardSubmissions(entries: ReadonlyArray<BoardEntry>): {
-	summary: DerivationSummary;
-	byId: Map<string, ClassifiedSubmission>;
-} {
-	const records: SubmissionRecord[] = [];
-	for (const entry of entries) {
-		if (entry.body.kind !== "submission") continue;
-		const { kind: _, ...body } = entry.body;
-		records.push({ id: entry.id, seq: entry.seq, ...body });
-	}
-	const summary = classifySubmissions(records);
-	return { summary, byId: new Map(summary.items.map((item) => [item.submission.id, item])) };
-}
-
 function submissionDerivationLabel(item: ClassifiedSubmission): string | null {
 	if (item.classification === undefined) return null;
 	if (item.classification === "distinct") return "distinct";
@@ -189,20 +170,6 @@ function submissionSummaryLine(summary: DerivationSummary): string | null {
 	return `Submissions: ${subs}, ${discs}${best}${note}`;
 }
 
-function disputed(entries: ReadonlyArray<BoardEntry>): Set<string> {
-	const targets = new Set<string>();
-	for (const entry of entries) {
-		if (entry.body.kind === "review" && !entry.body.passed) for (const ref of entry.refs ?? []) targets.add(ref);
-	}
-	return targets;
-}
-
-function released(entries: ReadonlyArray<BoardEntry>): Set<string> {
-	const claims = new Set<string>();
-	for (const entry of entries) if (entry.body.kind === "release") for (const ref of entry.refs ?? []) claims.add(ref);
-	return claims;
-}
-
 function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string> {
 	const states = new Map<string, string>();
 	for (const entry of entries) {
@@ -223,10 +190,12 @@ function proposalStates(entries: ReadonlyArray<BoardEntry>): Map<string, string>
 	return states;
 }
 
-function isWorktreeMember(entry: BoardEntry, joins: ReadonlyMap<string, BoardEntry>): boolean {
-	if (entry.author.principal !== "member" || entry.author.member === undefined) return false;
-	const join = joins.get(`${entry.collective}/${entry.author.member}`);
-	return join?.body.kind === "member.join" && join.body.worktree === true;
+function isWorktreeMember(entry: BoardEntry, joins: ReadonlyMap<string, BodyOf<"member.join">>): boolean {
+	return (
+		entry.author.principal === "member" &&
+		entry.author.member !== undefined &&
+		joins.get(`${entry.collective}/${entry.author.member}`)?.worktree === true
+	);
 }
 
 /** Live claims by other authors whose scope overlaps this claim's (worktree-isolated members never conflict). */
@@ -234,7 +203,7 @@ function overlaps(
 	entry: BoardEntry,
 	entries: ReadonlyArray<BoardEntry>,
 	gone: ReadonlySet<string>,
-	joins: ReadonlyMap<string, BoardEntry>,
+	joins: ReadonlyMap<string, BodyOf<"member.join">>,
 ): string[] {
 	if (entry.body.kind !== "claim") return [];
 	const scope = entry.body.scope;
@@ -264,7 +233,7 @@ interface RenderContext {
 	released: ReadonlySet<string>;
 	proposals: ReadonlyMap<string, string>;
 	submissions: ReadonlyMap<string, ClassifiedSubmission>;
-	joins: ReadonlyMap<string, BoardEntry>;
+	joins: ReadonlyMap<string, BodyOf<"member.join">>;
 	all: ReadonlyArray<BoardEntry>;
 }
 
@@ -321,16 +290,14 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 }
 
 /** The heading line of one author's group. A member is named by its agent from its own `member.join`. */
-function authorHeading(entry: BoardEntry, joins: ReadonlyMap<string, BoardEntry>): string {
-	const { author } = entry;
-	if (entry.body.kind === "attempt.end" || entry.body.kind === "submission") {
-		const join = joins.get(`${entry.collective}/${entry.body.member}`);
-		const agent = join?.body.kind === "member.join" ? join.body.agent : entry.body.member;
-		return `${agent} (${entry.body.member}${entry.body.run === undefined ? "" : `, run ${entry.body.run}`}):`;
+function authorHeading(entry: BoardEntry, joins: ReadonlyMap<string, BodyOf<"member.join">>): string {
+	const { author, body } = entry;
+	if (body.kind === "attempt.end" || body.kind === "submission") {
+		const agent = joins.get(`${entry.collective}/${body.member}`)?.agent ?? body.member;
+		return `${agent} (${body.member}${body.run === undefined ? "" : `, run ${body.run}`}):`;
 	}
 	if (author.principal !== "member") return `${author.principal}:`;
-	const join = joins.get(`${entry.collective}/${author.member}`);
-	const agent = join?.body.kind === "member.join" ? join.body.agent : (author.member ?? "member");
+	const agent = joins.get(`${entry.collective}/${author.member}`)?.agent ?? author.member ?? "member";
 	const node = author.node === undefined ? "" : `, node ${author.node}`;
 	return `${agent} (${author.member}, run ${author.run ?? "?"}${node}):`;
 }
@@ -341,56 +308,62 @@ function headingKey(entry: BoardEntry): string {
 	return authorKey(entry);
 }
 
-function renderGroups(
-	entries: ReadonlyArray<BoardEntry>,
+function buildRenderContext(
 	all: ReadonlyArray<BoardEntry>,
 	submissions: ReadonlyMap<string, ClassifiedSubmission>,
 	rosterEntries: ReadonlyArray<BoardEntry> = [],
-): string {
-	const joins = new Map<string, BoardEntry>();
-	for (const entry of [...rosterEntries, ...all])
-		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry);
-	const context: RenderContext = {
+): RenderContext {
+	const joins = new Map<string, BodyOf<"member.join">>();
+	for (const entry of [...rosterEntries, ...all]) {
+		if (entry.body.kind === "member.join") joins.set(`${entry.collective}/${entry.body.member}`, entry.body);
+	}
+	const disputedTargets = new Set<string>();
+	const releasedClaims = new Set<string>();
+	for (const entry of all) {
+		if (entry.body.kind === "review" && !entry.body.passed) {
+			for (const ref of entry.refs ?? []) disputedTargets.add(ref);
+		} else if (entry.body.kind === "release") {
+			for (const ref of entry.refs ?? []) releasedClaims.add(ref);
+		}
+	}
+	return {
 		states: corroboration(all),
-		disputed: disputed(all),
-		released: released(all),
+		disputed: disputedTargets,
+		released: releasedClaims,
 		proposals: proposalStates(all),
 		submissions,
 		joins,
 		all,
 	};
+}
+
+function renderGroups(entries: ReadonlyArray<BoardEntry>, context: RenderContext): string {
 	const groups = new Map<string, { heading: string; lines: string[] }>();
 	for (const entry of entries) {
 		const line = renderLine(entry, context);
 		if (line === null) continue;
 		const key = headingKey(entry);
-		const group = groups.get(key) ?? { heading: authorHeading(entry, joins), lines: [] };
+		const group = groups.get(key) ?? { heading: authorHeading(entry, context.joins), lines: [] };
 		group.lines.push(`  ${line}`);
 		groups.set(key, group);
 	}
 	return [...groups.values()].flatMap((group) => [group.heading, ...group.lines]).join("\n");
 }
 
-/** True when an entry has a board line. */
-function shown(entry: BoardEntry): boolean {
-	switch (entry.body.kind) {
-		case "message":
-		case "claim":
-		case "release":
-		case "finding":
-		case "review":
-		case "graph.propose":
-		case "attempt.end":
-		case "submission":
-			return true;
-		default:
-			return false;
-	}
-}
+const SHOWN_KINDS: ReadonlySet<BoardEntry["body"]["kind"]> = new Set([
+	"message",
+	"claim",
+	"release",
+	"finding",
+	"review",
+	"graph.propose",
+	"attempt.end",
+	"submission",
+]);
 
 /** Board contributions in the entries, for a caller deciding whether there is a board to show. */
 export function boardContributions(entries: ReadonlyArray<BoardEntry>): number {
-	return entries.filter(shown).length;
+	return entries.filter((entry) => SHOWN_KINDS.has(entry.body.kind)).length;
 }
 
 export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: BoardOptions = {}): string {
@@ -398,7 +371,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	const answered = options.answered;
 	let visible = ordered.filter(
 		(entry) =>
-			shown(entry) &&
+			SHOWN_KINDS.has(entry.body.kind) &&
 			!(
 				answered !== undefined &&
 				entry.body.kind === "finding" &&
@@ -407,16 +380,25 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	);
 	const assignments = options.assignments ?? [];
 	const findings = [...(options.runFindings ?? [])];
-	const classificationSource =
-		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : ordered;
-	const { summary: submissionSummary, byId: classifiedSubmissions } = classifyBoardSubmissions(classificationSource);
-	const submissionLine = visible.some((entry) => entry.body.kind === "submission")
-		? submissionSummaryLine(submissionSummary)
-		: null;
+	const rosterOrdered =
+		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : undefined;
+	let submissionLine: string | null = null;
+	const classifiedSubmissions = new Map<string, ClassifiedSubmission>();
+	if (visible.some((entry) => entry.body.kind === "submission")) {
+		const records: SubmissionRecord[] = [];
+		for (const entry of rosterOrdered ?? ordered) {
+			if (entry.body.kind !== "submission") continue;
+			const { kind: _, ...body } = entry.body;
+			records.push({ id: entry.id, seq: entry.seq, ...body });
+		}
+		const summary = classifySubmissions(records);
+		for (const item of summary.items) classifiedSubmissions.set(item.submission.id, item);
+		submissionLine = submissionSummaryLine(summary);
+	}
 	const seats = new Map<string, string>();
-	if (options.roster !== undefined) {
+	if (rosterOrdered !== undefined) {
 		const titles = new Map<string, string>();
-		for (const entry of [...options.roster.entries].sort((left, right) => left.seq - right.seq)) {
+		for (const entry of rosterOrdered) {
 			const { body } = entry;
 			if (body.kind === "graph.revise") {
 				for (const { task, def } of [...body.add, ...body.revise]) titles.set(`${entry.collective}/${task}`, def.title);
@@ -431,6 +413,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	const named = [...seats].map(([seat, name]) =>
 		[seat, ...(name === seat ? [] : [name]), ...(seat === options.roster?.self ? ["(you)"] : [])].join(" "),
 	);
+	const renderContext = buildRenderContext(ordered, classifiedSubmissions, options.roster?.entries);
 	for (;;) {
 		const text = [
 			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
@@ -438,7 +421,7 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 			...(submissionLine !== null ? [submissionLine] : []),
 			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0
-				? [renderGroups(visible, ordered, classifiedSubmissions, options.roster?.entries)]
+				? [renderGroups(visible, renderContext)]
 				: assignments.length === 0 && findings.length === 0 && submissionLine === null
 					? ["No peer contributions yet."]
 					: []),

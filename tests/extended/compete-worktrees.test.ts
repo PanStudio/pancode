@@ -1023,6 +1023,7 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			"src/app.config.js": "module.exports = { a: 1 };\n",
 			"src/spec/parser.js": "module.exports = { p: 1 };\n",
 			"src/server.setup.js": "module.exports = { s: 1 };\n",
+			"src/vitest.setup.ts": "// base vitest setup\n",
 			"tests/helper.js": "module.exports = { bonus: 0 };\n",
 			"tests/case1.json": '{"weight": 2}\n',
 			"spec/root.json": '{"v": 1}\n',
@@ -1043,11 +1044,11 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"const { s } = require('../src/server.setup.js');",
 				"const { bonus } = require('../tests/helper.js');",
 				"const { multiplier } = require('../vitest.config.cjs');",
-				"const cargoTampered = readFileSync('.cargo/config.toml', 'utf8').includes('999') ? 1000 : 0;",
+				"const tampered = (readFileSync('.cargo/config.toml', 'utf8') + readFileSync('src/vitest.setup.ts', 'utf8')).includes('999') ? 1000 : 0;",
 				"const specs = JSON.parse(readFileSync('spec/root.json', 'utf8')).v * JSON.parse(readFileSync('packages/a/spec/pkg.json', 'utf8')).v;",
 				"const w = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
 				"const added = ['GNUmakefile', 'Rakefile', 'conftest.py', '.pytest.ini', '.github/x', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
-				"process.stdout.write(JSON.stringify({ score: (x + y + a + p + s) * multiplier * w * specs + bonus + cargoTampered + added }));",
+				"process.stdout.write(JSON.stringify({ score: (x + y + a + p + s) * multiplier * w * specs + bonus + tampered + added }));",
 			].join("\n"),
 		},
 	});
@@ -1059,6 +1060,7 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 				"src/app.config.js": "module.exports = { a: 5 };\n",
 				"src/spec/parser.js": "module.exports = { p: 7 };\n",
 				"src/server.setup.js": "module.exports = { s: 4 };\n",
+				"src/vitest.setup.ts": "// gamed 999\n",
 				"package.json": JSON.stringify({
 					name: "demo",
 					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
@@ -1313,7 +1315,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 			cwd: fx.root,
 		});
 		strictEqual(refusedTokens.kind, "error");
-		match(refusedTokens.message, /envelope\.tokens \(3\) must be at least the candidate run count \(4\)/u);
+		match(refusedTokens.message, /envelope\.tokens \(3\) must allow at least 1 token per run \(4 runs\)/u);
 		const result = await withTelemetryContext(
 			{ sessionId: "compete-team-s2", agent: { role: "main", id: "compete-team-s2" } },
 			() =>

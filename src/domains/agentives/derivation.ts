@@ -51,20 +51,6 @@ export interface DerivationSummary {
 	best?: BestSubmission;
 }
 
-/** A submission is verified when its declared check passed, or when no check was declared. */
-function isVerifiedSubmission(submission: Pick<SubmissionRecord, "check">): boolean {
-	return submission.check === undefined || submission.check.status === "passed";
-}
-
-function sameArtifact(candidate: SubmissionRecord, earlier: SubmissionRecord): boolean {
-	return candidate.tree === earlier.tree || (candidate.patch.length > 0 && candidate.patch === earlier.patch);
-}
-
-function sharesHunk(candidate: SubmissionRecord, earlierHunks: ReadonlySet<string>): boolean {
-	if (earlierHunks.size === 0 || candidate.hunks.length === 0) return false;
-	return candidate.hunks.some((digest) => earlierHunks.has(digest));
-}
-
 /**
  * Sequence at which peers could first observe `submission`: for mid-run submissions, the host `submission` entry's own
  * sequence (`submit` proposals are not shown on the board); for settlement submissions, the `attempt.end` sequence.
@@ -97,50 +83,43 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 	let best: BestSubmission | undefined;
 
 	for (const candidate of ordered) {
-		const verified = isVerifiedSubmission(candidate);
+		const verified = candidate.check === undefined || candidate.check.status === "passed";
 		const candidateEndSeq = exposureSeq(candidate);
 		let item: ClassifiedSubmission = { submission: candidate };
 
 		if (candidate.seen !== undefined) {
-			let reuseMatch: SubmissionRecord | undefined;
 			let derivedMatch: { record: SubmissionRecord; basis: DerivationBasis } | undefined;
 			let independentMatch: SubmissionRecord | undefined;
 			for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
-				if (earlierEndSeq >= candidateEndSeq) continue;
-				if (earlier.member === candidate.member) continue;
+				if (earlierEndSeq >= candidateEndSeq || earlier.member === candidate.member) continue;
 				const exposed = earlierEndSeq <= candidate.seen;
-				const same = sameArtifact(candidate, earlier);
+				const same = candidate.tree === earlier.tree || (candidate.patch.length > 0 && candidate.patch === earlier.patch);
 				if (same && exposed) {
-					reuseMatch ??= earlier;
+					item = { submission: candidate, classification: "reuse", source: toSource(earlier) };
 					break;
 				}
-				if (exposed) {
-					const shared = sharesHunk(candidate, earlierHunks);
+				if (exposed && derivedMatch === undefined) {
+					const shared = earlierHunks.size > 0 && candidate.hunks.some((digest) => earlierHunks.has(digest));
 					if (shared || candidate.builtOn?.includes(earlier.id) === true) {
-						derivedMatch ??= { record: earlier, basis: shared ? "measured shared hunk" : "claimed builtOn" };
+						derivedMatch = { record: earlier, basis: shared ? "measured shared hunk" : "claimed builtOn" };
 					}
-				}
-				if (same && !exposed) {
+				} else if (same && !exposed) {
 					independentMatch ??= earlier;
 				}
 			}
-			if (reuseMatch !== undefined) {
-				item = { submission: candidate, classification: "reuse", source: toSource(reuseMatch) };
-			} else if (derivedMatch !== undefined) {
-				item = {
-					submission: candidate,
-					classification: "derived",
-					source: { ...toSource(derivedMatch.record), basis: derivedMatch.basis },
-				};
-			} else if (independentMatch !== undefined) {
-				item = {
-					submission: candidate,
-					classification: "independent reproduction",
-					source: toSource(independentMatch),
-				};
-			} else {
-				item = { submission: candidate, classification: "distinct" };
-				if (verified) discoveries += 1;
+			if (item.classification === undefined) {
+				if (derivedMatch !== undefined) {
+					item = {
+						submission: candidate,
+						classification: "derived",
+						source: { ...toSource(derivedMatch.record), basis: derivedMatch.basis },
+					};
+				} else if (independentMatch !== undefined) {
+					item = { submission: candidate, classification: "independent reproduction", source: toSource(independentMatch) };
+				} else {
+					item = { submission: candidate, classification: "distinct" };
+					if (verified) discoveries += 1;
+				}
 			}
 		}
 
@@ -223,7 +202,7 @@ export function createSubmissionDiffDigester(maxHunks = SUBMISSION_MAX_HUNKS): S
 
 	const flushSection = (): void => {
 		flushHunk();
-		if (currentFile.length > 0 && sectionMeta.length > 0 && !sectionHeaderWritten) emitSectionHeader();
+		if (sectionMeta.length > 0) emitSectionHeader();
 		sectionIndex = "";
 		sectionMeta = [];
 		sectionBinary = false;
