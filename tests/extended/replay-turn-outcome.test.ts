@@ -76,7 +76,9 @@ function pinZone(t: TestContext, zone: string, locale = "C"): void {
 		});
 	}
 }
-function replay(items: Array<{ role: "user" | "assistant"; payload: unknown } | { retry: true }>): string {
+function replay(
+	items: Array<{ role: "user" | "assistant" | "tool_result"; payload: unknown } | { retry: true }>,
+): string {
 	const entries: SessionEntry[] = items.map((item, index) => ({
 		turnId: `turn-${index}`,
 		parentTurnId: index === 0 ? null : `turn-${index - 1}`,
@@ -1717,6 +1719,45 @@ test("rolled-over turn receipt renders Rolled over at turn budget live and on re
 	]);
 	assert.match(replayed, /Rolled over at turn budget/u);
 	assert.doesNotMatch(replayed, /✓ Done/u);
+});
+
+test("a finish declaring partly_done or not_done settles that receipt, live and on replay, and done stays Done (305)", () => {
+	for (const [state, receipt] of [
+		["done", "✓ Done"],
+		["partly_done", "! Partly done"],
+		["not_done", "! Not done"],
+	] as const) {
+		const call = {
+			role: "assistant" as const,
+			stopReason: "toolUse",
+			content: [
+				{ type: "text", text: "Reply." },
+				{ type: "toolCall", id: "f", name: "finish", arguments: { state } },
+			],
+			usage,
+		};
+		const result = {
+			toolCallId: "f",
+			toolName: "finish",
+			isError: false,
+			result: { details: { completion: { state } } },
+		};
+		const live = createChatPanel();
+		live.applyEvent({ type: "agent_start" });
+		live.applyEvent({ type: "message_end", message: call as never });
+		live.applyEvent({
+			type: "agent_end",
+			messages: [call, { role: "toolResult", ...result, ...result.result }],
+		} as never);
+		const replayed = replay([
+			{ role: "user", payload: { text: "work" } },
+			{ role: "assistant", payload: call },
+			{ role: "tool_result", payload: result },
+			{ role: "assistant", payload: { text: "", stopReason: "stop", terminalToolResult: true, toolName: "finish" } },
+		]);
+		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed])
+			assert.match(rendered, new RegExp(`^${receipt}`, "mu"), rendered);
+	}
 });
 
 test("a steered run's receipt sums every call under the turn it started under, live and on replay (304)", async () => {
