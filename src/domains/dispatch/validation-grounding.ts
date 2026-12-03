@@ -327,40 +327,35 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 	if (claims.length === 0) return null;
 	const ungrounded: string[] = [];
 	const staleEdited: string[] = [];
+	const recordEdited = (paths: ReadonlyArray<string>): void => {
+		for (const editedPath of paths) if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
+	};
 	let grounded = 0;
 	let allStale = true;
 	let unattributable = false;
 	for (const claim of claims) {
-		if (matched(claim)) grounded += 1;
-		else {
-			if (!ungrounded.includes(claim.name)) ungrounded.push(claim.name);
-			let claimStale = false;
-			const recordEdited = (paths: ReadonlyArray<string>): void => {
-				for (const editedPath of paths) {
-					if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
-				}
-			};
-			if (input.staleVerifyRuns !== undefined) {
-				for (const run of input.staleVerifyRuns) {
-					if (!groundedByVerifyRun(claim, [run])) continue;
-					claimStale = true;
-					recordEdited(run.editedAfter);
-				}
-			}
-			if (input.staleCommands !== undefined) {
-				for (const entry of input.staleCommands) {
-					const names = input.taskGates?.length
-						? withTypedCheckNames(new Set([entry.command]), input.taskGates)
-						: new Set([entry.command]);
-					if (!isExecuted(claim.name, names)) continue;
-					claimStale = true;
-					recordEdited(entry.editedAfter);
-				}
-			}
-			if (!claimStale) allStale = false;
-			if (input.unattributableCommands !== undefined && isExecuted(claim.name, input.unattributableCommands))
-				unattributable = true;
+		if (matched(claim)) {
+			grounded += 1;
+			continue;
 		}
+		if (!ungrounded.includes(claim.name)) ungrounded.push(claim.name);
+		let claimStale = false;
+		for (const run of input.staleVerifyRuns ?? []) {
+			if (!groundedByVerifyRun(claim, [run])) continue;
+			claimStale = true;
+			recordEdited(run.editedAfter);
+		}
+		for (const entry of input.staleCommands ?? []) {
+			const names = input.taskGates?.length
+				? withTypedCheckNames(new Set([entry.command]), input.taskGates)
+				: new Set([entry.command]);
+			if (!isExecuted(claim.name, names)) continue;
+			claimStale = true;
+			recordEdited(entry.editedAfter);
+		}
+		if (!claimStale) allStale = false;
+		if (input.unattributableCommands !== undefined && isExecuted(claim.name, input.unattributableCommands))
+			unattributable = true;
 	}
 	const basis: ValidationGroundingBasis =
 		ungrounded.length === 0
@@ -442,17 +437,19 @@ export function invalidatesQuality(grounding: ValidationGrounding): boolean {
 /** One line naming what the run claimed and never ran, for the sealed outcome. */
 export function describeUngroundedValidations(grounding: ValidationGrounding): string {
 	const named = grounding.ungrounded.map((name) => JSON.stringify(name)).join(", ");
+	const msg = (kind: string, detail: string): string =>
+		`${kind}: this run claimed ${named} passed${detail} (${grounding.grounded}/${grounding.claimed} claims grounded)`;
 	if (grounding.basis === "unobserved-lane")
-		return `unobserved validation: this run claimed ${named} passed in a tool lane PanCode does not observe, so no execution backs or refutes it (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+		return msg("unobserved validation", " in a tool lane PanCode does not observe, so no execution backs or refutes it");
 	if (grounding.basis === "stale-after-edit") {
 		const edited = grounding.staleEditedPaths?.length ? ` to ${grounding.staleEditedPaths.join(", ")}` : "";
-		return `stale validation: this run claimed ${named} passed, but it passed before an edit${edited}; rerun it (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+		return msg("stale validation", `, but it passed before an edit${edited}; rerun it`);
 	}
 	if (grounding.basis === "unattributable-status")
-		return `unattributable validation: this run claimed ${named} passed; it ran the check, but the command's exit status was not the check's (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+		return msg("unattributable validation", "; it ran the check, but the command's exit status was not the check's");
 	if (grounding.basis === "no-command-executed")
-		return `unverifiable validation: this run claimed ${named} passed and executed no command at all (${grounding.grounded}/${grounding.claimed} claims grounded)`;
-	if (
+		return msg("unverifiable validation", " and executed no command at all");
+	const writeMode =
 		grounding.ungrounded.length > 0 &&
 		grounding.ungrounded.every((name) =>
 			checkWritesTree(
@@ -461,8 +458,11 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 					.replace(/^[`'"]+|[`'"]+$/gu, "")
 					.split(/\s+/u),
 			),
-		)
-	)
-		return `unmatched validation: this run claimed ${named} passed; it ran a writing formatter (--write/--fix), which does not count as a check; run the project's lint or check command (${grounding.grounded}/${grounding.claimed} claims grounded)`;
-	return `unmatched validation: this run claimed ${named} passed; it did run commands, but none PanCode recognizes as that check (${grounding.grounded}/${grounding.claimed} claims grounded)`;
+		);
+	return msg(
+		"unmatched validation",
+		writeMode
+			? "; it ran a writing formatter (--write/--fix), which does not count as a check; run the project's lint or check command"
+			: "; it did run commands, but none PanCode recognizes as that check",
+	);
 }

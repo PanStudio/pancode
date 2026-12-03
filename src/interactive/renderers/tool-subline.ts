@@ -488,9 +488,8 @@ export function sublineParts(
 		row.spec.class === "delegate" && finished !== null && numberField(detailsOf(finished.result), "runCount") !== null;
 	// A call that errored without running an execution or worker batch never achieved its settled outcome, so
 	// the row must not read "edited" or "completed" beside its error glyph.
-	const failedCall = !notRun && status === "error";
-	const failedChange = failedCall && row.spec.class === "mutate";
-	const failedUnfinished = failedCall && row.spec.class !== "execute" && !tallied;
+	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
+	const usePastVerb = settled && (status !== "error" || row.spec.class === "execute" || tallied);
 	const verb =
 		status === "forming" || status === "ready"
 			? sanitizeCallTargetText(row.toolName)
@@ -500,13 +499,11 @@ export function sublineParts(
 					: "not run"
 				: failedChange
 					? "edit failed"
-					: failedUnfinished
-						? row.spec.verbs[0]
-						: settled
-							? row.spec.verbs[1]
-							: stoppingCall(call)
-								? "stopping"
-								: row.spec.verbs[0];
+					: usePastVerb
+						? row.spec.verbs[1]
+						: !settled && stoppingCall(call)
+							? "stopping"
+							: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
 	// A call cut off before its arguments named a target still says which tool it was.
 	const object =

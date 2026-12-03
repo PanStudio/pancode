@@ -150,6 +150,10 @@ const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
 	initial_status: "initialStatus",
 };
 
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 function unknownKeyError(args: Record<string, unknown>): string | null {
 	const unknown = Object.keys(args).find((key) => !TASKS_KEYS.has(key));
 	if (unknown === undefined) return null;
@@ -355,23 +359,17 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			try {
 				userTasks = reconcileUserTasks();
 			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${message}` };
+				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorMessage(error)}` };
 			}
 			if (typedAction === "list") {
 				const board = deps.board.snapshot();
-				if (!board) {
-					const output = [
-						'no task board yet; for an operator handoff, pick the intended uN before work; otherwise declare one with action="plan"',
-						...waitingTrailer(userTasks),
-					].join("\n");
-					return {
-						kind: "ok",
-						output,
-						details: boardDetails("list", null),
-					};
-				}
-				return { kind: "ok", output: renderTaskBoardText(board, userTasks), details: boardDetails("list", board) };
+				const output = board
+					? renderTaskBoardText(board, userTasks)
+					: [
+							'no task board yet; for an operator handoff, pick the intended uN before work; otherwise declare one with action="plan"',
+							...waitingTrailer(userTasks),
+						].join("\n");
+				return { kind: "ok", output, details: boardDetails("list", board) };
 			}
 			if (typedAction === "pick") {
 				if (!deps.userTasks) return { kind: "error", message: "tasks: operator task inbox is unavailable" };
@@ -399,10 +397,9 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 					deps.userTasks.recordPicked(userTask.id, sessionId, picked.id);
 					userTasks = deps.userTasks.snapshot();
 				} catch (error) {
-					const message = error instanceof Error ? error.message : String(error);
 					return {
 						kind: "error",
-						message: `tasks: ${picked.id} durably picked up ${id}, but the operator inbox update failed: ${message}`,
+						message: `tasks: ${picked.id} durably picked up ${id}, but the operator inbox update failed: ${errorMessage(error)}`,
 						details: boardDetails("pick", result.board),
 					};
 				}
@@ -430,10 +427,9 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 					deps.userTasks.recordDone(completedUserTask.userTaskId, completionSessionId, completedUserTask.id);
 					userTasks = deps.userTasks.snapshot();
 				} catch (error) {
-					const message = error instanceof Error ? error.message : String(error);
 					return {
 						kind: "error",
-						message: `tasks: ${completedUserTask.id} completed durably, but operator task ${completedUserTask.userTaskId} could not be updated: ${message}`,
+						message: `tasks: ${completedUserTask.id} completed durably, but operator task ${completedUserTask.userTaskId} could not be updated: ${errorMessage(error)}`,
 						details: boardDetails("done", result.board),
 					};
 				}

@@ -155,8 +155,7 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb;
 			// `config import` always writes user settings.yaml regardless of flags (274).
 			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
-			if (verb === "import") return "home";
-			return verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
+			return verb === "import" ? "home" : verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
 		}
 		case "mcp":
 			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";
@@ -246,11 +245,11 @@ function relocatedLaunch(prefix: ReadonlyArray<ShellToken>, command: string, sco
 	const inherited = (name: string): string | undefined => process.env[name]?.trim() || undefined;
 	if (!assigned.has(ROLE_VARIABLES.config) && !(assigned.has("PANCODE_HOME") && !inherited(ROLE_VARIABLES.config)))
 		return false;
-	if (setsVariablesAtRunTime(command)) return false;
-	const elsewhere = commandAssignments(command).some(
-		({ name, text }) => HOME_VARIABLES.includes(name) && assigned.get(name) !== text,
-	);
-	if (elsewhere) return false;
+	if (
+		setsVariablesAtRunTime(command) ||
+		commandAssignments(command).some(({ name, text }) => HOME_VARIABLES.includes(name) && assigned.get(name) !== text)
+	)
+		return false;
 	const value = (name: string): string | undefined => assigned.get(name) ?? inherited(name);
 	const home = value("PANCODE_HOME");
 	return Object.entries(ROLE_VARIABLES).every(([role, name]) => {
@@ -281,9 +280,8 @@ function singleCommand(command: string): boolean {
  * ({@link relocatedLaunch}) is not one.
  */
 export function invokesSettingsMutation(command: string, homes: SettingsHomeScope | null = null): boolean {
-	const scripts = [command];
 	const inline = inlineShellScript(command);
-	if (inline !== null && inline !== command) scripts.push(inline);
+	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
 		let segment: ShellToken[] = [];
 		const check = (): boolean => {
