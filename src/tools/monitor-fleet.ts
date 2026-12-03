@@ -11,12 +11,13 @@ import {
 	readFleetResult,
 	readFleetRootRecord,
 } from "../domains/dispatch/fleet-root-record.js";
+import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import type { ToolResult } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
+import { fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * monitor on a fleet root (`fleet-…`): a playbook run, from any surface or process, answered from its durable root
@@ -170,9 +171,15 @@ async function waitForSeal(
 		};
 	}
 	const answers = current.document !== null ? stepAnswerLines(current.document) : [];
+	let output = [`${mode} complete after ${waitedMs}ms:`, ...viewLines(current), ...answers].join("\n");
+	// Step answers are bounded, but step lists and failure causes are not. Fit collect at its source, like a batch.
+	if (mode === "collect" && !fitsUtf8Bytes(output, BATCH_RESULT_BYTES)) {
+		const pointer = `\n[fleet result cut; monitor(mode="record", run_id=${JSON.stringify(rootId)}) has the fleet record]`;
+		output = truncateUtf8(output, BATCH_RESULT_BYTES - Buffer.byteLength(pointer), pointer);
+	}
 	return {
 		kind: "ok",
-		output: [`${mode} complete after ${waitedMs}ms:`, ...viewLines(current), ...answers].join("\n"),
+		output,
 		details: { ...viewDetails(current), mode, timedOut: false, complete: true, waitedMs },
 	};
 }

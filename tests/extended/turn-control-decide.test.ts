@@ -7,13 +7,7 @@ import { DEFAULT_SETTINGS, SETTINGS_SCAFFOLD_YAML } from "../../src/core/default
 import { settingsChangeKind } from "../../src/core/settings-change-kind.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import type { TurnFacts } from "../../src/lib/turn-control/index.js";
-import {
-	decide,
-	decisionHash,
-	factsDigest,
-	renderCollectedBlock,
-	TURN_CONTROL_BLOCK_MAX_CHARS,
-} from "../../src/lib/turn-control/index.js";
+import { decide, decisionHash, factsDigest, renderCollectedBlock } from "../../src/lib/turn-control/index.js";
 
 const facts = (overrides: Partial<TurnFacts> = {}): TurnFacts => ({
 	explicitConstraints: false,
@@ -38,14 +32,15 @@ it("collects finished batches only when the hook is on and no explicit constrain
 	});
 });
 
-it("hashes decisions and facts stably and keeps the collected block inside its bound", () => {
+it("hashes decisions and facts stably and hands the collected results over whole", () => {
 	strictEqual(decisionHash({ kind: "collect", batchIds: ["a"] }), decisionHash({ kind: "collect", batchIds: ["a"] }));
 	strictEqual(factsDigest(facts()), factsDigest(facts()));
 	strictEqual(
 		renderCollectedBlock("sealed findings"),
 		"[Collected]\nThese detached runs finished and PanCode collected them; their sealed run records are the durable record. Use these results for synthesis and do not call monitor to collect them again.\n\nsealed findings",
 	);
-	strictEqual(renderCollectedBlock("x".repeat(9000)).length <= TURN_CONTROL_BLOCK_MAX_CHARS, true);
+	// Collect fits each batch and leaves pointers for what it cuts; cutting again here dropped answers with none.
+	strictEqual(renderCollectedBlock("x".repeat(9000)).endsWith("x".repeat(9000)), true);
 });
 
 it("round-trips the defaults and refuses a retired or invented hook", () => {
