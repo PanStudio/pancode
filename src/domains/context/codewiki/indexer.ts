@@ -992,21 +992,30 @@ function resolveFileSpecifiers(
 	return { internal: [...internal].sort(compareStrings), external: [...external].sort(compareStrings) };
 }
 
+async function resolveEdgesForFiles(
+	cwd: string,
+	targetFiles: ReadonlyArray<CodewikiFile>,
+	pathToId: ReadonlyMap<string, string>,
+	slicer: CooperativeSlicer,
+): Promise<CodewikiEdge[]> {
+	const resolver = createImportResolver(cwd);
+	const edges: CodewikiEdge[] = [];
+	for (const file of targetFiles) {
+		await slicer.tick();
+		const { internal, external } = resolveFileSpecifiers(file, pathToId, resolver);
+		for (const toFileId of internal) edges.push({ fileId: file.id, toFileId });
+		for (const externalModule of external) edges.push({ fileId: file.id, externalModule });
+	}
+	return edges;
+}
+
 async function buildEdges(
 	cwd: string,
 	files: ReadonlyArray<CodewikiFile>,
 	slicer: CooperativeSlicer,
 ): Promise<CodewikiEdge[]> {
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
-	const resolver = createImportResolver(cwd);
-	const edges: CodewikiEdge[] = [];
-	for (const file of files) {
-		await slicer.tick();
-		const { internal, external } = resolveFileSpecifiers(file, pathToId, resolver);
-		for (const toFileId of internal) edges.push({ fileId: file.id, toFileId });
-		for (const externalModule of external) edges.push({ fileId: file.id, externalModule });
-	}
-	return edges.sort(compareEdges);
+	return (await resolveEdgesForFiles(cwd, files, pathToId, slicer)).sort(compareEdges);
 }
 
 function compareFiles(a: CodewikiFile, b: CodewikiFile): number {
@@ -1026,11 +1035,190 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	return aTarget.localeCompare(bTarget);
 }
 
+const TS_JS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
+
+function isResolutionConfigPath(relPath: string): boolean {
+	const base = relPath.split("/").pop() ?? relPath;
+	return (
+		base === "package.json" ||
+		base === "pyproject.toml" ||
+		base === "setup.cfg" ||
+		base.toLowerCase() === "jsconfig.json" ||
+		/^tsconfig(?:\..+)?\.json$/i.test(base)
+	);
+}
+
+function isUnderWorkspacePackage(cwd: string, relPath: string, pathToId: ReadonlyMap<string, string>): boolean {
+	let dir = dirname(relPath);
+	while (dir !== "." && dir !== "" && dir !== "/") {
+		const pkg = `${dir}/package.json`;
+		if (pathToId.has(pkg)) return true;
+		try {
+			if (statSync(join(cwd, pkg)).isFile()) return true;
+		} catch {
+			// No nested package.json in this ancestor directory.
+		}
+		const parent = dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	return false;
+}
+
+function aliasTargetPrefixes(cwd: string): string[] {
+	const prefixes: string[] = [];
+	for (const name of ["tsconfig.json", "jsconfig.json"]) {
+		let parsed: unknown;
+		try {
+			const raw = readFileSync(join(cwd, name), "utf8");
+			const stripped = raw
+				.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (match) => (match.startsWith('"') ? match : ""))
+				.replace(/,\s*([}\]])/g, "$1");
+			parsed = JSON.parse(stripped);
+		} catch {
+			continue;
+		}
+		const co =
+			typeof parsed === "object" && parsed !== null && "compilerOptions" in parsed
+				? (parsed as { compilerOptions?: unknown }).compilerOptions
+				: null;
+		if (typeof co !== "object" || co === null) continue;
+		const { baseUrl, paths } = co as { baseUrl?: unknown; paths?: unknown };
+		const baseDir = typeof baseUrl === "string" ? resolve(cwd, baseUrl) : cwd;
+		if (typeof baseUrl === "string") {
+			const rel = normalizeRel(cwd, baseDir);
+			if (!relativePathEscapes(rel)) prefixes.push(rel === "" ? "" : `${rel.replace(/\/+$/, "")}/`);
+		}
+		if (typeof paths === "object" && paths !== null) {
+			for (const targets of Object.values(paths as Record<string, unknown>)) {
+				if (!Array.isArray(targets)) continue;
+				for (const target of targets) {
+					if (typeof target !== "string") continue;
+					const beforeStar = target.includes("*") ? target.slice(0, target.indexOf("*")) : target;
+					const rel = normalizeRel(cwd, resolve(baseDir, beforeStar));
+					if (relativePathEscapes(rel)) continue;
+					prefixes.push(target.includes("*") && rel.length > 0 && !rel.endsWith("/") ? `${rel}/` : rel);
+				}
+			}
+		}
+	}
+	return prefixes;
+}
+
+function reverseStemsForAddedPath(relPath: string, stems: Set<string>, pyModules: Set<string>): void {
+	stems.add(relPath);
+	for (const ext of RESOLUTION_EXTENSIONS) {
+		if (!relPath.endsWith(ext)) continue;
+		const stem = relPath.slice(0, -ext.length);
+		stems.add(stem);
+		if (TS_JS_EXTENSIONS.has(ext)) stems.add(`${stem}.js`);
+		if (stem === "index") stems.add("");
+		else if (stem.endsWith("/index")) stems.add(stem.slice(0, -"/index".length));
+		if (ext === ".py") pyModules.add(stem.slice(stem.lastIndexOf("/") + 1));
+		break;
+	}
+}
+
+function importsTouchAdded(
+	cwd: string,
+	file: CodewikiFile,
+	addedStems: ReadonlySet<string>,
+	addedPyModules: ReadonlySet<string>,
+): boolean {
+	if (file.imports.length === 0) return false;
+	if (/\.pyw?$/.test(file.path)) {
+		if (addedPyModules.size === 0) return false;
+		return file.imports.some((spec) => /^\.+$/.test(spec) || addedPyModules.has(spec.slice(spec.lastIndexOf(".") + 1)));
+	}
+	const fromDir = dirname(join(cwd, file.path));
+	for (const spec of file.imports) {
+		const cleaned = spec.replace(/\\/g, "/");
+		if (!cleaned.startsWith(".") && !cleaned.startsWith("/")) continue;
+		const baseRel = normalizeRel(cwd, resolve(fromDir, cleaned));
+		if (!relativePathEscapes(baseRel) && addedStems.has(baseRel)) return true;
+	}
+	return false;
+}
+
+async function updateEdgesIncremental(
+	cwd: string,
+	files: ReadonlyArray<CodewikiFile>,
+	previous: Pick<Codewiki, "files" | "edges">,
+	changedPathSet: ReadonlySet<string>,
+	slicer: CooperativeSlicer,
+): Promise<CodewikiEdge[]> {
+	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
+	const oldPathToId = new Map(previous.files.map((file) => [file.path, file.id] as const));
+	const addedPaths = [...pathToId.keys()].filter((path) => !oldPathToId.has(path));
+	const deletedPaths: string[] = [];
+	const deletedFileIds = new Set<string>();
+	for (const [path, id] of oldPathToId) {
+		if (!pathToId.has(path)) {
+			deletedPaths.push(path);
+			deletedFileIds.add(id);
+		}
+	}
+	// Resolution config or Python package marker changes can shift targets tree-wide.
+	for (const path of changedPathSet) {
+		if (isResolutionConfigPath(path)) return buildEdges(cwd, files, slicer);
+	}
+	if ([...addedPaths, ...deletedPaths].some((path) => path === "__init__.py" || path.endsWith("/__init__.py"))) {
+		return buildEdges(cwd, files, slicer);
+	}
+	const addedStems = new Set<string>();
+	const addedPyModules = new Set<string>();
+	if (addedPaths.length > 0) {
+		const aliasPrefixes = aliasTargetPrefixes(cwd);
+		const hitsAlias = (path: string) =>
+			aliasPrefixes.some((p) =>
+				p === ""
+					? true
+					: p.endsWith("/")
+						? path.startsWith(p)
+						: path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}.`),
+			);
+		for (const path of addedPaths) {
+			if (isUnderWorkspacePackage(cwd, path, pathToId) || hitsAlias(path)) return buildEdges(cwd, files, slicer);
+			reverseStemsForAddedPath(path, addedStems, addedPyModules);
+		}
+	}
+	const reResolveIds = new Set<string>();
+	for (const path of changedPathSet) {
+		const id = pathToId.get(path);
+		if (id) reResolveIds.add(id);
+	}
+	if (deletedFileIds.size > 0) {
+		for (const edge of previous.edges) {
+			if ("toFileId" in edge && deletedFileIds.has(edge.toFileId) && !deletedFileIds.has(edge.fileId)) {
+				reResolveIds.add(edge.fileId);
+			}
+		}
+	}
+	if (addedPaths.length > 0) {
+		for (const file of files) {
+			if (!reResolveIds.has(file.id) && importsTouchAdded(cwd, file, addedStems, addedPyModules)) {
+				reResolveIds.add(file.id);
+			}
+		}
+	}
+	if (reResolveIds.size >= files.length / 2) return buildEdges(cwd, files, slicer);
+	const dropOutgoingIds = new Set<string>([...reResolveIds, ...deletedFileIds]);
+	const keptEdges = previous.edges.filter((edge) => !dropOutgoingIds.has(edge.fileId));
+	const nextEdges = await resolveEdgesForFiles(
+		cwd,
+		files.filter((file) => reResolveIds.has(file.id)),
+		pathToId,
+		slicer,
+	);
+	return [...keptEdges, ...nextEdges].sort(compareEdges);
+}
+
 async function codewikiFromBuiltFiles(
 	cwd: string,
 	language: ProjectType,
 	builtFiles: ReadonlyArray<BuiltFile>,
 	slicer: CooperativeSlicer,
+	incrementalEdges?: { previous: Pick<Codewiki, "files" | "edges">; changedPathSet: ReadonlySet<string> },
 ): Promise<Codewiki> {
 	const singleSource = builtFiles.filter((item) => item.file.lang !== "config").length === 1;
 	const normalizedBuilt = builtFiles.map((item) => ({
@@ -1038,12 +1226,21 @@ async function codewikiFromBuiltFiles(
 		file: { ...item.file, role: roleFor(item.file.path, item.file.lang, singleSource) },
 	}));
 	const normalizedFiles = normalizedBuilt.map((item) => item.file).sort(compareFiles);
+	const edges = incrementalEdges
+		? await updateEdgesIncremental(
+				cwd,
+				normalizedFiles,
+				incrementalEdges.previous,
+				incrementalEdges.changedPathSet,
+				slicer,
+			)
+		: await buildEdges(cwd, normalizedFiles, slicer);
 	return {
 		version: CODEWIKI_VERSION,
 		language,
 		files: normalizedFiles,
 		symbols: normalizedBuilt.flatMap((item) => item.symbols).sort(compareCodewikiSymbols),
-		edges: await buildEdges(cwd, normalizedFiles, slicer),
+		edges,
 	};
 }
 
@@ -1261,7 +1458,10 @@ export async function updateCodewikiPaths(
 	const keptFiles: BuiltFile[] = codewiki.files
 		.filter((file) => !changedPathSet.has(file.path))
 		.map((file) => ({ file, symbols: symbolsByFileId.get(file.id) ?? [] }));
-	return codewikiFromBuiltFiles(cwd, codewiki.language, [...keptFiles, ...rebuiltFiles], slicer);
+	return codewikiFromBuiltFiles(cwd, codewiki.language, [...keptFiles, ...rebuiltFiles], slicer, {
+		previous: codewiki,
+		changedPathSet,
+	});
 }
 
 /**
