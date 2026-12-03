@@ -53,8 +53,8 @@ export const FINISH_CONTRACT_RUN_CHECKS_PREFIX = " Run checks: ";
 export const FINISH_CONTRACT_RAN_CHANGED_PREFIX = " Ran after the edit: ";
 
 /**
- * Appended when checks passed in this turn but a later call that may change the tree (a commit and its hooks, a
- * write) came after them (FX-5): they no longer describe the tree, and one run after that call would.
+ * Appended when checks passed in this turn but a later call that may change the tree (a write, a worktree-changing git
+ * command) came after them (FX-5): they no longer describe the tree, and one run after that call would.
  */
 export const FINISH_CONTRACT_RETIRED_SUFFIX =
 	" Checks passed earlier in this turn, but a later call that may change the tree came after them; run a check after the last change.";

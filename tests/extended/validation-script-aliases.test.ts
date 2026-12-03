@@ -251,3 +251,36 @@ it("a check whose exit status a later command overwrote grounds no claim and say
 	ok(echoed && describeUngroundedValidations(echoed).includes("exit status was not the check's"));
 	strictEqual(ground("make clean && make test")?.basis, "grounded");
 });
+
+it("marks a bash check run before a later edit stale-after-edit without dropping snapshot verificationCommands (264b)", () => {
+	const root = mkdtempSync(join(tmpdir(), "pancode-bash-stale-"));
+	try {
+		const effects = createRunEffectsRecorder(root);
+		effects.start("bash-1", "bash", { command: "npm test" });
+		effects.finish("bash-1", false);
+		effects.start("write-1", "write", { path: "src/later.ts", content: "export const x = 1;\n" });
+		effects.finish("write-1", false);
+		ok(effects.snapshot().verificationCommands.has("npm test"), "history reader keeps verificationCommands");
+		const ground = () => {
+			const freshness = effects.checkFreshness();
+			return groundClaimedValidations({
+				contractKind: "mutation-report",
+				output: JSON.stringify({ validations: [{ name: "npm test", passed: true }] }),
+				executedCommands: freshness.verificationCommands,
+				...(freshness.staleVerificationCommands !== undefined
+					? { staleCommands: freshness.staleVerificationCommands }
+					: {}),
+				executedCheckingCalls: 1,
+			});
+		};
+		const stale = ground();
+		deepStrictEqual([stale?.grounded, stale?.basis, stale?.staleEditedPaths], [0, "stale-after-edit", ["src/later.ts"]]);
+		ok(stale && describeUngroundedValidations(stale).includes("passed before an edit to src/later.ts; rerun it"));
+		effects.start("bash-2", "bash", { command: "npm test" });
+		effects.finish("bash-2", false);
+		const fresh = ground();
+		deepStrictEqual([fresh?.grounded, fresh?.basis], [1, "grounded"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

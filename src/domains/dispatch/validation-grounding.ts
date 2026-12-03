@@ -97,6 +97,8 @@ export interface ValidationGroundingInput {
 	verifyRuns?: ReadonlyArray<{ check: string; command: string }>;
 	/** Passing `verify` runs invalidated by a later edit, with the paths edited after them (264). */
 	staleVerifyRuns?: ReadonlyArray<{ check: string; command: string; editedAfter: ReadonlyArray<string> }>;
+	/** Attributable verification commands invalidated by a later edit, with the paths edited after them (264b). */
+	staleCommands?: ReadonlyArray<{ command: string; editedAfter: ReadonlyArray<string> }>;
 	/** True when the run was asked to change nothing; its verifier report's inspection prose then reports reads. */
 	readOnly?: boolean;
 }
@@ -332,13 +334,26 @@ export function groundClaimedValidations(input: ValidationGroundingInput): Valid
 		else {
 			if (!ungrounded.includes(claim.name)) ungrounded.push(claim.name);
 			let claimStale = false;
+			const recordEdited = (paths: ReadonlyArray<string>): void => {
+				for (const editedPath of paths) {
+					if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
+				}
+			};
 			if (input.staleVerifyRuns !== undefined) {
 				for (const run of input.staleVerifyRuns) {
 					if (!groundedByVerifyRun(claim, [run])) continue;
 					claimStale = true;
-					for (const editedPath of run.editedAfter) {
-						if (!staleEdited.includes(editedPath)) staleEdited.push(editedPath);
-					}
+					recordEdited(run.editedAfter);
+				}
+			}
+			if (input.staleCommands !== undefined) {
+				for (const entry of input.staleCommands) {
+					const names = input.taskGates?.length
+						? withTypedCheckNames(new Set([entry.command]), input.taskGates)
+						: new Set([entry.command]);
+					if (!isExecuted(claim.name, names)) continue;
+					claimStale = true;
+					recordEdited(entry.editedAfter);
 				}
 			}
 			if (!claimStale) allStale = false;

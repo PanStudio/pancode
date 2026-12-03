@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
+import { buildSafeToolEnv } from "../../core/safe-exec.js";
 
 /** Read-only inspection commands, each with the arguments that would make it write or run something else. */
 export const READ_ONLY_INSPECTION_REFUSALS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
@@ -373,6 +376,134 @@ const READ_ONLY_GIT_BRANCH_FLAGS: ReadonlySet<string> = new Set([
 	"--show-current",
 	"--no-color",
 ]);
+
+/**
+ * True when any non-`.sample` entry in the repository's resolved hooks directory is executable. Uses `buildSafeToolEnv()`
+ * to strip PanCode's injected `GIT_CONFIG_COUNT` attribution wrapper while still reading user and system git config.
+ */
+function hasActiveHooks(cwd: string): boolean {
+	let hooksDir: string;
+	try {
+		hooksDir = gitExecFileSync(["rev-parse", "--path-format=absolute", "--git-path", "hooks"], {
+			cwd,
+			env: buildSafeToolEnv(),
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 5_000,
+		}).trim();
+	} catch {
+		return true;
+	}
+	if (hooksDir.length === 0) return true;
+	let entries: string[];
+	try {
+		entries = readdirSync(hooksDir);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return !(code === "ENOENT" || code === "ENOTDIR");
+	}
+	for (const name of entries) {
+		if (name.endsWith(".sample")) continue;
+		try {
+			const st = statSync(path.join(hooksDir, name));
+			if (st.isFile() && (process.platform === "win32" || (st.mode & 0o111) !== 0)) return true;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" || code === "ENOTDIR") continue;
+			return true;
+		}
+	}
+	return false;
+}
+
+const GIT_VALUE_LONG_FLAGS: ReadonlySet<string> = new Set([
+	"--message",
+	"--file",
+	"--reuse-message",
+	"--reedit-message",
+	"--fixup",
+	"--squash",
+	"--author",
+	"--date",
+	"--template",
+	"--cleanup",
+	"--trailer",
+	"--pathspec-from-file",
+]);
+
+function scanGitFlags(rest: ReadonlyArray<string>, shortValueFlags: string): Set<string> {
+	const flags = new Set<string>();
+	for (let i = 0; i < rest.length; i += 1) {
+		const arg = rest[i] ?? "";
+		if (arg === "--") break;
+		if (arg.startsWith("--")) {
+			const eq = arg.indexOf("=");
+			const name = eq === -1 ? arg : arg.slice(0, eq);
+			flags.add(name);
+			if (eq === -1 && GIT_VALUE_LONG_FLAGS.has(name)) i += 1;
+		} else if (arg.startsWith("-") && arg.length > 1) {
+			for (let j = 1; j < arg.length; j += 1) {
+				const ch = arg[j] as string;
+				flags.add(`-${ch}`);
+				if (shortValueFlags.includes(ch)) {
+					if (j === arg.length - 1) i += 1;
+					break;
+				}
+			}
+		}
+	}
+	return flags;
+}
+
+/**
+ * True when a git `add` or `commit` step only updates the index or history without modifying worktree files, so it
+ * keeps earlier passing checks valid. Requires bare `git` as `argv[0]` (disqualifying env prefixes and wrappers),
+ * rejects editor-launching forms and `commit --amend` (including unique prefixes), and fails closed when any
+ * executable non-`.sample` hook is present in the resolved hooks directory.
+ */
+export function nonWorktreeGitStep(
+	argv: ReadonlyArray<string>,
+	gitHelpersConfigured: boolean,
+	gitCwd?: string,
+): boolean {
+	if (gitHelpersConfigured || argv[0] !== "git" || gitCwd === undefined) return false;
+	const invocation = gitSubcommand(argv.slice(1), gitCwd);
+	if (invocation === null || (invocation.subcommand !== "add" && invocation.subcommand !== "commit")) return false;
+	const flags = scanGitFlags(invocation.rest, invocation.subcommand === "commit" ? "mFCct" : "");
+	if (invocation.subcommand === "add") {
+		if (
+			flags.has("-p") ||
+			flags.has("--patch") ||
+			flags.has("-i") ||
+			flags.has("--interactive") ||
+			flags.has("-e") ||
+			flags.has("--edit")
+		)
+			return false;
+	} else {
+		if (
+			flags.has("-e") ||
+			flags.has("--edit") ||
+			flags.has("-c") ||
+			flags.has("--reedit-message") ||
+			[...flags].some((flag) => flag.length >= 4 && "--amend".startsWith(flag))
+		)
+			return false;
+		if (
+			!(
+				flags.has("-m") ||
+				flags.has("--message") ||
+				flags.has("-F") ||
+				flags.has("--file") ||
+				flags.has("-C") ||
+				flags.has("--reuse-message") ||
+				flags.has("--no-edit")
+			)
+		)
+			return false;
+	}
+	return !hasActiveHooks(gitCwd);
+}
 
 export function readOnlyInspectionStep(
 	argv: ReadonlyArray<string>,
