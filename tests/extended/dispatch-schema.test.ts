@@ -173,6 +173,25 @@ describe("dispatch schema composition", () => {
 		);
 	});
 
+	it("routes read-led tasks by the requested result, not a verdict word in a filename (338)", () => {
+		for (const [task, recipe] of [
+			["Locate X and judge whether it is a defect", "debugger"],
+			["Trace the root cause of the failing tests.", "debugger"],
+			["Read the tests and review the fix.", "reviewer"],
+			["Inspect the diff and rank the defects.", "reviewer"],
+			["Map the changes and judge whether they meet the criteria.", "reviewer"],
+			["Locate tests/review.test.ts and cite the assertions.", "scout"],
+			["Locate the defect and fix it.", "coder"],
+		] as const) {
+			const parsed = dispatchRequestsFromArgs(
+				{ tasks: [task] },
+				{ auto: { approvedAuthorities: ["read-only", "workspace-edit"], authorityBasis: "yolo-policy" } },
+			);
+			assert.ok(parsed.ok, parsed.ok ? "" : parsed.message);
+			assert.equal(parsed.requests[0]?.agentId, recipe, task);
+		}
+	});
+
 	it("resolves an omitted agent from the job table, typed write scope outranking the prose classifier (M4)", () => {
 		const parsed = dispatchRequestsFromArgs(
 			{
