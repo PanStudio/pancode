@@ -124,7 +124,7 @@ export interface RunEffects {
 	/** Checks read as `verificationCommands` reads them, from bash calls whose exit status was not the check's. */
 	unattributableVerificationCommands: ReadonlySet<string>;
 	/**
-	 * False once the run made a successful call to a tool that can mutate a path
+	 * False once the run made an allowed call (even one that failed) to a tool that can mutate a path
 	 * its own arguments do not name. After such a call `mutatedPaths` is a lower
 	 * bound rather than the whole list, so a reader that would treat an absent
 	 * path as proof the run did not write it has to stop treating it that way.

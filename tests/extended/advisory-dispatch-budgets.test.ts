@@ -482,8 +482,8 @@ describe("the run wall clock (DESIGN 4.5, fleet M8)", () => {
 	};
 	const writeEvents = (toolCallId: string, path: string) => [
 		{ type: "tool_execution_start", toolCallId, toolName: "write", args: { path } },
-		{ type: "pancode_tool_finish", payload: { tool: "write", toolCallId, outcome: "ok", durationMs: 1 } },
 		{ type: "tool_execution_end", toolCallId, toolName: "write", isError: false },
+		{ type: "pancode_tool_finish", payload: { tool: "write", toolCallId, outcome: "ok", durationMs: 1 } },
 	];
 
 	it("the wall clock only lowers, and a spec without agreeing sealed limits is refused", async () => {
