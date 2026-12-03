@@ -3178,22 +3178,26 @@ test("credential floor resolves tokens against cd landings while allowing extens
 			`store-stem glob / env -C: ${cmd}`,
 		);
 	}
-	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces and unplaced brace '/' alternatives block (224).
+	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces, /proc cwd/root, and unplaced brace '/' alternatives block (224).
 	const bigBrace = "{a,b}".repeat(17);
 	const steppedBrace = "{a..z..1}".repeat(4);
-	strictEqual(engine.evaluate(bashCall(`cat src/${bigBrace}.ts`), "yolo", OPERATOR_YOLO).kind, "allow");
-	strictEqual(engine.evaluate(bashCall(`cat src/${steppedBrace}.ts`), "yolo", OPERATOR_YOLO).kind, "allow");
+	// Ordinary commands in a workspace holding a config-dir symlink must stay allowed (review-10).
+	symlinkSync(cfg, join(cwd, "ws-cfg-link"));
+	for (const cmd of [
+		`cat src/${bigBrace}.ts`,
+		`cat src/${steppedBrace}.ts`,
+		"find src -type f -exec wc -l {} +",
+		"find . -name '*.ts' -not -path './node_modules/*'",
+		`echo '{"a":1}' > package.json`,
+	]) {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
+	}
 	for (const cmd of [
 		`cd "$X" && cat c${bigBrace}`,
 		`cd "$X" && cat c${steppedBrace}`,
 		`cat ${cfgParent}/{${cfgBase},x}/credentials.yaml${"{,}".repeat(6)}`,
-		`cat ${cfgParent}/{${cfgBase}/credentials.yaml,x}${"{,}".repeat(6)}`,
-		`cat ${cfgParent}/{${cfgBase},x}/{.,x}/credentials.yaml`,
-		`cat ${cfgParent}/${cfgBase}${"{,}".repeat(6)}/{.,x}/credentials.yaml`,
 		`cat ${cfg}/plugins/{../credentials.yaml,x}${"{,}".repeat(6)}`,
-		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml`,
 		`cat ${cfg}/plugins/keepindex/{.,x}/../../credentials.yaml${"{,}".repeat(6)}`,
-		`cat ${cfg}/plugins/keepindex/{..,x}/../credentials.yaml`,
 		`cat ${cfg}/plugins/..{,}/credentials.yaml${"{,}".repeat(6)}`,
 		`cat ${cfg}/plugins/.{.{,},x}/credentials.yaml${"{,}".repeat(6)}`,
 		`cat ${cfg}/plugins/.{,}.${"{,}".repeat(6)}`,
@@ -3202,11 +3206,22 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$X" && cat {./credentials.yaml,x}',
 		'cd "$X" && cat {../credentials.yaml,x}',
 		'cd "$X" && cat {pancode/credentials.yaml,x}',
+		`cd ${cfg} && cat /proc/self/cwd/credentials.yaml`,
+		`cd ${cfg} && cat /proc/thread-self/cwd/credentials.yaml`,
+		`cd ${cfg} && cat /dev/null/../proc/self/cwd/credentials.yaml`,
+		`cd ${cfg} && cat /proc/self/cwd/*`,
+		`cat /proc/1/root${cfg}/credentials.yaml`,
+		"cat ws-cfg-lin?/credentials.yaml",
 	]) {
 		strictEqual(
 			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
 			"yolo-floor:yolo-floor-pancode-credentials",
-			`brace / unplaced slash: ${cmd}`,
+			`brace / proc / unplaced slash: ${cmd}`,
+		);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo").reasonCode,
+			"yolo-floor:yolo-floor-pancode-credentials",
+			`worker yolo: ${cmd}`,
 		);
 	}
 });

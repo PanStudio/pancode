@@ -165,20 +165,20 @@ function compileSafeGlob(pattern: string): Minimatch {
 }
 
 /**
- * Walk breadth-first up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in
- * `files` or `dirs`. Counts only directories and symlinks against the 4096 cap, finishes already-queued dirs without
- * enqueuing more once the cap hits, and skips `node_modules` so large bundled dependency trees stay under the 50 ms bar
- * (items 222, 224).
+ * Walk breadth-first up to `maxDepth` levels under `roots`, returning symlinks (full path and whether target is a
+ * store dir) whose realpath lands in `files` or `dirs`. Counts only directories and symlinks against the 4096 cap,
+ * finishes already-queued dirs without enqueuing more once the cap hits, and skips `node_modules` so large bundled
+ * dependency trees stay under the 50 ms bar (items 222, 224).
  */
-function findCredentialLinkNames(
+function findCredentialLinks(
 	roots: Iterable<string>,
 	files: ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 	memo: ReturnType<typeof createPathWalkMemo>,
 	maxDepth: number,
 	stopAtFirst = false,
-): string[] {
-	const names: string[] = [];
+): Array<{ full: string; isDir: boolean }> {
+	const links: Array<{ full: string; isDir: boolean }> = [];
 	let remaining = 4096;
 	const visitedDepth = new Map<string, number>();
 	const queue: Array<{ dirPath: string; depth: number }> = [];
@@ -209,9 +209,10 @@ function findCredentialLinkNames(
 			if (entry.isSymbolicLink()) {
 				const real = canonicalizePath(full, memo);
 				if (real === null) continue;
-				if (files.has(real) || dirs.has(real)) {
-					names.push(entry.name);
-					if (stopAtFirst) return names;
+				const isDir = dirs.has(real);
+				if (files.has(real) || isDir) {
+					links.push({ full, isDir });
+					if (stopAtFirst) return links;
 				} else {
 					try {
 						if (statSync(real).isDirectory()) enqueue(real, depth);
@@ -224,8 +225,12 @@ function findCredentialLinkNames(
 			}
 		}
 	}
-	return names;
+	return links;
 }
+
+/** `/proc/<id>/cwd` resolves to the shell's cwd (`base`); `/proc/<id>/root` resolves to `/`. */
+const PROC_MAGIC_PREFIX =
+	/(?:^|\/\.\.)\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/(cwd|root)(?=\/|\$|$)/u;
 
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
 function replaceConfigDirVar(text: string, configDir: string, anchored: boolean): string {
@@ -365,8 +370,15 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
+		const proc = PROC_MAGIC_PREFIX.exec(raw);
+		const rewritten =
+			proc === null
+				? raw
+				: proc[1] === "cwd"
+					? `${base}${raw.slice(proc.index + proc[0].length)}`
+					: raw.slice(proc.index + proc[0].length) || "/";
 		let target = replaceConfigDirVar(
-			raw
+			rewritten
 				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
 				.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
 			primaryConfigDir,
@@ -374,8 +386,8 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		);
 		if (/[$`]/u.test(target)) {
 			return (
-				PANCODE_CONFIG_VARIABLE.test(raw) &&
-				([...storeNames].some((name) => raw.includes(name)) || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(raw))
+				PANCODE_CONFIG_VARIABLE.test(rewritten) &&
+				([...storeNames].some((name) => rewritten.includes(name)) || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(rewritten))
 			);
 		}
 		const wildcard = target.search(/[*?[{]/u);
@@ -393,25 +405,31 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		if (resolvedRoots.some((landing) => files.has(landing) || (wholeDirectory && dirs.has(landing)))) {
 			return true;
 		}
+		let globMatchers: Minimatch[] = [];
 		// Match wildcards above or across the store dir without path.join collapsing `{.,x}/..` (item 224).
 		if (hasGlob) {
 			const storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
 			const suffix = globSuffix.replaceAll("\\", "/");
-			for (const root of resolvedRoots) {
-				const matcher = compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`);
-				if (storeTargets.some((candidate) => matcher.match(candidate))) return true;
-			}
+			globMatchers = resolvedRoots.map((root) =>
+				compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`),
+			);
+			if (globMatchers.some((matcher) => storeTargets.some((candidate) => matcher.match(candidate)))) return true;
 		}
 		if (wholeDirectory) {
 			const scanRoot = real ?? lexical;
 			const inConfig = underConfigDir(scanRoot);
 			if (hasGlob) {
-				return findCredentialLinkNames([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0, true).length > 0;
+				const links = findCredentialLinks([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0);
+				return links.some(({ full, isDir }) => {
+					const normalized = full.replaceAll("\\", "/");
+					const candidates = isDir ? [normalized, ...[...storeNames].map((n) => `${normalized}/${n}`)] : [normalized];
+					return globMatchers.some((matcher) => candidates.some((candidate) => matcher.match(candidate)));
+				});
 			}
 			if (inConfig) {
 				try {
 					if (statSync(scanRoot).isDirectory()) {
-						return findCredentialLinkNames([scanRoot], files, dirs, memo, 8, true).length > 0;
+						return findCredentialLinks([scanRoot], files, dirs, memo, 8, true).length > 0;
 					}
 				} catch {
 					// Missing or unreadable path cannot be traversed.
@@ -448,7 +466,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	}
 	let resolvedLinkNames: ReadonlySet<string> | null = null;
 	const getLinkNames = (): ReadonlySet<string> => {
-		resolvedLinkNames ??= new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8));
+		resolvedLinkNames ??= new Set(findCredentialLinks(dirs, files, dirs, memo, 8).map(({ full }) => path.basename(full)));
 		return resolvedLinkNames;
 	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
