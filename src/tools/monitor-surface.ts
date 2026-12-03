@@ -25,7 +25,7 @@ export const monitorToolSurface = {
 		run_ids: Type.Optional(Type.Array(Type.String(), { description: "Run ids to collect (mode=collect)." })),
 		timeout_ms: Type.Optional(
 			Type.Number({
-				description: "Max ms to block: mode=wait default 60000; mode=collect waits for the batch, max 600000 for both.",
+				description: "Max ms to block, at most 600000: mode=wait default 60000, mode=collect default 600000.",
 			}),
 		),
 	}),
