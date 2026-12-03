@@ -71,6 +71,7 @@ export function routeValidationProjection(
 		taskWorktree,
 		taskWorktreeBase,
 		candidateWorktree,
+		fleetWorktree,
 		runIdHint,
 		taskWorktreeDestination,
 		// Host-owned permit narrowing and a retry's inherited cap; a model
@@ -138,6 +139,7 @@ export function routeValidationProjection(
 			...(taskWorktree !== undefined ? { taskWorktree } : {}),
 			...(taskWorktreeBase !== undefined ? { taskWorktreeBase } : {}),
 			...(candidateWorktree !== undefined ? { candidateWorktree: { ...candidateWorktree } } : {}),
+			...(fleetWorktree !== undefined ? { fleetWorktree: { ...fleetWorktree } } : {}),
 			...(runIdHint !== undefined ? { runIdHint } : {}),
 			...(taskWorktreeDestination !== undefined ? { taskWorktreeDestination } : {}),
 			...(permitNarrowing !== undefined ? { permitNarrowing: { ...permitNarrowing } } : {}),

@@ -643,7 +643,14 @@ async function checkKeptCommit(report: { commitMessage?: string; summary?: strin
 			dispatch: {
 				preview: () => ({ costUpperBoundUsd: 0, node: { id: "local" } }),
 				reservations: { prepare: () => ({ ownerId: "reservation" }), release: () => null },
-				dispatch: async ({ reservation, task }: import("../../src/domains/dispatch/contract.js").DispatchRequest) => {
+				dispatch: async ({
+					reservation,
+					task,
+					cwd,
+					fleetWorktree,
+				}: import("../../src/domains/dispatch/contract.js").DispatchRequest) => {
+					// A step names the checkout its worktree was cut from, which is how its sandbox borrows the dependencies.
+					deepStrictEqual(fleetWorktree, { root: realpathSync(root), path: cwd });
 					const runId = `${reservation?.memberId}-run`;
 					const text = JSON.stringify(
 						reservation?.memberId === "author" ? report : { commitMessage: "Fix the repair only" },

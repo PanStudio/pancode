@@ -24,6 +24,7 @@ export async function runFleetAgentStep(
 		| "refuseCanceledAdmission"
 		| "receiptsByStep"
 		| "workspaceRoot"
+		| "worktreeSource"
 		| "input"
 		| "decisionRefs"
 		| "fleetRootId"
@@ -49,6 +50,7 @@ export async function runFleetAgentStep(
 		refuseCanceledAdmission,
 		receiptsByStep,
 		workspaceRoot,
+		worktreeSource,
 		input,
 		decisionRefs,
 		fleetRootId,
@@ -88,6 +90,7 @@ export async function runFleetAgentStep(
 		executionRole: step.executionRole,
 		task: step.task,
 		cwd: workspaceRoot,
+		...(worktreeSource !== undefined ? { fleetWorktree: { root: worktreeSource, path: workspaceRoot } } : {}),
 		...fleetStepIntent(step.writes, input.intent),
 		...(input.turnConstraints !== undefined ? { turnConstraints: input.turnConstraints } : {}),
 		predecessorHandoffs: handoffs,
