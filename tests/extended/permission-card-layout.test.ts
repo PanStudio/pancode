@@ -942,6 +942,52 @@ test("shared primitives fit the status line and mark a pending chip", () => {
 	deepStrictEqual([19, 20, 29, 30, 43, 44].map(heightClass), ["H1", "H2", "H2", "H3", "H3", "H4"]);
 });
 
+test("the card face discloses escape session scope and worker git-hook drift without opening Terms", () => {
+	const { mutation: _write, ...call } = WRITE_VIEW;
+	const escapeView: ApprovalRequestView = {
+		...call,
+		tool: "bash",
+		actionClass: "execute",
+		axis: { kind: "net", ruleId: SANDBOX_ESCAPE_RULE_ID },
+		target: "python3 scripts/build.py",
+		escapeReason: "needs docker socket",
+		escapeScope: {
+			label: "Allow for this session: run scripts/build.py outside the sandbox",
+			consequence: "reruns of this unchanged file run without asking",
+		},
+	};
+	const workerBase: ApprovalRequestView = {
+		...call,
+		tool: "bash",
+		actionClass: "execute",
+		origin: { kind: "worker", agentId: "coder", runId: "run-1" },
+		target: "git commit -m fix",
+	};
+	// markForwarded always sets forwardedByMain: true on the git-hook-drift path.
+	const hookDriftView: ApprovalRequestView = {
+		...workerBase,
+		workerGrant: { authority: "main", forwardedByMain: true, fromJudge: true },
+	};
+	const plainWorkerView: ApprovalRequestView = {
+		...workerBase,
+		workerGrant: { authority: "main", forwardedByMain: true },
+	};
+	for (const columns of [80, 120]) {
+		const width = contentWidth(columns);
+		const face = (view: ApprovalRequestView) =>
+			content(createPermissionOverlayBody(view).render(width)).join(" ").replace(/\s+/gu, " ");
+		const escapeFace = face(escapeView);
+		match(escapeFace, /session\s+run scripts\/build\.py outside the sandbox/u, `${columns} cols: escape scope`);
+		doesNotMatch(escapeFace, /Allow for this session:/u, `${columns} cols: stripped prefix`);
+		match(
+			face(hookDriftView),
+			/hooks\s+git hooks changed; only you decide this call; allowing accepts them/u,
+			`${columns} cols: git-hook drift`,
+		);
+		doesNotMatch(face(plainWorkerView), /git hooks changed/u, `${columns} cols: no hook-drift fact`);
+	}
+});
+
 test("council same-model warning counts distinct debating seats without synthesis and preserves fleet routing note (62)", () => {
 	const plan = [
 		"dispatch plan: topology=council tasks=7",

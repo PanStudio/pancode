@@ -17,7 +17,7 @@ import {
 } from "./decision-island.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
-import { pageStep, type RowBudgetedBody, windowRows } from "./overlay-frame.js";
+import { pageStep, type RowBudgetedBody } from "./overlay-frame.js";
 import {
 	ARTIFACT_TITLES,
 	islandBackRows,
@@ -32,11 +32,11 @@ import {
 	PERMISSION_TERMS_KEY,
 	permissionKeyLabel,
 } from "./permission-hint.js";
-import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } from "./permission-inspection.js";
+import { permissionInspectionLines, permissionTermsRows, windowReadingRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
 import { isWorkerWindow } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
+import { pancodeTheme, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Guard per-frame getters so a throwing callback never breaks an active approval dialog. */
@@ -105,6 +105,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	/** Terms rows shown since terms opened: Enter answers from terms only once every row of the command was among them. */
 	private readonly termsSeen = new Set<string>();
 	private termsCallSeen = true;
+	private inspectVerdictVisible = true;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
 	private readingOnCard = false;
@@ -135,15 +136,20 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.inspect === undefined) {
 			if (this.invocation !== undefined) this.argumentsOpen = !this.argumentsOpen;
 			this.scroll = 0;
+			this.inspectVerdictVisible = !this.argumentsOpen;
+			if (this.argumentsOpen) this.memo = null;
 			return;
 		}
 		if (this.preview !== null) {
 			this.preview = null;
 			this.scroll = 0;
+			this.inspectVerdictVisible = true;
 			return;
 		}
 		this.preview = this.inspect();
 		this.scroll = 0;
+		this.inspectVerdictVisible = false;
+		this.memo = null;
 	}
 
 	scrollInspect(delta: number): void {
@@ -181,7 +187,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	choicesOutOfView(): boolean {
-		return !this.isInspecting() && (this.terms ? !this.termsCallSeen : !this.face.buttonsShown);
+		if (this.isInspecting()) return !this.inspectVerdictVisible;
+		return this.terms ? !this.termsCallSeen : !this.face.buttonsShown;
 	}
 
 	isCardScrollable(): boolean {
@@ -245,6 +252,14 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return this.bodyRows > 0 ? Math.max(1, this.bodyRows - 2) : 0;
 	}
 
+	private syncInspect(windowed: ReturnType<typeof windowReadingRows>): string[] {
+		this.lastLineCount = windowed.lineCount;
+		this.lastVisibleRows = windowed.visibleRows;
+		this.scroll = windowed.start;
+		this.inspectVerdictVisible = windowed.verdictVisible;
+		return windowed.lines;
+	}
+
 	private renderView(
 		width: number,
 		advisory: string,
@@ -282,23 +297,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					sectionRule(theme, content, "Exact invocation"),
 				);
 			}
-			this.lastLineCount = rows.length;
-			const head = [
-				...verdictRows(theme, this.view, content),
-				sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
-					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
-				}),
-			];
-			this.lastVisibleRows = inspectionWindowRows(this.innerRows(), head.length);
-			const pane = windowRows(rows, this.scroll, this.lastVisibleRows);
-			this.scroll = pane.start;
-			return [
-				...head,
-				...pane.window,
-				...(pane.position === null
-					? []
-					: [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)]),
-			];
+			const rule = sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
+				meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
+			});
+			const verdict = verdictRows(theme, this.view, content);
+			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS };
+			return this.syncInspect(windowReadingRows(verdict, [rule], rows, this.scroll, this.innerRows(), content, opts));
 		}
 		// Prose stops at the callout width while the island itself takes the dock width so commands do not fold early.
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
@@ -308,10 +312,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			this.readingOnCard = parts.readingOnCard;
 			return islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
 		}
-		const rendered = permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows());
-		this.lastLineCount = rendered.wrappedLineCount;
-		this.lastVisibleRows = rendered.visibleRows;
-		return rendered.lines;
+		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows()));
 	}
 
 	/** Terms are a layer of their own because folded into the face they had no row left at 40x15. */
@@ -320,7 +321,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const content = Math.max(8, Math.floor(width));
 		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
-		const verdict = verdictRows(theme, this.view, content);
 		const rule = sectionRule(theme, content, "Terms", {
 			meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides`,
 		});
@@ -329,36 +329,14 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			...permissionTermsRows(theme, this.view, callout),
 		];
 		this.face.maxScroll = 0;
-		const budget = this.innerRows();
-		// The whole command stays pinned when it fits; otherwise it heads the scrolling window, so Enter never follows a cut.
-		const call = [...target, rule];
-		const pins: Array<[verdictRows: number, pinsCall: boolean]> = [
-			[verdict.length, true],
-			[1, true],
-			[verdict.length, false],
-			[1, false],
-			[0, false],
-		];
-		const pinned = ([shown, withCall]: [number, boolean]) => [...verdict.slice(0, shown), ...(withCall ? call : [])];
-		const [shown, withCall] =
-			budget <= 0
-				? [verdict.length, true]
-				: (pins.find((pin) => budget - pinned(pin).length >= Math.min(rows.length, 2)) ?? [0, false]);
-		const head = pinned([shown, withCall]);
-		rows.unshift(...verdict.slice(shown), ...(withCall ? [] : call));
-		const room = budget <= 0 ? rows.length : Math.max(1, budget - head.length);
-		const visible = rows.length <= room ? rows.length : room >= 2 ? room - 1 : room;
-		const pane = windowRows(rows, this.termsScroll, visible);
-		this.termsPageRows = visible;
-		this.termsScroll = pane.start;
-		this.termsMaxScroll = pane.maxScroll;
-		for (const row of [...head, ...pane.window]) this.termsSeen.add(row);
+		const verdict = verdictRows(theme, this.view, content);
+		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.innerRows(), content);
+		this.termsPageRows = windowed.visibleRows;
+		this.termsScroll = windowed.start;
+		this.termsMaxScroll = windowed.maxScroll;
+		for (const row of windowed.shown) this.termsSeen.add(row);
 		this.termsCallSeen = target.every((row) => this.termsSeen.has(row));
-		const footer =
-			pane.position === null || room < 2
-				? []
-				: [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)];
-		return [...head, ...pane.window, ...footer];
+		return windowed.lines;
 	}
 
 	invalidate(): void {

@@ -15,6 +15,7 @@ import {
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
+import { ESCAPE_SCOPE_OPTION_PREFIX } from "../domains/safety/escape-scope.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
@@ -150,7 +151,7 @@ export function permissionOverlayHint(
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
-	const unread = terms === "open" && commandUnread;
+	const unread = inspection !== "open" && terms === "open" && commandUnread;
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
 	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).flatMap(
 		(entry) =>
@@ -160,7 +161,9 @@ export function permissionOverlayHint(
 					? [{ key: GLYPH.down, verb: "read command", critical: true }]
 					: unread && entry.key === GLYPH.upDown
 						? []
-						: [entry],
+						: inspection === "open" && commandUnread && entry.key === "Enter"
+							? []
+							: [entry],
 	);
 	const onCard = new Set<string>([
 		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
@@ -208,6 +211,13 @@ function choiceList(
 			? []
 			: [{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: STOP_VERB, consequence: stop, tone: "error" as const }]),
 	];
+}
+
+/** Strips the session-option prefix from an escape scope label so the scope words read directly on the card. */
+export function escapeScopeWords(label: string): string {
+	return label.startsWith(ESCAPE_SCOPE_OPTION_PREFIX)
+		? label.slice(ESCAPE_SCOPE_OPTION_PREFIX.length).trimStart()
+		: label;
 }
 
 export function permissionChoices(
@@ -301,7 +311,7 @@ export function permissionChoices(
 					{
 						key: permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
 						verb: "allow for this session",
-						consequence: `${view.escapeScope.label.replace(/^Allow for this session:\s*/u, "")}; reruns of these unchanged files run without asking`,
+						consequence: `${escapeScopeWords(view.escapeScope.label)}; reruns of these unchanged files run without asking`,
 					},
 				];
 	return choiceList(runs, "skips it", "ends the turn", sessionGrant);
