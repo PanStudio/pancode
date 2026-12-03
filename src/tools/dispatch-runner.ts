@@ -53,6 +53,7 @@ import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-sc
 import type {
 	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
+	DispatchExecutionSnapshot,
 	DispatchLandExecutionSnapshot,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
@@ -348,7 +349,7 @@ async function approveExternalReadRoots(
 }
 
 function worktreeConstraintRefusal(
-	snapshot: ReturnType<DispatchAdmissionState["trustedExecutionSnapshots"]["get"]>,
+	snapshot: DispatchExecutionSnapshot | undefined,
 	constraints: ToolInvokeOptions["turnConstraints"],
 ): string | null {
 	if (
@@ -363,7 +364,7 @@ function worktreeConstraintRefusal(
 		return "dispatch: compete/worktree application cannot run under a read-only ceiling";
 	}
 	if (!turnDelegatesTool(constraints, ToolNames.Write)) {
-		return "dispatch: compete/worktree application requires write in the delegated tool scope (pass --delegate-tools including write)";
+		return "dispatch: compete/worktree application requires write in the delegated tool scope (pass --delegate-tools including write, or --allow-tools when no delegation ceiling is set)";
 	}
 	return null;
 }
@@ -392,6 +393,7 @@ export async function runDispatchTool(
 	const snapshot = admissionState.trustedExecutionSnapshots.get(args);
 	const worktreeRefusal = worktreeConstraintRefusal(snapshot, options?.turnConstraints);
 	if (worktreeRefusal !== null) {
+		// Registry runs roll back via disposeAdmissionArguments; direct tool.run callers release their reservation here.
 		const ownerId = admissionState.trustedReservationOwners.get(args);
 		if (ownerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(ownerId);
 		return { kind: "error", message: worktreeRefusal };
