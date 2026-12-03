@@ -22,6 +22,7 @@ import {
 	remoteStoreGrantRefusal,
 	sharedStoreGrantFor,
 } from "./admission-scope.js";
+import { recordEnvelopeStop } from "./attempt-ledger.js";
 import type { NativeAttemptState, OpenedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -49,6 +50,20 @@ import type { RunPhaseMarks, RunResult, SafetyBlockedAttempt } from "./types.js"
 import { validateJobSpec } from "./validation.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
 import { protectedArtifactStateForRequest } from "./worker-spec.js";
+
+/** Attempts in a collective that reached spawn; any `noRun` failed before spawn and does not consume a run. */
+export function collectiveRunsUsed(
+	attempts: ReadonlyArray<{ id: string; end?: { noRun?: string } }>,
+	beforeAttemptId?: string,
+): number {
+	let used = 0;
+	for (const entry of attempts) {
+		if (entry.id === beforeAttemptId) break;
+		if (entry.end?.noRun !== undefined) continue;
+		used += 1;
+	}
+	return used;
+}
 
 export function openAttemptAdmission(
 	rt: DispatchRuntime,
@@ -156,6 +171,26 @@ export function openAttemptAdmission(
 	return { hostRun, requestedAt, timing, settings, protectedArtifactState, attachRouteObservation };
 }
 
+/** Equal fixed token share per collective member and tokens already spent by `member`'s prior attempts. */
+export function collectiveMemberTokenBudget(
+	rt: Pick<DispatchRuntime, "runs">,
+	collectiveView: ReturnType<NonNullable<OpenedAttempt["ledgerSeat"]>["ledger"]["collective"]>,
+	member: string,
+	excludeRunId?: string,
+): { tokenLimit: number; tokenShare: number; priorSpent: number } | null {
+	const limits = collectiveView?.policy.limits;
+	if (collectiveView === undefined || limits?.tokens === undefined) return null;
+	const tokenLimit = limits.tokens;
+	const tokenShare = Math.max(1, Math.floor(tokenLimit / Math.max(1, limits.workers)));
+	let priorSpent = 0;
+	for (const entry of collectiveView.attempts) {
+		if (entry.member !== member || entry.run === undefined || entry.run === excludeRunId) continue;
+		const usage = rt.runs.ledger?.get(entry.run)?.spendSums.usage;
+		if (usage !== undefined) priorSpent += factKnownValue(usage.input) + factKnownValue(usage.output);
+	}
+	return { tokenLimit, tokenShare, priorSpent };
+}
+
 export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAttempt) {
 	const {
 		attachRouteObservation,
@@ -198,6 +233,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		assertConnectionNotCoolingDown,
 		cooldownKey,
 		getEffectiveSettings,
+		now,
 		previewNode,
 		providers,
 		resolveNode,
@@ -208,6 +244,40 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const { options } = rt;
 	let req = attempt.req;
 	const { activeRouteObservation, checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
+
+	const seat = attempt.ledgerSeat;
+	const collectiveView = seat?.ledger.collective(seat.ref.collective);
+	if (seat !== null && collectiveView !== undefined) {
+		const collectiveLimits = collectiveView.policy.limits;
+		const denyEnvelope = (limit: "deadline" | "tokens" | "runs", reason: string): never => {
+			recordEnvelopeStop(seat, limit, reason);
+			throw new Error(reason);
+		};
+		if (collectiveLimits.runs !== undefined) {
+			const used = collectiveRunsUsed(collectiveView.attempts, seat.attempt);
+			if (used >= collectiveLimits.runs)
+				denyEnvelope(
+					"runs",
+					`dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`,
+				);
+		}
+		const tokenBudget = collectiveMemberTokenBudget(rt, collectiveView, seat.member);
+		if (tokenBudget !== null && tokenBudget.priorSpent >= tokenBudget.tokenShare)
+			denyEnvelope(
+				"tokens",
+				`dispatch: admission denied: collective envelope token share already exhausted (${tokenBudget.priorSpent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`,
+			);
+		if (collectiveLimits.deadlineAt !== undefined) {
+			if (collectiveLimits.deadlineAt <= now())
+				denyEnvelope("deadline", "dispatch: admission denied: collective envelope deadline already reached");
+			const clampedDeadline = Math.min(req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY, collectiveLimits.deadlineAt);
+			const clampedWallMs = Math.max(
+				1,
+				Math.min(req.runWallMs ?? Number.POSITIVE_INFINITY, clampedDeadline - Date.parse(requestedAt)),
+			);
+			req = { ...req, assignmentDeadlineAt: clampedDeadline, runWallMs: clampedWallMs };
+		}
+	}
 
 	req =
 		routeAroundCoolingConnection(

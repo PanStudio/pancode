@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
+import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import type { BrowserComponent } from "../../domains/install/browser-component.js";
 import type { BrowserReply, BrowserRequest } from "./protocol.js";
 
@@ -96,25 +97,20 @@ class BrowserWorker {
 		key: string,
 		onGone: () => void,
 	): Promise<BrowserWorker> {
+		if (sandbox === undefined && workerSandboxConfigured()) {
+			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
+		}
 		makeDirectorySync(scratchDir);
 		const argv = browserDriverArgv();
-		let file = argv[0] as string;
-		let args = argv.slice(1);
-		let afterExit: (() => void) | undefined;
-		if (sandbox !== undefined) {
-			const plan = planMainSandboxSpawn(sandbox, { argv }, workspace);
-			if (plan.kind === "refused") throw new Error(plan.message);
-			file = plan.file;
-			args = plan.args;
-			afterExit = plan.afterExit;
-		}
-		const child = spawn(file, args, {
+		const plan = sandbox !== undefined ? planMainSandboxSpawn(sandbox, { argv }, workspace) : null;
+		if (plan?.kind === "refused") throw new Error(plan.message);
+		const child = spawn(plan ? plan.file : (argv[0] as string), plan ? plan.args : argv.slice(1), {
 			cwd: workspace,
 			env: buildSafeToolEnv({ TMPDIR: scratchDir }),
 			detached: process.platform !== "win32",
 			stdio: ["pipe", "pipe", "pipe"],
 		});
-		if (afterExit) child.once("exit", afterExit);
+		if (plan?.afterExit) child.once("exit", plan.afterExit);
 		const worker = new BrowserWorker(child, key, scratchDir, hermetic, sandbox !== undefined, onGone);
 		await worker.request(
 			{
@@ -248,12 +244,13 @@ class BrowserWorker {
 	async close(): Promise<void> {
 		if (this.exited) return;
 		const gone = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
+		const waitGrace = () =>
+			Promise.race([gone, new Promise<void>((resolve) => setTimeout(resolve, KILL_GRACE_MS).unref())]);
 		this.child.stdin?.end();
-		const grace = new Promise<void>((resolve) => setTimeout(resolve, KILL_GRACE_MS).unref());
-		await Promise.race([gone, grace]);
+		await waitGrace();
 		if (!this.exited) {
 			this.signalGroup("SIGTERM");
-			await Promise.race([gone, new Promise<void>((resolve) => setTimeout(resolve, KILL_GRACE_MS).unref())]);
+			await waitGrace();
 		}
 		if (!this.exited) this.signalGroup("SIGKILL");
 	}
@@ -309,10 +306,9 @@ export class BrowserSessions {
 		const sandbox = browserSandbox(call.sandbox, call.hermetic);
 		const key = workerKey(sandbox, call.workspace, call.hermetic);
 		const existing = this.workers.get(call.sessionId);
-		let restarted = false;
-		if (existing?.alive && existing.key === key) return { worker: existing, restarted, fresh: false };
+		if (existing?.alive && existing.key === key) return { worker: existing, restarted: false, fresh: false };
+		const restarted = existing?.alive === true;
 		if (existing) {
-			restarted = existing.alive;
 			await existing.close();
 			this.workers.delete(call.sessionId);
 		}

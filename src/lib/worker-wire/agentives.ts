@@ -19,6 +19,11 @@ import { RUN_OUTCOMES } from "../../core/telemetry/run-vocabulary.js";
 export const LEDGER_ENTRY_MAX_BYTES = 8192;
 /** Discretionary posts one attempt may land (D9). Not configurable. */
 export const LEDGER_POSTS_PER_ATTEMPT = 20;
+/**
+ * Maximum candidate scores attached to one contest verdict entry: above today's
+ * 4-candidate cap while keeping a verdict entry under the 8,192-byte entry cap.
+ */
+export const LEDGER_VERDICT_MAX_SCORES = 8;
 
 const COLLECTIVE_ID = "^c[1-9][0-9]*$";
 const SEAT_ID = "^m[1-9][0-9]*$";
@@ -26,12 +31,21 @@ const TASK_ID = "^t[1-9][0-9]*$";
 /** `e<seq>`: short enough that a weak model can retype it from a board. */
 const ENTRY_ID = "^e[1-9][0-9]*$";
 const DIGEST = "^[0-9a-f]{64}$";
+const GIT_HASH = "^[0-9a-f]{40}(?:[0-9a-f]{24})?$";
+const PATCH_ID = "^(?:|[0-9a-f]{40}(?:[0-9a-f]{24})?)$";
+const HUNK_DIGEST = "^[0-9a-f]{16,64}$";
+
+/** Max hunk digests stored on one submission entry, keeping lines well under `LEDGER_ENTRY_MAX_BYTES`. */
+export const SUBMISSION_MAX_HUNKS = 64;
 
 const CollectiveId = Type.String({ pattern: COLLECTIVE_ID });
 const SeatId = Type.String({ pattern: SEAT_ID });
 const TaskId = Type.String({ pattern: TASK_ID });
 const EntryId = Type.String({ pattern: ENTRY_ID });
 const Digest = Type.String({ pattern: DIGEST });
+const GitHash = Type.String({ pattern: GIT_HASH });
+const PatchId = Type.String({ pattern: PATCH_ID });
+const HunkDigest = Type.String({ pattern: HUNK_DIGEST });
 const Text = (max: number) => Type.String({ minLength: 1, maxLength: max });
 const Count = (minimum: number) => Type.Integer({ minimum });
 const Strict = { additionalProperties: false } as const;
@@ -77,6 +91,10 @@ const PROPOSED_BODIES = {
 			{ minItems: 1, maxItems: 8 },
 		),
 	}),
+	/** Request a host-stamped mid-run submission from this member's worktree; optionally cites earlier submissions. */
+	submit: Body("submit", {
+		builtOn: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+	}),
 };
 
 const TaskDef = Type.Object(
@@ -87,7 +105,12 @@ const Settle = Type.Union([
 	Type.Object({ kind: Type.Literal("all") }, Strict),
 	Type.Object({ kind: Type.Literal("gate"), cycles: Count(1) }, Strict),
 	Type.Object(
-		{ kind: Type.Literal("winner"), confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]) },
+		{
+			kind: Type.Literal("winner"),
+			confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]),
+			/** Absent means the judge selects, which is today's default contest policy. */
+			select: Type.Optional(Type.Literal("score")),
+		},
 		Strict,
 	),
 	Type.Object(
@@ -114,7 +137,16 @@ const HOST_BODIES = {
 		carry: Type.Enum(["none", "output"] as const),
 		failure: Type.Enum(["continue", "stop", "halt-on-quality"] as const),
 		settle: Settle,
-		limits: Type.Object({ workers: Count(1), writers: Count(0) }, Strict),
+		limits: Type.Object(
+			{
+				workers: Count(1),
+				writers: Count(0),
+				deadlineAt: Type.Optional(Count(1)),
+				tokens: Type.Optional(Count(1)),
+				runs: Type.Optional(Count(1)),
+			},
+			Strict,
+		),
 		origin: Text(200),
 		plan: Type.Optional(Digest),
 		isolation: Type.Enum(["enforced", "unenforced"] as const),
@@ -171,6 +203,8 @@ const HOST_BODIES = {
 			},
 			Strict,
 		),
+		/** True when this member runs in its own isolated task or compete worktree. */
+		worktree: Type.Optional(Type.Boolean()),
 	}),
 	"attempt.end": Body("attempt.end", {
 		member: SeatId,
@@ -183,6 +217,8 @@ const HOST_BODIES = {
 		command: Type.Optional(Type.Object({ journal: Text(128), digest: Digest }, Strict)),
 		evidence: Type.Optional(Text(400)),
 		preview: Type.Optional(Text(1000)),
+		/** Last ledger cursor this member acknowledged via `ledger_cursor` before settling; absent without a paged link. */
+		seen: Type.Optional(Count(0)),
 	}),
 	"round.barrier": Body("round.barrier", {
 		round: Count(1),
@@ -192,9 +228,28 @@ const HOST_BODIES = {
 	verdict: Body("verdict", {
 		outcome: Type.Enum(VERDICT_OUTCOMES),
 		winner: Type.Optional(SeatId),
+		/** 1-based member ordinal within the winning team slot when a compete candidate is a team of k > 1. */
+		winnerMember: Type.Optional(Count(1)),
 		cycle: Count(1),
 		decision: Text(200),
 		packet: Digest,
+		scores: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						member: SeatId,
+						/** 1-based member ordinal within the team slot when a compete candidate is a team of k > 1. */
+						teamMember: Type.Optional(Count(1)),
+						check: Text(256),
+						metric: Text(200),
+						value: Type.Number(),
+						receipt: Digest,
+					},
+					Strict,
+				),
+				{ maxItems: LEDGER_VERDICT_MAX_SCORES },
+			),
+		),
 	}),
 	/** Cites its verdict in `refs`. */
 	decision: Body("decision", { act: Type.Enum(["confirm", "apply"] as const) }),
@@ -213,12 +268,34 @@ const HOST_BODIES = {
 		state: Type.Enum(GRANT_STATES),
 	}),
 	/** A request: only `attempt.end` proves a process ended. The target is one seat or the whole collective. */
-	stop: Body("stop", { target: Type.Union([SeatId, CollectiveId]), reason: Text(400) }),
+	stop: Body("stop", {
+		target: Type.Union([SeatId, CollectiveId]),
+		reason: Text(400),
+		limit: Type.Optional(Type.Enum(["deadline", "tokens", "runs"] as const)),
+	}),
 	"collective.close": Body("collective.close", {
 		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
 		manifest: Digest,
 		/** Why the outcome is not the one the attempts imply, such as an owner that died before its verdict. */
 		reason: Type.Optional(Text(400)),
+		/** Spend recorded against the collective's envelope limits, and which limit ended it if any. */
+		envelope: Type.Optional(
+			Type.Object(
+				{
+					spend: Type.Object(
+						{
+							elapsedMs: Type.Optional(Count(0)),
+							tokens: Type.Optional(Count(0)),
+							runs: Type.Optional(Count(0)),
+							seatCreditsNanoAiu: Type.Optional(Count(0)),
+						},
+						Strict,
+					),
+					endedBy: Type.Optional(Type.Enum(["deadline", "tokens", "runs"] as const)),
+				},
+				Strict,
+			),
+		),
 	}),
 	"collective.detach": Body("collective.detach", {
 		batchId: Type.Optional(Text(128)),
@@ -230,6 +307,37 @@ const HOST_BODIES = {
 	}),
 	"collective.collect": Body("collective.collect", { session: Text(128) }),
 	"collective.told": Body("collective.told", {}),
+	/** Host-stamped worktree artifact submitted for a member, with git digests for pure replay classification. */
+	submission: Body("submission", {
+		member: SeatId,
+		commit: GitHash,
+		tree: GitHash,
+		base: GitHash,
+		run: Text(128),
+		/** Exposure entry id: `attempt.end` for settlement submissions, or the member's `submit` entry for mid-run ones. */
+		end: EntryId,
+		/** Present and true when emitted mid-run in answer to a member's `submit` proposal. */
+		midRun: Type.Optional(Type.Boolean()),
+		/** How `commit` is retained: pinned by its preserved task branch (settlement) or unreferenced for git's prune window (mid-run). */
+		retention: Type.Optional(Type.Enum(["branch", "unreferenced"] as const)),
+		seen: Type.Optional(Count(0)),
+		patch: PatchId,
+		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),
+		check: Type.Optional(
+			Type.Object(
+				{
+					id: Text(128),
+					status: Type.Enum(["passed", "failed", "skipped"] as const),
+					metric: Type.Optional(Text(200)),
+					direction: Type.Optional(Type.Enum(["min", "max"] as const)),
+					value: Type.Optional(Type.Number()),
+					receipt: Type.Optional(Digest),
+				},
+				Strict,
+			),
+		),
+		builtOn: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+	}),
 };
 
 type BodiesOf<M extends Record<string, TSchema>> = { [K in keyof M]: Static<M[K]> }[keyof M];

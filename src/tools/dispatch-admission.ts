@@ -285,7 +285,16 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		args: Record<string, unknown>,
 		fields: Pick<
 			DispatchExecutionSnapshot & { kind: "dispatch" },
-			"requests" | "positions" | "rejectedTasks" | "notices" | "mode" | "review" | "compete" | "council"
+			| "requests"
+			| "positions"
+			| "rejectedTasks"
+			| "notices"
+			| "mode"
+			| "review"
+			| "compete"
+			| "council"
+			| "envelope"
+			| "select"
 		>,
 	): DispatchExecutionSnapshot => ({
 		kind: "dispatch",

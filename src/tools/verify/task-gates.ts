@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { workerSandboxConfinesWrites } from "../../core/sandbox/worker-process.js";
@@ -57,7 +56,7 @@ interface TaskGateState {
 const TASK_GATE_LIMIT = 8;
 const SPAN_LIMIT = 400;
 /** The ceiling a model-supplied timeout_ms meets for a task gate. */
-const TASK_GATE_MAX_TIMEOUT_MS = 600_000;
+export const TASK_GATE_MAX_TIMEOUT_MS = 600_000;
 /** A gate word is shell-quoted when judged, so it never splits into another command; control characters never pass. */
 const CONTROL_CHARACTER = /\p{Cc}/u;
 /** One-word spans that still name a whole gate; any other one-word span is a file, flag or identifier. */
@@ -269,24 +268,4 @@ export function taskGateCheck(gate: TaskGate): DeclaredCheck {
 		source: { kind: "task", path: "dispatched task" },
 		kind: "command",
 	};
-}
-
-/**
- * The bounds a gate runs under: the model may shorten timeout_ms (never past
- * the gate ceiling), while max_output_bytes bounds only the returned text and
- * leaves the child under SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES.
- */
-export function taskGateBounds(
-	args: Record<string, unknown>,
-	defaultTimeoutMs = SAFE_EXEC_DEFAULT_TIMEOUT_MS,
-): { timeout_ms: number; max_output_bytes: number } {
-	const timeout =
-		typeof args.timeout_ms === "number" && args.timeout_ms > 0
-			? Math.min(Math.floor(args.timeout_ms), TASK_GATE_MAX_TIMEOUT_MS)
-			: defaultTimeoutMs;
-	const output =
-		typeof args.max_output_bytes === "number" && args.max_output_bytes > 0
-			? Math.min(Math.floor(args.max_output_bytes), SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES)
-			: SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES;
-	return { timeout_ms: timeout, max_output_bytes: output };
 }

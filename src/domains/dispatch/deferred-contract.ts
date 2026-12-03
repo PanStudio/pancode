@@ -86,6 +86,7 @@ export function createDeferredDispatchContract(
 		maxWorkers: () => now("maxWorkers").maxWorkers(),
 		protectedArtifactState: () => now("protectedArtifactState").protectedArtifactState(),
 		landKeptTask: async (input) => await (await engine.load()).landKeptTask(input),
+		discardKeptTasks: async (input) => await (await engine.load()).discardKeptTasks(input),
 		dispatch: async (req, observer, preparation) => await (await engine.load()).dispatch(req, observer, preparation),
 		dispatchBatch: async (reqs, preparation) => await (await engine.load()).dispatchBatch(reqs, preparation),
 		sealCouncilSynthesis: async (input) => await (await engine.load()).sealCouncilSynthesis(input),

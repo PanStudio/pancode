@@ -52,6 +52,8 @@ interface AcpReadoutsEmitter {
 	publish(session: AcpReadoutsSession): void;
 	/** The turn's closing frame, with no rate and no retry. It skips the interval, never the dedupe. */
 	turnEnd(session: AcpReadoutsSession): void;
+	/** Clears live generation/retry state and cached session readouts when a hosted session closes or is replaced. */
+	reset(): void;
 }
 
 type RetryReadout = NonNullable<AcpReadouts["retry"]>;
@@ -111,7 +113,7 @@ function windowFrame(status: AutonomyStatus): AutonomyWindowFrame | null {
 }
 
 export function createAcpReadoutsEmitter(options: AcpReadoutsEmitterOptions): AcpReadoutsEmitter {
-	const timing = createAssistantGenerationTiming();
+	let timing = createAssistantGenerationTiming();
 	let sequence = 0;
 	let live = false;
 	let flowing = false;
@@ -202,11 +204,8 @@ export function createAcpReadoutsEmitter(options: AcpReadoutsEmitterOptions): Ac
 			const type = fields.type;
 			timing.record(fields as Parameters<typeof timing.record>[0], options.now());
 			const assistant = record(fields.message)?.role === "assistant";
-			if (type === "agent_start") {
-				live = true;
-				flowing = false;
-			} else if (type === "agent_end") {
-				live = false;
+			if (type === "agent_start" || type === "agent_end") {
+				live = type === "agent_start";
 				flowing = false;
 			} else if (type === "message_update" && hasAssistantGenerationDelta(fields.assistantMessageEvent)) {
 				flowing = true;
@@ -230,6 +229,13 @@ export function createAcpReadoutsEmitter(options: AcpReadoutsEmitterOptions): Ac
 		turnEnd(session) {
 			retry = null;
 			emit(session, true);
+		},
+		reset() {
+			timing = createAssistantGenerationTiming();
+			live = false;
+			flowing = false;
+			retry = null;
+			sessions.clear();
 		},
 	};
 }

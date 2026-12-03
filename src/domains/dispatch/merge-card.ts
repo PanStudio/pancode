@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { type RunRefusedPackageCheck, unrunPackageChecksOf } from "../../core/host-verification.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { createHarnessHold } from "../../tools/registry/contract.js";
 import type { DecisionPresentation } from "../safety/decision-presentation.js";
@@ -45,6 +46,8 @@ export function mergeCardCauseNote(cause: MergeCardCause): string {
 export interface MergeCardInput {
 	hostVerification?: RunHostVerification;
 	workerFailedChecks?: ReadonlyArray<string>;
+	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card. */
+	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 	branch: string;
 	/** The branch Land would land on, as the source checkout has it checked out now. */
 	destination?: string;
@@ -72,10 +75,17 @@ const KEEP = "Keep branch";
 const DISCARD = "Discard";
 const DELETE = "Delete";
 const BACK = "Back";
+const RUN_CHECK = "Run check";
+const SKIP_CHECK = "Skip";
 const LISTED_PATHS = 8;
 const DEFAULT_RETRY_MS = 500;
 
-function mergeCardPresentation(title: string, authorization: string, reversibility: string): DecisionPresentation {
+function mergeCardPresentation(
+	title: string,
+	authorization: string,
+	reversibility: string,
+	extra?: Partial<DecisionPresentation>,
+): DecisionPresentation {
 	return {
 		tier: "workspace",
 		tierLabel: "Task merge",
@@ -90,6 +100,7 @@ function mergeCardPresentation(title: string, authorization: string, reversibili
 			{ id: "record-answer", label: "Choose", consequence: "Applies the highlighted option to this task branch." },
 			{ id: "cancel", label: "Keep branch", consequence: "Leaves the branch preserved and merges nothing." },
 		],
+		...extra,
 	};
 }
 
@@ -124,6 +135,17 @@ function offersLand(input: MergeCardInput): boolean {
 	return (input.protectedPaths?.length ?? 0) === 0;
 }
 
+function clipMiddleCommand(text: string): string {
+	const flat = text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+	return flat.length <= 120 ? flat : `${flat.slice(0, 76)}…${flat.slice(-43)}`;
+}
+
+function unrunPackageCheckLines(checks: ReadonlyArray<RunRefusedPackageCheck> | undefined): string[] {
+	return unrunPackageChecksOf(checks).map(
+		(entry) => `Unrun package check '${clipMiddleCommand(entry.command)}': refused in worker and not run on host.`,
+	);
+}
+
 function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 	const total = input.changedPaths.length;
 	const listed = input.changedPaths.slice(0, LISTED_PATHS).map((path) => `- ${boundedCheck(path)}`);
@@ -154,6 +176,7 @@ function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 			...(input.hostVerification?.checks
 				.filter((check) => check.exitCode !== 0)
 				.map((check) => `Host check '${check.check}': ${hostCheckBaseNote(check)}.`) ?? []),
+			...unrunPackageCheckLines(input.unrunPackageChecks),
 			...(protectedPaths.length > 0
 				? [
 						`Land is not offered: the branch changes protected ${protectedPaths.length === 1 ? "path" : "paths"} ${protectedPaths.map(boundedCheck).join(", ")}, which a merge never lands.`,
@@ -268,56 +291,151 @@ export interface LandCardInput {
 	changed: string;
 	/** Paths in the kept worktree that Land commits onto the branch first. */
 	uncommitted: number;
+	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card (79). */
+	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
 }
 
-/**
- * The Land card for a task branch an earlier run kept, reopened by the agent's
- * `dispatch land`. It offers Land and Keep branch only; deleting a kept branch
- * stays with the operator. Esc and an abort settle on Keep branch.
- */
-export async function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
+async function askBinaryCard<T extends string>(
+	deps: MergeCardDeps,
+	question: AskUserQuestion,
+	presentation: DecisionPresentation,
+	yes: readonly [string, T],
+	no: readonly [string, T],
+): Promise<{ choice: T; cause: MergeCardCause }> {
 	const session = openCardSession(deps);
-	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
-	const omitted = input.commits.length - listed.length;
-	const options = [
-		{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` },
-		{ label: KEEP, description: keepDescription(input.branch) },
-	];
-	const question: AskUserQuestion = {
-		header: "Land task branch?",
-		// Opens on Keep branch: an Enter that lands as the card appears must not merge.
-		defaultOption: 1,
-		question: [
-			`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
-			...listed,
-			...(omitted > 0 ? [`- … and ${omitted} more`] : []),
-			...(input.uncommitted > 0
-				? [
-						`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
-					]
-				: []),
-		].join("\n"),
-		options,
-	};
-	const presentation: DecisionPresentation = {
-		...mergeCardPresentation(
-			"Land task branch?",
-			`${landAuthorization(input)} Keep branch merges nothing.`,
-			"Reversible: Land and Keep branch can be undone or redone with git.",
-		),
-		requestedByCopy: "the agent's dispatch land request",
-	};
 	try {
 		const picked = await session.put(question, presentation);
-		if (picked === null) return { choice: "keep", cause: "aborted" };
-		if (picked.cancelled === true) return { choice: "keep", cause: "escaped" };
-		if (chose(picked, LAND)) return { choice: "land", cause: "answered" };
-		return { choice: "keep", cause: chose(picked, KEEP) ? "answered" : "unlisted" };
+		if (picked === null) return { choice: no[1], cause: "aborted" };
+		if (picked.cancelled === true) return { choice: no[1], cause: "escaped" };
+		return chose(picked, yes[0])
+			? { choice: yes[1], cause: "answered" }
+			: { choice: no[1], cause: chose(picked, no[0]) ? "answered" : "unlisted" };
 	} finally {
 		session.close();
 	}
 }
 
+/** Land card for a kept task branch (`dispatch land`): offers Land and Keep branch; Esc/abort settle on Keep. */
+export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
+	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
+	const prompt = [
+		`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
+		...listed,
+		...(input.commits.length > listed.length ? [`- … and ${input.commits.length - listed.length} more`] : []),
+		...(input.uncommitted > 0
+			? [
+					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
+				]
+			: []),
+		...unrunPackageCheckLines(input.unrunPackageChecks),
+	].join("\n");
+	return askBinaryCard(
+		deps,
+		{
+			header: "Land task branch?",
+			// Opens on Keep branch: an Enter that lands as the card appears must not merge.
+			defaultOption: 1,
+			question: prompt,
+			options: [
+				{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` },
+				{ label: KEEP, description: keepDescription(input.branch) },
+			],
+		},
+		mergeCardPresentation(
+			"Land task branch?",
+			`${landAuthorization(input)} Keep branch merges nothing.`,
+			"Reversible: Land and Keep branch can be undone or redone with git.",
+			{ requestedByCopy: "the agent's dispatch land request" },
+		),
+		[LAND, "land"],
+		[KEEP, "keep"],
+	);
+}
+
+export type DiscardCardInput = { entries: ReadonlyArray<{ label: string; detail: string; ignored?: string }> };
+
+/** Single Discard card for 1..N kept task branches or compete groups; defaults to Keep (#78). */
+export function askDiscardCard(deps: MergeCardDeps, input: DiscardCardInput): Promise<MergeCardOutcome> {
+	const n = input.entries.length;
+	const listed = input.entries
+		.slice(0, LISTED_PATHS)
+		.map(
+			(e) => `- ${e.label}: ${boundedCheck(e.detail)}${e.ignored ? `\n  gitignored: ${boundedCheck(e.ignored)}` : ""}`,
+		);
+	return askBinaryCard(
+		deps,
+		{
+			header: "Discard kept task work?",
+			// Opens on Keep: an Enter that lands as the card appears must not delete branches.
+			defaultOption: 1,
+			question: [
+				`The agent asks to discard ${n === 1 ? "this kept target" : `these ${n} kept targets`} on the host:`,
+				...listed,
+				...(n > listed.length ? [`- … and ${n - listed.length} more`] : []),
+			].join("\n"),
+			options: [
+				{
+					label: DELETE,
+					description:
+						"Removes kept worktrees (including gitignored files) and branches (compete commits are archived under refs/pancode/compete/).",
+				},
+				{ label: KEEP, description: "Leaves every branch and worktree preserved; deletes nothing." },
+			],
+		},
+		mergeCardPresentation(
+			"Discard kept task work?",
+			"Discard is your action, carried out by PanCode on the host outside the agent's sandbox; refused if any target changed after this card was shown. Keep deletes nothing.",
+			"Reversible: no for deleted task branches (compete commits are archived under refs/pancode/compete/). Keep deletes nothing.",
+			{ requestedByCopy: "the agent's dispatch discard request" },
+		),
+		[DELETE, "discard"],
+		[KEEP, "keep"],
+	);
+}
+
+export type RefusedCheckCardInput = {
+	agentId: string;
+	runId: string;
+	commands: ReadonlyArray<string>;
+	cwd: string;
+	branch?: string;
+};
+
+/** Main-session card listing all refused `hub-confirm` package checks for one run; opens on Skip so Enter never runs code. */
+export function askRefusedCheckCard(deps: MergeCardDeps, input: RefusedCheckCardInput) {
+	const many = input.commands.length > 1;
+	const runLabel = many ? "Run all" : RUN_CHECK;
+	const title = many ? "Run worker's package checks?" : "Run worker's package check?";
+	return askBinaryCard(
+		deps,
+		{
+			header: title,
+			defaultOption: 1,
+			question: [
+				`Worker ${input.agentId} (${input.runId}) tried operator-only package ${many ? "checks" : "check"}, which workers cannot run:`,
+				...input.commands.map((cmd) => `  ${clipMiddleCommand(cmd)}`),
+				`Worktree root: ${boundedCheck(input.cwd)}${input.branch ? ` (branch ${input.branch})` : ""}`,
+			].join("\n"),
+			options: [
+				{ label: runLabel, description: "Run once on the host inside the verification sandbox and record the verdict." },
+				{ label: SKIP_CHECK, description: "Run nothing; leave reported as unrun package checks." },
+			],
+		},
+		mergeCardPresentation(
+			title,
+			`${runLabel} executes these commands directly (no shell) inside the verification sandbox; worker hub-confirm stays denied. Skip runs nothing.`,
+			"Reversible: runs inside the verification sandbox over the worker's tree; Skip makes no change.",
+			{
+				tierLabel: "Package check",
+				kind: "package check",
+				semanticToken: "warning",
+				requestedByCopy: `worker ${input.agentId} (${input.runId})`,
+			},
+		),
+		[runLabel, "run"],
+		[SKIP_CHECK, "skip"],
+	);
+}
 /**
  * Runs one card at a time. A batch can withhold several members at once and
  * the screen holds one round, so each member waits its turn here instead of

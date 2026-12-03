@@ -3,10 +3,11 @@
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentAutomationAuthority, AgentSpec } from "../domains/agents/spec.js";
 import type { WorkerContextSnapshot } from "../domains/context/worker/contract.js";
-import type { DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchContract, DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import type {
 	CandidateWorktree,
 	CompeteGroupOwnership,
@@ -20,6 +21,7 @@ import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { DispatchReadRootTask, ToolInvokeOptions } from "./registry/contract.js";
+import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
 
@@ -57,11 +59,51 @@ export interface DispatchReviewSettings {
 
 export interface DispatchCompeteSettings {
 	candidates: number;
+	/** Members per compete candidate team (1..4); omitted means 1 (single-worker candidate). */
+	team?: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
+	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
+	select?: DispatchSelectRule;
 	judge?: { agent?: string; model?: string; connection?: string; node?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
+}
+
+export interface DispatchEnvelopeSettings {
+	deadlineMs?: number;
+	tokens?: number;
+	runs?: number;
+}
+
+/** Tighter of the call's `timeout_ms` and the collective envelope's `deadline_ms`, or whichever is present. */
+export function effectiveDispatchTimeoutMs(
+	timeoutMs: number | undefined,
+	envelope?: DispatchEnvelopeSettings,
+): number | undefined {
+	return timeoutMs !== undefined && envelope?.deadlineMs !== undefined
+		? Math.min(timeoutMs, envelope.deadlineMs)
+		: (timeoutMs ?? envelope?.deadlineMs);
+}
+
+type EnvelopeLimits = Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
+
+export function envelopeLimitsFor(
+	envelope: DispatchEnvelopeSettings | undefined,
+	startedAtMs: number,
+): EnvelopeLimits | undefined {
+	if (envelope === undefined) return undefined;
+	return {
+		...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
+		...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
+		...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
+	};
+}
+
+export interface DispatchEnvelopeSummary {
+	limits: { deadlineMs?: number; deadlineAt?: number; tokens?: number; runs?: number };
+	spend: { elapsedMs?: number; tokens?: number; runs?: number; seatCreditsNanoAiu?: number };
+	endedBy?: "deadline" | "tokens" | "runs";
 }
 
 /** Immutable execution authority captured before an ordinary call can be parked. */
@@ -75,6 +117,8 @@ export interface DispatchRunExecutionSnapshot {
 	readonly notices?: ReadonlyArray<string>;
 	readonly mode: DispatchMode;
 	readonly writers: 1 | undefined;
+	readonly envelope?: DispatchEnvelopeSettings;
+	readonly select?: DispatchSelectRule;
 	readonly review: DispatchReviewSettings | undefined;
 	readonly compete: DispatchCompeteSettings | undefined;
 	readonly council: DispatchCouncilSettings | undefined;
@@ -106,6 +150,13 @@ export interface DispatchLandExecutionSnapshot {
 	readonly cwd: string;
 }
 
+/** One or more kept task branches or compete groups the operator discards from one Discard card (`dispatch discard`). */
+export interface DispatchDiscardExecutionSnapshot {
+	readonly kind: "discard";
+	readonly refs: ReadonlyArray<string>;
+	readonly cwd: string;
+}
+
 /** Adding one or more tasks to an open collective via a live R3 graph edit. */
 export interface DispatchAddToCollectiveExecutionSnapshot {
 	readonly kind: "collective-add";
@@ -126,6 +177,7 @@ export type DispatchExecutionSnapshot =
 	| DispatchApplyWinnerExecutionSnapshot
 	| DispatchListExecutionSnapshot
 	| DispatchLandExecutionSnapshot
+	| DispatchDiscardExecutionSnapshot
 	| DispatchAddToCollectiveExecutionSnapshot
 	| PlaybookExecutionSnapshot;
 
@@ -152,9 +204,11 @@ export interface DispatchToolDeps {
 			ownership: CompeteGroupOwnership,
 			index: number,
 			baseline: string,
+			member?: number,
 		) => CandidateWorktree | Promise<CandidateWorktree>;
 		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
 		mergeWinner?: typeof mergeWinnerBranch;
+		measureCandidate?: typeof measureDeclaredCheck;
 	};
 	getAgentCatalog?: () => string;
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;

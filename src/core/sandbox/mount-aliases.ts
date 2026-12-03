@@ -18,13 +18,22 @@ function decodeMountField(field: string): string {
 	return field.replace(/\\([0-7]{3})/gu, (_match, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
 }
 
+function readMountTable<T>(mountinfo: string, parse: (text: string) => T): T | Error {
+	try {
+		return parse(readFileSync(mountinfo, "utf8"));
+	} catch (error) {
+		return new Error(
+			`could not read the mount table ${mountinfo}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
 /** Parses mountinfo text; throws on a line without the fields a record needs. */
 function parseMountInfo(text: string): MountRecord[] {
 	const records: MountRecord[] = [];
 	for (const line of text.split("\n")) {
 		if (line.trim().length === 0) continue;
-		const fields = line.split(" ");
-		const [device, root, mountPoint] = [fields[2], fields[3], fields[4]];
+		const [, , device, root, mountPoint] = line.split(" ");
 		if (device === undefined || root === undefined || mountPoint === undefined || !/^\d+:\d+$/u.test(device)) {
 			throw new Error(`unrecognized mountinfo line: ${line}`);
 		}
@@ -52,23 +61,30 @@ function isDeviceNode(entry: string): boolean {
 function maskAliases(
 	masks: ReadonlyArray<SandboxMaskedPath>,
 	mounts: ReadonlyArray<MountRecord>,
-): Array<SandboxMaskedPath & { via: MountRecord }> {
-	const aliases: Array<SandboxMaskedPath & { via: MountRecord }> = [];
+	roots?: ReadonlyArray<string>,
+): SandboxMaskedPath[] {
+	const rootDevices =
+		roots === undefined
+			? null
+			: new Set(mounts.filter((m) => m.mountPoint === "/" && m.root === "/").map((m) => m.device));
+	const aliases: SandboxMaskedPath[] = [];
 	for (const mask of masks) {
 		let serving: MountRecord | undefined;
+		let servingRel = "";
 		for (const mount of mounts) {
 			// The last of equal mount points is the one stacked on top, so visible.
-			if (
-				relativeWithin(mask.path, mount.mountPoint, path.posix) !== null &&
-				(serving === undefined || mount.mountPoint.length >= serving.mountPoint.length)
-			) {
+			const rel = relativeWithin(mask.path, mount.mountPoint, path.posix);
+			if (rel !== null && (serving === undefined || mount.mountPoint.length >= serving.mountPoint.length)) {
 				serving = mount;
+				servingRel = rel;
 			}
 		}
 		if (serving === undefined) continue;
-		const fsPath = path.posix.join(serving.root, relativeWithin(mask.path, serving.mountPoint, path.posix) ?? "");
+		const fsPath = path.posix.join(serving.root, servingRel);
 		for (const mount of mounts) {
-			if (mount === serving || mount.device !== serving.device) continue;
+			// An unlinked bind mount (`//deleted` in mountinfo) has DCACHE_CANT_MOUNT;
+			// the kernel refuses mount(tmpfs) on it with ENOENT.
+			if (mount === serving || mount.device !== serving.device || mount.root.endsWith("//deleted")) continue;
 			const inside = relativeWithin(fsPath, mount.root, path.posix);
 			const alias =
 				inside !== null
@@ -76,32 +92,22 @@ function maskAliases(
 					: mask.kind === "directory" && relativeWithin(mount.root, fsPath, path.posix) !== null
 						? mount.mountPoint
 						: null;
-			if (alias !== null && alias !== mask.path) aliases.push({ path: alias, kind: mask.kind, via: mount });
+			if (alias === null || alias === mask.path) continue;
+			// A second mount of the whole root filesystem (e.g. WSL2's `/mnt/wslg/distro`) holding no run root is hidden once.
+			const collapse =
+				roots !== undefined &&
+				mount.root === "/" &&
+				mount.mountPoint !== "/" &&
+				rootDevices?.has(mount.device) === true &&
+				!roots.some(
+					(root) =>
+						relativeWithin(root, mount.mountPoint, path.posix) !== null ||
+						relativeWithin(mount.mountPoint, root, path.posix) !== null,
+				);
+			aliases.push(collapse ? { path: mount.mountPoint, kind: "directory" } : { path: alias, kind: mask.kind });
 		}
 	}
 	return aliases;
-}
-
-/**
- * A second mount of the whole root filesystem, such as WSL2's
- * `/mnt/wslg/distro`, that holds none of `roots`: everything in it is reachable
- * at `/`, so a command loses nothing when it is hidden as one directory.
- */
-function collapsibleRootView(
-	mount: MountRecord,
-	mounts: ReadonlyArray<MountRecord>,
-	roots: ReadonlyArray<string>,
-): boolean {
-	return (
-		mount.root === "/" &&
-		mount.mountPoint !== "/" &&
-		mounts.some((other) => other.mountPoint === "/" && other.root === "/" && other.device === mount.device) &&
-		!roots.some(
-			(root) =>
-				relativeWithin(root, mount.mountPoint, path.posix) !== null ||
-				relativeWithin(mount.mountPoint, root, path.posix) !== null,
-		)
-	);
 }
 
 /**
@@ -120,25 +126,18 @@ export function withMountAliases(
 	mountinfo: string = MOUNTINFO,
 	roots?: ReadonlyArray<string>,
 ): SandboxMaskedPath[] | Error {
-	let mounts: MountRecord[];
-	try {
-		mounts = parseMountInfo(readFileSync(mountinfo, "utf8"));
-	} catch (error) {
-		return new Error(
-			`could not read the mount table ${mountinfo}: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	}
+	const mounts = readMountTable(mountinfo, parseMountInfo);
+	if (mounts instanceof Error) return mounts;
 	const result = [...masks];
 	const seen = new Set(masks.map((mask) => mask.path));
 	const hiddenBy = masks.filter((mask) => mask.kind === "directory").map((mask) => mask.path);
 	// Inside an enclosing sandbox a secret file is already a bind of /dev/null.
 	// Its "aliases" would be every other bind of that device, /dev/null itself
 	// included, and a mask there leaves the command a read-only /dev/null.
-	const secretBearing = masks.filter((mask) => !isDeviceNode(mask.path));
-	const aliases = maskAliases(secretBearing, mounts).map((alias) =>
-		roots !== undefined && collapsibleRootView(alias.via, mounts, roots)
-			? { path: alias.via.mountPoint, kind: "directory" as const }
-			: { path: alias.path, kind: alias.kind },
+	const aliases = maskAliases(
+		masks.filter((mask) => !isDeviceNode(mask.path)),
+		mounts,
+		roots,
 	);
 	// Directory masks go first, so the file aliases they enclose need no mask of their own.
 	aliases.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory"));
@@ -164,23 +163,16 @@ export function withMountAliases(
  * drive path such as `C:\`. An Error when the mount table cannot be read.
  */
 export function windowsDriveMounts(mountinfo: string = MOUNTINFO): string[] | Error {
-	let text: string;
-	try {
-		text = readFileSync(mountinfo, "utf8");
-	} catch (error) {
-		return new Error(
-			`could not read the mount table ${mountinfo}: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	}
-	const drives = new Set<string>();
-	for (const line of text.split("\n")) {
-		const [mount, tail] = line.split(" - ");
-		if (mount === undefined || tail === undefined) continue;
-		const mountPoint = mount.split(" ")[4];
-		const [fsType, source] = tail.split(" ");
-		if (mountPoint === undefined || fsType === undefined || source === undefined) continue;
-		if (!["9p", "drvfs", "virtiofs"].includes(fsType)) continue;
-		if (/^[A-Za-z]:(?:[\\/]|$)/u.test(decodeMountField(source))) drives.add(decodeMountField(mountPoint));
-	}
-	return [...drives];
+	return readMountTable(mountinfo, (text) => {
+		const drives = new Set<string>();
+		for (const line of text.split("\n")) {
+			const [mount, tail] = line.split(" - ");
+			const mountPoint = mount?.split(" ")[4];
+			const [fsType, source] = tail?.split(" ") ?? [];
+			if (mountPoint === undefined || fsType === undefined || source === undefined) continue;
+			if (!["9p", "drvfs", "virtiofs"].includes(fsType)) continue;
+			if (/^[A-Za-z]:(?:[\\/]|$)/u.test(decodeMountField(source))) drives.add(decodeMountField(mountPoint));
+		}
+		return [...drives];
+	});
 }

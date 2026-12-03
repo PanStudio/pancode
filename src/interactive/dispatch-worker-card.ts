@@ -12,7 +12,11 @@ import {
 	usageLineFigure,
 	usageSaysNothing,
 } from "../core/views/usage-words.js";
-import { reviewFindingsWords, workerFailureHeadline } from "../domains/dispatch/failure-headline.js";
+import {
+	reviewFindingsWords,
+	trustSummaryBesideReviewVerdict,
+	workerFailureHeadline,
+} from "../domains/dispatch/failure-headline.js";
 import { describeWriteBoundaryAttributionDowngrade } from "../domains/dispatch/write-boundary.js";
 import { plainTrustVerdict } from "../domains/evidence/trust-projection.js";
 import type { WorkerProgressSnapshot } from "../domains/telemetry/worker-progress.js";
@@ -221,13 +225,19 @@ export function trustCardLines(
 		);
 	}
 	// The verdict leads in plain words; the axes that back it follow as detail.
+	const trustView = trustSummaryBesideReviewVerdict(row.trust, row);
 	const verdict = theme.fg(
-		trustVerdictToken(row.trust.verdict),
-		`${trustVerdictMark(row.trust.verdict)}${plainTrustVerdict(row.trust)}`,
+		trustVerdictToken(trustView.verdict),
+		`${trustVerdictMark(trustView.verdict)}${plainTrustVerdict(trustView)}`,
 	);
 	// A failed validation names its validator and evidence right under the verdict, so a passing answer above it
 	// never reads as a contradiction.
-	const reason = row.reviewFindings !== undefined ? reviewFindingsWords(row.reviewFindings) : row.validationFailure;
+	const reason =
+		row.reviewFindings !== undefined
+			? reviewFindingsWords(row.reviewFindings)
+			: typeof row.checkerVerdict === "string"
+				? row.checkerVerdict
+				: row.validationFailure;
 	const why =
 		reason === undefined
 			? []
@@ -396,7 +406,7 @@ export function dispatchCardBody(
 						"started",
 						[
 							...(started === null ? [] : [theme.fg("body", started)]),
-							...(row.earlier === true ? [theme.fg("annotation", "recorded before this PanCode started")] : []),
+							...(row.earlier === true ? [theme.fg("annotation", "recorded in an earlier session")] : []),
 						],
 						contentWidth,
 					),

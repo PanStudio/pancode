@@ -271,13 +271,51 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			`route-move:${payload.runId}`,
 		);
 	};
+	const isTracked = (...ids: Array<string | undefined>): boolean =>
+		ids.some((id) => id !== undefined && workers.get(id) !== undefined);
+	// While getSessionId() is null after /new (before the first message), an old helper's run.failed or a late
+	// run.started cannot be distinguished by session id alone; workers.reset() guards existing cards in that window.
+	const isForeignUntracked = (sessionId: string | null | undefined, runId: string, extraId?: string): boolean => {
+		const active = deps.getSessionId?.() ?? null;
+		return (
+			active !== null &&
+			Boolean(sessionId) &&
+			sessionId !== active &&
+			!isTracked(extraId, assignmentOfRun.get(runId), runId)
+		);
+	};
+	const clearSessionState = (preserveLive: boolean): void => {
+		if (workerPaintTimer !== null) {
+			clearTimeout(workerPaintTimer);
+			workerPaintTimer = null;
+		}
+		for (const held of heldRunFailures.values()) clearTimeout(held);
+		heldRunFailures.clear();
+		pendingWorkers.clear();
+		approvalPainted.clear();
+		renderedContextResults.clear();
+		if (!preserveLive) {
+			cardedRuns.clear();
+			assignmentOfRun.clear();
+			councilRuns.clear();
+			return;
+		}
+		// session.parked and session.reattached fire before workers.reset(), so live runs are still in workers here.
+		for (const col of [cardedRuns, councilRuns, assignmentOfRun] as const) {
+			for (const id of col.keys()) if (!isTracked(assignmentOfRun.get(id), id)) col.delete(id);
+		}
+	};
 	// A settled operation can reach the bus more than once (replayed progress); its card renders once.
 	const renderedContextResults = new Set<string>();
 	const unsubscribers = [
+		...(["session.parked", "session.reattached"] as const).map((channel) =>
+			deps.bus.subscribe(channel, () => clearSessionState(true)),
+		),
 		deps.bus.subscribe("run.enqueued", repaint),
 		// Every attempt writes its own session entry: a failover is history, and
 		// the attempt trail a resumed block shows is that history read back.
 		deps.bus.subscribe("run.started", (payload) => {
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.assignmentId)) return repaint();
 			// The block is placed first, so the helper notice knows whether a card already says the helper is working.
 			folded(workers.started, (change) => {
 				cardedRuns.add(payload.runId);
@@ -317,17 +355,23 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			helperNotice(payload, "completed");
-			folded(workers.completed, recordSettled)(payload);
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
+			else {
+				helperNotice(payload, "completed");
+				folded(workers.completed, recordSettled)(payload);
+			}
 			deps.onDispatchSettled?.();
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			helperNotice(payload, "failed");
-			folded(workers.failed, (change) => {
-				recordSettled(change);
-				runFailureNotice(payload, change.entry);
-			})(payload);
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
+			else {
+				helperNotice(payload, "failed");
+				folded(workers.failed, (change) => {
+					recordSettled(change);
+					runFailureNotice(payload, change.entry);
+				})(payload);
+			}
 			deps.onDispatchSettled?.();
 		}),
 		deps.bus.subscribe("context.activity_changed", (event) => {
@@ -361,12 +405,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			if (disposed) return;
 			disposed = true;
 			for (const unsubscribe of unsubscribers) unsubscribe();
-			if (workerPaintTimer !== null) clearTimeout(workerPaintTimer);
-			for (const held of heldRunFailures.values()) clearTimeout(held);
-			heldRunFailures.clear();
-			pendingWorkers.clear();
-			approvalPainted.clear();
-			cardedRuns.clear();
+			clearSessionState(false);
 		},
 	};
 }

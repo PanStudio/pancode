@@ -105,11 +105,23 @@ export interface DeleteSessionOptions {
 	keepFiles?: boolean;
 }
 
+export interface SessionCreateInput {
+	cwd?: string;
+	model?: string;
+	connection?: string;
+	/** Folded into the initial `current.jsonl` write so session creation needs no second append+fsync. */
+	thinkingLevel?: { level: string; effectiveLevel?: string };
+}
+
 export interface SessionContract {
 	current(): SessionMeta | null;
 	/** Immutable entries from the current ledger, reconciled with external writes. */
 	readEntries(): ReadonlyArray<SessionEntry>;
-	create(input?: { cwd?: string; model?: string; connection?: string }): SessionMeta;
+	create(input?: SessionCreateInput): SessionMeta;
+	/** Off-loop session creation: awaits prior writer close before writing the new session asynchronously. */
+	createAsync(input?: SessionCreateInput): Promise<SessionMeta>;
+	/** Active off-loop `createAsync()` promise while `/new` is in flight, or null when settled. */
+	pendingCreate(): Promise<SessionMeta> | null;
 	append(turn: TurnInput): PancodeTurnRecord;
 	/**
 	 * Append a structured entry (compactionSummary, branchSummary,

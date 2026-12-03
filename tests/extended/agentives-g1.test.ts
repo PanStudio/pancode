@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
+import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { createSubmissionDiffDigester } from "../../src/domains/agentives/derivation.js";
 import {
 	AgentLedger,
 	AgentLedgerError,
 	assignSeat,
+	classifySubmissions,
 	closeCollective,
 	contestIsolationOf,
 	foldLedger,
@@ -24,6 +27,8 @@ import {
 	openPeerCollective,
 	openReviewBoard,
 	readLedgerSource,
+	type SubmissionRecord,
+	submissionGitFacts,
 	visibleEntries,
 } from "../../src/domains/agentives/index.js";
 import { COUNCIL_SEAT_NOT_RUN_ID } from "../../src/domains/agents/result-contract-council.js";
@@ -1266,5 +1271,242 @@ describe("G1 peer data for main", () => {
 			detach();
 			env.restore();
 		}
+	});
+});
+
+describe("S3a submission derivation classifier", () => {
+	it("classifies reuse, derived, independent reproduction, and distinct from attempt.end exposure", () => {
+		const baseCommit = "0".repeat(40);
+		const sharedHunk = "b".repeat(32);
+		const earlier: SubmissionRecord = {
+			id: "e21",
+			seq: 21,
+			member: "m1",
+			commit: "1".repeat(40),
+			tree: "2".repeat(40),
+			base: baseCommit,
+			run: "run-1",
+			end: "e6",
+			seen: 2,
+			patch: "a".repeat(40),
+			hunks: [sharedHunk],
+			check: { id: "test", status: "passed" },
+		};
+		const rows: ReadonlyArray<{
+			label: string;
+			candidate: SubmissionRecord;
+			expected: "reuse" | "derived" | "independent reproduction" | "distinct";
+			sourceId: string | undefined;
+			discoveries: number;
+		}> = [
+			{
+				label: "reuse",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "3".repeat(40),
+					run: "run-2",
+					end: "e10",
+					seen: 8,
+				},
+				expected: "reuse",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "derived",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "4".repeat(40),
+					tree: "5".repeat(40),
+					patch: "c".repeat(40),
+					hunks: [sharedHunk, "d".repeat(32)],
+					run: "run-2",
+					end: "e10",
+					seen: 6,
+				},
+				expected: "derived",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "independent reproduction",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "6".repeat(40),
+					run: "run-2",
+					end: "e10",
+					seen: 5,
+				},
+				expected: "independent reproduction",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "distinct",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "7".repeat(40),
+					tree: "8".repeat(40),
+					patch: "e".repeat(40),
+					hunks: ["f".repeat(32)],
+					run: "run-2",
+					end: "e10",
+					seen: 9,
+				},
+				expected: "distinct",
+				sourceId: undefined,
+				discoveries: 2,
+			},
+		];
+		for (const row of rows) {
+			const summary = classifySubmissions([row.candidate, earlier]);
+			assert.equal(summary.total, 2, row.label);
+			assert.equal(summary.discoveries, row.discoveries, row.label);
+			assert.equal(summary.items[0]?.submission.id, earlier.id, row.label);
+			assert.equal(summary.items[0]?.classification, "distinct", row.label);
+			assert.equal(summary.items[1]?.submission.id, row.candidate.id, row.label);
+			assert.equal(summary.items[1]?.classification, row.expected, row.label);
+			assert.equal(summary.items[1]?.source?.id, row.sourceId, row.label);
+		}
+	});
+
+	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "big.txt"), "base\n", "utf8");
+		runGit(["add", "big.txt"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+		writeFileSync(path.join(repo, "big.txt"), `${"x".repeat(120)}\n`.repeat(12_000), "utf8");
+		runGit(["add", "big.txt"]);
+		runGit(["commit", "-q", "-m", "big"]);
+		const commit = runGit(["rev-parse", "HEAD"]);
+		const facts = await submissionGitFacts(repo, base, commit);
+		assert.ok(facts !== null);
+		assert.match(facts.tree, /^[0-9a-f]{40}$/u);
+		assert.match(facts.patch, /^[0-9a-f]{64}$/u);
+		assert.equal(facts.hunks.length, 1);
+	});
+
+	function digestSubmissionDiff(diffText: string): { patch: string; hunks: string[] } {
+		const digester = createSubmissionDiffDigester();
+		for (const line of diffText.split("\n")) digester.pushLine(line);
+		return digester.finish();
+	}
+
+	it("digestSubmissionDiff preserves -- and ++ content lines inside hunks and distinguishes whitespace-only changes", () => {
+		const removeSqlComment = [
+			"diff --git a/query.sql b/query.sql",
+			"--- a/query.sql",
+			"+++ b/query.sql",
+			"@@ -1,1 +0,0 @@",
+			"--- comment one",
+		].join("\n");
+		assert.equal(digestSubmissionDiff(removeSqlComment).hunks.length, 1);
+
+		const addX = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ x"].join("\n");
+		const addY = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ y"].join("\n");
+		assert.notDeepEqual(digestSubmissionDiff(addX).hunks, digestSubmissionDiff(addY).hunks);
+
+		const wsA = [
+			"diff --git a/app.py b/app.py",
+			"--- a/app.py",
+			"+++ b/app.py",
+			"@@ -1,1 +1,1 @@",
+			"-line2",
+			"+line 2",
+		].join("\n");
+		const wsB = [
+			"diff --git a/app.py b/app.py",
+			"--- a/app.py",
+			"+++ b/app.py",
+			"@@ -1,1 +1,1 @@",
+			"-line2",
+			"+l ine2",
+		].join("\n");
+		assert.notEqual(digestSubmissionDiff(wsA).patch, digestSubmissionDiff(wsB).patch);
+	});
+
+	it("submissionGitFacts distinguishes CRLF vs LF and distinct non-UTF-8 bytes verbatim", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "f.txt"), Buffer.from("base\n"));
+		runGit(["add", "f.txt"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+
+		const commitBytes = (content: Buffer, name: string): string => {
+			runGit(["checkout", "-q", "--detach", base]);
+			writeFileSync(path.join(repo, "f.txt"), content);
+			runGit(["add", "f.txt"]);
+			runGit(["commit", "-q", "-m", name]);
+			return runGit(["rev-parse", "HEAD"]);
+		};
+		const lf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\n"), "lf"));
+		const crlf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\r\n"), "crlf"));
+		assert.ok(lf !== null && crlf !== null);
+		assert.notEqual(lf.patch, crlf.patch);
+		assert.notDeepEqual(lf.hunks, crlf.hunks);
+
+		const bE9 = await submissionGitFacts(repo, base, commitBytes(Buffer.from([0x61, 0xe9, 0x0a]), "e9"));
+		const bE8 = await submissionGitFacts(repo, base, commitBytes(Buffer.from([0x61, 0xe8, 0x0a]), "e8"));
+		assert.ok(bE9 !== null && bE8 !== null);
+		assert.notEqual(bE9.patch, bE8.patch);
+		assert.notDeepEqual(bE9.hunks, bE8.hunks);
+	});
+
+	it("submissionGitFacts streams a multi-MB single-line diff linearly and matches digestSubmissionDiff", async () => {
+		const repo = makeTempRoot();
+		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		runGit(["init", "-q", "-b", "main"]);
+		runGit(["config", "user.name", "Test"]);
+		runGit(["config", "user.email", "test@example.com"]);
+		writeFileSync(path.join(repo, "bundle.js"), "base\n", "utf8");
+		runGit(["add", "bundle.js"]);
+		runGit(["commit", "-q", "-m", "base"]);
+		const base = runGit(["rev-parse", "HEAD"]);
+		writeFileSync(path.join(repo, "bundle.js"), `${"a".repeat(4 * 1024 * 1024)}\n`, "utf8");
+		runGit(["add", "bundle.js"]);
+		runGit(["commit", "-q", "-m", "long-line"]);
+		const commit = runGit(["rev-parse", "HEAD"]);
+		const streamed = await submissionGitFacts(repo, base, commit);
+		assert.ok(streamed !== null);
+		const bufferedDiff = gitExecFileSync(
+			[
+				"-C",
+				repo,
+				"diff",
+				"-U0",
+				"--full-index",
+				"--no-color",
+				"--no-ext-diff",
+				"--no-textconv",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
+				`${base}..${commit}`,
+			],
+			{ encoding: "latin1", maxBuffer: 16 * 1024 * 1024 },
+		);
+		const buffered = digestSubmissionDiff(bufferedDiff);
+		assert.equal(streamed.patch, buffered.patch);
+		assert.deepEqual(streamed.hunks, buffered.hunks);
 	});
 });

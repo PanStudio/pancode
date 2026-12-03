@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
-import { discardCompeteGroup, planCompeteGroupDiscard } from "../tools/compete-worktrees.js";
+import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
-	discardTaskLand,
+	discardTaskLandResult,
 	executeTaskLand,
 	listLandableTasks,
+	planDiscardTarget,
 	planTaskLand,
 	type TaskLandMode,
 } from "../tools/task-land.js";
@@ -85,7 +86,8 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		}
 		const mode: TaskLandMode = flags.has("--squash") ? "squash" : "merge";
 		const root = cwd;
-		const plan = planTaskLand({ root, ref, mode, ...withParents(parentsFor(root)) });
+		const parents = parentsFor(root);
+		const plan = planTaskLand({ root, ref, mode, ...(parents ? { allowedParents: parents } : {}) });
 		if (flags.has("--json")) {
 			const { worktree, leftOut, ...rest } = plan;
 			process.stdout.write(
@@ -143,11 +145,12 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 	}
 }
 
-function discard(ref: string, confirmed: boolean, expected: string | undefined): number {
+async function discard(ref: string, confirmed: boolean, expected: string | undefined): Promise<number> {
 	try {
 		const root = process.cwd();
-		const compete = planCompeteGroupDiscard(root, ref);
-		if (compete !== null) {
+		const target = planDiscardTarget(root, ref, parentsFor(root));
+		if (target.kind === "compete") {
+			const { plan: compete } = target;
 			const refsText = compete.archiveRefs.length > 0 ? compete.archiveRefs.join(", ") : "refs/pancode/compete/";
 			if (!confirmed) {
 				process.stdout.write(
@@ -157,21 +160,22 @@ function discard(ref: string, confirmed: boolean, expected: string | undefined):
 				process.stdout.write(`Discard it: pancode fleet land ${compete.group} --discard --yes\n`);
 				return 0;
 			}
-			const discarded = discardCompeteGroup(root, ref);
+			await cleanupCompeteGroup(compete.ownership);
 			process.stdout.write(
-				`Discarded compete group ${discarded.group} (archived under ${refsText}); branch and worktree removed.\n`,
+				`Discarded compete group ${compete.group} (archived under ${refsText}); branch and worktree removed.\n`,
 			);
 			return 0;
 		}
-		const plan = planTaskLand({ root, ref, mode: "merge", ...withParents(parentsFor(root)) });
+		const { plan } = target;
 		if (!confirmed) {
 			process.stdout.write(`discard ${plan.branch} without landing it, plan ${plan.planId}\n`);
 			for (const line of plan.commits) process.stdout.write(`  ${line}\n`);
-			if (plan.worktree !== null) {
+			if (plan.worktree !== null)
 				process.stdout.write(
 					`  worktree ${plan.worktree.path}${plan.uncommitted > 0 ? ` with ${plan.uncommitted} uncommitted path(s)` : ""}\n`,
 				);
-			}
+			if (target.ignoredPaths.length > 0)
+				process.stdout.write(`  gitignored paths that will be deleted: ${target.ignoredPaths.join(", ")}\n`);
 			process.stdout.write(`Discard it: pancode fleet land ${plan.runId} --discard --yes --plan ${plan.planId}\n`);
 			return 0;
 		}
@@ -181,16 +185,14 @@ function discard(ref: string, confirmed: boolean, expected: string | undefined):
 			);
 			return 1;
 		}
-		process.stdout.write(`Discarded ${plan.runId}: ${discardTaskLand(plan)}.\n`);
+		const discarded = discardTaskLandResult(plan);
+		if (!discarded.ok) throw new Error(discarded.reason);
+		process.stdout.write(`Discarded ${plan.runId}: ${discarded.summary}.\n`);
 		return 0;
 	} catch (error) {
 		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);
 		return 1;
 	}
-}
-
-function withParents(parents: string[] | undefined): { allowedParents?: string[] } {
-	return parents !== undefined ? { allowedParents: parents } : {};
 }
 
 function usage(message: string): number {

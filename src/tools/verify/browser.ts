@@ -4,15 +4,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { BROWSER_INSTALL_COMMAND, resolveBrowserComponent } from "../../domains/install/browser-component.js";
-import type {
-	BrowserConsoleRecord,
-	BrowserEventDelta,
-	BrowserReply,
-	BrowserRequestRecord,
-	BrowserServerState,
-} from "../browser/protocol.js";
+import type { BrowserConsoleRecord, BrowserEventDelta, BrowserReply, BrowserServerState } from "../browser/protocol.js";
 import { BrowserSessions } from "../browser/session.js";
 import { BROWSER_CHECK_DEFAULT_ASSERTIONS, type BrowserCheckAssertion, type DeclaredCheck } from "./catalog.js";
 
@@ -66,10 +61,6 @@ function shellLine(argv: ReadonlyArray<string>): string {
 		.join(" ");
 }
 
-function emptyDelta(): BrowserEventDelta {
-	return { console: [], exceptions: [], failedRequests: [], dropped: 0 };
-}
-
 function merge(into: BrowserEventDelta, reply: BrowserReply): void {
 	const events = reply.events;
 	if (!events) return;
@@ -81,10 +72,6 @@ function merge(into: BrowserEventDelta, reply: BrowserReply): void {
 
 function total(records: ReadonlyArray<{ count: number }>): number {
 	return records.reduce((sum, record) => sum + record.count, 0);
-}
-
-function where(record: { url?: string; line?: number }): string {
-	return record.url ? ` (${record.url}${record.line ? `:${record.line}` : ""})` : "";
 }
 
 function serverLine(server: BrowserServerState | undefined): string[] {
@@ -131,6 +118,13 @@ export async function runBrowserCheck(
 ): Promise<BrowserCheckOutcome> {
 	const spec = check.browser;
 	if (spec === undefined) return { kind: "unavailable", message: "the check has kind browser without its parameters" };
+	if (options.shellSandbox === undefined && workerSandboxConfigured()) {
+		return {
+			kind: "unavailable",
+			message:
+				"browser checks cannot run inside a sandboxed worker because the browser driver cannot start under the worker sandbox; run this check from the main session",
+		};
+	}
 	const assertions = spec.assert ?? [...BROWSER_CHECK_DEFAULT_ASSERTIONS];
 	const component = resolveBrowserComponent();
 	if (component === null)
@@ -138,8 +132,9 @@ export async function runBrowserCheck(
 			kind: "unavailable",
 			message: `the browser component is not installed; the operator provisions it with ${BROWSER_INSTALL_COMMAND}`,
 		};
-	const axeEntry = assertions.includes("axe") ? resolveAxe(cwd) : null;
-	if (assertions.includes("axe") && axeEntry === null)
+	const wantAxe = assertions.includes("axe");
+	const axeEntry = wantAxe ? resolveAxe(cwd) : null;
+	if (wantAxe && axeEntry === null)
 		return {
 			kind: "unavailable",
 			message: `assert names axe, but @axe-core/playwright does not resolve from ${path.relative(options.workspaceRoot, cwd) || "."}; add it to the project's dev dependencies`,
@@ -185,7 +180,7 @@ export async function runBrowserCheck(
 				message: served.error,
 				summary: [`browser check '${check.id}': NOT RUN: ${served.error}`, ...head].join("\n"),
 			};
-		const events = emptyDelta();
+		const events: BrowserEventDelta = { console: [], exceptions: [], failedRequests: [], dropped: 0 };
 		const opened = await worker.request({ op: "open", url: spec.url }, call());
 		merge(events, opened);
 		const status = opened.pageFacts?.status;
@@ -235,7 +230,8 @@ export async function runBrowserCheck(
 		const list = (label: string, records: ReadonlyArray<BrowserConsoleRecord>): void => {
 			if (records.length === 0) return;
 			body.push(`${label}:`);
-			for (const r of records.slice(0, LIST_CAP)) body.push(`  ×${r.count} ${r.text}${where(r)}`);
+			for (const r of records.slice(0, LIST_CAP))
+				body.push(`  ×${r.count} ${r.text}${r.url ? ` (${r.url}${r.line ? `:${r.line}` : ""})` : ""}`);
 		};
 		list("console errors", consoleErrors);
 		list(
@@ -245,7 +241,7 @@ export async function runBrowserCheck(
 		list("exceptions", events.exceptions);
 		if (events.failedRequests.length > 0) {
 			body.push("failed requests:");
-			for (const r of events.failedRequests.slice(0, LIST_CAP) as BrowserRequestRecord[])
+			for (const r of events.failedRequests.slice(0, LIST_CAP))
 				body.push(`  ${r.method} ${r.url} ${r.status ?? r.error} ×${r.count}`);
 		}
 		if (violations && violations.length > 0) {

@@ -58,7 +58,11 @@ test("automatic checkpoints do not execute configured Git content filters", asyn
 		git(root, "config", "filter.checkpoint-test.clean", "touch filter-ran; cat");
 		git(root, "config", "filter.checkpoint-test.required", "true");
 		writeFileSync(join(root, "base.txt"), "recover exact work");
-		const ref = captureWorkspaceCheckpoint(root, workspaceCheckpointRef("loop", "filter-contract"), "filter contract");
+		const ref = await captureWorkspaceCheckpoint(
+			root,
+			workspaceCheckpointRef("loop", "filter-contract"),
+			"filter contract",
+		);
 		strictEqual(existsSync(join(root, "filter-ran")), false);
 		strictEqual(git(root, "show", `${ref}:base.txt`), "recover exact work");
 	} finally {
@@ -460,7 +464,7 @@ test("compete cleanup preserves a recoverable dirty loser without moving the ope
 		writeFileSync(join(candidate.path, "new.txt"), "new evidence");
 		const head = git(root, "rev-parse", "HEAD"),
 			index = readFileSync(join(root, ".git", "index"));
-		cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
 		const refs = git(root, "for-each-ref", "--format=%(refname)", "refs/pancode/compete/");
 		ok(refs.length > 0);
 		const { workspaceCheckpointRef } = await import("../../src/domains/dispatch/workspace-checkpoint.js");

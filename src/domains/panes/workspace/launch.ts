@@ -428,7 +428,7 @@ async function stopHostedPancode(host: Host, paneId: string): Promise<void> {
 	if (hosted === null) return;
 	const identity = { host: hostname(), pid: hosted.pid, birthToken: hosted.birthToken };
 	const marker = exitMarkerPath(host.socketPath, paneId);
-	// Re-check marker and liveness right before SIGTERM.
+	// The pane can exit and its pid be reused between reading the pid file and signalling, so check the marker and liveness right before SIGTERM.
 	if (existsSync(marker) || processIdentityAlive(identity) !== true) return;
 	try {
 		process.kill(hosted.pid, "SIGTERM");

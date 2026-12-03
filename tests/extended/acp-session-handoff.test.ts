@@ -38,10 +38,15 @@ function readEntries(sessionId: string): SessionEntry[] {
 
 async function peer(
 	rounds: HandoffExtractionRound[],
-	options: { wired?: boolean; extract?: () => Promise<HandoffExtractionRound>; commandTurn?: boolean } = {},
+	options: {
+		wired?: boolean;
+		extract?: () => Promise<HandoffExtractionRound>;
+		commandTurn?: boolean;
+		cwd?: string;
+	} = {},
 ) {
 	const scratch = await isolatePancodeEnv("pancode-acp-handoff-");
-	const cwd = realpathSync(scratch.dir);
+	const cwd = realpathSync(options.cwd ?? scratch.dir);
 	const contract: SessionContract = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
 	const requests = new Map<string, (params: unknown) => unknown>();
 	const diagnostics: string[] = [];
@@ -368,6 +373,26 @@ test("ACP handoff drafts end on cancel and on a new request, and provider text s
 		ok(agent.diagnostics.some((line) => line.includes("401 Unauthorized")));
 		deepStrictEqual(customTypes(fromId), [], "no path through here wrote a handoff");
 		strictEqual(agent.contract.current()?.id, fromId);
+	} finally {
+		await agent.stop();
+	}
+});
+
+test("ACP session close clears pending handoff drafts so a reload cannot commit a pre-close draft (259)", async () => {
+	const agent = await peer([{ status: "answered", text: EXTRACTION }], { cwd: process.cwd() });
+	try {
+		const fromId = await openWithHistory(agent);
+		const preClose = await agent.call("_pancode/session/handoff/prepare", { sessionId: fromId, goal: GOAL });
+		strictEqual(preClose.status, "ready");
+		await agent.call("session/close", { sessionId: fromId });
+		await agent.call("session/load", { sessionId: fromId, cwd: agent.cwd, mcpServers: [] });
+		const afterClose = await agent.call("_pancode/session/handoff/commit", {
+			sessionId: fromId,
+			handoffId: preClose.handoffId,
+			document: preClose.document,
+		});
+		strictEqual(afterClose.status, "refused", "reloading a closed session must not commit a pre-close draft");
+		strictEqual(afterClose.code, "stale");
 	} finally {
 		await agent.stop();
 	}

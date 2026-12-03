@@ -56,6 +56,7 @@ export interface TokenThroughputSnapshot {
  */
 export interface TelemetryRunSummary {
 	runId: string;
+	sessionId?: string;
 	agentId: string;
 	connectionId?: string;
 	modelId?: string;
@@ -80,6 +81,7 @@ export interface TelemetryRunSummary {
 	validationFailure?: string;
 	/** A completed review's failing checks: what it found, which no surface reads as a failed run. */
 	reviewFindings?: number;
+	checkerVerdict?: true | string;
 	/** How a settled run finished beside its outcome: the facts every surface reads the same caveat from. */
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	rerouteCount?: number;
@@ -94,7 +96,7 @@ export interface TelemetryRunSummary {
 	runRecordId?: string;
 	retry?: { attempt: number; dueAtMs: number; reason: string };
 	steerAcknowledgement?: { receivedAtMs: number; chars: number };
-	writeRecordDowngrade?: { reason: "opaque_tool_succeeded"; tool: string; toolCallId: string };
+	writeRecordDowngrade?: { reason: "opaque_tool_ran"; tool: string; toolCallId: string };
 	phase?: { wave: number; stepId: string };
 	startedAtMs: number;
 	finishedAtMs: number | null;
@@ -125,6 +127,7 @@ export interface TelemetryRunReaders {
 		contract?: string;
 		validationFailure?: string;
 		reviewFindings?: number;
+		checkerVerdict?: true | string;
 		toolCalls?: number;
 		refusedCalls?: number;
 		guardedCalls?: number;

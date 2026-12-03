@@ -57,7 +57,8 @@ export function createChatLoopCancel(
 			// An operator who already stopped this turn keeps it stopped: a guard
 			// stop racing in after the Esc must not read as the guard's, or yolo
 			// would continue the turn (R2-safety-secrets-20).
-			const wasCanceledByOperator = state.activeInterruptReason !== null && state.activeInterruptByOperator;
+			const wasCanceledByOperator =
+				state.activeInterruptReason !== null && state.activeInterruptSource === "stream_cancel";
 			loop.guardStoppedOwner = options?.source === "loop_guard" && !wasCanceledByOperator ? loop.submitOwner : null;
 			loop.submitOwner?.abort();
 			turnRuntime.cancelRunWatchdog();
@@ -87,11 +88,8 @@ export function createChatLoopCancel(
 				// one synthetic closing record after an empty abort settles.
 				state.activeInterruptReason =
 					requestedReason && requestedReason.length > 0 ? requestedReason : OPERATOR_CANCEL_REASON;
-				state.activeInterruptByOperator = (options?.source ?? "stream_cancel") === "stream_cancel";
-				state.activeInterruptByTriage = options?.source === "triage";
-				state.activeInterruptByAutonomy = options?.source === "autonomy";
-				state.activeInterruptByJobClock = options?.source === "job_clock";
-				state.activeInterruptByLoopGuard = options?.source === "loop_guard";
+				state.activeInterruptSource = options?.source ?? "stream_cancel";
+				state.activeInterruptAbortReason = options?.abortReason ?? null;
 				// An Esc is reported once, by the turn's Cancelled outcome. The footer
 				// carries only an interruption the operator did not ask for.
 				if (!isOperatorCancelReason(state.activeInterruptReason))

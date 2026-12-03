@@ -402,7 +402,7 @@ describe("harness extension package boundary", () => {
 		);
 	});
 
-	it("revalidates the staged copy and preserves the previous install on failure", () => {
+	it("refuses an absolute symlink at source and preserves the previous install on failure", () => {
 		const project = scratch();
 		const original = scratch();
 		const replacement = scratch();
@@ -415,21 +415,43 @@ describe("harness extension package boundary", () => {
 		writeManifest(replacement, "staged-rollback");
 		mkdirSync(join(replacement, "real-payload"));
 		writeFileSync(join(replacement, "real-payload", "replacement.md"), "# replacement\n");
-		// Valid at the source location, but copying preserves this absolute link.
-		// At staging it points outside the staged package and must be rejected.
 		symlinkSync(join(replacement, "real-payload"), join(replacement, "payload"), "dir");
 		strictEqual(loadManifestFromRoot(replacement).valid, true);
-		ok(extensionContentDigest(replacement).length > 0, "the link is contained at its source location");
 
 		const forced = installTrusted(replacement, project, { force: true });
 		strictEqual(forced.extension, undefined);
-		ok(forced.diagnostics.some((diagnostic) => diagnostic.message.includes("escapes the extension root")));
+		ok(forced.diagnostics.some((diagnostic) => diagnostic.message.includes("symbolic link target must be relative")));
 		const installedRoot = join(project, ".pancode", "extensions", "staged-rollback");
 		strictEqual(readFileSync(join(installedRoot, "marker.txt"), "utf8"), "original\n");
 		const [preserved] = listInstalledExtensions(readServedPlugins, project, { scope: "project" });
 		strictEqual(preserved?.loadable, true);
 		strictEqual(preserved?.provenance?.contentDigest, originalDigest);
 		strictEqual(preserved?.observedContentDigest, originalDigest);
+	});
+
+	it("refuses chained step-out symlinks at source while installing valid intra-package chains (228)", () => {
+		const project = scratch();
+		const escaping = join(scratch(), "pkg-bounce");
+		mkdirSync(join(escaping, "sub"), { recursive: true });
+		writeManifest(escaping, "pkg-bounce");
+		writeFileSync(join(escaping, "ok.txt"), "ok\n");
+		symlinkSync(".", join(escaping, "sub", "d"), "dir");
+		symlinkSync("d/../../pkg-bounce/ok.txt", join(escaping, "sub", "escape"));
+		const refused = installTrusted(escaping, project);
+		strictEqual(refused.extension, undefined);
+		ok(
+			refused.diagnostics.some((diagnostic) => diagnostic.message.includes("escapes the extension root")),
+			JSON.stringify(refused.diagnostics),
+		);
+
+		const valid = scratch();
+		mkdirSync(join(valid, "sub", "deep"), { recursive: true });
+		writeManifest(valid, "pkg-valid-chain");
+		writeFileSync(join(valid, "sub", "f2.txt"), "chained\n");
+		symlinkSync("sub/deep", join(valid, "dl"), "dir");
+		symlinkSync("dl/../f2.txt", join(valid, "x"));
+		const installed = installTrusted(valid, project);
+		strictEqual(installed.extension?.loadable, true, JSON.stringify(installed.diagnostics));
 	});
 
 	it("restores the previous package when the install-state commit fails", () => {

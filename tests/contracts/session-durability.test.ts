@@ -13,6 +13,9 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -49,6 +52,7 @@ import {
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { createSession, readSessionFileEntries, resumeSession, sessionPaths } from "../../src/engine/session.js";
+import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("session durability boundary", () => {
@@ -135,6 +139,102 @@ describe("session durability boundary", () => {
 		strictEqual(meta.lastCheckpointReason, "shutdown");
 		const tree = JSON.parse(readFileSync(paths.tree, "utf8")) as Array<{ kind?: string }>;
 		strictEqual(tree.length, 1);
+	});
+
+	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, guards switching/forking, and folds thinkingLevel", async () => {
+		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const bundle = createSessionBundle({
+			bus: {
+				emit: () => {},
+				subscribe: () => () => {},
+			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
+			getContract: () => undefined,
+		});
+		const first = await bundle.contract.createAsync({
+			cwd: scratch.dir,
+			connection: "copilot",
+			model: "gemini-4-neon",
+			thinkingLevel: { level: "high", effectiveLevel: "medium" },
+		});
+		const firstTurn = bundle.contract.append({ parentId: null, kind: "user", payload: { text: "first turn" } });
+
+		// Prove ordering on the second session's first meta.json publish only (never overwritten by the third).
+		const origRename = fsPromises.rename;
+		let firstEndedBeforeSecondMeta: boolean | null = null;
+		fsPromises.rename = async (oldPath, newPath) => {
+			const dst = String(newPath);
+			if (firstEndedBeforeSecondMeta === null && dst.endsWith("/meta.json") && !dst.includes(first.id)) {
+				const priorMeta = JSON.parse(readFileSync(sessionPaths(first).meta, "utf8")) as Record<string, unknown>;
+				firstEndedBeforeSecondMeta = typeof priorMeta.endedAt === "string";
+			}
+			return origRename(oldPath, newPath);
+		};
+		syncBuiltinESMExports();
+		let second: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
+		let third: Awaited<ReturnType<typeof bundle.contract.createAsync>>;
+		try {
+			const p2 = bundle.contract.createAsync({
+				cwd: scratch.dir,
+				connection: "copilot",
+				model: "gemini-4-neon",
+				thinkingLevel: { level: "low", effectiveLevel: "low" },
+			});
+			const p3 = bundle.contract.createAsync({
+				cwd: scratch.dir,
+				connection: "copilot",
+				model: "gemini-4-neon",
+				thinkingLevel: { level: "low", effectiveLevel: "low" },
+			});
+			// No sync lifecycle switch may mint or open another session while createAsync is in flight.
+			throws(() => bundle.contract.create({ cwd: scratch.dir }), /already being created/u);
+			throws(() => bundle.contract.resume(first.id), /already being created/u);
+			throws(() => bundle.contract.switchBranch(first.id), /already being created/u);
+			throws(() => bundle.contract.fork(firstTurn.id), /already being created/u);
+			throws(() => bundle.contract.forkFrom(first.id), /already being created/u);
+			[second, third] = await Promise.all([p2, p3]);
+		} finally {
+			fsPromises.rename = origRename;
+			syncBuiltinESMExports();
+		}
+		strictEqual(firstEndedBeforeSecondMeta, true);
+		strictEqual(
+			typeof (JSON.parse(readFileSync(sessionPaths(second).meta, "utf8")) as Record<string, unknown>).endedAt,
+			"string",
+		);
+		strictEqual(bundle.contract.current()?.id, third.id);
+		const firstEntries = readSessionFileEntries(sessionPaths(first).current) as Array<Record<string, unknown>>;
+		const firstThinking = firstEntries.find((entry) => entry.kind === "thinkingLevelChange");
+		strictEqual(firstThinking?.thinkingLevel, "medium");
+		strictEqual(firstThinking?.requestedThinkingLevel, "high");
+		strictEqual(firstThinking?.configurationInitial, true);
+		await bundle.extension.stop?.();
+	});
+
+	it("failed resume does not fence an in-flight background close sealing that session (265af)", async () => {
+		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const bundle = createSessionBundle({
+			bus: {
+				emit: () => {},
+				subscribe: () => () => {},
+			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
+			getContract: () => undefined,
+		});
+		const x = bundle.contract.create({ cwd: scratch.dir });
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "turn x" } });
+		// Sync create() starts X's async background close without awaiting it.
+		bundle.contract.create({ cwd: scratch.dir });
+		// Stamp a foreign live owner on X's meta.json so resume(X.id) throws SessionLiveError while X is still closing.
+		const xMetaPath = sessionPaths(x).meta;
+		const foreignMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
+		foreignMeta.owner = { host: hostname(), pid: process.ppid, birth: null };
+		writeFileSync(xMetaPath, JSON.stringify(foreignMeta, null, 2));
+		throws(
+			() => bundle.contract.resume(x.id),
+			(error: unknown) => error instanceof SessionLiveError && error.slug === "session_live",
+		);
+		await bundle.extension.stop?.();
+		const xMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof xMeta.endedAt, "string");
 	});
 
 	it("writes canonical protected-artifact seals and reconciles them", () => {

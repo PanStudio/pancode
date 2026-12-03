@@ -98,6 +98,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 		...(facts?.trust !== undefined ? { trust: summarizeTrustStatus(facts.trust) } : {}),
 		...(facts?.validationFailure !== undefined ? { validationFailure: facts.validationFailure } : {}),
 		...(facts?.reviewFindings !== undefined ? { reviewFindings: facts.reviewFindings } : {}),
+		...(facts?.checkerVerdict !== undefined ? { checkerVerdict: facts.checkerVerdict } : {}),
 		...(facts !== null
 			? {
 					completion: {

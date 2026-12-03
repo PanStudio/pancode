@@ -7,6 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { formatSize } from "../../core/views/tool-words.js";
+import { isCheckerValidationExempt } from "../../domains/dispatch/failure-headline.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isGatewayChain } from "../../tools/gateway-display.js";
 import type { ResolvedToolRow } from "../../tools/presentation.js";
@@ -254,14 +255,14 @@ function runFactsOf(run: unknown): RunFacts {
 		return stringField(axes, name) ?? (isRecord(nested) ? stringField(nested, "state") : null);
 	};
 	const seal = axis("artifactIntegrity");
+	const grounding = axis("validationGrounding") ?? "";
 	return {
 		agent: stringField(entry, "agentId") ?? "run",
 		origin: "model",
 		outcome,
 		integrity: seal === "verified" ? "verified" : seal === "failed" ? "compromised" : "unverified",
-		// A review's failing verdict is what it found, not a failed validation of the run that gave it.
-		validation:
-			typeof entry.reviewFindings === "number" ? "none" : (RUN_VALIDATION[axis("validationGrounding") ?? ""] ?? "unknown"),
+		// A succeeded checker's failing check is a finding/caveat, not a failed validation of the checker run.
+		validation: isCheckerValidationExempt(entry, grounding) ? "none" : (RUN_VALIDATION[grounding] ?? "unknown"),
 	};
 }
 

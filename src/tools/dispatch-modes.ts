@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
+import { appendUnrunPackageChecksNote } from "../core/host-verification.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
+import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { closeCollective, skipTasks } from "../domains/agentives/index.js";
+import {
+	closeCollective,
+	readCollective,
+	recordSubmission,
+	skipTasks,
+	submissionCheckSummary,
+	submissionGitFacts,
+} from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
 	projectLedgerAssignments,
@@ -9,10 +20,13 @@ import {
 	renderAgentLedgerSection,
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
-import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
+import { measureSubmissionSelect } from "../domains/dispatch/attempt-ledger.js";
+import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { readVerifiedRun, type SettledRunRecord } from "../domains/telemetry/index.js";
+import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import {
 	fallbackProgressBus,
 	newGateGroupId,
@@ -30,9 +44,15 @@ import {
 	seatSerialized,
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
-import type { DispatchToolDeps } from "./dispatch-types.js";
-import { discardTaskLand, planTaskLand } from "./task-land.js";
+import {
+	type DispatchEnvelopeSettings,
+	type DispatchEnvelopeSummary,
+	type DispatchToolDeps,
+	envelopeLimitsFor,
+} from "./dispatch-types.js";
+import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
+import { git } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -172,6 +192,7 @@ export async function runSequential(
 					chainedWorktreeBase = receipt.worktree.commit;
 				} else if (receipt.worktree?.applied === true) {
 					chainedWorktreeBase = undefined;
+					chainedLandBase = undefined;
 				}
 			}
 		}
@@ -299,7 +320,7 @@ export async function runPipeline(
 				) {
 					advanceChainedBase(receipt);
 					const detail = receipt.outcomeDetail ?? receipt.failureMessage ?? "worker_partial_work";
-					const rawText = receipt.output?.state === "final" ? receipt.output.text : "";
+					const rawText = appendUnrunPackageChecksNote(receipt);
 					previous = {
 						runId: receipt.runId,
 						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
@@ -324,7 +345,7 @@ export async function runPipeline(
 			advanceChainedBase(receipt);
 			previous = {
 				runId: receipt.runId,
-				text: receipt.output?.state === "final" ? receipt.output.text : "",
+				text: appendUnrunPackageChecksNote(receipt),
 			};
 		}
 		// Writing stages default to preserve so intermediate commits never land mid-pipeline;
@@ -360,7 +381,10 @@ export async function runPipeline(
 						const earlierWt = runs[i]?.receipt.worktree;
 						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
 						try {
-							discardTaskLand(planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }));
+							const res = discardTaskLandResult(
+								planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }),
+							);
+							if (!res.ok) reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, res.reason);
 						} catch (error) {
 							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
 						}
@@ -380,6 +404,148 @@ interface BatchOutcome {
 	runs: CompletedRun[];
 	/** Rendered board of the batch's shared ledger, null when nothing was posted. */
 	board: string | null;
+	/** Spend recorded against the batch's collective envelope, when one was declared. */
+	envelope?: DispatchEnvelopeSummary;
+}
+
+type CloseEnvelope = NonNullable<BodyOf<"collective.close">["envelope"]>;
+
+function hasLocalBranch(gitCwd: string, branch: string): boolean {
+	try {
+		git(gitCwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
+async function recordBatchWorktreeSubmissions(
+	board: { ledger: string; collective: string },
+	runs: ReadonlyArray<CompletedRun>,
+	select?: DispatchSelectRule,
+	signal?: AbortSignal,
+	deadlineAt?: number,
+): Promise<void> {
+	const view = readCollective(board.ledger, board.collective);
+	if (view === undefined || view.close !== undefined) return;
+	const deadlineSignal =
+		deadlineAt === undefined ? undefined : AbortSignal.timeout(Math.max(0, deadlineAt - Date.now()));
+	const measureSignal =
+		deadlineSignal && signal ? AbortSignal.any([signal, deadlineSignal]) : (deadlineSignal ?? signal);
+	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
+	for (const run of runs) {
+		const worktree = run.receipt.worktree;
+		if (worktree === undefined) continue;
+		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
+		const end = attempt?.end;
+		if (attempt === undefined || end === undefined) continue;
+		try {
+			const gitCwd =
+				worktree.root !== undefined && existsSync(worktree.root)
+					? worktree.root
+					: existsSync(worktree.path)
+						? worktree.path
+						: undefined;
+			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
+			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
+			const base =
+				worktree.base !== undefined && worktree.base.length > 0
+					? worktree.base
+					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
+			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
+			const facts = await submissionGitFacts(gitCwd, base, commit);
+			if (facts === null) continue;
+			let check = submissionCheckSummary(run.receipt.hostVerification);
+			if (select !== undefined) {
+				try {
+					settings ??= readLayeredSettings(gitCwd).settings;
+					check = await measureSubmissionSelect({
+						root: gitCwd,
+						select,
+						commit,
+						baseline: base,
+						settings,
+						...(measureSignal === undefined ? {} : { signal: measureSignal }),
+					});
+				} catch (error) {
+					reportDispatchDiagnostic(`measure batch submission for worktree run ${run.receipt.runId}`, error);
+					check = {
+						id: select.check.slice(0, 128),
+						status: measureSignal?.aborted ? "skipped" : "failed",
+						metric: select.metric,
+						direction: select.direction,
+					};
+				}
+			}
+			recordSubmission(
+				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
+				{
+					commit,
+					tree: facts.tree,
+					base,
+					run: run.receipt.runId,
+					end: end.entry,
+					retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
+					...(end.seen === undefined ? {} : { seen: end.seen }),
+					patch: facts.patch,
+					hunks: facts.hunks,
+					...(check === undefined ? {} : { check }),
+				},
+			);
+		} catch (error) {
+			reportDispatchDiagnostic(`record submission for worktree run ${run.receipt.runId}`, error);
+		}
+	}
+}
+
+/** Close once with the batch's envelope spend; idempotent once the collective is closed. */
+async function closeBatchCollective(
+	board: { ledger: string; collective: string },
+	canceled: boolean,
+	envelope: DispatchEnvelopeSettings | undefined,
+	startedAtMs: number,
+	runs: ReadonlyArray<CompletedRun>,
+): Promise<DispatchEnvelopeSummary | undefined> {
+	if (envelope === undefined) {
+		await closeCollective(board.ledger, board.collective, canceled);
+		return undefined;
+	}
+	const view = readCollective(board.ledger, board.collective);
+	if (view === undefined || view.close !== undefined) return undefined;
+	const elapsedMs = Math.max(0, Math.round(Date.now() - startedAtMs));
+	const receiptsByRun = new Map(runs.map((run) => [run.receipt.runId, run.receipt]));
+	const runIds = new Set<string>(receiptsByRun.keys());
+	for (const attempt of view.attempts) if (attempt.run !== undefined) runIds.add(attempt.run);
+	let totalTokens = 0;
+	let seatCreditsNanoAiu: number | undefined;
+	for (const runId of runIds) {
+		const receipt = receiptsByRun.get(runId);
+		const verified = readVerifiedRun(pancodeStateDir(), runId);
+		const usage = receipt?.spendSums.usage ?? verified?.settled.usage;
+		if (usage !== undefined) totalTokens += factKnownValue(usage.input) + factKnownValue(usage.output);
+		const credits = verified?.settled.economics.additive.seatCredits.nanoAiu;
+		if (credits?.kind === "estimated") seatCreditsNanoAiu = (seatCreditsNanoAiu ?? 0) + credits.value;
+	}
+	const deadlineAt = view.policy.limits.deadlineAt;
+	const timedOut =
+		runs.some((run) => run.receipt.outcome === "timed_out") ||
+		view.attempts.some((attempt) => attempt.end?.outcome === "timed_out");
+	const endedBy: CloseEnvelope["endedBy"] =
+		view.stops.find((stop) => stop.limit !== undefined)?.limit ??
+		(deadlineAt !== undefined && Date.now() >= deadlineAt && timedOut ? "deadline" : undefined);
+	const spend: CloseEnvelope["spend"] = {
+		...(envelope.deadlineMs !== undefined ? { elapsedMs } : {}),
+		...(envelope.tokens !== undefined || totalTokens > 0 ? { tokens: Math.max(0, Math.round(totalTokens)) } : {}),
+		...(envelope.runs !== undefined ? { runs: collectiveRunsUsed(view.attempts) } : {}),
+		...(seatCreditsNanoAiu !== undefined ? { seatCreditsNanoAiu: Math.max(0, Math.round(seatCreditsNanoAiu)) } : {}),
+	};
+	const closeEnvelope: CloseEnvelope = { spend, ...(endedBy === undefined ? {} : { endedBy }) };
+	await closeCollective(board.ledger, board.collective, canceled, undefined, closeEnvelope);
+	return {
+		limits: { ...envelope, ...(deadlineAt !== undefined ? { deadlineAt } : {}) },
+		...closeEnvelope,
+	};
 }
 
 export async function runBatch(
@@ -389,37 +555,45 @@ export async function runBatch(
 	signal: AbortSignal | undefined,
 	background: BackgroundSwitch,
 	sessionId: string | null | undefined,
+	envelope?: DispatchEnvelopeSettings,
+	select?: DispatchSelectRule,
+	deadlineAt?: number,
 ): Promise<BatchOutcome> {
 	// This arm is the concurrent parallel fan-out, so its peers can see each
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
+	const startedAtMs = Date.now();
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		requests,
 		"dispatch parallel batch",
+		undefined,
+		envelopeLimitsFor(envelope, startedAtMs),
 	);
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const ledgered = seatRequests(collective, requests);
-	const handle = await deps.dispatch.dispatchBatch(ledgered);
-	const registered = deps.runEvents.registerBatch(
-		handle,
-		ledgered.map((request) => request.agentId),
-		fallbackProgressBus(deps),
-	);
-	// The operator signal is a cancel; the timer is a timeout. The timeout
-	// carries a cause so each killed run's receipt names it.
-	const abort = (bySignal: boolean): void => {
-		const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
-		for (const runId of handle.assignmentIds) deps.dispatch.abort(runId, reason);
-	};
-	const onSignalAbort = (): void => abort(true);
-	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let onSignalAbort: (() => void) | undefined;
 	// The board closes when the batch settles, in this call or, once
 	// backgrounded, when its still-live runs do; the converted record carries
 	// the board so a later collect can render it.
 	let backgrounded = false;
 	try {
+		const handle = await deps.dispatch.dispatchBatch(ledgered);
+		const registered = deps.runEvents.registerBatch(
+			handle,
+			ledgered.map((request) => request.agentId),
+			fallbackProgressBus(deps),
+		);
+		// The operator signal is a cancel; the timer is a timeout. The timeout
+		// carries a cause so each killed run's receipt names it.
+		const abort = (bySignal: boolean): void => {
+			const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
+			for (const runId of handle.assignmentIds) deps.dispatch.abort(runId, reason);
+		};
+		onSignalAbort = (): void => abort(true);
+		timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
+		signal?.addEventListener("abort", onSignalAbort, { once: true });
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
 		const settled = await Promise.race([
@@ -448,28 +622,30 @@ export async function runBatch(
 			);
 		}
 		const { summaries, receipts } = settled.value;
-		await closeCollective(collective.ledger, collective.collective);
-		// Closing flushes the ledger before the final snapshot is rendered.
-		const rendered = renderAgentLedgerSection(board, ledgerProjectionFor(deps, board));
-		return {
-			runs: receipts.map((receipt) =>
-				completeRun(
-					deps,
-					receipt,
-					summaries.get(receipt.runId) ?? {
-						count: 0,
-						types: [],
-						lastAssistantText: "",
-						terminalAttemptRunId: receipt.runId,
-					},
-				),
+		const runs = receipts.map((receipt) =>
+			completeRun(
+				deps,
+				receipt,
+				summaries.get(receipt.runId) ?? {
+					count: 0,
+					types: [],
+					lastAssistantText: "",
+					terminalAttemptRunId: receipt.runId,
+				},
 			),
-			board: rendered,
+		);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
+		// Closing flushes the ledger before the final snapshot is rendered.
+		return {
+			runs,
+			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
+			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
 		if (timer) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
-		if (!backgrounded) await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
+		if (onSignalAbort) signal?.removeEventListener("abort", onSignalAbort);
+		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, []);
 	}
 }
 
@@ -480,16 +656,21 @@ export async function runWriterLimitedBatch(
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
 	sessionId: string | null | undefined,
+	envelope?: DispatchEnvelopeSettings,
+	select?: DispatchSelectRule,
+	deadlineAt?: number,
 ): Promise<BatchOutcome> {
 	const specs = new Map(deps.getAgentSpecs().map((spec) => [spec.id, spec]));
 	const readers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass === "read-only");
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
 	const ordered = [...readers, ...writers];
+	const startedAtMs = Date.now();
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		ordered,
 		"dispatch writer-limited batch",
 		1,
+		envelopeLimitsFor(envelope, startedAtMs),
 	);
 	const withSeats = seatRequests(collective, ordered);
 	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
@@ -518,17 +699,19 @@ export async function runWriterLimitedBatch(
 		const readerPromises = readers.map((request) => start(request));
 		for (const writer of writers) await start(writer);
 		await Promise.all(readerPromises);
-		await closeCollective(collective.ledger, collective.collective);
+		const runs = requests
+			.map((request) => completed.get(request))
+			.filter((run): run is CompletedRun => run !== undefined);
+		await recordBatchWorktreeSubmissions(board, runs, select, signal, deadlineAt);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
-			runs: requests.flatMap((request) => {
-				const run = completed.get(request);
-				return run === undefined ? [] : [run];
-			}),
+			runs,
 			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
+			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
 		if (timer !== null) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
+		await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, [...completed.values()]);
 	}
 }

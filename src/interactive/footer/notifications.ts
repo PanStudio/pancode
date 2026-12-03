@@ -54,6 +54,8 @@ export interface NotificationCenter {
 	add(input: NotificationInput): string;
 	dismiss(idOrKey: string): boolean;
 	dismissAll(): void;
+	/** Drop expired warnings/errors retained from a prior session on /new or /resume. */
+	clearEnded?(): void;
 	/**
 	 * Later work has started, so a notice about earlier work stops reading as
 	 * current. One younger than the reading floor stays until it reaches the floor.
@@ -539,6 +541,11 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			entries.length = 0;
 			endedEntries.length = 0;
 			clearTimer();
+			onChange();
+		},
+		clearEnded() {
+			if (endedEntries.length === 0) return;
+			endedEntries.length = 0;
 			onChange();
 		},
 		supersede(scope) {

@@ -693,3 +693,61 @@ export function packageDeclaredCheck(id: string, packagePath: string, cwd: strin
 		kind: "command",
 	};
 }
+
+/**
+ * Paths a declared check names, relative to the project: each argv entry (including `--flag=path` values, from the
+ * check's cwd and as written), the reference and baseline files, and a reproduce check's pinned inputs. When
+ * `canonicalRoot` is provided, absolute paths inside it are normalized to repository-relative paths too.
+ */
+export function pathsNamedByCheck(check: DeclaredCheck, canonicalRoot?: string): string[] {
+	const base = check.cwd === "." ? "" : check.cwd;
+	const named = new Set<string>();
+	const add = (raw: string): void => {
+		if (raw.length === 0 || /[\0\r\n]/u.test(raw)) return;
+		let candidate = raw;
+		if (path.isAbsolute(raw)) {
+			if (canonicalRoot === undefined) return;
+			const rel = path.relative(canonicalRoot, path.resolve(raw)).replaceAll("\\", "/");
+			if (rel.length === 0 || rel === "." || rel.startsWith("../") || rel === "..") return;
+			candidate = rel;
+		}
+		const normalized = path.posix.normalize(candidate).replace(/\/+$/u, "");
+		if (
+			normalized.length === 0 ||
+			normalized === "." ||
+			normalized.startsWith("../") ||
+			normalized === ".." ||
+			path.posix.isAbsolute(normalized)
+		)
+			return;
+		named.add(normalized);
+	};
+	for (const arg of check.command) {
+		if (arg.length === 0 || /[\0\r\n]/u.test(arg)) continue;
+		const eq = arg.indexOf("=");
+		if (eq >= 0) {
+			const value = arg.slice(eq + 1);
+			if (value.length > 0 && !value.startsWith("-")) {
+				if (path.isAbsolute(value)) add(value);
+				else {
+					add(path.posix.join(base, value));
+					add(value);
+				}
+			}
+		}
+		if (arg.startsWith("-")) continue;
+		if (path.isAbsolute(arg)) {
+			add(arg);
+		} else {
+			add(path.posix.join(base, arg));
+			add(arg);
+		}
+	}
+	if (check.numeric?.reference !== undefined) add(check.numeric.reference);
+	for (const input of check.numeric?.inputs ?? []) add(input);
+	if (check.perf?.baseline !== undefined) add(check.perf.baseline);
+	for (const pin of check.reproduce?.inputs ?? []) add(pin.path);
+	if (check.reproduce?.compare.mode === "reference") add(check.reproduce.compare.reference);
+	if (check.browser?.steps !== undefined) add(check.browser.steps);
+	return [...named].sort();
+}

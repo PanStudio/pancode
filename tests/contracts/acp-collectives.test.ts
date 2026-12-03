@@ -133,6 +133,7 @@ function sampleCollective(): AcpCollectivesScopedSource {
 			messages: [],
 			reviews: [],
 			proposals: [],
+			submissions: [],
 		},
 		round: 1,
 		barriers: [{ round: 1, present: ["m1"], missing: [] }],

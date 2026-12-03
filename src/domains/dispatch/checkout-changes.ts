@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
+import { relative, resolve as resolvePath, sep } from "node:path";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 
 export interface CheckoutSnapshot {
@@ -224,6 +225,56 @@ export function changedCheckoutPaths(before: CheckoutSnapshot, after: CheckoutSn
 	return [...new Set([...before.paths.keys(), ...after.paths.keys()])]
 		.filter((name) => before.paths.get(name) !== after.paths.get(name))
 		.sort();
+}
+
+function sameOrUnder(candidate: string, root: string): boolean {
+	return candidate === root || candidate.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
+
+/**
+ * Attribute a shared-checkout delta to one run so parallel workers in the same checkout are not credited with each
+ * other's edits (263): uses observed writes when complete, else declared write_roots, else keeps the full delta.
+ */
+export function scopeCheckoutChangedPaths(input: {
+	root: string;
+	changedPaths: ReadonlyArray<string>;
+	cwd: string;
+	runtimeKind?: string;
+	writeRecordComplete: boolean;
+	mutatedPaths: ReadonlySet<string>;
+	writeRoots?: ReadonlyArray<string>;
+}): string[] {
+	const { root, changedPaths, cwd, runtimeKind, writeRecordComplete, mutatedPaths, writeRoots } = input;
+	if (changedPaths.length === 0) return [];
+	let realCwd = cwd;
+	try {
+		realCwd = realpathSync(cwd);
+	} catch {
+		// Unresolvable cwd falls back to its raw path.
+	}
+	const toRel = (abs: string): string => {
+		let resolved = abs;
+		try {
+			resolved = realpathSync(abs);
+		} catch {
+			if (cwd !== realCwd && sameOrUnder(abs, cwd)) resolved = resolvePath(realCwd, relative(cwd, abs));
+		}
+		return relative(root, resolved).replace(/\\/gu, "/");
+	};
+	const own = new Set([...mutatedPaths].map(toRel));
+	if (runtimeKind !== "subprocess" && writeRecordComplete) {
+		return own.size === 0 ? [] : changedPaths.filter((path) => own.has(path));
+	}
+	if (writeRoots !== undefined) {
+		if (writeRoots.length === 0) return own.size === 0 ? [] : changedPaths.filter((path) => own.has(path));
+		const roots = writeRoots.map((entry) => resolvePath(realCwd, entry));
+		return changedPaths.filter((path) => {
+			if (own.has(path)) return true;
+			const abs = resolvePath(root, path);
+			return roots.some((allowed) => sameOrUnder(abs, allowed));
+		});
+	}
+	return [...changedPaths];
 }
 
 /** Files `after` holds untracked that `before` did not list at all: what the run created and left outside git. */

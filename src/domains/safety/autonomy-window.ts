@@ -23,14 +23,16 @@ import type { ClassifierCall } from "./action-classifier.js";
 import type { SafetyDecision } from "./contract.js";
 
 /** The `outcomeDetail` and abort reason prefix of a cap halt. */
-const AUTONOMOUS_CAP_REASON = "autonomous-cap";
+export const AUTONOMOUS_CAP_REASON = "autonomous-cap";
 /** The `outcomeDetail` and abort reason prefix of a judge-streak halt. */
 const JUDGE_STREAK_REASON = "judge-streak";
 /**
  * The `outcomeDetail`, abort reason prefix and run cause of a decision-gate halt (exploration design X7): an
  * unattended streak of read-only calls that kept reading after every note and two refused rounds.
  */
-const EXPLORATION_STALLED_REASON = "exploration_stalled";
+export const EXPLORATION_STALLED_REASON = "exploration_stalled";
+/** Typed abort reasons carried on tool-boundary autonomy halts (items 238, 247). */
+export type AutonomyBoundaryAbortReason = typeof AUTONOMOUS_CAP_REASON | typeof EXPLORATION_STALLED_REASON;
 /** A headless run a cap paused exits as a spend ceiling does. */
 export const AUTONOMOUS_CAP_EXIT_CODE = 4;
 /** A headless run the judge's block streak ended exits as a permission refusal does. */

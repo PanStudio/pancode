@@ -77,6 +77,19 @@ interface DispatchPlanHeadlineFacts {
 	};
 }
 
+const JUDGE_LABEL = /^judge(?:#\d+)?$/u;
+
+export function dispatchPlanAct(plan: DispatchPlanHeadlineFacts | null): string {
+	if (plan?.winnerConfirmation !== undefined) return "to land a winning branch";
+	const n = plan?.members.length ?? 1;
+	const j = plan?.topology === "compete" ? plan.members.filter((m) => m.label && JUDGE_LABEL.test(m.label)).length : 0;
+	if (j > 0) {
+		const c = n - j || n;
+		return `to start ${c} candidate${c === 1 ? "" : "s"} and ${j === 1 ? "a judge" : `${j} judges`}`;
+	}
+	return n > 1 ? `to start ${n} workers` : "to start a worker";
+}
+
 /**
  * One sentence for what a dispatch plan does, where a card names the call: the terminal card's target, and the ACP
  * ask's title the GUI shows as its heading, target and announcement. A shared task is named in it, because the card
@@ -85,10 +98,7 @@ interface DispatchPlanHeadlineFacts {
 export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 	if (plan.winnerConfirmation !== undefined) {
 		const c = plan.winnerConfirmation;
-		const dest = c.destination ?? "current branch";
-		const how = c.mergeMode ?? "merge";
-		const subject = c.subject ? `: ${c.subject}` : "";
-		return `Land ${c.branch} onto ${dest} (${how})${subject}`;
+		return `Land ${c.branch} onto ${c.destination ?? "current branch"} (${c.mergeMode ?? "merge"})${c.subject ? `: ${c.subject}` : ""}`;
 	}
 	const count = plan.members.length;
 	const workers = `${count} ${count === 1 ? "worker" : "workers"}`;
@@ -96,25 +106,17 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 	const task = plan.sharedTask;
 	switch (plan.topology) {
 		case "council":
-			return task !== null
-				? `Council of ${count} (${labels}) answers: ${task}`
-				: `Council of ${count} (${labels}) answers the same task`;
+			return `Council of ${count} (${labels}) answers${task !== null ? `: ${task}` : " the same task"}`;
 		case "compete": {
-			const judges = plan.members.filter((member) => member.label !== null && /^judge(?:#\d+)?$/u.test(member.label));
-			const candidates = plan.members.filter((member) => member.label === null || !/^judge(?:#\d+)?$/u.test(member.label));
-			const candidateCount = candidates.length > 0 ? candidates.length : count;
-			const subject =
-				judges.length > 0
-					? `${candidateCount} ${candidateCount === 1 ? "candidate competes" : "candidates compete"}`
-					: `${workers} compete`;
-			const picker =
-				judges.length > 0
-					? `${judges.map((judge) => judge.label ?? judge.agent).join(", ")} picks, you confirm`
-					: "you pick the result to keep";
-			return task !== null ? `${subject} on: ${task}; ${picker}` : `${subject} on the same task; ${picker}`;
+			const judges = plan.members.filter((m) => m.label !== null && JUDGE_LABEL.test(m.label));
+			const on = task !== null ? `: ${task}` : " the same task";
+			if (judges.length === 0) return `${workers} compete on${on}; you pick the result to keep`;
+			const c = count - judges.length || count;
+			const by = judges.map((j) => j.label ?? j.agent).join(", ");
+			return `${c} candidate${c === 1 ? " competes" : "s compete"} on${on}; ${by} picks, you confirm`;
 		}
 		case "sequential":
-			return `${workers} run one after another`;
+			return `${workers} run one after another, stopping at the first failed one`;
 		case "pipeline":
 			return `${workers} run as a pipeline, each taking the last one's result`;
 		case "review":

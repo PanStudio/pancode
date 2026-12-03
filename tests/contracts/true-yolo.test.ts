@@ -3181,8 +3181,10 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces, /proc cwd/root, and unplaced brace '/' alternatives block (224).
 	const bigBrace = "{a,b}".repeat(17);
 	const steppedBrace = "{a..z..1}".repeat(4);
-	// Ordinary commands in a workspace holding a config-dir symlink must stay allowed (review-10).
+	// Ordinary commands in a workspace holding a config-dir symlink (including nested two levels down, item 267) must stay allowed.
 	symlinkSync(cfg, join(cwd, "ws-cfg-link"));
+	mkdirSync(join(cwd, "sub", "deep"), { recursive: true });
+	symlinkSync(cfg, join(cwd, "sub", "deep", "deeplink"));
 	for (const cmd of [
 		`cat src/${bigBrace}.ts`,
 		`cat src/${steppedBrace}.ts`,
@@ -3191,6 +3193,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`echo '{"a":1}' > package.json`,
 		"cat src/proc/credentials.yaml",
 		"cat ./proc/credentials.yaml",
+		"cat sub/*/*/README.md",
 		"grep -l node /proc/*/cmdline",
 		"cat /proc/*/status",
 		"readlink /proc/*/cwd",
@@ -3201,7 +3204,9 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
 	for (const cmd of [
+		"cat sub/*/*/credentials.yaml",
 		`cd ${cfg} && du --files0=/dev/fd/../cwd/credentials.yaml`,
+		`cd ${cfg} && du --exclude-=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from /../proc/self/cwd/cred*`,
 		`env -C ${cfg} du --files0=/dev/fd/../cwd/credentials.yaml`,

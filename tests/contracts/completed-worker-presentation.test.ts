@@ -605,3 +605,107 @@ test("only host checks executed for the run validate it; reused, all-skipped and
 		rmSync(stateDir, { recursive: true, force: true });
 	}
 });
+
+test("a succeeded checker whose verdict passed while its own check failed shows a caveat, never a failure (237)", async () => {
+	const stateDir = mkdtempSync(join(tmpdir(), "r3-checker-caveat-"));
+	try {
+		const passText = JSON.stringify({
+			verdict: "pass",
+			checks: [{ name: "audit", passed: true, evidence: "inspected diff" }],
+		});
+		const failText = JSON.stringify({
+			verdict: "fail",
+			checks: [{ name: "bug", passed: false, evidence: "reproduced" }],
+		});
+		const cases = [
+			{
+				id: "rev-pass",
+				role: "reviewer" as const,
+				text: passText,
+				conformance: "pass" as const,
+				quality: "pass" as const,
+				checkerVerdict: "review passed, but its own pnpm test failed",
+				validationFailure: undefined,
+				reviewFindings: undefined,
+			},
+			{
+				id: "rev-fail",
+				role: "reviewer" as const,
+				text: failText,
+				conformance: "pass" as const,
+				quality: "fail" as const,
+				checkerVerdict: true,
+				validationFailure: undefined,
+				reviewFindings: 1,
+			},
+			{
+				id: "builder-rev",
+				role: undefined,
+				text: passText,
+				conformance: "pass" as const,
+				quality: "pass" as const,
+				checkerVerdict: undefined,
+				validationFailure: "pnpm test ran and exited non-zero",
+				reviewFindings: undefined,
+			},
+			{
+				id: "rev-bad-shape",
+				role: "reviewer" as const,
+				text: failText,
+				conformance: "fail" as const,
+				quality: "fail" as const,
+				checkerVerdict: undefined,
+				validationFailure: "pnpm test ran and exited non-zero",
+				reviewFindings: undefined,
+			},
+		];
+		for (const c of cases) {
+			const draft = fixtureReceiptDraft(fixtureEnvelope(c.id));
+			if (c.role !== undefined) draft.executionRole = c.role;
+			draft.outcome = "succeeded";
+			draft.toolCalls = 1;
+			draft.output = { text: c.text, truncated: false, state: "final", bytes: Buffer.byteLength(c.text) };
+			draft.quality = {
+				...draft.quality,
+				typedValidations: [{ sourceId: "command:pnpm test", passed: false, validatorDigest: "b".repeat(64) }],
+				resultContract: {
+					sourceId: "agent-result-contract:review-verdict:1",
+					validatorDigest: "a".repeat(64),
+					conformance: c.conformance,
+					quality: c.quality,
+				},
+			};
+			await writeSettledRun(stateDir, draft);
+			const facts = readRunResultFacts(c.id, stateDir);
+			assert.equal(facts?.checkerVerdict, c.checkerVerdict, c.id);
+			assert.equal(facts?.validationFailure, c.validationFailure, c.id);
+			assert.equal(facts?.reviewFindings, c.reviewFindings, c.id);
+			if (c.id === "rev-pass") {
+				const rendered = plain(
+					renderWorkerEntryLines(
+						{
+							assignmentId: "a",
+							runId: c.id,
+							origin: "agent",
+							agentId: "reviewer",
+							runtime: { kind: "pancode", connectionId: "test", wireModelId: "test" },
+							task: "review diff",
+							text: c.text,
+							droppedLines: 0,
+							tools: [],
+							attempts: [],
+							pending: false,
+							...(facts !== null ? { result: facts } : {}),
+						},
+						120,
+						{},
+					),
+				);
+				assert.ok(rendered.includes("review passed, but its own pnpm test failed"), rendered);
+				assert.ok(!rendered.includes("reviewer failed"), rendered);
+			}
+		}
+	} finally {
+		rmSync(stateDir, { recursive: true, force: true });
+	}
+});

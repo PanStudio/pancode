@@ -81,6 +81,22 @@ function hasUnquotedMeta(command: string, chars: RegExp): boolean {
 	return false;
 }
 
+/** Tokenize a standalone shell command with no expansion, chaining, subshells, globs, braces, or file redirections. */
+function standaloneCommandArgv(command: string, strictOps = false): string[] | null {
+	if (/[$`\r\n]/u.test(command) || hasUnquotedMeta(command, /[*?[{]/u) || hasChainedHubOperators(command)) return null;
+	const tokens = scanShellLike(command);
+	if (tokens.length === 0) return null;
+	for (let i = 0; i < tokens.length; i += 1) {
+		const t = tokens[i];
+		const next = tokens[i + 1];
+		if (!t || t.unterminated || t.hiddenContent || t.substitutions?.length) return null;
+		if (!t.operator) continue;
+		const plainFd = t.value === ">&" && next && !next.operator && !next.quoted && /^(?:\d+|-)$/u.test(next.value);
+		if (COMMAND_SEPARATORS.has(t.value) || (strictOps && !plainFd)) return null;
+	}
+	return !strictOps && hasFileWriteRedirection(tokens) ? null : shellCommandArguments(tokens);
+}
+
 /**
  * True when `command` is one literal `pancode hub <install|update|remove|enable|disable|pin|import>`
  * or `pancode archive import` mutation with no `$`, backtick, newline, chaining,
@@ -88,16 +104,8 @@ function hasUnquotedMeta(command: string, chars: RegExp): boolean {
  * assignments or file write redirections.
  */
 export function isStandaloneHubStateMutation(command: string): boolean {
-	if (/[$`\r\n]/u.test(command) || hasUnquotedMeta(command, /[*?[{]/u)) return false;
-	const tokens = scanShellLike(command);
-	if (tokens.length === 0) return false;
-	for (const token of tokens) {
-		if (token.unterminated || token.hiddenContent || token.substitutions?.length) return false;
-		if (token.operator && COMMAND_SEPARATORS.has(token.value)) return false;
-	}
-	if (hasFileWriteRedirection(tokens)) return false;
-	const argv = shellCommandArguments(tokens);
-	if (argv[0] !== "pancode") return false;
+	const argv = standaloneCommandArgv(command);
+	if (argv === null || argv[0] !== "pancode") return false;
 	if (argv[1] === "hub") {
 		const verb = firstPositionalVerb(argv.slice(2), ["--kind", "--from"]);
 		if (verb === undefined || !UNCONTAINED_HUB_STATE_VERBS.has(verb)) return false;
@@ -180,6 +188,26 @@ function parsePancodeInvocation(
 	const resource = tokenArgs[0]?.value;
 	if (resource === undefined) return null;
 	return { resource, args: tokenArgs.slice(1), braceResource: false };
+}
+
+/** Parse `(pancode | node dist/cli/index.js | tsx src/cli/index.ts) extensions (test <path> | validate <path> [--json])`. */
+export function parseStandaloneExtensionCheckArgv(command: string): { argv: string[]; targetPath: string } | null {
+	const argv = standaloneCommandArgv(command, true);
+	if (argv === null) return null;
+	const rest =
+		argv[0] === "pancode"
+			? argv.slice(1)
+			: (argv[0] === "node" && argv[1] === "dist/cli/index.js") || (argv[0] === "tsx" && argv[1] === "src/cli/index.ts")
+				? argv.slice(2)
+				: null;
+	const verb = rest?.[0] === "extensions" ? rest[1] : undefined;
+	if (verb !== "test" && verb !== "validate") return null;
+	const tail = rest ? rest.slice(2) : [];
+	const positional = verb === "validate" ? tail.filter((arg) => arg !== "--json") : tail;
+	const target = positional[0];
+	return tail.length - positional.length <= 1 && positional.length === 1 && target && !target.startsWith("-")
+		? { argv, targetPath: target }
+		: null;
 }
 
 /** True when `command` invokes `pancode extensions test` or `validate`, which execute package code rather than mutating hub state. */

@@ -54,21 +54,23 @@ import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
 import { holdStartupMountPoints, startupPathProtection } from "./startup-paths.js";
-import type {
-	HomeReadList,
-	SandboxAvailability,
-	SandboxBackend,
-	SandboxCommand,
-	SandboxEnvPolicy,
-	SandboxInvocationSpec,
-	SandboxLauncher,
-	SandboxMaskedPath,
-	SandboxMode,
-	UnixSocketMode,
+import {
+	type HomeReadList,
+	type SandboxAvailability,
+	type SandboxBackend,
+	type SandboxCommand,
+	type SandboxEnvPolicy,
+	type SandboxInvocationSpec,
+	type SandboxLauncher,
+	type SandboxMaskedPath,
+	type SandboxMode,
+	UNIX_SOCKET_MODES,
+	type UnixSocketMode,
 } from "./types.js";
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
 import { protectedInside } from "./worker-policy.js";
 import {
+	hostCorepackHome,
 	pancodeConfigDirMask,
 	physicalSandboxPath,
 	privateHomeCacheMask,
@@ -285,6 +287,88 @@ export interface MainSandboxPolicy {
 	 * a private /tmp. Only bubblewrap runs it.
 	 */
 	readOnly?: true;
+}
+
+interface SerializedMainEgressPlan extends Omit<EgressBridgePlan, "ask" | "grants"> {
+	grants: { origins: ReadonlyArray<string>; session?: ReadonlyArray<string> };
+}
+
+/**
+ * JSON-safe representation of {@link MainSandboxPolicy} for detached command-pane runners.
+ *
+ * Detached runners have no interactive approval channel, so serialization strips `egress.ask` and freezes
+ * the session's already-granted origins at pane-open time. Any ungranted origin fails closed with `denyHint`
+ * rather than parking an interactive approval card.
+ */
+type SerializedMainSandboxPolicy = Omit<MainSandboxPolicy, "egress"> & {
+	egress?: SerializedMainEgressPlan;
+};
+
+/**
+ * Serialize a {@link MainSandboxPolicy} for a detached runner: strips `egress.ask` and freezes `egress.grants`
+ * Sets into JSON arrays so ungranted origins fail closed with `denyHint` (no interactive approval card).
+ */
+export function serializeMainSandboxPolicy(policy: MainSandboxPolicy): SerializedMainSandboxPolicy {
+	const { egress, ...rest } = policy;
+	if (egress === undefined) return { ...rest };
+	const { ask: _ask, grants, ...egressRest } = egress;
+	return {
+		...rest,
+		egress: {
+			...egressRest,
+			grants: {
+				origins: [...grants.origins],
+				...(grants.session !== undefined ? { session: [...grants.session] } : {}),
+			},
+		},
+	};
+}
+
+const isPolicyRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isPolicyStringArray = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** Restore a {@link SerializedMainSandboxPolicy}, validating required fields and reconstructing `egress.grants` Sets. */
+export function deserializeMainSandboxPolicy(raw: unknown): MainSandboxPolicy | null {
+	if (
+		!isPolicyRecord(raw) ||
+		!isPolicyStringArray(raw.writableRoots) ||
+		!isPolicyStringArray(raw.readOnlyPaths) ||
+		!isPolicyStringArray(raw.absentGitHooks) ||
+		!isPolicyStringArray(raw.absentGitFiles) ||
+		!isPolicyStringArray(raw.pancodeDirs) ||
+		typeof raw.network !== "boolean" ||
+		typeof raw.unixSockets !== "string" ||
+		!(UNIX_SOCKET_MODES as ReadonlyArray<string>).includes(raw.unixSockets) ||
+		!isPolicyRecord(raw.secretRoots) ||
+		typeof raw.secretRoots.workspace !== "string" ||
+		!isPolicyStringArray(raw.secretRoots.scratchRoots) ||
+		!isPolicyRecord(raw.env) ||
+		!isPolicyStringArray(raw.env.passEnv) ||
+		!isPolicyStringArray(raw.env.secretNames)
+	) {
+		return null;
+	}
+	const { egress: rawEgress, ...rest } = raw;
+	if (rawEgress === undefined) return rest as unknown as MainSandboxPolicy;
+	if (!isPolicyRecord(rawEgress) || typeof rawEgress.denyHint !== "string" || !isPolicyRecord(rawEgress.grants)) {
+		return null;
+	}
+	const { origins, session } = rawEgress.grants;
+	if (!isPolicyStringArray(origins) || (session !== undefined && !isPolicyStringArray(session))) return null;
+	const { ask: _ask, grants: _grants, ...egressRest } = rawEgress;
+	return {
+		...(rest as unknown as Omit<MainSandboxPolicy, "egress">),
+		egress: {
+			...(egressRest as Omit<EgressBridgePlan, "ask" | "grants">),
+			grants: {
+				origins: new Set(origins),
+				...(session !== undefined ? { session: new Set(session) } : {}),
+			},
+		},
+	};
 }
 
 /**
@@ -727,6 +811,7 @@ function mainSandboxCacheEnv(
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
 	policy?: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	corepackHome?: string,
 ): Record<string, string> {
 	const pnpmHome = env.PNPM_HOME;
 	const storeChosen =
@@ -736,6 +821,7 @@ function mainSandboxCacheEnv(
 	const home = path.join(cache, "pnpm");
 	return {
 		XDG_CACHE_HOME: cache,
+		COREPACK_HOME: corepackHome ?? path.join(cache, "node", "corepack"),
 		npm_config_cache: path.join(cache, "npm"),
 		BUN_INSTALL_CACHE_DIR: path.join(cache, "bun"),
 		...(storeChosen ? {} : { PNPM_HOME: home, pnpm_config_store_dir: path.join(home, "store") }),
@@ -1025,6 +1111,7 @@ export function mainSandboxInvocationSpec(
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
 	tmpBind?: string,
+	corepackHome?: string,
 ): SandboxInvocationSpec {
 	return {
 		command,
@@ -1043,6 +1130,7 @@ export function mainSandboxInvocationSpec(
 						TMP: "/tmp",
 						TEMP: "/tmp",
 						XDG_CACHE_HOME: "/tmp/cache",
+						COREPACK_HOME: corepackHome ?? "/tmp/cache/node/corepack",
 						UV_CACHE_DIR: "/tmp/uv-cache",
 						PIP_CACHE_DIR: "/tmp/pip-cache",
 						npm_config_cache: "/tmp/npm-cache",
@@ -1054,7 +1142,7 @@ export function mainSandboxInvocationSpec(
 					...(tmpBind !== undefined ? { tmpBind } : {}),
 					...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
 					...(policy.sandboxCache !== undefined
-						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy) }
+						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy, corepackHome) }
 						: {}),
 				}),
 	};
@@ -1304,11 +1392,16 @@ function planMainSandboxLaunch(
 			message: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
 		};
 	}
+	const corepackHome =
+		egress === "off"
+			? hostCorepackHome([...physicalPolicy.writableRoots, ...lateWritablePaths(physicalPolicy)], cwd)
+			: undefined;
 	const npmUserConfig =
 		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
 			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
 			: undefined;
-	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig);
+	const ownReadOnly = [npmUserConfig, corepackHome].filter((entry): entry is string => entry !== undefined);
+	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, ownReadOnly);
 	if (homeReads instanceof Error) return { kind: "refused", message: `sandbox: ${homeReads.message}` };
 	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
 	// run writes only its own fresh scratch directory, which no editor opens.
@@ -1329,7 +1422,7 @@ function planMainSandboxLaunch(
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
 					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
-					revealReadOnly: npmUserConfig !== undefined ? [npmUserConfig] : [],
+					revealReadOnly: ownReadOnly,
 				})
 			: null;
 	const base: SandboxInvocationSpec = {
@@ -1341,6 +1434,7 @@ function planMainSandboxLaunch(
 			npmUserConfig,
 			process.env,
 			tmpBind,
+			corepackHome,
 		),
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
@@ -1397,18 +1491,17 @@ function mainHomeReadPlan(
 	physicalPolicy: MainSandboxPolicy,
 	cwd: string,
 	backend: SandboxBackend,
-	npmUserConfig: string | undefined,
+	ownReadOnly: ReadonlyArray<string>,
 ): HomeReadPlan | Error | undefined {
 	if (policy.homeReads === undefined) return undefined;
 	const workspace = policy.secretRoots.workspace;
 	const readGitDirs = policy.readOnly === true ? (mainSandboxGitLayout(workspace)?.mountDirs ?? []) : [];
-	const ownFiles = npmUserConfig !== undefined ? [npmUserConfig] : [];
 	return planHomeReads({
 		list: policy.homeReads,
 		backend,
 		admitted: [
 			...new Set(
-				[workspace, ...readGitDirs, ...ownFiles]
+				[workspace, ...readGitDirs, ...ownReadOnly]
 					.map(physicalSandboxPath)
 					.concat(
 						physicalPolicy.writableRoots,

@@ -423,6 +423,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 				messages: Array.isArray(event.messages) ? event.messages : [],
 				turnId: (event as { turnId?: string }).turnId ?? scope.runTurnId,
 				replayed: (event as { replayed?: ReplayedRunFacts }).replayed,
+				abortReason: (event as { pancodeAbortReason?: string }).pancodeAbortReason,
 			});
 			markDirty();
 		}

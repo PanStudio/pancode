@@ -177,9 +177,10 @@ function findCredentialLinks(
 	memo: ReturnType<typeof createPathWalkMemo>,
 	maxDepth: number,
 	stopAtFirst = false,
+	maxDirs = 4096,
 ): Array<{ full: string; isDir: boolean }> {
 	const links: Array<{ full: string; isDir: boolean }> = [];
-	let remaining = 4096;
+	let remaining = maxDirs;
 	const visitedDepth = new Map<string, number>();
 	const queue: Array<{ dirPath: string; depth: number }> = [];
 	const enqueue = (dirPath: string, depth: number): void => {
@@ -245,9 +246,9 @@ function isDangerousProcGlob(normalized: string): boolean {
 	);
 }
 
-/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-f` / `-X`). */
+/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-` / `-X`). */
 function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
-	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-f|-[^-]*X)/u.test(arg));
+	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-|-[^-]*X)/u.test(arg));
 	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
 }
 
@@ -526,7 +527,17 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			const scanRoot = real ?? lexical;
 			const inConfig = underConfigDir(scanRoot);
 			if (hasGlob) {
-				const links = findCredentialLinks([scanRoot], files, dirs, memo, inConfig && nestedGlob ? 8 : 0);
+				let depth = 0;
+				let maxDirs = 4096;
+				if (nestedGlob) {
+					if (inConfig) depth = 8;
+					else if (scanRoot !== path.parse(scanRoot).root) {
+						const segments = globSuffix.split("/").filter((segment) => segment.length > 0);
+						depth = globSuffix.includes("**") ? 4 : Math.min(4, Math.max(0, segments.length - 1));
+						maxDirs = 512;
+					}
+				}
+				const links = findCredentialLinks([scanRoot], files, dirs, memo, depth, false, maxDirs);
 				return links.some(({ full, isDir }) => {
 					const normalized = full.replaceAll("\\", "/");
 					const candidates = isDir ? [normalized, ...[...storeNames].map((n) => `${normalized}/${n}`)] : [normalized];

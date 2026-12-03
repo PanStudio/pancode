@@ -327,7 +327,32 @@ describe("gateway correction contracts", () => {
 				rejected.kind === "error" && rejected.message.startsWith(`gateway: invalid chain: ${error}`),
 				JSON.stringify(rejected),
 			);
+			ok(!rejected.message.includes("Nulled nested fields:"), JSON.stringify(rejected));
 		}
+
+		// Chain errors whose rejected field arrived as null or [null] carry the nulled-nested-fields corrective hint (240).
+		for (const [steps, expectedPath] of [
+			[[{ id: "a", capability: "tasks", args: [null] }], "`steps[0].args[0]`"],
+			[[{ id: "a", capability: "tasks", args: null }], "`steps[0].args`"],
+			[[null], "`steps[0]`"],
+		] as const) {
+			const rejected = await chain(steps);
+			ok(rejected.kind === "error", JSON.stringify(rejected));
+			ok(
+				rejected.message.includes(`Nulled nested fields: ${expectedPath} arrived as null.`),
+				`expected nulled hint for ${expectedPath}, got: ${rejected.message}`,
+			);
+		}
+		// Non-null array args and unrelated step-level errors (e.g. unknown key with nulled args fields) must not emit a false nulled hint.
+		const nonNullArray = await chain([{ id: "a", capability: "tasks", args: [1, 2] }]);
+		ok(nonNullArray.kind === "error" && !nonNullArray.message.includes("Nulled nested fields:"));
+		const unknownKeyWithNullArg = await chain([{ id: "a", capability: "tasks", args: { a: null }, note: "x" }]);
+		ok(
+			unknownKeyWithNullArg.kind === "error" &&
+				unknownKeyWithNullArg.message.includes('steps[0] has unknown key "note"') &&
+				!unknownKeyWithNullArg.message.includes("Nulled nested fields:"),
+			JSON.stringify(unknownKeyWithNullArg),
+		);
 		strictEqual(calls.length, 2);
 	});
 

@@ -16,6 +16,7 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { freshCachedTokens } from "../../core/telemetry/render.js";
 import { isCouncilSeatNotRun, parseCouncilReport } from "../../domains/agents/index.js";
 import {
+	isCheckerValidationExempt,
 	plainOutcomeLabel,
 	refusedCallsWords,
 	reviewFindingsWords,
@@ -435,9 +436,10 @@ function inspectQualityLines(entry: WorkerEntryState, width: number): string[] {
 	if (result === undefined || isPending(entry) || isStopping(result)) return [];
 	const grounding = result.trust?.validationGrounding;
 	if (grounding === undefined) return railLines("quality validation unknown", "body", width);
+	const checkerCaveat = typeof result.checkerVerdict === "string" ? result.checkerVerdict : undefined;
 	const why =
-		grounding.state === "failed" && result.validationFailure !== undefined
-			? `: ${result.validationFailure} ${GLYPH.sep} /view dispatch:${entry.runId}`
+		grounding.state === "failed" && (result.validationFailure ?? checkerCaveat) !== undefined
+			? `: ${result.validationFailure ?? checkerCaveat} ${GLYPH.sep} /view dispatch:${entry.runId}`
 			: "";
 	return railLines(`quality ${validationClause({ validationGrounding: grounding })}${why}`, "body", width);
 }
@@ -691,6 +693,7 @@ function reportedPassingCheck(entry: WorkerEntryState): string | null {
 /** The validation verdict for the run row: a check that passed only on the worker's word is `self-reported`. */
 function validationOf(entry: WorkerEntryState): RunValidation {
 	const grounding = entry.result?.trust?.validationGrounding;
+	if (isCheckerValidationExempt(entry.result, grounding?.state)) return "none";
 	switch (grounding?.state) {
 		case "validated":
 			return "passed";
@@ -760,14 +763,19 @@ function runFactsOf(
 			validation: "failed",
 			reason: result.validationFailure === undefined ? caveat.words : `${caveat.words}: ${result.validationFailure}`,
 		};
-	if (result.reviewFindings !== undefined) {
-		const found = reviewFindingsWords(result.reviewFindings);
+	const checkerNote =
+		result.reviewFindings !== undefined
+			? reviewFindingsWords(result.reviewFindings)
+			: typeof result.checkerVerdict === "string"
+				? result.checkerVerdict
+				: undefined;
+	if (checkerNote !== undefined) {
 		return {
 			...base,
 			outcome: "succeeded",
 			validation: "none",
 			integrity: runIntegrityOf(result.trust?.artifactIntegrity?.state),
-			task: task === undefined ? found : `${found}${SEPARATOR}${task}`,
+			task: task === undefined ? checkerNote : `${checkerNote}${SEPARATOR}${task}`,
 		};
 	}
 	return {

@@ -3,10 +3,12 @@
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
+import { factKnownValue } from "../../core/telemetry/known.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
-import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
+import { collectiveMemberTokenBudget } from "./attempt-admit.js";
+import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -39,6 +41,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	let subscribeHeldBoard = attempt.subscribeHeldBoard;
 	const {
 		abort,
+		abortSubmit,
 		admitLedgerPost,
 		closeRunJournal,
 		endpoint,
@@ -134,6 +137,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				node: placed.id,
 				route: { connection: lifecycle.connection.connection.id, model: lifecycle.connection.wireModelId },
 				capabilities,
+				...(req.candidateWorktree !== undefined || req.taskWorktree?.runId === envelope.id ? { worktree: true } : {}),
 			});
 			// The pager starts at cursor 0, so this worker's first pages are a
 			// snapshot of its view whatever its spawn timing was, then deltas. A
@@ -167,7 +171,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			} else {
 				attempt.unsubscribeAgentLedger = subscribeBoard();
 			}
-			for (const post of heldLedgerPosts.splice(0)) post.answer(admitLedgerPost(post.proposal, post.flow));
+			for (const post of heldLedgerPosts.splice(0)) void admitLedgerPost(post.proposal, post.flow).then(post.answer);
 		}
 		identity = detectRunIdentity();
 		runRegistryRef.update(envelope.id, {
@@ -254,6 +258,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	} catch (error) {
 		// A capture started above would otherwise keep its manifest at "recording".
 		if (envelope !== undefined) recordingJournal.terminal(envelope.id, "failed");
+		abortSubmit();
 		try {
 			worker.abort();
 		} catch (abortError) {
@@ -282,27 +287,6 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		announcedThinkingWarnings.add(key);
 		return true;
 	});
-	const eventPump = startDispatchEventPump(workerEvents, foldWorkerEvent, {
-		...(routeWarnings.length > 0
-			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
-			: {}),
-		onEvent: (workerEvent) => {
-			// A node worker words its missing-component remedy for its own machine.
-			const event =
-				placement?.node && placement.node.kind !== "local"
-					? nodeComponentRemedyEvent(workerEvent, placement.node.id)
-					: workerEvent;
-			context.bus.emit("run.progressed", {
-				...attemptEventIdentity(envelope.id, req, lifecycle),
-				event,
-			});
-		},
-		onError: (error) => {
-			attempt.toolTelemetryIngestionErrors += 1;
-			reportDispatchDiagnostic(`ingest events for run ${envelope.id}`, error);
-		},
-	});
-
 	const startedAt = envelope.startedAt;
 
 	const finalPromise = new Promise<RunResult>((res, rej) => {
@@ -316,15 +300,23 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		ledgerSeat: attempt.ledgerSeat,
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
+			abortSubmit();
 			abort();
 		},
-		kill: abort,
+		kill: () => {
+			abortSubmit();
+			abort();
+		},
 		...(steer ? { steer } : {}),
 		...(resolvePermission ? { resolvePermission } : {}),
 		...(holdPermission ? { holdPermission } : {}),
 		promise: workerDone.then(
-			() => undefined,
-			() => undefined,
+			() => {
+				abortSubmit();
+			},
+			() => {
+				abortSubmit();
+			},
 		),
 		recipe: lifecycle.recipe,
 		permit: lifecycle.permit,
@@ -341,7 +333,8 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		task: req.task,
 		budget: lifecycle.budgetEnvelope,
 		cwd: lifecycle.cwd,
-		node: placement?.node ?? null,
+		// Preserve null when no fleet node was placed so no-fleet retries never record fromNode:"local".
+		node: placement?.node !== undefined ? attempt.node : null,
 		aborted: false,
 		abortDetail: null,
 		abortCause: null,
@@ -352,6 +345,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		...(hostRun === undefined ? {} : { hostRun }),
 		heartbeatAt,
 		heartbeatStatus: "alive",
+		...(worker.isDetached ? { isDetached: worker.isDetached } : {}),
 		// A worker refuses a command it cannot sandbox unless admission allowed it to run unconfined.
 		...(attempt.spec.sandbox !== undefined && attempt.spec.sandbox.unconfined !== true
 			? { shellConfined: true as const }
@@ -359,6 +353,56 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		meter: tokenMeter,
 		finalPromise,
 	};
+
+	const envelopeSeat = attempt.ledgerSeat;
+	const collectiveView = envelopeSeat === null ? undefined : envelopeSeat.ledger.collective(envelopeSeat.ref.collective);
+	// Equal fixed share per collective member at admission, carrying prior retry spend forward.
+	const tokenBudget =
+		envelopeSeat === null ? null : collectiveMemberTokenBudget(rt, collectiveView, envelopeSeat.member, envelope.id);
+	let envelopeTokenStopped = false;
+	const enforceEnvelopeTokenShare = (): void => {
+		if (envelopeTokenStopped || tokenBudget === null || envelopeSeat === null) return;
+		if (activeRun.aborted || activeRun.stallKilled || activeRun.sealing === true || activeRun.awaitingOperator === true)
+			return;
+		const usage = tokenMeter.usage?.sums.usage;
+		if (usage === undefined) return;
+		const spent = tokenBudget.priorSpent + factKnownValue(usage.input) + factKnownValue(usage.output);
+		if (spent < tokenBudget.tokenShare) return;
+		// Wait until activateRun registers this run; startAttemptSettlement re-checks right after activation.
+		if (rt.control.currentAssignmentRun(envelope.id) === null) return;
+		envelopeTokenStopped = true;
+		const reason = `collective envelope token share exceeded (${spent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`;
+		recordEnvelopeStop(envelopeSeat, "tokens", reason);
+		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
+	};
+
+	const eventPump = startDispatchEventPump(
+		workerEvents,
+		(raw) => {
+			foldWorkerEvent(raw);
+			enforceEnvelopeTokenShare();
+		},
+		{
+			...(routeWarnings.length > 0
+				? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }
+				: {}),
+			onEvent: (workerEvent) => {
+				// A node worker words its missing-component remedy for its own machine.
+				const event =
+					placement?.node && placement.node.kind !== "local"
+						? nodeComponentRemedyEvent(workerEvent, placement.node.id)
+						: workerEvent;
+				context.bus.emit("run.progressed", {
+					...attemptEventIdentity(envelope.id, req, lifecycle),
+					event,
+				});
+			},
+			onError: (error) => {
+				attempt.toolTelemetryIngestionErrors += 1;
+				reportDispatchDiagnostic(`ingest events for run ${envelope.id}`, error);
+			},
+		},
+	);
 
 	const toolTelemetryCoverageOf = (
 		ingestionErrors: number,
@@ -376,5 +420,13 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;
-	return { eventPump, startedAt, finalPromise, activeRun, toolTelemetryCoverageOf, telemetryIngestionErrorsOf };
+	return {
+		eventPump,
+		startedAt,
+		finalPromise,
+		activeRun,
+		enforceEnvelopeTokenShare,
+		toolTelemetryCoverageOf,
+		telemetryIngestionErrorsOf,
+	};
 }

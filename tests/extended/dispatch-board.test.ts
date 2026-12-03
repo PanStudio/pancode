@@ -25,6 +25,7 @@ import { councilGroupBody } from "../../src/interactive/council-grid.js";
 import { createDispatchBoardView } from "../../src/interactive/dispatch-board.js";
 import { createDispatchBoardStore } from "../../src/interactive/dispatch-board-store.js";
 import { type DispatchBoardRow, dispatchStatusPresentation } from "../../src/interactive/dispatch-row-model.js";
+import { createFleetBand } from "../../src/interactive/footer/fleet-band.js";
 import { dispatchSegment } from "../../src/interactive/footer-panel.js";
 import { renderToolSubline } from "../../src/interactive/renderers/tool-subline.js";
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
@@ -304,7 +305,7 @@ describe("dispatch board uses the telemetry projection", () => {
 		progress({ type: "pancode_steer_received", payload: { chars: 24 } });
 		progress({
 			type: "pancode_write_record_partial",
-			payload: { reason: "opaque_tool_succeeded", tool: "bash", toolCallId: "call-3" },
+			payload: { reason: "opaque_tool_ran", tool: "bash", toolCallId: "call-3" },
 		});
 		progress({ type: "message_end", message: { role: "assistant", usage: { input: 4, cacheRead: 2, output: 3 } } });
 		board.reconcile();
@@ -374,7 +375,7 @@ describe("dispatch board uses the telemetry projection", () => {
 		strictEqual(row.progress?.tailText, "sealed answer");
 		deepStrictEqual(row.trust, projection.snapshot().runs[0]?.trust);
 		strictEqual(row.steerAcknowledgement?.chars, 24);
-		deepStrictEqual(row.writeRecordDowngrade, { reason: "opaque_tool_succeeded", tool: "bash", toolCallId: "call-3" });
+		deepStrictEqual(row.writeRecordDowngrade, { reason: "opaque_tool_ran", tool: "bash", toolCallId: "call-3" });
 		// The expanded card names the call by its tool, never by the provider's call id (bt-11 i22-toolu).
 		const { council: _council, ...alone } = row;
 		const recordView = createDispatchBoardView(
@@ -385,7 +386,10 @@ describe("dispatch board uses the telemetry projection", () => {
 		recordView.toggleDetail();
 		// 140 columns keeps the open record under the table; from W5 it sits in the narrower side pane.
 		const record = stripTerminalSequences(recordView.render(140).join("\n"));
-		match(record, /record\s+open: a successful 'bash' call can write paths its arguments do not name/u);
+		match(
+			record,
+			/record\s+open: an allowed 'bash' call \(even one that failed\) can write paths its arguments do not name/u,
+		);
 		doesNotMatch(record, /call-3/u);
 		strictEqual(prior.runs[0]?.status, "running");
 		// A reply's usage does not accrue into the run's spend; the call fold reaches it through the snapshot (#434).
@@ -915,4 +919,95 @@ it("Fleet Runs moves off a finished run when a live one appears, unless the oper
 	strictEqual(view.selectedRow()?.runId, "old-cancelled");
 	rows = [...rows, base("fresher", "enqueued")];
 	strictEqual(view.selectedRow()?.runId, "old-cancelled", "a row the operator chose stays chosen");
+});
+
+it("filters sessionWorkerRows by currentSessionId so /new drops prior-session failures from the Fleet band while keeping them in /fleet history (256)", () => {
+	const bus = createTelemetryHub();
+	const projection = createTelemetryProjection(bus, {});
+	let activeSessionId: string | null = "session-old";
+	const store = createDispatchBoardStore(projection, undefined, undefined, undefined, () => activeSessionId);
+	const band = createFleetBand({
+		getRows: () => store.liveRows(),
+		getSettledRows: () => store.sessionWorkerRows(),
+		getTerminalRows: () => 40,
+	});
+	const start = (runId: string, sessionId: string) => {
+		const base = { ...IDENTITY, runId, sessionId, agentAudience: "base" as const, council: undefined };
+		bus.emit("run.enqueued", base);
+		bus.emit("run.started", { ...base, assignmentId: runId, attempt: 0, pid: null });
+		store.reconcile();
+	};
+	const fail = (runId: string, sessionId?: string, ctxSession?: string) => {
+		bus.emit(
+			"run.failed",
+			{
+				...COMPLETED,
+				runId,
+				...(sessionId !== undefined ? { sessionId } : {}),
+				agentAudience: "base",
+				council: undefined,
+				outcome: "failed",
+				reason: "failed",
+				outcomeDetail: "boom",
+			},
+			ctxSession ? { sessionId: ctxSession, agent: { role: "main", id: "main" } } : undefined,
+		);
+		store.reconcile();
+	};
+	try {
+		start("old-fail", "session-old");
+		fail("old-fail", "session-old");
+		start("late-fail", "session-old");
+		deepStrictEqual(
+			store.sessionWorkerRows().map((r) => r.runId),
+			["late-fail", "old-fail"],
+		);
+		strictEqual(band.isVisible(), true);
+
+		// /new switches session: old failures stop pinning the band (including one failing after /new under new ambient context) but stay in /fleet history.
+		activeSessionId = "session-new";
+		fail("late-fail", undefined, "session-new");
+		deepStrictEqual(store.sessionWorkerRows(), []);
+		strictEqual(band.isVisible(), false);
+		deepStrictEqual(
+			store.rows().map((r) => [r.runId, r.earlier]),
+			[
+				["late-fail", true],
+				["old-fail", true],
+			],
+		);
+
+		start("new-fail", "session-new");
+		fail("new-fail", "session-new");
+		deepStrictEqual(
+			store.sessionWorkerRows().map((r) => r.runId),
+			["new-fail"],
+		);
+		strictEqual(band.isVisible(), true);
+	} finally {
+		store.unsubscribe();
+		projection.stop();
+	}
+});
+
+it("marks settled in-process fleet plans as earlier after session switch (257)", () => {
+	const bus = createTelemetryHub();
+	const projection = createTelemetryProjection(bus, {});
+	let activeSessionId: string | null = "session-a";
+	const store = createDispatchBoardStore(projection, undefined, undefined, undefined, () => activeSessionId);
+	try {
+		store.plans.start("plan-old", {
+			name: "build-review",
+			waves: [{ wave: 1, steps: [{ stepId: "s1", kind: "code", commandId: "test", argv: ["pnpm", "test"] }] }],
+		} as never);
+		store.plans.fail("plan-old", "failed in session-a");
+		activeSessionId = "session-b";
+		deepStrictEqual(
+			store.rows().map((r) => [r.runId, r.earlier]),
+			[["plan-old", true]],
+		);
+	} finally {
+		store.unsubscribe();
+		projection.stop();
+	}
 });

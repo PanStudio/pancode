@@ -324,3 +324,99 @@ it("sends a runtime notice as session info once per key, with its level (M-32)",
 	peer.transport.close();
 	strictEqual(await served, 0);
 });
+
+it("drops late old-session events on a new session and still forwards a reloaded session's live run (259)", async () => {
+	const bus = createTelemetryHub();
+	const peer = fakeTransport();
+	const cwd = process.cwd();
+	let activeId: string | null = null;
+	const created: Array<{ id: string; cwd: string; createdAt: string; endedAt: string | null }> = [];
+	const served = servePancodeAcpAgent({
+		transport: peer.transport,
+		cwd,
+		bus,
+		chat: { ...chat, resetForSession: () => {} },
+		readSessionEntries: () => [],
+		buildReplayMessages: () => [],
+		session: {
+			create: () => {
+				const meta = { id: `session-${created.length + 1}`, cwd, createdAt: new Date().toISOString(), endedAt: null };
+				created.push(meta);
+				activeId = meta.id;
+				return meta;
+			},
+			current: () => created.find((m) => m.id === activeId) ?? null,
+			history: () => created,
+			leafId: () => null,
+			resume: (id: string) => {
+				const meta = created.find((m) => m.id === id);
+				if (!meta) throw new Error("missing");
+				meta.endedAt = null;
+				activeId = id;
+				return meta;
+			},
+			checkpoint: async () => {},
+			close: async () => {
+				const meta = created.find((m) => m.id === activeId);
+				if (meta) meta.endedAt = new Date().toISOString();
+				activeId = null;
+			},
+		} as never,
+	});
+	await peer.call("initialize", {
+		protocolVersion: 1,
+		clientCapabilities: {
+			_meta: {
+				"pancode/events": {
+					version: 1,
+					kinds: ["run.started", "run.progressed", "run.completed", "evidence.assessed"],
+				},
+			},
+		},
+	});
+	const first = (await peer.call("session/new", { cwd, mcpServers: [] })) as { sessionId: string };
+	bus.emit("run.started", {
+		runId: "r-old",
+		agentId: "scout",
+		sessionId: first.sessionId,
+		requestOrigin: "agent",
+		attempt: 1,
+	} as never);
+	await peer.call("session/close", { sessionId: first.sessionId });
+	const second = (await peer.call("session/new", { cwd, mcpServers: [] })) as { sessionId: string };
+	const beforeDrop = eventsOf(peer).length;
+	const oldCtx = { sessionId: first.sessionId, runId: "r-old", agent: { role: "worker" as const, id: "scout" } };
+	bus.emit("run.progressed", { runId: "r-old", agentId: "scout", event: {} } as never);
+	bus.emit("evidence.assessed", { runId: "r-old", firstPassSuccess: true, findings: [] } as never, oldCtx);
+	strictEqual(eventsOf(peer).length, beforeDrop, "old-session events must not forward under the new session");
+
+	// Reloading session-1 must still deliver r-old's progress, evidence, and terminal frames.
+	await peer.call("session/close", { sessionId: second.sessionId });
+	await peer.call("session/load", { sessionId: first.sessionId, cwd, mcpServers: [] });
+	const beforeReload = eventsOf(peer).length;
+	bus.emit("run.progressed", { runId: "r-old", agentId: "scout", event: {} } as never);
+	bus.emit("evidence.assessed", { runId: "r-old", firstPassSuccess: true, findings: [] } as never, oldCtx);
+	bus.emit(
+		"run.completed",
+		{
+			runId: "r-old",
+			agentId: "scout",
+			sessionId: first.sessionId,
+			outcome: "succeeded",
+			spend: { totalTokens: { kind: "unknown", reason: "unobserved" }, calls: { kind: "measured", value: 1 } },
+		} as never,
+		oldCtx,
+	);
+	deepStrictEqual(
+		eventsOf(peer)
+			.slice(beforeReload)
+			.map((e) => [e.sessionId, e.kind]),
+		[
+			[first.sessionId, "run.progressed"],
+			[first.sessionId, "evidence.assessed"],
+			[first.sessionId, "run.completed"],
+		],
+	);
+	peer.transport.close();
+	strictEqual(await served, 0);
+});

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { RunRefusedPackageCheck } from "../../core/host-verification.js";
 import type { GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import type { WorkerContextProvenance } from "../context/worker/contract.js";
@@ -200,6 +201,14 @@ export interface RunNodeReroute {
 	reason: string;
 }
 
+/** Host-measured objective value for a compete candidate subject. */
+export interface RunGateSubjectScore {
+	check: string;
+	metric: string;
+	value: number;
+	receipt: string;
+}
+
 /**
  * One receipt-chain reference to another run in the same gate group. `digest`
  * is the referenced run's receipt integrity digest at reference time (null
@@ -208,6 +217,7 @@ export interface RunNodeReroute {
 export interface RunGateSubjectRef {
 	runId: string;
 	digest: string | null;
+	score?: RunGateSubjectScore;
 }
 
 /** Isolated checkout used for one compete candidate. */
@@ -392,6 +402,8 @@ export interface RunValidationGrounding {
 	 * `grounded` means every claim matched an executed command.
 	 */
 	basis: ValidationGroundingBasis;
+	/** Paths edited after a matching check passed when `basis === "stale-after-edit"` (264). */
+	staleEditedPaths?: string[];
 }
 
 /**
@@ -496,6 +508,9 @@ export interface RunEnvelope {
 	decisionRefs?: ReadonlyArray<string>;
 	exitCode: number | null;
 	pid: number | null;
+	/** Remote worker pid/pgid attested on SSH runs, so startup orphan recovery can reap abandoned remote work. */
+	remotePid?: number | null;
+	remoteProcessGroupId?: number | null;
 	heartbeatAt: string | null;
 	sessionId: string | null;
 	cwd: string;
@@ -1117,6 +1132,8 @@ export interface RunResult {
 	verification: RunResultVerification;
 	/** Orchestrator-executed declared checks. Worker self-report never populates this field. */
 	hostVerification?: RunHostVerification;
+	/** Refused `hub-confirm` package checks captured from the worker and how the host handled each (79). */
+	refusedPackageChecks?: RunRefusedPackageCheck[];
 	/** Isolated writer checkout and its collect-time application result. */
 	worktree?: {
 		path: string;

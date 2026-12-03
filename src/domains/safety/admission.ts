@@ -9,6 +9,8 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
+import { resolveVerifyCall } from "../../tools/verify/resolve.js";
+import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import type { ActionClass, ClassifierCall } from "./action-classifier.js";
 import { STEER_CANCEL_REASON } from "./action-classifier.js";
@@ -112,7 +114,7 @@ export interface AdmissionInput {
 	 * bound cwd.
 	 */
 	cwd?: string;
-	safety: Pick<SafetyContract, "evaluate">;
+	safety: Pick<SafetyContract, "evaluate"> & Partial<Pick<SafetyContract, "policy">>;
 	/** Operator autonomy. Read for the main principal only; workers never inherit it. */
 	autonomy?: AutonomyLevel;
 	/**
@@ -316,12 +318,6 @@ function withCwd(call: ClassifierCall, cwd: string | undefined): ClassifierCall 
 	return { ...call, args: { ...args, cwd } };
 }
 
-/** Same list semantics as a turn's allowed tools: naming a gateway capability admits its wrapper. */
-function toolInScope(allowed: ReadonlyArray<string> | ReadonlySet<string>, tool: string): boolean {
-	const allowedTools = [...allowed] as NonNullable<TurnConstraints["allowedTools"]>;
-	return turnAllowsTool({ allowedTools }, tool);
-}
-
 /**
  * What a read-only run admits: a read, a shell command or verify check that
  * runs where it can change no user file, a dispatch, whose workers inherit
@@ -363,12 +359,6 @@ const WORKER_CHECK_ID = /^(?:test|lint|check|typecheck|build)(?::[\w.-]+)?$/u;
 const WORKER_CHECK_ARG = /^[\w=./:][\w=./:-]*$/u;
 
 /**
- * A dispatched worker's focused check inside the task worktree it owns is its
- * own authority: it runs the project's declared check under the worker's
- * sandbox, so nobody has to answer an ask for it. Arbitrary commands, a cwd
- * outside the attested worktree, `unsandboxed` and a changed manifest keep their asks.
- */
-/**
  * A worker's bash call whose `system_modify` classification comes solely from `bash-cd-outside-workspace:`
  * reasons and runs inside the worker's write-confining OS sandbox is admitted like a main-session contained call
  * (item 75 reopened). Any unsandboxed call or any other `system_modify` reason still cards.
@@ -385,31 +375,64 @@ function workerSandboxContainedCdOnly(
 	return reasons.length > 0 && reasons.every((reason) => reason.startsWith("bash-cd-outside-workspace:"));
 }
 
+function hasPlainVerifyArgs(args: Record<string, unknown>): boolean {
+	return (
+		(args.unsandboxed === undefined || args.unsandboxed === false) &&
+		args.path === undefined &&
+		args.browser === undefined &&
+		(args.args === undefined ||
+			(Array.isArray(args.args) && args.args.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a))))
+	);
+}
+
+/**
+ * A dispatched worker's focused check inside the task worktree it owns is its
+ * own authority: it runs the project's declared check under the worker's
+ * sandbox, so nobody has to answer an ask for it. Arbitrary commands, a cwd
+ * outside the attested worktree, `unsandboxed` and a changed manifest keep their asks.
+ */
 function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
 	if (decision.classification.actionClass !== "execute") return false;
-	const worktree = input.git?.taskWorktree;
-	if (worktree === undefined || input.git === undefined) return false;
+	const git = input.git;
+	const worktree = git?.taskWorktree;
+	if (git === undefined || worktree === undefined) return false;
 	const args = effect.args ?? {};
-	if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
 	if (effect.tool === ToolNames.Bash) {
+		if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
 		if (typeof args.command !== "string" || /[\r\n]/u.test(args.command)) return false;
 		if (!WORKER_CHECK_COMMAND.test(args.command.trim())) return false;
 	} else if (effect.tool === ToolNames.Verify) {
 		if (typeof args.check !== "string" || !WORKER_CHECK_ID.test(args.check)) return false;
-		if (args.path !== undefined || args.browser !== undefined) return false;
-		const extra = args.args;
-		if (
-			extra !== undefined &&
-			!(Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
-		)
-			return false;
+		if (!hasPlainVerifyArgs(args)) return false;
 	} else return false;
-	const base = input.cwd ?? input.git.cwd;
+	const base = input.cwd ?? git.cwd;
 	const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? resolve(base, args.cwd) : base;
 	if (!worktree.attest(cwd).ok) return false;
 	// The worker authors the scripts the check runs once it edits a manifest or
 	// the package-manager config, so the bypass holds only while they match the base.
 	return worktree.manifestsChanged !== undefined && !worktree.manifestsChanged();
+}
+
+/**
+ * A read-only worker's confined `verify` of a declared project check runs inside its read-only bwrap sandbox, which
+ * is the write and network boundary (the safety net sees only the wrapper command such as `npm run lint`). Admitted
+ * like test runners instead of turning a default ask into `read_only` (item 236), excluding `browser` and `reproduce`
+ * catalog checks (which spawn drivers or git worktrees outside the worker sandbox) and the `build` family (which
+ * always fails EROFS on output dirs).
+ */
+function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
+	if (!readOnlyRun(input) || input.readOnlyShellConfined !== true) return false;
+	if (effect.tool !== ToolNames.Verify || isTaskGateCall(effect.tool, effect.args)) return false;
+	if (typeof decision.policy?.command !== "string") return false;
+	if (decision.classification.actionClass !== "execute" || decision.classification.exposure === "outward") return false;
+	const args = prepareVerifyArguments(effect.args ?? {});
+	if (!hasPlainVerifyArgs(args)) return false;
+	const resolution = resolveVerifyCall(input.cwd ?? input.safety.policy?.metadata().cwd ?? process.cwd(), args);
+	if (resolution.kind !== "package" && resolution.kind !== "toolchain" && resolution.kind !== "catalog") return false;
+	if (resolution.kind === "catalog" && (resolution.check.kind === "browser" || resolution.check.kind === "reproduce")) {
+		return false;
+	}
+	return !/^build(?:$|[:-])/u.test(resolution.check.id) && !resolution.check.tags?.includes("build");
 }
 
 function readOnlyRun(input: AdmissionInput): boolean {
@@ -501,22 +524,21 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		return deny("no_effects", reason, syntheticBlock(reason));
 	}
 	const allDecisions = [capabilityDecision, ...effectDecisions];
+	const isAsk = (candidate: SafetyDecision | undefined): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
+		candidate?.kind === "ask";
 	const settingsAsk = allDecisions.find(
 		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
-			candidate?.kind === "ask" &&
+			isAsk(candidate) &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	const rawNetAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
+	const rawNetAsk = settingsAsk ?? allDecisions.find(isAsk);
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
 	const containedWorkerCd =
 		principal === "worker" &&
 		settingsAsk === undefined &&
 		!isSettingsConfirmationRule(input.confirmationRuleId) &&
 		rawNetAsk !== undefined &&
-		rawNetAsk.kind === "ask" &&
-		rawNetAsk.confirmationRuleId === undefined &&
-		rawNetAsk.policy?.ruleId === undefined &&
-		rawNetAsk.match?.ruleId === undefined &&
+		(rawNetAsk.confirmationRuleId ?? rawNetAsk.policy?.ruleId ?? rawNetAsk.match?.ruleId) === undefined &&
 		capabilityDecision?.kind !== "ask" &&
 		effectDecisions.every(
 			(d, at) => d.kind !== "ask" || workerSandboxContainedCdOnly(input.effects[at] ?? call, d, input),
@@ -539,9 +561,14 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	) {
 		return deny("read_only", `${call.tool} denied: this run is read-only`, decision);
 	}
-	const outsideTurn = !turnAllowsTool(constraints.turnConstraints, call.tool);
-	const outsideRun = constraints.allowedTools !== undefined && !toolInScope(constraints.allowedTools, call.tool);
-	if (outsideTurn || outsideRun) {
+	if (
+		!turnAllowsTool(constraints.turnConstraints, call.tool) ||
+		(constraints.allowedTools !== undefined &&
+			!turnAllowsTool(
+				{ allowedTools: [...constraints.allowedTools] as NonNullable<TurnConstraints["allowedTools"]> },
+				call.tool,
+			))
+	) {
 		return deny("tool_scope", `${call.tool} is outside this task's admitted tool scope.`, decision);
 	}
 	if (
@@ -619,20 +646,10 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// Step 3: confirmation obligations raised by the net or by the tool itself.
 	if (netAsk !== undefined) {
 		if (authorized) return { kind: "allow", decision, authorized: true };
-		return {
-			kind: "ask",
-			source: "safety-net",
-			approvalAuthority: "operator",
-			reason: netAsk.kind === "ask" ? netAsk.rejection.short : "confirmation required",
-			decision: netAsk,
-			netDecision: netAsk,
-			level,
-			exposure: "local",
-			readOutsideWorkspace: readOutside,
-		};
+		return askDisposition("safety-net", "operator", netAsk, netAsk, level, { readOutsideWorkspace: readOutside });
 	}
 	if (input.confirmationRuleId !== undefined && !authorized) {
-		const ask: SafetyDecision = {
+		const ask: Extract<SafetyDecision, { kind: "ask" }> = {
 			kind: "ask",
 			classification: decision.classification,
 			confirmationRuleId: input.confirmationRuleId,
@@ -646,17 +663,7 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			},
 			...(decision.policy !== undefined ? { policy: decision.policy } : {}),
 		};
-		return {
-			kind: "ask",
-			source: "tool-confirmation",
-			approvalAuthority: "operator",
-			reason: ask.rejection.short,
-			decision: ask,
-			netDecision: decision,
-			level,
-			exposure: "local",
-			readOutsideWorkspace: readOutside,
-		};
+		return askDisposition("tool-confirmation", "operator", ask, decision, level, { readOutsideWorkspace: readOutside });
 	}
 	// An operator-confirmed rail (an authored git ask rule included) admits the
 	// exact call it approved without re-entering the autonomy mapping.
@@ -671,32 +678,27 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			d.classification.actionClass === "git_destructive" &&
 			!(operatorDefault !== undefined && d.policy?.reasonCode === SNAPSHOT_RECOVERABLE_REASON_CODE),
 	);
-	if (destructive !== undefined && operatorDefault !== undefined) {
-		const ask: SafetyDecision = {
-			kind: "ask",
-			classification: destructive.classification,
-			rejection: {
-				short: `${call.tool} needs approval: destructive git at autonomy default`,
-				detail:
-					"The command can rewrite or discard git history no workspace snapshot keeps. At autonomy default it is reviewed against the operator's request instead of being refused.",
-				hints: ["Approving resumes only this call."],
-			},
-			...(destructive.policy !== undefined ? { policy: destructive.policy } : {}),
-		};
-		return {
-			kind: "ask",
-			source: "safety-net",
-			approvalAuthority: "operator",
-			reason: ask.rejection.short,
-			decision: ask,
-			netDecision: destructive,
-			level,
-			exposure: "local",
-			readOutsideWorkspace: false,
-		};
-	}
 	if (destructive !== undefined) {
-		return deny("git_destructive", "action git_destructive is hard-blocked", destructive);
+		if (operatorDefault === undefined) {
+			return deny("git_destructive", "action git_destructive is hard-blocked", destructive);
+		}
+		return askDisposition(
+			"safety-net",
+			"operator",
+			{
+				kind: "ask",
+				classification: destructive.classification,
+				rejection: {
+					short: `${call.tool} needs approval: destructive git at autonomy default`,
+					detail:
+						"The command can rewrite or discard git history no workspace snapshot keeps. At autonomy default it is reviewed against the operator's request instead of being refused.",
+					hints: ["Approving resumes only this call."],
+				},
+				...(destructive.policy !== undefined ? { policy: destructive.policy } : {}),
+			},
+			destructive,
+			level,
+		);
 	}
 
 	// Step 4: operator autonomy or the worker's bound standing allowance.
@@ -714,33 +716,29 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		if (git?.kind === "admit") continue;
 		if (git?.kind === "ask") {
 			if (git.authority === "main" && mainAuthorized) continue;
-			const ask: SafetyDecision = {
-				kind: "ask",
-				classification: effectDecision.classification,
-				rejection: {
-					short: `${call.tool} needs approval: ${git.reason}`,
-					detail: `${git.reason}. A worker's Git mutations are admitted by its permit's Git allowance: git worktree admits git add of literal paths and git commit -m on its own attested task branch; every other Git mutation needs approval.`,
-					hints: [
-						"Approving resumes only this call.",
-						"In an owned task worktree under git worktree, stage and commit with the git tool: op add with paths, op commit with message.",
-					],
+			// An ordinary Git ask is the worker's standing allowance, the same
+			// step and authority as any other autonomy ask; only the hooks rail
+			// the operator must decide is reported as its own source.
+			return askDisposition(
+				git.authority === "operator" ? "git-policy" : "autonomy",
+				git.authority,
+				{
+					kind: "ask",
+					classification: effectDecision.classification,
+					rejection: {
+						short: `${call.tool} needs approval: ${git.reason}`,
+						detail: `${git.reason}. A worker's Git mutations are admitted by its permit's Git allowance: git worktree admits git add of literal paths and git commit -m on its own attested task branch; every other Git mutation needs approval.`,
+						hints: [
+							"Approving resumes only this call.",
+							"In an owned task worktree under git worktree, stage and commit with the git tool: op add with paths, op commit with message.",
+						],
+					},
+					...(effectDecision.policy !== undefined ? { policy: effectDecision.policy } : {}),
 				},
-				...(effectDecision.policy !== undefined ? { policy: effectDecision.policy } : {}),
-			};
-			return {
-				kind: "ask",
-				// An ordinary Git ask is the worker's standing allowance, the same
-				// step and authority as any other autonomy ask; only the hooks rail
-				// the operator must decide is reported as its own source.
-				source: git.authority === "operator" ? "git-policy" : "autonomy",
-				approvalAuthority: git.authority,
-				reason: ask.rejection.short,
-				decision: ask,
-				netDecision: effectDecision,
+				effectDecision,
 				level,
-				exposure: git.outward ? "outward" : "local",
-				readOutsideWorkspace: false,
-			};
+				{ exposure: git.outward ? "outward" : "local" },
+			);
 		}
 		// The operator's default: a contained call runs in the main-session
 		// sandbox, which bounds what it writes and hides credentials, so neither
@@ -773,7 +771,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		if (
 			principal === "worker" &&
 			level === "default" &&
-			(workerOwnTaskCheck(effect, effectDecision, input) || workerSandboxContainedCdOnly(effect, effectDecision, input))
+			(workerOwnTaskCheck(effect, effectDecision, input) ||
+				workerSandboxContainedCdOnly(effect, effectDecision, input) ||
+				confinedReadOnlyVerifyCheck(effect, effectDecision, input))
 		)
 			continue;
 		const inputs = autonomyCallInputs(effect, effectDecision, input.autonomyExtra ?? {});
@@ -791,31 +791,75 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		}
 		// Step 5 for a main grant: it discharges only the ordinary worker ask.
 		if (disposition === "ask" && mainAuthorized && autonomyAuthority === "main") continue;
-		const ask: SafetyDecision = {
-			kind: "ask",
-			classification: effectDecision.classification,
-			rejection: autonomyAskRejection(
-				level,
-				call.tool,
-				effectDecision.classification.actionClass,
-				inputs.exposure,
-				inputs.readOutsideWorkspace,
-			),
-			...(effectDecision.policy !== undefined ? { policy: effectDecision.policy } : {}),
-		};
-		return {
-			kind: "ask",
-			source: "autonomy",
-			approvalAuthority: autonomyAuthority,
-			reason: ask.rejection.short,
-			decision: ask,
-			netDecision: effectDecision,
+		return askDisposition(
+			"autonomy",
+			autonomyAuthority,
+			{
+				kind: "ask",
+				classification: effectDecision.classification,
+				rejection: autonomyAskRejection(
+					level,
+					call.tool,
+					effectDecision.classification.actionClass,
+					inputs.exposure,
+					inputs.readOutsideWorkspace,
+				),
+				...(effectDecision.policy !== undefined ? { policy: effectDecision.policy } : {}),
+			},
+			effectDecision,
 			level,
-			exposure: inputs.exposure,
-			readOutsideWorkspace: inputs.readOutsideWorkspace,
-		};
+			{ exposure: inputs.exposure, readOutsideWorkspace: inputs.readOutsideWorkspace },
+		);
 	}
 	return { kind: "allow", decision: primary, authorized: mainAuthorized };
+}
+
+function askDisposition(
+	source: AdmissionAskSource,
+	approvalAuthority: ApprovalAuthority,
+	decision: Extract<SafetyDecision, { kind: "ask" }>,
+	netDecision: SafetyDecision,
+	level: AutonomyLevel,
+	extra: { exposure?: AutonomyExposure; readOutsideWorkspace?: boolean; hookDrift?: GitHookDriftReport } = {},
+): AdmissionDisposition {
+	return {
+		kind: "ask",
+		source,
+		approvalAuthority,
+		reason: decision.rejection.short,
+		decision,
+		netDecision,
+		level,
+		exposure: extra.exposure ?? "local",
+		readOutsideWorkspace: extra.readOutsideWorkspace ?? false,
+		...(extra.hookDrift !== undefined ? { hookDrift: extra.hookDrift } : {}),
+	};
+}
+
+function taggedPolicyAsk(
+	netDecision: SafetyDecision,
+	ruleId: string,
+	policyReason: string,
+	rejection: { short: string; detail: string; hints: ReadonlyArray<string> },
+	includeConfirmationRuleId: boolean,
+): Extract<SafetyDecision, { kind: "ask" }> {
+	return {
+		kind: "ask",
+		classification: netDecision.classification,
+		...(includeConfirmationRuleId ? { confirmationRuleId: ruleId } : {}),
+		rejection,
+		...(netDecision.policy !== undefined
+			? {
+					policy: {
+						...netDecision.policy,
+						kind: "ask" as const,
+						ruleId,
+						reasonCode: ruleId,
+						reasons: [policyReason, ...netDecision.policy.reasons],
+					},
+				}
+			: {}),
+	};
 }
 
 /**
@@ -828,41 +872,26 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 function sessionCodeConsentAsk(tool: string, netDecision: SafetyDecision, level: AutonomyLevel): AdmissionDisposition {
 	const detail =
 		"This test command runs repository code, whoever wrote it: this session, an earlier one, a worker or a checkout. Approve once to allow test runners for the rest of this session.";
-	const ask: SafetyDecision = {
-		kind: "ask",
-		classification: netDecision.classification,
-		confirmationRuleId: SESSION_CODE_CONSENT_RULE_ID,
-		rejection: {
-			short: `${tool} needs approval: a test runner runs repository code this session has not confirmed`,
+	return askDisposition(
+		"session-consent",
+		"operator",
+		taggedPolicyAsk(
+			netDecision,
+			SESSION_CODE_CONSENT_RULE_ID,
 			detail,
-			hints: [
-				"Approving runs this call and lets test runners run without asking for the rest of this session.",
-				"A denial leaves consent ungiven, so the next test runner asks again.",
-			],
-		},
-		...(netDecision.policy !== undefined
-			? {
-					policy: {
-						...netDecision.policy,
-						kind: "ask" as const,
-						ruleId: SESSION_CODE_CONSENT_RULE_ID,
-						reasonCode: SESSION_CODE_CONSENT_RULE_ID,
-						reasons: [detail, ...netDecision.policy.reasons],
-					},
-				}
-			: {}),
-	};
-	return {
-		kind: "ask",
-		source: "session-consent",
-		approvalAuthority: "operator",
-		reason: ask.rejection.short,
-		decision: ask,
+			{
+				short: `${tool} needs approval: a test runner runs repository code this session has not confirmed`,
+				detail,
+				hints: [
+					"Approving runs this call and lets test runners run without asking for the rest of this session.",
+					"A denial leaves consent ungiven, so the next test runner asks again.",
+				],
+			},
+			true,
+		),
 		netDecision,
 		level,
-		exposure: "local",
-		readOutsideWorkspace: false,
-	};
+	);
 }
 
 /**
@@ -876,42 +905,27 @@ function gitHooksChangedAsk(
 	netDecision: SafetyDecision,
 	level: AutonomyLevel,
 ): AdmissionDisposition {
-	const ask: SafetyDecision = {
-		kind: "ask",
-		classification: netDecision.classification,
-		confirmationRuleId: GIT_HOOKS_CHANGED_RULE_ID,
-		rejection: {
-			short: `${tool} needs operator approval: git hooks or executable git config changed during this session`,
-			detail: `${drift.summary}. A hook runs with the operator's privileges; only the operator can approve it.`,
-			hints: [
-				"Approving runs this call and accepts the hook files and config values named here until they change again.",
-				"Do not rewrite the command to avoid git; ask the operator to review the changes instead.",
-			],
-		},
-		...(netDecision.policy !== undefined
-			? {
-					policy: {
-						...netDecision.policy,
-						kind: "ask" as const,
-						ruleId: GIT_HOOKS_CHANGED_RULE_ID,
-						reasonCode: GIT_HOOKS_CHANGED_RULE_ID,
-						reasons: [drift.summary, ...netDecision.policy.reasons],
-					},
-				}
-			: {}),
-	};
-	return {
-		kind: "ask",
-		source: "safety-net",
-		approvalAuthority: "operator",
-		reason: ask.rejection.short,
-		decision: ask,
+	return askDisposition(
+		"safety-net",
+		"operator",
+		taggedPolicyAsk(
+			netDecision,
+			GIT_HOOKS_CHANGED_RULE_ID,
+			drift.summary,
+			{
+				short: `${tool} needs operator approval: git hooks or executable git config changed during this session`,
+				detail: `${drift.summary}. A hook runs with the operator's privileges; only the operator can approve it.`,
+				hints: [
+					"Approving runs this call and accepts the hook files and config values named here until they change again.",
+					"Do not rewrite the command to avoid git; ask the operator to review the changes instead.",
+				],
+			},
+			true,
+		),
 		netDecision,
 		level,
-		exposure: "local",
-		readOutsideWorkspace: false,
-		hookDrift: drift,
-	};
+		{ hookDrift: drift },
+	);
 }
 
 /** The main-authority ask for a worker's typed write to a git control path. */
@@ -922,37 +936,23 @@ function workerGitControlAsk(
 	level: AutonomyLevel,
 ): AdmissionDisposition {
 	const detail = gitControlFileReason(controlPath);
-	const ask: SafetyDecision = {
-		kind: "ask",
-		classification: netDecision.classification,
-		rejection: {
-			short: `${tool} needs approval: it writes a git control file of the repository`,
+	return askDisposition(
+		"autonomy",
+		"main",
+		taggedPolicyAsk(
+			netDecision,
+			GIT_CONTROL_FILE_RULE_ID,
 			detail,
-			hints: ["Approving resumes only this call."],
-		},
-		...(netDecision.policy !== undefined
-			? {
-					policy: {
-						...netDecision.policy,
-						kind: "ask" as const,
-						ruleId: GIT_CONTROL_FILE_RULE_ID,
-						reasonCode: GIT_CONTROL_FILE_RULE_ID,
-						reasons: [detail, ...netDecision.policy.reasons],
-					},
-				}
-			: {}),
-	};
-	return {
-		kind: "ask",
-		source: "autonomy",
-		approvalAuthority: "main",
-		reason: ask.rejection.short,
-		decision: ask,
+			{
+				short: `${tool} needs approval: it writes a git control file of the repository`,
+				detail,
+				hints: ["Approving resumes only this call."],
+			},
+			false,
+		),
 		netDecision,
 		level,
-		exposure: "local",
-		readOutsideWorkspace: false,
-	};
+	);
 }
 
 type WorkerGitObligation =

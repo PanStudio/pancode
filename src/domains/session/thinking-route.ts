@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SessionContract } from "./contract.js";
+import type { SessionContract, SessionEntryInput } from "./contract.js";
+
+/** Initial `thinkingLevelChange` entry written into a fresh session's ledger. */
+export function initialThinkingLevelEntry(thinkingLevel: string, effectiveLevel?: string): SessionEntryInput {
+	const clamped = effectiveLevel !== undefined && effectiveLevel !== thinkingLevel;
+	return {
+		kind: "thinkingLevelChange",
+		parentTurnId: null,
+		thinkingLevel: clamped ? effectiveLevel : thinkingLevel,
+		configurationInitial: true,
+		...(clamped ? { requestedThinkingLevel: thinkingLevel } : {}),
+	};
+}
 
 /**
  * Record thinking-level transitions once per effective change (#423). The session's first row records `effectiveLevel`,
@@ -23,13 +35,10 @@ export function appendSessionThinkingLevel(
 		(previous.thinkingLevel === thinkingLevel || previous.requestedThinkingLevel === thinkingLevel)
 	)
 		return;
-	const clamped = previous === undefined && effectiveLevel !== undefined && effectiveLevel !== thinkingLevel;
-	session.appendEntry({
-		kind: "thinkingLevelChange",
-		parentTurnId,
-		thinkingLevel: clamped ? effectiveLevel : thinkingLevel,
-		...(previous === undefined ? { configurationInitial: true } : {}),
-		...(clamped ? { requestedThinkingLevel: thinkingLevel } : {}),
-	});
+	session.appendEntry(
+		previous === undefined
+			? { ...initialThinkingLevelEntry(thinkingLevel, effectiveLevel), parentTurnId }
+			: { kind: "thinkingLevelChange", parentTurnId, thinkingLevel },
+	);
 	session.flushAppends?.();
 }

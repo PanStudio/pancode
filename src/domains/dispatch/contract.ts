@@ -9,6 +9,7 @@ import type { QuotaAccess, QuotaOverage, RunUsageFacts } from "../../core/teleme
 import type { DeclaredCheckKind, GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
+import type { DeclaredCheck } from "../../tools/verify/catalog.js";
 import type { NumericTolerance } from "../../tools/verify/numeric.js";
 import type { PerfBudgetSpec } from "../../tools/verify/perf.js";
 import type { DeclaredReproduce } from "../../tools/verify/reproduce.js";
@@ -86,6 +87,14 @@ export interface ResolvedVerificationCheck {
 		| { spec: DeclaredReproduce & { compare: { mode: "twice" } }; declaredCwd: string; referenceSha256?: never };
 }
 
+/** Host-measured scalar selection rule shared by compete and worktree parallel batches. */
+export interface DispatchSelectRule {
+	check: string;
+	metric: string;
+	direction: "min" | "max";
+	resolved: DeclaredCheck;
+}
+
 export interface DispatchRequest extends JobSpec {
 	/** Canonical outside Scout workspace, derived by admission rather than model-authored (#433). */
 	externalReadRoot?: string;
@@ -156,6 +165,8 @@ export interface DispatchRequest extends JobSpec {
 	 * argv.
 	 */
 	resolvedVerification?: ReadonlyArray<ResolvedVerificationCheck>;
+	/** Host-measured scalar objective for worktree batch submissions (settlement and mid-run). */
+	submissionSelect?: DispatchSelectRule;
 	/**
 	 * Role of the first attempt, derived once by `execution-role.ts` and never inferred later, because it separates
 	 * builder, gate, reconnaissance and recovery route statistics. Never model-authored.
@@ -453,10 +464,11 @@ export interface RouteBreakerView {
 	consecutiveFailures: number;
 }
 
-/** What `dispatch land` did: landed the branch, kept it on the operator's answer, or refused before any card. */
-export interface DispatchLandOutcome {
-	outcome: "landed" | "kept" | "refused";
+/** What `dispatch land` or `dispatch discard` did on the host under its operator card. */
+export interface DispatchLandOutcome<Outcome extends string = "landed" | "kept" | "refused"> {
+	outcome: Outcome;
 	branch?: string;
+	targets?: ReadonlyArray<string>;
 	detail: string;
 }
 
@@ -608,7 +620,16 @@ export interface DispatchContract {
 	 * Land a kept task branch as the operator's own action: on a Land card answer the host runs `pancode fleet land`'s
 	 * checks outside any agent sandbox. Refuses when no operator can answer a card.
 	 */
-	landKeptTask?(input: { ref: string; cwd: string; signal?: AbortSignal }): Promise<DispatchLandOutcome>;
+	landKeptTask(input: { ref: string; cwd: string; signal?: AbortSignal }): Promise<DispatchLandOutcome>;
+	/**
+	 * Discard one or more kept task branches or compete groups on the host under one operator Discard card, outside any
+	 * agent sandbox (#78). Refuses when no operator can answer a card or any target is active/invalid.
+	 */
+	discardKeptTasks(input: {
+		refs: ReadonlyArray<string>;
+		cwd: string;
+		signal?: AbortSignal;
+	}): Promise<DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">>;
 	/** Validate, admit and spawn a native worker. */
 	dispatch(
 		req: DispatchRequest,

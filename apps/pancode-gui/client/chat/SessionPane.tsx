@@ -79,7 +79,7 @@ export const SessionPane = memo(function SessionPane({
 	countRender("session-pane");
 	const headId = useId();
 	const navigate = useNavigate();
-	const requested = usePaneSection();
+	const requested = usePaneSection(sessionId);
 	const aside = useRef<HTMLElement>(null);
 	const slot = useShell()?.asideSlot ?? null;
 	const dialog = useRef<HTMLDialogElement>(null);

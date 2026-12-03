@@ -250,6 +250,35 @@ export function workerSandboxMasks(): ReadonlyArray<SandboxMaskedPath> {
 	return workerSandboxMaskedPaths();
 }
 
+/** Resolve the host's existing Corepack cache directory when it is safe to expose read-only in a no-network sandbox. */
+export function hostCorepackHome(writableRoots: ReadonlyArray<string>, cwd: string): string | undefined {
+	const candidate =
+		process.env.COREPACK_HOME?.trim() ||
+		path.join(
+			process.env.XDG_CACHE_HOME || process.env.LOCALAPPDATA || path.join(homedir(), ".cache"),
+			"node",
+			"corepack",
+		);
+	if (!path.isAbsolute(candidate)) return undefined;
+	let resolved: string;
+	try {
+		if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+		resolved = realpathSync(candidate);
+	} catch {
+		return undefined;
+	}
+	if (resolved === path.parse(resolved).root) return undefined;
+	const home = physicalSandboxPath(homedir());
+	const roots = [cwd, ...writableRoots].map(physicalSandboxPath);
+	if (
+		isSameOrDescendant(home, resolved) ||
+		roots.some((root) => isSameOrDescendant(root, resolved) || isSameOrDescendant(resolved, root))
+	) {
+		return undefined;
+	}
+	return resolved;
+}
+
 /**
  * Private writable tmpfs over `~/.cache` for worker commands and host verification:
  * hides host cache tokens and lets test suites that write `join(homedir(), ".cache", ...)`
@@ -440,18 +469,18 @@ export function composeWorkerSandboxInvocation(
 		maskedPaths,
 		outer !== undefined,
 	);
+	const physCwd = physicalSandboxPath(cwd);
+	const readableRoots = policy.readableRoots.map(physicalSandboxPath);
+	const gitWritablePaths = policy.gitWritablePaths.map(physicalSandboxPath);
 	const masks = [...maskedPaths, ...sockets.masks];
 	const aliased =
 		availability.backend === "bwrap"
-			? withMountAliases(masks, undefined, [
-					physicalSandboxPath(cwd),
-					...policy.readableRoots.map(physicalSandboxPath),
-					...writableRoots,
-					...policy.gitWritablePaths.map(physicalSandboxPath),
-				])
+			? withMountAliases(masks, undefined, [physCwd, ...readableRoots, ...writableRoots, ...gitWritablePaths])
 			: masks;
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
+	const corepackHome =
+		!policy.network && !egressBridge ? hostCorepackHome([...writableRoots, ...gitWritablePaths], physCwd) : undefined;
 	const homeReads =
 		policy.homeReads === undefined
 			? undefined
@@ -460,12 +489,13 @@ export function composeWorkerSandboxInvocation(
 					backend: availability.backend,
 					admitted: [
 						...new Set([
-							...policy.readableRoots.map(physicalSandboxPath),
+							...readableRoots,
 							...writableRoots,
-							...policy.gitWritablePaths.map(physicalSandboxPath),
+							...gitWritablePaths,
+							...(corepackHome !== undefined ? [corepackHome] : []),
 						]),
 					],
-					cwd: physicalSandboxPath(cwd),
+					cwd: physCwd,
 				});
 	if (homeReads instanceof Error) throw new Error(`sandbox: ${homeReads.message}`);
 	const helper = egressBridge ? egressSetupHelper() : null;
@@ -477,15 +507,18 @@ export function composeWorkerSandboxInvocation(
 	};
 	const homeCacheMask =
 		availability.backend === "bwrap"
-			? privateHomeCacheMask(writableRoots, cwd, { homeHidden: homeReads !== undefined })
+			? privateHomeCacheMask(writableRoots, cwd, {
+					homeHidden: homeReads !== undefined,
+					...(corepackHome !== undefined ? { revealReadOnly: [corepackHome] } : {}),
+				})
 			: null;
 	const spec: SandboxInvocationSpec = {
 		command,
-		cwd: physicalSandboxPath(cwd),
+		cwd: physCwd,
 		writableRoots,
 		readOnlyPaths: [...policy.readOnlyPaths.map(physicalSandboxPath), ...protectedStartup.readOnlyPaths],
-		gitWritablePaths: policy.gitWritablePaths.map(physicalSandboxPath),
-		readableRoots: policy.readableRoots.map(physicalSandboxPath),
+		gitWritablePaths,
+		readableRoots,
 		network: policy.network,
 		maskedPaths: [
 			...aliased,
@@ -516,6 +549,7 @@ export function composeWorkerSandboxInvocation(
 						TMP: "/tmp",
 						TEMP: "/tmp",
 						XDG_CACHE_HOME: "/tmp/cache",
+						COREPACK_HOME: corepackHome ?? "/tmp/cache/node/corepack",
 						UV_CACHE_DIR: "/tmp/uv-cache",
 						PIP_CACHE_DIR: "/tmp/pip-cache",
 						npm_config_cache: "/tmp/npm-cache",

@@ -70,8 +70,14 @@ export function trimOutputHeadTail(text: string, maxBytes: number): string {
 	return headText.length > 0 ? `${headText}\n${marker}\n${tailText}` : `${marker}\n${tailText}`;
 }
 
-function formatTimeoutSeconds(timeoutMs: number): string {
-	return `${Number((timeoutMs / 1000).toFixed(3))} s`;
+export type VerifyTimeoutMode = "default" | "explicit" | "declared" | "capped";
+
+export function verifyTimeoutStatus(timeoutMs: number, mode?: VerifyTimeoutMode, runLabel = ""): string {
+	const base = `verify: ${runLabel}timed out after ${Number((timeoutMs / 1000).toFixed(3))} s`;
+	if (mode === "declared") return `${base} (declared timeout_ms=${timeoutMs})`;
+	if (mode === "capped") return `${base} (timeout_ms capped at ${timeoutMs})`;
+	const limit = mode === "explicit" ? `timeout_ms=${timeoutMs}` : `default timeout_ms=${timeoutMs}`;
+	return `${base} (${limit}; pass a larger timeout_ms to allow more time)`;
 }
 
 export function maxOutputArg(args: Record<string, unknown>): number {
@@ -122,6 +128,8 @@ export async function runVectorTool(
 		 * safe-exec output cap so a small cap never kills the check.
 		 */
 		truncateOutputOnly?: boolean;
+		/** How `verify` describes its timeout limit when a command times out. */
+		verifyTimeoutMode?: VerifyTimeoutMode;
 	},
 ): Promise<ToolResult> {
 	const timeoutMs = timeoutArg(args);
@@ -149,15 +157,16 @@ export async function runVectorTool(
 			...safeCommandDetails(result),
 			...(label !== undefined ? { sandbox: seamOrHostLaunch(result.sandbox, label, result) } : {}),
 		};
+		const trimmed = output.trim();
 		if (result.aborted) return { kind: "error", message: `${action}: aborted`, details };
 		if (result.timedOut) {
 			const status =
 				action === "verify"
-					? `${action}: timed out after ${formatTimeoutSeconds(timeoutMs)}`
+					? verifyTimeoutStatus(timeoutMs, options?.verifyTimeoutMode)
 					: `${action}: timed out after ${timeoutMs}ms`;
 			return {
 				kind: "error",
-				message: output.trim().length > 0 ? `${status}\n\n${output.trim()}` : status,
+				message: trimmed.length > 0 ? `${status}\n\n${trimmed}` : status,
 				details: { ...details, timeoutMs },
 			};
 		}
@@ -165,8 +174,8 @@ export async function runVectorTool(
 			return {
 				kind: "error",
 				message:
-					output.trim().length > 0
-						? `${action}: output exceeded ${processMaxOutputBytes} bytes\n\n${output.trim()}`
+					trimmed.length > 0
+						? `${action}: output exceeded ${processMaxOutputBytes} bytes\n\n${trimmed}`
 						: `${action}: output exceeded ${processMaxOutputBytes} bytes`,
 				details,
 			};
@@ -176,7 +185,7 @@ export async function runVectorTool(
 			const hints = [result.resourceNote ?? null, sandboxHint].filter((hint): hint is string => hint !== null);
 			return {
 				kind: "error",
-				message: `${action}: exited with code ${result.exitCode ?? "?"}: ${output.trim()}${hints.map((hint) => `\n${hint}`).join("")}`,
+				message: `${action}: exited with code ${result.exitCode ?? "?"}: ${trimmed}${hints.map((hint) => `\n${hint}`).join("")}`,
 				details,
 			};
 		}

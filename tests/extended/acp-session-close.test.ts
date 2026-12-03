@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, notStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import { createStdioTransport } from "../../src/acp/transport.js";
+import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { fakeTransport } from "../harness/acp-fake-transport.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -144,5 +147,83 @@ test("ACP child accepts a new session after closing its bound session", async ()
 	} finally {
 		await transport.forceTerminate();
 		home.cleanup();
+	}
+});
+
+test("ACP session close clears contextActivity across reload and cancels pending telemetry flush (259)", async () => {
+	const peer = fakeTransport();
+	const bus = createTelemetryHub();
+	const cwd = realpathSync(process.cwd());
+	let ledgerReads = 0;
+	const meta = { id: "session-1", cwd, createdAt: new Date().toISOString(), endedAt: null as string | null };
+	const activate = () => {
+		meta.endedAt = null;
+		return meta;
+	};
+	const served = servePancodeAcpAgent({
+		transport: peer.transport,
+		cwd,
+		bus,
+		contextLedger: () => {
+			ledgerReads += 1;
+			throw new Error("unused");
+		},
+		diagnostics: () => {},
+		readSessionEntries: () => [],
+		buildReplayMessages: () => [],
+		session: {
+			create: activate,
+			current: () => (meta.endedAt === null ? meta : null),
+			history: () => [meta],
+			leafId: () => null,
+			resume: activate,
+			checkpoint: async () => {},
+			close: async () => {
+				meta.endedAt = new Date().toISOString();
+			},
+		} as never,
+		chat: {
+			submit: async () => {},
+			cancel: () => {},
+			onEvent: () => () => {},
+			isStreaming: () => false,
+			getSessionId: () => null,
+			resetForSession: () => {},
+		},
+	});
+	try {
+		await peer.call("initialize", { protocolVersion: 1 });
+		const first = (await peer.call("session/new", { cwd, mcpServers: [] })) as { sessionId: string };
+		bus.emit("context.activity_changed", {
+			kind: "compaction",
+			phase: "running",
+			status: "running",
+			at: Date.now(),
+			message: "compacting",
+			operation: {
+				version: 1,
+				id: "op-1",
+				kind: "compaction",
+				sessionId: first.sessionId,
+				cwd,
+				origin: "operator",
+				reason: "manual",
+				startedAt: new Date().toISOString(),
+			},
+		} as never);
+		const readActive = async () =>
+			((await peer.call("_pancode/context/status", { sessionId: first.sessionId })) as { active: unknown }).active;
+		ok((await readActive()) !== null, "contextActivity must be populated before close");
+		bus.emit("context.pruned", {} as never);
+		await peer.call("session/close", { sessionId: first.sessionId });
+		const readsAtClose = ledgerReads;
+		await setImmediate();
+		strictEqual(ledgerReads, readsAtClose, "session/close must cancel pendingUsage instead of flushing after close");
+
+		await peer.call("session/load", { sessionId: first.sessionId, cwd, mcpServers: [] });
+		strictEqual(await readActive(), null, "stale contextActivity must not survive session/close and reload");
+	} finally {
+		peer.transport.close();
+		await served;
 	}
 });

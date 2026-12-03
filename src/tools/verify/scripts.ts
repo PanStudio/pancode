@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
-import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
+import {
+	resolveSafeCwd,
+	runCommandVector,
+	SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
+	type SafeCommandResult,
+} from "../../core/safe-exec.js";
 import {
 	type MainSandboxPolicy,
 	mainSandboxWriteHint,
@@ -14,7 +19,13 @@ import {
 } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
-import { runVectorTool, safeCommandDetails } from "../safe-exec.js";
+import {
+	maxOutputArg,
+	runVectorTool,
+	safeCommandDetails,
+	type VerifyTimeoutMode,
+	verifyTimeoutStatus,
+} from "../safe-exec.js";
 import type { ToolResult } from "../tool-spec.js";
 import {
 	type DeclaredCheck,
@@ -49,7 +60,7 @@ import { hashJudgedInputs, judgedInputDrift, runProvenanceProbes } from "./prove
 import { type ReproduceReport, renderReproduceReport } from "./reproduce.js";
 import { checkoutState, type ReproduceOutcome, runReproduce } from "./reproduce-run.js";
 import { availableToolchainChecks } from "./resolve.js";
-import { taskGateBounds, taskGateFallbackHint, taskGates } from "./task-gates.js";
+import { TASK_GATE_MAX_TIMEOUT_MS, taskGateFallbackHint, taskGates } from "./task-gates.js";
 import { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, readRegularFileText } from "./toolchain.js";
 import {
 	NO_CHECKS_DECLARED_NOTE,
@@ -240,6 +251,17 @@ function sandboxHint(output: string, options: VerifyRunOptions | undefined, reso
 		.join("");
 }
 
+function resolveVerifyTimeout(
+	args: Record<string, unknown>,
+	defaultTimeoutMs: number,
+	capMs?: number,
+): { timeoutMs: number; verifyTimeoutMode: Exclude<VerifyTimeoutMode, "declared"> } {
+	const raw = typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? Math.floor(args.timeout_ms) : null;
+	if (raw === null) return { timeoutMs: defaultTimeoutMs, verifyTimeoutMode: "default" };
+	if (capMs !== undefined && raw >= capMs) return { timeoutMs: capMs, verifyTimeoutMode: "capped" };
+	return { timeoutMs: raw, verifyTimeoutMode: "explicit" };
+}
+
 /**
  * Run a check derived from the repository's toolchain or CI files. The argv
  * was resolved by resolveVerifyCall, the same resolution the safety policy
@@ -260,12 +282,13 @@ export async function runToolchainCheck(
 		return { kind: "error", message: `verify: ${refused}`, details: { check: check.id, unresolved: true } };
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, process.cwd());
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
-		{ ...args, cwd, timeout_ms: typeof args.timeout_ms === "number" ? args.timeout_ms : check.timeoutMs },
-		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+		{ ...args, cwd, timeout_ms: timeoutMs },
+		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, argv, cwd, options), {
 		...check,
@@ -285,17 +308,21 @@ export async function runTaskGateCheck(
 ): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
-	const bounds = taskGateBounds(args, check.timeoutMs);
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
-		{ cwd: process.cwd(), ...bounds },
-		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+		{
+			cwd: process.cwd(),
+			timeout_ms: timeoutMs,
+			max_output_bytes: Math.min(maxOutputArg(args), SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES),
+		},
+		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, process.cwd(), options), {
 		...check,
-		timeoutMs: bounds.timeout_ms,
+		timeoutMs,
 	});
 }
 
@@ -851,10 +878,9 @@ async function runJudgedCheck(
 		const facts = { ...safeCommandDetails(result), judgement: judgement(execution, "not-run") };
 		if (result.aborted) return { kind: "error", message: `verify: ${runLabel}aborted`, details: facts };
 		if (result.timedOut) {
-			const seconds = Number((check.timeoutMs / 1000).toFixed(3));
 			return {
 				kind: "error",
-				message: `verify: ${runLabel}timed out after ${seconds} s`,
+				message: verifyTimeoutStatus(check.timeoutMs, "declared", runLabel),
 				details: { ...facts, timeoutMs: check.timeoutMs },
 			};
 		}
@@ -996,7 +1022,7 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 		file,
 		vector,
 		{ cwd, timeout_ms: check.timeoutMs },
-		{ ...options, env: verifyCheckEnv() },
+		{ ...options, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
 	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, options), check);
 }
@@ -1066,7 +1092,7 @@ async function runProofCheck(
 			file,
 			vector,
 			{ cwd, timeout_ms: check.timeoutMs },
-			{ ...options, env: verifyCheckEnv(), shellSandbox: { ...sandbox, network: false } },
+			{ ...options, env: verifyCheckEnv(), shellSandbox: { ...sandbox, network: false }, verifyTimeoutMode: "declared" },
 		);
 		if (result.kind === "error") return result;
 		if (
@@ -1195,8 +1221,7 @@ export async function runScriptCheck(
 		: [];
 	const vector = ["run", check];
 	if (extraArgs.length > 0) vector.push("--", ...extraArgs);
-	const timeoutMs =
-		typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : defaultVerifyTimeoutMs(check);
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check));
 	return withCommandJudgement(
 		classifyUnavailable(
 			await runVectorTool(
@@ -1204,7 +1229,7 @@ export async function runScriptCheck(
 				"npm",
 				vector,
 				{ ...args, cwd, timeout_ms: timeoutMs },
-				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true },
+				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 			),
 			check,
 			["npm", ...vector],

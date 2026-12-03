@@ -116,7 +116,10 @@ export interface TurnPersistence {
 		},
 	): void;
 	/** Synthesized terminal row for a turn ended by a terminating tool result. */
-	appendTerminalToolAssistantTurn(terminal: { toolCallId: string; toolName: string }): void;
+	appendTerminalToolAssistantTurn(
+		terminal: { toolCallId: string; toolName: string },
+		deliveryId?: string,
+	): string | undefined;
 	/**
 	 * Persist the user turn. `text` is the composed prompt the model receives
 	 * (reminder block, skill preamble, handoff, then the operator's words);
@@ -467,8 +470,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					: null;
 		},
 
-		appendTerminalToolAssistantTurn(terminal): void {
-			if (!deps.session) return;
+		appendTerminalToolAssistantTurn(terminal, deliveryId): string | undefined {
+			if (!deps.session) return undefined;
 			// The synthesized row names the capability that ended the turn. It is
 			// no provider message, so the wire name `gateway` has nothing to replay.
 			const shown =
@@ -488,9 +491,11 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 					terminalToolResult: true,
 					toolCallId: terminal.toolCallId,
 					...named,
+					...(deliveryId ? { continuityDeliveryId: deliveryId } : {}),
 				},
 			});
 			state.lastTurnId = turn.id;
+			return turn.id;
 		},
 
 		appendSubmittedUserTurn(

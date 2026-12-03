@@ -277,3 +277,44 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
 	return env;
 }
+
+export const CAPTURED_TOOL_CONTROL_ENV_KEYS = [
+	AUTONOMY_CEILING_ENV,
+	YOLO_CONFINEMENT_PIN_ENV,
+	EXTENSION_RUN_DEPTH_ENV,
+	"PANCODE_BOARD_FACTS",
+] as const;
+
+/** Capture the session's live tool-control environment variables for detached runners such as command panes. */
+export function captureToolControlEnv(): Record<string, string> {
+	const applied = applyToolEnvControls({});
+	const captured: Record<string, string> = {};
+	for (const key of CAPTURED_TOOL_CONTROL_ENV_KEYS) {
+		const value = applied[key];
+		if (typeof value === "string" && value.length > 0) captured[key] = value;
+	}
+	return captured;
+}
+
+/**
+ * Apply captured tool-control environment variables using the same only-tighten rule as
+ * {@link applyToolEnvControls}.
+ */
+export function applyInheritedToolControlEnv(controlEnv: Readonly<Record<string, string>>): void {
+	const currentCeiling = process.env[AUTONOMY_CEILING_ENV];
+	const inheritedCeiling = currentCeiling !== undefined && currentCeiling !== "" ? currentCeiling : undefined;
+	const effectiveCeiling = stricterCeiling(inheritedCeiling, controlEnv[AUTONOMY_CEILING_ENV]);
+	const effectivePin = yoloConfinementPinned(process.env) || yoloConfinementPinned(controlEnv);
+	const effectiveDepth = stricterRunDepth(process.env[EXTENSION_RUN_DEPTH_ENV], controlEnv[EXTENSION_RUN_DEPTH_ENV]);
+
+	if (effectiveCeiling !== undefined) process.env[AUTONOMY_CEILING_ENV] = effectiveCeiling;
+	if (effectivePin) process.env[YOLO_CONFINEMENT_PIN_ENV] = "contained";
+	if (effectiveDepth !== undefined) process.env[EXTENSION_RUN_DEPTH_ENV] = effectiveDepth;
+	if (effectiveCeiling !== undefined || effectivePin) {
+		setToolEnvAutonomy(effectiveCeiling !== undefined ? () => effectiveCeiling : null, effectivePin ? () => true : null);
+	}
+	const boardFacts = controlEnv.PANCODE_BOARD_FACTS;
+	if (boardFacts !== undefined && boardFacts.length > 0) {
+		setToolEnvBoardFacts(() => boardFacts);
+	}
+}

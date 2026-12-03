@@ -210,6 +210,27 @@ test("a second mount of the root holding no run root is masked once as a directo
 	]);
 });
 
+test("deleted bind-mount aliases ending in //deleted are skipped while live directories named deleted stay masked", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-mount-deleted-")));
+	const home = join(root, "home");
+	const deletedMount = join(root, "mnt-gone");
+	const liveMount = join(root, "mnt-live");
+	mkdirSync(home);
+	mkdirSync(deletedMount);
+	mkdirSync(liveMount);
+	const mountinfo = join(root, "mountinfo");
+	writeFileSync(
+		mountinfo,
+		[
+			"1 0 8:48 / / rw - ext4 /dev/sdd rw",
+			`332 1 8:48 ${home}/gone//deleted ${deletedMount} rw - ext4 /dev/sdd rw`,
+			`333 1 8:48 ${home}/deleted ${liveMount} rw - ext4 /dev/sdd rw`,
+		].join("\n"),
+	);
+	const masks = [{ path: home, kind: "directory" as const }];
+	deepStrictEqual(withMountAliases(masks, mountinfo), [...masks, { path: liveMount, kind: "directory" }]);
+});
+
 // Row 262: a host program renaming a file over a masked path while bwrap starts aborts the launch.
 function fakeBwrap(root: string): string {
 	const fake = join(root, "bwrap");

@@ -190,7 +190,9 @@ export type ExtensionDispatchCall =
 	| { kind: "list" }
 	| { kind: "apply-winner"; branch: string; cwd: string }
 	/** A kept task branch, by run id or branch name, that the operator lands from a Land card. */
-	| { kind: "land"; ref: string; cwd: string };
+	| { kind: "land"; ref: string; cwd: string }
+	/** Kept task branches or compete groups that the operator discards from one Discard card. */
+	| { kind: "discard"; refs: string[]; cwd: string };
 
 /**
  * Facts PanCode resolves for a tool hook, present with `args` (access: tool-args)

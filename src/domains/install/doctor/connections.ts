@@ -4,6 +4,7 @@ import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/ant
 import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
+import { formatCount } from "../../../core/format-time.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
@@ -23,6 +24,7 @@ import {
 	openAuthStorage,
 	resolveAuthConnection,
 } from "../../providers/auth/index.js";
+import type { ConnectionModelSnapshot } from "../../providers/connection-model-cache.js";
 import { credentialsPresent } from "../../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../../providers/probe/fingerprint.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
@@ -209,11 +211,11 @@ async function probeAdvertisedModels(
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;
+	if (runtime.kind !== "http" || typeof passiveProbe !== "function") return null;
 	const passiveConnection = { ...connection };
 	// llama.cpp router /props?model=<id> can load an unloaded model. Metadata
 	// checks must not select weights or displace an already resident model.
 	if (runtime.id.startsWith("llamacpp")) delete passiveConnection.defaultModel;
-	if (runtime.kind !== "http" || typeof passiveProbe !== "function") return null;
 	let probe: ProbeResult;
 	try {
 		const controller = new AbortController();
@@ -294,6 +296,39 @@ export function connectionIsActive(settings: ReturnType<typeof readSettings>, id
 	);
 }
 
+/** Warn when `context.compaction.model` has a window below the configured compaction threshold of the chat model. */
+export function compactionWindowFinding(
+	settings: Readonly<PancodeSettings>,
+	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
+	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
+): DoctorFinding | null {
+	const override = settings.context.compaction.model?.trim();
+	const chatConn = override ? settings.connections.find((e) => e.id === settings.chat.connection) : undefined;
+	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
+	if (!override || !chatConn || !chatModel) return null;
+	const slash = override.indexOf("/");
+	const matchedConn = slash > 0 ? settings.connections.find((e) => e.id === override.slice(0, slash)) : undefined;
+	const compModel = matchedConn ? override.slice(slash + 1) : override;
+	if (!compModel) return null;
+	const pos = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
+	const windowFor = (c: ConnectionDescriptor, id: string): number | null =>
+		pos(observations.get(c.id)?.probe.modelCapabilities?.[id]?.contextWindow) ??
+		pos(snapshots.get(c.id)?.modelCapabilities?.[id]?.contextWindow) ??
+		pos(observations.get(c.id)?.probe.discoveredCapabilities?.contextWindow) ??
+		pos(c.capabilities?.contextWindow);
+	const chatWindow = windowFor(chatConn, chatModel);
+	const compWindow = windowFor(matchedConn ?? chatConn, compModel);
+	const threshold = settings.context.compaction.threshold;
+	if (chatWindow === null || compWindow === null || compWindow >= chatWindow * threshold) return null;
+	return {
+		ok: true,
+		level: "warn",
+		name: "compaction model window",
+		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, below the ${Math.round(threshold * 100)}% compaction threshold of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave context.compaction.model blank`,
+	};
+}
+
 export async function runDoctorModelChecks(
 	options: {
 		fix?: boolean;
@@ -348,8 +383,9 @@ export async function runDoctorModelChecks(
 		registerBuiltinRuntimes(registry);
 		await loadPluginRuntimes(registry, settings);
 	}
-	// Kept per connection so each bound System One engine can report its own round trip.
+	// Kept per connection so each bound System One engine and the compaction-window check reuse the sweep.
 	const observations = new Map<string, DoctorProbeObservation | null>();
+	const snapshots = new Map<string, ConnectionModelSnapshot | null>();
 	const auth = openAuthStorage();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
@@ -433,10 +469,9 @@ export async function runDoctorModelChecks(
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
-			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
-			const acpFinding =
-				runtime.kind === "acp" ? await acpAgentConnectionFinding(settings, connection, active, snapshot) : null;
 			observations.set(connection.id, observation);
+			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
+			snapshots.set(connection.id, snapshot);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
 				? ""
@@ -448,8 +483,8 @@ export async function runDoctorModelChecks(
 						? " PanCode does not gate this CLI's tool calls (trustedUnmediated: true)."
 						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
-				acpFinding !== null
-					? acpFinding
+				runtime.kind === "acp"
+					? await acpAgentConnectionFinding(settings, connection, active, snapshot)
 					: projectKeyUnset !== null
 						? {
 								ok: !active,
@@ -504,27 +539,20 @@ export async function runDoctorModelChecks(
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
 			const cachedModels = snapshot?.models ?? [];
-			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
-			const advertised = live
-				? observation.advertised
-				: catalogOnly
-					? catalog
+			const wireModels = connection.wireModels ?? [];
+			const catalogSource = "provider catalog, not this account's live model list";
+			const [advertised, source]: [readonly string[], string] = live
+				? [
+						observation.advertised,
+						`live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`,
+					]
+				: !runtimeListsModelsLive(runtime) && catalog.length > 0
+					? [catalog, catalogSource]
 					: cachedModels.length > 0
-						? cachedModels
-						: (connection.wireModels ?? []).length > 0
-							? (connection.wireModels ?? [])
-							: catalog;
-			const source = live
-				? `live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`
-				: catalogOnly
-					? "provider catalog, not this account's live model list"
-					: cachedModels.length > 0
-						? `cached list from ${snapshot?.observedAt}, not verified live now`
-						: (connection.wireModels ?? []).length > 0
-							? "list recorded by configure, not verified live now"
-							: catalog.length > 0
-								? "provider catalog, not this account's live model list"
-								: "";
+						? [cachedModels, `cached list from ${snapshot?.observedAt}, not verified live now`]
+						: wireModels.length > 0
+							? [wireModels, "list recorded by configure, not verified live now"]
+							: [catalog, catalogSource];
 			if (advertised.length === 0) {
 				return [
 					connectionFinding,
@@ -599,9 +627,9 @@ export async function runDoctorModelChecks(
 		)
 			continue;
 		try {
-			const result = repairSettingsCoercions([repair]);
-			if (result.rewritten.some((entry) => entry.path === repair.path)) applied.add(repair);
-			row.detail += result.rewritten.some((entry) => entry.path === repair.path)
+			const rewritten = repairSettingsCoercions([repair]).rewritten.some((entry) => entry.path === repair.path);
+			if (rewritten) applied.add(repair);
+			row.detail += rewritten
 				? ` Applied ${repair.path}: '${repair.to}'.`
 				: ` ${repair.path} was changed meanwhile or cannot be safely edited; run \`pancode configure\`.`;
 		} catch (error) {
@@ -617,5 +645,6 @@ export async function runDoctorModelChecks(
 			row.detail = `repaired after confirmation: ${changes.map(({ repair }) => `${repair.path}: '${repair.from}' -> '${repair.to}'`).join(", ")}`;
 		}
 	}
-	return [...findings, ...(await systemOneFindings(registry, findings, observations))];
+	const compWin = compactionWindowFinding(settings, snapshots, observations);
+	return [...findings, ...(compWin ? [compWin] : []), ...(await systemOneFindings(registry, findings, observations))];
 }

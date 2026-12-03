@@ -7,7 +7,7 @@ import { parse as parseToml } from "smol-toml";
 import { sha256Hex } from "../../core/hash.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { asRecord } from "../../core/type-guards.js";
-import type { Codewiki } from "./codewiki/schema.js";
+import type { CodewikiFile } from "./codewiki/schema.js";
 import type { Fingerprint } from "./fingerprint.js";
 import { packageManager } from "./package-manager.js";
 import { cmakeProjectDeclaration, readmeSummary, readmeTitle } from "./project-metadata.js";
@@ -73,7 +73,11 @@ function text(value: unknown, max = 240): string | undefined {
 	return typeof value === "string" && value.trim() ? value.replace(/\s+/g, " ").trim().slice(0, max) : undefined;
 }
 
-export function buildProjectOrientation(cwd: string, codewiki: Codewiki, fingerprint: Fingerprint): ProjectOrientation {
+export function buildProjectOrientation(
+	cwd: string,
+	codewiki: { files: ReadonlyArray<Pick<CodewikiFile, "path" | "lang" | "role">> },
+	fingerprint: Pick<Fingerprint, "treeHash">,
+): ProjectOrientation {
 	const captured = Object.fromEntries(INPUTS.map((path) => [path, readInput(cwd, path)]));
 	let identity: ProjectOrientation["identity"] = null;
 	const commands: ProjectOrientation["commands"] = [];

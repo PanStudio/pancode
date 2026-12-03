@@ -14,7 +14,8 @@ import { ownerTelemetryContext, withTelemetryContext } from "../../core/telemetr
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import { sumFactSums } from "../../core/telemetry/pricing.js";
-import type { TurnConstraints } from "../../core/turn-constraints.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { type TurnConstraints, turnDelegatesTool } from "../../core/turn-constraints.js";
 import type { DecisionLedgerEntry } from "../session/entries.js";
 import { clearRootCancelRequest, readRootCancelRequest } from "./cancel-requests.js";
 import { fleetAdmissionRefusal } from "./capacity-lease.js";
@@ -165,6 +166,43 @@ export interface FleetRunLauncher {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/**
+ * Standing turn constraints a playbook cannot satisfy: read-only refuses worktree isolation, host code steps,
+ * workspace-writing steps, and dynamic plan steps; worktree isolation requires `write` in the delegated tool scope;
+ * capability allowlists refuse host code steps, which execute outside worker tool admission (231).
+ */
+export function fleetPlaybookCeilingRefusal(
+	preview: FleetRunPreview,
+	turnConstraints: TurnConstraints | undefined,
+	label: string,
+): string | null {
+	if (turnConstraints?.readOnly === true) {
+		if (preview.plan.isolation === "worktree") {
+			return `${label} uses worktree isolation and cannot run under a read-only ceiling. Nothing was dispatched`;
+		}
+		const disallowed = preview.plan.steps.find(
+			(step) => step.kind === "code" || step.scope !== "readonly" || step.plan !== undefined,
+		);
+		if (disallowed !== undefined) {
+			return `${label} step '${disallowed.id}' cannot run under a read-only ceiling. Nothing was dispatched`;
+		}
+	}
+	if (
+		preview.plan.isolation === "worktree" &&
+		turnConstraints !== undefined &&
+		!turnDelegatesTool(turnConstraints, ToolNames.Write)
+	) {
+		return `${label} uses worktree isolation, which requires write in the delegated tool scope (pass --delegate-tools including write, or --allow-tools when no delegation ceiling is set). Nothing was dispatched`;
+	}
+	if (turnConstraints?.allowedTools !== undefined) {
+		const codeStep = preview.plan.steps.find((step) => step.kind === "code");
+		if (codeStep !== undefined) {
+			return `${label} step '${codeStep.id}' runs a host command and cannot run under a capability allowlist. Nothing was dispatched`;
+		}
+	}
+	return null;
+}
+
 export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLauncher {
 	let running: FleetRunInFlight | null = null;
 	const uncollected = new Map<string, FleetRunUncollected>();
@@ -181,38 +219,8 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 		}
 		const admissionRefusal = fleetAdmissionRefusal();
 		if (admissionRefusal !== null) return { status: "refused", reason: `${admissionRefusal}. Nothing was dispatched` };
-		if (input.turnConstraints?.readOnly === true) {
-			if (preview.plan.isolation === "worktree") {
-				return {
-					status: "refused",
-					reason: `plan ${preview.name} uses worktree isolation and cannot run under a read-only ceiling. Nothing was dispatched`,
-				};
-			}
-			const disallowed = preview.plan.steps.find(
-				(step) => step.kind === "code" || step.scope !== "readonly" || step.plan !== undefined,
-			);
-			if (disallowed !== undefined) {
-				return {
-					status: "refused",
-					reason: `plan ${preview.name} step '${disallowed.id}' cannot run under a read-only ceiling. Nothing was dispatched`,
-				};
-			}
-		}
-		if (input.turnConstraints?.allowedTools !== undefined) {
-			if (preview.plan.isolation === "worktree") {
-				return {
-					status: "refused",
-					reason: `plan ${preview.name} uses worktree isolation and cannot run under a capability allowlist. Nothing was dispatched`,
-				};
-			}
-			const codeStep = preview.plan.steps.find((step) => step.kind === "code");
-			if (codeStep !== undefined) {
-				return {
-					status: "refused",
-					reason: `plan ${preview.name} step '${codeStep.id}' runs a host command and cannot run under a capability allowlist. Nothing was dispatched`,
-				};
-			}
-		}
+		const ceilingRefusal = fleetPlaybookCeilingRefusal(preview, input.turnConstraints, `plan ${preview.name}`);
+		if (ceilingRefusal !== null) return { status: "refused", reason: ceilingRefusal };
 		// Read before the guard is taken: a throw here would otherwise refuse every later run in this session.
 		const settings = deps.getSettings?.();
 		const workspaceRoot = deps.workspaceRoot();

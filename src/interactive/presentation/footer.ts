@@ -122,6 +122,8 @@ export function createPresentationFooter(scope: PresentationScope) {
 		scope.dropCheck.unref();
 	};
 	unsubscribeTelemetry.push(deps.telemetry.read?.subscribe("health", checkDrops) ?? (() => {}));
+	const foreignSession = (context?: { sessionId?: string | null }): boolean =>
+		Boolean(context?.sessionId && scope.sessionId() && context.sessionId !== scope.sessionId());
 	// A compaction's end is the rail's newest fact until a turn or shell line replaces it.
 	if (typeof deps.bus?.subscribe === "function") {
 		unsubscribeTelemetry.push(
@@ -132,19 +134,17 @@ export function createPresentationFooter(scope: PresentationScope) {
 					requestRender();
 				});
 			}),
-			deps.bus.subscribe("context.activity_changed", () => {
-				harnessFacts.bump();
-				scope.footer?.refresh();
-				requestRender();
-			}),
-			deps.bus.subscribe("compaction.started", () => {
+			deps.bus.subscribe("context.activity_changed", repaintSpend),
+			deps.bus.subscribe("compaction.started", (_payload, context) => {
+				if (foreignSession(context)) return;
 				scope.lastCompactionStop = null;
+				harnessFacts.bump();
 			}),
-			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload) => {
+			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+				if (foreignSession(context)) return;
 				scope.lastCompactionStop =
 					payload?.outcome === "cancelled" || payload?.outcome === "failed" ? payload.outcome : null;
-				scope.footer?.refresh();
-				requestRender();
+				repaintSpend();
 			}),
 		);
 	}

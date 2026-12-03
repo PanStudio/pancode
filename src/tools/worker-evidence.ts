@@ -2,6 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
+import {
+	formatUnrunPackageCheckEntry,
+	unrunPackageCheckCount,
+	unrunPackageChecksOf,
+} from "../core/host-verification.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -266,7 +271,7 @@ function admissionLabels(run: FinishedRun): string[] {
 		labels.push(
 			`validations=claimed:${grounding.claimed} grounded:${grounding.grounded}${
 				grounding.ungrounded.length > 0
-					? ` ${grounding.basis === "no-command-executed" ? "unverifiable" : grounding.basis === "unattributable-status" ? "unattributable" : grounding.basis === "unobserved-lane" ? "unobserved" : "unmatched"}:${grounding.ungrounded
+					? ` ${grounding.basis === "no-command-executed" ? "unverifiable" : grounding.basis === "stale-after-edit" ? "stale" : grounding.basis === "unattributable-status" ? "unattributable" : grounding.basis === "unobserved-lane" ? "unobserved" : "unmatched"}:${grounding.ungrounded
 							.map((name) => JSON.stringify(name))
 							.join(",")}`
 					: ""
@@ -328,10 +333,10 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 			`refused_cause=approval_timeout:${timedOut} (${timedOut === 1 ? "a call waited" : "calls waited"} for approval and no one answered in time)`,
 		);
 	}
-	const hubConfirmBlocked = (run.facts.blockedAttempts ?? []).filter((attempt) => attempt.ruleId === "hub-confirm");
-	if (hubConfirmBlocked.length > 0) {
+	const unrunPkg = unrunPackageChecksOf(run.delivered?.refusedPackageChecks);
+	if (unrunPkg.length > 0) {
 		labels.push(
-			`unrun_package_checks=${hubConfirmBlocked.length} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
+			`unrun_package_checks=${unrunPackageCheckCount(unrunPkg)} (${unrunPkg.map(formatUnrunPackageCheckEntry).join("; ")})`,
 		);
 	}
 	const assessment = run.assessment;
@@ -541,9 +546,14 @@ function reviewVerdictLabel(status: CanonicalTrustStatus, run: FinishedRun | nul
 }
 
 /** How many checks a review's own failing verdict names; undefined when the failure is not a review verdict. */
-export function reviewFindingCount(status: CanonicalTrustStatus, run: FinishedRun): number | undefined {
+export function reviewFindingCount(
+	status: CanonicalTrustStatus,
+	run: FinishedRun,
+	checkerVerdict?: boolean,
+): number | undefined {
 	const entry = status.validationGrounding;
-	if (entry.state !== "failed" || entry.authority.id !== "result-quality") return undefined;
+	if (entry.state !== "failed") return undefined;
+	if (entry.authority.id !== "result-quality" && checkerVerdict !== true) return undefined;
 	const output = run.delivered?.output;
 	const refusedCalls = (run.facts.tools ?? []).reduce((sum, tool) => sum + tool.blocked, 0);
 	return reviewFindings(run.facts.quality?.resultContract?.sourceId, output?.state === "final" ? output.text : null, {
@@ -620,9 +630,11 @@ export function workerTextNonEvidenceNotices(
 					? `non-evidence: this run reported ${named} as passing and executed no command at all. Re-run the check yourself before repeating the claim.`
 					: grounding.basis === "unobserved-lane"
 						? `non-evidence: this run reported ${named} as passing in a tool lane PanCode does not observe. Re-run the check yourself before repeating the claim.`
-						: grounding.basis === "unattributable-status"
-							? `non-evidence: this run reported ${named} as passing, but the command that ran it reported a later command's exit status, not the check's. Re-run the check yourself before repeating the claim.`
-							: `non-evidence: this run reported ${named} as passing through a command the harness cannot identify as that check. Re-run it before repeating the claim.`,
+						: grounding.basis === "stale-after-edit"
+							? `non-evidence: this run reported ${named} as passing, but it passed before an edit${grounding.staleEditedPaths?.length ? ` to ${grounding.staleEditedPaths.join(", ")}` : ""}; rerun it before repeating the claim.`
+							: grounding.basis === "unattributable-status"
+								? `non-evidence: this run reported ${named} as passing, but the command that ran it reported a later command's exit status, not the check's. Re-run the check yourself before repeating the claim.`
+								: `non-evidence: this run reported ${named} as passing through a command the harness cannot identify as that check. Re-run it before repeating the claim.`,
 		);
 	}
 	if (facts.capabilityMismatch !== null) {

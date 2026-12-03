@@ -13,6 +13,7 @@ import type {
 	LedgerKind,
 	LedgerTaskDef,
 } from "../../lib/worker-wire/agentives.js";
+import type { SubmissionRecord } from "./derivation.js";
 
 export type CollectiveStatus = "open" | "settling" | "closed" | "collected" | "told";
 export type TaskState =
@@ -91,6 +92,7 @@ export interface GraphProposalView extends Posted {
 	resolvedBy?: string;
 	reason?: string;
 }
+export type SubmissionView = SubmissionRecord & { at: string; task?: string };
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
@@ -110,6 +112,7 @@ export interface StopView {
 	author: LedgerAuthor;
 	target: string;
 	reason: string;
+	limit?: BodyOf<"stop">["limit"];
 }
 interface DetachedCollectiveView {
 	at: string;
@@ -134,6 +137,7 @@ export interface CollectiveView {
 		reviews: ReviewView[];
 		messages: MessageView[];
 		proposals: GraphProposalView[];
+		submissions: SubmissionView[];
 	};
 	/** The round in progress, one past the last barrier. */
 	round: number;
@@ -212,15 +216,20 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.grants.set(grant.request, { ...grant, entry: id });
 	},
 	stop: (acc, { id, author, body }) => {
-		acc.view.stops.push({ id, author, target: body.target, reason: body.reason });
+		acc.view.stops.push({
+			id,
+			author,
+			target: body.target,
+			reason: body.reason,
+			...(body.limit === undefined ? {} : { limit: body.limit }),
+		});
 		if (body.target === acc.view.id) acc.stopped = true;
 	},
 	"collective.close": (acc, { body: { kind: _, ...close } }) => {
 		acc.view.close ??= close;
 	},
-	"collective.detach": (acc, entry) => {
-		const { kind: _, ...fields } = entry.body;
-		acc.view.detached ??= { at: entry.at, ...fields };
+	"collective.detach": (acc, { at, body: { kind: _, ...fields } }) => {
+		acc.view.detached ??= { at, ...fields };
 	},
 	"collective.collect": (acc, entry) => {
 		if (acc.view.collectedBy === undefined) {
@@ -270,6 +279,16 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		const proposal: GraphProposalView = { ...posted(entry), tasks: entry.body.tasks, status: "pending" };
 		acc.proposals.set(entry.id, proposal);
 		acc.view.board.proposals.push(proposal);
+	},
+	submit: () => undefined,
+	submission: (acc, { id, seq, at, task, body: { kind: _, ...submission } }) => {
+		acc.view.board.submissions.push({
+			id,
+			seq,
+			at,
+			...(task === undefined ? {} : { task }),
+			...submission,
+		});
 	},
 };
 
@@ -405,7 +424,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 			tasks: [],
 			members: [],
 			attempts: [],
-			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [] },
+			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [], submissions: [] },
 			round: 1,
 			barriers: [],
 			verdicts: [],
@@ -544,20 +563,18 @@ function taskState(acc: CollectiveAcc, task: TaskAcc, memo: Map<string, TaskStat
 function deriveTaskState(acc: CollectiveAcc, task: TaskAcc, memo: Map<string, TaskState | null>): TaskState {
 	if (task.cancelled) return "cancelled";
 	if (task.view.skipped !== undefined) return "skipped";
-	const open = task.view.attempts
-		.map((id) => acc.attempts.get(id))
-		.filter((a) => a !== undefined && a.end === undefined);
-	const current = open.filter((attempt) => attempt?.rev === task.view.rev);
-	if (current.some((attempt) => attempt?.joined)) return "running";
+	const attempts = task.view.attempts.flatMap((id) => {
+		const attempt = acc.attempts.get(id);
+		return attempt === undefined ? [] : [attempt];
+	});
+	const open = attempts.filter((attempt) => attempt.end === undefined);
+	const current = open.filter((attempt) => attempt.rev === task.view.rev);
+	if (current.some((attempt) => attempt.joined)) return "running";
 	if (current.length > 0) return "assigned";
 	if (task.settled !== null && task.settled.rev === task.view.rev) return task.settled.passed ? "done" : "failed";
 	if (open.length > 0) return "superseded";
-	if (verdictSettles(acc)) {
-		const hasEndedOnRev = task.view.attempts.some((id) => {
-			const attempt = acc.attempts.get(id);
-			return attempt !== undefined && attempt.rev === task.view.rev && attempt.end !== undefined;
-		});
-		if (hasEndedOnRev) return "pending";
+	if (verdictSettles(acc) && attempts.some((attempt) => attempt.rev === task.view.rev && attempt.end !== undefined)) {
+		return "pending";
 	}
 	const ready = task.view.def.dependsOn.every((dep) => {
 		const upstream = acc.tasks.get(dep);

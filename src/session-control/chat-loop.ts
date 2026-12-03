@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SandboxAvailability } from "../core/sandbox/types.js";
+import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { SealedCompletion } from "../tools/finish.js";
@@ -387,6 +388,8 @@ export interface ChatCancelOptions {
 	 * request. An extension write aborted mid-call can be left half applied (F-C16).
 	 */
 	atToolBoundary?: boolean;
+	/** Typed harness abort reason stamped on the closing record and `agent_end` (items 238, 247). */
+	abortReason?: AutonomyBoundaryAbortReason;
 }
 
 export interface SideQuestionOptions {

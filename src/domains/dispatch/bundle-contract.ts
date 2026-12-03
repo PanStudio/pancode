@@ -65,6 +65,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		maxWorkers: () => rt.capacity.configuredGlobalCapacity(getEffectiveSettings()),
 		protectedArtifactState: () => getProtectedArtifactState(),
 		landKeptTask: rt.grants.landKeptTask,
+		discardKeptTasks: rt.grants.discardKeptTasks,
 		dispatch: rt.drain.dispatch,
 		dispatchBatch: (reqs, preparation) =>
 			dispatchBatch({ contract, dispatch: rt.drain.dispatch, getEffectiveSettings }, reqs, preparation),
