@@ -203,6 +203,8 @@ export interface WorkerAttestation {
 	/** Process-group leader id, or null where the platform has no groups. */
 	processGroupId: number | null;
 	host: string;
+	/** Salted 16-hex-char machine-id fingerprint when observable on the worker host. */
+	machine?: string;
 	settingsFingerprint: string;
 	/** Worker-computed digest of the specification document it received. */
 	specDigest: string;
@@ -780,9 +782,14 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 		return { ok: false, reason: "announce processGroupId must be a finite number or null" };
 	}
 	for (const key of ["host", "runtimeId", "connectionId", "wireModelId"] as const) {
-		if (typeof record[key] !== "string" || (record[key] as string).length === 0) {
+		if (typeof record[key] !== "string" || (record[key] as string).trim().length === 0) {
 			return { ok: false, reason: `announce ${key} must be a non-empty string` };
 		}
+	}
+	const host = (record.host as string).trim().slice(0, 256);
+	const rawMachine = record.machine;
+	if (rawMachine !== undefined && (typeof rawMachine !== "string" || !/^[0-9a-f]{16}$/u.test(rawMachine))) {
+		return { ok: false, reason: "announce machine must be a 16-char lowercase hex fingerprint" };
 	}
 	for (const key of ["settingsFingerprint", "specDigest", "endpointIdentityHash", "toolSignature"] as const) {
 		if (typeof record[key] !== "string" || !HEX_64.test(record[key] as string)) {
@@ -804,7 +811,8 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 			specVersion,
 			pid,
 			processGroupId: typeof rawPgid === "number" ? rawPgid : null,
-			host: record.host as string,
+			host,
+			...(rawMachine !== undefined ? { machine: rawMachine } : {}),
 			settingsFingerprint: record.settingsFingerprint as string,
 			specDigest: record.specDigest as string,
 			runtimeId: record.runtimeId as string,

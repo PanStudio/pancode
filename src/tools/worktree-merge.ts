@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { attributeCommitMessage } from "../core/commit-attribution.js";
-import { autonomousLandAuthorship } from "../core/git-commit-attribution.js";
+import { gitCommitAttributionEnabled, landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity } from "./worktree-commit.js";
@@ -20,12 +19,9 @@ export function mergeWorktreeBranch(
 	let targetCommit: string | undefined;
 	let mergeHeadPath: string | undefined;
 	// Conflict-path reporting parses Git diagnostics, so merge subprocesses need a stable locale.
-	const authorship = autonomousLandAuthorship(root);
+	const { authorship, message: attributed } = landCommitAttribution(root, message ?? `Merge branch '${branch}'`);
 	const mergeEnv = { ...withoutRepositoryEnv(), ...authorship?.env, LC_ALL: "C", LANGUAGE: "" };
-	const mergeMessage =
-		authorship === null
-			? message
-			: attributeCommitMessage(message ?? `Merge branch '${branch}'`, {}, true, { pancodeAuthorFor: authorship.human });
+	const mergeMessage = gitCommitAttributionEnabled() ? attributed : message;
 	try {
 		targetCommit = git(root, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`]);
 		const gitDir = git(root, ["rev-parse", "--absolute-git-dir"]);

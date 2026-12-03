@@ -328,7 +328,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				: sister.rules === null
 					? { code: "sister_handbook_pending" as const, message: sisterRepositoryPendingNotice(sister) }
 					: { code: "sister_handbook_untrusted" as const, message: sisterRepositoryNotice(sister.rules) };
-		if (sister !== null && sisterNotice?.message) {
+		if (!readOnly && sister !== null && sisterNotice?.message) {
 			const turnKey = telemetryContext()?.turnId ?? req.reservation?.ownerId ?? req.ownerSessionId ?? null;
 			const noticeKey = turnKey === null ? null : `${turnKey}\0${sister.root}\0${sisterNotice.code}`;
 			if (noticeKey === null || !emittedSisterNotices.has(noticeKey)) {

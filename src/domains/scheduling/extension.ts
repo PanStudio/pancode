@@ -69,6 +69,9 @@ export function createSchedulingBundle(
 	});
 	const fleet = createFleetRegistry(() => config.get().fleet?.nodes ?? [], {
 		localCapacity: () => localCapacity.resolve(config.get().fleet.concurrency),
+		onStateChange: (change) => {
+			telemetryHub().emit("node.state_changed", change);
+		},
 	});
 	const unsubscribes: Array<() => void> = [];
 

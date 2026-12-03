@@ -182,6 +182,10 @@ export interface RunNodeIdentity {
 	id: string;
 	kind: "local" | "ssh";
 	host?: string;
+	/** Hostname the worker process itself attested in its announce frame (display only). */
+	attestedHost?: string;
+	/** True when an SSH worker's attested machine fingerprint disagreed with the node's preflight record. */
+	hostMismatch?: boolean;
 }
 
 /**
@@ -888,8 +892,8 @@ export function callLevelUpstreamResponses(
  * `message_end`); `state: "partial"` means mid-stream text from a message that
  * never completed (abort, stall, kill) and must never be presented as final.
  * `bytes` is the UTF-8 length of the full captured text before the run's
- * capture bound (WORKER_OUTPUT_MAX_BYTES, or the larger bound a mutation-report
- * contract's summary allowance implies); `truncated` records that the bound
+ * capture bound (WORKER_OUTPUT_MAX_BYTES, or the larger bound the run's result
+ * contract implies via resultContractOutputBytes); `truncated` records that the bound
  * clipped `text`, so truncation is always explicit. Absent when no assistant text was
  * captured. Covered by the receipt integrity digest like every other field.
  */

@@ -84,15 +84,17 @@ export function withResultSummaryAllowance(contract: ResultContract, maxSummaryB
  */
 export function resultContractOutputBytes(contract: ResultContract | null | undefined): number | null {
 	if (contract === null || contract === undefined) return null;
+	if (contract.kind === "mutation-report") {
+		return (
+			2 * resultSummaryMaxBytes(contract) + 2 * RESULT_COMMIT_MESSAGE_MAX_BYTES + RESULT_OUTPUT_ENVELOPE_HEADROOM_BYTES
+		);
+	}
 	if (
 		contract.kind === "review-verdict" ||
 		contract.kind === "verifier-report" ||
-		(contract.kind !== "mutation-report" && (INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(contract.kind))
+		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(contract.kind)
 	) {
 		return STRUCTURED_HELPER_RESULT_MAX_BYTES;
 	}
-	if (contract.kind !== "mutation-report") return null;
-	return (
-		2 * resultSummaryMaxBytes(contract) + 2 * RESULT_COMMIT_MESSAGE_MAX_BYTES + RESULT_OUTPUT_ENVELOPE_HEADROOM_BYTES
-	);
+	return null;
 }

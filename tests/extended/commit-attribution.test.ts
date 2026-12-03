@@ -590,13 +590,26 @@ process.stdout.write(JSON.stringify(seam(process.env, { cwd: process.env.REPO, e
 		});
 	});
 
-	it("lands a worker's worktree as PanCode with the human co-author, unless attribution is off", async () => {
+	it("lands a worker's worktree as the human with PanCode trailers interactively, and as PanCode autonomously", async () => {
 		await withRepo((repo, git) => {
 			git(["commit", "-q", "--allow-empty", "-m", "init"]);
 			writeFileSync(join(repo, "a.txt"), "a\n");
 			commitWorktreePath(repo, "pancode", "task: a", { authoredPaths: null });
-			strictEqual(git(["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), `${PanCode}|${HUMAN}`);
-			strictEqual(git(["log", "-1", "--format=%B"]), `task: a\n\nCo-authored-by: ${HUMAN}\n\n`);
+			strictEqual(git(["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), `${HUMAN}|${HUMAN}`);
+			strictEqual(
+				git(["log", "-1", "--format=%B"]),
+				`task: a\n\n${PANCODE_COMMIT_TRAILERS.assisted}\n${PANCODE_COMMIT_TRAILERS.coAuthored}\n\n`,
+			);
+
+			const release = enterAutonomousCommitScope();
+			try {
+				writeFileSync(join(repo, "auto.txt"), "auto\n");
+				commitWorktreePath(repo, "pancode", "task: auto", { authoredPaths: null });
+				strictEqual(git(["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(), `${PanCode}|${HUMAN}`);
+				strictEqual(git(["log", "-1", "--format=%B"]), `task: auto\n\nCo-authored-by: ${HUMAN}\n\n`);
+			} finally {
+				release();
+			}
 
 			setGitCommitAttributionEnabled(false);
 			writeFileSync(join(repo, "b.txt"), "b\n");

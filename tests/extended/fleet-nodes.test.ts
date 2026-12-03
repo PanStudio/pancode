@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { match, ok, strictEqual, throws } from "node:assert/strict";
+import { doesNotMatch, match, ok, strictEqual, throws } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { readSettings, updateSettings } from "../../src/core/config.js";
+import { machineFingerprintFromRaw } from "../../src/core/machine-id.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
+import { telemetryHub } from "../../src/core/telemetry/hub.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { resolveAttestedNode } from "../../src/domains/dispatch/attempt-spawn.js";
 import { setupFleetNode } from "../../src/domains/dispatch/fleet-node-setup.js";
 import {
 	addFleetNode,
@@ -18,12 +22,29 @@ import {
 } from "../../src/domains/dispatch/fleet-nodes.js";
 import { sameFleetBuild } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import { defaultRoutingIntent } from "../../src/domains/dispatch/routing-intent.js";
+import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
+import { approvedIdentityForSpec } from "../../src/domains/dispatch/worker-protocol.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
+import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
+import { readSettledRun } from "../../src/domains/telemetry/index.js";
+import { createProcessJournal } from "../../src/domains/telemetry/process-journal.js";
+import { planRoute, planScope, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
+import {
+	CONTROL_FRAME_PREFIX,
+	parseControlFrame,
+	WORKER_PROTOCOL_VERSION,
+	type WorkerAttestation,
+} from "../../src/lib/worker-wire/protocol.js";
 import {
 	WORKER_SPEC_HOOKLESS_VERSION,
 	WORKER_SPEC_VERSION,
 	WORKER_SPEC_VERSIONS,
 } from "../../src/lib/worker-wire/spec-contract.js";
+import { dispatchDetails, formatDispatchOutput } from "../../src/tools/dispatch-output.js";
+import { makeDispatchBundle, observedReadEvents } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, newScratchPancodeHome } from "../harness/scratch-env.js";
 
 describe("fleet node management", () => {
@@ -268,5 +289,260 @@ describe("fleet node management", () => {
 			),
 		);
 		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
+	});
+
+	it("derives offline readiness from node.state_changed and clears it across processes on every channel success", async () => {
+		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
+		const ssh = join(scratch, "ssh");
+		writeFileSync(
+			ssh,
+			`#!/bin/sh\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
+		);
+		chmodSync(ssh, 0o755);
+		await testFleetNode("ws", scratch, { sshBinary: ssh, connections: [], verifyProject: false, record: true });
+
+		const pj = createProcessJournal(pancodeStateDir(), () => {});
+		try {
+			const emit = (change: { nodeId: string; state: "online" | "offline"; reason: string | null }) => {
+				telemetryHub().emit("node.state_changed", change);
+			};
+			const nodes = () => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }];
+			const processA = createFleetRegistry(nodes, { onStateChange: emit });
+			const processB = createFleetRegistry(nodes, { onStateChange: emit });
+
+			// B succeeds first, then A records 2 failures (offline), then B succeeds again -> clears offline.
+			processB.recordChannelSuccess("ws");
+			processA.recordChannelFailure("ws", "ssh_link");
+			processA.recordChannelFailure("ws", "ssh_link");
+			await pj.flush();
+			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "offline");
+
+			processB.recordChannelSuccess("ws");
+			await pj.flush();
+			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "ready for this project");
+		} finally {
+			await pj.close(0);
+		}
+	});
+
+	it("clamps overlong hosts at parse and settle and checks machine-id fingerprints on SSH nodes only", () => {
+		const recordedFp = machineFingerprintFromRaw("0123456789abcdef0123456789abcdef");
+		ok(recordedFp !== null);
+		const local = { id: "local", kind: "local" as const };
+		strictEqual(
+			resolveAttestedNode(local, { host: "laptop", machine: "fedcba9876543210" }, () => recordedFp),
+			local,
+		);
+		strictEqual(
+			resolveAttestedNode(
+				{ id: "ws", kind: "ssh", host: "ws-ts" },
+				{ host: "ubuntu", machine: recordedFp },
+				() => recordedFp,
+			).hostMismatch,
+			undefined,
+		);
+		strictEqual(
+			resolveAttestedNode(
+				{ id: "ws", kind: "ssh", host: "ws-ts" },
+				{ host: "ubuntu", machine: "fedcba9876543210" },
+				() => recordedFp,
+			).hostMismatch,
+			true,
+		);
+
+		const settled = settleUnfinishedRun(
+			{ ...fixtureEnvelope("clamp-1"), node: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "ws-box" } },
+			{
+				terminal: { terminalReason: "completed" },
+				outcome: "succeeded",
+				detail: "ok",
+				endedAt: new Date().toISOString(),
+				processExitCode: 0,
+			},
+		);
+		strictEqual(settled.facts.node?.host?.length, 256);
+
+		const unknown = { known: false as const };
+		const longHostFrame = parseControlFrame(
+			`${CONTROL_FRAME_PREFIX}${JSON.stringify({
+				kind: "announce",
+				attestation: {
+					protocolVersion: WORKER_PROTOCOL_VERSION,
+					specVersion: WORKER_SPEC_VERSION,
+					pid: 123,
+					processGroupId: 123,
+					host: "x".repeat(400),
+					machine: "fedcba9876543210",
+					settingsFingerprint: "0".repeat(64),
+					specDigest: "1".repeat(64),
+					runtimeId: "r",
+					connectionId: "c",
+					endpointIdentityHash: "2".repeat(64),
+					wireModelId: "m",
+					toolSignature: "3".repeat(64),
+					resources: {
+						labels: [],
+						cpuCount: unknown,
+						totalMemoryBytes: unknown,
+						freeMemoryBytes: unknown,
+						gpuCount: unknown,
+						vramBytes: unknown,
+						residentModels: unknown,
+					},
+				},
+			})}`,
+		);
+		ok(longHostFrame.ok && longHostFrame.value.kind === "announce");
+		strictEqual(longHostFrame.value.attestation.host.length, 256);
+		strictEqual(longHostFrame.value.attestation.machine, "fedcba9876543210");
+	});
+
+	it("persists attested host and boolean machine-id mismatch through onAnnounce dispatch wiring", async () => {
+		const project = join(scratch, "repo");
+		mkdirSync(project, { recursive: true });
+		writeFileSync(join(project, "a.txt"), "ok\n");
+		for (const args of [
+			["init", "-q", "-b", "main"],
+			["add", "a.txt"],
+			["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+		])
+			spawnSync("git", args, { cwd: project });
+		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
+		const ssh = join(scratch, "ssh");
+		writeFileSync(
+			ssh,
+			`#!/bin/sh\ncase "$*" in *pancode-preflight*) printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok' 'machine=0123456789abcdef0123456789abcdef'; exit 0;; esac\nwhile [ "$#" -gt 1 ]; do shift; done\nexec /bin/sh -c "$1"\n`,
+		);
+		chmodSync(ssh, 0o755);
+		const originalPath = process.env.PATH;
+		process.env.PATH = `${scratch}:${originalPath}`;
+		try {
+			await testFleetNode("ws", project, { sshBinary: ssh, connections: [], verifyProject: true, record: true });
+			const unknown = { known: false as const };
+			const wsNode = { id: "ws", kind: "ssh" as const, host: "ws-ts" };
+			const wsSandbox = {
+				available: true,
+				backend: "bwrap" as const,
+				executable: "/usr/bin/bwrap",
+				reason: null,
+				network: null,
+			};
+			const bundle = makeDispatchBundle(dispatchStubContext({ settings: readSettings() }), {
+				previewNode: () => ({ node: wsNode, sandbox: wsSandbox }),
+				resolveNode: () => ({
+					node: wsNode,
+					sandbox: wsSandbox,
+					spawn: (spec, opts) => {
+						opts?.onAnnounce?.({
+							...approvedIdentityForSpec(spec),
+							protocolVersion: WORKER_PROTOCOL_VERSION,
+							pid: 4242,
+							processGroupId: 4242,
+							host: "wrong-box",
+							machine: "fedcba9876543210",
+							resources: {
+								labels: [],
+								cpuCount: unknown,
+								totalMemoryBytes: unknown,
+								freeMemoryBytes: unknown,
+								gpuCount: unknown,
+								vramBytes: unknown,
+								residentModels: unknown,
+							},
+						} as WorkerAttestation);
+						return {
+							pid: 4242,
+							heartbeatAt: { current: Date.now(), monotonic: 0 },
+							promise: Promise.resolve({ exitCode: 0, signal: null }),
+							abort: () => {},
+							events: (async function* () {
+								yield* observedReadEvents();
+								yield {
+									type: "message_end",
+									message: {
+										role: "assistant",
+										stopReason: "stop",
+										content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
+									},
+								};
+							})(),
+						};
+					},
+				}),
+			});
+			await bundle.extension.start();
+			try {
+				const run = await bundle.contract.dispatch({
+					agentId: "scout",
+					task: "check",
+					cwd: project,
+					executionRole: "explorer",
+					requestOrigin: "internal",
+					resultContractOverride: { kind: "provenance-report" },
+				});
+				const receipt = await run.finalPromise;
+				strictEqual(receipt.node?.attestedHost, "wrong-box");
+				strictEqual(receipt.node?.hostMismatch, true);
+				const settled = readSettledRun(pancodeStateDir(), run.runId);
+				strictEqual(settled?.settled.node?.attestedHost, "wrong-box");
+				strictEqual(settled?.settled.node?.hostMismatch, true);
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		} finally {
+			process.env.PATH = originalPath;
+		}
+	});
+
+	it("omits node suffix for local dispatch output, names attested/configured host for SSH, and avoids duplicate card host", () => {
+		const summary = { count: 0, types: [], lastAssistantText: "done", terminalAttemptRunId: "r1" };
+		const localEnv = { ...fixtureEnvelope("r-local"), node: { id: "local", kind: "local" as const } };
+		const localReceipt = {
+			...fixtureReceiptDraft(localEnv),
+			routingIntent: defaultRoutingIntent({}),
+			digest: "0".repeat(64),
+			node: localEnv.node,
+		};
+		const localOut = formatDispatchOutput("parallel", [{ receipt: localReceipt, summary, readOnly: true }], 10_000);
+		doesNotMatch(localOut, /\bnode=/);
+
+		const reroutes = [{ attempt: 1, fromNode: "ws", toNode: "backup", reason: "node-channel" }];
+		const sshNode = {
+			id: "backup",
+			kind: "ssh" as const,
+			host: "backup-ts",
+			attestedHost: "workstation",
+			hostMismatch: true,
+		};
+		const sshReceipt = { ...localReceipt, runId: "r-ssh", node: sshNode, reroutes };
+		const sshOut = formatDispatchOutput("parallel", [{ receipt: sshReceipt, summary, readOnly: true }], 10_000);
+		match(sshOut, /node=backup\(attested=workstation\)/);
+		match(sshOut, /node_mismatch="attested machine differs from preflight record"/);
+		match(sshOut, /rerouted=ws->backup/);
+		const details = dispatchDetails(
+			{ dispatch: { getRun: () => null }, getAgentSpecs: () => [] } as unknown as Parameters<typeof dispatchDetails>[0],
+			"parallel",
+			[{ receipt: sshReceipt, summary, readOnly: true }],
+		);
+		const detailRuns = details.runs as Array<{
+			node?: { attestedHost?: string };
+			reroutes?: Array<{ fromNode: string }>;
+		}>;
+		strictEqual(detailRuns[0]?.node?.attestedHost, "workstation");
+		strictEqual(detailRuns[0]?.reroutes?.[0]?.fromNode, "ws");
+
+		const plan = readDispatchPlan(
+			[
+				"dispatch plan: topology=parallel tasks=2",
+				'  1. role=task#1 agent=coder connection=copilot model=claude-haiku-5.5 node=ws kind=ssh host=ws-ts task_preview="a"',
+				"    writes: workspace",
+				'  2. role=task#2 agent=coder connection=copilot model=claude-haiku-5.5 node=dragon-ts kind=ssh host=dragon-ts task_preview="b"',
+				"    writes: workspace",
+			].join("\n"),
+		);
+		ok(plan !== null && plan.members[0] !== undefined && plan.members[1] !== undefined);
+		match(planRoute(plan.members[0]), /node ws \(ws-ts\)/);
+		match(planRoute(plan.members[1]), /node dragon-ts$/);
+		match(planScope(plan, scratch).text, /2 routes/);
 	});
 });
