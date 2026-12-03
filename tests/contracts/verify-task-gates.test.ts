@@ -213,7 +213,7 @@ describe("verifier task gates", () => {
 		const root = enter({});
 		const home = homedir();
 		const rank = { allow: 0, ask: 1, block: 2 } as const;
-		const yoloScope = { scratchRoots: [], scriptSandbox: "unsandboxed" as const };
+		const yoloScope = { scratchRoots: [] };
 		for (const command of [
 			"unlink .git/index",
 			`tee ${home}/.bashrc`,
