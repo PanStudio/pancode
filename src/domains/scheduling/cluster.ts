@@ -90,12 +90,21 @@ interface NodeRuntimeState {
 	lastSeenMs: number | null;
 }
 
+export interface FleetNodeStateChange {
+	nodeId: string;
+	state: FleetNodeState;
+	previousState: FleetNodeState;
+	reason: string | null;
+}
+
 export interface FleetRegistryOptions {
 	now?: () => number;
 	/** Display-only limit for the implicit local node and what bound it. */
 	localCapacity?: () => LocalCapacity;
 	/** Durable lease-derived usage; never a process-local counter. */
 	activeWorkers?: (nodeId: string) => number;
+	/** Invoked when a node transitions between online and offline. */
+	onStateChange?: (change: FleetNodeStateChange) => void;
 }
 
 function freshState(): NodeRuntimeState {
@@ -180,6 +189,12 @@ export function createFleetRegistry(
 			if (state.state === "online" && state.consecutiveFailures >= NODE_DEATH_FAILURE_THRESHOLD) {
 				state.state = "offline";
 				state.stateReason = `classified dead after ${state.consecutiveFailures} consecutive channel failures (${reason})`;
+				options?.onStateChange?.({
+					nodeId: id,
+					state: "offline",
+					previousState: "online",
+					reason: state.stateReason,
+				});
 			}
 			return state.state;
 		},
@@ -200,6 +215,12 @@ export function createFleetRegistry(
 				// A node that just completed a run over its channel is alive again.
 				state.state = "online";
 				state.stateReason = null;
+				options?.onStateChange?.({
+					nodeId: id,
+					state: "online",
+					previousState: "offline",
+					reason: null,
+				});
 			}
 		},
 	};

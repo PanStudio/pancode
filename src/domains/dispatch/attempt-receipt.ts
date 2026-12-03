@@ -153,7 +153,14 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			identity,
-			node: placement?.node ?? LOCAL_RUN_NODE,
+			node:
+				attempt.attestedNode !== undefined
+					? {
+							...(placement?.node ?? LOCAL_RUN_NODE),
+							attestedHost: attempt.attestedNode.host,
+							...(attempt.attestedNode.mismatch !== undefined ? { hostMismatch: attempt.attestedNode.mismatch } : {}),
+						}
+					: (placement?.node ?? LOCAL_RUN_NODE),
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle, steering),
 			projectContext: lifecycle.projectContext,

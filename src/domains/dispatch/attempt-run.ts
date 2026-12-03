@@ -170,12 +170,21 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			for (const post of heldLedgerPosts.splice(0)) post.answer(admitLedgerPost(post.proposal, post.flow));
 		}
 		identity = detectRunIdentity();
+		const initialNode = placement?.node ?? LOCAL_RUN_NODE;
+		const resolvedNode =
+			attempt.attestedNode !== undefined
+				? {
+						...initialNode,
+						attestedHost: attempt.attestedNode.host,
+						...(attempt.attestedNode.mismatch !== undefined ? { hostMismatch: attempt.attestedNode.mismatch } : {}),
+					}
+				: initialNode;
 		runRegistryRef.update(envelope.id, {
 			status: "running",
 			pid: worker.pid,
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			identity,
-			node: placement?.node ?? LOCAL_RUN_NODE,
+			node: resolvedNode,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle),
 			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),

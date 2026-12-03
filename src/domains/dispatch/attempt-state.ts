@@ -75,6 +75,8 @@ export interface NativeAttemptState {
 	/** Set by the ledger binding for a seated member: its steers go on record as directives (R2). */
 	directives?: DirectiveRecorder;
 	answerHook: ((frame: WorkerHookResultFrame) => boolean) | undefined;
+	/** Resolved node identity updated once the worker attests its own hostname. */
+	attestedNode?: { host: string; mismatch?: string };
 	checkoutBaseline: CheckoutSnapshot | null;
 	worker: SpawnedWorker;
 	heldFollower: boolean;

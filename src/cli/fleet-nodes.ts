@@ -2,7 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { FleetNodeSettings } from "../core/defaults.js";
-import { addFleetNode, inspectFleetNodes, removeFleetNode, testFleetNode } from "../domains/dispatch/fleet-nodes.js";
+import {
+	activeNodeWorkers,
+	addFleetNode,
+	inspectFleetNodes,
+	removeFleetNode,
+	testFleetNode,
+} from "../domains/dispatch/fleet-nodes.js";
 import { type FleetPreflightRecord, fleetNodeSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
 
 const HELP = `pancode fleet nodes <command>
@@ -137,11 +143,15 @@ export async function runFleetNodes(args: ReadonlyArray<string>): Promise<number
 			const nodes = inspectFleetNodes();
 			if (parsed.flags.has("--json")) process.stdout.write(`${JSON.stringify({ nodes }, null, 2)}\n`);
 			else {
-				process.stdout.write("local  implicit local worker node\n");
+				const localActive = activeNodeWorkers("local");
+				process.stdout.write(`local  implicit local worker node  active=${localActive}\n`);
 				for (const item of nodes) {
 					const age = item.ageMs === null ? "never" : `${Math.floor(item.ageMs / 60_000)}m ago`;
+					const seenMs = item.lastSeenAt !== null ? Date.now() - Date.parse(item.lastSeenAt) : null;
+					const lastSeen =
+						seenMs !== null && Number.isFinite(seenMs) ? `${Math.max(0, Math.floor(seenMs / 60_000))}m ago` : "never";
 					process.stdout.write(
-						`${item.node.id}  ${item.node.host}  ${item.readiness}  checked ${age}  maxWorkers=${item.node.maxWorkers}  labels=${item.node.labels?.join(",") || "none"}\n`,
+						`${item.node.id}  ${item.node.host}  ${item.readiness}  active=${item.activeWorkers}/${item.node.maxWorkers}  lastSeen=${lastSeen}  checked ${age}  labels=${item.node.labels?.join(",") || "none"}\n`,
 					);
 					if (item.reason) process.stdout.write(`  ${item.reason}\n`);
 				}

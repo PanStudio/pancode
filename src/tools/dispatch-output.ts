@@ -574,12 +574,21 @@ export function formatDispatchOutput(
 				: form === "compact"
 					? compactAnswer(answerText, receipt.runId, perRunOutputBytes)
 					: truncateUtf8(answerText, perRunOutputBytes, TRUNCATION_MARKER);
+		const nodeLabel = receipt.node
+			? receipt.node.kind === "ssh"
+				? `${receipt.node.id}(${receipt.node.attestedHost ?? receipt.node.host ?? "ssh"})`
+				: receipt.node.id
+			: null;
+		const nodeSuffix =
+			nodeLabel !== null
+				? ` node=${nodeLabel}${receipt.node?.hostMismatch ? ` host_mismatch=${JSON.stringify(receipt.node.hostMismatch)}` : ""}${receipt.reroutes && receipt.reroutes.length > 0 ? ` rerouted=${receipt.reroutes.map((hop) => `${hop.fromNode}->${hop.toNode}`).join(",")}` : ""}`
+				: "";
 		return {
 			runId: receipt.runId,
 			outcome,
 			answered: answerText.length > 0,
 			lines: [
-				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
+				`- ${stepLabel}${receipt.runId} agent=${receipt.agentId} exit=${receipt.exitCode} connection=${receipt.connectionId} model=${receipt.wireModelId}${nodeSuffix} tokens=${renderFactField(receipt.spend.totalTokens)}${evidenceSuffix}${outcomeSuffix}${noteSuffix}${failure}${provenance}${routingSuffix}${placementSuffix}${uncommittedSuffix}${run.recording ? ` recording_manifest=${JSON.stringify(run.recording.manifestPath)}` : ""}`,
 				`  ${workerTextLabel(trustStatus, view)}`,
 				...output.split("\n").map((line) => `  ${line}`),
 				...workerTextNonEvidenceNotices(view, trustStatus, answerText).map((notice) => `  ${notice}`),
@@ -768,6 +777,8 @@ export function dispatchDetails(
 				runId: receipt.runId,
 				agentId: receipt.agentId,
 				exitCode: receipt.exitCode,
+				...(receipt.node !== undefined ? { node: receipt.node } : {}),
+				...(receipt.reroutes !== undefined && receipt.reroutes.length > 0 ? { reroutes: receipt.reroutes } : {}),
 				...(recording !== undefined ? { recording } : {}),
 				eventCount: summary.count,
 				verification: receipt.verification,

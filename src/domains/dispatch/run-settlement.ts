@@ -164,7 +164,24 @@ function routeWarningsOf(run: Pick<RunResultDraft, "runtimeResolution">): Pick<R
 }
 
 function nodeOf(run: Pick<RunEnvelope, "node">): RunSettled["node"] {
-	return run.node ? { id: run.node.id, kind: run.node.kind } : null;
+	if (!run.node) return null;
+	return {
+		id: run.node.id,
+		kind: run.node.kind,
+		...(run.node.host !== undefined ? { host: run.node.host } : {}),
+		...(run.node.attestedHost !== undefined ? { attestedHost: run.node.attestedHost } : {}),
+		...(run.node.hostMismatch !== undefined ? { hostMismatch: run.node.hostMismatch } : {}),
+	};
+}
+
+function reroutesOf(run: Pick<RunEnvelope, "reroutes">): RunSettled["reroutes"] {
+	if (!run.reroutes || run.reroutes.length === 0) return undefined;
+	return run.reroutes.slice(0, 32).map((entry) => ({
+		attempt: entry.attempt,
+		fromNode: entry.fromNode,
+		toNode: entry.toNode,
+		reason: entry.reason.slice(0, 256),
+	}));
 }
 
 function identityOf(run: Pick<RunEnvelope, "identity">): RunSettled["identity"] {
@@ -344,6 +361,7 @@ export function settleFinishedRun(
 	if (input.askedByTool === undefined)
 		for (const attempt of receipt.safety?.permissionRequestedAttempts ?? [])
 			asked.set(attempt.tool, (asked.get(attempt.tool) ?? 0) + 1);
+	const reroutes = reroutesOf(receipt);
 	return redactedSettlement({
 		facts: {
 			version: 1,
@@ -353,6 +371,7 @@ export function settleFinishedRun(
 			identity: identityOf(receipt),
 			route: routeOf(receipt),
 			node: nodeOf(receipt),
+			...(reroutes !== undefined ? { reroutes } : {}),
 			routeDecision: routeDecisionOf(receipt.routeDecision),
 			attempt: receipt.lineage?.attempt ?? 0,
 			phaseTiming: input.phaseTiming ?? UNMARKED_PHASES,
@@ -561,6 +580,7 @@ export function settleUnfinishedRun(
 		usage?: RunCallUsage;
 	},
 ): RunSettlement {
+	const reroutes = reroutesOf(run);
 	return redactedSettlement({
 		assessment: runAssessmentContext(run),
 		facts: {
@@ -571,6 +591,7 @@ export function settleUnfinishedRun(
 			identity: identityOf(run),
 			route: routeOf(run),
 			node: nodeOf(run),
+			...(reroutes !== undefined ? { reroutes } : {}),
 			routeDecision: null,
 			attempt: run.lineage?.attempt ?? 0,
 			phaseTiming: deriveEnvelopePhaseDurations(run, input.endedAt),

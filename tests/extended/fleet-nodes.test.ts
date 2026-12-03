@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { shellQuote } from "../../src/core/shell-quote.js";
+import { validPayload } from "../../src/core/telemetry/events.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
+import { mergeAttestedNodeHost } from "../../src/domains/dispatch/attempt-spawn.js";
 import { setupFleetNode } from "../../src/domains/dispatch/fleet-node-setup.js";
 import {
 	addFleetNode,
@@ -18,12 +21,21 @@ import {
 } from "../../src/domains/dispatch/fleet-nodes.js";
 import { sameFleetBuild } from "../../src/domains/dispatch/fleet-preflight.js";
 import { verifyFleetProject } from "../../src/domains/dispatch/fleet-project-verification.js";
+import { defaultRoutingIntent } from "../../src/domains/dispatch/routing-intent.js";
+import { settleUnfinishedRun } from "../../src/domains/dispatch/run-settlement.js";
+import { openRunTelemetry } from "../../src/domains/dispatch/run-telemetry.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
+import { createFleetRegistry, type FleetNodeStateChange } from "../../src/domains/scheduling/cluster.js";
+import { readSettledRun, telemetryRunDirectory } from "../../src/domains/telemetry/index.js";
+import { planRoute, planScope, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
 import {
 	WORKER_SPEC_HOOKLESS_VERSION,
 	WORKER_SPEC_VERSION,
 	WORKER_SPEC_VERSIONS,
 } from "../../src/lib/worker-wire/spec-contract.js";
+import { dispatchDetails, formatDispatchOutput } from "../../src/tools/dispatch-output.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { clearScratchPancodeHome, newScratchPancodeHome } from "../harness/scratch-env.js";
 
 describe("fleet node management", () => {
@@ -268,5 +280,132 @@ describe("fleet node management", () => {
 			),
 		);
 		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
+	});
+
+	it("exposes attested node host, reroutes, approval card node, node telemetry events and offline readiness", async () => {
+		// 5a: attested host persisted and loopback mismatch flagged on SSH nodes (aliases stay unflagged).
+		const okAlias = mergeAttestedNodeHost({ id: "ws", kind: "ssh", host: "ws-ts" }, "workstation", "laptop");
+		strictEqual(okAlias.attestedHost, "workstation");
+		strictEqual(okAlias.hostMismatch, undefined);
+		const loopbackMismatch = mergeAttestedNodeHost({ id: "ws", kind: "ssh", host: "ws.invalid" }, "laptop", "laptop");
+		strictEqual(loopbackMismatch.attestedHost, "laptop");
+		match(loopbackMismatch.hostMismatch ?? "", /attested local host 'laptop'/);
+
+		// 5b + 5c: run.settled keeps host/attestedHost/reroutes; dispatch tool output and details surface them.
+		const reroutes = [{ attempt: 1, fromNode: "ws", toNode: "local", reason: "node-channel" }];
+		const envRow = { ...fixtureEnvelope("node-vis-1"), node: okAlias, reroutes };
+		const settled = settleUnfinishedRun(envRow, {
+			terminal: { terminalReason: "completed" },
+			outcome: "succeeded",
+			detail: "ok",
+			endedAt: new Date().toISOString(),
+			processExitCode: 0,
+		});
+		strictEqual(settled.facts.node?.host, "ws-ts");
+		strictEqual(settled.facts.node?.attestedHost, "workstation");
+		strictEqual(settled.facts.reroutes?.length, 1);
+		const journal = await openRunTelemetry(
+			{ sessionId: null, runId: envRow.id, agent: { role: "worker", id: envRow.id } },
+			telemetryRunDirectory(pancodeStateDir(), envRow.id),
+		);
+		await journal.settle(settled);
+		await journal.close();
+		const readBack = readSettledRun(pancodeStateDir(), envRow.id);
+		strictEqual(readBack?.settled.node?.host, "ws-ts");
+		strictEqual(readBack?.settled.node?.attestedHost, "workstation");
+		strictEqual(readBack?.settled.reroutes?.[0]?.fromNode, "ws");
+
+		const receipt = {
+			...fixtureReceiptDraft(envRow),
+			routingIntent: defaultRoutingIntent({}),
+			digest: "0".repeat(64),
+			node: okAlias,
+			reroutes,
+		};
+		const summary = {
+			count: 0,
+			types: [],
+			lastAssistantText: "done",
+			terminalAttemptRunId: receipt.runId,
+		};
+		const text = formatDispatchOutput("parallel", [{ receipt, summary, readOnly: true }], 10_000);
+		match(text, /node=ws\(workstation\)/);
+		match(text, /rerouted=ws->local/);
+		const details = dispatchDetails(
+			{ dispatch: { getRun: () => null }, getAgentSpecs: () => [] } as unknown as Parameters<typeof dispatchDetails>[0],
+			"parallel",
+			[{ receipt, summary, readOnly: true }],
+		);
+		const detailRuns = details.runs as Array<{
+			node?: { attestedHost?: string };
+			reroutes?: Array<{ fromNode: string }>;
+		}>;
+		strictEqual(detailRuns[0]?.node?.attestedHost, "workstation");
+		strictEqual(detailRuns[0]?.reroutes?.[0]?.fromNode, "ws");
+
+		// 5d: approval card summary parses node/host and renders it on the card face route.
+		const plan = readDispatchPlan(
+			[
+				"dispatch plan: topology=parallel tasks=1",
+				'  1. role=task#1 agent=coder connection=copilot model=claude-haiku-5.5 node=ws kind=ssh host=ws-ts task_preview="check"',
+				"    writes: workspace",
+			].join("\n"),
+		);
+		ok(plan !== null);
+		const member = plan.members[0];
+		ok(member !== undefined);
+		strictEqual(member.node, "ws");
+		strictEqual(member.nodeHost, "ws-ts");
+		match(planRoute(member), /node ws \(ws-ts\)/);
+		match(planScope(plan, scratch).text, /node ws \(ws-ts\)/);
+
+		// 5e: cluster emits online/offline state changes, and inspectFleetNodes marks repeated channel failures offline.
+		const changes: FleetNodeStateChange[] = [];
+		const registry = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], {
+			onStateChange: (change) => changes.push(change),
+		});
+		registry.recordChannelFailure("ws", "ssh_link");
+		registry.recordChannelFailure("ws", "ssh_link");
+		registry.recordChannelSuccess("ws");
+		strictEqual(changes.length, 2);
+		const firstChange = changes[0];
+		ok(firstChange !== undefined);
+		strictEqual(firstChange.state, "offline");
+		strictEqual(changes[1]?.state, "online");
+		ok(validPayload("node.state_changed", firstChange));
+		ok(
+			validPayload("run.heartbeat_changed", {
+				runId: "node-vis-1",
+				nodeId: "ws",
+				status: "stale",
+				heartbeatAt: new Date().toISOString(),
+			}),
+		);
+
+		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
+		const ledger = openRunRegistry({ maxRuns: 10 });
+		for (let i = 0; i < 2; i += 1) {
+			const row = ledger.create({
+				agentId: "coder",
+				executionRole: "builder",
+				task: `fail-${i}`,
+				connectionId: "c",
+				wireModelId: "m",
+				runtimeId: "r",
+				runtimeKind: "http",
+				sessionId: null,
+				cwd: scratch,
+			});
+			ledger.update(row.id, {
+				status: "dead",
+				outcome: "stalled",
+				endedAt: new Date(Date.now() + i * 1000).toISOString(),
+				node: { id: "ws", kind: "ssh", host: "ws-ts" },
+			});
+		}
+		await ledger.persist();
+		const inspected = inspectFleetNodes(scratch).find((item) => item.node.id === "ws");
+		strictEqual(inspected?.readiness, "offline");
+		strictEqual(inspected?.activeWorkers, 0);
 	});
 });

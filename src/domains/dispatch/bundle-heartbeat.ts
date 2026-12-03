@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isDeepStrictEqual } from "node:util";
+import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -65,13 +66,20 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	}
 
 	function emitHeartbeatStatus(run: ActiveRun, status: HeartbeatStatus): void {
+		const heartbeatAt = run.heartbeatAt ? heartbeatIso(run.heartbeatAt) : null;
 		context.bus.emit("run.progressed", {
 			...activeRunEventIdentity(run),
 			event: {
 				type: "heartbeat_status",
 				status,
-				heartbeatAt: run.heartbeatAt ? heartbeatIso(run.heartbeatAt) : null,
+				heartbeatAt,
 			},
+		});
+		telemetryHub().emit("run.heartbeat_changed", {
+			runId: run.runId,
+			nodeId: run.node?.id ?? null,
+			status,
+			heartbeatAt,
 		});
 	}
 

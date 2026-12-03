@@ -192,7 +192,32 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 				},
 				closed,
 			),
-			node: nullable(Type.Object({ id: ExistingId, kind: vocabulary(["local", "ssh"]) }, closed)),
+			node: nullable(
+				Type.Object(
+					{
+						id: ExistingId,
+						kind: vocabulary(["local", "ssh"]),
+						host: Type.Optional(Type.String({ maxLength: 256 })),
+						attestedHost: Type.Optional(Type.String({ maxLength: 256 })),
+						hostMismatch: Type.Optional(Type.String({ maxLength: 256 })),
+					},
+					closed,
+				),
+			),
+			reroutes: Type.Optional(
+				Type.Array(
+					Type.Object(
+						{
+							attempt: count,
+							fromNode: ExistingId,
+							toNode: ExistingId,
+							reason: Type.String({ maxLength: 256 }),
+						},
+						closed,
+					),
+					{ maxItems: 32 },
+				),
+			),
 			/**
 			 * The route decision the run executed under, as route history and readiness fold it; null when none was observed.
 			 * `executed` is the executed route's whole identity, hashes only, so the fold keys and drift-checks it from this
@@ -967,6 +992,26 @@ export const RunStartedSchema = Type.Object(
 		pid: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
 		assignmentId: ExistingId,
 		attempt: count,
+	},
+	closed,
+);
+/** A fleet node transitioned between online and offline health states. */
+export const NodeStateChangedSchema = Type.Object(
+	{
+		nodeId: ExistingId,
+		state: vocabulary(["online", "offline"]),
+		previousState: vocabulary(["online", "offline"]),
+		reason: nullable(Type.String({ maxLength: 512 })),
+	},
+	closed,
+);
+/** A live worker run transitioned between alive, stale and dead heartbeat states. */
+export const RunHeartbeatChangedSchema = Type.Object(
+	{
+		runId: ExistingId,
+		nodeId: nullable(ExistingId),
+		status: vocabulary(["alive", "stale", "dead"]),
+		heartbeatAt: nullable(utc),
 	},
 	closed,
 );

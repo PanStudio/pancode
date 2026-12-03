@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { hostname } from "node:os";
 import { sha256Hex } from "../../core/hash.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -30,16 +31,55 @@ import {
 } from "./prefix-stagger.js";
 import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
-import {
-	type RunOutcomeCode,
-	type RunResultUpstreamResponse,
-	type RunSteeringProvenance,
-	runKindSupportsLiveSteering,
-	type ToolCallStat,
+import type {
+	RunNodeIdentity,
+	RunOutcomeCode,
+	RunResultUpstreamResponse,
+	RunSteeringProvenance,
+	ToolCallStat,
 } from "./types.js";
+import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
+
+/** Normalize a hostname for loopback mismatch detection (lowercase, strip domain suffix). */
+function shortHost(value: string): string {
+	const trimmed = value.trim().toLowerCase();
+	const dot = trimmed.indexOf(".");
+	return dot > 0 ? trimmed.slice(0, dot) : trimmed;
+}
+
+function isLoopbackHost(host: string | undefined): boolean {
+	if (!host) return false;
+	const lower = host.trim().toLowerCase();
+	return lower === "localhost" || lower === "::1" || lower === "127.0.0.1" || lower.startsWith("127.");
+}
+
+/** Merge the worker's attested hostname onto its placement identity and flag an SSH local-loopback mismatch. */
+export function mergeAttestedNodeHost(
+	node: RunNodeIdentity,
+	attestedHost: string,
+	localHost: string = hostname(),
+): RunNodeIdentity {
+	const cleaned = attestedHost.trim();
+	if (cleaned.length === 0) return node;
+	let hostMismatch: string | undefined;
+	if (
+		node.kind === "ssh" &&
+		node.host !== undefined &&
+		!isLoopbackHost(node.host) &&
+		shortHost(cleaned) === shortHost(localHost) &&
+		shortHost(node.host) !== shortHost(localHost)
+	) {
+		hostMismatch = `worker attested local host '${cleaned}' for SSH node '${node.id}' (${node.host})`;
+	}
+	return {
+		...node,
+		attestedHost: cleaned,
+		...(hostMismatch !== undefined ? { hostMismatch } : {}),
+	};
+}
 
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
 	const { context } = rt;
@@ -97,6 +137,20 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			now,
 			monotonicNow,
 			onModelLoaded,
+			onAnnounce: (attestation: { host: string }) => {
+				const baseNode = placement?.node ?? { id: "local", kind: "local" as const };
+				const merged = mergeAttestedNodeHost(baseNode, attestation.host);
+				attempt.attestedNode = {
+					host: merged.attestedHost ?? attestation.host,
+					...(merged.hostMismatch !== undefined ? { mismatch: merged.hostMismatch } : {}),
+				};
+				const runId = attempt.envelope?.id;
+				if (runId !== undefined) {
+					const active = rt.runs.active.get(runId);
+					if (active) active.node = merged;
+					rt.runs.ledger?.update(runId, { node: merged });
+				}
+			},
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
 			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
