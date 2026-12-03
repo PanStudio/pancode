@@ -206,16 +206,6 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 	} = attempt;
 
 	if (req.delegationAgentId) {
-		const seat = attempt.ledgerSeat;
-		const limits = seat?.ledger.collective(seat.ref.collective)?.policy.limits;
-		if (
-			limits !== undefined &&
-			(limits.deadlineAt !== undefined || limits.tokens !== undefined || limits.runs !== undefined)
-		) {
-			throw new Error(
-				"dispatch: ACP delegation cannot join a collective with envelope limits (deadline_ms, tokens, or runs); use native workers",
-			);
-		}
 		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState);
 		await rt.capacity.rebindReservationSlot(req, "local", null, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD, settings);
 		attempt.routeObservation = rt.route.observeShadowRoute(req, undefined, settings);

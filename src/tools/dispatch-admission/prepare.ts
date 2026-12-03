@@ -177,7 +177,6 @@ function envelopeRefusalForMode(
 	mode: DispatchMode,
 	detach: unknown,
 	taskCount: number,
-	compete?: { candidates: number; team?: number },
 ): string | null {
 	if (envelope === undefined) return null;
 	if (mode !== "parallel" && mode !== "compete")
@@ -186,13 +185,18 @@ function envelopeRefusalForMode(
 	if (mode === "parallel" && envelope.runs !== undefined && envelope.runs < taskCount) {
 		return `dispatch: envelope.runs (${envelope.runs}) must be at least the task count (${taskCount})`;
 	}
-	if (mode === "compete" && compete !== undefined && envelope.runs !== undefined) {
-		const expectedRuns = compete.candidates * (compete.team ?? 1);
-		if (envelope.runs < expectedRuns) {
-			return `dispatch: envelope.runs (${envelope.runs}) must be at least the candidate run count (${expectedRuns})`;
-		}
-	}
 	return null;
+}
+
+function competeRunsRefusal(
+	envelope: DispatchEnvelopeSettings | undefined,
+	compete: { candidates: number; team?: number } | undefined,
+): string | null {
+	if (compete === undefined || envelope?.runs === undefined) return null;
+	const expectedRuns = compete.candidates * (compete.team ?? 1);
+	return envelope.runs < expectedRuns
+		? `dispatch: envelope.runs (${envelope.runs}) must be at least the candidate run count (${expectedRuns})`
+		: null;
 }
 
 export function prepareStrippedArguments(
@@ -394,14 +398,8 @@ export function prepareStrippedArguments(
 	const competeResult =
 		mode === "compete" ? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? process.cwd()) : undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
-	const competeEnvelopeRefusal = envelopeRefusalForMode(
-		envelopeResult.envelope,
-		mode,
-		args.detach,
-		parsed.requests.length,
-		competeResult?.compete,
-	);
-	if (competeEnvelopeRefusal !== null) return shapeRejection(args, competeEnvelopeRefusal);
+	const competeRunsError = competeRunsRefusal(envelopeResult.envelope, competeResult?.compete);
+	if (competeRunsError !== null) return shapeRejection(args, competeRunsError);
 	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
 	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
 	if (mode === "council") {
