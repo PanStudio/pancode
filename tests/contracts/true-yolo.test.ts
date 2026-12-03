@@ -3161,6 +3161,12 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`echo '{"a":1}' > package.json`,
 		"cat src/proc/credentials.yaml",
 		"cat ./proc/credentials.yaml",
+		"grep -l node /proc/*/cmdline",
+		"cat /proc/*/status",
+		"readlink /proc/*/cwd",
+		"cat /proc/self/task/*/status",
+		"cat /proc/sys/net/ipv4/*",
+		"cat /proc/self/cwd/src/*.ts",
 	]) {
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
@@ -3187,9 +3193,16 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${cfg} && cat /proc/self/c*/credentials.yaml`,
 		`cd ${cfg} && cat /proc/*/cwd/*`,
 		`cd ${cfg} && cat /proc/self/c*/*`,
+		`cd ${cfg} && cat /../proc/*/cwd/*`,
+		`cd ${cfg} && cat /tmp/../proc/*/cwd/cred*`,
+		`cd ${cfg} && cat /usr/../proc/*/cwd/*`,
+		`cd ${cfg} && cat /dev/fd/../cwd/*`,
+		`cd ${cfg} && cd /proc/*/cwd && cat *`,
+		`cd ${cfg} && cat /proc/self/fd/3`,
 		`cd ${cfg} && cat /proc/self/root/proc/self/cwd/credentials.yaml`,
 		`cat /proc/1/root${cfg}/credentials.yaml`,
 		`cat /proc/*/root${cfg}/credentials.yaml`,
+		`cat /proc/*/root${cfg}/*`,
 		`cat /proc/self/root/$HOME/.config/pancode/credentials.yaml`,
 		"cat ws-cfg-lin?/credentials.yaml",
 	]) {
