@@ -63,11 +63,10 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	// a stall into an operator abort.
 	if (evidence.stallKilled) {
 		const tools = evidence.inFlightTools?.map((entry) => entry.tool) ?? [];
-		const detail =
-			tools.length > 0
-				? `no worker activity within the stall window (in-flight: ${tools.join(", ")})`
-				: "no worker activity within the stall window";
-		return { outcome: "stalled", detail };
+		return {
+			outcome: "stalled",
+			detail: `no worker activity within the stall window${tools.length > 0 ? ` (in-flight: ${tools.join(", ")})` : ""}`,
+		};
 	}
 	// The run's wall clock or the call's timeout_ms stopped it: a bound, not an operator action (DESIGN 4.5, fleet M8).
 	if (evidence.abortedByOperator && evidence.abortCause === "timeout") {

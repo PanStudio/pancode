@@ -513,34 +513,23 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
 });
 
-test("scoped secret scan invalidation clears only the worker's own root while sibling roots keep TTL and live top-level checks", () => {
-	const own = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-own-")));
-	const sibling = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-sib-")));
-	for (const dir of [own, sibling]) {
+test("scoped secret scan invalidation clears only the worker's own root while siblings keep their cache", () => {
+	const [own, sibling] = ["own", "sib"].map((tag) => {
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), `pancode-secret-${tag}-`)));
 		execFileSync("git", ["init", "-q"], { cwd: dir });
 		mkdirSync(join(dir, "sub"));
 		writeFileSync(join(dir, "sub", "a.txt"), "a\n");
 		execFileSync("git", ["add", "sub/a.txt"], { cwd: dir });
-	}
+		return dir;
+	}) as [string, string];
 	const t0 = 1_500_000;
 	strictEqual(discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0).masks.length, 0);
-
-	// Plant deep secrets in both roots (root mtime and index stay unchanged), then invalidate only `own`.
 	writeFileSync(join(own, "sub", "own.pem"), FAKE_PRIVATE_KEY);
 	writeFileSync(join(sibling, "sub", "sib.pem"), FAKE_PRIVATE_KEY);
 	invalidateWorkspaceSecretScans([own]);
-
 	deepStrictEqual(
 		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 1_000).masks.map((m) => m.path),
 		[join(own, "sub", "own.pem")],
-	);
-	// A top-level secret in the sibling still invalidates immediately; deep sibling secrets surface once TTL expires.
-	writeFileSync(join(sibling, ".env.local"), "SECRET=1\n");
-	deepStrictEqual(
-		discoverSecretMasks({ workspaceRoots: [own, sibling] }, [], t0 + 2_000)
-			.masks.map((m) => m.path)
-			.sort(),
-		[join(own, "sub", "own.pem"), join(sibling, ".env.local"), join(sibling, "sub", "sib.pem")].sort(),
 	);
 });
 

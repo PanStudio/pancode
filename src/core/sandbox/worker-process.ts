@@ -588,6 +588,11 @@ export type SandboxedSpawnPlan =
 	  }
 	| { kind: "refused"; message: string; launch?: SandboxPlanFacts };
 
+/** The active worker's own directory roots (excluding siblings), or undefined outside a configured worker sandbox. */
+export function workerSandboxOwnSecretRoots(): string[] | undefined {
+	return active === null ? undefined : workerSecretRoots(active, false);
+}
+
 /**
  * The trees a worker's command can see that hold the run's own files: its
  * directory write roots and its readable roots (cwd, task worktree, parent
@@ -600,29 +605,18 @@ export type SandboxedSpawnPlan =
  * checkout's walk skips the ones under `.pancode/worktrees` instead of
  * spending its budget on them.
  */
-/** The worker's own writable and readable directory roots, without sibling linked worktrees. */
-function workerOwnSecretRoots(policy: WorkerSandboxSpec): string[] {
+function workerSecretRoots(policy: WorkerSandboxSpec, includeSiblings = true): string[] {
+	const commonDirs = includeSiblings
+		? new Set(
+				policy.readableRoots.flatMap((root) => {
+					const layout = readTaskWorktreeGitLayout(root);
+					return layout === null ? [] : [layout.commonDir];
+				}),
+			)
+		: [];
 	const roots = [
 		...policy.writableRoots.filter((root) => root.endsWith("/") || isDirectoryPath(root)),
 		...policy.readableRoots,
-	];
-	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
-}
-
-/** The active worker's own directory roots (excluding siblings), or undefined outside a configured worker sandbox. */
-export function workerSandboxOwnSecretRoots(): string[] | undefined {
-	return active === null ? undefined : workerOwnSecretRoots(active);
-}
-
-function workerSecretRoots(policy: WorkerSandboxSpec): string[] {
-	const commonDirs = new Set(
-		policy.readableRoots.flatMap((root) => {
-			const layout = readTaskWorktreeGitLayout(root);
-			return layout === null ? [] : [layout.commonDir];
-		}),
-	);
-	const roots = [
-		...workerOwnSecretRoots(policy),
 		...[...commonDirs].flatMap((commonDir) => [...mainWorkTree(commonDir), ...linkedWorktrees(commonDir)]),
 	];
 	return [...new Set(roots)].filter((root) => !root.split(path.sep).includes(".git"));
