@@ -271,8 +271,19 @@ function withoutMemberCalls(text: string): string {
 	return maskCodeMembers(text, { verbs: false }, (name) => " ".repeat(name.length));
 }
 
+// A rule sentence names the path it forbids ("Never write /tmp", "do not touch `/etc/hosts`"), which is no path the run
+// reads, and a playbook step carries no intent to declare it in (318). The token is blanked only when a negation governs
+// it: at most three plain words apart on one line, none of which hands the path back as a target ("never write outside
+// /out", "not only /a but /b", "don't forget /x", "never land without reading /x"). Punctuation, a newline or another
+// token between them keeps the token refused. Inferred scope never holds an absolute path, so blanking one grants
+// nothing. The leading lookahead runs the lookbehind only where a token starts, which keeps long blank runs linear.
+const FORBIDDEN_ABSOLUTE_TOKEN_RE =
+	/(?=\/|[a-z]:[\\/])(?<=(?:\b(?:never|not|cannot|avoid)|n['’]t)(?:[ \t]+(?!but|except|only|outside|than|beyond|until|unless|without|forget|skip|miss|ignor|omit|overlook|fail|stop)[a-z]+){0,3}[ \t]+[("'`]?)(?:(?:\/[\w.~+-]+)+|[a-z]:[\\/][^\s"']+)/giu;
+
+// Rule tokens go first, so a URL or home path inside a rule's gap still reads as a token, not as blank words.
 function withoutNonWorkspaceTokens(text: string): string {
 	return text
+		.replace(FORBIDDEN_ABSOLUTE_TOKEN_RE, (path) => " ".repeat(path.length))
 		.replace(SCHEME_URI_RE, (url) => " ".repeat(url.length))
 		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length));
 }
