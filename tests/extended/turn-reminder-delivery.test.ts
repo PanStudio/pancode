@@ -10,7 +10,11 @@ import type { TaskMemoryModelResponse } from "../../src/domains/memory/task-memo
 import type { MiddlewareContract } from "../../src/domains/middleware/contract.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { runMiddlewareRegistrations } from "../../src/domains/middleware/runtime.js";
-import { buildOpenTasksMessage, createTaskNudgeRegistration } from "../../src/domains/middleware/task-nudge.js";
+import {
+	buildOpenTasksMessage,
+	createTaskBoardDigestRegistration,
+	createTaskNudgeRegistration,
+} from "../../src/domains/middleware/task-nudge.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import {
@@ -468,4 +472,40 @@ test("a middleware failure that escapes the runtime is reported and the turn con
 		],
 	);
 	strictEqual(footer[1]?.[1].includes("registration table corrupted"), true);
+});
+
+test("an open board is restated at turn start and on the 20th call that leaves it unchanged", () => {
+	let board: TaskBoardSnapshot | null = {
+		boardId: "fixture",
+		title: "Limiter\nfixes",
+		tasks: [
+			{ id: "t1", title: "Clamp", status: "completed" },
+			{ id: "t2", title: "Backoff", status: "active" },
+			{ id: "t3", title: "Docs", status: "pending" },
+		],
+		activeRunIds: [],
+	};
+	const digest = createTaskBoardDigestRegistration({ getBoard: () => board });
+	const line = '[Tasks] Board "Limiter fixes" 1/3 done; on t2 Backoff; next t3 Docs.';
+	deepStrictEqual(digest.evaluate({ hook: "turn_start" }), [
+		{ kind: "inject_reminder", severity: "info", message: line },
+	]);
+	const call = (toolName = "read") => digest.evaluate({ hook: "after_tool", toolName });
+	for (let i = 0; i < 19; i++) deepStrictEqual(call(), []);
+	const stale = call();
+	const note = stale[0]?.kind === "annotate_tool_result" ? stale[0].message : "";
+	strictEqual(note.startsWith(`${line} 20 tool calls ran`), true, note);
+	// List is a call, not a change. Editing a row hidden in the digest is a change.
+	for (let i = 0; i < 19; i++) deepStrictEqual(call("tasks"), []);
+	deepStrictEqual(call("tasks"), stale);
+	for (let i = 0; i < 19; i++) call();
+	board = {
+		...board,
+		tasks: board.tasks.map((task) => (task.status === "completed" ? { ...task, evidence: "new evidence" } : task)),
+	};
+	deepStrictEqual(call("tasks"), []);
+	for (let i = 0; i < 19; i++) deepStrictEqual(call(), []);
+	deepStrictEqual(call(), stale);
+	board = { ...board, tasks: board.tasks.map((task) => ({ ...task, status: "completed" as const })) };
+	deepStrictEqual(digest.evaluate({ hook: "turn_start" }), []);
 });

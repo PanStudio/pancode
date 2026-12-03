@@ -65,6 +65,7 @@ function renderTaskBoardText(
 	const lines: string[] = [`board "${board.title}" ${counts.completed}/${counts.total} done`];
 	for (const task of board.tasks) {
 		let line = `${STATUS_MARK[task.status]} ${task.id} ${task.title}`;
+		if (task.origin === "user" && !task.userTaskId) line += " (the operator's step)";
 		if (task.status === "completed" && task.evidence) line += ` — completion claim: ${task.evidence}`;
 		const unverified = unverifiedTaskChecks(task);
 		if (unverified) {
@@ -77,6 +78,8 @@ function renderTaskBoardText(
 		if (task.status === "blocked" && task.reason) line += ` — blocked: ${task.reason}`;
 		if (task.status === "cancelled" && task.reason) line += ` — dropped: ${task.reason}`;
 		lines.push(line);
+		for (const run of task.runs ?? [])
+			lines.push(`  dispatched run ${run.id} (${run.agent}): ${run.outcome ?? "running"}`);
 		const operatorTask = userTasks.find((item) => item.id === task.userTaskId);
 		if (task.userTaskId) {
 			lines.push(
@@ -195,8 +198,10 @@ function mutationFromArgs(action: TasksAction, args: Record<string, unknown>): T
 			if (!title) return { error: 'tasks: plan requires title (the board name), e.g. title="Fix the flaky test"' };
 			return { op: "plan", title, tasks: taskTitlesArg(args), ...initial };
 		}
-		case "add":
-			return { op: "add", tasks: taskTitlesArg(args), ...initial };
+		case "add": {
+			const after = stringArg(args, "id");
+			return { op: "add", tasks: taskTitlesArg(args), ...(after ? { after } : {}), ...initial };
+		}
 		case "pick":
 			return { error: "pick is resolved from the durable operator task inbox" };
 		case "start":
@@ -264,7 +269,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		name: ToolNames.Tasks,
 		description:
 			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
-			"use add to extend an existing board. Each row is one checkable step, including a dispatch and its collection. " +
+			"add appends or inserts after id. Each row is one checkable step, including a dispatch and its collection. " +
 			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
 			"At most one done per model response. It may share the next known start and work call; never predict a result. " +
 			"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale, e.g. after a dispatch. " +
@@ -283,7 +288,9 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 					description: "Initial state for plan/add; use blocked plus note for proposals awaiting a decision.",
 				}),
 			),
-			id: Type.Optional(Type.String({ description: 'Task id like "t2", or operator id "u2" for pick.' })),
+			id: Type.Optional(
+				Type.String({ description: 'Task id like "t2"; for add, the task to insert after; operator id "u2" for pick.' }),
+			),
 			note: Type.Optional(
 				Type.String({
 					description: "Completion claim with failed/unrun checks (done), or reason (block, drop).",

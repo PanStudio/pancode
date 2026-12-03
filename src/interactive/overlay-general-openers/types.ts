@@ -64,6 +64,7 @@ export interface OverlayGeneralOpenersDeps {
 	renderTaskIsland: () => void;
 	requestRender: () => void;
 	getTaskBoard?: Parameters<typeof openTasksOverlay>[1];
+	editTaskBoard?: NonNullable<Parameters<typeof openTasksOverlay>[2]>["onEditBoard"];
 	userTasks?: UserTasksStore;
 	getDecisionBoard?: Parameters<typeof openDecisionsOverlay>[1];
 	decisionHistory?: Parameters<typeof openDecisionsOverlay>[2]["history"];
