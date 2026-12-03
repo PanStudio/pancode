@@ -375,13 +375,11 @@ function findExcludesGit(written: ReadonlyArray<string>): boolean {
 	return expression.some((word, index) => {
 		const pattern = expression[index + 1];
 		if (pattern === undefined) return false;
-		const fold = word.startsWith("-i");
-		const name = fold ? ".git" : ".git";
-		const value = fold ? pattern.toLowerCase() : pattern;
-		if (word === "-name" || word === "-iname") return !segmentNames(value, name, true);
+		const value = word.startsWith("-i") ? pattern.toLowerCase() : pattern;
+		if (word === "-name" || word === "-iname") return !segmentNames(value, ".git", true);
 		if (/^-i?(?:path|wholename)$/u.test(word)) {
 			const last = value.split("/").at(-1) ?? "";
-			return !value.includes(".git") && !segmentNames(last, name, true) && !/\*\*?$|\*\/?$/u.test(value);
+			return !value.includes(".git") && !segmentNames(last, ".git", true) && !/\*\*?$|\*\/?$/u.test(value);
 		}
 		return false;
 	});
