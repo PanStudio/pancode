@@ -34,9 +34,9 @@ entries:
     name: arena
     description: Run one prompt on 2 to 4 connection/models side by side, compare
       their work blind, vote, and keep standings.
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/extensions/arena
-    sha256: c9867603209969e34392d7b02a05e2811f568483d54bd91764cf637c4a647169
+    sha256: d4c84d9fa06622d7ab25f61fc3ba1e23907404405808b6c4ba663ae09c4007db
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -638,9 +638,9 @@ entries:
       (plugin:pancite) and its MCP tools, prompts, resources, and skills, with
       an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends
       arxiv-literature. Needs network for every lookup."
-    version: 0.3.4
+    version: 0.3.5
     sourceUrl: packs/plugins/literature
-    sha256: 8ab20d6b6ee9a8abaeab3b09c551a32843d6328ddca082e1168468332ff093a2
+    sha256: 40a5e9ebf9a944ce4f09de6f182c54e5e18d3b694b14f88968e55aac51ad7c7d
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -701,9 +701,9 @@ entries:
     publisher: pancode
     name: music
     description: Focus radio in a dock pane below PanCode, played by cliamp.
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/extensions/music
-    sha256: f33db1ec241fe3f3c4b3b85a33ffd2b61931176bbc064a5e6a90b82cc155829c
+    sha256: d13e3b4c38f6434fc4b596a27421c17402aec9689c02c888b7fa6264ef632a23
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 702a742056b471cfe660da7ecb98e6813ec5ca54e7f429f9a40bcac51c4797d3
@@ -743,9 +743,9 @@ entries:
       - change PanCode context or session lifecycle
       - edit PanCode skills tools or prompts
       - work a PanCode lane brief or spec
-    version: 0.7.7
+    version: 0.7.8
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 2a4a371181b22ac2e8630964f2f951f242e8837db84c2b02b26a075bbd1c974a
+    sha256: a867f72163883807eccf64132614ab1e287da5010006c53e060e86f0b9b0cdf9
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1217,9 +1217,9 @@ entries:
     name: research
     description: Hill-climb one metric of a project check with agent runs, measured
       and kept only on a clear improvement.
-    version: 0.1.8
+    version: 0.1.9
     sourceUrl: packs/extensions/research
-    sha256: c389fa717779a91fee3d1fa5661eab20606eb22ffa96324039614733408654df
+    sha256: 97dc5e7c2c3d74e2abe7ba3d88b5eb4a526a59aa456430f99c66e56e629aa5bf
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f
