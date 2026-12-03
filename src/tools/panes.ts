@@ -515,50 +515,41 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (target.length === 0) return { kind: "error", message: "panes: action=read requires target" };
 				const lines = typeof args.lines === "number" ? args.lines : undefined;
 				const cmdRead = await deps.panes.readCommand(target, lines);
-				if (cmdRead.status === "read") {
-					const text = maskOutputWindow(cmdRead.text, await bashSecretValues(), cmdRead.truncated);
+				if (cmdRead.status === "gone") {
+					if (cmdRead.exit === undefined) return await formatGoneError(cmdRead.target, undefined);
 					return {
 						kind: "ok",
-						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${cmdRead.name}${cmdRead.truncated ? ", truncated" : ""} ---\n${text}`,
-						details: { action: "read", name: cmdRead.name, truncated: cmdRead.truncated },
+						output: formatExitedCommandOutput(cmdRead.target, cmdRead.exit, await bashSecretValues()),
+						details: {
+							action: "read",
+							name: cmdRead.target,
+							exited: true,
+							outcome: cmdRead.exit.outcome,
+							exitCode: cmdRead.exit.exitCode,
+						},
 					};
-				}
-				if (cmdRead.status === "gone") {
-					if (cmdRead.exit !== undefined) {
-						return {
-							kind: "ok",
-							output: formatExitedCommandOutput(cmdRead.target, cmdRead.exit, await bashSecretValues()),
-							details: {
-								action: "read",
-								name: cmdRead.target,
-								exited: true,
-								outcome: cmdRead.exit.outcome,
-								exitCode: cmdRead.exit.exitCode,
-							},
-						};
-					}
-					return await formatGoneError(cmdRead.target, undefined);
 				}
 				if (cmdRead.status === "refused" || cmdRead.status === "unavailable") {
 					return { kind: "error", message: `panes: ${cmdRead.reason}` };
 				}
-				const result = await deps.panes.read(target, lines);
-				if (result.status === "read") {
-					// A peer's terminal shows whatever its commands printed, so it is masked as bash output is.
-					const text = maskOutputWindow(result.text, await bashSecretValues(), result.truncated);
+				const read = cmdRead.status === "read" ? cmdRead : await deps.panes.read(target, lines);
+				if (read.status === "read") {
+					// Command and peer terminals show whatever their commands printed, so both mask as bash output does.
+					const name = "name" in read ? read.name : read.label;
+					const text = maskOutputWindow(read.text, await bashSecretValues(), read.truncated);
 					return {
 						kind: "ok",
-						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label}${result.truncated ? ", truncated" : ""} ---\n${text}`,
-						details: { action: "read", name: result.label, truncated: result.truncated },
+						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${name}${read.truncated ? ", truncated" : ""} ---\n${text}`,
+						details: { action: "read", name, truncated: read.truncated },
 					};
 				}
-				if (result.status === "not-found") {
-					return {
-						kind: "error",
-						message: `panes: no command or handoff pane matches '${target}' (it may have been closed)`,
-					};
-				}
-				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
+				return {
+					kind: "error",
+					message:
+						read.status === "not-found"
+							? `panes: no command or handoff pane matches '${target}' (it may have been closed)`
+							: `panes: ${read.reason}`,
+				};
 			}
 			if (action === "close") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=close requires target" };

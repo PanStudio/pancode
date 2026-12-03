@@ -1325,22 +1325,6 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 		deepStrictEqual(rethrown, [transportErr]);
 	});
 
-	it("falls through to handoff peer read when reading a handoff pane by its exact label", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-read-peer-"));
-		const workDir = join(root, "work");
-		mkdirSync(workDir, { recursive: true });
-		try {
-			const f = fixture({ cwd: workDir, readPane: async () => ({ text: "peer output ready", truncated: false }) });
-			strictEqual((await f.call({ action: "handoff", peer: "codex" })).kind, "ok");
-			const res = await f.call({ action: "read", target: "codex handoff", lines: 50 });
-			ok(output(res).startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- codex handoff ---\n`));
-			ok(output(res).includes("peer output ready"));
-			deepStrictEqual(f.readRequests, [{ paneId: "p1", lines: 50 }]);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
 	it("drops the entire first line on truncated read/wait (including lone cut piece + newline) and preserves fast-exit summary before pane.exited", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-cmd-trunc-secret-"));
 		const stateDir = join(root, "state");
@@ -1374,9 +1358,10 @@ describe("command pane wait and read (S4.2 + S4.3)", () => {
 			strictEqual(waitOut.includes(cutFragment), false);
 			ok(waitOut.includes("end1"));
 
-			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff" }));
+			const peerReadOut = output(await f.call({ action: "read", target: "codex handoff", lines: 50 }));
 			strictEqual(peerReadOut.includes(cutFragment), false);
 			ok(peerReadOut.includes("end1"));
+			deepStrictEqual(f.readRequests.at(-1), { paneId: "p2", lines: 50 });
 
 			// Lone cut secret followed only by "\n": zero characters survive across read, wait, and handoff peer read.
 			readText = `${loneCut}\n`;
