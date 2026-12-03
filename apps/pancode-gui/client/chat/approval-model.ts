@@ -520,7 +520,7 @@ export interface PlanPreview {
 
 const TOPOLOGY_WORDS: Readonly<Record<string, string>> = {
 	parallel: "in parallel",
-	sequential: "one after another",
+	sequential: "one after another, stops at the first failure",
 	pipeline: "as a pipeline",
 	review: "with a review gate",
 	compete: "as competing candidates",

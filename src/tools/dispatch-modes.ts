@@ -172,6 +172,7 @@ export async function runSequential(
 					chainedWorktreeBase = receipt.worktree.commit;
 				} else if (receipt.worktree?.applied === true) {
 					chainedWorktreeBase = undefined;
+					chainedLandBase = undefined;
 				}
 			}
 		}

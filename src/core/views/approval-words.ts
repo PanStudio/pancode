@@ -116,7 +116,7 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 			return `${c} candidate${c === 1 ? " competes" : "s compete"} on${on}; ${by} picks, you confirm`;
 		}
 		case "sequential":
-			return `${workers} run one after another`;
+			return `${workers} run one after another, stopping at the first failed one`;
 		case "pipeline":
 			return `${workers} run as a pipeline, each taking the last one's result`;
 		case "review":
