@@ -144,9 +144,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
-		const runRecord = runResultReader()(plan.runId).record;
-		const unrunPackageChecks =
-			runRecord?.result?.state === "resolved" ? runRecord.result.value.refusedPackageChecks : undefined;
+		const runResult = runResultReader()(plan.runId).record?.result;
+		const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>
