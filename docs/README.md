@@ -178,7 +178,7 @@ reference data, and review define the acceptance criteria for a change.
 | Package identity, envelope, integrity, install state, dependency rule, trust by origin, the shared inventory, and the signed hub index design | [Hub architecture](architecture/panhub.md) |
 | The `pancode.board.view/v1` view document, the board-facts store and the `pancode.board.fact/v1` files analysis code writes | [Board views and board facts](architecture/board-views.md) |
 | The components inside PanCode (the harness, the store, the hub, the extension API), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
-| Pi framework boundary and PanCode-owned policy | [Pi Boundary](architecture/pi-boundary.md) |
+| Provider and TUI library boundary (`pi-ai`, `pi-tui`) and PanCode-owned policy | [Pi Boundary](architecture/pi-boundary.md) |
 | Clock, duration, timestamp, and ordering conventions | [Time Conventions](architecture/time-conventions.md) |
 | Boot sequence, startup presentation modes, and how to benchmark boot on a machine | [TUI Boot Performance](architecture/tui-boot-performance.md) |
 | Core terms mapped to source concepts | [Glossary](guide/glossary.md) |

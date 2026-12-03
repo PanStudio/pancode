@@ -238,10 +238,12 @@ PanCode is written and maintained by Anthony Kougkas
 ([@akougkas](https://github.com/akougkas)). For a commercial license, write
 to `a.kougkas@gmail.com`.
 
-PanCode builds on the [Pi agent framework](https://github.com/earendil-works/pi),
-[ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).
-Its panes are powered by [herdr](https://github.com/herdrdev/herdr) (Apache-2.0),
-whose license ships beside the installed binary. Dependency and component
-notices are in [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+PanCode speaks [ACP](https://agentclientprotocol.com) and
+[MCP](https://modelcontextprotocol.io), and uses
+[pi-ai and pi-tui](https://github.com/earendil-works/pi) for provider adapters
+and terminal rendering. Its panes are powered by
+[herdr](https://github.com/herdrdev/herdr) (Apache-2.0), whose license ships
+beside the installed binary. Dependency and component notices are in
+[NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Copyright 2026 Anthony Kougkas.
