@@ -600,11 +600,10 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (state?.meta.id === id) {
 				throw new Error("session.deleteSession: refusing to delete the currently open session; close() first");
 			}
-			closingWriters.get(id)?.fence();
-			// Its resumable Copilot conversation (bt-10) goes with it, records and all.
+			const closing = closingWriters.get(id);
+			if (opts?.keepFiles) tombstoneSession(id, closing);
+			else removeSessionDirectory(id, closing);
 			noteSessionDeleted(id);
-			if (opts?.keepFiles) tombstoneSession(id);
-			else removeSessionDirectory(id);
 		},
 		bindWorkingDirectory(cwd) {
 			if (!state) throw new Error("session.bindWorkingDirectory: no current session");

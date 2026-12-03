@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { forgetExtensionSessionState } from "../../../core/extension-session-files.js";
 import { scheduleProviderCheckpointPrune } from "../../../core/provider-checkpoint.js";
@@ -11,12 +12,14 @@ import {
 	findSessionDir,
 	openSession,
 	type PancodeSessionMeta,
+	type PancodeSessionWriter,
 	readSessionMeta,
 	type SessionTreeNode,
 	sessionHeaderIssue,
 	sessionPaths,
 	UnreadableSessionError,
 } from "../../../engine/session.js";
+import { localSessionWriter } from "../../../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
@@ -122,8 +125,8 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
  * what extensions and its agent ledgers kept for the session under the state directory.
  * Used by deleteSession when `keepFiles` is not requested.
  */
-export function removeSessionDirectory(sessionId: string): void {
-	const dir = tombstoneSession(sessionId);
+export function removeSessionDirectory(sessionId: string, closing?: PancodeSessionWriter): void {
+	const dir = tombstoneSession(sessionId, closing);
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 	rmSync(join(pancodeStateDir(), "memory", "banks", `${sessionId}.json`), { force: true });
@@ -153,25 +156,31 @@ export function readSessionMetaLenient(metaPath: string): Partial<PancodeSession
  * Runs under the same meta lock resume claims ownership with, and refuses
  * a session whose owner is still alive or whose unended record names no owner,
  * so a concurrent resume cannot lose its ledger. Never reads `current.jsonl`.
- * Returns the session directory.
+ * Only this bundle's parked writer can give up its own claim, before its close starts publishing files.
  */
-export function tombstoneSession(sessionId: string): string {
+export function tombstoneSession(sessionId: string, closing?: PancodeSessionWriter): string {
 	const dir = findSessionDir(sessionId);
 	const metaPath = join(dir, "meta.json");
 	return withStateFileLockSync(metaPath, () => {
 		const meta = readSessionMetaLenient(metaPath);
 		const owner =
-			meta !== null
-				? (liveSessionOwner({
-						endedAt: typeof meta.endedAt === "string" || meta.endedAt === null ? meta.endedAt : null,
-						...(meta.owner ? { owner: meta.owner } : {}),
-					}) ?? registeredLiveOwner(sessionId))
-				: registeredLiveOwner(sessionId);
-		const ownerlessUnended = meta !== null && meta.endedAt === null && meta.owner === undefined;
-		if (owner === null && !ownerlessUnended) {
-			if (existsSync(metaPath)) renameSync(metaPath, join(dir, "meta.deleted.json"));
-			return dir;
+			meta &&
+			liveSessionOwner({
+				endedAt: typeof meta.endedAt === "string" ? meta.endedAt : null,
+				...(meta.owner ? { owner: meta.owner } : {}),
+			});
+		const peer = localSessionWriter(sessionId, closing);
+		const held =
+			peer ||
+			(owner && (!closing || owner.host !== hostname() || owner.pid !== process.pid)) ||
+			registeredLiveOwner(sessionId);
+		// A successor owns the ledger: our parked writer must not seal it on the next tick.
+		if (held && !peer?.fenced) closing?.fence();
+		if (held || closing?.publishingClose || (meta?.endedAt === null && meta.owner === undefined)) {
+			throw new Error(`session.deleteSession: session ${sessionId} may still be open`);
 		}
-		throw new Error(`session.deleteSession: session ${sessionId} may still be open`);
+		if (existsSync(metaPath)) renameSync(metaPath, join(dir, "meta.deleted.json"));
+		closing?.fence();
+		return dir;
 	});
 }

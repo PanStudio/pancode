@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
-import { telemetryHub } from "../../src/core/telemetry/hub.js";
+import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunsDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -38,6 +38,7 @@ import {
 	settleOrphanedRunJournal,
 } from "../../src/domains/dispatch/run-telemetry.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { createSessionBundle } from "../../src/domains/session/extension.js";
 import {
 	appendTurn,
 	persistSessionMeta,
@@ -52,8 +53,13 @@ import {
 import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { createSession, readSessionFileEntries, resumeSession, sessionPaths } from "../../src/engine/session.js";
+import { liveRecordPath } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+
+function sessionBundle() {
+	return createSessionBundle({ bus: createTelemetryHub(), getContract: () => undefined });
+}
 
 describe("session durability boundary", () => {
 	let scratch: IsolatedPancodeEnv;
@@ -118,14 +124,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("persists shutdown checkpoint fields and endedAt together in meta.json on extension stop", async () => {
-		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
-		const bundle = createSessionBundle({
-			bus: {
-				emit: () => {},
-				subscribe: () => () => {},
-			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
-			getContract: () => undefined,
-		});
+		const bundle = sessionBundle();
 		const meta = bundle.contract.create({ cwd: scratch.dir });
 		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "hello" } });
 		await bundle.extension.stop?.();
@@ -142,14 +141,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("createAsync seals the prior session before publishing the successor, serializes concurrent calls, guards switching/forking, and folds thinkingLevel", async () => {
-		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
-		const bundle = createSessionBundle({
-			bus: {
-				emit: () => {},
-				subscribe: () => () => {},
-			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
-			getContract: () => undefined,
-		});
+		const bundle = sessionBundle();
 		const first = await bundle.contract.createAsync({
 			cwd: scratch.dir,
 			connection: "copilot",
@@ -211,14 +203,7 @@ describe("session durability boundary", () => {
 	});
 
 	it("failed resume does not fence an in-flight background close sealing that session (265af)", async () => {
-		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
-		const bundle = createSessionBundle({
-			bus: {
-				emit: () => {},
-				subscribe: () => () => {},
-			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
-			getContract: () => undefined,
-		});
+		const bundle = sessionBundle();
 		const x = bundle.contract.create({ cwd: scratch.dir });
 		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "turn x" } });
 		// Sync create() starts X's async background close without awaiting it.
@@ -235,6 +220,90 @@ describe("session durability boundary", () => {
 		await bundle.extension.stop?.();
 		const xMeta = JSON.parse(readFileSync(xMetaPath, "utf8")) as Record<string, unknown>;
 		strictEqual(typeof xMeta.endedAt, "string");
+	});
+
+	it("a parked writer cannot delete a session reopened in another bundle of the same process", async () => {
+		const session = sessionBundle().contract;
+		const other = sessionBundle().contract;
+		const parent = session.create({ cwd: scratch.dir });
+		const paths = sessionPaths(parent);
+		throws(() => session.deleteSession(parent.id), /currently open/);
+		throws(() => other.deleteSession(parent.id), /may still be open/);
+		const turn = session.append({ parentId: null, kind: "user", payload: {} });
+		session.fork(turn.id);
+		other.resume(parent.id);
+		throws(() => session.deleteSession(parent.id), /may still be open/);
+		await session.close();
+		strictEqual(JSON.parse(readFileSync(paths.meta, "utf8")).endedAt, null);
+		ok(existsSync(liveRecordPath(parent.id)));
+		other.append({ parentId: turn.id, kind: "assistant", payload: {} });
+		await other.close();
+		session.deleteSession(parent.id);
+		strictEqual(existsSync(dirname(paths.meta)), false);
+	});
+
+	it("a parked writer cannot release another process's stamp or heartbeat", async () => {
+		const session = sessionBundle().contract;
+		for (const evidence of ["stamp", "heartbeat"]) {
+			const parent = session.create({ cwd: scratch.dir });
+			const { meta } = sessionPaths(parent);
+			const live = liveRecordPath(parent.id);
+			const turn = session.append({ parentId: null, kind: "user", payload: {} });
+			session.fork(turn.id);
+			const owner = { host: hostname(), pid: process.ppid, birth: null };
+			const path = evidence === "stamp" ? meta : live;
+			const original = JSON.parse(readFileSync(path, "utf8"));
+			const claimed = JSON.stringify({ ...original, ...(evidence === "stamp" ? { owner } : owner) });
+			writeFileSync(path, claimed);
+			throws(() => session.deleteSession(parent.id), /may still be open/);
+			await session.close();
+			strictEqual(readFileSync(path, "utf8"), claimed);
+			ok(existsSync(meta));
+		}
+	});
+
+	it("refuses deletion during both close publications, then tombstones the finished ledger", async () => {
+		const session = sessionBundle().contract;
+		const parent = session.create({ cwd: scratch.dir });
+		const paths = sessionPaths(parent);
+		const turn = session.append({ parentId: null, kind: "user", payload: {} });
+		const refused: string[] = [];
+		const rename = fsPromises.rename;
+		fsPromises.rename = async (from, to) => {
+			if (to === paths.tree || to === paths.meta) {
+				throws(() => session.deleteSession(parent.id, { keepFiles: true }), /may still be open/);
+				refused.push(to);
+			}
+			await rename(from, to);
+		};
+		syncBuiltinESMExports();
+		try {
+			session.fork(turn.id);
+			await session.close();
+		} finally {
+			fsPromises.rename = rename;
+			syncBuiltinESMExports();
+		}
+		deepStrictEqual(refused, [paths.tree, paths.meta]);
+		session.deleteSession(parent.id, { keepFiles: true });
+		strictEqual(existsSync(paths.meta), false);
+		ok(existsSync(paths.current));
+		ok(existsSync(join(dirname(paths.meta), "meta.deleted.json")));
+	});
+
+	it("a prepared checkpoint cannot recreate a deleted parent", async () => {
+		const session = sessionBundle().contract;
+		const parent = session.create({ cwd: scratch.dir });
+		const paths = sessionPaths(parent);
+		const turn = session.append({ parentId: null, kind: "user", payload: {} });
+		const checkpoint = session.checkpoint("before fork");
+		await Promise.resolve(); // prepareCheckpoint has captured the metadata but not published it.
+		session.fork(turn.id);
+		session.deleteSession(parent.id);
+		await checkpoint;
+		await session.close();
+		strictEqual(existsSync(dirname(paths.meta)), false);
+		strictEqual(existsSync(liveRecordPath(parent.id)), false);
 	});
 
 	it("writes canonical protected-artifact seals and reconciles them", () => {

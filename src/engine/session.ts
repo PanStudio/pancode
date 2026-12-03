@@ -170,6 +170,8 @@ export interface PancodeSessionWriter {
 	/** Synchronously fsync append-only transcript bytes without rewriting tree/meta. */
 	flushAppends(): void;
 	close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void>;
+	/** A tree/meta publication already submitted by close cannot be cancelled by fence(). */
+	readonly publishingClose: boolean;
 	/**
 	 * Stop writing this ledger for good. A forced release on another host
 	 * (#439) handed the session to whoever resumes it next, so every later
@@ -1019,6 +1021,7 @@ function createWriter(
 	const header = currentSessionHeader(initialFileEntries, paths.current, meta.id);
 	let closed = false;
 	let closing: Promise<void> | null = null;
+	let publishingClose = false;
 	let fenced = false;
 	let fenceProbe: (() => boolean) | null = null;
 	let fenceProbedAt = Number.NEGATIVE_INFINITY;
@@ -1300,6 +1303,8 @@ function createWriter(
 						// Missing or unreadable tree triggers a fresh write.
 					}
 				}
+				if (fenced || stateRootRemoved()) return;
+				publishingClose = true;
 				if (treeNeedsWrite(observedTree)) {
 					await safeResourceWriteAsync(paths.tree, treeJson, { mode: SESSION_FILE_MODE });
 					treeStat = await fsStat(paths.tree, { bigint: true });
@@ -1309,10 +1314,14 @@ function createWriter(
 				await safeResourceWriteAsync(paths.meta, JSON.stringify(ended, null, 2), { mode: SESSION_FILE_MODE });
 				Object.assign(meta, ended);
 			})().finally(() => {
+				publishingClose = false;
 				if (closing === run) closing = null;
 			});
 			closing = run;
 			return run;
+		},
+		get publishingClose(): boolean {
+			return publishingClose;
 		},
 		fence(): void {
 			fenced = true;

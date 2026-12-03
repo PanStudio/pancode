@@ -48,7 +48,8 @@ export async function prepareCheckpoint(
  */
 export async function performCheckpoint(state: SessionManagerState, reason?: string): Promise<void> {
 	const updates = await prepareCheckpoint(state, reason);
-	if (updates === undefined) return;
+	// A park and delete can fence this writer in the microtask after preparation.
+	if (updates === undefined || state.writer.fenced || stateRootRemoved()) return;
 	const paths = sessionPaths(state.meta);
 	const enriched: SessionMeta = {
 		...state.meta,
