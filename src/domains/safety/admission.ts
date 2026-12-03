@@ -356,6 +356,11 @@ const WORKER_CHECK_COMMAND =
 const WORKER_CHECK_ID = /^(?:test|lint|check|typecheck|build)(?::[\w.-]+)?$/u;
 /** A path-like argument; one that begins with `-` is an option (`--import`, `--require`, `--config`, `--prefix`) and is refused. */
 const WORKER_CHECK_ARG = /^[\w=./:][\w=./:-]*$/u;
+/**
+ * A read-only verifier's argument: a plain one, or a single-token numeric option such as `--test-timeout=120000` (324).
+ * A debugger port (`--inspect*`, `--debug*`) and every other option shape stay refused.
+ */
+const READ_ONLY_VERIFY_ARG = /^(?:[\w=./:][\w=./:-]*|--(?!inspect|debug)[a-z][\w-]*=\d+)$/u;
 
 /**
  * A worker's bash call whose `system_modify` classification comes solely from `bash-cd-outside-workspace:`
@@ -374,13 +379,13 @@ function workerSandboxContainedCdOnly(
 	return reasons.length > 0 && reasons.every((reason) => reason.startsWith("bash-cd-outside-workspace:"));
 }
 
-function hasPlainVerifyArgs(args: Record<string, unknown>): boolean {
+function hasPlainVerifyArgs(args: Record<string, unknown>, argPattern = WORKER_CHECK_ARG): boolean {
 	return (
 		(args.unsandboxed === undefined || args.unsandboxed === false) &&
 		args.path === undefined &&
 		args.browser === undefined &&
 		(args.args === undefined ||
-			(Array.isArray(args.args) && args.args.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a))))
+			(Array.isArray(args.args) && args.args.every((a) => typeof a === "string" && argPattern.test(a))))
 	);
 }
 
@@ -425,7 +430,7 @@ function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDec
 	if (typeof decision.policy?.command !== "string") return false;
 	if (decision.classification.actionClass !== "execute" || decision.classification.exposure === "outward") return false;
 	const args = prepareVerifyArguments(effect.args ?? {});
-	if (!hasPlainVerifyArgs(args)) return false;
+	if (!hasPlainVerifyArgs(args, READ_ONLY_VERIFY_ARG)) return false;
 	const resolution = resolveVerifyCall(input.cwd ?? input.safety.policy?.metadata().cwd ?? process.cwd(), args);
 	if (resolution.kind !== "package" && resolution.kind !== "toolchain" && resolution.kind !== "catalog") return false;
 	if (resolution.kind === "catalog" && (resolution.check.kind === "browser" || resolution.check.kind === "reproduce")) {
