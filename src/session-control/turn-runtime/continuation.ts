@@ -24,7 +24,7 @@ import {
 import { withSettledHistory } from "../message-list-digest.js";
 import { OVERSIZED_RESULT_STOP } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
-import type { AgentBuildScope } from "./scope.js";
+import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
 
 type AgentHook<K extends "prepareNextTurnWithContext" | "finishTurn"> = NonNullable<AgentRuntime["agent"][K]>;
 
@@ -156,13 +156,7 @@ export function createContinuation(scope: AgentBuildScope) {
 			deps.emitNotice(reprompt.notice, "warning", reprompt.noticeKey);
 			return { action: "continue" };
 		}
-		const terminal = scope.pendingTerminalToolResult;
-		scope.pendingTerminalToolResult = null;
-		if (terminal) {
-			const deliveryId = deps.continuity?.activeDeliveryId();
-			const terminalTurnId = persistence.appendTerminalToolAssistantTurn(terminal, deliveryId);
-			await deps.continuity?.response(terminalTurnId, deliveryId);
-		}
+		const terminal = await settleTerminalToolTurn(scope);
 		context.flushReconciledSnapshot();
 		scope.turnEndFiredFor = turn.message;
 		scope.stallSuspendDepth += 1;

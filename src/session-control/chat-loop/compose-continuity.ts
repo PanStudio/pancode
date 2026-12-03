@@ -3,6 +3,7 @@
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
+import { isInRunUserTurn } from "../../domains/session/continuity/evidence.js";
 import { createContinuityPersistencePorts } from "../../domains/session/continuity/ports.js";
 import { continuityReplayText } from "../../domains/session/continuity/projection.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -27,11 +28,7 @@ function isSameRunTurn(
 		visited.add(cursor);
 		const entry = byId.get(cursor);
 		if (!entry) return false;
-		if (entry.kind === "message" && entry.role === "user") {
-			const queued =
-				entry.payload && typeof entry.payload === "object" ? (entry.payload as { queued?: unknown }).queued : undefined;
-			if (queued !== "steer" && queued !== "follow-up") return false;
-		}
+		if (entry.kind === "message" && entry.role === "user" && !isInRunUserTurn(entry)) return false;
 		cursor = entry.parentTurnId;
 	}
 	return cursor === originTurnId;

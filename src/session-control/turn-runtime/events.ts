@@ -51,7 +51,7 @@ import {
 } from "../repetition-detector.js";
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
 import type { CallTelemetry } from "./calls.js";
-import type { AgentBuildScope } from "./scope.js";
+import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
 import type { StallWatchdog } from "./watchdog.js";
 
@@ -561,23 +561,17 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "agent_end") {
 			clearStallTimer();
-			if (!scope.currentRun()) {
+			let terminal: { toolCallId: string; toolName: string } | null = null;
+			try {
+				if (scope.currentRun()) terminal = await settleTerminalToolTurn(scope);
+			} finally {
 				await deps.continuity?.pause();
-				return;
 			}
-			const terminal = scope.pendingTerminalToolResult;
-			scope.pendingTerminalToolResult = null;
-			if (terminal) {
-				const deliveryId = deps.continuity?.activeDeliveryId();
-				const terminalTurnId = persistence.appendTerminalToolAssistantTurn(terminal, deliveryId);
-				await deps.continuity?.response(terminalTurnId, deliveryId);
-			}
-			await deps.continuity?.pause();
+			if (!scope.currentRun()) return;
 			context.flushReconciledSnapshot();
 			const finalAssistant = [...enrichedEvent.messages].reverse().find((message) => message.role === "assistant");
-			if (terminal !== null || finalAssistant === undefined || finalAssistant !== scope.turnEndFiredFor) {
+			if (terminal !== null || finalAssistant === undefined || finalAssistant !== scope.turnEndFiredFor)
 				await middleware.fireTurnEnd(scope.localRuntime, enrichedEvent.messages, terminal ?? undefined);
-			}
 			scope.turnEndFiredFor = null;
 		}
 	};

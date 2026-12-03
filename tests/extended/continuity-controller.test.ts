@@ -564,4 +564,20 @@ test("terminal-tool completion and in-run queued steering acknowledge a delivere
 		f4.controller.request("Blocked after prepare pause.", "call-r2"),
 		new RegExp(`${idPrepared}.*/context recover ${idPrepared} reduce`),
 	);
+
+	// Exhausted reduction attempts must not suggest `/context recover ... reduce` (which would fail).
+	const f5 = fixture();
+	f5.setReduction(async () => {
+		throw new Error("summary failed");
+	});
+	await f5.controller.request("Exhaust attempts.", "call-e1");
+	f5.receipt("call-e1");
+	await rejects(f5.controller.settle(), /summary failed/);
+	const idExhausted = f5.fold()?.identity?.handoffId;
+	ok(idExhausted);
+	await rejects(f5.controller.recover(idExhausted, "reduce"), /summary failed/);
+	await rejects(f5.controller.request("Blocked after attempts exhausted.", "call-e2"), (err: unknown) => {
+		const msg = err instanceof Error ? err.message : String(err);
+		return msg.includes(idExhausted) && !msg.includes("/context recover") && /no recovery action remains/i.test(msg);
+	});
 });

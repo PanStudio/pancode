@@ -190,11 +190,19 @@ export class ContinuityController {
 		}).current;
 		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged") {
 			const id = prior.identity?.handoffId;
-			const action = prior.commit !== null ? "deliver" : "reduce";
+			const action = !prior.validated
+				? null
+				: prior.commit !== null
+					? "deliver"
+					: prior.policy !== null && prior.attemptsSpent < prior.policy.maxAttempts
+						? "reduce"
+						: null;
 			throw new Error(
-				id
+				id && action
 					? `An earlier handoff (${id}, phase ${prior.phase}) requires operator recovery: run /context recover ${id} ${action}.`
-					: "An earlier handoff requires operator recovery: run /context recover <handoffId> reduce|deliver.",
+					: id
+						? `An earlier handoff (${id}, phase ${prior.phase}) requires operator intervention: no recovery action remains.`
+						: "An earlier handoff requires operator recovery.",
 			);
 		}
 		const preparedAtMs = this.now();
@@ -437,15 +445,19 @@ export class ContinuityController {
 		return this.live?.deliveryId;
 	}
 
-	private matchingTerminalResponseId(live: LiveHandoff, continuationTurnId: string | undefined): string | undefined {
-		if (!live.deliveryId || !continuationTurnId) return undefined;
+	private matchingTerminalResponseId(
+		live: LiveHandoff,
+		deliveryId: string,
+		continuationTurnId: string | undefined,
+	): string | undefined {
+		if (!continuationTurnId) return undefined;
 		const entries = this.deps.entries();
 		const deliveredPos = entries.findIndex(
 			(entry) =>
 				entry.kind === "handoffTransaction" &&
 				entry.identity.handoffId === live.identity.handoffId &&
 				entry.event.phase === "delivered" &&
-				entry.event.deliveryId === live.deliveryId,
+				entry.event.deliveryId === deliveryId,
 		);
 		if (deliveredPos < 0) return undefined;
 		return resolveContinuityEvidence({ entries, unreadableRecords: 0 })
@@ -471,17 +483,20 @@ export class ContinuityController {
 				fold?.validated &&
 				["prepared", "reducing", "ready", "delivered", "resumed"].includes(fold.phase)
 			) {
-				const ackEntryId =
-					fold.phase === "delivered" && live.deliveryId !== undefined && fold.action.kind === "none"
-						? this.matchingTerminalResponseId(live, fold.state?.delivery?.continuationTurnId)
-						: undefined;
-				await this.transition(
-					live,
-					ackEntryId !== undefined && live.deliveryId !== undefined
-						? { phase: "acknowledged", deliveryId: live.deliveryId, terminalResponseEntryId: ackEntryId }
-						: { phase: "paused", reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled" },
-					true,
-				);
+				let event: HandoffEvent = {
+					phase: "paused",
+					reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled",
+				};
+				if (fold.phase === "delivered" && live.deliveryId !== undefined && fold.action.kind === "none") {
+					const ackEntryId = this.matchingTerminalResponseId(
+						live,
+						live.deliveryId,
+						fold.state?.delivery?.continuationTurnId,
+					);
+					if (ackEntryId !== undefined)
+						event = { phase: "acknowledged", deliveryId: live.deliveryId, terminalResponseEntryId: ackEntryId };
+				}
+				await this.transition(live, event, true);
 			}
 		} catch (error) {
 			this.deps.notice(`Handoff ${live.identity.handoffId}: ${error instanceof Error ? error.message : String(error)}`);
