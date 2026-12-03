@@ -489,22 +489,16 @@ function applyMutation(
 	// Completion needs a note describing the work, but that note does not
 	// establish whether validation ran or passed. Work that did not happen is
 	// closed with block or drop, which record a reason.
-	if (mutation.op === "done") {
-		if (mutation.evidence.trim().length === 0) {
-			return {
-				error:
-					'done requires note="<what was done and what checks showed>". If the work did not happen, use action="block" with note="<why>" or action="drop".',
-			};
-		}
+	if (mutation.op === "done" && !mutation.evidence.trim()) {
+		return {
+			error:
+				'done requires note="<what was done and what checks showed>". If the work did not happen, use action="block" with note="<why>" or action="drop".',
+		};
 	}
 	const notes: string[] = [];
-	// A model that did the work without announcing it on the board closes
-	// several tasks in a row at the end of the turn. Refusing done on a pending
-	// task cost a live session six start/done pairs of pure ceremony; the
-	// completion note is the load-bearing claim, so the start is recorded
-	// implicitly and named in the notes.
-	if (mutation.op === "done" && target.status === "pending") {
-		notes.push(`started ${target.id} implicitly: done on a pending task records the start and the completion together`);
+	// A pending row may have been parked by another start. Describe its state at close, not its history.
+	if (mutation.op === "done" && target.status !== "active" && target.status !== "completed") {
+		notes.push(`${target.id} was closed from ${target.status}, not active: start a step before working it.`);
 	}
 	const tasks = board.tasks.map((task): TaskBoardTask => {
 		if (task.id !== target.id) {

@@ -30,7 +30,7 @@ const ENUMERATED = "Do this:\n1) read the config\n2) fix the parser\n3) run the 
 const turnPlan = () => createTurnPlanCueRegistration((args) => callChangesTree(ToolNames.Bash, args, process.cwd()));
 
 describe("reminders gate on the turn's callable tools", () => {
-	it("task-board reminder is absent without tasks and gateway or under a step policy, present with both", () => {
+	it("task-board reminder needs a callable tasks route and yields to plans and step policies", () => {
 		const reminder = createTaskBoardReminderRegistration();
 		const turn = (names: string): MiddlewareHookInput => ({
 			hook: "turn_start",
@@ -39,8 +39,8 @@ describe("reminders gate on the turn's callable tools", () => {
 			metadata: { activeCapabilityNames: names, conversationMessages: 0 },
 		});
 		deepStrictEqual(reminder.evaluate(turn(SCOPED)), []);
-		// The text also teaches gateway op=chain.
-		deepStrictEqual(reminder.evaluate(turn(ToolNames.Tasks)), []);
+		// A plain plan request goes to plan-close even without a proposal-mode flag.
+		deepStrictEqual(reminder.evaluate({ ...turn(ToolNames.Tasks), text: `Write a plan for:\n${ENUMERATED}` }), []);
 		// A step template's turn runs one step, not the enumerated list (bt-12 #4).
 		const step = turn(surface(ToolNames.Tasks));
 		deepStrictEqual(reminder.evaluate({ ...step, metadata: { ...step.metadata, turnStepPolicy: true } }), []);
@@ -53,7 +53,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		// Nor `Line N:` labels, which number content, not steps (SF-14).
 		deepStrictEqual(reminder.evaluate({ ...step, text: "Fix these.\nLine 1: a\nLine 2: b\nLine 3: c" }), []);
 		// The skipped turn did not spend the session's one reminder.
-		const effects = reminder.evaluate(turn(surface(ToolNames.Tasks)));
+		const effects = reminder.evaluate(turn(ToolNames.Tasks));
 		strictEqual(effects.length, 1);
 		ok(effects[0]?.kind === "inject_reminder" && effects[0].message.startsWith("[Tasks]"));
 		ok(effects[0].message.includes('tasks action="plan"'));
@@ -472,9 +472,9 @@ describe("reminders gate on the turn's callable tools", () => {
 		strictEqual(reminders.length, 1);
 		const note = reminders[0] ?? "";
 		ok(note.indexOf('action="plan"') >= 0 && note.indexOf('action="plan"') < note.indexOf("one parallel `dispatch`"));
-		ok(note.includes('"start" on the board') && note.includes('"done" with a note'));
+		ok(note.includes("parallel dispatch and its collection as one board step"));
+		ok(note.includes("At most one done per model response"));
 		ok(!note.includes("[Tasks]"));
-		ok(!reminders.join("\n").includes("work them one at a time"));
 		// The files are unread when it dispatches, so each writing task's roots cover its part's area (lab D, wave 78).
 		ok(note.includes("`intent.write_roots` covering its part's whole area (its directory or module, and the tests"));
 		// Where the writing tasks would be refused (headless default: no approver, not yolo) only the board part stays.
@@ -501,10 +501,9 @@ describe("reminders gate on the turn's callable tools", () => {
 		strictEqual(more.length, 0);
 		ok(boardOnly?.includes("request lists 3 parts") && boardOnly.includes('action="plan"'), boardOnly);
 		ok(!/dispatch|worker/u.test(boardOnly ?? ""), boardOnly);
-		ok(boardOnly?.includes("before you call finish") && boardOnly.includes("assessed as partly done"), boardOnly);
-		// Partly done is the assessment of a finish declaration, so a turn without finish is told only to close the board.
+		ok(boardOnly?.includes("open row at finish") && boardOnly.includes("partly done"), boardOnly);
 		const noFinish = unapproved()[0] ?? "";
-		ok(noFinish.includes("before you end the turn") && !noFinish.includes("finish"), noFinish);
+		ok(noFinish.includes("At most one done per model response") && !noFinish.includes("finish"), noFinish);
 		deepStrictEqual(firstTurn(`Plan only. Do not implement yet.\n${parts}`).effects, []);
 		for (const example of [
 			`\`\`\`text\n${parts}\n\`\`\``,
@@ -515,7 +514,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		const dependent = firstTurn(
 			"1. Read the shipping code\n2. Then change its rounding\n3. Finally test that change",
 		).effects;
-		ok(dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("for dependent steps")));
+		ok(dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("At most one done per model response")));
 		ok(!dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("one parallel")));
 		const mixed = firstTurn(`\`\`\`\n${parts}\n\`\`\`\n${parts}`);
 		ok(mixed.effects.some((e) => e.kind === "inject_reminder" && e.message.includes("request lists 3 parts")));
