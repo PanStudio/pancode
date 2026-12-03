@@ -36,59 +36,45 @@ import {
 } from "./shell-segments.js";
 import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-match.js";
 
+/**
+ * Whether a step's substitution could change what it runs or writes (item 303). One reads only as an argument after
+ * the command word of a check, or of an inspection no argument turns into a writer, with a script that only reads; in a
+ * redirect, an assignment, a wrapper or the command word, word splitting could run or set anything.
+ */
 function stepHasOpaqueSubstitution(step: ShellStep, check: boolean, gitHelpersConfigured: boolean): boolean {
-	if (!step.tokens.some((token) => (token.substitutions?.length ?? 0) > 0)) return false;
+	const command = check ? step.check : step.index;
+	const firstArgument =
+		command !== null && (check || READ_ONLY_INSPECTION_REFUSALS.get(step.argv[command] ?? "")?.length === 0)
+			? command + 1
+			: Number.POSITIVE_INFINITY;
 	const words = shellCommandWords(step.tokens);
-	const wordSet = new Set(words);
-	if (
-		step.tokens.some(
-			(token) =>
-				(token.substitutions?.length ?? 0) > 0 &&
-				(!wordSet.has(token) ||
-					(token.substitutions ?? []).some(
-						(script) => shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
-					)),
-		)
-	)
-		return true;
-	if (step.index === null) return false;
-	if ((words[step.index]?.substitutions?.length ?? 0) > 0) return true;
-	if (step.check !== null && (words[step.check]?.substitutions?.length ?? 0) > 0) return true;
-	if (check) return false;
-	const executable = step.argv[step.index] ?? "";
-	return executable !== "export" && READ_ONLY_INSPECTION_REFUSALS.get(executable)?.length !== 0;
+	return step.tokens.some(
+		(token) =>
+			token.substitutions?.some(
+				(script) =>
+					words.indexOf(token) < firstArgument ||
+					shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
+			) === true,
+	);
 }
 
-function isScratchCheckTarget(target: string): boolean {
-	const tmpVar = /^\$(?:TMPDIR|\{TMPDIR\})\/(.+)$/u.exec(target);
-	if (tmpVar !== null) {
-		const rest = tmpVar[1] ?? "";
-		if (/[$`]/u.test(rest)) return false;
-		const normalized = path.posix.normalize(rest);
-		return normalized !== ".." && !normalized.startsWith("../") && !normalized.startsWith("/");
-	}
-	if (/[$`~]/u.test(target)) return false;
-	if (target.startsWith("/tmp/")) {
-		const normalized = path.posix.normalize(target);
-		return normalized.startsWith("/tmp/") && normalized.length > "/tmp/".length;
-	}
-	if (path.isAbsolute(target)) {
-		const tmp = path.resolve(tmpdir());
-		return isSameOrDescendant(path.resolve(target), tmp) && !isSameOrDescendant(process.cwd(), tmp);
-	}
-	return false;
+/** A redirect or `tee` target in a temp root and outside the workspace (`$TMPDIR/t.log`, `/tmp/t.log`, item 303). */
+function isScratchTarget(target: string): boolean {
+	const expanded = target.replace(/^\$(?:TMPDIR|\{TMPDIR\})(?=\/)/u, () => tmpdir());
+	if (/[$`]/u.test(expanded) || !path.isAbsolute(expanded)) return false;
+	const resolved = path.resolve(expanded);
+	return (
+		[tmpdir(), "/tmp"].some((root) => isSameOrDescendant(resolved, root)) && !isSameOrDescendant(resolved, process.cwd())
+	);
 }
 
 /**
- * Whether a recognized check command only runs read-only checks, inspections, read-only substitutions, and scratch
- * or `.log` check outputs, so the engine's mutation hold neither serializes parallel check batches nor holds sibling
- * checks after a non-zero exit such as `grep` exit 1 (item 303).
+ * Whether a recognized check command only runs read-only checks and inspections, with read-only substitutions and
+ * scratch logs, so the engine's mutation hold neither serializes a parallel check batch nor holds siblings after a
+ * red exit such as `grep` exit 1 (item 303). A redirect into the workspace is still a write.
  */
 export function isPureCheckCommand(command: string): boolean {
-	const logs = checkLogTargets(command);
-	const isOutput = (target: string) =>
-		isScratchCheckTarget(target) || (logs.has(target) && /\.log$/u.test(target) && !/[$`]/u.test(target));
-	return checkCommandShape(command, false, isOutput, undefined, undefined, "", undefined, true) === "pure";
+	return checkCommandShape(command, false, isScratchTarget, undefined, undefined, "", undefined, true) === "pure";
 }
 
 /**
@@ -107,6 +93,7 @@ export function checkCommandShape(
 	/** The directory the check runs in ({@link checkLogTargets}). */
 	directory = "",
 	recorderCwd?: string,
+	/** Read a substitution {@link stepHasOpaqueSubstitution} clears as part of its step, not as opaque. */
 	allowReadOnlySubstitutions = false,
 ): CheckCommandShape | null {
 	const tokens = scanShellLike(command, true);
