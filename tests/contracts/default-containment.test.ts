@@ -1275,6 +1275,64 @@ test("a read-only worker's shell command passes only when its sandbox confines e
 	strictEqual(unrecognized.kind === "deny" && unrecognized.code, "read_only");
 });
 
+test("a read-only worker admits confined verify of declared project checks while keeping unconfined and non-verify asks unchanged (236)", () => {
+	const cwd = workspace("pancode-read-only-worker-verify-");
+	writeFileSync(
+		join(cwd, "package.json"),
+		JSON.stringify({
+			name: "ro-verify",
+			scripts: {
+				typecheck: "tsc --noEmit",
+				lint: "biome check .",
+				build: "tsc",
+				check: "biome check .",
+				"test:file": "node --test",
+			},
+		}),
+	);
+	const safety = createWorkerSafety({ cwd });
+	const admitVerify = (
+		args: Record<string, unknown>,
+		opts: { readOnly?: boolean; confined?: boolean } = { readOnly: true, confined: true },
+	) =>
+		evaluateAdmission({
+			principal: "worker",
+			effects: [{ tool: ToolNames.Verify, args }],
+			safety,
+			...(opts.readOnly !== false ? { constraints: { readOnly: true } } : {}),
+			...(opts.confined === true ? { readOnlyShellConfined: true } : {}),
+		});
+	for (const check of ["typecheck", "lint", "build", "check", "test:file"]) {
+		strictEqual(admitVerify({ check }).kind, "allow", `confined verify ${check}`);
+	}
+	strictEqual(admitVerify({ check: "lint", args: ["src/index.ts"] }).kind, "allow");
+	// Unconfined, unsandboxed, and option-shaped extra args stay denied as read_only.
+	for (const denied of [
+		admitVerify({ check: "typecheck" }, { readOnly: true, confined: false }),
+		admitVerify({ check: "lint" }, { readOnly: true, confined: false }),
+		admitVerify({ check: "typecheck", unsandboxed: true }),
+		admitVerify({ check: "typecheck", args: ["--import", "/tmp/evil.js"] }),
+		admitVerify({ check: "typecheck", args: '["--import","/tmp/evil.js"]' }),
+	]) {
+		strictEqual(denied.kind === "deny" && denied.code, "read_only", JSON.stringify(denied));
+	}
+	// Non-verify bash lint/build stay denied in read-only and keep their ask outside read-only.
+	for (const command of ["npm run lint", "npm run typecheck", "npm run build"]) {
+		const roBash = evaluateAdmission({
+			principal: "worker",
+			effects: [bash(command)],
+			safety,
+			constraints: { readOnly: true },
+			readOnlyShellConfined: true,
+		});
+		strictEqual(roBash.kind === "deny" && roBash.code, "read_only", `ro bash ${command}`);
+		const rwBash = evaluateAdmission({ principal: "worker", effects: [bash(command)], safety });
+		strictEqual(rwBash.kind, "ask", `rw bash ${command}`);
+	}
+	// Non-read-only worker verify without a task worktree keeps its normal default ask.
+	strictEqual(admitVerify({ check: "lint" }, { readOnly: false, confined: false }).kind, "ask");
+});
+
 test("a read-only run admits a dispatch, whose workers inherit read-only, and refuses steering", () => {
 	const cwd = workspace("pancode-read-only-dispatch-");
 	const safety = createWorkerSafety({ cwd });

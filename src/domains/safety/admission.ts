@@ -9,6 +9,7 @@ import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
+import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
 import type { ActionClass, ClassifierCall } from "./action-classifier.js";
 import { STEER_CANCEL_REASON } from "./action-classifier.js";
@@ -412,6 +413,27 @@ function workerOwnTaskCheck(effect: ClassifierCall, decision: SafetyDecision, in
 	return worktree.manifestsChanged !== undefined && !worktree.manifestsChanged();
 }
 
+/**
+ * A read-only worker's confined `verify` of a declared project check runs inside an OS sandbox that writes no user
+ * file and already passed the full safety net, so it is admitted like test runners instead of asking (which a
+ * read-only run turns into a `read_only` denial, item 236). Unconfined runs, `unsandboxed: true`, non-`verify` calls
+ * (`bash`), outward exposure, task gates, and option-shaped extra args keep their existing asks/denials.
+ */
+function confinedReadOnlyVerifyCheck(effect: ClassifierCall, decision: SafetyDecision, input: AdmissionInput): boolean {
+	if (!readOnlyRun(input) || input.readOnlyShellConfined !== true) return false;
+	if (effect.tool !== ToolNames.Verify || isTaskGateCall(effect.tool, effect.args)) return false;
+	if (decision.kind !== "allow" || typeof decision.policy?.command !== "string") return false;
+	if (decision.classification.actionClass !== "execute" || decision.classification.exposure === "outward") return false;
+	const args = prepareVerifyArguments(effect.args ?? {});
+	if (args.unsandboxed !== undefined && args.unsandboxed !== false) return false;
+	if (args.path !== undefined || args.browser !== undefined) return false;
+	if (typeof args.check !== "string" || args.check.trim().length === 0 || args.check.trim() === "frontend") return false;
+	const extra = args.args;
+	return (
+		extra === undefined || (Array.isArray(extra) && extra.every((a) => typeof a === "string" && WORKER_CHECK_ARG.test(a)))
+	);
+}
+
 function readOnlyRun(input: AdmissionInput): boolean {
 	return input.constraints?.readOnly === true || input.constraints?.turnConstraints?.readOnly === true;
 }
@@ -773,7 +795,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		if (
 			principal === "worker" &&
 			level === "default" &&
-			(workerOwnTaskCheck(effect, effectDecision, input) || workerSandboxContainedCdOnly(effect, effectDecision, input))
+			(workerOwnTaskCheck(effect, effectDecision, input) ||
+				workerSandboxContainedCdOnly(effect, effectDecision, input) ||
+				confinedReadOnlyVerifyCheck(effect, effectDecision, input))
 		)
 			continue;
 		const inputs = autonomyCallInputs(effect, effectDecision, input.autonomyExtra ?? {});
