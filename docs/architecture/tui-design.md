@@ -125,7 +125,8 @@ All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/
 | `↳` | `subProcess` | by audience | Helper or shadow run | One-row helper lines. |
 | `●` | `running` | `accent` | Running | Status marks, island rows. |
 | `◌` | `queued` | `dim` | Queued or pending | Status marks, task island, held boot submissions. |
-| `⚙` | `phaseTool` | `muted` | Live tool activity | Running tool rows. |
+| `▹` | `phaseTool` | `muted` | Worker tool call | Tool calls a worker made; the hollow form of `▸`. |
+| `‖` | `phaseBlocked` | by surface | Wait on the operator | A rail lead that waits for the operator; it never animates. |
 | `✓` | `ok` | `success` | Done | Outcomes, reviewed trust verdicts. |
 | `✗` | `error` | `error` | Failed | Outcomes, compromised trust verdicts. |
 | `⊘` | `cancelled` | `dim` | Cancelled | Aborted turns and runs. |
@@ -167,16 +168,17 @@ Every modal surface (`/settings`, pickers, `/view`, `/tasks`, `/usage`, permissi
 ### 3.3 Dispatch Status Marks
 A run's status is a glyph and a word from `dispatchStatusPresentation` in [dispatch-row-model.ts](../../src/interactive/dispatch-row-model.ts):
 
-| Status | Mark | Token |
-| :--- | :--- | :--- |
-| running | `●` | glyph `activity`, word `dispatchAction` |
-| queued | `◌` | `body` |
-| retrying | `↻` | `warning` |
-| cancelling | `⊘` | `warning` |
-| stale | `!` | `warning` |
-| completed (`done` when compact) | `✓` | `success` |
-| failed (`fail` when compact), dead | `✗` | `error` |
-| aborted (`abort` when compact) | `⊘` | `annotation` |
+| Status | Word | Mark | Token |
+| :--- | :--- | :--- | :--- |
+| running | `running` | `●` | glyph `activity`, word `dispatchAction` |
+| enqueued | `queued` | `◌` | `body` |
+| retrying | `retrying` | `↻` | `warning` |
+| cancelling | `canceling` | `⊘` | `warning` |
+| stale | `not responding` | `!` | `warning` |
+| completed | `completed` (`done` when compact) | `✓` | `success` |
+| failed | `failed` (`fail` when compact) | `✗` | `error` |
+| dead | `stopped responding` | `✗` | `error` |
+| aborted | `canceled` | `⊘` | `annotation` |
 
 Live work may animate through `activityCue`; waits on the operator hold a static mark. Nothing animates under `PANCODE_REDUCE_MOTION=1`, screen-reader mode, `NO_COLOR` or the ASCII glyph set. Demo guidance does not control motion.
 
@@ -362,7 +364,7 @@ $ ran `npm test` · exit 1 ✗ · 4.1s       head: hanging wrap, status tail nev
 | Subsystem | Source Location | Key Exports |
 | :--- | :--- | :--- |
 | Theme & Tokens | [tokens.ts](../../src/interactive/theme/tokens.ts) | `PancodeToken`, `createPancodeTheme`, `withThemeContext` |
-| Glyph Constants | [core/glyphs.ts](../../src/core/glyphs.ts), [theme/glyphs.ts](../../src/interactive/theme/glyphs.ts) | `GLYPH`, `UNICODE_GLYPH`, `MARKER`; `SPINNER_FRAMES` |
+| Glyph Constants | [core/glyphs.ts](../../src/core/glyphs.ts), [theme/glyphs.ts](../../src/interactive/theme/glyphs.ts) | `GLYPH`, `UNICODE_GLYPH`, `MARKER`; `spinnerFrame`, `activityCue` |
 | Frames and rules | [rules.ts](../../src/interactive/theme/rules.ts) | `frame`, `innerDivider`, `rule` |
 | Output style budgets | [transcript-detail.ts](../../src/interactive/transcript-detail.ts) | `transcriptDetail` |
 | Cards | [card.ts](../../src/interactive/card.ts) | `cardHead`, `cardRail`, `cardRows` |
