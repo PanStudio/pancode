@@ -96,7 +96,12 @@ const AcpCollectiveSettle = Type.Union([
 	Type.Object({ kind: Type.Literal("all") }, closed),
 	Type.Object({ kind: Type.Literal("gate"), cycles: posInt }, closed),
 	Type.Object(
-		{ kind: Type.Literal("winner"), confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]) },
+		{
+			kind: Type.Literal("winner"),
+			confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]),
+			/** Absent means the judge selects, which is today's default contest policy. */
+			select: Type.Optional(Type.Literal("score")),
+		},
 		closed,
 	),
 	Type.Object(

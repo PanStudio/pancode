@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isRecord } from "../../core/type-guards.js";
-import type { DispatchRequest } from "../../domains/dispatch/contract.js";
+import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
 import { overlappingWriteRootsWarning } from "../../domains/dispatch/writer-set.js";
 import { stringArg } from "../dispatch-arguments.js";
@@ -12,6 +12,7 @@ import type {
 	DispatchReviewSettings,
 	DispatchToolDeps,
 } from "../dispatch-types.js";
+import { resolveVerifyCall } from "../verify/resolve.js";
 
 const REVIEW_MAX_CYCLES_DEFAULT = 2;
 const REVIEW_MAX_CYCLES_LIMIT = 4;
@@ -19,8 +20,12 @@ export const REVIEW_SINGLE_TASK_MESSAGE =
 	"dispatch: review supports exactly one task; run the fan-out without review, then dispatch one integration task with review to gate the combined result";
 export const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly one task";
 export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
+export const COMPETE_SELECT_ONLY_MESSAGE = "dispatch: select is supported only for compete dispatch";
 const COMPETE_MIN_CANDIDATES = 2;
 export const COMPETE_MAX_CANDIDATES = 4;
+const COMPETE_MIN_TEAM = 1;
+export const COMPETE_MAX_TEAM = 4;
+const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
 export function councilSettingsFromArgs(
@@ -162,7 +167,45 @@ export function reviewSettingsFromArgs(
 	return { ok: true, review };
 }
 
-export function competeSettingsFromArgs(args: Record<string, unknown>):
+export function competeSelectFromArgs(
+	args: Record<string, unknown>,
+	cwd: string | undefined,
+): { ok: true; select: DispatchSelectRule | undefined } | { ok: false; message: string } {
+	const raw = args.select;
+	if (raw === undefined) return { ok: true, select: undefined };
+	if (cwd === undefined) return { ok: false, message: "dispatch: select requires a workspace cwd" };
+	if (!isRecord(raw) || Object.keys(raw).some((key) => key !== "check" && key !== "metric" && key !== "direction")) {
+		return { ok: false, message: "dispatch: select must be {check, metric, direction: 'min' | 'max'}" };
+	}
+	const check = stringArg(raw, "check");
+	if (check === undefined || check.length > 256 || check.startsWith("-")) {
+		return { ok: false, message: "dispatch: select.check must be a non-empty declared check id" };
+	}
+	const metric = stringArg(raw, "metric");
+	if (metric === undefined || metric.length > 200) {
+		return { ok: false, message: "dispatch: select.metric must be a non-empty metric key" };
+	}
+	const direction = raw.direction;
+	if (direction !== "min" && direction !== "max") {
+		return { ok: false, message: "dispatch: select.direction must be 'min' or 'max'" };
+	}
+	const resolution = resolveVerifyCall(cwd, { check });
+	if (resolution.kind !== "catalog") {
+		return {
+			ok: false,
+			message:
+				resolution.kind === "unresolved"
+					? `dispatch: select.check: ${resolution.message}`
+					: `dispatch: select.check '${check}' is not a check the project declares`,
+		};
+	}
+	return { ok: true, select: { check, metric, direction, resolved: resolution.check } };
+}
+
+export function competeSettingsFromArgs(
+	args: Record<string, unknown>,
+	cwd?: string,
+):
 	| { ok: true; compete: DispatchCompeteSettings }
 	| {
 			ok: false;
@@ -203,17 +246,48 @@ export function competeSettingsFromArgs(args: Record<string, unknown>):
 		}
 		candidates = args.candidates;
 	}
+	let team = COMPETE_MIN_TEAM;
+	if (args.team !== undefined) {
+		if (
+			typeof args.team !== "number" ||
+			!Number.isInteger(args.team) ||
+			args.team < COMPETE_MIN_TEAM ||
+			args.team > COMPETE_MAX_TEAM
+		) {
+			return {
+				ok: false,
+				message: `dispatch: team must be an integer ${COMPETE_MIN_TEAM}..${COMPETE_MAX_TEAM}`,
+			};
+		}
+		team = args.team;
+	}
+	if (candidates * team > COMPETE_MAX_TOTAL_WORKERS) {
+		return {
+			ok: false,
+			message: `dispatch: compete candidates * team (${candidates} * ${team} = ${candidates * team}) exceeds the cap of ${COMPETE_MAX_TOTAL_WORKERS}`,
+		};
+	}
+	const selectResult = competeSelectFromArgs(args, cwd);
+	if (!selectResult.ok) return selectResult;
+	if (team > 1 && selectResult.select === undefined) {
+		return {
+			ok: false,
+			message: "dispatch: compete with team > 1 requires select (a team's standing is its best verified member)",
+		};
+	}
 	if (args.judge !== undefined && !isRecord(args.judge)) {
 		return { ok: false, message: "dispatch: judge must be an options object" };
 	}
 	const routes = candidateRoutes !== undefined ? { candidateRoutes } : {};
-	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...routes } };
+	const teamField = team > 1 ? { team } : {};
+	const select = selectResult.select !== undefined ? { select: selectResult.select } : {};
+	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...teamField, ...routes, ...select } };
 	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {};
 	for (const key of ["agent", "model", "connection", "node"] as const) {
 		const value = stringArg(args.judge, key);
 		if (value !== undefined) judge[key] = value;
 	}
-	return { ok: true, compete: { candidates, ...routes, judge } };
+	return { ok: true, compete: { candidates, ...teamField, ...routes, ...select, judge } };
 }
 
 /** Dispatch calls already warned about overlapping write roots, so preview and run warn once. */

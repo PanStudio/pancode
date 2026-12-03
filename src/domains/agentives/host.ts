@@ -8,8 +8,12 @@
  */
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
+import { withoutRepositoryEnv } from "../../core/internal-git.js";
+import { gitExecFileAsync, gitSpawn } from "../../core/internal-git-run.js";
+import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
+import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
@@ -46,6 +50,7 @@ interface OpenPeerCollectiveInput {
 	isolation?: "enforced" | "unenforced";
 	root?: BodyOf<"collective.open">["root"];
 	resumes?: BodyOf<"collective.open">["resumes"];
+	envelope?: Pick<BodyOf<"collective.open">["limits"], "deadlineAt" | "tokens" | "runs">;
 }
 
 export function oneLine(value: string, max: number): string {
@@ -90,7 +95,13 @@ export async function openCollective(input: OpenCollectiveInput): Promise<PeerCo
 		body: {
 			kind: "collective.open",
 			...policy,
-			limits: { workers, writers: Math.min(workers, Math.max(0, input.writers ?? workers)) },
+			limits: {
+				workers,
+				writers: Math.min(workers, Math.max(0, input.writers ?? workers)),
+				...(input.envelope?.deadlineAt !== undefined ? { deadlineAt: input.envelope.deadlineAt } : {}),
+				...(input.envelope?.tokens !== undefined ? { tokens: input.envelope.tokens } : {}),
+				...(input.envelope?.runs !== undefined ? { runs: input.envelope.runs } : {}),
+			},
 			origin: oneLine(input.origin, 200),
 			...(input.plan === undefined ? {} : { plan: input.plan }),
 			isolation: input.isolation ?? "unenforced",
@@ -216,6 +227,127 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 	return readCollective(ledgerId, collective)?.grants ?? [];
 }
 
+export type SubmissionFact = Omit<SubmissionRecord, "id" | "seq" | "member">;
+type SubmissionGitFacts = Pick<SubmissionRecord, "tree" | "patch" | "hunks">;
+
+async function runSubmissionGitRevParse(cwd: string, rev: string): Promise<string> {
+	return (
+		await gitExecFileAsync(["-C", cwd, "rev-parse", "--verify", rev], {
+			encoding: "utf8",
+			timeout: 30_000,
+			...TOOL_SESSION_SPAWN,
+			env: dropHostTerminalEnv(withoutRepositoryEnv()),
+		})
+	).stdout.trim();
+}
+
+async function streamSubmissionDiffDigest(
+	gitCwd: string,
+	base: string,
+	commit: string,
+): Promise<{ patch: string; hunks: string[] }> {
+	const child = gitSpawn(
+		[
+			"-C",
+			gitCwd,
+			"diff",
+			"-U0",
+			"--full-index",
+			"--no-color",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--src-prefix=a/",
+			"--dst-prefix=b/",
+			`${base}..${commit}`,
+		],
+		{
+			stdio: ["ignore", "pipe", "pipe"],
+			...TOOL_SESSION_SPAWN,
+			env: dropHostTerminalEnv(withoutRepositoryEnv()),
+		},
+	);
+	const { stdout, stderr: stderrStream } = child;
+	if (stdout === null || stderrStream === null) throw new Error("git diff stdio unavailable");
+	const digester = createSubmissionDiffDigester();
+	let tail = "";
+	let stderr = "";
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		child.kill("SIGKILL");
+	}, 30_000);
+	stdout.setEncoding("latin1");
+	stderrStream.setEncoding("utf8");
+	stdout.on("data", (chunk: string) => {
+		let start = 0;
+		for (let nl = chunk.indexOf("\n"); nl !== -1; nl = chunk.indexOf("\n", start)) {
+			digester.pushLine(tail + chunk.slice(start, nl));
+			tail = "";
+			start = nl + 1;
+		}
+		tail += chunk.slice(start);
+	});
+	stderrStream.on("data", (chunk: string) => {
+		if (stderr.length < 4096) stderr += chunk;
+	});
+	try {
+		await new Promise<void>((resolve, reject) => {
+			child.once("error", reject);
+			child.once("close", (code, signal) => {
+				if (timedOut) reject(new Error("git diff timed out after 30000ms"));
+				else if (code === 0) resolve();
+				else reject(new Error(`git diff failed (${signal ?? code}): ${stderr.trim()}`));
+			});
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+	if (tail.length > 0) digester.pushLine(tail);
+	return digester.finish();
+}
+
+/**
+ * Compute tree, verbatim patch id and bounded hunk digests for `base..commit`.
+ * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
+ */
+export async function submissionGitFacts(
+	gitCwd: string,
+	base: string,
+	commit: string,
+): Promise<SubmissionGitFacts | null> {
+	const [tree, baseTree] = await Promise.all([
+		runSubmissionGitRevParse(gitCwd, `${commit}^{tree}`),
+		runSubmissionGitRevParse(gitCwd, `${base}^{tree}`),
+	]);
+	if (tree === baseTree) return null;
+	return { tree, ...(await streamSubmissionDiffDigest(gitCwd, base, commit)) };
+}
+
+/** Summarize declared host verification checks as submission check `{ id, status }`. */
+export function submissionCheckSummary(
+	hv: { status: string; checks: ReadonlyArray<{ check: string }> } | undefined,
+): SubmissionFact["check"] {
+	if (hv === undefined || hv.checks.length === 0) return undefined;
+	const ids = hv.checks.map((c) => c.check).join(",");
+	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
+	return { id: ids.slice(0, 128), status };
+}
+
+/** Record a host-stamped worktree submission for one member on an open collective. */
+export function recordSubmission(
+	seat: Omit<LedgerSeat, "ledger"> & { ledger: string | AgentLedger },
+	fact: SubmissionFact,
+): string | null {
+	const ledger = typeof seat.ledger === "string" ? heldLedger(seat.ledger) : seat.ledger;
+	if (ledger === undefined || ledger.state !== "open") return null;
+	const view = ledger.collective(seat.collective);
+	if (view === undefined || view.close !== undefined) return null;
+	return ledger.record({
+		collective: seat.collective,
+		body: { kind: "submission", member: seat.member, ...fact },
+	}).id;
+}
+
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
 export function skipTasks(
 	ledgerId: string,
@@ -279,6 +411,7 @@ export async function closeCollective(
 	collective: string,
 	canceled = false,
 	verdict?: CloseVerdict,
+	envelope?: BodyOf<"collective.close">["envelope"],
 ): Promise<void> {
 	const ledger = await hostLedger(ledgerId);
 	try {
@@ -328,6 +461,7 @@ export async function closeCollective(
 				outcome: verdict?.outcome ?? closeOutcome(settled, canceled),
 				manifest: completionManifest(settled),
 				...(verdict === undefined ? {} : { reason: verdict.reason }),
+				...(envelope === undefined ? {} : { envelope }),
 			},
 		});
 	} finally {

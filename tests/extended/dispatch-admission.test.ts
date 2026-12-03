@@ -734,6 +734,46 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("refuses envelope.runs smaller than the parallel task count at admission and admits equal or larger counts", async () => {
+		const context = dispatchStubContext();
+		const specs = context.getContract("agents")?.listSpecs() ?? [];
+		const bundle = makeDispatchBundle(context);
+		await bundle.extension.start();
+		try {
+			const admission = createDispatchAdmissionController({
+				dispatch: bundle.contract,
+				getAgentSpecs: () => specs,
+			});
+			const tasks = [
+				{ task: "Read README.md and summarize it." },
+				{ task: "Read package.json and summarize it." },
+				{ task: "Read tsconfig.json and summarize it." },
+			];
+			const refused = admission.prepareAdmissionArguments({
+				agent: "scout",
+				mode: "parallel",
+				tasks,
+				envelope: { runs: 2 },
+			});
+			match(
+				String(refused[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT]),
+				/envelope\.runs \(2\) must be at least the task count \(3\)/u,
+			);
+			admission.disposeAdmissionArguments(refused);
+
+			const exact = admission.prepareAdmissionArguments({
+				agent: "scout",
+				mode: "parallel",
+				tasks,
+				envelope: { runs: 3 },
+			});
+			strictEqual(exact[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined, JSON.stringify(exact));
+			admission.disposeAdmissionArguments(exact);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
 	it("runs a dependency plan's first step before the steps that depend on it", async () => {
 		const started: string[] = [];
 		const context = dispatchStubContext();

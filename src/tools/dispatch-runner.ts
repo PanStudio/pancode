@@ -43,6 +43,7 @@ import {
 	describeDispatchPlan,
 	provenancePlanSource,
 	RESOLVED_DISPATCH_PLAN_ARGUMENT,
+	type ResolvedDispatchPlanArtifact,
 	sourceExecutionPlanHash,
 	withResolvedPlanTaskPin,
 } from "./dispatch-plan.js";
@@ -50,12 +51,15 @@ import { type PlaybookExecutionSnapshot, runPlaybookCall } from "./dispatch-play
 import { REVIEW_SINGLE_TASK_MESSAGE, reviewGateResult, runReviewGated } from "./dispatch-review.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-scout.js";
-import type {
-	DispatchAddToCollectiveExecutionSnapshot,
-	DispatchApplyWinnerExecutionSnapshot,
-	DispatchExecutionSnapshot,
-	DispatchLandExecutionSnapshot,
-	DispatchToolDeps,
+import {
+	type DispatchAddToCollectiveExecutionSnapshot,
+	type DispatchApplyWinnerExecutionSnapshot,
+	type DispatchEnvelopeSummary,
+	type DispatchExecutionSnapshot,
+	type DispatchLandExecutionSnapshot,
+	type DispatchResultForm,
+	type DispatchToolDeps,
+	effectiveDispatchTimeoutMs,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -348,6 +352,67 @@ async function approveExternalReadRoots(
 	return { permitted, rejectedExternal, approvedExternal };
 }
 
+async function runCompeteMode(input: {
+	deps: RegisteredDispatchToolDeps;
+	requests: ReadonlyArray<DispatchRequest>;
+	review: unknown;
+	snapshot: Extract<DispatchExecutionSnapshot, { kind: "dispatch" }>;
+	resolvedPlan: ResolvedDispatchPlanArtifact | null;
+	autonomy: ReturnType<NonNullable<DispatchToolDeps["getAutonomy"]>>;
+	timeoutMs: number | undefined;
+	deadlineAt: number | undefined;
+	signal: AbortSignal | undefined;
+	gateTelemetry: TelemetryContext | undefined;
+	sessionId: string | null | undefined;
+	maxOutputBytes: number;
+	resultForm: DispatchResultForm;
+}): Promise<ToolResult> {
+	const {
+		deps,
+		requests,
+		review,
+		snapshot,
+		resolvedPlan,
+		autonomy,
+		timeoutMs,
+		deadlineAt,
+		signal,
+		gateTelemetry,
+		sessionId,
+	} = input;
+	if (requests.length !== 1 || requests[0] === undefined) return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
+	if (review !== undefined) return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
+	if (snapshot.compete === undefined)
+		return { kind: "error", message: "dispatch: trusted compete settings are unavailable" };
+	let compete = structuredClone(snapshot.compete);
+	if (resolvedPlan !== null) {
+		const judge = resolvedPlan.tasks.find((task) => task.role === "judge");
+		if (judge === undefined) return { kind: "error", message: "dispatch: resolved compete plan has no judge task" };
+		compete = {
+			...compete,
+			judge: { agent: judge.agent, connection: judge.connection, model: judge.model, node: judge.node },
+			resolvedTasks: resolvedPlan.tasks,
+		};
+	}
+	try {
+		const outcome = await runCompete(
+			deps,
+			requests[0],
+			compete,
+			autonomy,
+			timeoutMs,
+			signal,
+			gateTelemetry,
+			sessionId,
+			snapshot.envelope,
+			deadlineAt,
+		);
+		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
+	} catch (err) {
+		return { kind: "error", message: dispatchErrorMessage(err) };
+	}
+}
+
 function worktreeConstraintRefusal(
 	snapshot: DispatchExecutionSnapshot | undefined,
 	constraints: ToolInvokeOptions["turnConstraints"],
@@ -422,6 +487,8 @@ export async function runDispatchTool(
 	const maxOutputBytes = snapshot.maxOutputBytes;
 	const resultForm = snapshot.resultForm ?? "compact";
 	const timeoutMs = snapshot.timeoutMs;
+	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, snapshot.envelope);
+	const deadlineAt = effectiveTimeoutMs === undefined ? undefined : Date.now() + effectiveTimeoutMs;
 	// All modes, including derived Scout/review runs, share the invocation's
 	// admission bounds. Keep these off the serializable approved request.
 	const dispatch = deps.dispatch;
@@ -431,7 +498,7 @@ export async function runDispatchTool(
 		...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
 		// #425: detached admission and its retries belong to the batch, beyond the main turn's signal.
 		...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
-		...(timeoutMs === undefined ? {} : { deadlineAt: Date.now() + timeoutMs }),
+		...(deadlineAt === undefined ? {} : { deadlineAt }),
 	};
 	deps.dispatch = {
 		...dispatch,
@@ -713,42 +780,21 @@ export async function runDispatchTool(
 		}
 
 		if (mode === "compete") {
-			if (requests.length !== 1 || requests[0] === undefined) {
-				return { kind: "error", message: COMPETE_SINGLE_TASK_MESSAGE };
-			}
-			if (review !== undefined) {
-				return { kind: "error", message: COMPETE_NO_REVIEW_MESSAGE };
-			}
-			if (snapshot.compete === undefined) {
-				return { kind: "error", message: "dispatch: trusted compete settings are unavailable" };
-			}
-			let compete = structuredClone(snapshot.compete);
-			if (resolvedPlan !== null) {
-				const judge = resolvedPlan.tasks.find((task) => task.role === "judge");
-				if (judge === undefined) {
-					return { kind: "error", message: "dispatch: resolved compete plan has no judge task" };
-				}
-				compete = {
-					...compete,
-					judge: { agent: judge.agent, connection: judge.connection, model: judge.model, node: judge.node },
-					resolvedTasks: resolvedPlan.tasks,
-				};
-			}
-			try {
-				const outcome = await runCompete(
-					deps,
-					requests[0],
-					compete,
-					autonomy,
-					timeoutMs,
-					options?.signal,
-					gateTelemetry,
-					sessionId,
-				);
-				return competeResult(deps, outcome, autonomy, maxOutputBytes, resultForm);
-			} catch (err) {
-				return { kind: "error", message: dispatchErrorMessage(err) };
-			}
+			return runCompeteMode({
+				deps,
+				requests,
+				review,
+				snapshot,
+				resolvedPlan,
+				autonomy,
+				timeoutMs: effectiveTimeoutMs,
+				deadlineAt,
+				signal: options?.signal,
+				gateTelemetry,
+				sessionId,
+				maxOutputBytes,
+				resultForm,
+			});
 		}
 
 		if (mode === "council") {
@@ -796,21 +842,41 @@ export async function runDispatchTool(
 			let runs: CompletedRun[];
 			// Only the concurrent fan-out has peers, so only it has a board.
 			let board: string | null = null;
+			let envelopeSummary: DispatchEnvelopeSummary | undefined;
+			const { envelope, select } = snapshot;
 			if (mode === "pipeline" && requests.length > 1) {
 				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
 					explicitPreserve: args.apply === "preserve",
 				});
-			} else if (mode === "sequential" || mode === "pipeline" || requests.length === 1) {
+			} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && !envelope && !select)) {
 				// A single-task pipeline has nothing to thread, so it degrades to
 				// plain sequential and no pipeline-input message is sent.
 				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
 			} else {
 				const batch =
 					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId);
-				runs = batch.runs;
-				board = batch.board;
+						? await runWriterLimitedBatch(
+								deps,
+								requests,
+								effectiveTimeoutMs,
+								options?.signal,
+								sessionId,
+								envelope,
+								select,
+								deadlineAt,
+							)
+						: await runBatch(
+								deps,
+								requests,
+								effectiveTimeoutMs,
+								options?.signal,
+								background,
+								sessionId,
+								envelope,
+								select,
+								deadlineAt,
+							);
+				({ runs, board, envelope: envelopeSummary } = batch);
 			}
 			runs = await withNotRetried(deps, runs);
 			const output = [
@@ -823,12 +889,13 @@ export async function runDispatchTool(
 					resultForm,
 					deps.dispatch.agentTraits?.bind(deps.dispatch),
 					approvedExternal,
+					envelopeSummary,
 				),
 			]
 				.filter(Boolean)
 				.join("\n\n");
 			const details = {
-				...dispatchDetails(deps, mode, runs, board),
+				...dispatchDetails(deps, mode, runs, board, envelopeSummary),
 				...(rejectedExternal.length > 0 ? { rejectedTasks: rejectedExternal } : {}),
 			};
 			const failed = runs.filter((run) => run.receipt.exitCode !== 0);

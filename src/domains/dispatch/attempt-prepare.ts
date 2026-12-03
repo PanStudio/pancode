@@ -13,7 +13,7 @@ import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js
 import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
-import { type LedgerProposalAnswer, proposeFromSeat } from "./attempt-ledger.js";
+import { type LedgerProposalAnswer, proposeFromSeat, submitFromSeat } from "./attempt-ledger.js";
 import type { AdmittedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { GRANT_DEADLINE_MARGIN_MS, operatorContainedYolo } from "./bundle-support.js";
@@ -160,21 +160,44 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		flow?: FlowRestrictionSet;
 		answer: (outcome: LedgerProposalAnswer) => void;
 	}> = [];
-	const admitLedgerPost = (proposal: LedgerProposal, flow?: FlowRestrictionSet): LedgerProposalAnswer => {
+	const admitLedgerPostNow = async (
+		proposal: LedgerProposal,
+		flow?: FlowRestrictionSet,
+	): Promise<LedgerProposalAnswer> => {
 		const seat = attempt.ledgerSeat;
 		if (seat === null) return { refusal: "unavailable", reason: "this run has no agent ledger seat" };
 		const carried = mergeFlowRestrictions(attempt.spec.flowRestrictions, flow);
 		attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, carried);
 		try {
+			if (proposal.body.kind === "submit") {
+				return await submitFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, {
+					projectCwd: lifecycle.cwd,
+					...(req.taskWorktree === undefined ? {} : { taskWorktree: req.taskWorktree }),
+					...(req.candidateWorktree === undefined ? {} : { candidateWorktree: req.candidateWorktree }),
+					...(req.resolvedVerification === undefined ? {} : { resolvedVerification: req.resolvedVerification }),
+					...(req.submissionSelect === undefined ? {} : { select: req.submissionSelect }),
+					settings: lifecycle.settings,
+					...(attempt.preparation?.signal === undefined ? {} : { signal: attempt.preparation.signal }),
+				});
+			}
 			return proposeFromSeat(seat, proposal, carried ?? undefined, lifecycle.cwd);
 		} catch (error) {
 			reportDispatchDiagnostic(`admit agent ledger proposal for ${seat.run ?? seat.attempt}`, error);
 			return { refusal: "unavailable", reason: "the proposal could not be recorded" };
 		}
 	};
+	// Serialize posts per attempt so an async submit (held or live) never lands after posts queued behind it.
+	let ledgerPostTail: Promise<void> = Promise.resolve();
+	const admitLedgerPost = (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
+		const next = ledgerPostTail.then(() => admitLedgerPostNow(proposal, flow));
+		ledgerPostTail = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	};
 	const onLedgerPropose = (proposal: LedgerProposal, flow?: FlowRestrictionSet): Promise<LedgerProposalAnswer> => {
-		if (attempt.ledgerSeat !== null && attempt.ledgerSeat.ingress !== null)
-			return Promise.resolve(admitLedgerPost(proposal, flow));
+		if (attempt.ledgerSeat !== null && attempt.ledgerSeat.ingress !== null) return admitLedgerPost(proposal, flow);
 		return new Promise<LedgerProposalAnswer>((answer) => {
 			heldLedgerPosts.push({ proposal, ...(flow ? { flow } : {}), answer });
 		});

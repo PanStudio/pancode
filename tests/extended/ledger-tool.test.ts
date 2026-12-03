@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { acpDelegationCapabilities } from "../../src/acp/adapter.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
+import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { ToolNames } from "../../src/core/tool-names.js";
-import { AgentLedger, memberCapabilities, SUBPROCESS_MEMBER_CAPABILITIES } from "../../src/domains/agentives/index.js";
+import {
+	AgentLedger,
+	hostLedger,
+	memberCapabilities,
+	openPeerCollective,
+	SUBPROCESS_MEMBER_CAPABILITIES,
+	workerPage,
+} from "../../src/domains/agentives/index.js";
+import { type AttemptLedgerSeat, joinAttemptSeat, submitFromSeat } from "../../src/domains/dispatch/attempt-ledger.js";
 import {
 	CLAUDE_SDK_WORKER_CAPABILITIES,
 	NATIVE_WORKER_CAPABILITIES,
@@ -16,13 +26,17 @@ import {
 	workerRuntimeCapabilities,
 } from "../../src/engine/worker-runtime-capabilities.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
-import type { LedgerBody, LedgerWireEntry } from "../../src/lib/worker-wire/agentives.js";
+import type { LedgerBody, LedgerProposal, LedgerWireEntry } from "../../src/lib/worker-wire/agentives.js";
 import { LEDGER_POSTS_PER_ATTEMPT } from "../../src/lib/worker-wire/agentives.js";
 import type { AgentLedgerPort, WorkerControlFrame, WorkerLedgerPage } from "../../src/lib/worker-wire/protocol.js";
 import { ledgerFlowDigest } from "../../src/lib/worker-wire/protocol.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "../../src/tools/registry/verdicts.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
+import { resolveVerifyCall } from "../../src/tools/verify/resolve.js";
 import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 /**
  * The ledger tool through a worker registry bound to the real worker-side
@@ -249,7 +263,7 @@ describe("ledger tool", () => {
 			[{ action: "write" }, /action must be one of post, read; got 'write'/],
 			[
 				{ action: "post", kind: "note" },
-				/kind must be one of claim, release, finding, review, message, graph.propose; got 'note'/,
+				/kind must be one of claim, release, finding, review, message, graph.propose, submit; got 'note'/,
 			],
 			[{ action: "post", kind: "claim", scope: ["src"] }, /a claim requires intent/],
 			[{ action: "post", kind: "claim", intent: "x" }, /a claim requires scope/],
@@ -420,6 +434,376 @@ describe("ledger tool", () => {
 		} finally {
 			await ledger.close();
 			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	async function openSubmitFixture(options: {
+		id: string;
+		scoreScript: string;
+		gitignore?: string;
+		workers?: number;
+		cursor?: () => number;
+	}) {
+		const root = mkdtempSync(join(tmpdir(), `pancode-${options.id}-`));
+		const repo = join(root, "repo");
+		const ledgerRoot = join(root, "ledger");
+		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		const ledger = await AgentLedger.open({ ledger: options.id, root: ledgerRoot, owned: () => true });
+		gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+		git(["config", "user.name", "Test"]);
+		git(["config", "user.email", "test@example.com"]);
+		mkdirSync(join(repo, ".pancode"), { recursive: true });
+		const committed = ["score.txt", "score.js", ".pancode/verifiers.yaml"];
+		if (options.gitignore !== undefined) {
+			writeFileSync(join(repo, ".gitignore"), options.gitignore, "utf8");
+			committed.unshift(".gitignore");
+		}
+		writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+		writeFileSync(join(repo, "score.js"), options.scoreScript, "utf8");
+		writeFileSync(
+			join(repo, ".pancode", "verifiers.yaml"),
+			JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "bench",
+						description: "bench",
+						kind: "command",
+						command: [process.execPath, "score.js"],
+						cwd: ".",
+						timeoutMs: 10_000,
+						tags: [],
+					},
+				],
+			}),
+			"utf8",
+		);
+		git(["add", ...committed]);
+		git(["commit", "-q", "-m", "base"]);
+		const base = git(["rev-parse", "HEAD"]);
+		const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
+		strictEqual(resolvedBench.kind, "catalog");
+		const workers = options.workers ?? 1;
+		ledger.record({
+			collective: "c1",
+			body: {
+				kind: "collective.open",
+				form: "peers",
+				audience: "all",
+				carry: "none",
+				failure: "continue",
+				isolation: "unenforced",
+				limits: { workers, writers: workers },
+				origin: `${options.id} test`,
+				settle: { kind: "all" },
+			},
+		});
+		const taskAdd = Array.from({ length: workers }, (_, i) => ({
+			task: `t${i + 1}`,
+			def: { title: `m${i + 1}`, dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) },
+		}));
+		ledger.record({
+			collective: "c1",
+			body: { kind: "graph.revise", add: taskAdd, revise: [], rewire: [], cancel: [] },
+		});
+		for (let i = 1; i <= workers; i += 1) {
+			ledger.record({ collective: "c1", task: `t${i}`, body: { kind: "task.assign", member: `m${i}`, attempt: `a${i}` } });
+		}
+		const makeSeat = (member: string, attempt: string, task: string): AttemptLedgerSeat => ({
+			ledger,
+			ref: { id: options.id, collective: "c1", task },
+			member,
+			attempt,
+			board: true,
+			ingress: null,
+			run: null,
+			joinedAt: 0,
+			confirmedCursor: options.cursor ?? (() => 4),
+		});
+		const m1Seat = makeSeat("m1", "a1", "t1");
+		ok(
+			joinAttemptSeat(m1Seat, {
+				agent: "coder",
+				role: "builder",
+				run: "run-m1",
+				node: "local",
+				route: { connection: "copilot", model: "claude-haiku-5.5" },
+				capabilities: { ...NATIVE_WORKER_CAPABILITIES },
+				worktree: true,
+			}),
+		);
+		const submitContext = {
+			projectCwd: repo,
+			taskWorktree: {
+				root: repo,
+				runId: "run-m1",
+				path: repo,
+				branch: "main",
+				base,
+				ownerToken: "tok",
+			},
+			select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
+		};
+		return {
+			repo,
+			git,
+			base,
+			ledger,
+			m1Seat,
+			makeSeat,
+			submitContext,
+			async cleanup() {
+				await ledger.close();
+				rmSync(root, { recursive: true, force: true });
+			},
+		};
+	}
+
+	it("a submit proposal produces one host-stamped submission with a measured value, and a member without propose is refused", async () => {
+		const fx = await openSubmitFixture({
+			id: "s3b-submit",
+			workers: 2,
+			scoreScript:
+				"process.stdout.write(JSON.stringify({score:Number(require('node:fs').readFileSync('score.txt','utf8').trim())}));\n",
+		});
+		try {
+			writeFileSync(join(fx.repo, "score.txt"), "17\n", "utf8");
+			const m2Seat = fx.makeSeat("m2", "a2", "t2");
+			ok(
+				joinAttemptSeat(m2Seat, {
+					agent: "coder",
+					role: "builder",
+					run: "run-m2",
+					node: "local",
+					route: { connection: "codex-cli", model: "gpt-6-luna" },
+					capabilities: { ...SUBPROCESS_WORKER_CAPABILITIES },
+				}),
+			);
+
+			let pushedCursor = 0;
+			const port = createWorkerAgentLedgerPort({
+				ledger: { id: "s3b-submit", collective: "c1", member: "m1", task: "t1", view: "all" },
+				emitControlFrame: (frame) => {
+					if (frame.kind !== "ledger_propose") return;
+					void submitFromSeat(
+						fx.m1Seat,
+						frame.proposal as LedgerProposal,
+						frame.flow as FlowRestrictionSet | undefined,
+						fx.submitContext,
+					).then((answer) => {
+						const delta = workerPage(
+							fx.ledger.source,
+							{ role: "member", collective: "c1", member: "m1", flowAdmits: () => true },
+							pushedCursor,
+						);
+						pushedCursor = delta.head;
+						port.acceptPage({
+							view: "all",
+							cursor: delta.head,
+							entries: delta.entries,
+							flows: new Map(delta.flows),
+							acks: [
+								"id" in answer ? { p: frame.p, id: answer.id } : { p: frame.p, refusal: answer.refusal, reason: answer.reason },
+							],
+							dropped: 0,
+						});
+					});
+				},
+			});
+			const call = registryCall(port);
+			const posted = await call({ action: "post", kind: "submit" });
+			strictEqual(posted.kind, "ok", JSON.stringify(posted));
+			strictEqual(fx.git(["rev-parse", "HEAD"]), fx.base);
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(submissions.length, 1);
+			const sub = submissions[0];
+			ok(sub !== undefined);
+			strictEqual(sub.member, "m1");
+			strictEqual(sub.midRun, true);
+			strictEqual(sub.retention, "unreferenced");
+			strictEqual(sub.base, fx.base);
+			notStrictEqual(sub.commit, fx.base);
+			strictEqual(sub.seen, 4);
+			strictEqual(sub.check?.id, "bench");
+			strictEqual(sub.check?.status, "passed");
+			strictEqual(sub.check?.metric, "score");
+			strictEqual(sub.check?.direction, "min");
+			strictEqual(sub.check?.value, 17);
+			match(sub.check?.receipt ?? "", /^[0-9a-f]{64}$/u);
+			if (posted.kind === "ok") {
+				match(posted.output, /mid-run submission .*\(unreferenced\) check bench:passed score=17/);
+				match(posted.output, /best m1#e\d+ \(score=17, min\)/);
+			}
+
+			const refused = await submitFromSeat(
+				m2Seat,
+				{ collective: "c1", task: "t2", body: { kind: "submit" } },
+				undefined,
+				fx.submitContext,
+			);
+			deepStrictEqual(refused, {
+				refusal: "invalid",
+				reason: "m2's runtime cannot post to the ledger",
+			});
+			strictEqual(fx.ledger.collective("c1")?.board.submissions.length, 1);
+		} finally {
+			await fx.cleanup();
+		}
+	});
+
+	it("mid-run submit measures snapshot.commit in a clean checkout, ignores live gitignored edits, and tolerates check-written files", async () => {
+		const fx = await openSubmitFixture({
+			id: "s3b-clean-submit",
+			gitignore: "ignored.txt\n",
+			cursor: () => 2,
+			scoreScript: [
+				"const fs = require('node:fs');",
+				"fs.writeFileSync('check-artifact.tmp', 'written during measurement\\n');",
+				"const base = Number(fs.readFileSync('score.txt', 'utf8').trim());",
+				"const leak = fs.existsSync('ignored.txt') ? 1000 : 0;",
+				"process.stdout.write(JSON.stringify({ score: base + leak }));",
+			].join("\n"),
+		});
+		try {
+			writeFileSync(join(fx.repo, "score.txt"), "11\n", "utf8");
+			writeFileSync(join(fx.repo, "ignored.txt"), "must not leak into clean checkout\n", "utf8");
+			const answer = await submitFromSeat(
+				fx.m1Seat,
+				{ collective: "c1", task: "t1", body: { kind: "submit" } },
+				undefined,
+				fx.submitContext,
+			);
+			ok("id" in answer, JSON.stringify(answer));
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(submissions.length, 1);
+			strictEqual(submissions[0]?.check?.status, "passed");
+			strictEqual(submissions[0]?.check?.value, 11);
+			strictEqual(existsSync(join(fx.repo, "check-artifact.tmp")), false);
+			strictEqual(fx.git(["worktree", "list", "--porcelain"]).split("worktree ").length - 1, 1);
+		} finally {
+			await fx.cleanup();
+		}
+	});
+
+	it("mid-run submit captures seen cursor before measurement so concurrent teammate submissions are not counted as exposed", async () => {
+		let cursor = 5;
+		const fx = await openSubmitFixture({
+			id: "s3b-seen-capture",
+			workers: 2,
+			cursor: () => cursor,
+			scoreScript:
+				"setTimeout(() => { process.stdout.write(JSON.stringify({ score: Number(require('node:fs').readFileSync('score.txt', 'utf8').trim()) })); }, 60);\n",
+		});
+		try {
+			writeFileSync(join(fx.repo, "score.txt"), "15\n", "utf8");
+			const submitPromise = submitFromSeat(
+				fx.m1Seat,
+				{ collective: "c1", task: "t1", body: { kind: "submit" } },
+				undefined,
+				fx.submitContext,
+			);
+			// Teammate posts and worker cursor advances while measurement is in flight.
+			cursor = 99;
+			const answer = await submitPromise;
+			ok("id" in answer, JSON.stringify(answer));
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(submissions.length, 1);
+			strictEqual(submissions[0]?.seen, 5);
+		} finally {
+			await fx.cleanup();
+		}
+	});
+
+	it("mid-run submit is refused when attempt.trustedFlow is restricted even if the worker's carried flow is empty", async () => {
+		const env = await isolatePancodeEnv("pancode-s3b-trusted-flow-");
+		const repo = join(env.dir, "repo");
+		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		settings.fleet.retry.maxRetries = 0;
+		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+		settings.fleet.profiles = {};
+		let submitAnswer: unknown = null;
+		const restriction: FlowRestrictionSet = {
+			version: 1,
+			restrictions: [
+				{ ruleId: "secret-data", policyHash: "a".repeat(64), sourceRef: "secret.txt", recipients: ["local"] },
+			],
+		};
+		const context = dispatchStubContext({ settings });
+		const bundle = makeDispatchBundle(context, {
+			spawnWorker: (_spec, options) => {
+				const cwd = options?.cwd;
+				ok(cwd);
+				writeFileSync(join(cwd, "score.txt"), "7\n", "utf8");
+				return {
+					pid: null,
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort() {},
+					events: (async function* () {
+						// Populate attempt.trustedFlow via worker flow event while spec/carried flow stays empty.
+						yield { type: "pancode_flow_restrictions", payload: { set: restriction } };
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "score.txt" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+						ok(options?.onLedgerPropose);
+						submitAnswer = await options.onLedgerPropose(
+							{ collective: peer.collective, task: peer.tasks[0] as string, body: { kind: "submit" } },
+							undefined,
+						);
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content: JSON.stringify({
+									completion: { state: "done", limitations: [], unverified: [] },
+									mutatedPaths: ["score.txt"],
+									validations: [],
+								}),
+							},
+						};
+					})(),
+				};
+			},
+		});
+		let peer!: Awaited<ReturnType<typeof openPeerCollective>>;
+		await bundle.extension.start();
+		try {
+			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+			git(["config", "user.name", "Test"]);
+			git(["config", "user.email", "test@example.com"]);
+			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+			git(["add", "score.txt"]);
+			git(["commit", "-q", "-m", "base"]);
+
+			peer = await openPeerCollective({
+				ledger: "s3b-trusted-flow",
+				origin: "trusted-flow test",
+				tasks: [{ title: "edit", brief: "a".repeat(64), writes: ["score.txt"] }],
+			});
+			const handle = await bundle.contract.dispatch({
+				agentId: "coder",
+				executionRole: "builder",
+				task: "Edit score.txt.",
+				cwd: repo,
+				worktree: true,
+				apply: "preserve",
+				writeRoots: [join(repo, "score.txt")],
+				ledger: { id: peer.ledger, collective: peer.collective, task: peer.tasks[0] as string },
+			});
+			await handle.finalPromise;
+			deepStrictEqual(submitAnswer, {
+				refusal: "invalid",
+				reason: "mid-run submit is not allowed for a seat with restricted data flow",
+			});
+			const ledger = await hostLedger(peer.ledger);
+			strictEqual(ledger.collective(peer.collective)?.board.submissions.length, 0);
+		} finally {
+			await bundle.extension.stop?.();
+			env.restore();
 		}
 	});
 });

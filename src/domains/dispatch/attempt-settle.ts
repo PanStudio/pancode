@@ -50,6 +50,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 
 	// Return the handle once the running row is durable (#428).
 	await rt.runs.activateRun(activeRun, launch.lease.leaseId, runningRowPersisted);
+	attempt.enforceEnvelopeTokenShare();
 
 	return attachRouteObservation({
 		runId: envelope.id,
