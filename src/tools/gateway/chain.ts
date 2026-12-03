@@ -14,6 +14,7 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import { boundedToolResultExcerpt, toolResultContextText } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { byteLength, truncateUtf8 } from "../truncate-utf8.js";
+import { nulledNestedFieldHint } from "./misplaced-fields.js";
 
 const CHAIN_MAX_STEPS = 16;
 const CHAIN_RESULT_BYTES = 32 * 1024;
@@ -259,9 +260,11 @@ export async function runGatewayChain(
 	try {
 		steps = parseSteps(value);
 	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		const hint = nulledNestedFieldHint(reason, { steps: value });
 		return {
 			kind: "error",
-			message: `gateway: invalid chain: ${error instanceof Error ? error.message : String(error)}`,
+			message: `gateway: invalid chain: ${reason}${hint !== null ? `\n${hint}` : ""}`,
 		};
 	}
 	const results = new Map<string, ToolResult>();
