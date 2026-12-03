@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Dirent } from "node:fs";
-import { lstatSync, readdirSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { quotedStep, rgConfigRefusal } from "./policy-command-tables.js";
@@ -726,18 +726,30 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 		const last = index === components.length - 1;
 		const next: Array<{ rel: string; canonical: string | null }> = [];
 		for (const base of candidates) {
+			const dirPath = path.resolve(cwd, base.rel === "" ? "." : base.rel);
 			let entries: Dirent[];
 			try {
-				entries = readdirSync(path.resolve(cwd, base.rel === "" ? "." : base.rel), { withFileTypes: true });
+				entries = readdirSync(dirPath, { withFileTypes: true });
 			} catch {
 				// bash matches nothing in a directory it cannot list.
 				continue;
 			}
+			let baseSearchable = false;
 			for (const entry of entries) {
 				readScope.walkBudget.remaining -= 1;
 				if (readScope.walkBudget.remaining < 0) return null;
 				if (!pattern.test(entry.name)) continue;
 				const candidate = join(base.rel, entry.name);
+				if (last && !baseSearchable) {
+					// A listable but non-searchable directory (mode 444/644) fails lstat/realpath with EACCES;
+					// confirm X_OK once per matched directory before admitting its entries or seeding memo.realpath.
+					try {
+						accessSync(dirPath, fsConstants.X_OK);
+						baseSearchable = true;
+					} catch {
+						return null;
+					}
+				}
 				if (!last && !entry.isDirectory()) {
 					if (!entry.isSymbolicLink()) continue;
 					try {
@@ -747,7 +759,7 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 						continue;
 					}
 				}
-				// Seed memo.realpath only when the parent path is itself canonical and this Dirent is a known non-symlink.
+				// Seed memo.realpath only when the parent path is itself canonical and searchable and this Dirent is a known non-symlink.
 				const nonLink = !entry.isSymbolicLink() && (entry.isFile() || entry.isDirectory());
 				const entryCanonical = base.canonical !== null && nonLink ? path.join(base.canonical, entry.name) : null;
 				if (last && entryCanonical !== null) readScope.memo.realpath.set(entryCanonical, entryCanonical);

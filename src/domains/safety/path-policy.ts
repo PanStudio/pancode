@@ -60,46 +60,30 @@ function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): 
 
 interface PathPolicyOperationIndex {
 	literalPaths: ReadonlySet<string>;
-	patternPrefilter: RegExp | null;
+	patternEntries: ReadonlyArray<PathPolicyEntry>;
 }
 
 type PathPolicyIndex = Record<PathPolicyOperation, PathPolicyOperationIndex>;
 
 const policyIndexCache = new WeakMap<CompiledPathPolicy, PathPolicyIndex>();
 
-/** A required literal substring (>= 2 chars) that cannot be altered by canonicalizing a prefix before `*`. */
-function safePrefilterLiteral(source: string): string | null {
-	const normalized = normalizeSeparators(source.trim());
-	const star = normalized.indexOf("*");
-	if (star === -1) return null;
-	// Chunks after the first `*` (or any chunk of a bare basename glob) never undergo prefix canonicalization.
-	const candidates = !normalized.includes("/") ? normalized.split("*") : normalized.slice(star + 1).split("*");
-	let best = "";
-	for (const part of candidates) if (part.length > best.length) best = part;
-	return best.length >= 2 ? best : null;
-}
-
 function buildOperationIndex(
 	entries: ReadonlyArray<PathPolicyEntry>,
 	operation: PathPolicyOperation,
 ): PathPolicyOperationIndex {
 	const literalPaths = new Set<string>();
-	const prefilterTerms = new Set<string>();
+	const patternEntries: PathPolicyEntry[] = [];
+	const seenPatterns = new Set<string>();
 	for (const entry of entries) {
 		if (!blocksOperation(entry.kind, operation)) continue;
 		const normalized = entry.path.length > 1 && entry.path.endsWith(path.sep) ? entry.path.slice(0, -1) : entry.path;
 		literalPaths.add(process.platform === "win32" ? normalized.toLowerCase() : normalized);
-		if (entry.pattern !== undefined) {
-			const literal = safePrefilterLiteral(entry.source);
-			prefilterTerms.add(
-				literal !== null ? literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : `(?:${entry.pattern.source})`,
-			);
+		if (entry.pattern !== undefined && !seenPatterns.has(entry.pattern.source)) {
+			seenPatterns.add(entry.pattern.source);
+			patternEntries.push(entry);
 		}
 	}
-	return {
-		literalPaths,
-		patternPrefilter: prefilterTerms.size === 0 ? null : new RegExp([...prefilterTerms].join("|")),
-	};
+	return { literalPaths, patternEntries };
 }
 
 function policyIndex(policy: CompiledPathPolicy): PathPolicyIndex {
@@ -174,7 +158,7 @@ export function evaluatePathPolicy(
 	const resolvedTarget = canonicalizeRawPath(expanded, cwd, memo) ?? canonicalizeExistingPath(lexicalTarget, memo);
 	const index = policyIndex(policy)[operation];
 	const literalHit = hasBlockingAncestor(resolvedTarget, index.literalPaths);
-	if (!literalHit && index.patternPrefilter === null) return { kind: "allow" };
+	if (!literalHit && index.patternEntries.length === 0) return { kind: "allow" };
 	const normalizedResolvedTarget = normalizeSeparators(resolvedTarget);
 	const rootPrefix = policy.root.endsWith(path.sep) ? policy.root : `${policy.root}${path.sep}`;
 	const relativeTarget =
@@ -185,20 +169,13 @@ export function evaluatePathPolicy(
 				: path.relative(policy.root, resolvedTarget);
 	const normalizedRelativeTarget = normalizeSeparators(relativeTarget);
 	const normalizedRawTarget = normalizeSeparators(targetPath);
-	// The combined RegExp is a prefilter only; any hit falls through to the ordered entry scan below.
-	if (
-		!literalHit &&
-		index.patternPrefilter !== null &&
-		!index.patternPrefilter.test(normalizedResolvedTarget) &&
-		!index.patternPrefilter.test(normalizedRelativeTarget) &&
-		(normalizedRawTarget === normalizedResolvedTarget || !index.patternPrefilter.test(normalizedRawTarget))
-	) {
-		return { kind: "allow" };
-	}
-	for (const entry of policy.entries) {
-		if (!blocksOperation(entry.kind, operation)) continue;
-		if (!matchesEntry(entry, resolvedTarget, normalizedResolvedTarget, normalizedRelativeTarget, normalizedRawTarget))
-			continue;
+	const candidates = literalHit ? policy.entries : index.patternEntries;
+	for (const entry of candidates) {
+		if (literalHit && !blocksOperation(entry.kind, operation)) continue;
+		const matched = literalHit
+			? matchesEntry(entry, resolvedTarget, normalizedResolvedTarget, normalizedRelativeTarget, normalizedRawTarget)
+			: matchesPattern(entry.pattern, normalizedResolvedTarget, normalizedRelativeTarget, normalizedRawTarget);
+		if (!matched) continue;
 		return {
 			kind: "block",
 			reasonCode: `path-policy:${entry.kind}`,
@@ -210,6 +187,20 @@ export function evaluatePathPolicy(
 	return { kind: "allow" };
 }
 
+function matchesPattern(
+	pattern: RegExp | undefined,
+	normalizedResolvedTarget: string,
+	normalizedRelativeTarget: string,
+	normalizedRawTarget: string,
+): boolean {
+	if (pattern === undefined) return false;
+	return (
+		pattern.test(normalizedResolvedTarget) ||
+		pattern.test(normalizedRelativeTarget) ||
+		(normalizedRawTarget !== normalizedResolvedTarget && pattern.test(normalizedRawTarget))
+	);
+}
+
 function matchesEntry(
 	entry: PathPolicyEntry,
 	resolvedTarget: string,
@@ -218,12 +209,7 @@ function matchesEntry(
 	normalizedRawTarget: string,
 ): boolean {
 	if (isSameOrDescendantResolved(resolvedTarget, entry.path)) return true;
-	if (entry.pattern === undefined) return false;
-	return (
-		entry.pattern.test(normalizedResolvedTarget) ||
-		entry.pattern.test(normalizedRelativeTarget) ||
-		entry.pattern.test(normalizedRawTarget)
-	);
+	return matchesPattern(entry.pattern, normalizedResolvedTarget, normalizedRelativeTarget, normalizedRawTarget);
 }
 
 function compilePathPattern(rawPath: string, root: string): RegExp | null {
