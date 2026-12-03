@@ -76,9 +76,20 @@ function isTerminal(row: DispatchBoardRow): boolean {
 	return row.status === "completed" || row.status === "failed" || row.status === "aborted" || row.status === "dead";
 }
 
+function isSucceededChecker(row: DispatchBoardRow): boolean {
+	if (row.status !== "completed" || row.hostVerification === "rejected") return false;
+	if (row.reviewFindings !== undefined) return true;
+	const kind = row.resultContract?.kind;
+	return (
+		(kind === "review-verdict" || kind === "verifier-report") &&
+		row.resultContract?.conformance === "pass" &&
+		row.validationFailure === undefined
+	);
+}
+
 function validationOf(row: DispatchBoardRow): RunValidation {
-	// A review's failing verdict is what it found; it checked the work and did not fail as a run.
-	if (row.reviewFindings !== undefined && row.hostVerification !== "rejected") return "none";
+	// A checker/reviewer run that succeeded with a conforming verdict did not fail as a run: failing checks it observed are its findings (item 237).
+	if (isSucceededChecker(row)) return "none";
 	if (row.hostVerification === "rejected" || row.validationFailure !== undefined) return "failed";
 	switch (row.trust?.axes.validationGrounding) {
 		case "validated":

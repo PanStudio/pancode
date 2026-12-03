@@ -248,11 +248,23 @@ export function reviewFindingsWords(found: number): string {
 	return `review found ${found} ${found === 1 ? "issue" : "issues"}`;
 }
 
+/** Whether a completed checker/reviewer run's failing `validationGrounding` is a finding, not a fault of the run (item 237). */
+function isCheckerVerdictExemption(
+	result: Pick<RunResultSummary, "reviewFindings" | "contractKind" | "contract" | "validationFailure">,
+): boolean {
+	if (result.reviewFindings !== undefined) return true;
+	return (
+		(result.contractKind === "review-verdict" || result.contractKind === "verifier-report") &&
+		result.contract === "pass" &&
+		result.validationFailure === undefined
+	);
+}
+
 /** A run's trust record less a review's failing verdict, which is what the review found and no fault of the run. */
 export function trustBesideReviewVerdict(
-	result: Pick<RunResultSummary, "trust" | "reviewFindings">,
+	result: Pick<RunResultSummary, "trust" | "reviewFindings" | "contractKind" | "contract" | "validationFailure">,
 ): Partial<CanonicalTrustStatus> | undefined {
-	if (result.trust === undefined || result.reviewFindings === undefined) return result.trust;
+	if (result.trust === undefined || !isCheckerVerdictExemption(result)) return result.trust;
 	const { validationGrounding: _verdict, ...rest } = result.trust;
 	return rest;
 }
@@ -265,7 +277,15 @@ export function trustBesideReviewVerdict(
 export function settledRunCaveat(
 	result: Pick<
 		RunResultSummary,
-		"outcome" | "trust" | "contract" | "toolCalls" | "refusedCalls" | "guardedCalls" | "reviewFindings"
+		| "outcome"
+		| "trust"
+		| "contract"
+		| "contractKind"
+		| "toolCalls"
+		| "refusedCalls"
+		| "guardedCalls"
+		| "reviewFindings"
+		| "validationFailure"
 	>,
 	synthesizes = false,
 ): CompletedRunCaveat | null {

@@ -253,6 +253,17 @@ function failingVerifyChecks(runId: string, stateDir: string): Array<{ check: st
 		.map(([check, last]) => ({ check, reason: last.reason === null ? null : firstSentence(last.reason) }));
 }
 
+/** A succeeded checker or reviewer run with a conforming verdict: failing checks it observed are findings, not a failed run (grading.ts:536, item 237). */
+function isSucceededCheckerRun(facts: RunResultFacts, record: RunTelemetryV1): boolean {
+	if (facts.outcome !== "succeeded" || facts.contract !== "pass") return false;
+	if (facts.contractKind !== "review-verdict" && facts.contractKind !== "verifier-report") return false;
+	const contract = record.settled?.quality?.resultContract;
+	return (
+		facts.contractKind !== "verifier-report" ||
+		unrunVerifierCheck(contract?.sourceId, facts.text ?? null, facts.refusedCalls ?? 0) === null
+	);
+}
+
 /**
  * One line saying which validator failed and on what evidence, read from the same record the trust status was
  * derived from. Null when validation did not fail or nothing more specific than the headline is known.
@@ -278,6 +289,7 @@ function validationFailureOf(
 		const reason = result?.hostVerification?.reason;
 		return reason ? `PanCode's own check failed: ${firstSentence(reason)}` : "PanCode's own check failed";
 	}
+	if (isSucceededCheckerRun(facts, record)) return null;
 	const typed = settled.quality?.typedValidations ?? [];
 	const commands = typed
 		.filter((fact) => !fact.passed && fact.sourceId.startsWith(OBSERVED_COMMAND_PREFIX))
