@@ -3171,9 +3171,10 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `ordinary command: ${cmd}`);
 	}
 	for (const cmd of [
+		`cd ${cfg} && du --files0=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from /../proc/self/cwd/cred*`,
-		`env -C ${cfg} du --files0-from=/dev/fd/../cwd/credentials.yaml`,
+		`env -C ${cfg} du --files0=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && cat /dev/fd/../cwd/*`,
 		`cd ${cfg} && cd /proc/*/cwd && cat *`,
 		`cd ${cfg} && cat /proc/self/fd/3`,
