@@ -3,13 +3,15 @@
 import { type Dirent, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { minimatch } from "minimatch";
 import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { resolveScratchDeleteOperands } from "../action-classifier.js";
-import { shellCommandSteps } from "../command-path-walks.js";
+import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
 import { pinnedPancodeCommand } from "../command-pins.js";
+import { SHELL_MOVES } from "../command-readings.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
@@ -201,6 +203,83 @@ function scanCredentialLinks(
 	return false;
 }
 
+/** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
+const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set([
+	"grep",
+	"cat",
+	"head",
+	"tail",
+	"wc",
+	"stat",
+	"echo",
+	"printf",
+	"true",
+	"false",
+	":",
+]);
+
+/** Whether a filename or shell glob pattern could match any name in `names` (item 224). */
+function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boolean {
+	if (names.has(pattern)) return true;
+	if (!/[*?[{]/u.test(pattern)) return false;
+	for (const name of names) {
+		if (minimatch(name, pattern, { dot: true })) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
+ * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Bare names, `..`
+ * traversals, and PanCode-specific config suffixes match; unrelated project subdirs like `config/credentials.yaml` do not.
+ */
+function matchesUnplacedCredentialToken(
+	token: string,
+	storeNames: ReadonlySet<string>,
+	linkNames: ReadonlySet<string>,
+	dirs: ReadonlySet<string>,
+): boolean {
+	const clean = token.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
+	const slash = clean.lastIndexOf("/");
+	const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
+	const namePart = slash < 0 ? clean : clean.slice(slash + 1);
+	if (namePart === "") return false;
+	const hitsStore = matchesCredentialName(namePart, storeNames);
+	const hitsLink = linkNames.size > 0 && matchesCredentialName(namePart, linkNames);
+	if (!hitsStore && !hitsLink) return false;
+	if (rawDirPart === "") return true;
+	if (/[*?[{]/u.test(rawDirPart)) return true;
+	const dirPart = path.posix.normalize(rawDirPart);
+	if (dirPart === "." || /^(?:\.\.?)(?:\/\.\.?)*$/u.test(dirPart)) return true;
+	const trimmedDir = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
+	if (trimmedDir === "" || trimmedDir === "pancode") return true;
+	if (!trimmedDir.includes("/")) return false;
+	return [...dirs].some((dir) => dir.endsWith(`/${trimmedDir}`) || dir.endsWith(`${path.sep}${trimmedDir}`));
+}
+
+/** True when a command cd'd into a config dir itself and runs an interpreter, recursive search, substitution, or dynamic operand. */
+function unsafeStepInsideConfigDir(command: string, steps: ReturnType<typeof shellCommandSteps>): boolean {
+	if (/\$\(|`|[<>]\(/u.test(command)) return true;
+	for (const step of steps) {
+		if (SHELL_MOVES.has(step.executable) || NAME_LISTERS.has(step.executable)) continue;
+		if (!SAFE_CONFIG_DIR_READERS.has(step.executable)) return true;
+		if (step.args.some((arg) => /[$`]/u.test(arg))) return true;
+		if (
+			step.executable === "grep" &&
+			step.args.some(
+				(arg) =>
+					arg.startsWith("--rec") ||
+					arg.startsWith("--deref") ||
+					arg.startsWith("--dir") ||
+					(/^-[^-]/u.test(arg) && /[rRd]/u.test(arg)),
+			)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function credentialReadHit(call: ClassifierCall, callCwd: string, command: string | null): YoloFloorHit | null {
 	const stores = pancodeCredentialStorePaths();
 	if (stores.length === 0) return null;
@@ -211,6 +290,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	};
 	const files = new Set(stores.flatMap((store) => [store, `${store}.lock`]).flatMap(forms));
 	const dirs = new Set(stores.map((store) => path.dirname(store)).flatMap(forms));
+	const storeNames = new Set(stores.flatMap((store) => [path.basename(store), `${path.basename(store)}.lock`]));
 	const primaryConfigDir = path.dirname(stores[0] as string);
 	const underConfigDir = (dir: string): boolean =>
 		[...dirs].some((root) => dir === root || dir.startsWith(`${root}${path.sep}`));
@@ -223,11 +303,12 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		const home = homedir();
 		let target = raw
 			.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
+			.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base)
 			.replace(/^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u, primaryConfigDir);
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(raw) &&
-				(raw.includes("credentials.yaml") || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(raw))
+				([...storeNames].some((name) => raw.includes(name)) || /^\$\{?PANCODE_CONFIG_DIR\}?\/?\*?$/u.test(raw))
 			);
 		}
 		const wildcard = target.search(/[*?[{]/u);
@@ -275,11 +356,26 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const steps = shellCommandSteps(command);
 	const listsOnly =
 		!/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every((step) => NAME_LISTERS.has(step.executable));
-	// Resolve path tokens against every cd landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (item 65).
+	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
 	const expandedCommand = /\s/u.test(primaryConfigDir)
 		? command
 		: command.replace(/\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu, primaryConfigDir);
 	const bases = commandMoveBases(expandedCommand, callCwd);
+	if (
+		bases !== null &&
+		!listsOnly &&
+		bases.some((base) => dirs.has(base)) &&
+		unsafeStepInsideConfigDir(command, steps)
+	) {
+		return hit(primaryConfigDir);
+	}
+	// Drop `cd`/`pushd`/`env -C` move operands from the token scan once per occurrence (first walk only, never store files).
+	const moveTargetCounts = new Map<string, number>();
+	for (const event of extractCommandPathWalks(command)[0] ?? []) {
+		if (event.kind === "cd" && !lands(event.target, false)) {
+			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
+		}
+	}
 	const unplacedLinkNames = new Set<string>();
 	if (bases === null && !listsOnly) {
 		scanCredentialLinks(
@@ -298,13 +394,17 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
+		const moveCount = moveTargetCounts.get(token) ?? 0;
+		if (moveCount > 0) {
+			moveTargetCounts.set(token, moveCount - 1);
+			continue;
+		}
 		if (judged.has(token)) continue;
 		judged.add(token);
 		if (bases === null) {
 			if (
 				lands(token, !listsOnly) ||
-				/(?:^|\/)credentials\.yaml(?:\.lock)?$/u.test(token) ||
-				(unplacedLinkNames.size > 0 && (unplacedLinkNames.has(path.basename(token)) || /[*?[{]/u.test(token)))
+				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, unplacedLinkNames, dirs))
 			) {
 				return hit(token);
 			}

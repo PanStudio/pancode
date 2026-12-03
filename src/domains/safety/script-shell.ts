@@ -3,7 +3,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
-import { shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { SHELL_MOVES } from "./command-readings.js";
 import { scanShellLikeDeep } from "./heredoc-scan.js";
 import { type ShellToken, scanShellLike } from "./shell-scan.js";
@@ -227,11 +227,32 @@ function hereDocumentEnds(tokens: ReadonlyArray<ShellToken>): string[] {
  * where it lands and keeps where the shell was.
  */
 export function commandMoveBases(command: string, cwd: string): string[] | null {
+	const steps = shellCommandSteps(command, homedir());
+	// Any CDPATH assignment can redirect a relative `cd` to an unplaced directory (item 224).
+	if (setNames(command, steps).has("CDPATH")) return null;
 	const shell = newScriptShell([cwd]);
 	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
-	const problem = moveShell(shell, read, shellCommandSteps(command, homedir()), scanShellLikeDeep(command));
-	return problem === null ? shell.cwds : null;
+	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command));
+	if (problem !== null || shell.cwds === null) return null;
+	// Also place `env -C` / `--chdir` directory moves that `extractCommandPathWalks` emits as `cd` events (item 224).
+	for (const walk of extractCommandPathWalks(command)) {
+		for (const event of walk) {
+			if (event.kind !== "cd") continue;
+			const target = event.target.replace(/^~(?=\/|$)/u, homedir());
+			if (target === "" || target === "-" || target.startsWith("~") || /[$`*?[{]/u.test(target)) return null;
+			const relative = !target.startsWith("/");
+			const landed: Set<string> = new Set(shell.cwds);
+			for (const base of relative ? shell.cwds : ["/"]) {
+				const landing = canonicalizeRawPath(target, base);
+				if (landing === null) return null;
+				landed.add(landing);
+			}
+			if (landed.size > MAX_SCRIPT_CWDS) return null;
+			shell.cwds = [...landed];
+		}
+	}
+	return shell.cwds;
 }
 
 function moveShell(
