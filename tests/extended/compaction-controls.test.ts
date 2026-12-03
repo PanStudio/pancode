@@ -182,6 +182,7 @@ describe("production compaction controls", () => {
 			current: () => state.meta,
 			tree: () => ({ leafId: leaf }),
 			leafId: () => leaf,
+			pendingCreate: () => null,
 			appendEntry: (entry: Parameters<typeof appendEntry>[1]) => appendEntry(state, entry),
 			readEntries: () => readCurrentEntries(state),
 		} as unknown as SessionContract;
