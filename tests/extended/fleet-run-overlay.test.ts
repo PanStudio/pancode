@@ -106,7 +106,7 @@ test("a running fleet refuses a second /fleet run until it settles", async () =>
 		};
 		const openers = createOverlayGeneralOpeners(deps as OverlayGeneralOpenersDeps);
 		// A run whose arguments throw before it starts must not leave the
-		// single-run guard set, or every later /fleet run reads as in flight.
+		// in-flight set, or every later /fleet run reads as in flight.
 		openers.startFleetRun("survey", {});
 		ok(accept);
 		throws(accept, /settings unreadable/);
@@ -590,6 +590,30 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 		const second = launcher.launch({ preview: preview.preview, origin: "model" });
 		strictEqual(second.status, "launched");
 		await second.settled;
+
+		// A plan in a task worktree of its own starts beside any running plan; a second plan in the checkout is refused
+		// and names the one that holds it (317).
+		const finishers: Array<() => void> = [];
+		const held = createFleetRunLauncher({
+			dispatch: {} as DispatchContract,
+			agents: { getSpec: (id) => agents.getSpec(id) },
+			workspaceRoot: () => root,
+			run: () => new Promise<FleetRunOutcome>((resolve) => finishers.push(() => resolve({} as FleetRunOutcome))),
+		});
+		const isolated = { ...preview.preview, plan: { ...preview.preview.plan, isolation: "worktree" as const } };
+		const launches = [isolated, isolated, preview.preview, preview.preview, isolated].map((plan) =>
+			held.launch({ preview: plan, origin: "model" }),
+		);
+		deepStrictEqual(
+			launches.map((launch) => launch.status),
+			["launched", "launched", "launched", "refused", "launched"],
+		);
+		const [, , inCheckout, refused] = launches;
+		ok(inCheckout?.status === "launched" && refused?.status === "refused");
+		ok(refused.reason.includes(`root=${inCheckout.rootId}) is still running in this checkout`), refused.reason);
+		for (const finish of finishers) finish();
+		await Promise.all(launches.map((launch) => (launch.status === "launched" ? launch.settled : null)));
+		strictEqual(held.inFlight(), null);
 
 		// Route drift between approvedRoutes and live dispatch.preview must fail preflight before any worker starts.
 		let dispatched = 0;
