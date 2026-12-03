@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -106,6 +106,34 @@ describe("dispatch schema composition", () => {
 			const real = realpathSync(outside);
 			assert.deepEqual(scout(undefined, outside), [workspace, undefined, [real]]);
 			assert.deepEqual(scout(outside, workspace), [real, real, [realpathSync(workspace)]]);
+			const capped = scoutReadWorkspace({
+				agentId: "scout",
+				readOnlyScout: true,
+				workspaceRoot: workspace,
+				intent: { read_roots: Array(33).fill(outside) },
+				worktree: false,
+				writeRoots: undefined,
+			});
+			assert.equal(capped.ok || capped.reason, "intent_path_over_cap");
+			assert.ok(isolatedEnv);
+			for (const role of ["config", "state"]) {
+				const privateDir = join(isolatedEnv.dir, role, "private");
+				mkdirSync(privateDir, { recursive: true });
+				const alias = join(base, role);
+				symlinkSync(privateDir, alias, "dir");
+				for (const cwd of [workspace, alias]) {
+					const result = scoutReadWorkspace({
+						agentId: "scout",
+						readOnlyScout: true,
+						workspaceRoot: workspace,
+						cwd,
+						intent: { read_roots: cwd === workspace ? [outside, alias] : [] },
+						worktree: false,
+						writeRoots: undefined,
+					});
+					assert.equal(result.ok || result.reason, "external_read_root_invalid");
+				}
+			}
 			for (const refused of [
 				{ intent: { read_roots: [join(base, "missing")] } },
 				{ intent: { read_roots: [workspace] } },

@@ -196,7 +196,7 @@ const DispatchIntentSchema = Type.Object(
 			Type.Array(Type.String(), {
 				maxItems: 32,
 				description:
-					"Workspace-relative reads, or one absolute checkout directory for read-only Scout with per-run operator approval. Headless refuses that task.",
+					"Workspace-relative reads, or absolute outside directories to read beside the workspace. Each outside root requires operator approval.",
 			}),
 		),
 		write_roots: Type.Optional(

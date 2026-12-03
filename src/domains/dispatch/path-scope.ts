@@ -112,7 +112,7 @@ export type DispatchPathScopeInferenceErrorCode = "scope_path_absolute" | "scope
 
 /** How a task reaches a directory outside the workspace; the refusals that meet an absolute path teach it (#433). */
 export const OUTSIDE_READ_FORMS =
-	'To read a directory outside the workspace, name its absolute path in that task\'s intent.read_roots; to work inside an outside checkout, dispatch agent "scout" with cwd set to it. The host asks the operator once per run, and a headless run refuses that task while its independent siblings continue.';
+	'To read a directory outside the workspace, name its absolute path in that task\'s intent.read_roots; to work inside an outside checkout, dispatch agent "scout" with cwd set to it. Each outside root requires operator approval. Headless runs refuse that task while its independent siblings continue.';
 
 export class DispatchPathScopeInferenceError extends Error {
 	readonly code: DispatchPathScopeInferenceErrorCode;
