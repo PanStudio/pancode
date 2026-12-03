@@ -341,10 +341,11 @@ function toolVerdict(toolName: string, args: Record<string, unknown> | undefined
 
 /**
  * Whether a mutation changes the workspace tree (x7-1). One whose every write is a target it names, all landing outside
- * the workspace (out of `cwd`, never a git-ignored path or a scratch root inside it), leaves the
- * tree as it was, as the finish contract's in-workspace filter already reads it. An opaque writer (git, an interpreter,
- * an install, a tool that writes paths its arguments do not name) stays a change. After a `cd` in `whole`, the full
- * command a step of a check's call comes from (x8-5), only an absolute target is placed.
+ * the workspace (out of `cwd`, never a git-ignored path or a scratch root inside it), or an index/history-only git
+ * command (add, non-amend commit, tag, notes), leaves the tree as it was, as the finish contract's in-workspace filter
+ * already reads it. An opaque writer (worktree-changing git, an interpreter, an install, a tool that writes paths its
+ * arguments do not name) stays a change. After a `cd` in `whole`, the full command a step of a check's call comes from
+ * (x8-5), only an absolute target is placed.
  */
 function writesTree(
 	toolName: string,
@@ -416,6 +417,7 @@ export function classifyCall(
 								gitHelpers,
 								outputTarget,
 								command,
+								gitCwd,
 							),
 						base,
 						gitCwd,

@@ -374,6 +374,53 @@ const READ_ONLY_GIT_BRANCH_FLAGS: ReadonlySet<string> = new Set([
 	"--no-color",
 ]);
 
+/** Git subcommands that write only `.git` index, objects or refs and never modify worktree files. */
+const NON_WORKTREE_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "commit", "tag", "notes"]);
+
+const GIT_COMMIT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"-m",
+	"--message",
+	"-F",
+	"--file",
+	"-C",
+	"--reuse-message",
+	"-c",
+	"--reedit-message",
+	"--fixup",
+	"--squash",
+	"--author",
+	"--date",
+	"-t",
+	"--template",
+	"--cleanup",
+	"--trailer",
+]);
+
+function commitHasAmend(rest: ReadonlyArray<string>): boolean {
+	for (let i = 0; i < rest.length; i += 1) {
+		const arg = rest[i] ?? "";
+		if (arg === "--") return false;
+		if (arg === "--amend") return true;
+		if (GIT_COMMIT_VALUE_FLAGS.has(arg)) i += 1;
+	}
+	return false;
+}
+
+/**
+ * True when a git step only updates the index or history without modifying worktree files, so it keeps earlier
+ * passing checks valid. Returns false when repository git helpers are configured or a global flag relocates or runs a program.
+ */
+export function nonWorktreeGitStep(
+	argv: ReadonlyArray<string>,
+	gitHelpersConfigured: boolean,
+	gitCwd?: string,
+): boolean {
+	if (gitHelpersConfigured || argv[0] !== "git") return false;
+	const invocation = gitSubcommand(argv.slice(1), gitCwd);
+	if (invocation === null || !NON_WORKTREE_GIT_SUBCOMMANDS.has(invocation.subcommand)) return false;
+	return invocation.subcommand !== "commit" || !commitHasAmend(invocation.rest);
+}
+
 export function readOnlyInspectionStep(
 	argv: ReadonlyArray<string>,
 	gitHelpersConfigured: boolean,

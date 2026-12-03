@@ -5,7 +5,12 @@ import { FILE_WRITER_COMMANDS } from "../../lib/validation-wrappers/validation-w
 import { pastIdentityPrefix } from "./check-prefix.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
 import { basenameToken } from "./command-token.js";
-import { READ_ONLY_FILTERS, READ_ONLY_INSPECTION_REFUSALS, readOnlyInspectionStep } from "./read-only-steps.js";
+import {
+	nonWorktreeGitStep,
+	READ_ONLY_FILTERS,
+	READ_ONLY_INSPECTION_REFUSALS,
+	readOnlyInspectionStep,
+} from "./read-only-steps.js";
 import { cachedShellScan, scanShellLike, shellCommandWords } from "./shell-scan.js";
 import type { ShellStep } from "./shell-segments.js";
 import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript, shellSteps } from "./shell-segments.js";
@@ -302,8 +307,9 @@ const NAMED_TARGET_WRITERS: ReadonlySet<string> = new Set(["tee", "mkdir", "touc
 
 /**
  * Whether a command writes only the targets the write and delete extractors name (x7-1): every step only reads, is
- * a bare redirect, or is a writer whose targets those extractors list in full. A here-document body is data unless a
- * shell or interpreter reads it, and either of those, git, a substitution or an inline script stays unenumerable.
+ * a bare redirect, is a non-worktree git step (index/history only), or is a writer whose targets those extractors
+ * list in full. A here-document body is data unless a shell or interpreter reads it, and worktree-changing git, a
+ * substitution or an inline script stays unenumerable.
  */
 export function shellWritesOnlyNamedTargets(
 	command: string,
@@ -319,7 +325,11 @@ export function shellWritesOnlyNamedTargets(
 		if (segmentShellScript(step.argv) !== null) return false;
 		const argv = step.index === null ? [] : step.argv.slice(step.index);
 		if (argv.length === 0 || NAMED_TARGET_WRITERS.has(basenameToken(argv[0]))) return true;
-		return stepVerdict(argv, gitHelpersConfigured, stepGitCwd(step, gitCwd)) === "inspection";
+		const stepCwd = stepGitCwd(step, gitCwd);
+		return (
+			stepVerdict(argv, gitHelpersConfigured, stepCwd) === "inspection" ||
+			nonWorktreeGitStep(argv, gitHelpersConfigured, stepCwd)
+		);
 	});
 }
 

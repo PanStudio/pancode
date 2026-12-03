@@ -1018,32 +1018,32 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(assess([...edit, ...dispatched], "high").reason, "unvalidated_mutation");
 	});
 
-	it("names the passes a later commit retired instead of saying no check ran (FX-5)", () => {
-		const committed = [
+	it("names the passes a later worktree change retired instead of saying no check ran (FX-5)", () => {
+		const mutated = [
 			...checkedWindow("npm test"),
-			toolCall("bash-2", ToolNames.Bash, { command: 'git commit -q -m "feat: thing"' }),
+			toolCall("bash-2", ToolNames.Bash, { command: 'git commit --amend -a -m "feat: thing"' }),
 			toolResult("bash-2", ToolNames.Bash, false),
 			assistantMessage("assistant-1", "Done."),
 		];
 		const assessment = assessFinishContract({
-			sessionEntries: committed,
+			sessionEntries: mutated,
 			assistantTurnId: "assistant-1",
 			workspaceRoot: process.cwd(),
 		});
 		strictEqual(assessment.reason, "unvalidated_mutation");
 		deepStrictEqual(assessment.kind === "engage" ? assessment.retiredBy : null, {
 			checks: ["test"],
-			change: 'git commit -q -m "feat: thing"',
+			change: 'git commit --amend -a -m "feat: thing"',
 		});
-		const continuation = highRigorGate(committed, "Done.").find((effect) => effect.kind === "request_continuation");
+		const continuation = highRigorGate(mutated, "Done.").find((effect) => effect.kind === "request_continuation");
 		strictEqual(
 			continuation?.kind === "request_continuation" ? continuation.note : null,
-			'test passed before git commit -q -m "feat: thing", and no check ran after it',
+			'test passed before git commit --amend -a -m "feat: thing", and no check ran after it',
 		);
-		// A check run after the commit stands, and nothing is reported retired.
+		// A check run after the change stands, and nothing is reported retired.
 		const rechecked = assessFinishContract({
 			sessionEntries: [
-				...committed.slice(0, -1),
+				...mutated.slice(0, -1),
 				toolCall("bash-3", ToolNames.Bash, { command: "npm test" }),
 				toolResult("bash-3", ToolNames.Bash, false),
 				assistantMessage("assistant-1", "Done."),
@@ -1052,6 +1052,77 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			workspaceRoot: process.cwd(),
 		});
 		strictEqual(rechecked.reason, "validation_evidence");
+	});
+
+	it("keeps earlier passes after index/history-only git while invalidating on worktree-changing git (261)", () => {
+		const cwd = process.cwd();
+		for (const command of [
+			"git add src/thing.ts",
+			'git commit -q -m "feat: thing"',
+			'git add src/thing.ts && git commit -m "feat: thing" && git log -1',
+			"git tag v0.9.7",
+			'git notes add -m "note"',
+			"git status",
+			"git diff",
+			"git show HEAD",
+		]) {
+			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd }).changesTree, false, command);
+			const assessment = assessFinishContract({
+				sessionEntries: [
+					...checkedWindow("npm test"),
+					toolCall("bash-git", ToolNames.Bash, { command }),
+					toolResult("bash-git", ToolNames.Bash, false),
+					assistantMessage("assistant-1", "Done."),
+				],
+				assistantTurnId: "assistant-1",
+				workspaceRoot: cwd,
+			});
+			strictEqual(assessment.reason, "validation_evidence", command);
+		}
+		for (const command of [
+			"git checkout -- src/thing.ts",
+			"git switch main",
+			"git reset --hard HEAD",
+			"git restore src/thing.ts",
+			"git stash pop",
+			"git stash apply",
+			"git merge main",
+			"git rebase main",
+			"git cherry-pick abc123",
+			"git apply fix.patch",
+			"git pull",
+			'git commit --amend -a -m "amend"',
+			"git commit --amend --no-edit",
+			'git add src/thing.ts && git commit -m "x" > src/out.txt',
+		]) {
+			strictEqual(classifyCall(ToolNames.Bash, { command }, { cwd }).changesTree, true, command);
+		}
+		// Typed git tool add/commit also preserves prior passes, and run-effects recorder keeps standing checks across git add/commit.
+		for (const args of [
+			{ op: "add", paths: ["src/thing.ts"] },
+			{ op: "commit", message: "feat: thing" },
+		]) {
+			strictEqual(classifyCall(ToolNames.Git, args, { cwd }).changesTree, false);
+		}
+		strictEqual(
+			classifyCall(ToolNames.Bash, { command: "npm test && git -C . add src/thing.ts" }, { cwd }).changesTree,
+			false,
+		);
+		const recorder = createRunEffectsRecorder(cwd);
+		for (const [id, tool, args] of [
+			["e1", ToolNames.Edit, { path: "src/thing.ts" }],
+			["t1", ToolNames.Bash, { command: "npm test" }],
+			["g1", ToolNames.Bash, { command: 'git add src/thing.ts && git commit -m "feat: thing"' }],
+		] as const) {
+			recorder.start(id, tool, args);
+			recorder.checkOutcome(id, "ok");
+			recorder.finish(id, false);
+		}
+		deepStrictEqual([...recorder.snapshot().validationCommands], ["npm test"]);
+		recorder.start("g2", ToolNames.Bash, { command: "git checkout -- src/thing.ts" });
+		recorder.checkOutcome("g2", "ok");
+		recorder.finish("g2", false);
+		deepStrictEqual([...recorder.snapshot().validationCommands], []);
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {
