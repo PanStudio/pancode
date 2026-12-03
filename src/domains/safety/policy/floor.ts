@@ -165,10 +165,10 @@ function compileSafeGlob(pattern: string): Minimatch {
 }
 
 /**
- * Walk breadth-first up to `maxDepth` levels under `roots`, returning symlinks (full path and whether target is a
- * store dir) whose realpath lands in `files` or `dirs`. Counts only directories and symlinks against the 4096 cap,
+ * Walk breadth-first up to `maxDepth` levels under `roots`, returning symlinks (full path and canonical target) whose
+ * realpath lands in `files`, `dirs`, or an ancestor of `dirs`. Counts only directories and symlinks against the cap,
  * finishes already-queued dirs without enqueuing more once the cap hits, and skips `node_modules` so large bundled
- * dependency trees stay under the 50 ms bar (items 222, 224).
+ * dependency trees stay under the 50 ms bar (items 222, 224, 267, 267f).
  */
 function findCredentialLinks(
 	roots: Iterable<string>,
@@ -178,8 +178,8 @@ function findCredentialLinks(
 	maxDepth: number,
 	stopAtFirst = false,
 	maxDirs = 4096,
-): Array<{ full: string; isDir: boolean }> {
-	const links: Array<{ full: string; isDir: boolean }> = [];
+): Array<{ full: string; real: string }> {
+	const links: Array<{ full: string; real: string }> = [];
 	let remaining = maxDirs;
 	const visitedDepth = new Map<string, number>();
 	const queue: Array<{ dirPath: string; depth: number }> = [];
@@ -210,9 +210,10 @@ function findCredentialLinks(
 			if (entry.isSymbolicLink()) {
 				const real = canonicalizePath(full, memo);
 				if (real === null) continue;
-				const isDir = dirs.has(real);
-				if (files.has(real) || isDir) {
-					links.push({ full, isDir });
+				const prefix = real.endsWith(path.sep) ? real : `${real}${path.sep}`;
+				const isAncestor = [...dirs].some((dir) => dir.startsWith(prefix));
+				if (files.has(real) || dirs.has(real) || isAncestor) {
+					links.push({ full, real });
 					if (stopAtFirst) return links;
 				} else {
 					try {
@@ -515,9 +516,10 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			return true;
 		}
 		let globMatchers: Minimatch[] = [];
+		let storeTargets: string[] = [];
 		// Match wildcards above or across the store dir without path.join collapsing `{.,x}/..` (item 224).
 		if (hasGlob) {
-			const storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
+			storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
 			const suffix = globSuffix.replaceAll("\\", "/");
 			globMatchers = resolvedRoots.map((root) =>
 				compileSafeGlob(`${root.replaceAll("\\", "/").replace(/\/+$/u, "")}/${suffix}`),
@@ -539,9 +541,17 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 					}
 				}
 				const links = findCredentialLinks([scanRoot], files, dirs, memo, depth, false, maxDirs);
-				return links.some(({ full, isDir }) => {
+				return links.some(({ full, real: targetReal }) => {
 					const normalized = full.replaceAll("\\", "/");
-					const candidates = isDir ? [normalized, ...[...storeNames].map((n) => `${normalized}/${n}`)] : [normalized];
+					const normalizedReal = targetReal.replaceAll("\\", "/");
+					const realPrefix = normalizedReal.endsWith("/") ? normalizedReal : `${normalizedReal}/`;
+					const candidates: string[] = [];
+					for (const targetPath of storeTargets) {
+						if (targetPath === normalizedReal) candidates.push(normalized);
+						else if (targetPath.startsWith(realPrefix)) {
+							candidates.push(`${normalized}/${targetPath.slice(realPrefix.length)}`);
+						}
+					}
 					return globMatchers.some((matcher) => candidates.some((candidate) => matcher.match(candidate)));
 				});
 			}
