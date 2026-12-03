@@ -328,7 +328,7 @@ export async function createTaskWorktree(
 		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken: randomBytes(16).toString("hex"),
 	};
-	const { parent: _parent, ...claimFields } = worktree;
+	const { parent: _parent, path: _path, ...claimFields } = worktree;
 	await writeFile(
 		claimPathFor(canonical, runId),
 		`${JSON.stringify(
@@ -341,6 +341,7 @@ export async function createTaskWorktree(
 				apply,
 				createdAt: new Date().toISOString(),
 				owner: currentProcessLease(),
+				path,
 			},
 			null,
 			2,
