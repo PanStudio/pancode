@@ -273,18 +273,240 @@ function withoutMemberCalls(text: string): string {
 }
 
 // A rule sentence names the path it forbids ("Never write /tmp", "do not touch `/etc/hosts`"), which is no path the run
-// reads, and a playbook step carries no intent to declare it in (318). The token is blanked only when a negation governs
-// it: at most three plain words apart on one line, none of which hands the path back as a target ("never write outside
-// /out", "not only /a but /b", "don't forget /x", "never land without reading /x"). Punctuation, a newline or another
-// token between them keeps the token refused. Inferred scope never holds an absolute path, so blanking one grants
-// nothing. The leading lookahead runs the lookbehind only where a token starts, which keeps long blank runs linear.
-const FORBIDDEN_ABSOLUTE_TOKEN_RE =
-	/(?=\/|[a-z]:[\\/])(?<=(?:\b(?:never|not|cannot|avoid)|n['’]t)(?:[ \t]+(?!but|except|only|outside|than|beyond|until|unless|without|forget|skip|miss|ignor|omit|overlook|fail|stop)[a-z]+){0,3}[ \t]+[("'`]?)(?:(?:\/[\w.~+-]+)+|[a-z]:[\\/][^\s"']+)/giu;
+// reads, and a playbook step carries no intent to declare it in (318, 347). Each candidate absolute path token is blanked
+// only when a negation/prohibition cue earlier in the same clause governs it, with no polarity-flipping blocker, unblanked
+// foreign path/URI, or positive continuation verb between them. Inferred scope never holds an absolute path, so blanking
+// one grants nothing.
+const ABSOLUTE_CANDIDATE_SCAN_RE =
+	/\b(?!file:)[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s"'`“”‘’«»()[\]{}<>,;]+|\bfile:\/\/[\w.-]*(?:(?:\/[\w.~+-]+)+\/?|\/?[A-Za-z]:[\\/][^\s"'`“”‘’«»()[\]{}<>,;!?:]+)|(?<![\w.~+/\\-])[A-Za-z]:[\\/][^\s"'`“”‘’«»()[\]{}<>,;!?:]+|(?<![\w.~+/\\-])(?:\/[\w.~+-]+)+\/?/giu;
+const NON_FILE_SCHEME_URI_START_RE = /^(?!file:)[A-Za-z][A-Za-z0-9+.-]+:\/\//iu;
+const TRAILING_PATH_SENTENCE_DOTS_RE = /(?<=[^\\/.])\.+$/u;
+const PROHIBITION_CUE_RE =
+	/(?<![\w-])(?:never|not|no|cannot|avoid(?:s|ing|ed)?|forbid(?:s|ding|den)?|forbade?|prohibit(?:s|ing|ed|ion)?|disallow(?:s|ing|ed)?|neither|nor|refrain(?:s|ing|ed)?|ban(?:s|ning|ned)?|[a-z]+n['’]t)(?![\w-])/giu;
+const POLARITY_FLIP_BLOCKER_RE =
+	/(?<![\w-])(?:but|except|only|outside|than|beyond|until|unless|without|instead|rather|otherwise|forget(?:s|ting)?|forgot(?:ten)?|skip(?:s|ping)?|miss(?:es)?|ignor(?:e|es|ing)|omit(?:s|ting)?|overlook(?:s|ing)?|fail(?:s|ing)?|stop(?:s|ping)?)(?![\w-])/iu;
+const POSITIVE_ACTION_VERB_LIST =
+	"read|write|edit|inspect|open|check|use|run|touch|create|modify|update|delete|remove|put|save|copy|move|load|fetch|parse|search|scan|list|cat|exec|execute|apply|patch|fix|add|set|get|dump|print|show|output|store|place|send|target|visit|access|consult|review|analyze|analyse|audit|verify|test|build|compile|install|import|include|require|source|pull|push|commit|deploy|launch|start|overwrite|append|stage|redirect|log|record|keep|preserve|retain|extract|generate|emit|produce|make|try";
+const CONTINUATION_ADVERB_LIST = "then|also|always|still|just|please|directly";
+const CONTINUATION_POSITIVE_VERB_RE = new RegExp(
+	`(?:,\\s*(?:and\\b)?|\\band\\b|\\bthen\\b)(?:\\s+(?:${CONTINUATION_ADVERB_LIST})\\b)?\\s+(?:${POSITIVE_ACTION_VERB_LIST})(?![\\w-])`,
+	"iu",
+);
+const FRESH_GAP_CONTINUATION_POSITIVE_VERB_RE = new RegExp(
+	`(?:(?:,\\s*)?(?:\\band\\b|\\bthen\\b)(?:\\s+(?:${CONTINUATION_ADVERB_LIST})\\b)?|,\\s+(?:${CONTINUATION_ADVERB_LIST})\\b)\\s+(?:${POSITIVE_ACTION_VERB_LIST})(?![\\w-])|,\\s+(?:${POSITIVE_ACTION_VERB_LIST})(?![\\w-])(?!(?:\\s*,\\s*(?:${POSITIVE_ACTION_VERB_LIST})(?![\\w-]))*\\s*,?\\s+or\\b)`,
+	"iu",
+);
+const LEADING_IMPERATIVE_VERB_RE = new RegExp(`^\\s*(?:${POSITIVE_ACTION_VERB_LIST})(?![\\w-])`, "iu");
+const HARD_CLAUSE_BREAK_RE = /\r|\n|;|—|&&|\|\||\||(?<!\be\.g)(?<!\bi\.e)[.!?](?=\s)/gu;
+const COLON_SPACE_RE = /:(?=\s)/u;
+const COLON_SPACE_SCAN_RE = /:(?=\s)/gu;
+const FOREIGN_PATH_OR_URI_IN_GAP_RE =
+	/\b[A-Za-z][A-Za-z0-9+.-]+:\/\/\S+|(?<![\w.~/-])~\/[^\s"'`)]*|(?<![\w.~+/\\-])(?:\/[\w.~+-]+)+|(?<![\w.~+/\\-])[A-Za-z]:[\\/][^\s"'`“”‘’«»()[\]{}<>,;!?:]+/iu;
+const TRAILING_OPEN_DELIMITERS_RE = /[("'`“‘«[{<]+$/u;
+const TRAILING_KEY_PREFIX_RE = /(?:^|[\s("'`“‘«[{<])(?:--?[A-Za-z0-9_.-]+|[A-Za-z_][A-Za-z0-9_.-]*)[=:]$/u;
+const MAX_PROHIBITION_GAP_WORDS = 8;
+
+interface ProhibitionCueMatch {
+	readonly text: string;
+	readonly end: number;
+}
+
+function findLastProhibitionCue(text: string): ProhibitionCueMatch | null {
+	let last: ProhibitionCueMatch | null = null;
+	for (const match of text.matchAll(PROHIBITION_CUE_RE)) {
+		if (match.index === undefined) continue;
+		last = { text: match[0], end: match.index + match[0].length };
+	}
+	return last;
+}
+
+function countRawGapWords(segment: string): number {
+	let count = 0;
+	for (const raw of segment.split(/\s+/u)) {
+		const cleaned = raw.replace(/^[("'`“”‘’«»[\]{}<>,:]+|[("'`“”‘’«»[\]{}<>,:]+$/gu, "");
+		if (cleaned.length > 0) count += 1;
+	}
+	return count;
+}
+
+function countGapWords(segment: string): number {
+	let stripped = segment.replace(TRAILING_OPEN_DELIMITERS_RE, "");
+	const keyMatch = TRAILING_KEY_PREFIX_RE.exec(stripped);
+	if (keyMatch !== null) {
+		const lead = stripped[keyMatch.index];
+		const cut = lead !== undefined && /[\s("'`“‘«[{<]/u.test(lead) ? keyMatch.index + 1 : keyMatch.index;
+		stripped = stripped.slice(0, cut);
+	}
+	stripped = stripped.replace(TRAILING_OPEN_DELIMITERS_RE, "");
+	return countRawGapWords(stripped);
+}
+
+function lastHardBreakOffset(segment: string): number | null {
+	let lastEnd: number | null = null;
+	for (const match of segment.matchAll(HARD_CLAUSE_BREAK_RE)) {
+		if (match.index === undefined) continue;
+		lastEnd = match.index + match[0].length;
+	}
+	return lastEnd;
+}
+
+/**
+ * Advance past any `:<space>` inside `clause` that terminates the preceding clause rather than introducing the forbidden
+ * path(s): a colon after a non-prohibition or blocker clause ("Rule: ...", "do not stop: read ..."), or after a
+ * prohibition clause followed by a fresh imperative directive ("never push: read ...").
+ */
+function resolveColonBreaks(clause: string): number {
+	const colons: number[] = [];
+	for (const match of clause.matchAll(COLON_SPACE_SCAN_RE)) {
+		if (match.index !== undefined) colons.push(match.index);
+	}
+	if (colons.length === 0) return 0;
+
+	let offset = 0;
+	let segStart = 0;
+	let activeCueText: string | null = null;
+	let prevGapHasWords = false;
+
+	for (let i = 0; i < colons.length; i += 1) {
+		const colonIndex = colons[i];
+		if (colonIndex === undefined) continue;
+		const piece = clause.slice(segStart, colonIndex);
+		segStart = colonIndex + 1;
+
+		const cue = findLastProhibitionCue(piece);
+		let gapPiece: string;
+		if (cue !== null) {
+			activeCueText = cue.text.toLowerCase();
+			prevGapHasWords = false;
+			gapPiece = piece.slice(cue.end);
+		} else {
+			if (activeCueText === null) {
+				offset = colonIndex + 1;
+				continue;
+			}
+			gapPiece = piece;
+		}
+
+		const nextColon = colons[i + 1] ?? clause.length;
+		const afterPiece = clause.slice(colonIndex + 1, nextColon);
+		const gapHasWords = prevGapHasWords || countGapWords(gapPiece) > 0;
+		if (
+			POLARITY_FLIP_BLOCKER_RE.test(gapPiece) ||
+			FOREIGN_PATH_OR_URI_IN_GAP_RE.test(gapPiece) ||
+			(LEADING_IMPERATIVE_VERB_RE.test(afterPiece) && (activeCueText === "no" || gapHasWords))
+		) {
+			offset = colonIndex + 1;
+			activeCueText = null;
+			prevGapHasWords = false;
+			continue;
+		}
+		if (!prevGapHasWords && countRawGapWords(gapPiece) > 0) {
+			prevGapHasWords = true;
+		}
+	}
+	return offset;
+}
+
+function blankForbiddenAbsoluteTokens(text: string): string {
+	const blankedSpans: Array<{ start: number; end: number }> = [];
+	let clauseStart = 0;
+	let scanPos = 0;
+	let activeCue: ProhibitionCueMatch | null = null;
+	let activeWordCount = 0;
+	let lastBlankedEnd: number | null = null;
+
+	for (const match of text.matchAll(ABSOLUTE_CANDIDATE_SCAN_RE)) {
+		const raw = match[0];
+		const candidateStart = match.index;
+		if (candidateStart === undefined) continue;
+		// Non-file scheme URIs stay unblanked here so they remain visible as foreign-URI blockers in gaps.
+		if (NON_FILE_SCHEME_URI_START_RE.test(raw)) continue;
+
+		const trimmed = raw.replace(TRAILING_PATH_SENTENCE_DOTS_RE, "");
+		const candidateEnd = candidateStart + trimmed.length;
+
+		if (scanPos < candidateStart) {
+			const hardBreak = lastHardBreakOffset(text.slice(scanPos, candidateStart));
+			if (hardBreak !== null) {
+				clauseStart = scanPos + hardBreak;
+				activeCue = null;
+				activeWordCount = 0;
+				lastBlankedEnd = null;
+			}
+		}
+		scanPos = candidateEnd;
+
+		let governed = false;
+		if (activeCue !== null && lastBlankedEnd !== null) {
+			const segment = text.slice(lastBlankedEnd, candidateStart);
+			if (COLON_SPACE_RE.test(segment) || findLastProhibitionCue(segment) !== null) {
+				clauseStart = lastBlankedEnd;
+				activeCue = null;
+				activeWordCount = 0;
+				lastBlankedEnd = null;
+			} else if (
+				!POLARITY_FLIP_BLOCKER_RE.test(segment) &&
+				!FOREIGN_PATH_OR_URI_IN_GAP_RE.test(segment) &&
+				!CONTINUATION_POSITIVE_VERB_RE.test(segment)
+			) {
+				const addedWords = countGapWords(segment);
+				if (activeWordCount + addedWords <= MAX_PROHIBITION_GAP_WORDS) {
+					activeWordCount += addedWords;
+					lastBlankedEnd = candidateEnd;
+					governed = true;
+				}
+			}
+		}
+
+		if (!governed && activeCue === null) {
+			const clause = text.slice(clauseStart, candidateStart);
+			const colonOffset = resolveColonBreaks(clause);
+			const effectiveClause = clause.slice(colonOffset);
+			const cue = findLastProhibitionCue(effectiveClause);
+			if (cue !== null) {
+				const rawGap = effectiveClause.slice(cue.end);
+				if (
+					!rawGap.startsWith("=") &&
+					!(cue.text.toLowerCase() === "no" && rawGap.startsWith(",")) &&
+					!POLARITY_FLIP_BLOCKER_RE.test(rawGap) &&
+					!FOREIGN_PATH_OR_URI_IN_GAP_RE.test(rawGap)
+				) {
+					const words = countGapWords(rawGap);
+					if (words <= MAX_PROHIBITION_GAP_WORDS && !FRESH_GAP_CONTINUATION_POSITIVE_VERB_RE.test(rawGap)) {
+						activeCue = cue;
+						activeWordCount = words;
+						lastBlankedEnd = candidateEnd;
+						governed = true;
+					}
+				}
+			}
+		}
+
+		if (governed) {
+			blankedSpans.push({ start: candidateStart, end: candidateEnd });
+		} else {
+			clauseStart = candidateEnd;
+			activeCue = null;
+			activeWordCount = 0;
+			lastBlankedEnd = null;
+		}
+	}
+
+	if (blankedSpans.length === 0) return text;
+	const parts: string[] = [];
+	let cursor = 0;
+	for (const span of blankedSpans) {
+		if (span.start > cursor) parts.push(text.slice(cursor, span.start));
+		parts.push(" ".repeat(span.end - span.start));
+		cursor = span.end;
+	}
+	if (cursor < text.length) parts.push(text.slice(cursor));
+	return parts.join("");
+}
 
 // Rule tokens go first, so a URL or home path inside a rule's gap still reads as a token, not as blank words.
 function withoutNonWorkspaceTokens(text: string): string {
-	return text
-		.replace(FORBIDDEN_ABSOLUTE_TOKEN_RE, (path) => " ".repeat(path.length))
+	return blankForbiddenAbsoluteTokens(text)
 		.replace(SCHEME_URI_RE, (url) => " ".repeat(url.length))
 		.replace(HOME_PATH_RE, (path) => " ".repeat(path.length));
 }
