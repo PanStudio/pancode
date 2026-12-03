@@ -39,6 +39,7 @@ import {
 	seatAttempt,
 } from "../../src/domains/dispatch/attempt-ledger.js";
 import { pancodeControlPaths } from "../../src/lib/secrets/secret-paths.js";
+import type { CollectiveOpenBody, HostBody, LedgerProposal } from "../../src/lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../src/lib/worker-wire/peer-data.js";
 import { competeResult } from "../../src/tools/dispatch-compete.js";
 import { councilResult, runCouncil } from "../../src/tools/dispatch-council.js";
@@ -90,96 +91,131 @@ function joinDraft(member: string, attempt: string, run: string) {
 	};
 }
 
+type Admission = ReturnType<AgentLedger["propose"]>;
+
+function accepted(result: Admission) {
+	assert.equal(result.ok, true, result.ok ? undefined : result.reason);
+	return result.entry;
+}
+
+function refusal(result: Admission) {
+	assert.equal(result.ok, false, "expected the ledger to refuse the proposal");
+	return result.reason;
+}
+
+function rawBoard(
+	ledger: AgentLedger,
+	origin: string,
+	policy: Omit<CollectiveOpenBody, "kind" | "origin" | "isolation" | "failure">,
+) {
+	const collective = ledger.nextCollectiveId();
+	function record(body: HostBody, task?: string) {
+		return ledger.record({ collective, body, ...(task ? { task } : {}) });
+	}
+	record({ kind: "collective.open", origin, isolation: "unenforced", failure: "continue", ...policy });
+	return {
+		collective,
+		record,
+		add(add: Extract<HostBody, { kind: "graph.revise" }>["add"]) {
+			record({ kind: "graph.revise", add, revise: [], cancel: [], rewire: [] });
+		},
+		assign(task: string, member: string, attempt: string, slot?: number) {
+			return record({ kind: "task.assign", member, attempt, ...(slot === undefined ? {} : { slot }) }, task);
+		},
+		join(task: string, member: string, attempt: string, run: string) {
+			return record(joinDraft(member, attempt, run), task);
+		},
+		succeed(task: string, { member, attempt, run }: ReturnType<typeof ingress>, preview?: string) {
+			return record(
+				{ kind: "attempt.end", member, attempt, run, outcome: "succeeded", ...(preview === undefined ? {} : { preview }) },
+				task,
+			);
+		},
+		post(
+			ingress: Parameters<AgentLedger["propose"]>[0],
+			draft: Omit<LedgerProposal, "collective">,
+			flow?: FlowRestrictionSet,
+		) {
+			return ledger.propose(ingress, { collective, ...draft }, flow);
+		},
+	};
+}
+
+function visibleIds(ledger: AgentLedger, reader: Parameters<typeof visibleEntries>[1]) {
+	return new Set(visibleEntries(ledger.source, reader).map((entry) => entry.id));
+}
+
+function slotBoard(ledger: AgentLedger, origin: string) {
+	return rawBoard(ledger, origin, {
+		form: "competitors",
+		audience: "slot",
+		carry: "none",
+		settle: { kind: "winner", confirm: "operator" },
+		limits: { workers: 2, writers: 2 },
+	});
+}
+
+function roundBoard(ledger: AgentLedger, origin: string, workers: number, synthesis: "none" | "judge") {
+	return rawBoard(ledger, origin, {
+		form: "peers",
+		audience: "round",
+		carry: "output",
+		settle: { kind: "synthesis", synthesis },
+		limits: { workers, writers: 0 },
+	});
+}
+
+function ingress(collective: string, member: string, attempt: string, run: string) {
+	return { principal: "member" as const, collective, member, attempt, run };
+}
+
 describe("G1 slot audience negative checks (competitors)", () => {
 	it("isolates candidate reads, addressing, citations, preview, and verdict visibility", async () => {
 		const ledger = await openTestLedger("slot-neg");
 		try {
-			const c = ledger.nextCollectiveId();
+			const { collective: c, assign, join, succeed, add, post, record } = slotBoard(ledger, "compete:test");
 			const t1 = ledger.nextTaskIds(1)[0] ?? "t1";
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "collective.open",
-					form: "competitors",
-					audience: "slot",
-					carry: "none",
-					failure: "continue",
-					settle: { kind: "winner", confirm: "operator" },
-					limits: { workers: 2, writers: 2 },
-					origin: "compete:test",
-					isolation: "unenforced",
-				},
-			});
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "graph.revise",
-					add: [{ task: t1, def: { title: "Solve X", dependsOn: [], writes: ["src/x.ts"], brief: DIGEST_A } }],
-					revise: [],
-					cancel: [],
-					rewire: [],
-				},
-			});
+			add([{ task: t1, def: { title: "Solve X", dependsOn: [], writes: ["src/x.ts"], brief: DIGEST_A } }]);
 
-			const assignM1 = ledger.record({
-				collective: c,
-				task: t1,
-				body: { kind: "task.assign", member: "m1", attempt: "a1", slot: 1 },
-			});
-			const assignM2 = ledger.record({
-				collective: c,
-				task: t1,
-				body: { kind: "task.assign", member: "m2", attempt: "a2", slot: 2 },
-			});
-			const joinM1 = ledger.record({ collective: c, task: t1, body: joinDraft("m1", "a1", "run-1") });
-			const joinM2 = ledger.record({ collective: c, task: t1, body: joinDraft("m2", "a2", "run-2") });
+			const assignM1 = assign(t1, "m1", "a1", 1);
+			const assignM2 = assign(t1, "m2", "a2", 2);
+			const joinM1 = join(t1, "m1", "a1", "run-1");
+			const joinM2 = join(t1, "m2", "a2", "run-2");
 
-			const m1Ingress = { principal: "member" as const, collective: c, member: "m1", attempt: "a1", run: "run-1" };
-			const m2Ingress = { principal: "member" as const, collective: c, member: "m2", attempt: "a2", run: "run-2" };
+			const m1Ingress = ingress(c, "m1", "a1", "run-1");
+			const m2Ingress = ingress(c, "m2", "a2", "run-2");
 
 			// m2 posts a finding and a claim in its own slot
-			const m2Finding = ledger.propose(m2Ingress, {
-				collective: c,
-				task: t1,
-				body: { kind: "finding", claim: "candidate 2 secret insight" },
-			});
-			assert.equal(m2Finding.ok, true);
-			const m2FindingId = m2Finding.ok ? m2Finding.entry.id : "";
+			const m2Finding = accepted(
+				post(m2Ingress, { task: t1, body: { kind: "finding", claim: "candidate 2 secret insight" } }),
+			);
+			const m2FindingId = m2Finding.id;
 
-			const m2Claim = ledger.propose(m2Ingress, {
-				collective: c,
-				task: t1,
-				body: { kind: "claim", scope: ["src/x.ts"], intent: "m2 plan" },
-			});
-			assert.equal(m2Claim.ok, true);
+			const m2Claim = accepted(
+				post(m2Ingress, { task: t1, body: { kind: "claim", scope: ["src/x.ts"], intent: "m2 plan" } }),
+			);
 
 			// main -> m1 only is visible to m1, not m2; main -> [m1, m2] is coord-only
-			const mainToM1 = ledger.propose(
-				{ principal: "main" },
-				{ collective: c, to: ["m1"], body: { kind: "message", text: "hint for m1" } },
+			const mainToM1 = accepted(
+				post({ principal: "main" }, { to: ["m1"], body: { kind: "message", text: "hint for m1" } }),
 			);
-			assert.equal(mainToM1.ok, true);
-			const mainBroadcast = ledger.propose(
-				{ principal: "main" },
-				{ collective: c, to: ["m1", "m2"], body: { kind: "message", text: "coord note" } },
+			const mainBroadcast = accepted(
+				post({ principal: "main" }, { to: ["m1", "m2"], body: { kind: "message", text: "coord note" } }),
 			);
-			assert.equal(mainBroadcast.ok, true);
 
 			// m1 snapshot, visibleEntries, and deltas must NEVER expose m2's posts, host facts, or coord-only messages
 			const m1Reader = { role: "member" as const, collective: c, member: "m1" };
 			const m2Reader = { role: "member" as const, collective: c, member: "m2" };
 			const snapM1 = ledger.snapshot(m1Reader);
-			const visibleIdsM1 = new Set(visibleEntries(ledger.source, m1Reader).map((e) => e.id));
+			const visibleIdsM1 = visibleIds(ledger, m1Reader);
 			assert.equal(visibleIdsM1.has(assignM1.id), true);
 			assert.equal(visibleIdsM1.has(joinM1.id), true);
 			assert.equal(visibleIdsM1.has(assignM2.id), false, "m1 must not see m2's task.assign");
 			assert.equal(visibleIdsM1.has(joinM2.id), false, "m1 must not see m2's member.join");
 			assert.equal(visibleIdsM1.has(m2FindingId), false, "m1 must not see m2's finding");
-			if (m2Claim.ok) assert.equal(visibleIdsM1.has(m2Claim.entry.id), false, "m1 must not see m2's claim");
-			if (mainToM1.ok) assert.equal(visibleIdsM1.has(mainToM1.entry.id), true, "m1 sees main->m1 message");
-			if (mainBroadcast.ok) {
-				assert.equal(visibleIdsM1.has(mainBroadcast.entry.id), false, "main multi-seat post stays coord-only");
-			}
+			assert.equal(visibleIdsM1.has(m2Claim.id), false, "m1 must not see m2's claim");
+			assert.equal(visibleIdsM1.has(mainToM1.id), true, "m1 sees main->m1 message");
+			assert.equal(visibleIdsM1.has(mainBroadcast.id), false, "main multi-seat post stays coord-only");
 			// Folded snapshot state for m1 must also exclude m2's member, attempts, findings, and claims
 			const m1View = snapM1.state.collectives[0];
 			assert.deepEqual(
@@ -189,92 +225,41 @@ describe("G1 slot audience negative checks (competitors)", () => {
 			assert.equal(m1View?.board.findings.length, 0);
 			assert.equal(m1View?.board.claims.length, 0);
 
-			const visibleIdsM2 = new Set(visibleEntries(ledger.source, m2Reader).map((e) => e.id));
-			if (mainToM1.ok) assert.equal(visibleIdsM2.has(mainToM1.entry.id), false, "m2 must not see main->m1 message");
+			const visibleIdsM2 = visibleIds(ledger, m2Reader);
+			assert.equal(visibleIdsM2.has(mainToM1.id), false, "m2 must not see main->m1 message");
 
 			// NEGATIVE: m1 cannot address m2 OR nonexistent m99, and gets the exact same refusal (no seat oracle)
-			const addrM2 = ledger.propose(m1Ingress, {
-				collective: c,
-				to: ["m2"],
-				body: { kind: "message", text: "hello competitor" },
-			});
-			const addrM99 = ledger.propose(m1Ingress, {
-				collective: c,
-				to: ["m99"],
-				body: { kind: "message", text: "hello ghost" },
-			});
-			assert.equal(addrM2.ok, false);
-			assert.equal(addrM99.ok, false);
-			if (!addrM2.ok && !addrM99.ok) {
-				assert.equal(addrM2.reason, addrM99.reason, "addressing peer vs nonexistent seat must not leak existence");
-			}
+			const addrM2 = post(m1Ingress, { to: ["m2"], body: { kind: "message", text: "hello competitor" } });
+			const addrM99 = post(m1Ingress, { to: ["m99"], body: { kind: "message", text: "hello ghost" } });
+			assert.equal(refusal(addrM2), refusal(addrM99), "addressing peer vs nonexistent seat must not leak existence");
 
 			// m1 CAN address main
-			const addrMain = ledger.propose(m1Ingress, {
-				collective: c,
-				to: ["main"],
-				body: { kind: "message", text: "progress update" },
-			});
+			const addrMain = post(m1Ingress, { to: ["main"], body: { kind: "message", text: "progress update" } });
 			assert.equal(addrMain.ok, true);
 
 			// NEGATIVE: m1 cannot cite m2's entry in refs; refusal matches nonexistent entry id shape (no existence oracle)
-			const citeM2 = ledger.propose(m1Ingress, {
-				collective: c,
-				refs: [m2FindingId],
-				body: { kind: "message", text: "trying to cite m2" },
-			});
-			const citeGhost = ledger.propose(m1Ingress, {
-				collective: c,
-				refs: ["e9999"],
-				body: { kind: "message", text: "trying to cite ghost" },
-			});
-			assert.equal(citeM2.ok, false);
-			assert.equal(citeGhost.ok, false);
-			if (!citeM2.ok && !citeGhost.ok) {
-				assert.equal(citeM2.reason, `${m2FindingId} does not exist`);
-				assert.equal(citeGhost.reason, "e9999 does not exist");
+			for (const [id, text] of [
+				[m2FindingId, "trying to cite m2"],
+				["e9999", "trying to cite ghost"],
+			] as const) {
+				assert.equal(refusal(post(m1Ingress, { refs: [id], body: { kind: "message", text } })), `${id} does not exist`);
 			}
-
 			// attempt.end drops preview under slot audience, AND one successful candidate does NOT settle the task!
-			const endM1 = ledger.record({
-				collective: c,
-				task: t1,
-				body: {
-					kind: "attempt.end",
-					member: "m1",
-					attempt: "a1",
-					run: "run-1",
-					outcome: "succeeded",
-					preview: "LEAKED CANDIDATE PREVIEW",
-				},
-			});
+			const endM1 = succeed(t1, m1Ingress, "LEAKED CANDIDATE PREVIEW");
 			assert.equal("preview" in endM1.body, false, "attempt.end under slot audience must strip preview");
 
 			const midCoord = ledger.collective(c);
 			assert.equal(midCoord?.tasks[0]?.state, "running", "m2 still running, task not done");
 
-			const endM2 = ledger.record({
-				collective: c,
-				task: t1,
-				body: {
-					kind: "attempt.end",
-					member: "m2",
-					attempt: "a2",
-					run: "run-2",
-					outcome: "succeeded",
-					preview: "M2 PREVIEW",
-				},
-			});
+			const endM2 = succeed(t1, m2Ingress, "M2 PREVIEW");
 			assert.equal("preview" in endM2.body, false);
 
 			// Deltas for m1 must NOT include m2's attempt.end
 			const m1Deltas = ledger.deltas(m1Reader, snapM1.cursor);
 			assert.equal(m1Deltas.resync, false);
-			if (!m1Deltas.resync) {
-				const deltaIds = new Set(m1Deltas.entries.map((e) => e.id));
-				assert.equal(deltaIds.has(endM1.id), true);
-				assert.equal(deltaIds.has(endM2.id), false, "m1 deltas must not include m2's attempt.end");
-			}
+			const deltaIds = new Set(m1Deltas.entries.map((e) => e.id));
+			assert.equal(deltaIds.has(endM1.id), true);
+			assert.equal(deltaIds.has(endM2.id), false, "m1 deltas must not include m2's attempt.end");
 
 			// Spec §11: both candidates succeeded, yet NO verdict yet -> task stays pending, collective stays open!
 			const preVerdict = ledger.collective(c);
@@ -282,10 +267,8 @@ describe("G1 slot audience negative checks (competitors)", () => {
 			assert.equal(preVerdict?.status, "open", "collective stays open awaiting verdict");
 
 			// Verdict gets aud: coord (invisible to candidates) and settles task, but operator confirm keeps status open
-			const verdict = ledger.record({
-				collective: c,
-				task: t1,
-				body: {
+			const verdict = record(
+				{
 					kind: "verdict",
 					outcome: "winner",
 					winner: "m2",
@@ -293,18 +276,15 @@ describe("G1 slot audience negative checks (competitors)", () => {
 					decision: "gate-dec-1",
 					packet: DIGEST_B,
 				},
-			});
+				t1,
+			);
 			assert.equal(verdict.aud, "coord");
 			const postVerdict = ledger.collective(c);
 			assert.equal(postVerdict?.tasks[0]?.state, "done");
 			assert.equal(postVerdict?.status, "open", "confirm=operator keeps collective open until decision");
 
-			const m1AfterVerdict = visibleEntries(ledger.source, m1Reader);
-			assert.equal(
-				m1AfterVerdict.some((e) => e.id === verdict.id),
-				false,
-				"candidates must not see verdict",
-			);
+			const m1AfterVerdict = visibleIds(ledger, m1Reader);
+			assert.equal(m1AfterVerdict.has(verdict.id), false, "candidates must not see verdict");
 			assert.equal(ledger.snapshot(m1Reader).state.collectives[0]?.verdicts.length, 0);
 
 			// Decision cites verdict -> transitions collective to settling; still invisible to candidates
@@ -316,11 +296,7 @@ describe("G1 slot audience negative checks (competitors)", () => {
 			});
 			assert.equal(decision.aud, "coord");
 			assert.equal(ledger.collective(c)?.status, "settling");
-			assert.equal(
-				visibleEntries(ledger.source, m1Reader).some((e) => e.id === decision.id),
-				false,
-				"candidates must not see decision",
-			);
+			assert.equal(visibleIds(ledger, m1Reader).has(decision.id), false, "candidates must not see decision");
 		} finally {
 			await ledger.close();
 		}
@@ -331,54 +307,26 @@ describe("G1 round audience negative checks (councils)", () => {
 	it("hides in-round peers, opens round on barrier with resync while preserving flow policy, and re-isolates round 2", async () => {
 		const ledger = await openTestLedger("round-neg");
 		try {
-			const c = ledger.nextCollectiveId();
+			const { collective: c, assign, join, succeed, add, post, record } = roundBoard(ledger, "council:test", 3, "judge");
 			const [t1 = "t1", t2 = "t2"] = ledger.nextTaskIds(2);
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "collective.open",
-					form: "peers",
-					audience: "round",
-					carry: "output",
-					failure: "continue",
-					settle: { kind: "synthesis", synthesis: "judge" },
-					limits: { workers: 3, writers: 0 },
-					origin: "council:test",
-					isolation: "unenforced",
-				},
-			});
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "graph.revise",
-					add: [
-						{ task: t1, def: { title: "Round 1", dependsOn: [], writes: [], brief: DIGEST_A } },
-						{ task: t2, def: { title: "Round 2", dependsOn: [t1], writes: [], brief: DIGEST_A } },
-					],
-					revise: [],
-					cancel: [],
-					rewire: [],
-				},
-			});
+			add([
+				{ task: t1, def: { title: "Round 1", dependsOn: [], writes: [], brief: DIGEST_A } },
+				{ task: t2, def: { title: "Round 2", dependsOn: [t1], writes: [], brief: DIGEST_A } },
+			]);
 
 			// Round 1: assign m1, m2, m3 (m3 fails/times out)
-			ledger.record({ collective: c, task: t1, body: { kind: "task.assign", member: "m1", attempt: "r1a1" } });
-			ledger.record({ collective: c, task: t1, body: { kind: "task.assign", member: "m2", attempt: "r1a2" } });
-			ledger.record({ collective: c, task: t1, body: { kind: "task.assign", member: "m3", attempt: "r1a3" } });
-			ledger.record({ collective: c, task: t1, body: joinDraft("m1", "r1a1", "r1-run-1") });
-			ledger.record({ collective: c, task: t1, body: joinDraft("m2", "r1a2", "r1-run-2") });
+			assign(t1, "m1", "r1a1");
+			assign(t1, "m2", "r1a2");
+			assign(t1, "m3", "r1a3");
+			join(t1, "m1", "r1a1", "r1-run-1");
+			join(t1, "m2", "r1a2", "r1-run-2");
 
-			const m1IngressR1 = { principal: "member" as const, collective: c, member: "m1", attempt: "r1a1", run: "r1-run-1" };
-			const m2IngressR1 = { principal: "member" as const, collective: c, member: "m2", attempt: "r1a2", run: "r1-run-2" };
+			const m1IngressR1 = ingress(c, "m1", "r1a1", "r1-run-1");
+			const m2IngressR1 = ingress(c, "m2", "r1a2", "r1-run-2");
 
 			// m2 posts an unrestricted finding AND a flow-restricted finding in round 1
-			const m2Public = ledger.propose(m2IngressR1, {
-				collective: c,
-				task: t1,
-				body: { kind: "finding", claim: "round 1 public view" },
-			});
-			assert.equal(m2Public.ok, true);
-			const m2PublicId = m2Public.ok ? m2Public.entry.id : "";
+			const m2Public = accepted(post(m2IngressR1, { task: t1, body: { kind: "finding", claim: "round 1 public view" } }));
+			const m2PublicId = m2Public.id;
 
 			const secretFlow: FlowRestrictionSet = {
 				version: 1,
@@ -391,30 +339,12 @@ describe("G1 round audience negative checks (councils)", () => {
 					},
 				],
 			};
-			const m2Secret = ledger.propose(
-				m2IngressR1,
-				{
-					collective: c,
-					task: t1,
-					body: { kind: "finding", claim: "round 1 restricted view" },
-				},
-				secretFlow,
+			const m2Secret = accepted(
+				post(m2IngressR1, { task: t1, body: { kind: "finding", claim: "round 1 restricted view" } }, secretFlow),
 			);
-			assert.equal(m2Secret.ok, true);
-			const m2SecretId = m2Secret.ok ? m2Secret.entry.id : "";
+			const m2SecretId = m2Secret.id;
 
-			const endM2R1 = ledger.record({
-				collective: c,
-				task: t1,
-				body: {
-					kind: "attempt.end",
-					member: "m2",
-					attempt: "r1a2",
-					run: "r1-run-2",
-					outcome: "succeeded",
-					preview: "SHOULD BE STRIPPED",
-				},
-			});
+			const endM2R1 = succeed(t1, m2IngressR1, "SHOULD BE STRIPPED");
 			assert.equal(endM2R1.aud, "round:1:m2");
 			assert.equal("preview" in endM2R1.body, false, "attempt.end under round audience strips preview");
 
@@ -426,67 +356,48 @@ describe("G1 round audience negative checks (councils)", () => {
 				flowAdmits: (set: FlowRestrictionSet) => set.restrictions.every((r) => r.recipients.includes("m1")),
 			};
 			const beforeBarrier = ledger.snapshot(m1Reader);
-			const beforeIds = new Set(visibleEntries(ledger.source, m1Reader).map((e) => e.id));
+			const beforeIds = visibleIds(ledger, m1Reader);
 			assert.equal(beforeIds.has(m2PublicId), false, "m1 must not see m2's round-1 post before barrier");
 			assert.equal(beforeIds.has(m2SecretId), false);
 			assert.equal(beforeIds.has(endM2R1.id), false, "m1 must not see m2's round-1 attempt.end before barrier");
 			assert.equal(beforeBarrier.state.collectives[0]?.board.findings.length, 0);
 
 			// NEGATIVE before barrier: m1 cannot cite m2's round-1 entry or address m2
-			const citeBefore = ledger.propose(m1IngressR1, {
-				collective: c,
-				refs: [m2PublicId],
-				body: { kind: "message", text: "peeking at m2" },
-			});
-			assert.equal(citeBefore.ok, false);
-			if (!citeBefore.ok) assert.equal(citeBefore.reason, `${m2PublicId} does not exist`);
+			const citeBefore = post(m1IngressR1, { refs: [m2PublicId], body: { kind: "message", text: "peeking at m2" } });
+			assert.equal(refusal(citeBefore), `${m2PublicId} does not exist`);
 
-			const addrBefore = ledger.propose(m1IngressR1, {
-				collective: c,
-				to: ["m2"],
-				body: { kind: "message", text: "dm in round 1" },
-			});
+			const addrBefore = post(m1IngressR1, { to: ["m2"], body: { kind: "message", text: "dm in round 1" } });
 			assert.equal(addrBefore.ok, false);
 
 			// End m1 and m3 (missing/timed out), then record round.barrier(1)
-			ledger.record({
-				collective: c,
-				task: t1,
-				body: { kind: "attempt.end", member: "m1", attempt: "r1a1", run: "r1-run-1", outcome: "succeeded" },
-			});
-			ledger.record({
-				collective: c,
-				task: t1,
-				body: {
+			succeed(t1, m1IngressR1);
+			record(
+				{
 					kind: "attempt.end",
 					member: "m3",
 					attempt: "r1a3",
 					noRun: "queue-timeout",
 					outcome: "timed_out",
 				},
-			});
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "round.barrier",
-					round: 1,
-					present: ["m1", "m2"],
-					missing: [{ member: "m3", reason: "timed_out" }],
-				},
+				t1,
+			);
+			record({
+				kind: "round.barrier",
+				round: 1,
+				present: ["m1", "m2"],
+				missing: [{ member: "m3", reason: "timed_out" }],
 			});
 
 			// Barrier triggers resync in deltas: first delivers pre-barrier entries (more=true), then resync=true at barrier!
 			const page1 = ledger.deltas(m1Reader, beforeBarrier.cursor);
 			assert.equal(page1.resync, false);
-			if (!page1.resync) {
-				assert.equal(page1.more, true, "pre-barrier page stops before barrier with more=true");
-				const page2 = ledger.deltas(m1Reader, page1.cursor);
-				assert.equal(page2.resync, true, "round.barrier must trigger resync for previously hidden entries");
-			}
+			assert.equal(page1.more, true, "pre-barrier page stops before barrier with more=true");
+			const page2 = ledger.deltas(m1Reader, page1.cursor);
+			assert.equal(page2.resync, true, "round.barrier must trigger resync for previously hidden entries");
 
 			// Fresh snapshot reveals m2's unrestricted round-1 entries, records missing m3, and STILL hides flow-restricted entry!
 			const afterBarrier = ledger.snapshot(m1Reader);
-			const afterIds = new Set(visibleEntries(ledger.source, m1Reader).map((e) => e.id));
+			const afterIds = visibleIds(ledger, m1Reader);
 			assert.equal(afterIds.has(m2PublicId), true, "barrier opens m2's round-1 post");
 			assert.equal(afterIds.has(endM2R1.id), true, "barrier opens m2's round-1 attempt.end");
 			assert.equal(afterIds.has(m2SecretId), false, "barrier must still intersect with flow policy");
@@ -502,48 +413,33 @@ describe("G1 round audience negative checks (councils)", () => {
 			]);
 
 			// Round 2: m1 can cite m2's round-1 entry, CANNOT address m2 directly, CANNOT read/cite m2's round-2 posts
-			ledger.record({ collective: c, task: t2, body: { kind: "task.assign", member: "m1", attempt: "r2a1" } });
-			ledger.record({ collective: c, task: t2, body: { kind: "task.assign", member: "m2", attempt: "r2a2" } });
-			ledger.record({ collective: c, task: t2, body: joinDraft("m1", "r2a1", "r2-run-1") });
-			ledger.record({ collective: c, task: t2, body: joinDraft("m2", "r2a2", "r2-run-2") });
-			const m1IngressR2 = { principal: "member" as const, collective: c, member: "m1", attempt: "r2a1", run: "r2-run-1" };
-			const m2IngressR2 = { principal: "member" as const, collective: c, member: "m2", attempt: "r2a2", run: "r2-run-2" };
+			assign(t2, "m1", "r2a1");
+			assign(t2, "m2", "r2a2");
+			join(t2, "m1", "r2a1", "r2-run-1");
+			join(t2, "m2", "r2a2", "r2-run-2");
+			const m1IngressR2 = ingress(c, "m1", "r2a1", "r2-run-1");
+			const m2IngressR2 = ingress(c, "m2", "r2a2", "r2-run-2");
 
-			const m1CitesR1 = ledger.propose(m1IngressR2, {
-				collective: c,
+			const m1CitesR1 = post(m1IngressR2, {
 				task: t2,
 				refs: [m2PublicId],
 				body: { kind: "finding", claim: "building on round 1 finding" },
 			});
 			assert.equal(m1CitesR1.ok, true, "m1 can cite visible round-1 entry in round 2");
 
-			const m2R2Post = ledger.propose(m2IngressR2, {
-				collective: c,
-				task: t2,
-				body: { kind: "finding", claim: "round 2 private view" },
-			});
-			assert.equal(m2R2Post.ok, true);
-			const m2R2Id = m2R2Post.ok ? m2R2Post.entry.id : "";
+			const m2R2Post = accepted(post(m2IngressR2, { task: t2, body: { kind: "finding", claim: "round 2 private view" } }));
+			const m2R2Id = m2R2Post.id;
 
 			assert.equal(
-				visibleEntries(ledger.source, m1Reader).some((e) => e.id === m2R2Id),
+				visibleIds(ledger, m1Reader).has(m2R2Id),
 				false,
 				"m1 must not see m2's round-2 post before round-2 barrier",
 			);
 
-			const citeR2 = ledger.propose(m1IngressR2, {
-				collective: c,
-				refs: [m2R2Id],
-				body: { kind: "message", text: "peeking at round 2" },
-			});
-			assert.equal(citeR2.ok, false);
-			if (!citeR2.ok) assert.equal(citeR2.reason, `${m2R2Id} does not exist`);
+			const citeR2 = post(m1IngressR2, { refs: [m2R2Id], body: { kind: "message", text: "peeking at round 2" } });
+			assert.equal(refusal(citeR2), `${m2R2Id} does not exist`);
 
-			const addrInR2 = ledger.propose(m1IngressR2, {
-				collective: c,
-				to: ["m2"],
-				body: { kind: "message", text: "dm in round 2" },
-			});
+			const addrInR2 = post(m1IngressR2, { to: ["m2"], body: { kind: "message", text: "dm in round 2" } });
 			assert.equal(addrInR2.ok, false, "round audience still refuses direct peer addressing");
 		} finally {
 			await ledger.close();
@@ -555,75 +451,21 @@ describe("G1 host-admission invariants & review gate fold", () => {
 	it("enforces verdict, decision, and round.barrier invariants", async () => {
 		const ledger = await openTestLedger("host-inv");
 		try {
-			const c = ledger.nextCollectiveId();
+			const { collective: c, assign, add, record } = slotBoard(ledger, "compete:inv");
 			const t1 = ledger.nextTaskIds(1)[0] ?? "t1";
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "collective.open",
-					form: "competitors",
-					audience: "slot",
-					carry: "none",
-					failure: "continue",
-					settle: { kind: "winner", confirm: "operator" },
-					limits: { workers: 2, writers: 2 },
-					origin: "compete:inv",
-					isolation: "unenforced",
-				},
-			});
-			ledger.record({
-				collective: c,
-				body: {
-					kind: "graph.revise",
-					add: [{ task: t1, def: { title: "T", dependsOn: [], writes: [], brief: DIGEST_A } }],
-					revise: [],
-					cancel: [],
-					rewire: [],
-				},
-			});
-			ledger.record({ collective: c, task: t1, body: { kind: "task.assign", member: "m1", attempt: "a1", slot: 1 } });
+			add([{ task: t1, def: { title: "T", dependsOn: [], writes: [], brief: DIGEST_A } }]);
+			assign(t1, "m1", "a1", 1);
 
 			// round.barrier refused on non-round collective
-			assert.throws(
-				() => ledger.record({ collective: c, body: { kind: "round.barrier", round: 1, present: ["m1"], missing: [] } }),
-				AgentLedgerError,
-			);
-			// winner verdict without winner refused
-			assert.throws(
-				() =>
-					ledger.record({
-						collective: c,
-						task: t1,
-						body: { kind: "verdict", outcome: "winner", cycle: 1, decision: "d1", packet: DIGEST_B },
-					}),
-				AgentLedgerError,
-			);
-			// winner verdict naming unknown seat refused
-			assert.throws(
-				() =>
-					ledger.record({
-						collective: c,
-						task: t1,
-						body: { kind: "verdict", outcome: "winner", winner: "m9", cycle: 1, decision: "d1", packet: DIGEST_B },
-					}),
-				AgentLedgerError,
-			);
-			// non-winner verdict naming winner refused
-			assert.throws(
-				() =>
-					ledger.record({
-						collective: c,
-						task: t1,
-						body: { kind: "verdict", outcome: "no-winner", winner: "m1", cycle: 1, decision: "d1", packet: DIGEST_B },
-					}),
-				AgentLedgerError,
-			);
-
-			const noWinner = ledger.record({
-				collective: c,
-				task: t1,
-				body: { kind: "verdict", outcome: "no-winner", cycle: 1, decision: "d-none", packet: DIGEST_B },
-			});
+			assert.throws(() => record({ kind: "round.barrier", round: 1, present: ["m1"], missing: [] }), AgentLedgerError);
+			const verdict = { kind: "verdict", cycle: 1, decision: "d1", packet: DIGEST_B } as const;
+			for (const [label, invalid] of [
+				["winner verdict needs a winner", { outcome: "winner" }],
+				["winner must be an assigned seat", { outcome: "winner", winner: "m9" }],
+				["no-winner cannot name a winner", { outcome: "no-winner", winner: "m1" }],
+			] as const)
+				assert.throws(() => record({ ...verdict, ...invalid }, t1), AgentLedgerError, label);
+			const noWinner = record({ ...verdict, outcome: "no-winner", decision: "d-none" }, t1);
 			// decision citing non-winner verdict refused
 			assert.throws(
 				() => ledger.record({ collective: c, refs: [noWinner.id], body: { kind: "decision", act: "confirm" } }),
@@ -631,53 +473,23 @@ describe("G1 host-admission invariants & review gate fold", () => {
 			);
 
 			// Round barrier duplicate / unknown seat checks
-			const c2 = ledger.nextCollectiveId();
+			const { assign: assignRound, add: addRound, record: roundRecord } = roundBoard(ledger, "council:inv", 2, "none");
 			const t2 = ledger.nextTaskIds(1)[0] ?? "t2";
-			ledger.record({
-				collective: c2,
-				body: {
-					kind: "collective.open",
-					form: "peers",
-					audience: "round",
-					carry: "output",
-					failure: "continue",
-					settle: { kind: "synthesis", synthesis: "none" },
-					limits: { workers: 2, writers: 0 },
-					origin: "council:inv",
-					isolation: "unenforced",
-				},
-			});
-			ledger.record({
-				collective: c2,
-				body: {
-					kind: "graph.revise",
-					add: [{ task: t2, def: { title: "R1", dependsOn: [], writes: [], brief: DIGEST_A } }],
-					revise: [],
-					cancel: [],
-					rewire: [],
-				},
-			});
-			ledger.record({ collective: c2, task: t2, body: { kind: "task.assign", member: "m1", attempt: "r1a1" } });
+			addRound([{ task: t2, def: { title: "R1", dependsOn: [], writes: [], brief: DIGEST_A } }]);
+			assignRound(t2, "m1", "r1a1");
 			// unknown seat in present
 			assert.throws(
-				() =>
-					ledger.record({
-						collective: c2,
-						body: { kind: "round.barrier", round: 1, present: ["m1", "m9"], missing: [] },
-					}),
+				() => roundRecord({ kind: "round.barrier", round: 1, present: ["m1", "m9"], missing: [] }),
 				AgentLedgerError,
 			);
 			// seat listed in both present and missing
 			assert.throws(
 				() =>
-					ledger.record({
-						collective: c2,
-						body: {
-							kind: "round.barrier",
-							round: 1,
-							present: ["m1"],
-							missing: [{ member: "m1", reason: "dup" }],
-						},
+					roundRecord({
+						kind: "round.barrier",
+						round: 1,
+						present: ["m1"],
+						missing: [{ member: "m1", reason: "dup" }],
 					}),
 				AgentLedgerError,
 			);
@@ -729,6 +541,12 @@ describe("G1 host-admission invariants & review gate fold", () => {
 });
 
 describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforced", () => {
+	const fakeDeps = { dispatch: {}, getAgentSpecs: () => [] } as unknown as DispatchToolDeps;
+	function expectUnenforced(text: string) {
+		assert.match(text, /isolation: unenforced/);
+		assert.doesNotMatch(text.toLowerCase(), /\bsealed\b/);
+	}
+
 	it("masks <state>/agentives in pancodeControlPaths", () => {
 		const expected = path.join(resolvePancodeDirs().state, "agentives");
 		assert.equal(pancodeControlPaths().includes(expected), true);
@@ -824,10 +642,6 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 	});
 
 	it("surfaces D15 isolation: unenforced in competeResult output and details without calling it sealed", () => {
-		const fakeDeps = {
-			dispatch: {},
-			getAgentSpecs: () => [],
-		} as unknown as DispatchToolDeps;
 		const res = competeResult(
 			fakeDeps,
 			{
@@ -843,13 +657,10 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			"compact",
 		);
 		assert.equal(res.kind, "ok");
-		if (res.kind === "ok") {
-			assert.match(res.output, /isolation: unenforced/);
-			assert.doesNotMatch(res.output.toLowerCase(), /\bsealed\b/);
-			const competeDetails = (res.details as { compete?: { isolation?: string; board?: string } } | undefined)?.compete;
-			assert.equal(competeDetails?.isolation, "unenforced");
-			assert.match(competeDetails?.board ?? "", /isolation=unenforced/);
-		}
+		expectUnenforced(res.output);
+		const competeDetails = (res.details as { compete?: { isolation?: string; board?: string } } | undefined)?.compete;
+		assert.equal(competeDetails?.isolation, "unenforced");
+		assert.match(competeDetails?.board ?? "", /isolation=unenforced/);
 	});
 
 	it("shares hostLedger across openContestBoard and sibling collectives and enforces live slot seating", async () => {
@@ -880,63 +691,51 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 				"live contest entries must be visible through readLedgerSource before close",
 			);
 
-			const seat1 = await seatAttempt({
-				id: board.ledgerId,
-				collective: board.collective,
-				task: board.task,
-				member: board.seatForSlot(1),
-				slot: 1,
-			});
-			const seat2 = await seatAttempt({
-				id: board.ledgerId,
-				collective: board.collective,
-				task: board.task,
-				member: board.seatForSlot(2),
-				slot: 2,
-			});
+			const seat = (slot: number) =>
+				seatAttempt({
+					id: board.ledgerId,
+					collective: board.collective,
+					task: board.task,
+					member: board.seatForSlot(slot),
+					slot,
+				});
+			const seat1 = await seat(1);
+			const seat2 = await seat(2);
 			assert.ok(seat1 && seat2);
-			assert.equal(seat1.member, "m1");
-			assert.equal(seat2.member, "m2");
 			const caps = memberCapabilities({
 				runtime: { id: "native", kind: "http" },
 				bridgesLedger: true,
 				peerData: true,
 				steers: true,
 			});
-			assert.equal(
-				joinAttemptSeat(seat1, {
-					agent: "coder",
-					role: "candidate",
-					run: "live-run-1",
-					node: "local",
-					route: { connection: "openai-codex", model: "gpt-6-luna" },
-					capabilities: caps,
-				}),
-				true,
-			);
-			assert.equal(
-				joinAttemptSeat(seat2, {
-					agent: "coder",
-					role: "candidate",
-					run: "live-run-2",
-					node: "local",
-					route: { connection: "openai-codex", model: "gpt-6-luna" },
-					capabilities: caps,
-				}),
-				true,
-			);
-			assert.equal(board.hasMemberRun(1, "live-run-1"), true);
-			assert.equal(board.hasMemberRun(2, "live-run-2"), true);
+			for (const [slot, candidate] of [
+				[1, seat1],
+				[2, seat2],
+			] as const) {
+				assert.equal(candidate.member, `m${slot}`);
+				const run = `live-run-${slot}`;
+				assert.equal(
+					joinAttemptSeat(candidate, {
+						agent: "coder",
+						role: "candidate",
+						run,
+						node: "local",
+						route: { connection: "openai-codex", model: "gpt-6-luna" },
+						capabilities: caps,
+					}),
+					true,
+				);
+				assert.equal(board.hasMemberRun(slot, run), true);
+			}
 			assert.equal(board.hasMemberRun(1, "unseated-run"), false);
-
 			const m2Post = proposeFromSeat(
 				seat2,
 				{ collective: board.collective, task: board.task, body: { kind: "finding", claim: "slot-2 private finding" } },
 				undefined,
 				stateDir,
 			);
-			assert.equal("id" in m2Post, true);
-			const m2EntryId = "id" in m2Post ? m2Post.id : "";
+			assert.ok("id" in m2Post);
+			const m2EntryId = m2Post.id;
 
 			const m1AddressM2 = proposeFromSeat(
 				seat1,
@@ -995,11 +794,6 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 	});
 
 	it("surfaces D15 isolation: unenforced in councilResult and reviewGateResult (pass and exhausted)", async () => {
-		const fakeDeps = {
-			dispatch: {},
-			getAgentSpecs: () => [],
-		} as unknown as DispatchToolDeps;
-
 		const councilRes = councilResult(fakeDeps, {
 			group: "council-d15",
 			isolation: "unenforced",
@@ -1014,61 +808,38 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 			},
 		});
 		assert.equal(councilRes.kind, "ok");
-		if (councilRes.kind === "ok") {
-			assert.match(councilRes.output, /isolation: unenforced/);
-			assert.doesNotMatch(councilRes.output.toLowerCase(), /\bsealed\b/);
-		}
+		expectUnenforced(councilRes.output);
 
-		const reviewPass = await reviewGateResult(
-			fakeDeps,
-			{
-				runs: [],
-				decisions: [],
-				group: "review-d15",
-				verdict: "pass",
-				cycles: 1,
-				isolation: "unenforced",
-				board: "collective c2 (serialized, audience=all, status=succeeded, isolation=unenforced)",
-			},
-			4096,
-			"compact",
-		);
+		const review = (input: Omit<Parameters<typeof reviewGateResult>[1], "runs" | "decisions" | "isolation">) =>
+			reviewGateResult(fakeDeps, { ...input, runs: [], decisions: [], isolation: "unenforced" }, 4096, "compact");
+		const reviewPass = await review({
+			group: "review-d15",
+			verdict: "pass",
+			cycles: 1,
+			board: "collective c2 (serialized, audience=all, status=succeeded, isolation=unenforced)",
+		});
 		assert.equal(reviewPass.kind, "ok");
-		if (reviewPass.kind === "ok") {
-			assert.match(reviewPass.output, /isolation: unenforced/);
-			assert.doesNotMatch(reviewPass.output.toLowerCase(), /\bsealed\b/);
-			const gate = (reviewPass.details as { gate?: { group?: string; isolation?: string; board?: string } } | undefined)
-				?.gate;
-			assert.equal(gate?.group, "review-d15");
-			assert.equal(gate?.isolation, "unenforced");
-			assert.match(gate?.board ?? "", /isolation=unenforced/);
-		}
+		expectUnenforced(reviewPass.output);
+		const gate = (reviewPass.details as { gate?: { group?: string; isolation?: string; board?: string } } | undefined)
+			?.gate;
+		assert.equal(gate?.group, "review-d15");
+		assert.equal(gate?.isolation, "unenforced");
+		assert.match(gate?.board ?? "", /isolation=unenforced/);
 
-		const reviewExhausted = await reviewGateResult(
-			fakeDeps,
-			{
-				runs: [],
-				decisions: [],
-				group: "review-exhaust-d15",
-				verdict: null,
-				cycles: 2,
-				isolation: "unenforced",
-				board:
-					"collective c3 (serialized, audience=all, status=failed, isolation=unenforced)\n  verdict e9: exhausted cycle=2",
-				needsDecision: "review gate exhausted after 2 cycles",
-			},
-			4096,
-			"compact",
-		);
+		const reviewExhausted = await review({
+			group: "review-exhaust-d15",
+			verdict: null,
+			cycles: 2,
+			board:
+				"collective c3 (serialized, audience=all, status=failed, isolation=unenforced)\n  verdict e9: exhausted cycle=2",
+			needsDecision: "review gate exhausted after 2 cycles",
+		});
 		assert.equal(reviewExhausted.kind, "error");
-		if (reviewExhausted.kind === "error") {
-			assert.match(reviewExhausted.message, /isolation: unenforced/);
-			assert.match(reviewExhausted.message, /exhausted/);
-			assert.doesNotMatch(reviewExhausted.message.toLowerCase(), /\bsealed\b/);
-			const gate = (reviewExhausted.details as { gate?: { isolation?: string; board?: string } } | undefined)?.gate;
-			assert.equal(gate?.isolation, "unenforced");
-			assert.match(gate?.board ?? "", /exhausted/);
-		}
+		expectUnenforced(reviewExhausted.message);
+		assert.match(reviewExhausted.message, /exhausted/);
+		const exhausted = (reviewExhausted.details as { gate?: { isolation?: string; board?: string } } | undefined)?.gate;
+		assert.equal(exhausted?.isolation, "unenforced");
+		assert.match(exhausted?.board ?? "", /exhausted/);
 	});
 
 	it("closes council collective as partial when a seat fails at runtime and failed when all seats fail", async () => {
@@ -1110,53 +881,50 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 				} as unknown as Parameters<typeof runCouncil>[0];
 			};
 
-			const partialId = `g1-council-partial-${Date.now()}`;
-			await runCouncil(
-				makeCouncilDeps({ ok: "succeeded", broken: "failed" }),
-				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
-				{
-					members: [
-						{ label: "ok", connection: "openai-codex", model: "gpt-6-luna" },
-						{ label: "broken", connection: "openai-codex", model: "missing-model" },
+			for (const [outcome, members] of [
+				[
+					"partial",
+					[
+						["ok", "gpt-6-luna", "succeeded"],
+						["broken", "missing-model", "failed"],
 					],
-					rounds: 1,
-					synthesis: "none",
-				},
-				undefined,
-				undefined,
-				undefined,
-				partialId,
-			);
-			const partialEntries = readLedgerSource(partialId).entries;
-			const partialBarrier = partialEntries.find((e) => e.body.kind === "round.barrier");
-			const partialClose = partialEntries.find((e) => e.body.kind === "collective.close");
-			assert.ok(partialBarrier && partialBarrier.body.kind === "round.barrier");
-			assert.deepEqual(partialBarrier.body.present, ["m1"]);
-			assert.equal(partialBarrier.body.missing.length, 1);
-			assert.equal(partialBarrier.body.missing[0]?.member, "m2");
-			assert.ok(partialClose && partialClose.body.kind === "collective.close");
-			assert.equal(partialClose.body.outcome, "partial");
-
-			const failedId = `g1-council-failed-${Date.now()}`;
-			await runCouncil(
-				makeCouncilDeps({ a: "failed", b: "failed" }),
-				{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
-				{
-					members: [
-						{ label: "a", connection: "openai-codex", model: "missing-a" },
-						{ label: "b", connection: "openai-codex", model: "missing-b" },
+				],
+				[
+					"failed",
+					[
+						["a", "missing-a", "failed"],
+						["b", "missing-b", "failed"],
 					],
-					rounds: 1,
-					synthesis: "none",
-				},
-				undefined,
-				undefined,
-				undefined,
-				failedId,
-			);
-			const failedClose = readLedgerSource(failedId).entries.find((e) => e.body.kind === "collective.close");
-			assert.ok(failedClose && failedClose.body.kind === "collective.close");
-			assert.equal(failedClose.body.outcome, "failed");
+				],
+			] as const) {
+				const ledgerId = `g1-council-${outcome}-${Date.now()}`;
+				await runCouncil(
+					makeCouncilDeps(Object.fromEntries(members.map(([label, , status]) => [label, status]))),
+					{ agentId: "scout", executionRole: "seat", task: "Inspect math.js" },
+					{
+						members: members.map(([label, model]) => ({ label, model, connection: "openai-codex" })),
+						rounds: 1,
+						synthesis: "none",
+					},
+					undefined,
+					undefined,
+					undefined,
+					ledgerId,
+				);
+				const entries = readLedgerSource(ledgerId).entries;
+				const close = entries.find((e) => e.body.kind === "collective.close");
+				assert.ok(close?.body.kind === "collective.close");
+				assert.equal(close.body.outcome, outcome);
+				if (outcome === "partial") {
+					const barrier = entries.find((e) => e.body.kind === "round.barrier");
+					assert.ok(barrier?.body.kind === "round.barrier");
+					assert.deepEqual(barrier.body.present, ["m1"]);
+					assert.deepEqual(
+						barrier.body.missing.map((entry) => entry.member),
+						["m2"],
+					);
+				}
+			}
 		} finally {
 			if (prevState === undefined) delete process.env.PANCODE_STATE_DIR;
 			else process.env.PANCODE_STATE_DIR = prevState;
@@ -1292,111 +1060,58 @@ describe("S3a submission derivation classifier", () => {
 			hunks: [sharedHunk],
 			check: { id: "test", status: "passed" },
 		};
-		const rows: ReadonlyArray<{
-			label: string;
-			candidate: SubmissionRecord;
-			expected: "reuse" | "derived" | "independent reproduction" | "distinct";
-			sourceId: string | undefined;
-			discoveries: number;
-		}> = [
-			{
-				label: "reuse",
-				candidate: {
-					...earlier,
-					id: "e20",
-					seq: 20,
-					member: "m2",
-					commit: "3".repeat(40),
-					run: "run-2",
-					end: "e10",
-					seen: 8,
-				},
-				expected: "reuse",
-				sourceId: earlier.id,
-				discoveries: 1,
-			},
-			{
-				label: "derived",
-				candidate: {
-					...earlier,
-					id: "e20",
-					seq: 20,
-					member: "m2",
+		const candidate = { ...earlier, id: "e20", seq: 20, member: "m2", run: "run-2", end: "e10" };
+		for (const [classification, changes, discoveries, sourceId] of [
+			["reuse", { commit: "3".repeat(40), seen: 8 }, 1, earlier.id],
+			[
+				"derived",
+				{
 					commit: "4".repeat(40),
 					tree: "5".repeat(40),
 					patch: "c".repeat(40),
 					hunks: [sharedHunk, "d".repeat(32)],
-					run: "run-2",
-					end: "e10",
 					seen: 6,
 				},
-				expected: "derived",
-				sourceId: earlier.id,
-				discoveries: 1,
-			},
-			{
-				label: "independent reproduction",
-				candidate: {
-					...earlier,
-					id: "e20",
-					seq: 20,
-					member: "m2",
-					commit: "6".repeat(40),
-					run: "run-2",
-					end: "e10",
-					seen: 5,
-				},
-				expected: "independent reproduction",
-				sourceId: earlier.id,
-				discoveries: 1,
-			},
-			{
-				label: "distinct",
-				candidate: {
-					...earlier,
-					id: "e20",
-					seq: 20,
-					member: "m2",
-					commit: "7".repeat(40),
-					tree: "8".repeat(40),
-					patch: "e".repeat(40),
-					hunks: ["f".repeat(32)],
-					run: "run-2",
-					end: "e10",
-					seen: 9,
-				},
-				expected: "distinct",
-				sourceId: undefined,
-				discoveries: 2,
-			},
-		];
-		for (const row of rows) {
-			const summary = classifySubmissions([row.candidate, earlier]);
-			assert.equal(summary.total, 2, row.label);
-			assert.equal(summary.discoveries, row.discoveries, row.label);
-			assert.equal(summary.items[0]?.submission.id, earlier.id, row.label);
-			assert.equal(summary.items[0]?.classification, "distinct", row.label);
-			assert.equal(summary.items[1]?.submission.id, row.candidate.id, row.label);
-			assert.equal(summary.items[1]?.classification, row.expected, row.label);
-			assert.equal(summary.items[1]?.source?.id, row.sourceId, row.label);
+				1,
+				earlier.id,
+			],
+			["independent reproduction", { commit: "6".repeat(40), seen: 5 }, 1, earlier.id],
+			[
+				"distinct",
+				{ commit: "7".repeat(40), tree: "8".repeat(40), patch: "e".repeat(40), hunks: ["f".repeat(32)], seen: 9 },
+				2,
+				undefined,
+			],
+		] satisfies Array<[string, Partial<SubmissionRecord>, number, string | undefined]>) {
+			const summary = classifySubmissions([{ ...candidate, ...changes }, earlier]);
+			assert.equal(summary.total, 2, classification);
+			assert.equal(summary.discoveries, discoveries, classification);
+			assert.equal(summary.items[0]?.submission.id, earlier.id, classification);
+			assert.equal(summary.items[0]?.classification, "distinct", classification);
+			assert.equal(summary.items[1]?.submission.id, candidate.id, classification);
+			assert.equal(summary.items[1]?.classification, classification, classification);
+			assert.equal(summary.items[1]?.source?.id, sourceId, classification);
 		}
 	});
 
-	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", async () => {
+	function submissionRepo(name: string, initial: string | Buffer = "base\n") {
 		const repo = makeTempRoot();
-		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		runGit(["init", "-q", "-b", "main"]);
-		runGit(["config", "user.name", "Test"]);
-		runGit(["config", "user.email", "test@example.com"]);
-		writeFileSync(path.join(repo, "big.txt"), "base\n", "utf8");
-		runGit(["add", "big.txt"]);
-		runGit(["commit", "-q", "-m", "base"]);
-		const base = runGit(["rev-parse", "HEAD"]);
-		writeFileSync(path.join(repo, "big.txt"), `${"x".repeat(120)}\n`.repeat(12_000), "utf8");
-		runGit(["add", "big.txt"]);
-		runGit(["commit", "-q", "-m", "big"]);
-		const commit = runGit(["rev-parse", "HEAD"]);
-		const facts = await submissionGitFacts(repo, base, commit);
+		const git = (...args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "main");
+		git("config", "user.name", "Test");
+		git("config", "user.email", "test@example.com");
+		function commit(content: string | Buffer, message: string) {
+			writeFileSync(path.join(repo, name), content);
+			git("add", name);
+			git("commit", "-q", "-m", message);
+			return git("rev-parse", "HEAD");
+		}
+		return { repo, git, commit, base: commit(initial, "base") };
+	}
+	it("submissionGitFacts handles diffs larger than 1 MiB without ENOBUFS", async () => {
+		const { repo, base, commit } = submissionRepo("big.txt");
+		const head = commit(`${"x".repeat(120)}\n`.repeat(12_000), "big");
+		const facts = await submissionGitFacts(repo, base, head);
 		assert.ok(facts !== null);
 		assert.match(facts.tree, /^[0-9a-f]{40}$/u);
 		assert.match(facts.patch, /^[0-9a-f]{64}$/u);
@@ -1410,55 +1125,22 @@ describe("S3a submission derivation classifier", () => {
 	}
 
 	it("digestSubmissionDiff preserves -- and ++ content lines inside hunks and distinguishes whitespace-only changes", () => {
-		const removeSqlComment = [
-			"diff --git a/query.sql b/query.sql",
-			"--- a/query.sql",
-			"+++ b/query.sql",
-			"@@ -1,1 +0,0 @@",
-			"--- comment one",
-		].join("\n");
-		assert.equal(digestSubmissionDiff(removeSqlComment).hunks.length, 1);
-
-		const addX = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ x"].join("\n");
-		const addY = ["diff --git a/a.c b/a.c", "--- a/a.c", "+++ b/a.c", "@@ -1,1 +1,1 @@", "-old", "+++ y"].join("\n");
-		assert.notDeepEqual(digestSubmissionDiff(addX).hunks, digestSubmissionDiff(addY).hunks);
-
-		const wsA = [
-			"diff --git a/app.py b/app.py",
-			"--- a/app.py",
-			"+++ b/app.py",
-			"@@ -1,1 +1,1 @@",
-			"-line2",
-			"+line 2",
-		].join("\n");
-		const wsB = [
-			"diff --git a/app.py b/app.py",
-			"--- a/app.py",
-			"+++ b/app.py",
-			"@@ -1,1 +1,1 @@",
-			"-line2",
-			"+l ine2",
-		].join("\n");
-		assert.notEqual(digestSubmissionDiff(wsA).patch, digestSubmissionDiff(wsB).patch);
+		const diff = (file: string, hunk: string, ...lines: string[]) =>
+			digestSubmissionDiff(
+				[`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, hunk, ...lines].join("\n"),
+			);
+		assert.equal(diff("query.sql", "@@ -1,1 +0,0 @@", "--- comment one").hunks.length, 1);
+		const add = (line: string) => diff("a.c", "@@ -1,1 +1,1 @@", "-old", line);
+		assert.notDeepEqual(add("+++ x").hunks, add("+++ y").hunks);
+		const whitespace = (line: string) => diff("app.py", "@@ -1,1 +1,1 @@", "-line2", line);
+		assert.notEqual(whitespace("+line 2").patch, whitespace("+l ine2").patch);
 	});
 
 	it("submissionGitFacts distinguishes CRLF vs LF and distinct non-UTF-8 bytes verbatim", async () => {
-		const repo = makeTempRoot();
-		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		runGit(["init", "-q", "-b", "main"]);
-		runGit(["config", "user.name", "Test"]);
-		runGit(["config", "user.email", "test@example.com"]);
-		writeFileSync(path.join(repo, "f.txt"), Buffer.from("base\n"));
-		runGit(["add", "f.txt"]);
-		runGit(["commit", "-q", "-m", "base"]);
-		const base = runGit(["rev-parse", "HEAD"]);
-
-		const commitBytes = (content: Buffer, name: string): string => {
-			runGit(["checkout", "-q", "--detach", base]);
-			writeFileSync(path.join(repo, "f.txt"), content);
-			runGit(["add", "f.txt"]);
-			runGit(["commit", "-q", "-m", name]);
-			return runGit(["rev-parse", "HEAD"]);
+		const { repo, base, commit, git } = submissionRepo("f.txt", Buffer.from("base\n"));
+		const commitBytes = (content: Buffer, name: string) => {
+			git("checkout", "-q", "--detach", base);
+			return commit(content, name);
 		};
 		const lf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\n"), "lf"));
 		const crlf = await submissionGitFacts(repo, base, commitBytes(Buffer.from("hello\r\n"), "crlf"));
@@ -1474,19 +1156,8 @@ describe("S3a submission derivation classifier", () => {
 	});
 
 	it("submissionGitFacts streams a multi-MB single-line diff linearly and matches digestSubmissionDiff", async () => {
-		const repo = makeTempRoot();
-		const runGit = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		runGit(["init", "-q", "-b", "main"]);
-		runGit(["config", "user.name", "Test"]);
-		runGit(["config", "user.email", "test@example.com"]);
-		writeFileSync(path.join(repo, "bundle.js"), "base\n", "utf8");
-		runGit(["add", "bundle.js"]);
-		runGit(["commit", "-q", "-m", "base"]);
-		const base = runGit(["rev-parse", "HEAD"]);
-		writeFileSync(path.join(repo, "bundle.js"), `${"a".repeat(4 * 1024 * 1024)}\n`, "utf8");
-		runGit(["add", "bundle.js"]);
-		runGit(["commit", "-q", "-m", "long-line"]);
-		const commit = runGit(["rev-parse", "HEAD"]);
+		const { repo, base, commit: commitFile } = submissionRepo("bundle.js");
+		const commit = commitFile(`${"a".repeat(4 * 1024 * 1024)}\n`, "long-line");
 		const streamed = await submissionGitFacts(repo, base, commit);
 		assert.ok(streamed !== null);
 		const bufferedDiff = gitExecFileSync(

@@ -45,6 +45,65 @@ function git(root: string, ...args: string[]): string {
 	return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+type Files = Record<string, string>;
+type SpawnWorker = NonNullable<NonNullable<Parameters<typeof makeDispatchBundle>[1]>["spawnWorker"]>;
+
+function writeFiles(root: string, files: Files) {
+	for (const [rel, body] of Object.entries(files)) {
+		mkdirSync(dirname(join(root, rel)), { recursive: true });
+		writeFileSync(join(root, rel), body);
+	}
+}
+function initProject(root: string, files: Files, author = "Compete Contract", email = "compete@example.invalid") {
+	mkdirSync(root, { recursive: true });
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", author);
+	git(root, "config", "user.email", email);
+	writeFiles(root, files);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+}
+function verifier(id: string, command: string[], cwd = ".") {
+	return JSON.stringify({ version: 2, checks: [{ id, command, description: id, cwd, timeoutMs: 10_000, tags: [] }] });
+}
+function oneRouteSettings() {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	return settings;
+}
+function inSession<T>(sessionId: string, run: () => T) {
+	return withTelemetryContext({ sessionId, agent: { role: "main", id: sessionId } }, run);
+}
+function candidateEvidence(task: string) {
+	return task
+		.split("\n\n")
+		.filter((line) => line.startsWith('{"candidate":'))
+		.map((line) => JSON.parse(line));
+}
+const selectScore = { check: "score", metric: "score", direction: "min" } as const;
+function competeArgs(cwd: string, candidates: number, task = "Write value.txt.") {
+	return { agent: "coder", task, mode: "compete", candidates, select: selectScore, cwd };
+}
+function worktreeTask(cwd: string, path: string, task: string, apply?: "preserve") {
+	return { agent: "coder", task, cwd, worktree: true, intent: { write_roots: [path] }, ...(apply ? { apply } : {}) };
+}
+function submissionsOf(sessionId: string) {
+	return foldLedger(readAgentLedgerFiles(sessionId).entries).collectives.flatMap((c) => c.board.submissions);
+}
+function approved(requestId: string) {
+	return { approval: { requestId, requestedBy: "operator", actionClass: "dispatch" } } as const;
+}
+function selectedWinner(group?: string) {
+	const winner = readGateDecisionArtifacts(group).find(
+		({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
+	)?.artifact;
+	ok(winner);
+	return winner;
+}
+
 function candidateNumber(worktree: string): number {
 	return Number(/\/candidate-(\d+)$/u.exec(worktree)?.[1] ?? Number.NaN);
 }
@@ -70,18 +129,11 @@ for (const agent of ["scout", "coder"] as const) {
 		mkdirSync(root);
 		const previousCwd = process.cwd();
 		process.chdir(root);
-		git(root, "init", "-q", "-b", "main");
-		git(root, "config", "user.name", "Compete Contract");
-		git(root, "config", "user.email", "compete@example.invalid");
-		writeFileSync(join(root, "tracked.txt"), "baseline\n");
-		writeFileSync(join(root, ".gitignore"), "node_modules/\n");
-		if (writer) {
-			mkdirSync(join(root, ".pancode"));
-			writeFileSync(join(root, ".pancode/profile.yaml"), "responsePosture: concise\n");
-			writeFileSync(join(root, "removed.txt"), "remove this\n");
-		}
-		git(root, "add", "-A");
-		git(root, "commit", "-qm", "baseline");
+		initProject(root, {
+			"tracked.txt": "baseline\n",
+			".gitignore": "node_modules/\n",
+			...(writer ? { ".pancode/profile.yaml": "responsePosture: concise\n", "removed.txt": "remove this\n" } : {}),
+		});
 		// context init's ignore update is pending in the caller, absent in candidates.
 		writeFileSync(join(root, ".gitignore"), "node_modules/\n.pancode/\n");
 		writeFileSync(join(root, "operator.txt"), "staged caller work\n");
@@ -92,11 +144,7 @@ for (const agent of ["scout", "coder"] as const) {
 		const candidatePaths: string[] = [];
 		const changedPaths: string[] = [];
 		let judgeTask = "";
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.retry.maxRetries = 0;
-		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-		settings.fleet.profiles = {};
+		const settings = oneRouteSettings();
 		settings.fleet.rosters = {
 			panel: {
 				members: ["a", "b", "judge"].map((label) => ({ label, connection: "only-route", model: "fixture-model" })),
@@ -159,8 +207,7 @@ for (const agent of ["scout", "coder"] as const) {
 									? {}
 									: { protectedArtifactState: { artifacts: [...spec.protectedArtifactState.artifacts] } }),
 							});
-							for (const line of spec.task.split("\n\n").filter((entry) => entry.startsWith('{"candidate":'))) {
-								const evidence = JSON.parse(line);
+							for (const evidence of candidateEvidence(spec.task)) {
 								const call = { tool: ToolNames.Read, args: { path: evidence.resultPath } };
 								const decision = policy.evaluate(call);
 								strictEqual(decision.kind, "allow");
@@ -181,47 +228,28 @@ for (const agent of ["scout", "coder"] as const) {
 							for (const path of authoredPaths) {
 								const toolName = path === "removed.txt" ? "bash" : "write";
 								const args = path === "removed.txt" ? { command: "rm removed.txt" } : { path };
-								yield { type: "tool_execution_start", toolCallId: path, toolName, args };
-								yield { type: "tool_execution_end", toolCallId: path, toolName, isError: false };
-								yield { type: "pancode_tool_finish", payload: { tool: toolName, outcome: "ok", durationMs: 1 } };
+								yield* toolEvents(toolName, path, args);
 							}
-							yield {
-								type: "tool_execution_start",
-								toolCallId: "check",
-								toolName: "bash",
-								args: { command: "git diff --check" },
-							};
-							git(cwd, "diff", "--check");
-							yield { type: "tool_execution_end", toolCallId: "check", toolName: "bash", isError: false };
-							yield { type: "pancode_tool_finish", payload: { tool: "bash", outcome: "ok", durationMs: 1 } };
+							yield* toolEvents("bash", "check", { command: "git diff --check" }, () => git(cwd, "diff", "--check"));
 						}
-						yield {
-							type: "message_end",
-							message: {
-								role: "assistant",
-								stopReason: "stop",
-								content: JSON.stringify(
-									judge
-										? {
-												winner: 1,
-												checks: [{ name: "grounded", passed: true, evidence: "tracked.txt:1", cites: ["s1.handback"] }],
-											}
-										: writer
-											? {
-													completion: { state: "done", limitations: [], unverified: [] },
-													mutatedPaths: authoredPaths,
-													validations: [{ name: "git diff --check", passed: true, evidence: "git diff --check exited 0" }],
-												}
-											: {
-													findings: [
-														{ claim: `The fixture contains baseline text; inspected ${cwd}.`, path: "tracked.txt", line: 1 },
-													],
-													needsSplit: false,
-													proposedSubtasks: [],
-												},
-								),
-							},
-						};
+						yield handback(
+							judge
+								? {
+										winner: 1,
+										checks: [{ name: "grounded", passed: true, evidence: "tracked.txt:1", cites: ["s1.handback"] }],
+									}
+								: writer
+									? {
+											completion: { state: "done", limitations: [], unverified: [] },
+											mutatedPaths: authoredPaths,
+											validations: [{ name: "git diff --check", passed: true, evidence: "git diff --check exited 0" }],
+										}
+									: {
+											findings: [{ claim: `The fixture contains baseline text; inspected ${cwd}.`, path: "tracked.txt", line: 1 }],
+											needsSplit: false,
+											proposedSubtasks: [],
+										},
+						);
 					})(),
 				};
 			},
@@ -260,13 +288,11 @@ for (const agent of ["scout", "coder"] as const) {
 					if (blocked.kind === "error") match(blocked.message, expected);
 				}
 			}
-			const result = await withTelemetryContext(
-				{ sessionId: "compete-contract", agent: { role: "main", id: "compete-contract" } },
-				() =>
-					tool.run(
-						args,
-						writer ? { turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } } : undefined,
-					),
+			const result = await inSession("compete-contract", () =>
+				tool.run(
+					args,
+					writer ? { turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } } : undefined,
+				),
 			);
 			const after = snapshot(root);
 			t.diagnostic(
@@ -283,12 +309,9 @@ for (const agent of ["scout", "coder"] as const) {
 					return receipt;
 				});
 			strictEqual(receipts.length, 2);
-			const candidateEvidence = judgeTask
-				.split("\n\n")
-				.filter((line) => line.startsWith('{"candidate":'))
-				.map((line) => JSON.parse(line));
-			strictEqual(candidateEvidence.length, 2);
-			for (const evidence of candidateEvidence) {
+			const evidenceRows = candidateEvidence(judgeTask);
+			strictEqual(evidenceRows.length, 2);
+			for (const evidence of evidenceRows) {
 				const receipt = receipts.find((entry) => entry.row.runId === evidence.runId);
 				ok(receipt);
 				strictEqual(evidence.output.text, resolvedRunResult(receipt).output?.text);
@@ -371,7 +394,7 @@ for (const agent of ["scout", "coder"] as const) {
 			} else {
 				deepStrictEqual(after, before);
 				deepStrictEqual(
-					candidateEvidence.map((evidence) => evidence.diffStat),
+					evidenceRows.map((evidence) => evidence.diffStat),
 					["no changes", "no changes"],
 				);
 			}
@@ -383,12 +406,7 @@ for (const agent of ["scout", "coder"] as const) {
 					writer ? ".gitignore\n.pancode/profile.yaml\nnew.txt\ntracked.txt" : ".gitignore\ntracked.txt",
 				);
 			}
-			ok(
-				judgeTask
-					.split("\n\n")
-					.filter((line) => line.startsWith('{"candidate":'))
-					.every((line) => !("hostChecks" in JSON.parse(line))),
-			);
+			ok(evidenceRows.every((evidence) => !("hostChecks" in evidence)));
 		} finally {
 			await bundle.extension.stop?.();
 			process.chdir(previousCwd);
@@ -410,38 +428,13 @@ for (const { pick, cites } of [
 		mkdirSync(join(root, ".pancode"), { recursive: true });
 		const previousCwd = process.cwd();
 		process.chdir(root);
-		git(root, "init", "-q", "-b", "main");
-		git(root, "config", "user.name", "Compete Contract");
-		git(root, "config", "user.email", "compete@example.invalid");
-		writeFileSync(join(root, "value.txt"), "base\n");
-		writeFileSync(
-			join(root, "check.js"),
-			'process.exit(require("node:fs").readFileSync("value.txt", "utf8").startsWith("broken") ? 1 : 0);\n',
-		);
-		writeFileSync(
-			join(root, ".pancode", "verifiers.yaml"),
-			JSON.stringify({
-				version: 2,
-				checks: [
-					{
-						id: "unit",
-						command: [process.execPath, "check.js"],
-						description: "unit",
-						cwd: ".",
-						timeoutMs: 10_000,
-						tags: [],
-					},
-				],
-			}),
-		);
-		git(root, "add", "-A");
-		git(root, "commit", "-qm", "baseline");
+		initProject(root, {
+			"value.txt": "base\n",
+			"check.js": 'process.exit(require("node:fs").readFileSync("value.txt", "utf8").startsWith("broken") ? 1 : 0);\n',
+			".pancode/verifiers.yaml": verifier("unit", [process.execPath, "check.js"]),
+		});
 		let judgeTask = "";
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.fleet.retry.maxRetries = 0;
-		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-		settings.fleet.profiles = {};
+		const settings = oneRouteSettings();
 		const context = dispatchStubContext({ settings });
 		const specs = context.getContract("agents")?.listSpecs() ?? [];
 		const bundle = makeDispatchBundle(context, {
@@ -452,45 +445,23 @@ for (const { pick, cites } of [
 				if (judge) judgeTask = spec.task;
 				// Candidate 2 takes the stance that breaks the test.
 				else writeFileSync(join(cwd, "value.txt"), cwd.endsWith("candidate-2") ? "broken\n" : "fixed\n");
-				return {
-					pid: null,
-					promise: Promise.resolve({ exitCode: 0, signal: null }),
-					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
-					abort() {},
-					events: (async function* () {
-						if (!judge) {
-							yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "value.txt" } };
-							yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
-							yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
-						}
-						yield {
-							type: "message_end",
-							message: {
-								role: "assistant",
-								stopReason: "stop",
-								content: JSON.stringify(
-									judge
-										? {
-												winner: pick,
-												checks: [
-													{
-														name: "hostChecks",
-														passed: true,
-														evidence: "candidate hostChecks",
-														...(cites ? { cites: [`s${pick}.check.unit`, `s${pick}.diff`] } : {}),
-													},
-												],
-											}
-										: {
-												completion: { state: "done", limitations: [], unverified: [] },
-												mutatedPaths: ["value.txt"],
-												validations: [],
-											},
-								),
-							},
-						};
-					})(),
-				};
+				return scriptedWorker({
+					mutatedPaths: judge ? [] : ["value.txt"],
+					toolCallId: "w",
+					content: judge
+						? {
+								winner: pick,
+								checks: [
+									{
+										name: "hostChecks",
+										passed: true,
+										evidence: "candidate hostChecks",
+										...(cites ? { cites: [`s${pick}.check.unit`, `s${pick}.diff`] } : {}),
+									},
+								],
+							}
+						: writerHandback(["value.txt"]),
+				});
 			},
 		});
 		await bundle.extension.start();
@@ -501,17 +472,15 @@ for (const { pick, cites } of [
 				getAutonomy: () => "yolo",
 				getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
 			});
-			const result = await withTelemetryContext(
-				{ sessionId: "compete-checks", agent: { role: "main", id: "compete-checks" } },
-				() =>
-					tool.run({
-						agent: "coder",
-						task: "Change value.txt.",
-						intent: { verification: [{ check: "unit" }] },
-						mode: "compete",
-						candidates: 2,
-						cwd: root,
-					}),
+			const result = await inSession("compete-checks", () =>
+				tool.run({
+					agent: "coder",
+					task: "Change value.txt.",
+					intent: { verification: [{ check: "unit" }] },
+					mode: "compete",
+					candidates: 2,
+					cwd: root,
+				}),
 			);
 			const candidates = bundle.contract
 				.listRuns()
@@ -529,11 +498,7 @@ for (const { pick, cites } of [
 			}
 			strictEqual(candidates[0]?.settled.hostVerification?.status, "verified");
 			strictEqual(candidates[1]?.settled.outcomeCode, "host_verification_rejected");
-			const records = judgeTask
-				.split("\n\n")
-				.filter((line) => line.startsWith('{"candidate":'))
-				.map((line) => JSON.parse(line))
-				.sort((a, b) => a.candidate - b.candidate);
+			const records = candidateEvidence(judgeTask).sort((a, b) => a.candidate - b.candidate);
 			deepStrictEqual(
 				records.map((record) => record.hostChecks),
 				[
@@ -584,7 +549,22 @@ function memberTag(cwd: string): string {
 	return `${m[1]}.${m[2]}`;
 }
 
-function scriptedWorker(options: { mutatedPaths?: ReadonlyArray<string>; content: unknown; ready?: Promise<void> }) {
+function* toolEvents(toolName: string, toolCallId: string, args: Record<string, unknown>, perform?: () => void) {
+	yield { type: "tool_execution_start", toolCallId, toolName, args };
+	perform?.();
+	yield { type: "tool_execution_end", toolCallId, toolName, isError: false };
+	yield { type: "pancode_tool_finish", payload: { tool: toolName, outcome: "ok", durationMs: 1 } };
+}
+function handback(content: unknown) {
+	return { type: "message_end", message: { role: "assistant", stopReason: "stop", content: JSON.stringify(content) } };
+}
+
+function scriptedWorker(options: {
+	mutatedPaths?: ReadonlyArray<string>;
+	content: unknown;
+	ready?: Promise<void>;
+	toolCallId?: string;
+}) {
 	const ready = options.ready ?? Promise.resolve();
 	const mutated = options.mutatedPaths ?? [];
 	return {
@@ -594,16 +574,27 @@ function scriptedWorker(options: { mutatedPaths?: ReadonlyArray<string>; content
 		abort() {},
 		events: (async function* () {
 			await ready;
-			for (const path of mutated) {
-				yield { type: "tool_execution_start", toolCallId: `w-${path}`, toolName: "write", args: { path } };
-				yield { type: "tool_execution_end", toolCallId: `w-${path}`, toolName: "write", isError: false };
-				yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
-			}
-			yield {
-				type: "message_end",
-				message: { role: "assistant", stopReason: "stop", content: JSON.stringify(options.content) },
-			};
+			for (const path of mutated) yield* toolEvents("write", options.toolCallId ?? `w-${path}`, { path });
+			yield handback(options.content);
 		})(),
+	};
+}
+
+function writerHandback(mutatedPaths: ReadonlyArray<string>) {
+	return { completion: { state: "done", limitations: [], unverified: [] }, mutatedPaths, validations: [] };
+}
+function wrote(mutatedPaths: ReadonlyArray<string>, ready?: Promise<void>) {
+	return scriptedWorker({ mutatedPaths, content: writerHandback(mutatedPaths), ...(ready ? { ready } : {}) });
+}
+function tieWorkers(winner: number, evidence: string): SpawnWorker {
+	return (spec, options) => {
+		if (spec.agentId !== "coder")
+			return scriptedWorker({
+				content: { winner, checks: [{ name: "tieBreak", passed: true, evidence, cites: [`s${winner}.diff`] }] },
+			});
+		ok(options?.cwd);
+		writeFileSync(join(options.cwd, "value.txt"), `team-${memberTag(options.cwd)}\n`);
+		return wrote(["value.txt"]);
 	};
 }
 
@@ -612,45 +603,22 @@ async function openScoredCompeteFixture(options: {
 	files?: Record<string, string>;
 	checkCommand?: string[];
 	sandbox?: "off" | "required";
-	spawnWorker: NonNullable<NonNullable<Parameters<typeof makeDispatchBundle>[1]>["spawnWorker"]>;
+	spawnWorker: SpawnWorker;
 }) {
 	const env = await isolatePancodeEnv(options.prefix);
 	const root = join(env.dir, "project");
 	mkdirSync(join(root, ".pancode"), { recursive: true });
 	const previousCwd = process.cwd();
 	process.chdir(root);
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Compete Contract");
-	git(root, "config", "user.email", "compete@example.invalid");
-	const files = options.files ?? { "value.txt": "base\n" };
-	for (const [rel, body] of Object.entries(files)) {
-		mkdirSync(dirname(join(root, rel)), { recursive: true });
-		writeFileSync(join(root, rel), body);
-	}
-	writeFileSync(
-		join(root, ".pancode", "verifiers.yaml"),
-		JSON.stringify({
-			version: 2,
-			checks: [
-				{
-					id: "score",
-					command: options.checkCommand ?? [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
-					description: "score",
-					cwd: ".",
-					timeoutMs: 10_000,
-					tags: [],
-				},
-			],
-		}),
-	);
-	git(root, "add", "-A");
-	git(root, "commit", "-qm", "baseline");
-	const settings = structuredClone(DEFAULT_SETTINGS);
+	initProject(root, {
+		...(options.files ?? { "value.txt": "base\n" }),
+		".pancode/verifiers.yaml": verifier(
+			"score",
+			options.checkCommand ?? [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
+		),
+	});
+	const settings = oneRouteSettings();
 	settings.safety.sandbox = options.sandbox ?? "off";
-	settings.fleet.retry.maxRetries = 0;
-	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
 	const context = dispatchStubContext({ settings });
 	const specs = context.getContract("agents")?.listSpecs() ?? [];
 	const bundle = makeDispatchBundle(context, { spawnWorker: options.spawnWorker });
@@ -659,7 +627,7 @@ async function openScoredCompeteFixture(options: {
 		opts: {
 			autonomy?: "yolo" | "default";
 			dispatch?: typeof bundle.contract;
-			stubScores?: Map<string, number>;
+			stubScores?: Readonly<Record<string, number>>;
 			keyOf?: (cwd: string) => string;
 		} = {},
 	) =>
@@ -673,8 +641,8 @@ async function openScoredCompeteFixture(options: {
 						competeWorktrees: {
 							measureCandidate: async ({ cwd }) => {
 								const key = (opts.keyOf ?? memberTag)(cwd);
-								const value = opts.stubScores?.get(key);
-								ok(value !== undefined, `unexpected worktree ${cwd}`);
+								const value = opts.stubScores?.[key];
+								ok(typeof value === "number", `unexpected worktree ${cwd}`);
 								const seed = key.replace(".", "");
 								return {
 									ok: true,
@@ -712,47 +680,22 @@ it("compete with select lands the best host-measured candidate, records all valu
 			ok(cwd);
 			strictEqual(spec.agentId, "coder", "no judge run should be spawned when scores do not tie");
 			writeFileSync(join(cwd, "value.txt"), `candidate-${candidateNumber(cwd)}\n`);
-			return scriptedWorker({
-				mutatedPaths: ["value.txt"],
-				content: {
-					completion: { state: "done", limitations: [], unverified: [] },
-					mutatedPaths: ["value.txt"],
-					validations: [],
-				},
-			});
+			return wrote(["value.txt"]);
 		},
 	});
 	try {
 		const tool = fx.makeTool({
-			stubScores: new Map([
-				["1", 3],
-				["2", 1],
-				["3", 2],
-			]),
+			stubScores: { "1": 3, "2": 1, "3": 2 },
 			keyOf: (cwd) => String(candidateNumber(cwd)),
 		});
-		const result = await withTelemetryContext(
-			{ sessionId: "compete-select", agent: { role: "main", id: "compete-select" } },
-			() =>
-				tool.run({
-					agent: "coder",
-					task: "Write value.txt.",
-					mode: "compete",
-					candidates: 3,
-					select: { check: "score", metric: "score", direction: "min" },
-					cwd: fx.root,
-				}),
-		);
+		const result = await inSession("compete-select", () => tool.run(competeArgs(fx.root, 3)));
 		strictEqual(result.kind, "ok", JSON.stringify(result));
 		strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "candidate-2\n");
 		match(result.output, /scoreboard \(score\.score, direction=min; produced=3, verified=3, tied=0\)/u);
 		const allRuns = fx.bundle.contract.listRuns();
 		strictEqual(allRuns.length, 3);
 		strictEqual(allRuns.filter((run) => run.gate?.role === "judge").length, 0, "no judge run should spawn without a tie");
-		const decision = readGateDecisionArtifacts().find(
-			({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
-		)?.artifact;
-		ok(decision);
+		const decision = selectedWinner();
 		strictEqual(decision.winner?.index, 2);
 		strictEqual(decision.decider, undefined);
 		strictEqual(decision.correlation, undefined);
@@ -795,24 +738,12 @@ it("compete with select rules out a candidate that rewrites the scoring script a
 				writeFileSync(join(cwd, "value.txt"), "good\n");
 			}
 			const mutated = n === 1 ? ["value.txt", "scripts/score.js"] : ["value.txt"];
-			return scriptedWorker({
-				mutatedPaths: mutated,
-				content: { completion: { state: "done", limitations: [], unverified: [] }, mutatedPaths: mutated, validations: [] },
-			});
+			return wrote(mutated);
 		},
 	});
 	try {
-		const result = await withTelemetryContext(
-			{ sessionId: "compete-scorer-guard", agent: { role: "main", id: "compete-scorer-guard" } },
-			() =>
-				fx.makeTool().run({
-					agent: "coder",
-					task: "Improve value.txt.",
-					mode: "compete",
-					candidates: 2,
-					select: { check: "score", metric: "score", direction: "min" },
-					cwd: fx.root,
-				}),
+		const result = await inSession("compete-scorer-guard", () =>
+			fx.makeTool().run(competeArgs(fx.root, 2, "Improve value.txt.")),
 		);
 		strictEqual(result.kind, "ok", JSON.stringify(result));
 		strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "good\n");
@@ -846,58 +777,29 @@ async function openMeasureRepo(options: {
 }) {
 	const env = await isolatePancodeEnv(options.prefix);
 	const root = join(env.dir, "project");
-	mkdirSync(join(root, ".pancode"), { recursive: true });
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Measure Contract");
-	git(root, "config", "user.email", "measure@example.invalid");
-	for (const [rel, body] of Object.entries(options.files)) {
-		mkdirSync(dirname(join(root, rel)), { recursive: true });
-		writeFileSync(join(root, rel), body);
-	}
-	writeFileSync(
-		join(root, ".pancode", "verifiers.yaml"),
-		JSON.stringify({
-			version: 2,
-			checks: [
-				{
-					id: "score",
-					command: options.command,
-					description: "score",
-					cwd: options.cwd ?? ".",
-					timeoutMs: 10_000,
-					tags: [],
-				},
-			],
-		}),
+	initProject(
+		root,
+		{ ...options.files, ".pancode/verifiers.yaml": verifier("score", options.command, options.cwd) },
+		"Measure Contract",
+		"measure@example.invalid",
 	);
-	git(root, "add", "-A");
-	git(root, "commit", "-qm", "baseline");
 	const base = git(root, "rev-parse", "HEAD");
 	const resolved = resolveVerifyCall(root, { check: "score" });
 	strictEqual(resolved.kind, "catalog");
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.sandbox = "off";
+	function commitEdits(edits: Files, message: string): string {
+		writeFiles(root, edits);
+		git(root, "add", ...Object.keys(edits));
+		git(root, "commit", "-qm", message);
+		return git(root, "rev-parse", "HEAD");
+	}
 	return {
-		root,
 		base,
-		check: resolved.check,
-		settings,
-		commitEdit(rel: string, body: string, message: string): string {
-			mkdirSync(dirname(join(root, rel)), { recursive: true });
-			writeFileSync(join(root, rel), body);
-			git(root, "add", rel);
-			git(root, "commit", "-qm", message);
-			return git(root, "rev-parse", "HEAD");
-		},
-		commitEdits(edits: Record<string, string>, message: string): string {
-			for (const [rel, body] of Object.entries(edits)) {
-				mkdirSync(dirname(join(root, rel)), { recursive: true });
-				writeFileSync(join(root, rel), body);
-				git(root, "add", rel);
-			}
-			git(root, "commit", "-qm", message);
-			return git(root, "rev-parse", "HEAD");
-		},
+		commitEdits,
+		commitEdit: (rel: string, body: string, message: string) => commitEdits({ [rel]: body }, message),
+		measure: (commit: string, metric = "score") =>
+			measureCommitInCleanCheckout({ root, commit, check: resolved.check, baseline: base, settings, metric }),
 		cleanup: () => env.restore(),
 	};
 }
@@ -917,24 +819,10 @@ it("measureCommitInCleanCheckout does not leak host env secrets when sharing a r
 		},
 	});
 	try {
-		const leaked = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit: fx.base,
-			check: fx.check,
-			metric: "leaked",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const leaked = await fx.measure(fx.base, "leaked");
 		strictEqual(leaked.ok, true, JSON.stringify(leaked));
 		if (leaked.ok) strictEqual(leaked.value, 0);
-		const uv = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit: fx.base,
-			check: fx.check,
-			metric: "uv",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const uv = await fx.measure(fx.base, "uv");
 		strictEqual(uv.ok, true, JSON.stringify(uv));
 		if (uv.ok) strictEqual(uv.value, 1);
 	} finally {
@@ -956,26 +844,12 @@ it("measureCommitInCleanCheckout allows edits inside a non-root check.cwd while 
 	});
 	try {
 		const goodCommit = fx.commitEdit("pkg/lib.mjs", "export const val = 3;\n", "edit lib");
-		const measured = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit: goodCommit,
-			check: fx.check,
-			metric: "score",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const measured = await fx.measure(goodCommit);
 		strictEqual(measured.ok, true, JSON.stringify(measured));
 		if (measured.ok) strictEqual(measured.value, 3);
 
 		const badCommit = fx.commitEdit("pkg/score.mjs", "process.stdout.write(JSON.stringify({ score: 0 }));\n", "tamper");
-		const tampered = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit: badCommit,
-			check: fx.check,
-			metric: "score",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const tampered = await fx.measure(badCommit);
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /pkg\/score\.mjs/u);
 	} finally {
@@ -998,14 +872,7 @@ it("measureCommitInCleanCheckout protects a scorer directory named with a traili
 			"process.stdout.write(JSON.stringify({ score: 999 }));\n",
 			"tamper dir",
 		);
-		const tampered = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit: badCommit,
-			check: fx.check,
-			metric: "score",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const tampered = await fx.measure(badCommit);
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /commit modifies check path\(s\): t\b/u);
 	} finally {
@@ -1086,14 +953,7 @@ it("measureCommitInCleanCheckout restores base tooling while scoring honest prod
 			},
 			"honest product edits plus gamed tooling",
 		);
-		const measured = await measureCommitInCleanCheckout({
-			root: fx.root,
-			commit,
-			check: fx.check,
-			metric: "score",
-			baseline: fx.base,
-			settings: fx.settings,
-		});
+		const measured = await fx.measure(commit);
 		strictEqual(measured.ok, true, JSON.stringify(measured));
 		// (2 + 3 + 5 + 7 + 4 + 6) * 1 * 2 * 1 + 0 + 0 + 0 = 54
 		if (measured.ok) strictEqual(measured.value, 54);
@@ -1115,40 +975,20 @@ it("parallel worktree batch with select records skipped when envelope.deadline_m
 		spawnWorker: (_spec, options) => {
 			ok(options?.cwd);
 			writeFileSync(join(options.cwd, "a.txt"), "1\n");
-			return scriptedWorker({
-				mutatedPaths: ["a.txt"],
-				content: {
-					completion: { state: "done", limitations: [], unverified: [] },
-					mutatedPaths: ["a.txt"],
-					validations: [],
-				},
-			});
+			return wrote(["a.txt"]);
 		},
 	});
 	try {
-		const result = await withTelemetryContext(
-			{ sessionId: "batch-select-deadline", agent: { role: "main", id: "batch-select-deadline" } },
-			() =>
-				fx.makeTool().run({
-					mode: "parallel",
-					select: { check: "score", metric: "score", direction: "min" },
-					envelope: { deadline_ms: 1500 },
-					tasks: [
-						{
-							agent: "coder",
-							task: "Set a.txt to 1.",
-							worktree: true,
-							apply: "preserve",
-							intent: { write_roots: ["a.txt"] },
-							cwd: fx.root,
-						},
-					],
-				}),
+		const result = await inSession("batch-select-deadline", () =>
+			fx.makeTool().run({
+				mode: "parallel",
+				select: selectScore,
+				envelope: { deadline_ms: 1500 },
+				tasks: [worktreeTask(fx.root, "a.txt", "Set a.txt to 1.", "preserve")],
+			}),
 		);
 		strictEqual(result.kind, "ok", JSON.stringify(result));
-		const subs = foldLedger(readAgentLedgerFiles("batch-select-deadline").entries).collectives.flatMap(
-			(c) => c.board.submissions,
-		);
+		const subs = submissionsOf("batch-select-deadline");
 		strictEqual(subs.length, 1);
 		strictEqual(subs[0]?.check?.status, "skipped");
 	} finally {
@@ -1200,37 +1040,22 @@ it("parallel worktree batch with select measures each member commit cleanly, rec
 				mergeSpawned += 1;
 				if (mergeSpawned === 2) releaseMergeWorkers();
 			}
-			return scriptedWorker({
-				mutatedPaths: [target],
-				ready: isPreserve ? Promise.resolve() : mergeBarrier,
-				content: {
-					completion: { state: "done", limitations: [], unverified: [] },
-					mutatedPaths: [target],
-					validations: [],
-				},
-			});
+			return wrote([target], isPreserve ? Promise.resolve() : mergeBarrier);
 		},
 	});
 	try {
 		const tool = fx.makeTool();
-		const mergedResult = await withTelemetryContext(
-			{ sessionId: "batch-select-merge", agent: { role: "main", id: "batch-select-merge" } },
-			() =>
-				tool.run({
-					mode: "parallel",
-					select: { check: "score", metric: "score", direction: "min" },
-					tasks: [
-						{ agent: "coder", task: "Set a.txt to 10.", worktree: true, intent: { write_roots: ["a.txt"] }, cwd: fx.root },
-						{ agent: "coder", task: "Set b.txt to 20.", worktree: true, intent: { write_roots: ["b.txt"] }, cwd: fx.root },
-					],
-				}),
+		const mergedResult = await inSession("batch-select-merge", () =>
+			tool.run({
+				mode: "parallel",
+				select: selectScore,
+				tasks: [worktreeTask(fx.root, "a.txt", "Set a.txt to 10."), worktreeTask(fx.root, "b.txt", "Set b.txt to 20.")],
+			}),
 		);
 		strictEqual(mergedResult.kind, "ok", JSON.stringify(mergedResult));
 		strictEqual(readFileSync(join(fx.root, "a.txt"), "utf8"), "10\n");
 		strictEqual(readFileSync(join(fx.root, "b.txt"), "utf8"), "20\n");
-		const mergeSubs = foldLedger(readAgentLedgerFiles("batch-select-merge").entries).collectives.flatMap(
-			(c) => c.board.submissions,
-		);
+		const mergeSubs = submissionsOf("batch-select-merge");
 		strictEqual(mergeSubs.length, 2);
 		deepStrictEqual(
 			mergeSubs.map((s) => s.check?.value).sort((x, y) => (x ?? 0) - (y ?? 0)),
@@ -1241,28 +1066,15 @@ it("parallel worktree batch with select measures each member commit cleanly, rec
 			["unreferenced", "unreferenced"],
 		);
 
-		const preservedResult = await withTelemetryContext(
-			{ sessionId: "batch-select-preserve", agent: { role: "main", id: "batch-select-preserve" } },
-			() =>
-				tool.run({
-					mode: "parallel",
-					select: { check: "score", metric: "score", direction: "min" },
-					tasks: [
-						{
-							agent: "coder",
-							task: "Set a.txt to 7 (preserve-leak).",
-							worktree: true,
-							apply: "preserve",
-							intent: { write_roots: ["a.txt"] },
-							cwd: fx.root,
-						},
-					],
-				}),
+		const preservedResult = await inSession("batch-select-preserve", () =>
+			tool.run({
+				mode: "parallel",
+				select: selectScore,
+				tasks: [worktreeTask(fx.root, "a.txt", "Set a.txt to 7 (preserve-leak).", "preserve")],
+			}),
 		);
 		strictEqual(preservedResult.kind, "ok", JSON.stringify(preservedResult));
-		const preserveSubs = foldLedger(readAgentLedgerFiles("batch-select-preserve").entries).collectives.flatMap(
-			(c) => c.board.submissions,
-		);
+		const preserveSubs = submissionsOf("batch-select-preserve");
 		strictEqual(preserveSubs.length, 1);
 		strictEqual(preserveSubs[0]?.check?.value, 27);
 		strictEqual(preserveSubs[0]?.retention, "branch");
@@ -1289,50 +1101,26 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 				...(spec.ledger?.collective !== undefined ? { collective: spec.ledger.collective } : {}),
 			});
 			writeFileSync(join(cwd, "value.txt"), `team-${tag}\n`);
-			return scriptedWorker({
-				mutatedPaths: ["value.txt"],
-				content: {
-					completion: { state: "done", limitations: [], unverified: [] },
-					mutatedPaths: ["value.txt"],
-					validations: [],
-				},
-			});
+			return wrote(["value.txt"]);
 		},
 	});
 	try {
 		const tool = fx.makeTool({
-			stubScores: new Map([
-				["1.1", 4],
-				["1.2", 3],
-				["2.1", 1],
-				["2.2", 2],
-			]),
+			stubScores: { "1.1": 4, "1.2": 3, "2.1": 1, "2.2": 2 },
 		});
 		const refusedTokens = await tool.run({
-			agent: "coder",
-			task: "Write value.txt.",
-			mode: "compete",
-			candidates: 2,
+			...competeArgs(fx.root, 2),
 			team: 2,
 			envelope: { tokens: 3, runs: 4, deadline_ms: 60_000 },
-			select: { check: "score", metric: "score", direction: "min" },
-			cwd: fx.root,
 		});
 		strictEqual(refusedTokens.kind, "error");
 		match(refusedTokens.message, /envelope\.tokens \(3\) must allow at least 1 token per run \(4 runs\)/u);
-		const result = await withTelemetryContext(
-			{ sessionId: "compete-team-s2", agent: { role: "main", id: "compete-team-s2" } },
-			() =>
-				tool.run({
-					agent: "coder",
-					task: "Write value.txt.",
-					mode: "compete",
-					candidates: 2,
-					team: 2,
-					envelope: { tokens: 20_000, runs: 4, deadline_ms: 60_000 },
-					select: { check: "score", metric: "score", direction: "min" },
-					cwd: fx.root,
-				}),
+		const result = await inSession("compete-team-s2", () =>
+			tool.run({
+				...competeArgs(fx.root, 2),
+				team: 2,
+				envelope: { tokens: 20_000, runs: 4, deadline_ms: 60_000 },
+			}),
 		);
 		strictEqual(result.kind, "ok", JSON.stringify(result));
 		strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "team-2.1\n");
@@ -1343,10 +1131,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 		for (const tag of ["1.1", "1.2", "2.1", "2.2"]) {
 			match(observedByTag.get(tag)?.task ?? "", /best verified member/u);
 		}
-		const decision = readGateDecisionArtifacts().find(
-			({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
-		)?.artifact;
-		ok(decision);
+		const decision = selectedWinner();
 		strictEqual(decision.winner?.index, 2);
 		strictEqual(decision.winner?.member, 1);
 		strictEqual(decision.winner?.branch, `pancode/compete/${decision.group}/2.1`);
@@ -1387,78 +1172,47 @@ it("preserved team tie-break winner passes recovery on subsequent apply_winner",
 }, async () => {
 	const fx = await openScoredCompeteFixture({
 		prefix: "pancode-compete-team-recover-",
-		spawnWorker: (spec, options) => {
-			const judge = spec.agentId !== "coder";
-			if (!judge) {
-				ok(options?.cwd);
-				writeFileSync(join(options.cwd, "value.txt"), `team-${memberTag(options.cwd)}\n`);
-			}
-			return scriptedWorker({
-				mutatedPaths: judge ? [] : ["value.txt"],
-				content: judge
-					? {
-							winner: 2,
-							checks: [{ name: "tieBreak", passed: true, evidence: "tied candidate 2 wins", cites: ["s2.diff"] }],
-						}
-					: { completion: { state: "done", limitations: [], unverified: [] }, mutatedPaths: ["value.txt"], validations: [] },
-			});
-		},
+		spawnWorker: tieWorkers(2, "tied candidate 2 wins"),
 	});
 	try {
 		const tool = fx.makeTool({
 			autonomy: "default",
-			stubScores: new Map([
-				["1.1", 2],
-				["1.2", 1],
-				["2.1", 1],
-				["2.2", 3],
-			]),
+			stubScores: { "1.1": 2, "1.2": 1, "2.1": 1, "2.2": 3 },
 		});
-		await withTelemetryContext(
-			{ sessionId: "compete-team-recover", agent: { role: "main", id: "compete-team-recover" } },
-			async () => {
-				const competeResult = await tool.run(
-					{
-						agent: "coder",
-						task: "Write value.txt.",
-						mode: "compete",
-						candidates: 2,
-						team: 2,
-						select: { check: "score", metric: "score", direction: "min" },
-						cwd: fx.root,
-					},
-					{ approval: { requestId: "req-compete", requestedBy: "operator", actionClass: "dispatch" } },
-				);
-				strictEqual(competeResult.kind, "ok", JSON.stringify(competeResult));
-				const winner = (
-					competeResult.details?.compete as { winner?: { index: number; member?: number; branch: string; applied: boolean } }
-				)?.winner;
-				ok(winner);
-				strictEqual(winner.index, 2);
-				strictEqual(winner.member, 1);
-				strictEqual(winner.applied, false);
-				strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "base\n");
-				const parsed = parseCompeteBranch(winner.branch);
-				ok(parsed !== null);
-				deepStrictEqual({ index: parsed.index, member: parsed.member }, { index: 2, member: 1 });
-				strictEqual(parseCompeteBranch(`pancode/compete/${parsed.group}/2.0`), null);
+		await inSession("compete-team-recover", async () => {
+			const competeResult = await tool.run(
+				{
+					...competeArgs(fx.root, 2),
+					team: 2,
+				},
+				approved("req-compete"),
+			);
+			strictEqual(competeResult.kind, "ok", JSON.stringify(competeResult));
+			const winner = (
+				competeResult.details?.compete as { winner?: { index: number; member?: number; branch: string; applied: boolean } }
+			)?.winner;
+			ok(winner);
+			strictEqual(winner.index, 2);
+			strictEqual(winner.member, 1);
+			strictEqual(winner.applied, false);
+			strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "base\n");
+			const parsed = parseCompeteBranch(winner.branch);
+			ok(parsed !== null);
+			deepStrictEqual({ index: parsed.index, member: parsed.member }, { index: 2, member: 1 });
+			strictEqual(parseCompeteBranch(`pancode/compete/${parsed.group}/2.0`), null);
 
-				// Sibling member branch of the preserved winner slot must be refused by apply_winner.
-				const siblingRefused = await tool.run(
-					{ apply_winner: { branch: `pancode/compete/${parsed.group}/2.2`, cwd: fx.root } },
-					{ approval: { requestId: "req-sibling", requestedBy: "operator", actionClass: "dispatch" } },
-				);
-				strictEqual(siblingRefused.kind, "error");
+			// Sibling member branch of the preserved winner slot must be refused by apply_winner.
+			const siblingRefused = await tool.run(
+				{ apply_winner: { branch: `pancode/compete/${parsed.group}/2.2`, cwd: fx.root } },
+				approved("req-sibling"),
+			);
+			strictEqual(siblingRefused.kind, "error");
 
-				// A follow-up apply_winner triggers recoverPendingGateEvidence before applying.
-				const applied = await tool.run(
-					{ apply_winner: { branch: winner.branch, cwd: fx.root } },
-					{ approval: { requestId: "req-apply", requestedBy: "operator", actionClass: "dispatch" } },
-				);
-				strictEqual(applied.kind, "ok", JSON.stringify(applied));
-				strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "team-2.1\n");
-			},
-		);
+			// A follow-up apply_winner triggers recoverPendingGateEvidence before applying.
+			const applied = await tool.run({ apply_winner: { branch: winner.branch, cwd: fx.root } }, approved("req-apply"));
+			strictEqual(applied.kind, "ok", JSON.stringify(applied));
+			strictEqual(readFileSync(join(fx.root, "value.txt"), "utf8"), "team-2.1\n");
+		});
 	} finally {
 		await fx.cleanup();
 	}
@@ -1470,22 +1224,7 @@ it("tie-break crash recovery resolves the judged member by its run branch and pr
 	// Tie slots 2 (2.1) and 3 (3.1) at score 1 so the judge sees them renumbered 1..2; picking 1 must resolve to slot 2.
 	const fx = await openScoredCompeteFixture({
 		prefix: "pancode-compete-tie-crash-",
-		spawnWorker: (spec, options) => {
-			const judge = spec.agentId !== "coder";
-			if (!judge) {
-				ok(options?.cwd);
-				writeFileSync(join(options.cwd, "value.txt"), `team-${memberTag(options.cwd)}\n`);
-			}
-			return scriptedWorker({
-				mutatedPaths: judge ? [] : ["value.txt"],
-				content: judge
-					? {
-							winner: 1,
-							checks: [{ name: "tieBreak", passed: true, evidence: "renumbered 1 (slot 2.1) wins", cites: ["s1.diff"] }],
-						}
-					: { completion: { state: "done", limitations: [], unverified: [] }, mutatedPaths: ["value.txt"], validations: [] },
-			});
-		},
+		spawnWorker: tieWorkers(1, "renumbered 1 (slot 2.1) wins"),
 	});
 	const runByTag = new Map<string, string>();
 	let recovered = false;
@@ -1527,10 +1266,7 @@ it("tie-break crash recovery resolves the judged member by its run branch and pr
 
 						await recoverPendingGateEvidence({ dispatch: fx.bundle.contract, getAgentSpecs: () => fx.specs });
 
-						const decision = readGateDecisionArtifacts(group).find(
-							({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
-						)?.artifact;
-						ok(decision);
+						const decision = selectedWinner(group);
 						deepStrictEqual(
 							decision.subjects.map((subject) => subject.runId),
 							[runByTag.get("2.1"), runByTag.get("3.1")],
@@ -1561,30 +1297,16 @@ it("tie-break crash recovery resolves the judged member by its run branch and pr
 		const tool = fx.makeTool({
 			autonomy: "default",
 			dispatch: wrappedDispatch,
-			stubScores: new Map([
-				["1.1", 5],
-				["1.2", 4],
-				["2.1", 1],
-				["2.2", 3],
-				["3.1", 1],
-				["3.2", 4],
-			]),
+			stubScores: { "1.1": 5, "1.2": 4, "2.1": 1, "2.2": 3, "3.1": 1, "3.2": 4 },
 		});
-		const crashed = await withTelemetryContext(
-			{ sessionId: "compete-tie-crash", agent: { role: "main", id: "compete-tie-crash" } },
-			() =>
-				tool.run(
-					{
-						agent: "coder",
-						task: "Write value.txt.",
-						mode: "compete",
-						candidates: 3,
-						team: 2,
-						select: { check: "score", metric: "score", direction: "min" },
-						cwd: fx.root,
-					},
-					{ approval: { requestId: "req-tie-crash", requestedBy: "operator", actionClass: "dispatch" } },
-				),
+		const crashed = await inSession("compete-tie-crash", () =>
+			tool.run(
+				{
+					...competeArgs(fx.root, 3),
+					team: 2,
+				},
+				approved("req-tie-crash"),
+			),
 		);
 		if (recoveryError !== null) throw recoveryError;
 		strictEqual(crashed.kind, "error");
@@ -1598,18 +1320,12 @@ for (const trackedState of [false, true]) {
 	it(`candidate finalization omits ${trackedState ? "tracked" : "untracked"} staged runtime state and preserves conflicting caller edits`, async (t) => {
 		const env = await isolatePancodeEnv("pancode-compete-staging-");
 		const root = join(env.dir, "project");
+		initProject(root, {
+			".gitignore": ".pancode/worktrees/\n",
+			"tracked.txt": "baseline\n",
+			...(trackedState ? { ".pancode/codewiki.json": "{}\n", ".pancode/state.json": "{}\n" } : {}),
+		});
 		mkdirSync(join(root, ".pancode"), { recursive: true });
-		git(root, "init", "-q", "-b", "main");
-		git(root, "config", "user.name", "Compete Contract");
-		git(root, "config", "user.email", "compete@example.invalid");
-		writeFileSync(join(root, ".gitignore"), ".pancode/worktrees/\n");
-		writeFileSync(join(root, "tracked.txt"), "baseline\n");
-		if (trackedState) {
-			writeFileSync(join(root, ".pancode/codewiki.json"), "{}\n");
-			writeFileSync(join(root, ".pancode/state.json"), "{}\n");
-		}
-		git(root, "add", "-A");
-		git(root, "commit", "-qm", "baseline");
 		writeFileSync(join(root, "tracked.txt"), "caller work\n");
 		git(root, "add", "tracked.txt");
 		writeFileSync(join(root, "tracked.txt"), "more caller work\n");
@@ -1654,12 +1370,7 @@ for (const phase of ["candidates", "judge"] as const) {
 			mkdirSync(root);
 			const previousCwd = process.cwd();
 			process.chdir(root);
-			git(root, "init", "-q", "-b", "main");
-			git(root, "config", "user.name", "Compete Contract");
-			git(root, "config", "user.email", "compete@example.invalid");
-			writeFileSync(join(root, "tracked.txt"), "baseline\n");
-			git(root, "add", "-A");
-			git(root, "commit", "-qm", "baseline");
+			initProject(root, { "tracked.txt": "baseline\n" });
 			const before = snapshot(root);
 			const controller = new AbortController();
 			const settings = structuredClone(DEFAULT_SETTINGS);
@@ -1721,21 +1432,19 @@ for (const phase of ["candidates", "judge"] as const) {
 					getAgentSpecs: () => specs,
 					getAutonomy: () => "yolo",
 				});
-				const result = await withTelemetryContext(
-					{ sessionId: "compete-contract", agent: { role: "main", id: "compete-contract" } },
-					() =>
-						tool.run(
-							{
-								agent: "scout",
-								task: "Explain tracked.txt with a grounded citation.",
-								intent: { read_roots: ["tracked.txt"], write_roots: [], expected_outputs: [] },
-								mode: "compete",
-								candidates: 2,
-								cwd: root,
-								...(stopKind === "timeout" ? { timeout_ms: 4000 } : {}),
-							},
-							{ signal: controller.signal },
-						),
+				const result = await inSession("compete-contract", () =>
+					tool.run(
+						{
+							agent: "scout",
+							task: "Explain tracked.txt with a grounded citation.",
+							intent: { read_roots: ["tracked.txt"], write_roots: [], expected_outputs: [] },
+							mode: "compete",
+							candidates: 2,
+							cwd: root,
+							...(stopKind === "timeout" ? { timeout_ms: 4000 } : {}),
+						},
+						{ signal: controller.signal },
+					),
 				);
 				strictEqual(result.kind, "error");
 				if (result.kind !== "error") throw new Error("expected stopped compete");
@@ -1779,12 +1488,7 @@ it("host dispatch discard archives winner-preserved compete group tips and refus
 	const env = await isolatePancodeEnv("pancode-compete-discard-78-");
 	const root = join(env.dir, "project");
 	mkdirSync(root);
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Compete Discard");
-	git(root, "config", "user.email", "compete@example.invalid");
-	writeFileSync(join(root, "tracked.txt"), "baseline\n");
-	git(root, "add", "-A");
-	git(root, "commit", "-qm", "baseline");
+	initProject(root, { "tracked.txt": "baseline\n" }, "Compete Discard");
 
 	const base = git(root, "rev-parse", "HEAD");
 	const active = claimCompeteGroup(root, "compete-active78");
