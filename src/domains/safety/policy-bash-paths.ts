@@ -140,6 +140,7 @@ export function evaluateBashZeroAccessRead(
 	zeroAccessPolicy: CompiledPathPolicy,
 	command: string,
 	callCwd: string,
+	memo: PathWalkMemo = createPathWalkMemo(),
 ): BashZeroAccessHit | null {
 	if (zeroAccessPolicy.entries.length === 0) return null;
 	const remaining = stripPresenceChecks(command);
@@ -149,7 +150,6 @@ export function evaluateBashZeroAccessRead(
 	// A 130 KB heredoc names ~17,000 read candidates, mostly repeats; each walked
 	// the filesystem afresh, ~1.6 s of synchronous admission (x6-7b). A token's
 	// decision cannot change within one evaluation, so each is judged once.
-	const memo = createPathWalkMemo();
 	const judged = new Set<string>();
 	// A glob entry such as `*.key` names a file by its suffix alone, so it holds a word only in a path position or one
 	// that names a file on disk: `event.key` in a sed script, a heredoc or an echo is a field, not a key file (FX-7).
@@ -180,7 +180,7 @@ export function evaluateBashZeroAccessRead(
 	for (const write of roles.writes) {
 		for (const target of landedWriteTargets(write, callCwd)) {
 			if (!pathExistsAt(target, callCwd)) continue;
-			const decision = evaluatePathPolicy(zeroAccessPolicy, "write", target, callCwd);
+			const decision = evaluatePathPolicy(zeroAccessPolicy, "write", target, callCwd, memo);
 			if (decision.kind === "block") {
 				return { verb: "write", token: target, entrySource: `zeroAccessPaths entry ${decision.matchedPath}` };
 			}
