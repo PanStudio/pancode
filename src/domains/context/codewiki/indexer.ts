@@ -1037,74 +1037,6 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 
 const TS_JS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 
-function isResolutionConfigPath(relPath: string): boolean {
-	const base = relPath.split("/").pop() ?? relPath;
-	return (
-		base === "package.json" ||
-		base === "pyproject.toml" ||
-		base === "setup.cfg" ||
-		base.toLowerCase() === "jsconfig.json" ||
-		/^tsconfig(?:\..+)?\.json$/i.test(base)
-	);
-}
-
-function isUnderWorkspacePackage(cwd: string, relPath: string, pathToId: ReadonlyMap<string, string>): boolean {
-	let dir = dirname(relPath);
-	while (dir !== "." && dir !== "" && dir !== "/") {
-		const pkg = `${dir}/package.json`;
-		if (pathToId.has(pkg)) return true;
-		try {
-			if (statSync(join(cwd, pkg)).isFile()) return true;
-		} catch {
-			// No nested package.json in this ancestor directory.
-		}
-		const parent = dirname(dir);
-		if (parent === dir) break;
-		dir = parent;
-	}
-	return false;
-}
-
-function aliasTargetPrefixes(cwd: string): string[] {
-	const prefixes: string[] = [];
-	for (const name of ["tsconfig.json", "jsconfig.json"]) {
-		let parsed: unknown;
-		try {
-			const raw = readFileSync(join(cwd, name), "utf8");
-			const stripped = raw
-				.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (match) => (match.startsWith('"') ? match : ""))
-				.replace(/,\s*([}\]])/g, "$1");
-			parsed = JSON.parse(stripped);
-		} catch {
-			continue;
-		}
-		const co =
-			typeof parsed === "object" && parsed !== null && "compilerOptions" in parsed
-				? (parsed as { compilerOptions?: unknown }).compilerOptions
-				: null;
-		if (typeof co !== "object" || co === null) continue;
-		const { baseUrl, paths } = co as { baseUrl?: unknown; paths?: unknown };
-		const baseDir = typeof baseUrl === "string" ? resolve(cwd, baseUrl) : cwd;
-		if (typeof baseUrl === "string") {
-			const rel = normalizeRel(cwd, baseDir);
-			if (!relativePathEscapes(rel)) prefixes.push(rel === "" ? "" : `${rel.replace(/\/+$/, "")}/`);
-		}
-		if (typeof paths === "object" && paths !== null) {
-			for (const targets of Object.values(paths as Record<string, unknown>)) {
-				if (!Array.isArray(targets)) continue;
-				for (const target of targets) {
-					if (typeof target !== "string") continue;
-					const beforeStar = target.includes("*") ? target.slice(0, target.indexOf("*")) : target;
-					const rel = normalizeRel(cwd, resolve(baseDir, beforeStar));
-					if (relativePathEscapes(rel)) continue;
-					prefixes.push(target.includes("*") && rel.length > 0 && !rel.endsWith("/") ? `${rel}/` : rel);
-				}
-			}
-		}
-	}
-	return prefixes;
-}
-
 function reverseStemsForAddedPath(relPath: string, stems: Set<string>, pyModules: Set<string>): void {
 	stems.add(relPath);
 	for (const ext of RESOLUTION_EXTENSIONS) {
@@ -1140,6 +1072,16 @@ function importsTouchAdded(
 	return false;
 }
 
+/**
+ * Update edges only for changed files and unchanged files whose resolved targets can shift.
+ *
+ * This rule mirrors `candidatePathsForImport` and `createImportResolver` (relative/absolute
+ * specifiers for non-Python files; `__init__.py` package roots and `src/` for Python); if the
+ * resolver ever learns workspace package names or tsconfig/jsconfig aliases, this must change
+ * with it. An unindexed file appearing or disappearing on disk (such as a gitignored file or an
+ * exact non-indexable path matching an earlier candidate) can also shadow a later candidate via
+ * `isFile`, which only a full rebuild notices because unindexed paths do not enter `changedPathSet`.
+ */
 async function updateEdgesIncremental(
 	cwd: string,
 	files: ReadonlyArray<CodewikiFile>,
@@ -1158,30 +1100,12 @@ async function updateEdgesIncremental(
 			deletedFileIds.add(id);
 		}
 	}
-	// Resolution config or Python package marker changes can shift targets tree-wide.
-	for (const path of changedPathSet) {
-		if (isResolutionConfigPath(path)) return buildEdges(cwd, files, slicer);
-	}
 	if ([...addedPaths, ...deletedPaths].some((path) => path === "__init__.py" || path.endsWith("/__init__.py"))) {
 		return buildEdges(cwd, files, slicer);
 	}
 	const addedStems = new Set<string>();
 	const addedPyModules = new Set<string>();
-	if (addedPaths.length > 0) {
-		const aliasPrefixes = aliasTargetPrefixes(cwd);
-		const hitsAlias = (path: string) =>
-			aliasPrefixes.some((p) =>
-				p === ""
-					? true
-					: p.endsWith("/")
-						? path.startsWith(p)
-						: path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}.`),
-			);
-		for (const path of addedPaths) {
-			if (isUnderWorkspacePackage(cwd, path, pathToId) || hitsAlias(path)) return buildEdges(cwd, files, slicer);
-			reverseStemsForAddedPath(path, addedStems, addedPyModules);
-		}
-	}
+	for (const path of addedPaths) reverseStemsForAddedPath(path, addedStems, addedPyModules);
 	const reResolveIds = new Set<string>();
 	for (const path of changedPathSet) {
 		const id = pathToId.get(path);
