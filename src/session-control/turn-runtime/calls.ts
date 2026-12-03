@@ -33,7 +33,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import { type AttemptReceipt, carriedCheckpoints } from "../attempt-receipt.js";
 import { backendCacheVerdict, extractText, type TerminalAssistantFailure } from "../chat-loop/messages.js";
 import type { ExpectedColdReason } from "../turn-context.js";
-import { type AgentBuildScope, rootRunTurnId } from "./scope.js";
+import type { AgentBuildScope } from "./scope.js";
 
 /** The reason a reply cut off by shutdown carries in place of the transport's abort text (bt-26). */
 const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut down before it finished.";
@@ -176,7 +176,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		if (!facts || !deps.telemetry || owner?.sessionId !== deps.sessionOrigin?.()?.id) return;
 		// A call belongs to the turn its lease was taken for, never to whichever turn is active when it settles,
 		// including a stream that settles after its run ended (#434).
-		const turnId = owner?.turnId && (scope.rt.steeredTurns.get(owner.turnId) ?? owner.turnId);
+		const turnId = owner?.turnId;
 		if (turnId) scope.rt.turnCalls.set(turnId, [...(scope.rt.turnCalls.get(turnId) ?? []), facts]);
 		if (!scope.currentRun()) return;
 	};
@@ -272,14 +272,11 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 	const openModelCall = async (): Promise<void> => {
 		const origin = deps.sessionOrigin?.();
 		if (!origin || !deps.telemetry?.acquireTelemetrySession) return;
-		const activeTurnId = state.activeUserTurnId;
-		const rootTurnId = rootRunTurnId(scope);
-		if (rootTurnId !== null && activeTurnId !== null && activeTurnId !== rootTurnId)
-			scope.rt.steeredTurns.set(activeTurnId, rootTurnId);
+		// A steer moves the active turn to its own entry; the run's calls stay under the turn it started under (bt-26 N2h).
 		scope.journalLease = await deps.telemetry.acquireTelemetrySession(
 			origin,
 			mainAgent(origin.id),
-			rootTurnId ?? undefined,
+			scope.runTurnId ?? state.activeUserTurnId ?? undefined,
 		);
 		const compiled = context.compiledSessionPrompt?.();
 		const compile = context.promptCompileRecord?.();

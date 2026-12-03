@@ -870,8 +870,6 @@ function replayEntries(
 						runTurnId = entry.turnId;
 						const startedAt = Date.parse(entry.timestamp);
 						runStartedAtMs = Number.isFinite(startedAt) ? startedAt : undefined;
-					} else {
-						pendingSettle = null;
 					}
 					const text = replayedUserText(entry);
 					const origin = payload?.origin;

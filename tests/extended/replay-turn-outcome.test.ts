@@ -1719,7 +1719,7 @@ test("rolled-over turn receipt renders Rolled over at turn budget live and on re
 	assert.doesNotMatch(replayed, /✓ Done/u);
 });
 
-test("steered turn receipt keeps root run turnId across pre- and post-steer calls live and on replay (304)", async () => {
+test("a steered run's receipt sums every call under the turn it started under, live and on replay (304)", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
@@ -1730,174 +1730,99 @@ test("steered turn receipt keeps root run turnId across pre- and post-steer call
 	const entries: SessionEntry[] = [];
 	let leaf: string | null = null;
 	let clock = Date.parse("2026-09-17T23:42:00.000Z");
+	const stamped = (fields: object, turnId: string) =>
+		({ ...fields, turnId, timestamp: new Date(clock).toISOString() }) as SessionEntry;
 	const session = {
-		current: () => ({ id: "steered-receipt-session", cwd: process.cwd(), cwdHash: "steered-receipt-repo" }),
+		current: () => ({ id: "steered", cwd: process.cwd() }),
 		pendingCreate: () => null,
 		tree: () => ({ leafId: leaf }),
 		leafId: () => leaf,
 		append(turn: TurnInput) {
-			const id = turn.id ?? `turn-${entries.length + 1}`;
-			leaf = id;
-			entries.push({
-				kind: "message",
-				turnId: id,
-				parentTurnId: turn.parentId,
-				timestamp: new Date(clock).toISOString(),
-				role: turn.kind,
-				payload: turn.payload,
-			} as SessionEntry);
-			return { id };
+			leaf = turn.id ?? `turn-${entries.length + 1}`;
+			entries.push(
+				stamped({ kind: "message", parentTurnId: turn.parentId, role: turn.kind, payload: turn.payload }, leaf),
+			);
+			return { id: leaf };
 		},
 		appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
-			const row = {
-				...entry,
-				turnId: `entry-${entries.length + 1}`,
-				timestamp: new Date(clock).toISOString(),
-			} as SessionEntry;
-			entries.push(row);
-			return row;
+			entries.push(stamped(entry, `entry-${entries.length + 1}`));
+			return entries.at(-1);
 		},
 	} as unknown as SessionContract;
 	const journals = createSessionJournals(pancodeStateDir(), () => {
 		throw new Error("fixture journal unavailable");
 	});
 	let view: TelemetryView | null = null;
-	const live = createChatPanel({
-		now: () => clock,
-		getOutputStyle: () => "detailed",
-		getTelemetry: () => view,
-	});
-	const agentEndTurnIds: Array<string | undefined> = [];
+	const panel = () => createChatPanel({ now: () => clock, getOutputStyle: () => "detailed", getTelemetry: () => view });
+	const live = panel();
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
 		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
-		telemetry: {
-			acquireTelemetrySession: journals.acquire,
-		} as unknown as TelemetryContract,
+		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			Object.assign(options?.initialState?.model ?? {}, { api: "openai-responses" });
 			let listener: (event: AgentEvent) => unknown = () => {};
-			const agentState = { ...options?.initialState, messages: [] as AgentMessage[] };
+			const state = { ...options?.initialState, messages: [] as AgentMessage[] };
+			const say = async (message: object) => {
+				state.messages.push(message as AgentMessage);
+				await listener({ type: "message_start", message: message as AgentMessage });
+				await listener({ type: "message_end", message: message as AgentMessage });
+			};
+			const reply = (text: string, call: boolean) => {
+				clock += 1_000;
+				const content = [
+					{ type: "text", text },
+					...(call ? [{ type: "toolCall", id: text, name: "read", arguments: {} }] : []),
+				];
+				return say({ role: "assistant", content, stopReason: call ? "toolUse" : "stop", timestamp: clock, usage });
+			};
 			return {
 				requestCorrelationId: () => undefined,
 				agent: {
-					state: agentState,
+					state,
 					subscribe: (next: typeof listener) => {
 						listener = next;
 						return () => {};
 					},
 					abort() {},
 					steer() {},
+					// The engine's order (src/engine/loop.ts): each turn_start opens its call before the steer it drained lands.
 					async prompt() {
 						await listener({ type: "agent_start" });
 						await listener({ type: "turn_start" });
-						const first = {
-							role: "assistant",
-							content: [
-								{ type: "text", text: "Checking first." },
-								{ type: "toolCall", id: "tc-1", name: "read", arguments: { path: "a.ts" } },
-							],
-							stopReason: "toolUse",
-							timestamp: clock,
-							usage: {
-								input: 100,
-								output: 20,
-								cacheRead: 0,
-								cacheWrite: 0,
-								totalTokens: 120,
-								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-							},
-						} as unknown as AgentMessage;
-						agentState.messages.push(first);
-						await listener({ type: "message_start", message: first });
-						await listener({ type: "message_end", message: first });
-						clock += 2_000;
-						// Operator steers mid-run; engine drains the steer message and rotates activeUserTurnId.
+						await reply("first", true);
 						loop.steer("also check b");
-						const steerMsg = {
-							role: "user",
-							content: [{ type: "text", text: "also check b" }],
-							timestamp: clock,
-						} as unknown as AgentMessage;
-						agentState.messages.push(steerMsg);
-						await listener({ type: "message_start", message: steerMsg });
-						await listener({ type: "message_end", message: steerMsg });
 						await listener({ type: "turn_start" });
-						clock += 3_000;
-						const second = {
-							role: "assistant",
-							content: [{ type: "text", text: "Checked both." }],
-							stopReason: "stop",
-							timestamp: clock,
-							usage: {
-								input: 200,
-								output: 30,
-								cacheRead: 0,
-								cacheWrite: 0,
-								totalTokens: 230,
-								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-							},
-						} as unknown as AgentMessage;
-						agentState.messages.push(second);
-						await listener({ type: "message_start", message: second });
-						await listener({ type: "message_end", message: second });
-						await listener({ type: "agent_end", messages: [first, steerMsg, second] });
+						await say({ role: "user", content: [{ type: "text", text: "also check b" }], timestamp: clock });
+						await reply("second", true);
+						await listener({ type: "turn_start" });
+						await reply("done", false);
+						await listener({ type: "agent_end", messages: state.messages });
 					},
 				},
 			};
 		}) as unknown as NonNullable<CreateChatLoopDeps["createAgent"]>,
 	});
-	loop.onEvent((event) => {
-		if (event.type === "agent_end") agentEndTurnIds.push((event as { turnId?: string }).turnId);
-		live.applyEvent(event);
-	});
+	loop.onEvent((event) => live.applyEvent(event));
 	try {
 		live.appendUser("check a");
 		await loop.submit("check a");
-		const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), "steered-receipt-session"));
-		const settled = journal.records.filter(({ record }) => record.k === "call.settled");
-		assert.equal(settled.length, 2, JSON.stringify(settled));
-		const rootTurnId = entries.find((entry) => entry.kind === "message" && entry.role === "user")?.turnId;
-		assert.ok(rootTurnId, "root user turn must be recorded");
-		assert.deepEqual(
-			settled.map(({ record }) => record.ctx.turnId),
-			[rootTurnId, rootTurnId],
-			"both pre-steer and post-steer calls must journal under the root run turn id",
-		);
-		assert.deepEqual(agentEndTurnIds, [rootTurnId], "agent_end must stamp the root run turn id");
-
+		const journal = await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), "steered"));
 		view = telemetryViewOf(
-			"steered-receipt-session",
+			"steered",
 			journal.records.map(({ record }) => record),
 		);
-		const liveReceipt = live
-			.render(160)
-			.map(stripTerminalSequences)
-			.find((line) => line.startsWith("✓ Done"));
-		assert.ok(liveReceipt, live.render(160).map(stripTerminalSequences).join("\n"));
-		assert.match(liveReceipt, /5\.0s/u, liveReceipt);
-		assert.match(liveReceipt, /2 calls/u, liveReceipt);
-		assert.match(liveReceipt, /in 300/u, liveReceipt);
-		assert.match(liveReceipt, /out 50/u, liveReceipt);
-
-		const replayed = createChatPanel({
-			now: () => clock,
-			getOutputStyle: () => "detailed",
-			getTelemetry: () => view,
-		});
+		const replayed = panel();
 		rehydrateChatPanelFromTurns(replayed, entries);
-		const replayReceipts = replayed
-			.render(160)
-			.map(stripTerminalSequences)
-			.filter((line) => line.startsWith("✓ Done"));
-		assert.equal(replayReceipts.length, 1, replayed.render(160).map(stripTerminalSequences).join("\n"));
-		assert.match(replayReceipts[0] ?? "", /5\.0s/u, replayReceipts[0]);
-		assert.match(replayReceipts[0] ?? "", /2 calls/u, replayReceipts[0]);
-		assert.match(replayReceipts[0] ?? "", /in 300/u, replayReceipts[0]);
-		assert.match(replayReceipts[0] ?? "", /out 50/u, replayReceipts[0]);
+		for (const chat of [live, replayed]) {
+			const lines = chat.render(160).map(stripTerminalSequences);
+			const receipts = lines.filter((line) => line.startsWith("✓ Done"));
+			assert.equal(receipts.length, 1, lines.join("\n"));
+			assert.match(receipts[0] ?? "", /3\.0s.*3 calls.*in 21.*out 15/u);
+		}
 	} finally {
 		await journals.closeAll();
 		loop.dispose();

@@ -51,7 +51,7 @@ import {
 } from "../repetition-detector.js";
 import { assessToolProseLoop, runtimeNarratesToolCalls, shouldAssessToolProse } from "../tool-prose-loop.js";
 import type { CallTelemetry } from "./calls.js";
-import { type AgentBuildScope, rootRunTurnId, type SettledToolOutcome, settleTerminalToolTurn } from "./scope.js";
+import { type AgentBuildScope, type SettledToolOutcome, settleTerminalToolTurn } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
 import type { StallWatchdog } from "./watchdog.js";
 
@@ -245,7 +245,7 @@ export function createAgentEventHandler(
 				enrichedEvent.type === "agent_end" && state.activeInterruptReason !== null
 					? state.activeInterruptAbortReason
 					: null;
-			const turnId = rootRunTurnId(scope);
+			const turnId = scope.runTurnId ?? state.activeUserTurnId;
 			if (turnId || abortReason !== null)
 				enrichedEvent = {
 					...enrichedEvent,
@@ -484,9 +484,9 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "message_end") {
 			persistence.appendQueuedUserTurn(enrichedEvent.message);
-			if (scope.runTurnId !== null && state.activeUserTurnId !== null && state.activeUserTurnId !== scope.runTurnId) {
+			// A drained steer just moved the active turn; a later run of this turn starts under the turn this one did.
+			if (scope.runTurnId !== null && state.activeUserTurnId !== null && state.activeUserTurnId !== scope.runTurnId)
 				scope.rt.steeredTurns.set(state.activeUserTurnId, scope.runTurnId);
-			}
 			const isAssistant = enrichedEvent.message?.role === "assistant";
 			if (isAssistant) scope.pendingTerminalToolResult = null;
 			const timing: AssistantCallTiming | null =
