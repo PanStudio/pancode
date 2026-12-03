@@ -271,10 +271,18 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			`route-move:${payload.runId}`,
 		);
 	};
-	const isTrackedByStream = (runId: string, rootRunId?: string): boolean =>
-		workers.get(assignmentOfRun.get(runId) ?? rootRunId ?? runId) !== undefined;
-	// getSessionId() is null after /new until the first message, so the stream's entry check (workers.reset()) is the
-	// real guard in that window; once an active session exists, skip foreign runs unless the stream adopted them.
+	const isTrackedByStream = (runId: string, assignmentId?: string, rootRunId?: string): boolean => {
+		const mapped = assignmentOfRun.get(runId);
+		return (
+			(assignmentId !== undefined && workers.get(assignmentId) !== undefined) ||
+			(mapped !== undefined && workers.get(mapped) !== undefined) ||
+			(rootRunId !== undefined && workers.get(rootRunId) !== undefined) ||
+			workers.get(runId) !== undefined
+		);
+	};
+	// While getSessionId() is null after /new (before the first message), an old helper's run.failed or a late
+	// run.started cannot be distinguished by session id alone; workers.reset() is the guard for existing cards in that
+	// window. Once an active session exists, skip foreign runs unless the stream tracks/adopted them (or their root).
 	const isForeignSession = (sessionId: string | null | undefined): boolean => {
 		const active = deps.getSessionId?.() ?? null;
 		return active !== null && typeof sessionId === "string" && sessionId.length > 0 && sessionId !== active;
@@ -295,6 +303,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			councilRuns.clear();
 			return;
 		}
+		// session.parked and session.reattached fire before workers.reset(), so live runs are still in workers here.
 		for (const runId of [...cardedRuns]) if (!isTrackedByStream(runId)) cardedRuns.delete(runId);
 		for (const runId of [...assignmentOfRun.keys()]) if (!isTrackedByStream(runId)) assignmentOfRun.delete(runId);
 		for (const runId of [...councilRuns]) if (!isTrackedByStream(runId)) councilRuns.delete(runId);
@@ -309,7 +318,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		// Every attempt writes its own session entry: a failover is history, and
 		// the attempt trail a resumed block shows is that history read back.
 		deps.bus.subscribe("run.started", (payload) => {
-			if (isForeignSession(payload.sessionId)) {
+			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.assignmentId)) {
 				repaint();
 				return;
 			}
@@ -352,7 +361,10 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.lineage?.rootRunId)) {
+			if (
+				isForeignSession(payload.sessionId) &&
+				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
+			) {
 				repaint();
 				deps.onDispatchSettled?.();
 				return;
@@ -363,7 +375,10 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.lineage?.rootRunId)) {
+			if (
+				isForeignSession(payload.sessionId) &&
+				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
+			) {
 				repaint();
 				deps.onDispatchSettled?.();
 				return;

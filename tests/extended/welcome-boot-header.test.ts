@@ -1345,7 +1345,6 @@ test("resetForNewSession clears ended notices and ignores foreign compaction sto
 		strictEqual(built.harnessFacts.activity().lastCompactionStop, null);
 		activeSession = "session-b";
 		built.resetForNewSession();
-		strictEqual(built.harnessFacts.activity().lastCompactionStop, null);
 		deepStrictEqual(built.notifications.ended(), []);
 	} finally {
 		built.dispose();

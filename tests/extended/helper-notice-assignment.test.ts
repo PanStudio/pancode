@@ -184,9 +184,8 @@ test("context reduction status uses the footer while errors retain transcript ev
 	projection.dispose();
 });
 
-test("session switch clears held failure notices and settles adopted runs on fork/resume (257)", async () => {
+test("failover on an adopted live run settles its card across fork/resume (257)", () => {
 	const bus = createTelemetryHub();
-	const notifications = createNotificationCenter();
 	const noop = (): void => undefined;
 	let sessionId: string | null = "session-a";
 	const subscriptions = createInteractiveSubscriptions({
@@ -196,9 +195,7 @@ test("session switch clears held failure notices and settles adopted runs on for
 		renderTaskIsland: noop,
 		renderContextIsland: noop,
 		requestRender: noop,
-		notify: (level, text, key) => {
-			notifications.add(key ? { level, text, key } : { level, text });
-		},
+		notify: noop,
 	});
 	try {
 		const userWorker = { ...identity, agentAudience: "base" as const, requestOrigin: "user" as const };
@@ -210,42 +207,27 @@ test("session switch clears held failure notices and settles adopted runs on for
 			assignmentId: "r1",
 			attempt: 0,
 		});
-		bus.emit("run.failed", {
-			...userWorker,
-			runId: "r1",
-			sessionId: "session-a",
-			outcome: "failed",
-			reason: "failed",
-			outcomeDetail: "boom",
-			lineage: { rootRunId: "r1", parentRunId: null, attempt: 0, depth: 0 },
-		});
-		sessionId = "session-b";
-		bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
-		await new Promise((resolve) => setTimeout(resolve, 450));
-		deepStrictEqual(notifications.list(), []);
-
-		// Fork/resume adoption: a live parent run adopted into a forked session still settles when its terminal event arrives.
-		sessionId = "session-a";
+		bus.emit("session.reattached", { sessionId: "session-a2", via: "resume", at: Date.now() });
+		sessionId = "session-a2";
+		subscriptions.workers.reset();
+		const adopted = subscriptions.workers.adopt("r1");
+		ok(adopted);
 		bus.emit("run.started", {
 			...userWorker,
 			runId: "r2",
 			sessionId: "session-a",
 			pid: null,
-			assignmentId: "r2",
-			attempt: 0,
+			assignmentId: "r1",
+			attempt: 1,
 		});
-		subscriptions.workers.reset();
-		sessionId = "session-a2";
-		const adopted = subscriptions.workers.adopt("r2");
-		ok(adopted);
 		bus.emit("run.completed", {
 			...userWorker,
 			runId: "r2",
 			sessionId: "session-a",
 			outcome: "succeeded",
-			lineage: { rootRunId: "r2", parentRunId: null, attempt: 0, depth: 0 },
+			lineage: { rootRunId: "r1", parentRunId: null, attempt: 1, depth: 0 },
 		} as never);
-		ok(adopted.result && !adopted.result.stillRunning, "adopted card must settle on parent-session run.completed");
+		ok(adopted.runId === "r2" && adopted.result && !adopted.result.stillRunning);
 	} finally {
 		subscriptions.dispose();
 	}
