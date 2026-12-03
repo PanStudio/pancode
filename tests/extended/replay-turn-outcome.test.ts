@@ -76,7 +76,9 @@ function pinZone(t: TestContext, zone: string, locale = "C"): void {
 		});
 	}
 }
-function replay(items: Array<{ role: "user" | "assistant"; payload: unknown } | { retry: true }>): string {
+function replay(
+	items: Array<{ role: "user" | "assistant" | "tool_result"; payload: unknown } | { retry: true }>,
+): string {
 	const entries: SessionEntry[] = items.map((item, index) => ({
 		turnId: `turn-${index}`,
 		parentTurnId: index === 0 ? null : `turn-${index - 1}`,
@@ -1719,115 +1721,43 @@ test("rolled-over turn receipt renders Rolled over at turn budget live and on re
 	assert.doesNotMatch(replayed, /✓ Done/u);
 });
 
-test("finish partly_done and not_done render warning outcomes instead of Done, live and on replay (305)", () => {
-	const runCase = (state: "done" | "partly_done" | "not_done") => {
-		const assistantMsg = {
+test("a finish declaring partly_done or not_done settles that receipt, live and on replay, and done stays Done (305)", () => {
+	for (const [state, receipt] of [
+		["done", "✓ Done"],
+		["partly_done", "! Partly done"],
+		["not_done", "! Not done"],
+	] as const) {
+		const call = {
 			role: "assistant" as const,
+			stopReason: "toolUse",
 			content: [
-				{ type: "text" as const, text: `Turn summary (${state}).` },
-				{ type: "toolCall" as const, id: `tc-${state}`, name: "finish", arguments: { state } },
+				{ type: "text", text: "Reply." },
+				{ type: "toolCall", id: "f", name: "finish", arguments: { state } },
 			],
-			stopReason: "toolUse" as const,
 			usage,
-			timestamp: 1,
 		};
-		const finishResult = {
-			content: [{ type: "text" as const, text: `completion declared: ${state}\n` }],
-			details: { completion: { state, limitations: [], unverified: [] } },
-			terminate: true,
-		};
-		const toolResultMsg = {
-			role: "toolResult" as const,
-			toolCallId: `tc-${state}`,
+		const result = {
+			toolCallId: "f",
 			toolName: "finish",
-			content: finishResult.content,
-			details: finishResult.details,
 			isError: false,
-			timestamp: 2,
+			result: { details: { completion: { state } } },
 		};
 		const live = createChatPanel();
 		live.applyEvent({ type: "agent_start" });
-		live.applyEvent({ type: "message_start", message: assistantMsg as never });
-		live.applyEvent({ type: "message_end", message: assistantMsg as never });
-		live.applyEvent({ type: "tool_execution_start", toolCallId: `tc-${state}`, toolName: "finish", args: { state } });
+		live.applyEvent({ type: "message_end", message: call as never });
 		live.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: `tc-${state}`,
-			toolName: "finish",
-			result: finishResult,
-			isError: false,
-		});
-		live.applyEvent({ type: "agent_end", messages: [assistantMsg as never, toolResultMsg as never] });
-		const liveRendered = live.render(120).map(stripTerminalSequences).join("\n");
-
-		const replayedPanel = createChatPanel();
-		rehydrateChatPanelFromTurns(replayedPanel, [
-			{
-				turnId: "u-1",
-				parentTurnId: null,
-				timestamp: "2026-09-17T23:42:00.000Z",
-				kind: "message",
-				role: "user",
-				payload: { text: "do work" },
-			},
-			{
-				turnId: "a-1",
-				parentTurnId: "u-1",
-				timestamp: "2026-09-17T23:42:01.000Z",
-				kind: "message",
-				role: "assistant",
-				payload: assistantMsg,
-			},
-			{
-				turnId: "tc-1",
-				parentTurnId: "a-1",
-				timestamp: "2026-09-17T23:42:02.000Z",
-				kind: "message",
-				role: "tool_call",
-				payload: { toolCallId: `tc-${state}`, name: "finish", args: { state } },
-			},
-			{
-				turnId: "tr-1",
-				parentTurnId: "tc-1",
-				timestamp: "2026-09-17T23:42:03.000Z",
-				kind: "message",
-				role: "tool_result",
-				payload: { toolCallId: `tc-${state}`, toolName: "finish", result: finishResult, isError: false },
-			},
-			{
-				turnId: "a-2",
-				parentTurnId: "tr-1",
-				timestamp: "2026-09-17T23:42:04.000Z",
-				kind: "message",
-				role: "assistant",
-				payload: {
-					text: "",
-					stopReason: "stop",
-					terminalToolResult: true,
-					toolCallId: `tc-${state}`,
-					toolName: "finish",
-				},
-			},
-		] as SessionEntry[]);
-		const replayed = replayedPanel.render(120).map(stripTerminalSequences).join("\n");
-		return { liveRendered, replayed };
-	};
-
-	const partly = runCase("partly_done");
-	assert.match(partly.liveRendered, /^! Partly done/mu, partly.liveRendered);
-	assert.doesNotMatch(partly.liveRendered, /✓ Done/u, partly.liveRendered);
-	assert.match(partly.replayed, /^! Partly done/mu, partly.replayed);
-	assert.doesNotMatch(partly.replayed, /✓ Done/u, partly.replayed);
-
-	const notDone = runCase("not_done");
-	assert.match(notDone.liveRendered, /^! Not done/mu, notDone.liveRendered);
-	assert.doesNotMatch(notDone.liveRendered, /✓ Done/u, notDone.liveRendered);
-	assert.match(notDone.replayed, /^! Not done/mu, notDone.replayed);
-	assert.doesNotMatch(notDone.replayed, /✓ Done/u, notDone.replayed);
-
-	const done = runCase("done");
-	assert.match(done.liveRendered, /^✓ Done/mu, done.liveRendered);
-	assert.match(done.replayed, /^✓ Done/mu, done.replayed);
+			type: "agent_end",
+			messages: [call, { role: "toolResult", ...result, ...result.result }],
+		} as never);
+		const replayed = replay([
+			{ role: "user", payload: { text: "work" } },
+			{ role: "assistant", payload: call },
+			{ role: "tool_result", payload: result },
+			{ role: "assistant", payload: { text: "", stopReason: "stop", terminalToolResult: true, toolName: "finish" } },
+		]);
+		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed])
+			assert.match(rendered, new RegExp(`^${receipt}`, "mu"), rendered);
+	}
 });
 
 test("a steered run's receipt sums every call under the turn it started under, live and on replay (304)", async () => {

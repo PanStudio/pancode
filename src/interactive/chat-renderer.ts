@@ -1001,16 +1001,12 @@ function replayEntries(
 					const result = extractToolResult(entry);
 					const cutOff = result.id !== null && cutOffToolIds.delete(result.id);
 					// The settlement reads the run's work as it did live.
-					const resultDetails =
-						result.result && typeof result.result === "object" && "details" in result.result
-							? (result.result as { details?: unknown }).details
-							: undefined;
 					runAssistantMessages.push({
 						role: "toolResult",
 						...(result.id !== null ? { toolCallId: result.id } : {}),
 						toolName: result.name,
 						isError: result.isError,
-						...(resultDetails !== undefined ? { details: resultDetails } : {}),
+						details: (result.result as { details?: unknown } | null)?.details,
 					} as unknown as AgentMessage);
 					const resultSummary = replayResultSummary(result);
 					const evictedReason = workingSet.evicted.get(entry.turnId)?.reason;

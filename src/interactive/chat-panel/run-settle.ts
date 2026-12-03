@@ -15,12 +15,12 @@ import {
 import type { AgentMessage } from "../../engine/types.js";
 import {
 	classifyTurnEnding,
-	declaredCompletionState,
 	endedOnCancelledInterview,
 	endedOnToolCallBudget,
 	endedWithFailedChange,
 } from "../../session-control/chat-loop/messages.js";
 import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
+import { completionOfToolResult } from "../../tools/finish.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
 import {
 	lastAssistantIndex,
@@ -189,7 +189,9 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
 					options.recordTurnTiming?.({ turnId, elapsedMs, ...(humanWaitMs > 0 ? { humanWaitMs } : {}) });
 				}
-				const completionState = declaredCompletionState(messages);
+				// A run `finish` closed ends on its result, the declaration events.ts reads.
+				const closing = messages.at(-1) as { toolName?: string } | undefined;
+				const declared = completionOfToolResult(closing?.toolName ?? "", closing)?.state;
 				target.turnUsage = {
 					...(turnId === undefined ? {} : { turnId }),
 					...(callIds.length > 0 ? { callIds } : {}),
@@ -220,9 +222,9 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 											? "Cancelled"
 											: endedOnToolCallBudget(messages)
 												? "Stopped at call budget"
-												: completionState === "not_done"
+												: declared === "not_done"
 													? "Not done"
-													: completionState === "partly_done"
+													: declared === "partly_done"
 														? "Partly done"
 														: endedWithFailedChange(messages)
 															? "Done, last change failed"
