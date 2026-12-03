@@ -131,7 +131,8 @@ export function shellCommandSegments(command: string, depth = 0): string[] {
 		end = token.end;
 		if (depth >= SEGMENT_MAX_DEPTH) continue;
 		for (const script of token.substitutions ?? []) {
-			segments.push(script.trim(), ...shellCommandSegments(script, depth + 1));
+			segments.push(script.trim());
+			for (const nested of shellCommandSegments(script, depth + 1)) segments.push(nested);
 		}
 	}
 	flush();
@@ -139,11 +140,13 @@ export function shellCommandSegments(command: string, depth = 0): string[] {
 		for (const segment of [...segments]) {
 			const inner = inlineShellScript(segment);
 			if (inner === null || inner.trim() === "") continue;
-			segments.push(inner.trim(), ...shellCommandSegments(inner, depth + 1));
+			segments.push(inner.trim());
+			for (const nested of shellCommandSegments(inner, depth + 1)) segments.push(nested);
 		}
 		const inner = inlineShellScript(command);
 		if (inner !== null && inner.trim() !== "") {
-			segments.push(inner.trim(), ...shellCommandSegments(inner, depth + 1));
+			segments.push(inner.trim());
+			for (const nested of shellCommandSegments(inner, depth + 1)) segments.push(nested);
 		}
 	}
 	return segments.filter((segment) => segment !== "");

@@ -2308,4 +2308,51 @@ describe("safety gate boundary", () => {
 			}
 		}
 	});
+
+	it("fails closed instead of throwing on oversized brace words, 150k-stage pipelines, and unexpected evaluator errors (item 275)", () => {
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-eval-bounds-")));
+		try {
+			const engine = createSafetyPolicyEngine({ cwd: scratch });
+			const opYolo = { workspace: scratch, scratchRoots: [] as string[], operatorYolo: true as const };
+
+			// 1. Unexpected throw inside evaluate becomes a fail-closed block with a clear reason.
+			const throwingCall = {
+				tool: ToolNames.Bash,
+				args: {
+					get command(): string {
+						throw new RangeError("simulated evaluator overflow");
+					},
+				},
+			};
+			const failed = engine.evaluate(throwingCall, "yolo", opYolo);
+			strictEqual(failed.kind, "block");
+			strictEqual(failed.ruleId, "policy-evaluation-error");
+			strictEqual(failed.reasonCode, "policy-evaluation-error");
+			strictEqual(
+				failed.reasons.some((reason) => reason.includes("simulated evaluator overflow")),
+				true,
+				failed.reasons.join("; "),
+			);
+
+			// 2. 1 MB brace word fails closed in compileSafeGlob instead of throwing minimatch TypeError: pattern is too long.
+			const megaBrace = `cat ${"a".repeat(1_000_000)}{b,c}`;
+			const braceDefault = engine.evaluate({ tool: ToolNames.Bash, args: { command: megaBrace } }, "default");
+			strictEqual(braceDefault.kind, "block");
+			strictEqual(braceDefault.ruleId, "yolo-floor-pancode-credentials");
+			const braceYolo = engine.evaluate({ tool: ToolNames.Bash, args: { command: megaBrace } }, "yolo", opYolo);
+			strictEqual(braceYolo.kind, "block");
+			strictEqual(braceYolo.ruleId, "yolo-floor-pancode-credentials");
+
+			// 3. 150k-stage pipeline inside $(...) and 150k-arg rm do not throw RangeError: Maximum call stack size exceeded.
+			const hugePipeline = `echo $(true${" | true".repeat(150_000)})`;
+			const pipeDefault = engine.evaluate({ tool: ToolNames.Bash, args: { command: hugePipeline } }, "default");
+			strictEqual(pipeDefault.kind, "ask");
+			const pipeYolo = engine.evaluate({ tool: ToolNames.Bash, args: { command: hugePipeline } }, "yolo", opYolo);
+			strictEqual(pipeYolo.kind, "block");
+			strictEqual(pipeYolo.ruleId, "yolo-floor-raw-text");
+			strictEqual(extractCommandDeleteTargets(`rm${" x".repeat(150_000)}`).length, 150_000);
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
+	});
 });

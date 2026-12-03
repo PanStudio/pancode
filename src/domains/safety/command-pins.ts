@@ -112,7 +112,7 @@ function pipelineCommands(pipeline: ShellPipeline, depth = 0): ShellSimpleComman
 				const inner = parseShellScript(part.script, depth + 1);
 				const nested = inner === null ? null : scriptCommands(inner, depth + 1);
 				if (nested === null) return null;
-				commands.push(...nested);
+				for (const item of nested) commands.push(item);
 			}
 		}
 	}
@@ -126,7 +126,7 @@ function scriptCommands(script: ShellScript, depth = 0): ShellSimpleCommand[] | 
 		for (const pipeline of item.andOr.pipelines) {
 			const nested = pipelineCommands(pipeline, depth);
 			if (nested === null) return null;
-			commands.push(...nested);
+			for (const cmd of nested) commands.push(cmd);
 		}
 	}
 	return commands;

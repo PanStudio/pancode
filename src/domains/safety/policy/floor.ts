@@ -143,6 +143,8 @@ const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
 
 /** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen at the first `{` (fail-closed, item 224). */
 const MAX_GLOB_BRACE_PRODUCT = 64;
+/** `minimatch` throws `TypeError: pattern is too long` above 65,536 characters; longer patterns fail closed (item 275). */
+const MAX_GLOB_PATTERN_LENGTH = 65_536;
 
 /**
  * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), using `optimizationLevel: 2`
@@ -150,6 +152,9 @@ const MAX_GLOB_BRACE_PRODUCT = 64;
  * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
  */
 function compileSafeGlob(pattern: string): Minimatch {
+	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
+		return new Minimatch("**", { dot: true, nobrace: true });
+	}
 	const braceAt = pattern.indexOf("{");
 	if (
 		braceAt < 0 ||
@@ -313,6 +318,7 @@ function matchesUnplacedCredentialToken(
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 ): boolean {
+	if (token.length > MAX_GLOB_PATTERN_LENGTH) return true;
 	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {
