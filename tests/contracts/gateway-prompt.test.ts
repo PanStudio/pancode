@@ -190,7 +190,9 @@ describe("gateway in the session prompt", () => {
 			// 13,966: dispatch names its route field connection, four bytes longer than target.
 			// 14,621: edit takes notebook cell operations (lead23 APPROVE 2026-11-29 18:17Z), instead of a new tool.
 			// 15,945: context attaches directly on the coordinator (+1,324 bytes, full description kept; maintainer 2026-12-01).
-			ok(total <= 15_945, `eleven attached tools must stay within 15,945 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+			// 15,968: dispatch's mode description names select, envelope and team for gateway describe (+24 bytes, 0e9ca29d5b).
+			// 16,193: gateway chain steps carry typed items (+225 bytes), since a Gemini route nulled untyped step args (306).
+			ok(total <= 16_193, `eleven attached tools must stay within 16,193 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 			const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 			ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 			doesNotMatch(

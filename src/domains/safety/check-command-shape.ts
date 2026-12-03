@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
@@ -11,7 +12,7 @@ import {
 	PRIVILEGE_VALUE_OPTIONS,
 } from "./command-token.js";
 import { collectRedirectTargets, isInterestingWriteTarget } from "./command-write-targets.js";
-import { readOnlyInspectionStep } from "./read-only-steps.js";
+import { READ_ONLY_INSPECTION_REFUSALS, readOnlyInspectionStep } from "./read-only-steps.js";
 import type { CheckCommandShape } from "./shell-command-verdict.js";
 import {
 	COMPOUND_COMMAND_WORDS,
@@ -19,11 +20,12 @@ import {
 	isCheckStep,
 	LIST_BENDING_BUILTINS,
 	SHELL_STATE_BUILTINS,
+	shellCommandVerdict,
 	shellGitCwd,
 	stepGitCwd,
 	stepVerdict,
 } from "./shell-command-verdict.js";
-import { scanShellLike, shellCommandArguments } from "./shell-scan.js";
+import { scanShellLike, shellCommandArguments, shellCommandWords } from "./shell-scan.js";
 import type { ShellStep } from "./shell-segments.js";
 import {
 	expandedShellSegments,
@@ -33,6 +35,47 @@ import {
 	shellSteps,
 } from "./shell-segments.js";
 import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-match.js";
+
+/**
+ * Whether a step's substitution could change what it runs or writes (item 303). One reads only as an argument after
+ * the command word of a check, or of an inspection no argument turns into a writer, with a script that only reads; in a
+ * redirect, an assignment, a wrapper or the command word, word splitting could run or set anything.
+ */
+function stepHasOpaqueSubstitution(step: ShellStep, check: boolean, gitHelpersConfigured: boolean): boolean {
+	const command = check ? step.check : step.index;
+	const firstArgument =
+		command !== null && (check || READ_ONLY_INSPECTION_REFUSALS.get(step.argv[command] ?? "")?.length === 0)
+			? command + 1
+			: Number.POSITIVE_INFINITY;
+	const words = shellCommandWords(step.tokens);
+	return step.tokens.some(
+		(token) =>
+			token.substitutions?.some(
+				(script) =>
+					words.indexOf(token) < firstArgument ||
+					shellCommandVerdict(script, gitHelpersConfigured, undefined, 1) !== "inspection",
+			) === true,
+	);
+}
+
+/** A redirect or `tee` target in a temp root and outside the workspace (`$TMPDIR/t.log`, `/tmp/t.log`, item 303). */
+function isScratchTarget(target: string): boolean {
+	const expanded = target.replace(/^\$(?:TMPDIR|\{TMPDIR\})(?=\/)/u, () => tmpdir());
+	if (/[$`]/u.test(expanded) || !path.isAbsolute(expanded)) return false;
+	const resolved = path.resolve(expanded);
+	return (
+		[tmpdir(), "/tmp"].some((root) => isSameOrDescendant(resolved, root)) && !isSameOrDescendant(resolved, process.cwd())
+	);
+}
+
+/**
+ * Whether a recognized check command only runs read-only checks and inspections, with read-only substitutions and
+ * scratch logs, so the engine's mutation hold neither serializes a parallel check batch nor holds siblings after a
+ * red exit such as `grep` exit 1 (item 303). A redirect into the workspace is still a write.
+ */
+export function isPureCheckCommand(command: string): boolean {
+	return checkCommandShape(command, false, isScratchTarget, undefined, undefined, "", undefined, true) === "pure";
+}
 
 /**
  * `isOutput` says a redirect or `tee` target is a log the check's output lands in, not part of the tree (x4-2), so
@@ -50,6 +93,8 @@ export function checkCommandShape(
 	/** The directory the check runs in ({@link checkLogTargets}). */
 	directory = "",
 	recorderCwd?: string,
+	/** Read a substitution {@link stepHasOpaqueSubstitution} clears as part of its step, not as opaque. */
+	allowReadOnlySubstitutions = false,
 ): CheckCommandShape | null {
 	const tokens = scanShellLike(command, true);
 	const parsed = shellSteps(tokens);
@@ -87,7 +132,10 @@ export function checkCommandShape(
 			hasUnparsedShellScript(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0)),
 	);
 	const opaque =
-		tokens.some((token) => token.substitutions !== undefined || token.hiddenContent === true || token.unterminated) ||
+		tokens.some((token) => token.hiddenContent === true || token.unterminated) ||
+		(allowReadOnlySubstitutions
+			? parsed.some((step, index) => stepHasOpaqueSubstitution(step, isCheck(step, index), gitHelpersConfigured))
+			: tokens.some((token) => token.substitutions !== undefined)) ||
 		hasUnparsedStep;
 	if (opaque) return "mixed";
 	let lastChange = steps.length - 1;

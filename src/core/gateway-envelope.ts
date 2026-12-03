@@ -34,7 +34,8 @@ function parsedArgs(text: string, chainLike: boolean): Record<string, unknown> |
  * Accept the weak-model shapes: `args` as a JSON string, `name`/`tool` for
  * `capability`, an empty `parameters` object, and a missing `op` inferred from
  * what else was given. A chain's `steps` nested in `args` is lifted beside
- * `op`, and `steps` without a capability reads as a chain (C-8).
+ * `op`, `steps` without a capability reads as a chain (C-8), and a step's
+ * JSON-string `args` is read as its object before the typed schema sees it.
  */
 export function normalizeGatewayArguments(args: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	const out: Record<string, unknown> = { ...args };
@@ -55,6 +56,12 @@ export function normalizeGatewayArguments(args: Readonly<Record<string, unknown>
 		if (Object.keys(rest).length === 0) delete out.args;
 		else out.args = rest;
 	}
+	if (Array.isArray(out.steps))
+		out.steps = out.steps.map((step: unknown) =>
+			isRecord(step) && typeof step.args === "string"
+				? { ...step, args: parsedArgs(step.args, false) ?? step.args }
+				: step,
+		);
 	if (out.op === "chain" && out.steps !== undefined) delete out.capability;
 	// An empty `parameters` object carries nothing; refusing it blamed a correctly
 	// shaped call for an envelope it never used (bt-23 N3).

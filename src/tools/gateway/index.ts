@@ -61,13 +61,23 @@ const gatewayToolSurface: ToolSurface = {
 			}),
 		),
 		steps: Type.Optional(
-			Type.Array(Type.Unknown(), {
-				maxItems: 16,
-				// A known edit and its check finish in one round (Astra r9-3); the full
-				// step contract stays in describe, so the attached bytes barely move.
-				description:
-					'chain: a known edit then its check is [{id:e,capability:edit,args:{path,edits}},{id:v,capability:verify,args:{check},after:[e]}]. Bindings: describe capability="gateway".',
-			}),
+			// Typed items, as parseSteps reads them: untyped ones left a Gemini route nothing to fill, and it nulled every
+			// step's args (mining-9). The normalizer parses a JSON-string step args before this schema validates it.
+			Type.Array(
+				Type.Object({
+					id: Type.Optional(Type.String()),
+					capability: Type.String(),
+					args: Type.Record(Type.String(), Type.Unknown()),
+					after: Type.Optional(Type.Array(Type.String())),
+				}),
+				{
+					maxItems: 16,
+					// A known edit and its check finish in one round (Astra r9-3); the full
+					// step contract stays in describe, so the attached bytes barely move.
+					description:
+						'chain: a known edit then its check is [{id:e,capability:edit,args:{path,edits}},{id:v,capability:verify,args:{check},after:[e]}]. Bindings: describe capability="gateway".',
+				},
+			),
 		),
 	}),
 	baseActionClass: "read",

@@ -13,7 +13,7 @@ import { extractNumericPayloadText, parseNumericPayload } from "./numeric.js";
 import { resolveVerifyCall } from "./resolve.js";
 import { JUDGED_CHECK_MAX_OUTPUT_BYTES } from "./scripts.js";
 
-export interface MeasureDeclaredCheckOptions {
+interface MeasureDeclaredCheckOptions {
 	cwd: string;
 	/** Catalog check id (resolved from `cwd`) or an admission-resolved `DeclaredCheck` whose `cwd` is remapped into `cwd`. */
 	check: string | DeclaredCheck;
@@ -115,7 +115,6 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 						} as const)
 					: objectiveFromOutput(check, metric, result.stdout, result.durationMs);
 	const failedExecution = result.aborted ? "aborted" : result.timedOut ? "timed-out" : "failed";
-	const execution = measured.ok ? "succeeded" : failedExecution;
 	const receipt = sha256Hex(
 		JSON.stringify({
 			contract: "pancode.measure.receipt",
@@ -125,7 +124,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 			argv: check.command,
 			cwd: check.cwd,
 			...(commit !== undefined ? { commit } : {}),
-			execution,
+			execution: measured.ok ? "succeeded" : failedExecution,
 			exitCode: result.exitCode,
 			...(measured.ok ? { value: measured.value } : { reason: measured.reason }),
 			stdoutDigest: sha256Hex(result.stdout),
