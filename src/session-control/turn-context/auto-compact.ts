@@ -117,9 +117,6 @@ export interface AutoCompactPass {
 	skipUnpaidNoChangeRecord: () => void;
 }
 
-/** Routes whose automatic summaries were paused on a deterministic compaction-window failure (item 235). */
-const windowPausedRoutes = new WeakSet<object>();
-
 /** The automatic compaction pass up to its summary: the pressure checks, the holds and the eviction stage. */
 export function createTurnContextAutoCompact(
 	shared: TurnContextScope,
@@ -198,7 +195,6 @@ export function createTurnContextAutoCompact(
 		if (routeKey !== compaction.autoCompactRouteKey) {
 			compaction.autoCompactRouteKey = routeKey;
 			shared.autoCompactFailures = 0;
-			windowPausedRoutes.delete(compaction);
 			shared.summaryRearm = null;
 		}
 		// The re-checks after a free stage use the same reserve, so a stage that stops short of it does not re-arm.
@@ -499,9 +495,7 @@ export function createTurnContextAutoCompact(
 			if (!preSummaryStageActed) {
 				compaction.compactionConclusion =
 					shared.autoCompactFailures >= AUTO_COMPACT_FAILURE_LIMIT
-						? windowPausedRoutes.has(compaction)
-							? "automatic summaries paused: history exceeds compaction model context window"
-							: "automatic summaries paused after repeated failures"
+						? "automatic summaries paused after repeated failures"
 						: "summary held until context grows past the last summary";
 				// A held checkpoint that freed nothing settles the rail but writes no session entry;
 				// otherwise every checkpoint while paused or inside the band appends an "unchanged" record.
@@ -871,22 +865,16 @@ export function createAutoCompactSummary(
 			});
 		} catch (error) {
 			decision.stage({ stage: "llm_summary", outcome: "failed", reason: "error" });
-			summarySignal?.throwIfAborted();
-			const failure = compactionFailureOf(error, false);
-			if (failure.cause === "window") {
-				if (!force || trigger === "overflow") {
-					shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
-					windowPausedRoutes.add(compaction);
-				}
+			if (compactionFailureOf(error, summarySignal?.aborted === true).cause === "window") {
+				if (!force || trigger === "overflow") shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
 				const fitted = tryEvictionFallback();
 				if (!fitted && requiredFit) {
 					if (!summaryLifecycleStarted) startSummaryLifecycle();
 					emitCompactionActivity("failed", compactionFailureMessage(error));
 					throw error;
 				}
-				const window = failure.contextWindow !== undefined ? ` (${formatCount(failure.contextWindow)} tokens)` : "";
 				deps.emitNotice(
-					`[PanCode] compaction summary skipped: history exceeds compaction model context window${window}; ${fitted ? "compacted" : "continuing"} without a summary.`,
+					`[PanCode] compaction summary skipped: history exceeds compaction model context window; ${fitted ? "compacted" : "continuing"} without a summary.`,
 				);
 				settleWithoutSummary(
 					`summary exceeded compaction model window; ${fitted ? "compacted by eviction only" : "continuing without a summary"}`,
@@ -895,6 +883,7 @@ export function createAutoCompactSummary(
 			}
 			if (!summaryLifecycleStarted) startSummaryLifecycle();
 			emitCompactionActivity("failed", compactionFailureMessage(error));
+			summarySignal?.throwIfAborted();
 			countAutomaticFailure();
 			if (requiredFit && tryEvictionFallback()) {
 				const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
@@ -1011,7 +1000,6 @@ export function createAutoCompactSummary(
 		compaction.compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
 		emitCompactionActivity("completed", "context compaction complete");
 		shared.autoCompactFailures = 0;
-		windowPausedRoutes.delete(compaction);
 		shared.noGainSummaryDigest = null;
 		shared.summaryRearm = { tokensAfter, band: rearmBand(result.summary.length) };
 

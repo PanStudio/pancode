@@ -1096,8 +1096,6 @@ describe("production compaction controls", () => {
 					tagCompactionFailure(
 						new Error("compaction estimated input 250000 tokens plus output 1024 exceeds model context window 100000"),
 						"window",
-						undefined,
-						100_000,
 					),
 				);
 			},
@@ -1126,8 +1124,8 @@ describe("production compaction controls", () => {
 		strictEqual(summaryAttempts, 1, "deterministic window failure must not retry");
 		ok(tokensAfter < tokensBefore, `expected summary-less eviction to reduce tokens (${tokensBefore} -> ${tokensAfter})`);
 		ok(
-			notices.some((n) => /compaction summary skipped:.*100k tokens.*compacted without a summary/iu.test(n)),
-			`expected one-line notice naming compaction window, got: ${notices.join(" | ")}`,
+			notices.some((n) => /compaction summary skipped:.*context window; compacted without a summary/iu.test(n)),
+			`expected one-line notice naming compaction window skip, got: ${notices.join(" | ")}`,
 		);
 		strictEqual(
 			notices.some((n) => /automatic compaction paused/u.test(n)),
@@ -1148,9 +1146,10 @@ describe("production compaction controls", () => {
 			"required-fit throw must not emit a continuing notice",
 		);
 
-		// 2. Doctor warns on the incident's own single-connection config: copilot capabilities 1M, chat opus,
-		// compaction copilot/claude-haiku-5.5 with 100k from per-model snapshot or catalog (even with no probe).
+		// 2. Doctor warns on the incident's own single-connection config (100k vs 1M), threshold-proportional (120k vs
+		// 200k at 0.7 threshold), and bare slash-containing model ids (e.g. "anthropic/claude-haiku-4.5" on openrouter).
 		const warnSettings = structuredClone(f.settings);
+		warnSettings.context.compaction.threshold = 0.7;
 		warnSettings.connections = [
 			{
 				id: "copilot",
@@ -1162,51 +1161,41 @@ describe("production compaction controls", () => {
 		warnSettings.chat.connection = "copilot";
 		warnSettings.chat.model = "claude-opus-4.6";
 		warnSettings.context.compaction.model = "copilot/claude-haiku-5.5";
-		const snapshotWarning = compactionWindowFinding(
-			warnSettings,
+		const makeSnapshot = (modelId: string, contextWindow: number) =>
 			new Map([
 				[
 					"copilot",
 					{
-						version: 1,
+						version: 1 as const,
 						connectionId: "copilot",
 						runtimeId: "copilot-sdk",
 						url: "https://api.githubcopilot.com",
 						observedAt: "2026-12-02T00:00:00.000Z",
-						models: ["claude-opus-4.6", "claude-haiku-5.5"],
-						modelCapabilities: { "claude-haiku-5.5": { contextWindow: 100_000 } },
+						models: ["claude-opus-4.6", modelId],
+						modelCapabilities: { [modelId]: { contextWindow } },
 					},
 				],
-			]),
-			new Map(),
-			() => undefined,
-		);
+			]);
+		const snapshotWarning = compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 100_000), new Map());
 		ok(snapshotWarning !== null && snapshotWarning.level === "warn");
-		match(snapshotWarning.detail, /100k.*under half.*1\.0M/iu);
+		match(snapshotWarning.detail, /100k.*70% compaction threshold.*1\.0M/iu);
 
-		const catalogWarning = compactionWindowFinding(warnSettings, new Map(), new Map(), (_rt, id) =>
-			id === "claude-haiku-5.5" ? 100_000 : undefined,
-		);
-		ok(catalogWarning !== null && catalogWarning.level === "warn");
-		match(catalogWarning.detail, /100k.*under half.*1\.0M/iu);
+		// Threshold check: 120k < 200k * 0.7 (140k) warns; 140k >= 140k stays quiet.
+		warnSettings.connections[0] = {
+			id: "copilot",
+			runtime: "copilot-sdk",
+			defaultModel: "claude-opus-4.6",
+			capabilities: { contextWindow: 200_000 },
+		};
+		ok(compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 120_000), new Map()) !== null);
+		strictEqual(compactionWindowFinding(warnSettings, makeSnapshot("claude-haiku-5.5", 140_000), new Map()), null);
 
-		// At or above half (500k vs 1M), same model, or unset stays quiet.
-		strictEqual(
-			compactionWindowFinding(warnSettings, new Map(), new Map(), (_rt, id) =>
-				id === "claude-haiku-5.5" ? 500_000 : undefined,
-			),
-			null,
-		);
-		warnSettings.context.compaction.model = "copilot/claude-opus-4.6";
-		strictEqual(
-			compactionWindowFinding(warnSettings, new Map(), new Map(), () => undefined),
-			null,
-		);
+		// Bare slash-containing model id (prefix is not a connection id) resolves on chatConn instead of returning null.
+		warnSettings.context.compaction.model = "anthropic/claude-haiku-4.5";
+		ok(compactionWindowFinding(warnSettings, makeSnapshot("anthropic/claude-haiku-4.5", 100_000), new Map()) !== null);
+
 		delete warnSettings.context.compaction.model;
-		strictEqual(
-			compactionWindowFinding(warnSettings, new Map(), new Map(), () => undefined),
-			null,
-		);
+		strictEqual(compactionWindowFinding(warnSettings, new Map(), new Map()), null);
 	});
 
 	it("counts failed overflow summaries toward the automatic pause while overflow recovery still runs", async () => {
