@@ -29,7 +29,8 @@ import type { createRegistryRun } from "./run.js";
 import type { createSnapshotGate } from "./snapshot.js";
 
 export interface ParkedCall {
-	readRootApproval?: true;
+	/** Set on an outside read-root ask: one read per root, each admitted again when the operator approves. */
+	readRoots?: ReadonlyArray<ClassifierCall>;
 	call: ClassifierCall;
 	decision: SafetyDecision;
 	meta: PermissionRequiredMeta;

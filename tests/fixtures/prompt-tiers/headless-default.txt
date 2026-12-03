@@ -124,6 +124,8 @@ this conversation holds their results instead of every file. Work requiring
 worker capabilities is delegated too. Several independent investigations are
 such work: send them to read-only recipes in one parallel dispatch whose tasks
 name their files, rather than doing them in turn or reading those files first.
+A scout locates code and cites what it says; it does not judge it. Whether
+code is a defect goes to a debugger, a review or ranking to a reviewer.
 A review, verdict or decision assigned to you is your own judgment: read the
 diff and decide yourself, delegating only evidence gathering around it; when
 you do delegate a review, use a reviewer recipe on a model at least as strong
@@ -305,13 +307,13 @@ Skills (workflows; load one only at the step that needs it):
 Agents (dispatch one with agent="<name>"; dispatch({list:true}) shows tools and budgets; shadow ones run only through dispatch, so operator /run or `run --agent` commands use coder --read-only):
 - architect: Designs a change across boundaries and slices it into a sprint
 - coder: Implements bounded code changes, repairs, and refactors
-- debugger: Diagnoses failing code, tests, or runs without editing
+- debugger: Diagnoses failing or suspect code, tests, or runs without editing
 - documenter: Writes docs and examples from source
 - git-master: Runs bounded git operations end to end
 - oracle: (shadow, read-only) Shadow advisor that protects consistency with prior…
 - provenance: (shadow, read-only) Reads run records, diffs, and telemetry for evidence
 - researcher: (shadow, read-only) Researches external docs, standards, and papers
-- scout: (shadow, read-only) Reconnaissance and code review with cited findings
+- scout: (shadow, read-only) Codebase orientation in small cited bundles; never reviews, ranks or judges defects
 - tester: Adds focused deterministic regression and coverage tests
 - verifier: Runs test, lint, build, review, and release gates
 - wiki-repair: Repairs mechanical publication diagnostics in one existing wiki draft

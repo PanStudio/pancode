@@ -314,9 +314,9 @@ describe("gateway correction contracts", () => {
 				[
 					{ id: "a", capability: "ls", args: {} },
 					{ capability: "ls", args: {} },
-					{ capability: "read", args: {}, after: ["a"] },
+					{ capability: "read", args: {}, after: ["s2"] },
 				],
-				"steps[1].id is missing; every step needs an id when any step uses after or $from",
+				'steps[2] depends on unknown step id "s2"',
 			],
 			[[{ id: "a", capability: "ls", args: {}, note: "x" }], 'steps[0] has unknown key "note"'],
 			[[{ capability: "gateway", args: {} }], "nested gateways are not chain steps"],
@@ -353,6 +353,18 @@ describe("gateway correction contracts", () => {
 			JSON.stringify(unknownKeyWithNullArg),
 		);
 		strictEqual(calls.length, 2);
+
+		// Only a step that after or $from names needs an id; the others keep positional ids (333).
+		const linked = await chain([
+			{ id: "a", capability: "ls", args: {} },
+			{ capability: "ls", args: {} },
+			{ capability: "read", args: {}, after: ["a"] },
+		]);
+		ok(linked.kind === "ok", JSON.stringify(linked));
+		deepStrictEqual(
+			(linked.details?.steps as Array<{ id: string }>).map((step) => step.id),
+			["a", "s2", "s3"],
+		);
 	});
 
 	it("attaches typed chain step items, and the loop's validation still reads a stringified step args (306)", () => {

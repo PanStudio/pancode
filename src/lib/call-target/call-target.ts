@@ -391,6 +391,11 @@ export function describeCallAction(
 	return { verb, object: bounded.object, ...(bounded.truncated ? { truncated: true } : {}) };
 }
 
+/** A dispatch approval names the entire grant, not the four-item preview used for ordinary list arguments. */
+export function describeReadRoots(roots: ReadonlyArray<string>): string {
+	return `outside read ${roots.length === 1 ? "root" : "roots"} ${roots.map((root) => sanitizeCallTargetText(JSON.stringify(redactSecretString(root)))).join(", ")}`;
+}
+
 const TARGET_LIST_ITEMS_SHOWN = 4;
 
 function renderAllowedTargetValue(value: unknown): string | null {

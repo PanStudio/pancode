@@ -171,13 +171,10 @@ function parseSteps(value: unknown): Step[] {
 			after: [...new Set([...((entry.after as string[]) ?? []).map((ref) => stepId(ref) as string), ...references(args)])],
 		};
 	});
-	// A step without an id gets one by position only while nothing can depend on it.
-	const linked = parsed.some((step) => step.after.length > 0);
-	const used = new Set(parsed.flatMap((step) => (step.id === undefined ? [] : [step.id])));
+	// A step without an id gets one by position that no explicit id or reference uses, so nothing can depend on it.
+	const used = new Set(parsed.flatMap((step) => (step.id === undefined ? step.after : [step.id, ...step.after])));
 	const steps = parsed.map((step, index): Step => {
 		if (step.id !== undefined) return { ...step, id: step.id };
-		if (linked)
-			throw new Error(`steps[${index}].id is missing; every step needs an id when any step uses after or $from`);
 		let id = `s${index + 1}`;
 		for (let n = 2; used.has(id); n++) id = `s${index + 1}_${n}`;
 		used.add(id);

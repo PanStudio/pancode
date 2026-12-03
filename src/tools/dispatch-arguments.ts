@@ -460,10 +460,13 @@ export function dispatchRequestsFromArgs(
 	// modes retain atomic admission because removing a step changes their work.
 	const isolateIntentFailures = (args.mode === undefined || args.mode === "parallel") && args.review === undefined;
 	const isPipeline = args.mode === "pipeline";
+	// A member that writes nothing drops an inherited apply, and a read-only one an inherited worktree, so one
+	// shared worktree/apply covers a mixed batch (329). A single task keeps its own; compete refuses apply.
+	const dropInherited = isPipeline || (tasks.length > 1 && args.mode !== "compete");
 	for (let index = 0; index < tasks.length; index += 1) {
 		const item = tasks[index];
 		const itemArgs: Record<string, unknown> = dispatchTaskArgs(args, index) ?? { ...shared, task: item };
-		if (isPipeline) {
+		if (dropInherited) {
 			const itemRecord = isRecord(item) ? item : null;
 			const explicitWorktree = itemRecord !== null && Object.hasOwn(itemRecord, "worktree");
 			const explicitApply = itemRecord !== null && Object.hasOwn(itemRecord, "apply");
@@ -471,17 +474,19 @@ export function dispatchRequestsFromArgs(
 			const rawTask = stringArg(itemArgs, "task") ?? "";
 			const resolvedAgent =
 				rawAgent === undefined || rawAgent === "auto" ? jobBaselineAgentId(rawTask, itemArgs, options.hasAgent) : rawAgent;
-			const stageReadOnly = options.resolveFacts?.(resolvedAgent)?.capabilityClass === "read-only";
-			if (stageReadOnly) {
+			const capabilityClass = options.resolveFacts?.(resolvedAgent)?.capabilityClass;
+			if (capabilityClass === "read-only") {
 				if (!explicitWorktree) Reflect.deleteProperty(itemArgs, "worktree");
 				if (!explicitApply) Reflect.deleteProperty(itemArgs, "apply");
-			} else {
+			} else if (isPipeline) {
 				if (args.apply !== undefined && !explicitWorktree && itemArgs.worktree !== true) {
 					itemArgs.worktree = true;
 				}
 				if (itemArgs.worktree === true && itemArgs.apply === undefined) {
 					itemArgs.apply = "preserve";
 				}
+			} else if (capabilityClass === "verification" && !explicitApply) {
+				Reflect.deleteProperty(itemArgs, "apply");
 			}
 		}
 		// A shared allowance over several members is inherited, not chosen for

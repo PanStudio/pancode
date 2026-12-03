@@ -674,6 +674,8 @@ export interface PermissionRequiredMeta {
 	egressOriginCount?: number;
 }
 
+export type ReadRootApproval = { requestId: string; requestedBy: string } | { refused: string };
+
 /** The dispatched task an external read-root approval serves. */
 export interface DispatchReadRootTask {
 	text: string;
@@ -697,12 +699,15 @@ export interface OutboundFile {
 }
 
 export interface ToolRegistry {
-	/** Host-only, one-shot consent for one external Scout root (#433). */
+	/**
+	 * Host-only, one-shot consent for the external roots one dispatch call reads, asked on one card (#433, 323).
+	 * `refused` says why no approval came: nobody to ask, a denial, or a card nobody answered in time.
+	 */
 	requestReadRootApproval?(
-		root: string,
+		roots: ReadonlyArray<string>,
 		options?: ToolInvokeOptions,
 		task?: DispatchReadRootTask,
-	): Promise<{ requestId: string; requestedBy: string } | null>;
+	): Promise<ReadRootApproval>;
 	register(spec: ToolSpec): void;
 	/** Remove a session scoped dynamic capability after its owner closes. */
 	unregister?(name: ToolName): void;

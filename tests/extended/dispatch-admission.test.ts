@@ -1249,7 +1249,9 @@ describe("dispatch admission boundary", () => {
 			"Write the report to disk",
 			"Find and fix the bug",
 		]) {
-			strictEqual(assess(task)?.verdict, "refuse", task);
+			const mismatch = assess(task);
+			strictEqual(mismatch?.verdict, "refuse", task);
+			ok(!mismatch.detail.includes("dispatch 'scout' to check"), mismatch.detail);
 		}
 	});
 

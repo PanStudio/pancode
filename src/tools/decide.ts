@@ -43,7 +43,8 @@ function boundedText(value: unknown, field: string, cap: number): string | Error
 	if (typeof value !== "string") return new Error(`decide: ${field} must be a string`);
 	const trimmed = value.trim();
 	if (trimmed.length === 0) return new Error(`decide: ${field} is required`);
-	if (byteLength(trimmed) > cap) return new Error(`decide: ${field} exceeds the ${cap}-byte cap`);
+	const bytes = byteLength(trimmed);
+	if (bytes > cap) return new Error(`decide: ${field} exceeds the ${cap}-byte cap (${bytes} bytes)`);
 	return trimmed;
 }
 
@@ -52,7 +53,7 @@ function boundedAlternatives(value: unknown): string[] | Error {
 		return new Error("decide: alternatives must list at least one option you rejected");
 	}
 	if (value.length > DECIDE_CAPS.alternatives) {
-		return new Error(`decide: alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap`);
+		return new Error(`decide: alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap (${value.length} entries)`);
 	}
 	const alternatives: string[] = [];
 	for (const [index, entry] of value.entries()) {

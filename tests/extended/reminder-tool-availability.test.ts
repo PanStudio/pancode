@@ -17,7 +17,7 @@ import { createTaskBoardReminderRegistration } from "../../src/domains/middlewar
 import { createTurnPlanCueRegistration } from "../../src/domains/middleware/turn-plan-cue.js";
 import { createCitationGroundingRegistration } from "../../src/domains/safety/citation-grounding.js";
 import { callChangesTree } from "../../src/domains/safety/index.js";
-import { callRepeatsAsRead } from "../../src/engine/loop-guard.js";
+import { callReadWidth, callRepeatsAsRead } from "../../src/engine/loop-guard.js";
 
 // The host reports the turn's callable tools as activeCapabilityNames: the
 // attached and gateway-reachable tools the turn's constraints admit. A
@@ -184,6 +184,39 @@ describe("reminders gate on the turn's callable tools", () => {
 		deepStrictEqual(survey(surface(ToolNames.Dispatch), threeAreas, true).flat(), []);
 	});
 
+	it("scout nudge does not count a loaded skill's own files as an area, even from an earlier turn (332)", () => {
+		const registration = createScoutNudgeRegistration({ workspaceRoot: () => process.cwd() });
+		const start = (userTurnId: string) =>
+			registration.evaluate({
+				hook: "turn_start",
+				metadata: { userTurnId, activeCapabilityNames: surface(ToolNames.Dispatch, ToolNames.Read) },
+			});
+		const skillRoot = "hub/packs/skills/meta/pancode-dev";
+		start("u1");
+		registration.evaluate({
+			hook: "after_tool",
+			turnId: "u1",
+			toolName: ToolNames.Context,
+			toolArgs: { scope: "skills", name: "pancode-dev" },
+			toolResultDetails: { name: "pancode-dev", baseDir: `${process.cwd()}/${skillRoot}` },
+			metadata: { resultKind: "ok" },
+		});
+		start("u2");
+		const read = (path: string) =>
+			registration.evaluate({
+				hook: "after_tool",
+				turnId: "u2",
+				toolName: ToolNames.Read,
+				toolArgs: { path },
+				metadata: { resultKind: "ok" },
+			});
+		const paths = ["src/f.ts", "tests/f.ts", `${skillRoot}/references/change-map.md`];
+		deepStrictEqual(Array.from({ length: 12 }, (_, index) => read(paths[index % 3] ?? "")).flat(), []);
+		// A hub/ read outside the skill's root is still an area.
+		const note = read("hub/README.md")[0];
+		ok(note?.kind === "inject_reminder" && note.message.includes("src/, tests/, hub/"));
+	});
+
 	it("scout nudge skips implementation turns and dot directories, and every built-in evidence class is recordable (C-21)", async () => {
 		const start = () => {
 			const registration = createScoutNudgeRegistration({ workspaceRoot: () => process.cwd() });
@@ -222,7 +255,7 @@ describe("reminders gate on the turn's callable tools", () => {
 
 	it("read streak asks for a decision at 25 and 40, names only callable tools, and resets only on progress", () => {
 		const rule = createReadStreakRegistration({
-			classifiers: { repeatsAsRead: callRepeatsAsRead, changesTree: callChangesTree },
+			classifiers: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree: callChangesTree },
 			workspaceRoot: () => process.cwd(),
 		});
 		const start = (metadata: NonNullable<MiddlewareHookInput["metadata"]>) =>
@@ -346,6 +379,37 @@ describe("reminders gate on the turn's callable tools", () => {
 			notes(["c2", "c3", "c4", "c5"].flatMap((id) => chain(id, 1))).map((note) => note.at),
 			[7],
 		);
+	});
+
+	it("a skill load or a read-only bash chain is no single-read round, and single greps still are (331)", () => {
+		const rule = createReadStreakRegistration({
+			classifiers: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree: callChangesTree },
+			workspaceRoot: () => process.cwd(),
+		});
+		rule.evaluate({
+			hook: "turn_start",
+			sessionId: "s1",
+			metadata: { turnOrigin: "operator", activeCapabilityNames: surface(ToolNames.Read, ToolNames.Edit) },
+		});
+		const rounds = (toolName: string, toolArgs: Record<string, unknown>) =>
+			Array.from({ length: 4 }, () =>
+				rule.evaluate({
+					hook: "after_tool",
+					sessionId: "s1",
+					toolName,
+					toolArgs,
+					metadata: { resultKind: "ok", batchSize: 1 },
+				}),
+			).flat();
+		deepStrictEqual(rounds(ToolNames.Bash, { command: "grep -n a src/a.ts && grep -n b src/b.ts && ls src" }), []);
+		deepStrictEqual(rounds(ToolNames.Context, { scope: "skills", name: "pancode-dev" }), []);
+		const greps = rounds(ToolNames.Grep, { pattern: "streak" });
+		strictEqual(greps.length, 1);
+		ok(greps[0]?.kind === "inject_reminder");
+		ok(greps[0].message.startsWith("[PanCode] The last 4 rounds each made a single read."));
+		// A cd prefix reads nothing and a pipe only filters the one read, so each of these rounds is still a single read.
+		deepStrictEqual(rounds(ToolNames.Tasks, { action: "plan" }), []);
+		strictEqual(rounds(ToolNames.Bash, { command: "cd src && grep -n a a.ts | head -5" }).length, 1);
 	});
 
 	it("citation grounding asks for a numbered re-read only when read and grep are callable", () => {
