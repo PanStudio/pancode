@@ -787,9 +787,15 @@ export function extractCommandCdScopedTargets(command: string): Array<{ operatio
 		if (commandIndex !== null) {
 			const executable = basenameToken(argv[commandIndex]);
 			const args = pathArgs(argv, commandIndex);
-			if (executable === "rm") deletes.push(...args);
-			else if (executable === "mv" && args.length >= 2) deletes.push(...args.slice(0, -1));
-			else if (executable === "find" && argv.includes("-delete")) deletes.push(...findRoots(argv.slice(commandIndex + 1)));
+			const found =
+				executable === "rm"
+					? args
+					: executable === "mv" && args.length >= 2
+						? args.slice(0, -1)
+						: executable === "find" && argv.includes("-delete")
+							? findRoots(argv.slice(commandIndex + 1))
+							: [];
+			for (const item of found) deletes.push(item);
 		}
 		const base = cdDir;
 		const spell = (target: string) =>
@@ -808,16 +814,16 @@ export function extractCommandDeleteTargets(command: string): string[] {
 		if (commandIndex === null) continue;
 		const executable = basenameToken(segment[commandIndex]);
 		if (executable === "rm") {
-			targets.push(...pathArgs(segment, commandIndex));
+			for (const arg of pathArgs(segment, commandIndex)) targets.push(arg);
 			continue;
 		}
 		if (executable === "mv") {
 			const args = pathArgs(segment, commandIndex);
-			if (args.length >= 2) targets.push(...args.slice(0, -1));
+			if (args.length >= 2) for (const arg of args.slice(0, -1)) targets.push(arg);
 			continue;
 		}
 		if (executable === "find" && segment.includes("-delete")) {
-			targets.push(...findRoots(segment.slice(commandIndex + 1)));
+			for (const root of findRoots(segment.slice(commandIndex + 1))) targets.push(root);
 		}
 	}
 	return targets.filter(isInterestingWriteTarget);

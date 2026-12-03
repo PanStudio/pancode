@@ -266,9 +266,12 @@ export function expandedShellSegments(command: string, depth = 0, skipHeredocBod
 	if (depth >= INNER_SHELL_MAX_DEPTH) return segments;
 	const out: ShellToken[][] = [];
 	for (const segment of segments) {
-		out.push(segment, ...substitutionSegments(segment, depth, skipHeredocBodies));
+		out.push(segment);
+		for (const nested of substitutionSegments(segment, depth, skipHeredocBodies)) out.push(nested);
 		const script = segmentShellScript(shellCommandArguments(segment));
-		if (typeof script === "string") out.push(...expandedShellSegments(script, depth + 1, skipHeredocBodies));
+		if (typeof script === "string") {
+			for (const nested of expandedShellSegments(script, depth + 1, skipHeredocBodies)) out.push(nested);
+		}
 	}
 	return out;
 }
