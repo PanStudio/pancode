@@ -11,14 +11,13 @@
 import { sha256Hex } from "../../core/hash.js";
 import { type BodyOf, SUBMISSION_MAX_HUNKS } from "../../lib/worker-wire/agentives.js";
 
-export type SubmissionBody = Omit<BodyOf<"submission">, "kind">;
-
-export interface SubmissionRecord extends SubmissionBody {
+export type SubmissionRecord = Omit<BodyOf<"submission">, "kind"> & {
 	id: string;
 	seq: number;
-}
+};
 
 export type DerivationClass = "reuse" | "derived" | "independent reproduction" | "distinct";
+export type DerivationBasis = "claimed builtOn" | "measured shared hunk";
 
 export interface DerivationSource {
 	id: string;
@@ -30,6 +29,8 @@ export interface ClassifiedSubmission {
 	submission: SubmissionRecord;
 	/** Omitted when `submission.seen` is absent so no exposure or discovery class is claimed. */
 	classification?: DerivationClass;
+	/** Present when `classification === "derived"`: distinguishes claimed `builtOn` from a measured shared hunk. */
+	basis?: DerivationBasis;
 	/** Earliest verified submission that established `reuse`, `derived` or `independent reproduction`. */
 	source?: DerivationSource;
 }
@@ -52,7 +53,7 @@ export interface DerivationSummary {
 }
 
 /** A submission is verified when its declared check passed, or when no check was declared. */
-function isVerifiedSubmission(submission: Pick<SubmissionBody, "check">): boolean {
+function isVerifiedSubmission(submission: Pick<SubmissionRecord, "check">): boolean {
 	return submission.check === undefined || submission.check.status === "passed";
 }
 
@@ -100,11 +101,12 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 		const verified = isVerifiedSubmission(candidate);
 		const candidateEndSeq = exposureSeq(candidate);
 		let classification: DerivationClass | undefined;
+		let basis: DerivationBasis | undefined;
 		let source: DerivationSource | undefined;
 
 		if (candidate.seen !== undefined) {
 			let reuseMatch: SubmissionRecord | undefined;
-			let derivedMatch: SubmissionRecord | undefined;
+			let derivedMatch: { record: SubmissionRecord; basis: DerivationBasis } | undefined;
 			let independentMatch: SubmissionRecord | undefined;
 			for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
 				if (earlierEndSeq >= candidateEndSeq) continue;
@@ -115,8 +117,11 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 					reuseMatch ??= earlier;
 					break;
 				}
-				if (exposed && (candidate.builtOn?.includes(earlier.id) === true || sharesHunk(candidate, earlierHunks))) {
-					derivedMatch ??= earlier;
+				if (exposed) {
+					const shared = sharesHunk(candidate, earlierHunks);
+					if (shared || candidate.builtOn?.includes(earlier.id) === true) {
+						derivedMatch ??= { record: earlier, basis: shared ? "measured shared hunk" : "claimed builtOn" };
+					}
 				}
 				if (same && !exposed) {
 					independentMatch ??= earlier;
@@ -127,7 +132,8 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 				source = toSource(reuseMatch);
 			} else if (derivedMatch !== undefined) {
 				classification = "derived";
-				source = toSource(derivedMatch);
+				basis = derivedMatch.basis;
+				source = toSource(derivedMatch.record);
 			} else if (independentMatch !== undefined) {
 				classification = "independent reproduction";
 				source = toSource(independentMatch);
@@ -140,6 +146,7 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 		items.push({
 			submission: candidate,
 			...(classification === undefined ? {} : { classification }),
+			...(basis === undefined ? {} : { basis }),
 			...(source === undefined ? {} : { source }),
 		});
 		if (verified) {

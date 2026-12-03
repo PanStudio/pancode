@@ -9,11 +9,11 @@
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
-import { digestSubmissionDiff } from "./derivation.js";
+import { digestSubmissionDiff, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
@@ -227,25 +227,28 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 	return readCollective(ledgerId, collective)?.grants ?? [];
 }
 
-export type SubmissionFact = Omit<BodyOf<"submission">, "kind" | "member">;
-
-export interface SubmissionGitFacts {
-	tree: string;
-	patch: string;
-	hunks: string[];
-}
+export type SubmissionFact = Omit<SubmissionRecord, "id" | "seq" | "member">;
+export type SubmissionGitFacts = Pick<SubmissionRecord, "tree" | "patch" | "hunks">;
 
 const SUBMISSION_DIFF_MAX_BYTES = 256 * 1024 * 1024;
+const SUBMISSION_DIFF_ARGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
 
-function runSubmissionGit(cwd: string, args: string[]): string {
-	return gitExecFileSync(["-C", cwd, ...args], {
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "pipe"],
+function submissionGitOptions() {
+	return {
+		encoding: "utf8" as const,
 		timeout: 30_000,
 		maxBuffer: SUBMISSION_DIFF_MAX_BYTES,
 		...TOOL_SESSION_SPAWN,
 		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	});
+	};
+}
+
+function runSubmissionGit(cwd: string, args: string[]): string {
+	return gitExecFileSync(["-C", cwd, ...args], { stdio: ["ignore", "pipe", "pipe"], ...submissionGitOptions() });
+}
+
+async function runSubmissionGitAsync(cwd: string, args: string[]): Promise<string> {
+	return (await gitExecFileAsync(["-C", cwd, ...args], submissionGitOptions())).stdout;
 }
 
 /**
@@ -256,15 +259,22 @@ export function submissionGitFacts(gitCwd: string, base: string, commit: string)
 	const tree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).trim();
 	const baseTree = runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).trim();
 	if (tree === baseTree) return null;
-	const diffText = runSubmissionGit(gitCwd, [
-		"diff",
-		"-U0",
-		"--no-color",
-		"--no-ext-diff",
-		"--src-prefix=a/",
-		"--dst-prefix=b/",
-		`${base}..${commit}`,
+	const diffText = runSubmissionGit(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
+	return { tree, ...digestSubmissionDiff(diffText) };
+}
+
+/** Async variant of {@link submissionGitFacts} so mid-run submits and batch settlement do not block the event loop. */
+export async function submissionGitFactsAsync(
+	gitCwd: string,
+	base: string,
+	commit: string,
+): Promise<SubmissionGitFacts | null> {
+	const [tree, baseTree] = await Promise.all([
+		runSubmissionGitAsync(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).then((out) => out.trim()),
+		runSubmissionGitAsync(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).then((out) => out.trim()),
 	]);
+	if (tree === baseTree) return null;
+	const diffText = await runSubmissionGitAsync(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
 	return { tree, ...digestSubmissionDiff(diffText) };
 }
 

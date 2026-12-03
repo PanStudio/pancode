@@ -431,102 +431,138 @@ describe("ledger tool", () => {
 		}
 	});
 
-	it("a submit proposal produces one host-stamped submission with a measured value, and a member without propose is refused", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-s3b-submit-"));
+	async function openSubmitFixture(options: {
+		id: string;
+		scoreScript: string;
+		gitignore?: string;
+		workers?: number;
+		cursor?: () => number;
+	}) {
+		const root = mkdtempSync(join(tmpdir(), `pancode-${options.id}-`));
 		const repo = join(root, "repo");
 		const ledgerRoot = join(root, "ledger");
 		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		const ledger = await AgentLedger.open({ ledger: "s3b-submit", root: ledgerRoot, owned: () => true });
-		try {
-			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
-			git(["config", "user.name", "Test"]);
-			git(["config", "user.email", "test@example.com"]);
-			mkdirSync(join(repo, ".pancode"), { recursive: true });
-			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
-			writeFileSync(
-				join(repo, "score.js"),
+		const ledger = await AgentLedger.open({ ledger: options.id, root: ledgerRoot, owned: () => true });
+		gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+		git(["config", "user.name", "Test"]);
+		git(["config", "user.email", "test@example.com"]);
+		mkdirSync(join(repo, ".pancode"), { recursive: true });
+		const committed = ["score.txt", "score.js", ".pancode/verifiers.yaml"];
+		if (options.gitignore !== undefined) {
+			writeFileSync(join(repo, ".gitignore"), options.gitignore, "utf8");
+			committed.unshift(".gitignore");
+		}
+		writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+		writeFileSync(join(repo, "score.js"), options.scoreScript, "utf8");
+		writeFileSync(
+			join(repo, ".pancode", "verifiers.yaml"),
+			JSON.stringify({
+				version: 2,
+				checks: [
+					{
+						id: "bench",
+						description: "bench",
+						kind: "command",
+						command: [process.execPath, "score.js"],
+						cwd: ".",
+						timeoutMs: 10_000,
+						tags: [],
+					},
+				],
+			}),
+			"utf8",
+		);
+		git(["add", ...committed]);
+		git(["commit", "-q", "-m", "base"]);
+		const base = git(["rev-parse", "HEAD"]);
+		const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
+		strictEqual(resolvedBench.kind, "catalog");
+		const workers = options.workers ?? 1;
+		ledger.record({
+			collective: "c1",
+			body: {
+				kind: "collective.open",
+				form: "peers",
+				audience: "all",
+				carry: "none",
+				failure: "continue",
+				isolation: "unenforced",
+				limits: { workers, writers: workers },
+				origin: `${options.id} test`,
+				settle: { kind: "all" },
+			},
+		});
+		const taskAdd = Array.from({ length: workers }, (_, i) => ({
+			task: `t${i + 1}`,
+			def: { title: `m${i + 1}`, dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) },
+		}));
+		ledger.record({
+			collective: "c1",
+			body: { kind: "graph.revise", add: taskAdd, revise: [], rewire: [], cancel: [] },
+		});
+		for (let i = 1; i <= workers; i += 1) {
+			ledger.record({ collective: "c1", task: `t${i}`, body: { kind: "task.assign", member: `m${i}`, attempt: `a${i}` } });
+		}
+		const makeSeat = (member: string, attempt: string, task: string): AttemptLedgerSeat => ({
+			ledger,
+			ref: { id: options.id, collective: "c1", task },
+			member,
+			attempt,
+			board: true,
+			ingress: null,
+			run: null,
+			joinedAt: 0,
+			confirmedCursor: options.cursor ?? (() => 4),
+		});
+		const m1Seat = makeSeat("m1", "a1", "t1");
+		ok(
+			joinAttemptSeat(m1Seat, {
+				agent: "coder",
+				role: "builder",
+				run: "run-m1",
+				node: "local",
+				route: { connection: "copilot", model: "claude-haiku-5.5" },
+				capabilities: { ...NATIVE_WORKER_CAPABILITIES },
+				worktree: true,
+			}),
+		);
+		const submitContext = {
+			projectCwd: repo,
+			taskWorktree: {
+				root: repo,
+				runId: "run-m1",
+				path: repo,
+				branch: "main",
+				base,
+				ownerToken: "tok",
+			},
+			select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
+		};
+		return {
+			repo,
+			git,
+			base,
+			ledger,
+			m1Seat,
+			makeSeat,
+			submitContext,
+			async cleanup() {
+				await ledger.close();
+				rmSync(root, { recursive: true, force: true });
+			},
+		};
+	}
+
+	it("a submit proposal produces one host-stamped submission with a measured value, and a member without propose is refused", async () => {
+		const fx = await openSubmitFixture({
+			id: "s3b-submit",
+			workers: 2,
+			scoreScript:
 				"process.stdout.write(JSON.stringify({score:Number(require('node:fs').readFileSync('score.txt','utf8').trim())}));\n",
-				"utf8",
-			);
-			writeFileSync(
-				join(repo, ".pancode", "verifiers.yaml"),
-				JSON.stringify({
-					version: 2,
-					checks: [
-						{
-							id: "bench",
-							description: "bench",
-							kind: "command",
-							command: [process.execPath, "score.js"],
-							cwd: ".",
-							timeoutMs: 10_000,
-							tags: [],
-						},
-					],
-				}),
-				"utf8",
-			);
-			git(["add", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
-			git(["commit", "-q", "-m", "base"]);
-			const base = git(["rev-parse", "HEAD"]);
-			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
-			strictEqual(resolvedBench.kind, "catalog");
-			writeFileSync(join(repo, "score.txt"), "17\n", "utf8");
-
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "collective.open",
-					form: "peers",
-					audience: "all",
-					carry: "none",
-					failure: "continue",
-					isolation: "unenforced",
-					limits: { workers: 2, writers: 2 },
-					origin: "s3b test",
-					settle: { kind: "all" },
-				},
-			});
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "graph.revise",
-					add: [
-						{ task: "t1", def: { title: "native", dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) } },
-						{ task: "t2", def: { title: "cli", dependsOn: [], writes: ["score.txt"], brief: "b".repeat(64) } },
-					],
-					revise: [],
-					rewire: [],
-					cancel: [],
-				},
-			});
-			ledger.record({ collective: "c1", task: "t1", body: { kind: "task.assign", member: "m1", attempt: "a1" } });
-			ledger.record({ collective: "c1", task: "t2", body: { kind: "task.assign", member: "m2", attempt: "a2" } });
-
-			const makeSeat = (member: string, attempt: string, task: string): AttemptLedgerSeat => ({
-				ledger,
-				ref: { id: "s3b-submit", collective: "c1", task },
-				member,
-				attempt,
-				board: true,
-				ingress: null,
-				run: null,
-				joinedAt: 0,
-				confirmedCursor: () => 4,
-			});
-			const m1Seat = makeSeat("m1", "a1", "t1");
-			const m2Seat = makeSeat("m2", "a2", "t2");
-			ok(
-				joinAttemptSeat(m1Seat, {
-					agent: "coder",
-					role: "builder",
-					run: "run-m1",
-					node: "local",
-					route: { connection: "copilot", model: "claude-haiku-5.5" },
-					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
-					worktree: true,
-				}),
-			);
+		});
+		try {
+			writeFileSync(join(fx.repo, "score.txt"), "17\n", "utf8");
+			const m2Seat = fx.makeSeat("m2", "a2", "t2");
 			ok(
 				joinAttemptSeat(m2Seat, {
 					agent: "coder",
@@ -538,32 +574,19 @@ describe("ledger tool", () => {
 				}),
 			);
 
-			const submitContext = {
-				projectCwd: repo,
-				taskWorktree: {
-					root: repo,
-					runId: "run-m1",
-					path: repo,
-					branch: "main",
-					base,
-					ownerToken: "tok",
-				},
-				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
-			};
-
 			let pushedCursor = 0;
 			const port = createWorkerAgentLedgerPort({
 				ledger: { id: "s3b-submit", collective: "c1", member: "m1", task: "t1", view: "all" },
 				emitControlFrame: (frame) => {
 					if (frame.kind !== "ledger_propose") return;
 					void submitFromSeat(
-						m1Seat,
+						fx.m1Seat,
 						frame.proposal as LedgerProposal,
 						frame.flow as FlowRestrictionSet | undefined,
-						submitContext,
+						fx.submitContext,
 					).then((answer) => {
 						const delta = workerPage(
-							ledger.source,
+							fx.ledger.source,
 							{ role: "member", collective: "c1", member: "m1", flowAdmits: () => true },
 							pushedCursor,
 						);
@@ -584,16 +607,16 @@ describe("ledger tool", () => {
 			const call = registryCall(port);
 			const posted = await call({ action: "post", kind: "submit" });
 			strictEqual(posted.kind, "ok", JSON.stringify(posted));
-			strictEqual(git(["rev-parse", "HEAD"]), base);
-			const submissions = ledger.collective("c1")?.board.submissions ?? [];
+			strictEqual(fx.git(["rev-parse", "HEAD"]), fx.base);
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
 			strictEqual(submissions.length, 1);
 			const sub = submissions[0];
 			ok(sub !== undefined);
 			strictEqual(sub.member, "m1");
 			strictEqual(sub.midRun, true);
 			strictEqual(sub.retention, "unreferenced");
-			strictEqual(sub.base, base);
-			notStrictEqual(sub.commit, base);
+			strictEqual(sub.base, fx.base);
+			notStrictEqual(sub.commit, fx.base);
 			strictEqual(sub.seen, 4);
 			strictEqual(sub.check?.id, "bench");
 			strictEqual(sub.check?.status, "passed");
@@ -610,259 +633,78 @@ describe("ledger tool", () => {
 				m2Seat,
 				{ collective: "c1", task: "t2", body: { kind: "submit" } },
 				undefined,
-				submitContext,
+				fx.submitContext,
 			);
 			deepStrictEqual(refused, {
 				refusal: "invalid",
 				reason: "m2's runtime cannot post to the ledger",
 			});
-			strictEqual(ledger.collective("c1")?.board.submissions?.length, 1);
+			strictEqual(fx.ledger.collective("c1")?.board.submissions.length, 1);
 		} finally {
-			await ledger.close();
-			rmSync(root, { recursive: true, force: true });
+			await fx.cleanup();
 		}
 	});
 
 	it("mid-run submit measures snapshot.commit in a clean checkout, ignores live gitignored edits, and tolerates check-written files", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-s3b-clean-submit-"));
-		const repo = join(root, "repo");
-		const ledgerRoot = join(root, "ledger");
-		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		const ledger = await AgentLedger.open({ ledger: "s3b-clean-submit", root: ledgerRoot, owned: () => true });
+		const fx = await openSubmitFixture({
+			id: "s3b-clean-submit",
+			gitignore: "ignored.txt\n",
+			cursor: () => 2,
+			scoreScript: [
+				"const fs = require('node:fs');",
+				"fs.writeFileSync('check-artifact.tmp', 'written during measurement\\n');",
+				"const base = Number(fs.readFileSync('score.txt', 'utf8').trim());",
+				"const leak = fs.existsSync('ignored.txt') ? 1000 : 0;",
+				"process.stdout.write(JSON.stringify({ score: base + leak }));",
+			].join("\n"),
+		});
 		try {
-			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
-			git(["config", "user.name", "Test"]);
-			git(["config", "user.email", "test@example.com"]);
-			mkdirSync(join(repo, ".pancode"), { recursive: true });
-			writeFileSync(join(repo, ".gitignore"), "ignored.txt\n", "utf8");
-			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
-			writeFileSync(
-				join(repo, "score.js"),
-				[
-					"const fs = require('node:fs');",
-					"fs.writeFileSync('check-artifact.tmp', 'written during measurement\\n');",
-					"const base = Number(fs.readFileSync('score.txt', 'utf8').trim());",
-					"const leak = fs.existsSync('ignored.txt') ? 1000 : 0;",
-					"process.stdout.write(JSON.stringify({ score: base + leak }));",
-				].join("\n"),
-				"utf8",
+			writeFileSync(join(fx.repo, "score.txt"), "11\n", "utf8");
+			writeFileSync(join(fx.repo, "ignored.txt"), "must not leak into clean checkout\n", "utf8");
+			const answer = await submitFromSeat(
+				fx.m1Seat,
+				{ collective: "c1", task: "t1", body: { kind: "submit" } },
+				undefined,
+				fx.submitContext,
 			);
-			writeFileSync(
-				join(repo, ".pancode", "verifiers.yaml"),
-				JSON.stringify({
-					version: 2,
-					checks: [
-						{
-							id: "bench",
-							description: "bench",
-							kind: "command",
-							command: [process.execPath, "score.js"],
-							cwd: ".",
-							timeoutMs: 10_000,
-							tags: [],
-						},
-					],
-				}),
-				"utf8",
-			);
-			git(["add", ".gitignore", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
-			git(["commit", "-q", "-m", "base"]);
-			const base = git(["rev-parse", "HEAD"]);
-			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
-			strictEqual(resolvedBench.kind, "catalog");
-			writeFileSync(join(repo, "score.txt"), "11\n", "utf8");
-			writeFileSync(join(repo, "ignored.txt"), "must not leak into clean checkout\n", "utf8");
-
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "collective.open",
-					form: "peers",
-					audience: "all",
-					carry: "none",
-					failure: "continue",
-					isolation: "unenforced",
-					limits: { workers: 1, writers: 1 },
-					origin: "s3b clean submit test",
-					settle: { kind: "all" },
-				},
-			});
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "graph.revise",
-					add: [{ task: "t1", def: { title: "native", dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) } }],
-					revise: [],
-					rewire: [],
-					cancel: [],
-				},
-			});
-			ledger.record({ collective: "c1", task: "t1", body: { kind: "task.assign", member: "m1", attempt: "a1" } });
-
-			const m1Seat: AttemptLedgerSeat = {
-				ledger,
-				ref: { id: "s3b-clean-submit", collective: "c1", task: "t1" },
-				member: "m1",
-				attempt: "a1",
-				board: true,
-				ingress: null,
-				run: null,
-				joinedAt: 0,
-				confirmedCursor: () => 2,
-			};
-			ok(
-				joinAttemptSeat(m1Seat, {
-					agent: "coder",
-					role: "builder",
-					run: "run-m1",
-					node: "local",
-					route: { connection: "copilot", model: "claude-haiku-5.5" },
-					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
-					worktree: true,
-				}),
-			);
-			const answer = await submitFromSeat(m1Seat, { collective: "c1", task: "t1", body: { kind: "submit" } }, undefined, {
-				projectCwd: repo,
-				taskWorktree: {
-					root: repo,
-					runId: "run-m1",
-					path: repo,
-					branch: "main",
-					base,
-					ownerToken: "tok",
-				},
-				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
-			});
 			ok("id" in answer, JSON.stringify(answer));
-			const submissions = ledger.collective("c1")?.board.submissions ?? [];
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
 			strictEqual(submissions.length, 1);
 			strictEqual(submissions[0]?.check?.status, "passed");
 			strictEqual(submissions[0]?.check?.value, 11);
-			strictEqual(existsSync(join(repo, "check-artifact.tmp")), false);
-			strictEqual(git(["worktree", "list", "--porcelain"]).split("worktree ").length - 1, 1);
+			strictEqual(existsSync(join(fx.repo, "check-artifact.tmp")), false);
+			strictEqual(fx.git(["worktree", "list", "--porcelain"]).split("worktree ").length - 1, 1);
 		} finally {
-			await ledger.close();
-			rmSync(root, { recursive: true, force: true });
+			await fx.cleanup();
 		}
 	});
 
 	it("mid-run submit captures seen cursor before measurement so concurrent teammate submissions are not counted as exposed", async () => {
-		const root = mkdtempSync(join(tmpdir(), "pancode-s3b-seen-capture-"));
-		const repo = join(root, "repo");
-		const ledgerRoot = join(root, "ledger");
-		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
-		const ledger = await AgentLedger.open({ ledger: "s3b-seen-capture", root: ledgerRoot, owned: () => true });
-		try {
-			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
-			git(["config", "user.name", "Test"]);
-			git(["config", "user.email", "test@example.com"]);
-			mkdirSync(join(repo, ".pancode"), { recursive: true });
-			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
-			writeFileSync(
-				join(repo, "score.js"),
+		let cursor = 5;
+		const fx = await openSubmitFixture({
+			id: "s3b-seen-capture",
+			workers: 2,
+			cursor: () => cursor,
+			scoreScript:
 				"setTimeout(() => { process.stdout.write(JSON.stringify({ score: Number(require('node:fs').readFileSync('score.txt', 'utf8').trim()) })); }, 60);\n",
-				"utf8",
+		});
+		try {
+			writeFileSync(join(fx.repo, "score.txt"), "15\n", "utf8");
+			const submitPromise = submitFromSeat(
+				fx.m1Seat,
+				{ collective: "c1", task: "t1", body: { kind: "submit" } },
+				undefined,
+				fx.submitContext,
 			);
-			writeFileSync(
-				join(repo, ".pancode", "verifiers.yaml"),
-				JSON.stringify({
-					version: 2,
-					checks: [
-						{
-							id: "bench",
-							description: "bench",
-							kind: "command",
-							command: [process.execPath, "score.js"],
-							cwd: ".",
-							timeoutMs: 10_000,
-							tags: [],
-						},
-					],
-				}),
-				"utf8",
-			);
-			git(["add", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
-			git(["commit", "-q", "-m", "base"]);
-			const base = git(["rev-parse", "HEAD"]);
-			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
-			strictEqual(resolvedBench.kind, "catalog");
-			writeFileSync(join(repo, "score.txt"), "15\n", "utf8");
-
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "collective.open",
-					form: "peers",
-					audience: "all",
-					carry: "none",
-					failure: "continue",
-					isolation: "unenforced",
-					limits: { workers: 2, writers: 2 },
-					origin: "s3b seen capture test",
-					settle: { kind: "all" },
-				},
-			});
-			ledger.record({
-				collective: "c1",
-				body: {
-					kind: "graph.revise",
-					add: [
-						{ task: "t1", def: { title: "m1", dependsOn: [], writes: ["score.txt"], brief: "a".repeat(64) } },
-						{ task: "t2", def: { title: "m2", dependsOn: [], writes: ["score.txt"], brief: "b".repeat(64) } },
-					],
-					revise: [],
-					rewire: [],
-					cancel: [],
-				},
-			});
-			ledger.record({ collective: "c1", task: "t1", body: { kind: "task.assign", member: "m1", attempt: "a1" } });
-			ledger.record({ collective: "c1", task: "t2", body: { kind: "task.assign", member: "m2", attempt: "a2" } });
-
-			let cursor = 5;
-			const m1Seat: AttemptLedgerSeat = {
-				ledger,
-				ref: { id: "s3b-seen-capture", collective: "c1", task: "t1" },
-				member: "m1",
-				attempt: "a1",
-				board: true,
-				ingress: null,
-				run: null,
-				joinedAt: 0,
-				confirmedCursor: () => cursor,
-			};
-			ok(
-				joinAttemptSeat(m1Seat, {
-					agent: "coder",
-					role: "builder",
-					run: "run-m1",
-					node: "local",
-					route: { connection: "copilot", model: "claude-haiku-5.5" },
-					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
-					worktree: true,
-				}),
-			);
-			const submitPromise = submitFromSeat(m1Seat, { collective: "c1", task: "t1", body: { kind: "submit" } }, undefined, {
-				projectCwd: repo,
-				taskWorktree: {
-					root: repo,
-					runId: "run-m1",
-					path: repo,
-					branch: "main",
-					base,
-					ownerToken: "tok",
-				},
-				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
-			});
 			// Teammate posts and worker cursor advances while measurement is in flight.
 			cursor = 99;
 			const answer = await submitPromise;
 			ok("id" in answer, JSON.stringify(answer));
-			const submissions = ledger.collective("c1")?.board.submissions ?? [];
+			const submissions = fx.ledger.collective("c1")?.board.submissions ?? [];
 			strictEqual(submissions.length, 1);
 			strictEqual(submissions[0]?.seen, 5);
 		} finally {
-			await ledger.close();
-			rmSync(root, { recursive: true, force: true });
+			await fx.cleanup();
 		}
 	});
 });

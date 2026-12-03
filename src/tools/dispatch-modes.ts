@@ -10,7 +10,7 @@ import {
 	recordSubmission,
 	skipTasks,
 	submissionCheckSummary,
-	submissionGitFacts,
+	submissionGitFactsAsync,
 } from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
@@ -453,7 +453,7 @@ async function recordBatchWorktreeSubmissions(
 					? worktree.base
 					: (configuredBranchBase(gitCwd, worktree.branch) ?? undefined);
 			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
-			const facts = submissionGitFacts(gitCwd, base, commit);
+			const facts = await submissionGitFactsAsync(gitCwd, base, commit);
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
 			if (select !== undefined) {

@@ -60,6 +60,7 @@ export {
 	skipTasks,
 	submissionCheckSummary,
 	submissionGitFacts,
+	submissionGitFactsAsync,
 } from "./host.js";
 
 export type { LedgerIngress } from "./ledger.js";
