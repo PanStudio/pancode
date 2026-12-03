@@ -3,6 +3,7 @@
 
 import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
+import { type CompletionState, parseCompletionDeclaration } from "../../core/completion.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
@@ -561,6 +562,23 @@ export function endedOnToolCallBudget(messages: ReadonlyArray<unknown>): boolean
 		return /tool-call budget(?:\s+exhausted)?:/u.test(text);
 	}
 	return false;
+}
+
+/**
+ * The completion state declared by the run's last successful `finish` tool result, or null when the run made no valid
+ * declaration. Stops at the previous user turn so a steered follow-up never inherits an earlier declaration.
+ */
+export function declaredCompletionState(messages: ReadonlyArray<unknown>): CompletionState | null {
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const message = messages[index] as
+			| { role?: unknown; toolName?: unknown; isError?: unknown; details?: { completion?: unknown } }
+			| undefined;
+		if (message?.role === "user") break;
+		if (message?.role !== "toolResult" || message.isError === true || message.toolName !== ToolNames.Finish) continue;
+		const parsed = parseCompletionDeclaration(message.details?.completion, { closed: false });
+		if (parsed.ok) return parsed.completion.state;
+	}
+	return null;
 }
 
 /**

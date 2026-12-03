@@ -1712,3 +1712,114 @@ test("rolled-over turn receipt renders Rolled over at turn budget live and on re
 	assert.match(replayed, /Rolled over at turn budget/u);
 	assert.doesNotMatch(replayed, /✓ Done/u);
 });
+
+test("finish partly_done and not_done render warning outcomes instead of Done, live and on replay (305)", () => {
+	const runCase = (state: "done" | "partly_done" | "not_done") => {
+		const assistantMsg = {
+			role: "assistant" as const,
+			content: [
+				{ type: "text" as const, text: `Turn summary (${state}).` },
+				{ type: "toolCall" as const, id: `tc-${state}`, name: "finish", arguments: { state } },
+			],
+			stopReason: "toolUse" as const,
+			usage,
+			timestamp: 1,
+		};
+		const finishResult = {
+			content: [{ type: "text" as const, text: `completion declared: ${state}\n` }],
+			details: { completion: { state, limitations: [], unverified: [] } },
+			terminate: true,
+		};
+		const toolResultMsg = {
+			role: "toolResult" as const,
+			toolCallId: `tc-${state}`,
+			toolName: "finish",
+			content: finishResult.content,
+			details: finishResult.details,
+			isError: false,
+			timestamp: 2,
+		};
+		const live = createChatPanel();
+		live.applyEvent({ type: "agent_start" });
+		live.applyEvent({ type: "message_start", message: assistantMsg as never });
+		live.applyEvent({ type: "message_end", message: assistantMsg as never });
+		live.applyEvent({ type: "tool_execution_start", toolCallId: `tc-${state}`, toolName: "finish", args: { state } });
+		live.applyEvent({
+			type: "tool_execution_end",
+			toolCallId: `tc-${state}`,
+			toolName: "finish",
+			result: finishResult,
+			isError: false,
+		});
+		live.applyEvent({ type: "agent_end", messages: [assistantMsg as never, toolResultMsg as never] });
+		const liveRendered = live.render(120).map(stripTerminalSequences).join("\n");
+
+		const replayedPanel = createChatPanel();
+		rehydrateChatPanelFromTurns(replayedPanel, [
+			{
+				turnId: "u-1",
+				parentTurnId: null,
+				timestamp: "2026-09-17T23:42:00.000Z",
+				kind: "message",
+				role: "user",
+				payload: { text: "do work" },
+			},
+			{
+				turnId: "a-1",
+				parentTurnId: "u-1",
+				timestamp: "2026-09-17T23:42:01.000Z",
+				kind: "message",
+				role: "assistant",
+				payload: assistantMsg,
+			},
+			{
+				turnId: "tc-1",
+				parentTurnId: "a-1",
+				timestamp: "2026-09-17T23:42:02.000Z",
+				kind: "message",
+				role: "tool_call",
+				payload: { toolCallId: `tc-${state}`, name: "finish", args: { state } },
+			},
+			{
+				turnId: "tr-1",
+				parentTurnId: "tc-1",
+				timestamp: "2026-09-17T23:42:03.000Z",
+				kind: "message",
+				role: "tool_result",
+				payload: { toolCallId: `tc-${state}`, toolName: "finish", result: finishResult, isError: false },
+			},
+			{
+				turnId: "a-2",
+				parentTurnId: "tr-1",
+				timestamp: "2026-09-17T23:42:04.000Z",
+				kind: "message",
+				role: "assistant",
+				payload: {
+					text: "",
+					stopReason: "stop",
+					terminalToolResult: true,
+					toolCallId: `tc-${state}`,
+					toolName: "finish",
+				},
+			},
+		] as SessionEntry[]);
+		const replayed = replayedPanel.render(120).map(stripTerminalSequences).join("\n");
+		return { liveRendered, replayed };
+	};
+
+	const partly = runCase("partly_done");
+	assert.match(partly.liveRendered, /^! Partly done/mu, partly.liveRendered);
+	assert.doesNotMatch(partly.liveRendered, /✓ Done/u, partly.liveRendered);
+	assert.match(partly.replayed, /^! Partly done/mu, partly.replayed);
+	assert.doesNotMatch(partly.replayed, /✓ Done/u, partly.replayed);
+
+	const notDone = runCase("not_done");
+	assert.match(notDone.liveRendered, /^! Not done/mu, notDone.liveRendered);
+	assert.doesNotMatch(notDone.liveRendered, /✓ Done/u, notDone.liveRendered);
+	assert.match(notDone.replayed, /^! Not done/mu, notDone.replayed);
+	assert.doesNotMatch(notDone.replayed, /✓ Done/u, notDone.replayed);
+
+	const done = runCase("done");
+	assert.match(done.liveRendered, /^✓ Done/mu, done.liveRendered);
+	assert.match(done.replayed, /^✓ Done/mu, done.replayed);
+});

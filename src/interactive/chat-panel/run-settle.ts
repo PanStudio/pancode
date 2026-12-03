@@ -15,6 +15,7 @@ import {
 import type { AgentMessage } from "../../engine/types.js";
 import {
 	classifyTurnEnding,
+	declaredCompletionState,
 	endedOnCancelledInterview,
 	endedOnToolCallBudget,
 	endedWithFailedChange,
@@ -188,6 +189,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
 					options.recordTurnTiming?.({ turnId, elapsedMs, ...(humanWaitMs > 0 ? { humanWaitMs } : {}) });
 				}
+				const completionState = declaredCompletionState(messages);
 				target.turnUsage = {
 					...(turnId === undefined ? {} : { turnId }),
 					...(callIds.length > 0 ? { callIds } : {}),
@@ -218,11 +220,15 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 											? "Cancelled"
 											: endedOnToolCallBudget(messages)
 												? "Stopped at call budget"
-												: endedWithFailedChange(messages)
-													? "Done, last change failed"
-													: workersRunning > 0
-														? turnEndedWithWorkers(workersRunning)
-														: "Done"),
+												: completionState === "not_done"
+													? "Not done"
+													: completionState === "partly_done"
+														? "Partly done"
+														: endedWithFailedChange(messages)
+															? "Done, last change failed"
+															: workersRunning > 0
+																? turnEndedWithWorkers(workersRunning)
+																: "Done"),
 				};
 				// Only the newest failure is one ↑ away; a later turn's prompt sits in front of an older one.
 				if (scope.promptRecallReceipt?.turnUsage) {
