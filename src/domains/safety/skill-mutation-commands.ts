@@ -182,41 +182,32 @@ function parsePancodeInvocation(
 	return { resource, args: tokenArgs.slice(1), braceResource: false };
 }
 
-/**
- * Parse a standalone literal `pancode extensions test|validate ...` command into its direct argv,
- * rejecting wrappers (`env`, `sudo`, `npx`), shell expansion, chaining, subshells, globs, braces,
- * env assignments, or file redirections so a host-side check card never runs arbitrary syntax.
- */
+/** Parse a standalone literal `pancode extensions test|validate ...` into direct argv (no shell, wrappers, or redirections). */
 export function parseStandaloneExtensionCheckArgv(command: string): string[] | null {
 	if (/[$`\r\n]/u.test(command) || hasUnquotedMeta(command, /[*?[{]/u) || hasChainedHubOperators(command)) return null;
 	const tokens = scanShellLike(command);
 	if (tokens.length === 0) return null;
-	for (let index = 0; index < tokens.length; index += 1) {
-		const token = tokens[index];
-		if (token === undefined || token.unterminated || token.hiddenContent || token.substitutions?.length) return null;
-		if (!token.operator) continue;
-		// Allow plain fd duplication (`2>&1`, `>&-`) which `runCodeStep` already merges; reject every other operator.
-		const next = tokens[index + 1];
-		if (token.value === ">&" && next && !next.operator && !next.quoted && /^(?:\d+|-)$/u.test(next.value)) continue;
+	for (let i = 0; i < tokens.length; i += 1) {
+		const t = tokens[i];
+		if (!t || t.unterminated || t.hiddenContent || t.substitutions?.length) return null;
+		if (!t.operator) continue;
+		const next = tokens[i + 1];
+		if (t.value === ">&" && next && !next.operator && !next.quoted && /^(?:\d+|-)$/u.test(next.value)) continue;
 		return null;
 	}
 	const argv = shellCommandArguments(tokens);
 	const head = argv[0] ?? "";
-	let rest: string[];
-	if (head === "pancode") {
-		rest = argv.slice(1);
-	} else if (
-		(head === "node" && /^(?:dist|src)\/cli\/index\.js$/u.test(argv[1] ?? "")) ||
-		(head === "tsx" && /^src\/cli\/index\.ts$/u.test(argv[1] ?? ""))
-	) {
-		rest = argv.slice(2);
-	} else {
-		return null;
-	}
-	if (rest[0] !== "extensions") return null;
-	const subArgs = rest.slice(1);
-	if (subArgs.includes("--help") || subArgs.includes("-h")) return null;
-	const verb = firstPositionalVerb(subArgs, ["--kind", "--from", "--model", "--session-tokens"]);
+	const rest =
+		head === "pancode"
+			? argv.slice(1)
+			: (head === "node" && /^(?:dist|src)\/cli\/index\.js$/u.test(argv[1] ?? "")) ||
+					(head === "tsx" && /^src\/cli\/index\.ts$/u.test(argv[1] ?? ""))
+				? argv.slice(2)
+				: null;
+	if (rest?.[0] !== "extensions") return null;
+	const args = rest.slice(1);
+	if (args.includes("--help") || args.includes("-h")) return null;
+	const verb = firstPositionalVerb(args, ["--kind", "--from", "--model", "--session-tokens"]);
 	return verb === "test" || verb === "validate" ? argv : null;
 }
 

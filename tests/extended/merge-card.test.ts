@@ -275,11 +275,11 @@ test("refused package-check card opens on Skip, runs only on explicit Run check,
 	});
 	deepStrictEqual(
 		await askRefusedCheckCard({ ask: scripted([{ answers: [{ question: "q", answer: "Run check" }] }]).ask }, checkInput),
-		{
-			choice: "skip",
-			cause: "unlisted",
-		},
+		{ choice: "skip", cause: "unlisted" },
 	);
+	const landCard = scripted([pick("Keep branch")]);
+	await askMergeCard({ ask: landCard.ask }, { ...INPUT, unrunPackageChecks: [checkInput.command] });
+	match(landCard.asked[0]?.question ?? "", /Unrun package check 'pancode extensions test pancode\/extension'/u);
 
 	// End-to-end dispatch seam: worker's blocked hub-confirm package check prompts operator and runs on host.
 	const env = await isolatePancodeEnv("pancode-refused-check-79-");

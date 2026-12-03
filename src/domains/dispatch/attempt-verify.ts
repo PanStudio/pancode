@@ -47,79 +47,73 @@ import { snapshotToolStats } from "./tool-stats.js";
 import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
 
-const REFUSED_PACKAGE_CHECK_TIMEOUT_MS = 120_000;
-
-function mergeHostVerificationChecks(
-	existing: RunHostVerification | undefined,
-	extraChecks: ReadonlyArray<RunHostVerificationCheck>,
-): RunHostVerification | undefined {
-	if (extraChecks.length === 0) return existing;
-	const checks = [...(existing?.checks ?? []), ...extraChecks];
-	const failed = checks.some((check) => check.exitCode !== 0 && !failsTheSameOnBase(check));
-	const anyExecuted = extraChecks.some((check) => check.notRun === undefined);
-	const status: RunHostVerification["status"] = failed
-		? "rejected"
-		: existing?.status === "not_implicated" || existing?.status === "skipped"
-			? existing.status
-			: existing?.status === "verified" || anyExecuted
-				? "verified"
-				: "skipped";
-	return {
-		status,
-		checks,
-		...(existing?.strategy !== undefined ? { strategy: existing.strategy } : {}),
-		...(existing?.attribution !== undefined ? { attribution: existing.attribution } : {}),
-		...(status !== "verified" && status !== "rejected" && existing?.reason !== undefined
-			? { reason: existing.reason }
-			: {}),
-	};
-}
-
 async function runRefusedPackageChecks(
 	rt: DispatchRuntime,
 	attempt: FinalizingAttempt,
-	slot: VerificationSlotEvents,
-	sharedVenv: boolean,
-	existingSandbox: ReturnType<typeof hostVerificationSandbox> | undefined,
-): Promise<RunHostVerificationCheck[]> {
-	const { activeRun, envelope, lifecycle, refusedPackageChecks, req } = attempt;
-	if (refusedPackageChecks.length === 0 || activeRun.aborted) return [];
-	const results: RunHostVerificationCheck[] = [];
-	const sandbox =
-		existingSandbox ??
-		hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd);
-	const env = sharedVenv ? { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } : process.env;
+	existing: RunHostVerification | undefined,
+	ctx: {
+		slot: VerificationSlotEvents;
+		env: NodeJS.ProcessEnv;
+		sandbox: ReturnType<typeof hostVerificationSandbox>;
+		onDiagnostic: (e: unknown) => void;
+	},
+): Promise<{ hostVerification: RunHostVerification | undefined; unrunPackageChecks: string[] }> {
+	const { activeRun, envelope, refusedPackageChecks, req } = attempt;
+	if (activeRun.aborted)
+		return { hostVerification: existing, unrunPackageChecks: refusedPackageChecks.map((c) => c.command) };
+	const ran: RunHostVerificationCheck[] = [];
+	const unrun: string[] = [];
+	const branch = req.taskWorktree?.branch;
 	const stateDir = pancodeStateDir();
-	for (const [index, candidate] of refusedPackageChecks.entries()) {
-		const answer = await rt.grants.askRefusedCheck(activeRun, {
+	let unattended = false;
+	for (const [i, c] of refusedPackageChecks.entries()) {
+		const card = {
 			agentId: req.agentId,
 			runId: envelope.id,
-			command: candidate.command,
-			cwd: candidate.cwd,
-			...(req.taskWorktree !== undefined ? { branch: req.taskWorktree.branch } : {}),
-		});
-		if (answer === null) break;
-		if (answer.choice !== "run") continue;
-		const outcome = await runResolvedCheck({
+			command: c.command,
+			cwd: c.cwd,
+			...(branch ? { branch } : {}),
+		};
+		const ans = unattended ? null : await rt.grants.askRefusedCheck(activeRun, card);
+		if (ans === null) unattended = true;
+		if (ans?.choice !== "run") {
+			unrun.push(c.command);
+			continue;
+		}
+		const resolvedCheck = {
+			check: `${REFUSED_PACKAGE_CHECK_PREFIX}${c.command}`,
+			argv: c.argv,
+			cwd: c.cwd,
+			timeoutMs: 120_000,
+			kind: "command" as const,
+		};
+		const opts = {
 			runId: envelope.id,
-			index: (req.resolvedVerification?.length ?? 0) + index,
-			resolvedCheck: {
-				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${candidate.command}`,
-				argv: candidate.argv,
-				cwd: candidate.cwd,
-				timeoutMs: REFUSED_PACKAGE_CHECK_TIMEOUT_MS,
-				kind: "command",
-			},
+			index: (req.resolvedVerification?.length ?? 0) + i,
+			resolvedCheck,
 			stateDir,
-			env,
-			...(sandbox !== undefined ? { shellSandbox: sandbox } : {}),
-			onDiagnostic: (error: unknown) =>
-				reportDispatchDiagnostic(`write refused package check memo for ${envelope.id}`, error),
-			slot,
-		});
-		results.push(outcome.check);
+			env: ctx.env,
+			...(ctx.sandbox ? { shellSandbox: ctx.sandbox } : {}),
+			onDiagnostic: ctx.onDiagnostic,
+			slot: ctx.slot,
+		};
+		ran.push((await runResolvedCheck(opts)).check);
 	}
-	return results;
+	if (ran.length === 0) return { hostVerification: existing, unrunPackageChecks: unrun };
+	const checks = [...(existing?.checks ?? []), ...ran];
+	const keep = existing?.status === "not_implicated" || existing?.status === "skipped";
+	const status: RunHostVerification["status"] = checks.some((c) => c.exitCode !== 0 && !failsTheSameOnBase(c))
+		? "rejected"
+		: keep
+			? existing.status
+			: existing?.status === "verified" || ran.some((c) => c.notRun === undefined)
+				? "verified"
+				: "skipped";
+	const { reason: _r, ...rest } = existing ?? {};
+	return {
+		hostVerification: { ...rest, status, checks, ...(keep && existing?.reason ? { reason: existing.reason } : {}) },
+		unrunPackageChecks: unrun,
+	};
 }
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
@@ -155,9 +149,10 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		req.council !== undefined ||
 		(req.readOnly === true && !isReviewOrVerificationRole && (checkoutBaseline === null || observedNoCheckoutChanges));
 	const runHostChecks = (req.resolvedVerification?.length ?? 0) > 0 && !skipHostChecks;
-	const hostVerificationSandboxPolicy = runHostChecks
-		? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
-		: undefined;
+	const hostVerificationSandboxPolicy =
+		runHostChecks || (!skipHostChecks && attempt.refusedPackageChecks.length > 0)
+			? hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd)
+			: undefined;
 	// The worker has ended, so the card's phase is the run's own: a check queued behind the machine's one
 	// verification slot says so instead of reading as a worker waiting for its model.
 	let hostVerificationPhase: VerificationSlotState | null = null;
@@ -216,18 +211,17 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? { homeReads: hostVerificationSandboxPolicy.homeReads }
 			: {}),
 	});
-	// Refused operator-only package checks (`pancode extensions test|validate`) route to a main-session operator card
-	// while the worker's tree is still live so the real pass/fail verdict feeds grading, merge-gate, and reviewer packets (79).
-	if (!skipHostChecks) {
-		const refusedCheckResults = await runRefusedPackageChecks(
-			rt,
-			attempt,
-			hostVerificationSlot,
-			sharedVenv,
-			hostVerificationSandboxPolicy,
-		);
-		hostVerification = mergeHostVerificationChecks(hostVerification, refusedCheckResults);
-	}
+	const refusedChecks =
+		skipHostChecks || attempt.refusedPackageChecks.length === 0
+			? { hostVerification, unrunPackageChecks: attempt.refusedPackageChecks.map((c) => c.command) }
+			: await runRefusedPackageChecks(rt, attempt, hostVerification, {
+					slot: hostVerificationSlot,
+					env: hostVerificationInput.env ?? process.env,
+					sandbox: hostVerificationSandboxPolicy,
+					onDiagnostic: hostVerificationInput.onDiagnostic,
+				});
+	hostVerification = refusedChecks.hostVerification;
+	const unrunPackageChecks = refusedChecks.unrunPackageChecks;
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null
@@ -364,6 +358,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	settling.operatorMerged = operatorMerged;
 	return {
 		hostVerification,
+		unrunPackageChecks,
 		checkoutBefore,
 		checkoutAfter,
 		notedDetail,

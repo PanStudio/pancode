@@ -62,92 +62,42 @@ function foldProviderFailure(
 	attempt.providerErrorMessage = null;
 }
 
-const MAX_REFUSED_PACKAGE_CHECKS = 4;
-
-/** Capture a worker's blocked standalone `pancode extensions test|validate` call for the post-run operator check card (79). */
-function recordRefusedPackageCheck(
-	refusedPackageChecks: SpawnedAttempt["refusedPackageChecks"],
-	pendingCommand: { command: string; cwd?: string } | undefined,
-	payload: { outcome?: unknown; ruleId?: unknown },
-	baseCwd: string,
-): void {
-	if (
-		pendingCommand === undefined ||
-		payload.outcome !== "blocked" ||
-		payload.ruleId !== HUB_CONFIRM_RULE_ID ||
-		refusedPackageChecks.length >= MAX_REFUSED_PACKAGE_CHECKS
-	) {
-		return;
-	}
-	const argv = parseStandaloneExtensionCheckArgv(pendingCommand.command);
-	if (argv === null) return;
-	const resolvedCwd = pendingCommand.cwd ? resolvePath(baseCwd, pendingCommand.cwd) : baseCwd;
-	if (relativePathEscapes(relative(baseCwd, resolvedCwd))) return;
-	const key = `${resolvedCwd}\0${argv.join("\0")}`;
-	if (!refusedPackageChecks.some((entry) => `${entry.cwd}\0${entry.argv.join("\0")}` === key)) {
-		refusedPackageChecks.push({ command: pendingCommand.command.trim(), argv, cwd: resolvedCwd });
-	}
-}
-
-function recordPendingToolStart(attempt: SpawnedAttempt, toolCallId: string, toolName: string, args: unknown): void {
-	const effective = effectiveToolCall(toolName, args);
-	attempt.pendingCapabilities.set(toolCallId, effective.toolName);
-	if (effective.toolName === ToolNames.Bash && isRecord(effective.args) && typeof effective.args.command === "string") {
-		attempt.pendingToolCommands.set(toolCallId, {
-			command: effective.args.command,
-			...(typeof effective.args.cwd === "string" ? { cwd: effective.args.cwd } : {}),
-		});
-	}
-}
-
 function foldToolFinishEvent(
 	attempt: SpawnedAttempt,
 	payload: Parameters<typeof recordToolCompletion>[1] &
-		Parameters<typeof foldToolDecision>[0] & {
-			tool: string;
-			toolCallId?: string;
-			skillActivation?: unknown;
-		},
+		Parameters<typeof foldToolDecision>[0] & { tool: string; toolCallId?: string; skillActivation?: unknown },
 ): void {
-	const {
-		blockedAttempts,
-		gatewayFinishes,
-		guardBlockedAttempts,
-		inFlightCalls,
-		inFlightTools,
-		lifecycle,
-		pendingCapabilities,
-		pendingToolCommands,
-		permissionRequestedAttempts,
-		refusedPackageChecks,
-		req,
-		safetyDecisionCounts,
-		skillActivations,
-		toolStats,
-	} = attempt;
-	recordToolCompletion(inFlightTools, payload);
-	recordCallFinish(inFlightCalls, payload);
+	recordToolCompletion(attempt.inFlightTools, payload);
+	recordCallFinish(attempt.inFlightCalls, payload);
 	const callId = payload.toolCallId ?? "";
-	const tool = pendingCapabilities.get(callId) ?? payload.tool;
-	pendingCapabilities.delete(callId);
-	const pendingCommand = pendingToolCommands.get(callId);
-	pendingToolCommands.delete(callId);
-	recordRefusedPackageCheck(
-		refusedPackageChecks,
-		pendingCommand,
-		payload,
-		req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd,
-	);
-	if (tool === ToolNames.Gateway && payload.toolCallId) gatewayFinishes.set(payload.toolCallId, { ...payload, tool });
-	else recordToolFinish(toolStats, { ...payload, tool });
-	if (isSkillActivation(payload.skillActivation)) skillActivations.push(payload.skillActivation);
+	const tool = attempt.pendingCapabilities.get(callId) ?? payload.tool;
+	attempt.pendingCapabilities.delete(callId);
+	const pending = attempt.pendingToolCommands.get(callId);
+	attempt.pendingToolCommands.delete(callId);
+	const checks = attempt.refusedPackageChecks;
+	if (pending && payload.outcome === "blocked" && payload.ruleId === HUB_CONFIRM_RULE_ID && checks.length < 4) {
+		const argv = parseStandaloneExtensionCheckArgv(pending.command);
+		const base = attempt.req.taskWorktree?.path ?? attempt.req.candidateWorktree?.path ?? attempt.lifecycle.cwd;
+		const cwd = pending.cwd ? resolvePath(base, pending.cwd) : base;
+		if (
+			argv &&
+			!relativePathEscapes(relative(base, cwd)) &&
+			!checks.some((e) => e.cwd === cwd && e.argv.join("\0") === argv.join("\0"))
+		) {
+			checks.push({ command: pending.command.trim(), argv, cwd });
+		}
+	}
+	if (tool === ToolNames.Gateway && payload.toolCallId)
+		attempt.gatewayFinishes.set(payload.toolCallId, { ...payload, tool });
+	else recordToolFinish(attempt.toolStats, { ...payload, tool });
+	if (isSkillActivation(payload.skillActivation)) attempt.skillActivations.push(payload.skillActivation);
 	foldToolDecision(
 		payload,
 		tool,
-		safetyDecisionCounts,
-		blockedAttempts,
-		guardBlockedAttempts,
-		permissionRequestedAttempts,
+		attempt.safetyDecisionCounts,
+		attempt.blockedAttempts,
+		attempt.guardBlockedAttempts,
+		attempt.permissionRequestedAttempts,
 	);
 }
 
@@ -278,7 +228,14 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
-			recordPendingToolStart(attempt, event.toolCallId, event.toolName, event.args);
+			const eff = effectiveToolCall(event.toolName, event.args);
+			pendingCapabilities.set(event.toolCallId, eff.toolName);
+			if (eff.toolName === ToolNames.Bash && isRecord(eff.args) && typeof eff.args.command === "string") {
+				attempt.pendingToolCommands.set(event.toolCallId, {
+					command: eff.args.command,
+					...(typeof eff.args.cwd === "string" ? { cwd: eff.args.cwd } : {}),
+				});
+			}
 		}
 		if (event.type === "pancode_steer_received") {
 			acknowledgeSteer(event.payload?.sequence);

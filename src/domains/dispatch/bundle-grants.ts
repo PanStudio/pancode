@@ -30,7 +30,6 @@ import {
 	type MergeCardOutcome,
 	mergeCardCauseNote,
 	type RefusedCheckCardInput,
-	type RefusedCheckCardOutcome,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
@@ -93,9 +92,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			rt.runs.ledger?.update(run.runId, { pid: workerPid, outcomeDetail: null });
 		}
 	};
-	const askWithheldMerge = (run: ActiveRun, input: MergeCardInput): Promise<MergeCardOutcome | null> =>
+	const askWithheldMerge = (run: ActiveRun, input: MergeCardInput) =>
 		runOperatorCard(run, "merge card", true, (deps) => askMergeCard(deps, input));
-	const askRefusedCheck = (run: ActiveRun, input: RefusedCheckCardInput): Promise<RefusedCheckCardOutcome | null> =>
+	const askRefusedCheck = (run: ActiveRun, input: RefusedCheckCardInput) =>
 		runOperatorCard(run, "package check card", false, (deps) => askRefusedCheckCard(deps, input));
 	// `dispatch land`: the agent asks, the operator answers a Land card, and the
 	// host lands the branch with fleet land's checks, so a sandboxed agent never

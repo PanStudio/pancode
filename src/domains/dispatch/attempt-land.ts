@@ -56,6 +56,7 @@ export async function landAttemptWorktree(
 		observedRunEffects,
 		onAccounted,
 		resultValidation,
+		unrunPackageChecks,
 		withheldDetail,
 		withheldVerdict,
 	} = settling;
@@ -186,6 +187,7 @@ export async function landAttemptWorktree(
 								mergeGateInput?.notRunChecks,
 							),
 							...(hostVerification !== undefined ? { hostVerification } : {}),
+							...(unrunPackageChecks.length > 0 ? { unrunPackageChecks } : {}),
 							protectedPaths: previewedProtected,
 						})
 					: null;
