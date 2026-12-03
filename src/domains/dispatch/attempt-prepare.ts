@@ -170,7 +170,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		attempt.trustedFlow = mergeFlowRestrictions(attempt.trustedFlow, carried);
 		try {
 			if (proposal.body.kind === "submit") {
-				return await submitFromSeat(seat, proposal, carried ?? undefined, {
+				return await submitFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, {
 					projectCwd: lifecycle.cwd,
 					...(req.taskWorktree === undefined ? {} : { taskWorktree: req.taskWorktree }),
 					...(req.candidateWorktree === undefined ? {} : { candidateWorktree: req.candidateWorktree }),

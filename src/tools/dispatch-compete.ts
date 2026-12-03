@@ -517,7 +517,7 @@ async function releaseCompeteWorktrees(
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index && worktree.member === winnerAtFinalization.member) continue;
 				try {
-					removeCandidateWorktree(ownership, worktree, true);
+					await removeCandidateWorktree(ownership, worktree, true);
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -743,55 +743,6 @@ function captureCompeteCandidates(input: {
  * apply_winner action routes through plan approval). Losers are always
  * cleaned, including on abort and on any thrown error.
  */
-function openCompeteBoard(input: {
-	base: DispatchRequest;
-	compete: CompeteSettings;
-	autonomy: AutonomyLevel;
-	group: string;
-	teamSize: number;
-	isolation: ContestIsolation;
-	sessionId: string | null | undefined;
-	startedAtMs: number;
-	envelope: DispatchEnvelopeSettings | undefined;
-}): Promise<ContestBoard | null> {
-	const { base, compete, autonomy, group, teamSize, isolation, sessionId, startedAtMs, envelope } = input;
-	const limits =
-		envelope === undefined
-			? undefined
-			: {
-					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
-					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
-					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
-				};
-	return openContestBoard({
-		ledgerId: sessionId ?? base.ownerSessionId ?? group,
-		collectiveRoot: group,
-		teamSize,
-		origin: `compete:${group}`,
-		confirm: autonomy === "yolo" ? "policy" : "operator",
-		...(compete.select !== undefined ? { select: "score" as const } : {}),
-		isolation,
-		candidateCount: compete.candidates,
-		...(limits !== undefined ? { limits } : {}),
-		writes: base.intent?.writeRoots,
-		title: base.task,
-		brief: base.task,
-		plan: base.plan?.hash,
-	});
-}
-
-function resolveCompeteDeadline(
-	startedAtMs: number,
-	timeoutMs: number | undefined,
-	envelope: DispatchEnvelopeSettings | undefined,
-	deadlineAt: number | undefined,
-): { timeoutMs: number | undefined; deadlineAt: number | undefined } {
-	const effectiveMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
-	const effectiveDeadlineAt =
-		effectiveMs === undefined ? deadlineAt : Math.min(startedAtMs + effectiveMs, deadlineAt ?? Number.POSITIVE_INFINITY);
-	return { timeoutMs: effectiveMs, deadlineAt: effectiveDeadlineAt };
-}
-
 export async function runCompete(
 	deps: RegisteredDispatchToolDeps,
 	base: DispatchRequest,
@@ -805,12 +756,13 @@ export async function runCompete(
 	deadlineAt?: number,
 ): Promise<CompeteOutcome> {
 	const startedAtMs = Date.now();
-	const { timeoutMs: effectiveTimeoutMs, deadlineAt: effectiveDeadlineAt } = resolveCompeteDeadline(
-		startedAtMs,
-		timeoutMs,
-		envelope,
-		deadlineAt,
-	);
+	const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMs, envelope);
+	const effectiveDeadlineAt =
+		deadlineAt ?? (effectiveTimeoutMs === undefined ? undefined : startedAtMs + effectiveTimeoutMs);
+	const timeoutStop: CompeteStop = {
+		message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
+		reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
+	};
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {
 		throw new Error(`compete requires a git repository at ${requestedRoot}; scratch worktrees isolate the candidates`);
@@ -828,16 +780,28 @@ export async function runCompete(
 	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	let effectiveIsolation: ContestIsolation = configuredIsolation;
 	const teamSize = compete.team ?? 1;
-	const board = await openCompeteBoard({
-		base,
-		compete,
-		autonomy,
-		group,
+	const contestLimits =
+		envelope === undefined
+			? undefined
+			: {
+					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
+					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
+					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
+				};
+	const board = await openContestBoard({
+		ledgerId: sessionId ?? base.ownerSessionId ?? group,
+		collectiveRoot: group,
 		teamSize,
+		origin: `compete:${group}`,
+		confirm: autonomy === "yolo" ? "policy" : "operator",
+		...(compete.select !== undefined ? { select: "score" as const } : {}),
 		isolation: configuredIsolation,
-		sessionId,
-		startedAtMs,
-		envelope,
+		candidateCount: compete.candidates,
+		...(contestLimits !== undefined ? { limits: contestLimits } : {}),
+		writes: base.intent?.writeRoots,
+		title: base.task,
+		brief: base.task,
+		plan: base.plan?.hash,
 	});
 	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	let ownership: CompeteGroupOwnership | null = null;
@@ -888,12 +852,6 @@ export async function runCompete(
 	// ordinary error result and no winner, without discarding those identities
 	// through the generic exception path after the settlement barrier.
 	const stoppedOutcome = (): CompeteOutcome | null => {
-		if (stop === null && effectiveDeadlineAt !== undefined && Date.now() >= effectiveDeadlineAt) {
-			requestStop({
-				message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
-				reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
-			});
-		}
 		if (stop === null) return null;
 		boardCloseOutcome = "canceled";
 		return {
@@ -948,15 +906,7 @@ export async function runCompete(
 	try {
 		outcome = await (async (): Promise<CompeteOutcome> => {
 			if (effectiveDeadlineAt !== undefined) {
-				const remainingMs = Math.max(0, effectiveDeadlineAt - Date.now());
-				timer = setTimeout(
-					() =>
-						requestStop({
-							message: `compete dispatch timed out after ${effectiveTimeoutMs ?? 0}ms`,
-							reason: { cause: "timeout", detail: `timed out after ${effectiveTimeoutMs ?? 0}ms` },
-						}),
-					remainingMs,
-				);
+				timer = setTimeout(() => requestStop(timeoutStop), Math.max(0, effectiveDeadlineAt - Date.now()));
 			}
 			signal?.addEventListener("abort", onSignalAbort, { once: true });
 			signalListenerInstalled = signal !== undefined;
@@ -1433,7 +1383,7 @@ export async function runApplyWinner(
 	}
 	try {
 		const cleanupOwnership = markCompeteGroupCleanupReady(ownership);
-		cleanupCompeteGroup(cleanupOwnership);
+		await cleanupCompeteGroup(cleanupOwnership);
 	} catch (err) {
 		return {
 			kind: "error",
@@ -1500,10 +1450,8 @@ export function competeResult(
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
 	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
-	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string => {
-		const tag = competeCandidateTag(w.index, w.member);
-		return w.member !== undefined ? `candidate ${tag} (team ${w.index}, member ${w.member})` : `candidate ${tag}`;
-	};
+	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string =>
+		`candidate ${competeCandidateTag(w.index, w.member)}${w.member !== undefined ? ` (team ${w.index}, member ${w.member})` : ""}`;
 	if (outcome.winner?.applied === true) {
 		return {
 			kind: "ok",

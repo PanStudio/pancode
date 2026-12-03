@@ -6,12 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { acpDelegationCapabilities } from "../../src/acp/adapter.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { FlowRestrictionSet } from "../../src/core/flow-restrictions.js";
 import { gitExecFileSync } from "../../src/core/internal-git-run.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import {
 	AgentLedger,
+	hostLedger,
 	memberCapabilities,
+	openPeerCollective,
 	SUBPROCESS_MEMBER_CAPABILITIES,
 	workerPage,
 } from "../../src/domains/agentives/index.js";
@@ -31,6 +34,9 @@ import { FLOW_RESTRICTIONS_DETAIL } from "../../src/tools/registry/verdicts.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { resolveVerifyCall } from "../../src/tools/verify/resolve.js";
 import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
+import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 /**
  * The ledger tool through a worker registry bound to the real worker-side
@@ -705,6 +711,99 @@ describe("ledger tool", () => {
 			strictEqual(submissions[0]?.seen, 5);
 		} finally {
 			await fx.cleanup();
+		}
+	});
+
+	it("mid-run submit is refused when attempt.trustedFlow is restricted even if the worker's carried flow is empty", async () => {
+		const env = await isolatePancodeEnv("pancode-s3b-trusted-flow-");
+		const repo = join(env.dir, "repo");
+		const git = (args: string[]) => gitExecFileSync(["-C", repo, ...args], { encoding: "utf8" }).trim();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.sandbox = "off";
+		settings.fleet.retry.maxRetries = 0;
+		settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+		settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+		settings.fleet.profiles = {};
+		let submitAnswer: unknown = null;
+		const restriction: FlowRestrictionSet = {
+			version: 1,
+			restrictions: [
+				{ ruleId: "secret-data", policyHash: "a".repeat(64), sourceRef: "secret.txt", recipients: ["local"] },
+			],
+		};
+		const context = dispatchStubContext({ settings });
+		const bundle = makeDispatchBundle(context, {
+			spawnWorker: (_spec, options) => {
+				const cwd = options?.cwd;
+				ok(cwd);
+				writeFileSync(join(cwd, "score.txt"), "7\n", "utf8");
+				return {
+					pid: null,
+					promise: Promise.resolve({ exitCode: 0, signal: null }),
+					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+					abort() {},
+					events: (async function* () {
+						// Populate attempt.trustedFlow via worker flow event while spec/carried flow stays empty.
+						yield { type: "pancode_flow_restrictions", payload: { set: restriction } };
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "score.txt" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+						ok(options?.onLedgerPropose);
+						submitAnswer = await options.onLedgerPropose(
+							{ collective: peer.collective, task: peer.tasks[0] as string, body: { kind: "submit" } },
+							undefined,
+						);
+						yield {
+							type: "message_end",
+							message: {
+								role: "assistant",
+								stopReason: "stop",
+								content: JSON.stringify({
+									completion: { state: "done", limitations: [], unverified: [] },
+									mutatedPaths: ["score.txt"],
+									validations: [],
+								}),
+							},
+						};
+					})(),
+				};
+			},
+		});
+		let peer!: Awaited<ReturnType<typeof openPeerCollective>>;
+		await bundle.extension.start();
+		try {
+			gitExecFileSync(["init", "-q", "-b", "main", repo], { encoding: "utf8" });
+			git(["config", "user.name", "Test"]);
+			git(["config", "user.email", "test@example.com"]);
+			writeFileSync(join(repo, "score.txt"), "42\n", "utf8");
+			git(["add", "score.txt"]);
+			git(["commit", "-q", "-m", "base"]);
+
+			peer = await openPeerCollective({
+				ledger: "s3b-trusted-flow",
+				origin: "trusted-flow test",
+				tasks: [{ title: "edit", brief: "a".repeat(64), writes: ["score.txt"] }],
+			});
+			const handle = await bundle.contract.dispatch({
+				agentId: "coder",
+				executionRole: "builder",
+				task: "Edit score.txt.",
+				cwd: repo,
+				worktree: true,
+				apply: "preserve",
+				writeRoots: [join(repo, "score.txt")],
+				ledger: { id: peer.ledger, collective: peer.collective, task: peer.tasks[0] as string },
+			});
+			await handle.finalPromise;
+			deepStrictEqual(submitAnswer, {
+				refusal: "invalid",
+				reason: "mid-run submit is not allowed for a seat with restricted data flow",
+			});
+			const ledger = await hostLedger(peer.ledger);
+			strictEqual(ledger.collective(peer.collective)?.board.submissions.length, 0);
+		} finally {
+			await bundle.extension.stop?.();
+			env.restore();
 		}
 	});
 });

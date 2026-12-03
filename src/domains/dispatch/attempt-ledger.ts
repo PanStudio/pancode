@@ -36,7 +36,7 @@ import type { EffectiveSettings } from "./envelope-stage.js";
 import { runHostVerification } from "./host-verification.js";
 import type { RunResult } from "./types.js";
 import type { WorkerLedgerLink } from "./worker-channel/ledger-pager.js";
-import { captureCommitSnapshotAsync } from "./workspace-checkpoint.js";
+import { captureCommitSnapshot } from "./workspace-checkpoint.js";
 
 /**
  * One attempt's seat on its collective. The seat is assigned before the worker spawns, joined once the run has an
@@ -164,7 +164,7 @@ export function proposeFromSeat(
 	return { id: admitted.entry.id };
 }
 
-export interface MeasureSubmissionSelectOptions {
+interface MeasureSubmissionSelectOptions {
 	root: string;
 	select: DispatchSelectRule;
 	commit: string;
@@ -189,7 +189,7 @@ export async function measureSubmissionSelect(
 	});
 	return {
 		id: select.check.slice(0, 128),
-		status: measured.ok ? "passed" : "failed",
+		status: measured.ok ? "passed" : signal?.aborted ? "skipped" : "failed",
 		metric: select.metric,
 		direction: select.direction,
 		...(measured.ok ? { value: measured.value } : {}),
@@ -197,7 +197,7 @@ export async function measureSubmissionSelect(
 	};
 }
 
-export interface SubmitFromSeatContext {
+interface SubmitFromSeatContext {
 	projectCwd: string;
 	taskWorktree?: DispatchRequest["taskWorktree"];
 	candidateWorktree?: DispatchRequest["candidateWorktree"];
@@ -234,8 +234,7 @@ export async function submitFromSeat(
 	const runId = seat.run ?? seat.attempt;
 	// Capture exposure cursor before snapshotting/measuring so entries posted during measurement cannot count as exposed.
 	const seen = seat.confirmedCursor?.();
-	// Pinning stays in this one call (no ref by default; pass a ref here if snapshot pinning is enabled later).
-	const snapshot = await captureCommitSnapshotAsync(worktree.path, `pancode mid-run submission ${runId}`);
+	const snapshot = await captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
 	const facts = await submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
