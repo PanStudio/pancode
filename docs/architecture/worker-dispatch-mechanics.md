@@ -424,7 +424,7 @@ The policy reasons name the remedy when one exists, such as running one command 
 
 ## Provider HTTP status marker
 
-The native HTTP worker runtime remembers the HTTP status of the last provider response. It reads the status at the fetch boundary that every provider adapter shares, because Pi's SDK adapters report a response hook only for 2xx answers. When the run ends on a provider error and that last status is 400 or higher, the worker writes one plain stderr line before the error text:
+The native HTTP worker runtime remembers the HTTP status of the last provider response. It reads the status at the fetch boundary that every provider adapter shares, because `pi-ai`'s adapters report a response hook only for 2xx answers. When the run ends on a provider error and that last status is 400 or higher, the worker writes one plain stderr line before the error text:
 
 ```text
 [worker] provider answered http 400
