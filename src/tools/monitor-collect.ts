@@ -16,14 +16,13 @@ import {
 import {
 	agentLedgerFlows,
 	type LedgerBoardRef,
-	projectLedgerAssignments,
 	projectReceiptFindings,
 	renderAgentLedgerSection,
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
 import type { AssignmentStatus } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
-import { ANSWER_BUDGET_BYTES } from "../domains/dispatch/handback.js";
+import { ANSWER_BUDGET_BYTES, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { UNVERIFIABLE_RUN_VERIFICATION } from "../domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -32,7 +31,12 @@ import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
 import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/trust-status.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
-import { earlierFailedAttempts, flowRestrictionsOfRuns, recoveredAttemptLines } from "./dispatch-output.js";
+import {
+	earlierFailedAttempts,
+	fitBatchResult,
+	flowRestrictionsOfRuns,
+	recoveredAttemptLines,
+} from "./dispatch-output.js";
 import type { MonitorToolDeps } from "./monitor.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult } from "./tool-spec.js";
@@ -131,6 +135,11 @@ interface CollectRow {
 	assignmentStatus: AssignmentStatus | null;
 	agentId: string;
 	run: RunEnvelope | null;
+}
+
+/** How a row's run ended, or that its ledger row is gone. */
+function rowState(row: CollectRow) {
+	return row.run === null ? "missing" : (row.run.outcome ?? row.run.status);
 }
 
 interface CollectedRunRow extends CollectRow {
@@ -336,8 +345,7 @@ export async function collectRuns(
 		const lines = [
 			`collect pending: ${reasons.join(", ")} for ${scope}`,
 			...rows.map((row) => {
-				const state = row.run === null ? "missing" : (row.run.outcome ?? row.run.status);
-				return `- ${row.assignmentId ?? row.runId} agent=${row.agentId} state=${row.assignmentStatus ?? state}`;
+				return `- ${row.assignmentId ?? row.runId} agent=${row.agentId} state=${row.assignmentStatus ?? rowState(row)}`;
 			}),
 			...(collectiveRef !== null && openProposals.length > 0
 				? ["", ...pendingProposalLines(collectiveRef.collective, openProposals)]
@@ -388,11 +396,8 @@ export async function collectRuns(
 	const board =
 		ledgerBoard === null
 			? null
-			: renderAgentLedgerSection(ledgerBoard, {
-					assignments: projectLedgerAssignments(ledgerRuns, readRun),
-					// Each run's answer is printed with its run, so its findings are not repeated on the board.
-					answered: projectReceiptFindings(ledgerRuns, readRun),
-				});
+			: // Each run's answer is printed with its run, so its findings are not repeated on the board.
+				renderAgentLedgerSection(ledgerBoard, projectReceiptFindings(ledgerRuns, readRun));
 	// The batch is only reported collected when the durable mark actually
 	// persisted; on failure it stays open for a later collect and the result
 	// says so instead of pretending.
@@ -416,19 +421,27 @@ export async function collectRuns(
 				})),
 	);
 	const recoveredCount = new Set(failedAttempts.map((entry) => entry.recoveredBy)).size;
-	const lines = [
+	const head = [
 		`collect complete for ${scope}: total=${rows.length} failed=${failed.length}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
 		// Every run is named up front: per-run detail below can be long, and a
 		// bounded consumer (the turn-control collected block) cuts from the end.
-		`runs: ${rows.map((row) => `${row.runId}=${row.run === null ? "missing" : (row.run.outcome ?? row.run.status)}`).join(" ")}`,
+		`runs: ${rows.map((row) => `${row.runId}=${rowState(row)}`).join(" ")}`,
 		...rows.flatMap((row) =>
 			recoveredAttemptLines(
 				row.runId,
 				failedAttempts.filter((entry) => entry.recoveredBy === row.runId),
 			),
 		),
-		...collectedRows.flatMap((row) => collectRunLine(row, deps.dispatch)),
-		...(board !== null ? ["", board] : []),
+	];
+	// A big batch fits the cap the sync result fits, so each run it cuts still names where its answer is (M3).
+	const blocks = collectedRows.map((row) => ({
+		runId: row.runId,
+		outcome: rowState(row),
+		answered: (row.evidence.run?.delivered?.output?.text ?? "").length > 0,
+		lines: collectRunLine(row, deps.dispatch),
+	}));
+	const lines = [
+		fitBatchResult(head.join("\n"), blocks, BATCH_RESULT_BYTES, board),
 		...(batchId.length > 0 && !collected
 			? ["", "note: the batch record could not be marked collected; it stays open for a later collect."]
 			: []),
@@ -467,7 +480,7 @@ export async function collectRuns(
 							}
 						: {}),
 					agentId: row.agentId,
-					state: row.run === null ? "missing" : (row.run.outcome ?? row.run.status),
+					state: rowState(row),
 					exitCode: row.run?.exitCode ?? null,
 					runIntegrity: row.evidence.integrity,
 					trustStatus: row.evidence.trustStatus,

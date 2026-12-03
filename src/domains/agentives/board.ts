@@ -6,7 +6,7 @@
  *
  * A finding is corroborated when two runs cite the same path, a failed review marks its target disputed, and a live
  * claim names the other seats' live claims its scope overlaps. Under a character budget the oldest contributions go
- * first; the caller's preamble lines (assignments, findings from run records) survive longest.
+ * first; the caller's assignment lines survive longest.
  */
 import { isAbsolute, relative } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -27,9 +27,10 @@ export interface BoardOptions {
 	maxChars?: number;
 	/** Pre-rendered lines the caller owns, one per assignment. */
 	assignments?: ReadonlyArray<string>;
-	/** Pre-rendered findings from run records. */
-	runFindings?: ReadonlyArray<string>;
-	/** `answeredKey(run, claim)` of findings the run record already reports, so the board does not repeat them. */
+	/**
+	 * Set when the reader holds each run's printed answer: how a run ended is left out, and so is a finding post whose
+	 * `answeredKey(run, claim)` is here.
+	 */
 	answered?: ReadonlySet<string>;
 	/**
 	 * The reader's seat (`m2`) or `main`, and every entry it can see, however the board was filtered: the board then
@@ -361,25 +362,22 @@ const SHOWN_KINDS: ReadonlySet<BoardEntry["body"]["kind"]> = new Set([
 	"submission",
 ]);
 
+function shownOnBoard(entry: BoardEntry, answered: ReadonlySet<string> | undefined): boolean {
+	if (!SHOWN_KINDS.has(entry.body.kind)) return false;
+	if (answered === undefined) return true;
+	if (entry.body.kind === "attempt.end") return false;
+	return entry.body.kind !== "finding" || !answered.has(answeredKey(runOf(entry) ?? "", entry.body.claim));
+}
+
 /** Board contributions in the entries, for a caller deciding whether there is a board to show. */
-export function boardContributions(entries: ReadonlyArray<BoardEntry>): number {
-	return entries.filter((entry) => SHOWN_KINDS.has(entry.body.kind)).length;
+export function boardContributions(entries: ReadonlyArray<BoardEntry>, answered?: ReadonlySet<string>): number {
+	return entries.filter((entry) => shownOnBoard(entry, answered)).length;
 }
 
 export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: BoardOptions = {}): string {
 	const ordered = [...entries].sort((left, right) => left.seq - right.seq);
-	const answered = options.answered;
-	let visible = ordered.filter(
-		(entry) =>
-			SHOWN_KINDS.has(entry.body.kind) &&
-			!(
-				answered !== undefined &&
-				entry.body.kind === "finding" &&
-				answered.has(answeredKey(runOf(entry) ?? "", entry.body.claim))
-			),
-	);
+	let visible = ordered.filter((entry) => shownOnBoard(entry, options.answered));
 	const assignments = options.assignments ?? [];
-	const findings = [...(options.runFindings ?? [])];
 	const rosterOrdered =
 		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : undefined;
 	let submissionLine: string | null = null;
@@ -419,17 +417,14 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
 			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
 			...(submissionLine !== null ? [submissionLine] : []),
-			...(findings.length > 0 ? ["Findings (from run record):", ...findings] : []),
 			...(visible.length > 0
 				? [renderGroups(visible, renderContext)]
-				: assignments.length === 0 && findings.length === 0 && submissionLine === null
+				: assignments.length === 0 && submissionLine === null
 					? ["No peer contributions yet."]
 					: []),
 		].join("\n");
-		if (options.maxChars === undefined || text.length <= options.maxChars) return text;
-		if (visible.length > 0) visible = visible.slice(1);
-		else if (findings.length > 0) findings.pop();
 		// Known assignments survive even when they alone exceed the budget.
-		else return text;
+		if (options.maxChars === undefined || text.length <= options.maxChars || visible.length === 0) return text;
+		visible = visible.slice(1);
 	}
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What dispatch adds to the agent ledger's board: the run records' side of it. Assignments and sealed findings come
- * from runs, never from posts, and render above the posts the kernel board shows (`renderLedgerBoard`).
+ * What dispatch adds to the agent ledger's board: the run records' side of it. Assignments come from runs, never
+ * from posts, and render above the posts the kernel board shows (`renderLedgerBoard`).
  *
  * The render never emits a count, a score, or a consensus line. A single-author finding is the one a merged summary
  * drops, and it is exactly the one a hidden-profile task turns on, so an uncorroborated finding is labeled and left
@@ -10,7 +10,7 @@
  */
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type { BoardEntry, BoardOptions, LedgerReader, LedgerSeatRef } from "../agentives/index.js";
+import type { LedgerReader, LedgerSeatRef } from "../agentives/index.js";
 import {
 	answeredKey,
 	boardContributions,
@@ -126,16 +126,6 @@ export function projectReceiptFindings(
 	});
 }
 
-export interface LedgerBoardProjection {
-	assignments?: ReadonlyArray<LedgerAssignment>;
-	receiptFindings?: ReadonlyArray<LedgerReceiptFindings>;
-	/**
-	 * Runs whose answers the reader already holds (a dispatch or collect result prints each run's answer above the
-	 * board): their sealed findings are not repeated, and a finding post restating one of them is left out.
-	 */
-	answered?: ReadonlyArray<LedgerReceiptFindings>;
-}
-
 function assignmentLine(item: LedgerAssignment): string {
 	const scope =
 		item.scopeSource === "none"
@@ -145,53 +135,30 @@ function assignmentLine(item: LedgerAssignment): string {
 	return `${oneLine(item.agentId)} (run ${oneLine(item.runId)}) ${item.outcome ?? item.status}: "${task}"; ${scope}; tool calls ${item.toolCalls ?? "?"}; grounding ${item.grounding ?? "n/a"}`;
 }
 
-function findingLines(item: LedgerReceiptFindings): string[] {
-	return [
-		...item.findings.map(
-			(finding) =>
-				`${oneLine(item.agentId)} run ${oneLine(item.runId)}: ${oneLine(finding.claim)}${finding.path ? ` (${oneLine(finding.path)}${finding.line === undefined ? "" : `:${finding.line}`})` : " [ungrounded lead]"}`,
-		),
-		...item.ungrounded.map(
-			(claim) => `${oneLine(item.agentId)} run ${oneLine(item.runId)}: ${oneLine(claim)} [ungrounded lead]`,
-		),
-	];
-}
-
-function boardOptions(projection: LedgerBoardProjection, maxChars = LEDGER_BOARD_MAX_CHARS): BoardOptions {
-	const answered = new Set(
-		(projection.answered ?? []).flatMap((item) => [
-			...item.findings.map((finding) => answeredKey(item.runId, finding.claim)),
-			...item.ungrounded.map((claim) => answeredKey(item.runId, claim)),
-		]),
-	);
-	return {
-		maxChars,
-		assignments: (projection.assignments ?? []).map(assignmentLine),
-		runFindings: (projection.receiptFindings ?? []).flatMap(findingLines),
-		answered,
-	};
-}
-
-/** The board text for entries a caller already read, with dispatch's own projections folded in. */
-export function renderAgentLedger(
-	entries: ReadonlyArray<BoardEntry>,
-	projection: LedgerBoardProjection & { maxChars?: number } = {},
-): string {
-	return renderLedgerBoard(entries, boardOptions(projection, projection.maxChars));
-}
-
 /**
- * The board as one bounded section for a result the main model reads, headed by its size and watermark. Null when
- * there is nothing on it, so a result with nothing to add is byte-identical to one that never had a ledger. A closed
+ * The peers' own posts as one bounded section for a result the main model reads, headed by its size and watermark.
+ * `answered` is the sealed findings of the runs a dispatch or collect result prints above the board: the section then
+ * leaves out how each run ended and every post restating one of those findings, which that result already says. Null
+ * when nothing is left, so a result with nothing to add is byte-identical to one that never had a ledger. A closed
  * collective keeps its entries, so a late read still renders.
  */
-export function renderAgentLedgerSection(board: LedgerBoardRef, projection: LedgerBoardProjection = {}): string | null {
+export function renderAgentLedgerSection(
+	board: LedgerBoardRef,
+	answered?: ReadonlyArray<LedgerReceiptFindings>,
+): string | null {
 	const { source, entries } = boardEntries(board);
-	const count = boardContributions(entries);
-	if (count === 0 && (projection.assignments?.length ?? 0) === 0 && (projection.receiptFindings?.length ?? 0) === 0)
-		return null;
+	const held = answered && {
+		answered: new Set(
+			answered.flatMap((item) => [
+				...item.findings.map((finding) => answeredKey(item.runId, finding.claim)),
+				...item.ungrounded.map((claim) => answeredKey(item.runId, claim)),
+			]),
+		),
+	};
+	const count = boardContributions(entries, held?.answered);
+	if (count === 0) return null;
 	const head = `agent ledger (${count} ${count === 1 ? "entry" : "entries"}, sequence ${source.entries.at(-1)?.seq ?? 0})`;
-	return `${head}\n${renderLedgerBoard(entries, boardOptions(projection))}`;
+	return `${head}\n${renderLedgerBoard(entries, { maxChars: LEDGER_BOARD_MAX_CHARS, ...held })}`;
 }
 
 /** The flow sets the entries main reads cite, for the caller to carry into main's own flow state. */
@@ -210,5 +177,5 @@ export function agentLedgerFlows(board: LedgerBoardRef): FlowRestrictionSet[] {
 export function renderPeerBoard(ref: LedgerSeatRef, assignments: ReadonlyArray<LedgerAssignment>): string {
 	const newcomer: LedgerReader = { role: "member", collective: ref.collective, member: "m0" };
 	const entries = visibleEntries(readLedgerSource(ref.id), newcomer);
-	return renderLedgerBoard(entries, boardOptions({ assignments }));
+	return renderLedgerBoard(entries, { maxChars: LEDGER_BOARD_MAX_CHARS, assignments: assignments.map(assignmentLine) });
 }

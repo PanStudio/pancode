@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
+import { parseCompletionDeclaration } from "../core/completion.js";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
 import {
 	formatUnrunPackageCheckEntry,
 	unrunPackageCheckCount,
 	unrunPackageChecksOf,
 } from "../core/host-verification.js";
+import { parseJsonObjectPayload } from "../core/json-payload.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -16,7 +18,7 @@ import { resultContractAuthorship } from "../domains/agents/result-contract-buil
 import { reviewFindings } from "../domains/agents/result-contract-gate.js";
 import type { StructuredHelperResult } from "../domains/agents/result-contract-types.js";
 import type { AgentTrait } from "../domains/agents/spec.js";
-import { sealedAnswerBudgetBytes } from "../domains/dispatch/handback.js";
+import { shownAnswerBytes } from "../domains/dispatch/handback.js";
 import { hostCheckBaseNote, hostCheckNotRunNote } from "../domains/dispatch/host-verification-note.js";
 import { landCardClause } from "../domains/dispatch/merge-gate.js";
 import { settleFinishedRun } from "../domains/dispatch/run-settlement.js";
@@ -135,12 +137,9 @@ function taskWorktreeLines(run: FinishedRun): string[] {
 	];
 }
 
-/**
- * The bytes of a run's answer its parent sees in a compact dispatch result, a collect and the run record: the number
- * sealed at dispatch and told to the worker (M3), or a lone run's budget for a run sealed before it was.
- */
+/** The bytes of a run's answer its parent sees in a compact dispatch result and a collect (M3). */
 export function runAnswerBudgetBytes(run: FinishedRun): number {
-	return sealedAnswerBudgetBytes(run.facts.answerBudgetBytes);
+	return shownAnswerBytes(run.facts.answerBudgetBytes);
 }
 
 /** Where the rest of a cut answer is read. */
@@ -578,6 +577,30 @@ export function checksAreReviewJudgments(readOnly: boolean, resultContractSource
 }
 
 /**
+ * The next step after a builder failed with its changes kept in the checkout. The host reruns no attempt that changed
+ * files, so the step is the parent's, and with no line naming it the parent finished each such run by hand: six of
+ * fourteen coder runs in one night, none dispatched again. What remains is the worker's own list when its report
+ * carries one, because the answer excerpt above can end before it; the report is read the way the grader read it, so a
+ * fenced report keeps its list. An assurance failure is a failed or unobserved validation, which the run's detail names.
+ */
+function keptChangeContinuation(run: FinishedRun, answerText: string): string | null {
+	const code = run.facts.outcomeCode;
+	if (code !== "worker_partial_work" && code !== "assurance_compromised") return null;
+	const changed = run.delivered?.checkoutChanges?.changedPaths.length ?? 0;
+	if (changed === 0 || run.delivered?.worktree) return null;
+	const report = parseJsonObjectPayload(answerText);
+	const declared = report.ok ? parseCompletionDeclaration(report.value.completion) : null;
+	const remaining = declared?.ok === true ? (declared.completion.remaining ?? []) : [];
+	const rest =
+		code === "assurance_compromised"
+			? "the check its detail names"
+			: remaining.length > 0
+				? `what remains: ${truncateUtf8(remaining.join("; "), 600, "…")}`
+				: "what its report says remains";
+	return `next step: its ${changed} changed ${changed === 1 ? "path stays" : "paths stay"} in the checkout and the host will not rerun it; dispatch a fresh ${run.facts.agentId} with the original assignment, those paths as already edited, and ${rest}, unless only a check or a one-call edit is left.`;
+}
+
+/**
  * Deterministic framing for text that must not be consumed as results. Every
  * trigger reads settled run facts or machine-written guard diagnostics,
  * never the worker's claims.
@@ -652,7 +675,9 @@ export function workerTextNonEvidenceNotices(
 			"non-evidence: this reconnaissance answer cites no file:line locations; treat its leads as unconfirmed.",
 		);
 	}
-	return notices;
+	// The block ends on the step, after every notice that qualifies the text it continues.
+	const continuation = keptChangeContinuation(run, answerText);
+	return continuation === null ? notices : [...notices, continuation];
 }
 
 /** The producing process's view of a run it just settled: the same facts and result object its run.settled holds. */

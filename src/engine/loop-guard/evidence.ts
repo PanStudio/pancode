@@ -47,9 +47,13 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	 * bash, a slow run) earned, the last result seen, and whether that result
 	 * matched the one before it. A stateful tool such as an extension's
 	 * next_step returns a new answer to the same arguments, which is progress,
-	 * so only identical results count toward a repeat (#445, F-C13).
+	 * so only identical results count toward a repeat (#445, F-C13). A monitor or
+	 * ledger read also keeps when it last answered ok and its wait epochs (307).
 	 */
-	const repeatCredit = new Map<string, { epoch: number; lastResult: string | null; repeatedResult: boolean }>();
+	const repeatCredit = new Map<
+		string,
+		{ epoch: number; lastResult: string | null; repeatedResult: boolean; answeredAt: number | null; waited: number }
+	>();
 	/**
 	 * Per-fingerprint count of successful executions this run, for the evidence
 	 * anchor: when a looped call already returned a result, the block reason
@@ -106,7 +110,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	 * when a bash call ran long; true when the bash call ran long enough to clear
 	 * the stagnation streak too.
 	 */
-	const recordRepeatCredit = (input: MiddlewareHookInput): boolean => {
+	const recordRepeatCredit = (input: MiddlewareHookInput, now: number): boolean => {
 		const tool = input.toolName;
 		if (typeof tool !== "string" || tool.length === 0) return false;
 		const key = repeatCreditKey(input.turnId ?? NO_TURN_BUCKET, tool, input.toolArgs);
@@ -117,17 +121,37 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		const lastResult = typeof outcome === "string" ? outcome : null;
 		const changed =
 			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
+		// Runs and peers change what a monitor or ledger read answers, so it never claims a repeated result (307).
+		const shared = tool === ToolNames.Monitor || (tool === ToolNames.Ledger && input.toolArgs?.action === "read");
 		setBoundedEntry(
 			repeatCredit,
 			key,
 			{
 				epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
 				lastResult,
-				repeatedResult: previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
+				repeatedResult: !shared && previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
+				answeredAt: shared && input.metadata?.resultKind === "ok" ? now : null,
+				waited: previous?.waited ?? 0,
 			},
 			SUCCEEDED_FINGERPRINT_LIMIT,
 		);
 		return ranLong;
+	};
+
+	/**
+	 * The call's repeat credit. A monitor or ledger read that comes
+	 * BASH_REPEAT_CREDIT_MS or more after the identical read last answered ok
+	 * first earns a wait epoch and clears the stagnation streak, as a slow bash
+	 * poll does; the grant consumes the gap, so a rejudge earns no second one.
+	 */
+	const takeRepeatCredit = (turnKey: string, tool: string, args: MiddlewareHookInput["toolArgs"], now: number) => {
+		const credit = repeatCredit.get(repeatCreditKey(turnKey, tool, args));
+		if (credit !== undefined && credit.answeredAt !== null && now - credit.answeredAt >= BASH_REPEAT_CREDIT_MS) {
+			credit.waited += 1;
+			credit.answeredAt = now;
+			stagnationByTurn.delete(turnKey);
+		}
+		return credit;
 	};
 
 	const recordMonitorCollectProgress = (input: MiddlewareHookInput): void => {
@@ -304,8 +328,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		repeatEpoch,
 		collectEpoch: (turnKey: string, args: MiddlewareHookInput["toolArgs"]) =>
 			monitorCollectProgress.get(monitorCollectKey(turnKey, args))?.epoch ?? 0,
-		getRepeatCredit: (turnKey: string, tool: string, args: Readonly<Record<string, unknown>> | undefined) =>
-			repeatCredit.get(repeatCreditKey(turnKey, tool, args)),
+		takeRepeatCredit,
 		priorSuccessCount: (fingerprint: string) => succeededFingerprints.get(fingerprint) ?? 0,
 		priorFailure: (identity: string) => failedResults.get(identity),
 		stagnationEntry: (turnKey: string) => stagnationByTurn.get(turnKey),

@@ -173,6 +173,77 @@ describe("dispatch host validation action", () => {
 		match(output, /validations=claimed:1 grounded:0/);
 	});
 
+	it("names the continuation dispatch only for a builder that failed with its changes kept in the checkout", () => {
+		const block = (
+			outcomeCode: "worker_partial_work" | "assurance_compromised" | null,
+			changedPaths: string[],
+			placement: "checkout" | "worktree" = "checkout",
+		) => {
+			const failure = outcomeCode === null ? {} : { outcome: "failed" as const, outcomeCode, exitCode: 1 };
+			const envelope = {
+				...fixtureEnvelope("run-partial"),
+				...(outcomeCode === null ? {} : { status: "failed" as const, ...failure }),
+			};
+			// Fenced, as the grader accepts it: the remaining list must survive the fence.
+			const text = `\`\`\`json\n${JSON.stringify({
+				mutatedPaths: changedPaths,
+				completion: {
+					state: "partly_done",
+					limitations: [{ what: "tests not updated", why: "out_of_budget" }],
+					unverified: [],
+					remaining: ["Update tests/a.test.ts", "Run typecheck"],
+				},
+			})}\n\`\`\``;
+			const changes =
+				changedPaths.length === 0
+					? {}
+					: placement === "worktree"
+						? {
+								worktree: {
+									path: "/worktree",
+									branch: "pancode/task/run-partial",
+									diffHash: "hash",
+									changedPaths,
+									apply: "preserve" as const,
+									applied: false,
+								},
+							}
+						: { checkoutChanges: { cwd: "/workspace", changedPaths, attribution: "observed-delta" as const } };
+			const receipt = finishRunResult(
+				{
+					...fixtureReceiptDraft(envelope),
+					...failure,
+					output: { state: "final", text, bytes: Buffer.byteLength(text), truncated: false },
+					...changes,
+				},
+				envelope,
+				{
+					terminal: { terminalReason: "completed" },
+					processExitCode: envelope.exitCode,
+					frameType: null,
+					usage: undefined,
+				},
+			).result;
+			const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
+			return formatDispatchOutput("parallel", [{ receipt, summary }], 16_384);
+		};
+		match(
+			block("worker_partial_work", ["src/a.ts", "src/b.ts"]),
+			/next step: its 2 changed paths stay in the checkout and the host will not rerun it; dispatch a fresh coder with the original assignment, those paths as already edited, and what remains: Update tests\/a\.test\.ts; Run typecheck, unless/u,
+		);
+		match(
+			block("assurance_compromised", ["src/a.ts"]),
+			/its 1 changed path stays.*and the check its detail names, unless/u,
+		);
+		for (const output of [
+			block("worker_partial_work", []),
+			block("worker_partial_work", ["src/a.ts"], "worktree"),
+			block(null, ["src/a.ts"]),
+		]) {
+			doesNotMatch(output, /next step:/u);
+		}
+	});
+
 	it("names the declared verifier id instead of guessing a shell command", () => {
 		const run = ungroundedRun("test");
 		match(nextHostValidationAction(run.receipt) ?? "", /run verify\(check="test"\) in the host workspace/);

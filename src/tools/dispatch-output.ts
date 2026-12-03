@@ -347,17 +347,6 @@ export function dispatchBatchSummary(runs: ReadonlyArray<CompletedRun>): {
 	};
 }
 
-/**
- * The settled board, appended after the per-run lines. Its budget is reserved
- * out of the output ceiling rather than taken from it, so the board a topology
- * produced is never the part the truncation drops. A topology with no board
- * passes null and the output is byte-identical to what it was before boards
- * reached the main model at all.
- */
-function withAgentLedgerBoard(body: string, board: string | null): string {
-	return board === null ? body : `${body}\n\n${board}`;
-}
-
 export interface ApprovedExternalReadRoot {
 	root: string;
 	requestId: string;
@@ -628,15 +617,27 @@ export function formatDispatchOutput(
 			],
 		};
 	});
-	if (board === null) return fitRunBlocks(lines.join("\n"), blocks, maxOutputBytes);
-	const runBudget = Math.max(1024, maxOutputBytes - Buffer.byteLength(board, "utf8") - 2);
-	return withAgentLedgerBoard(fitRunBlocks(lines.join("\n"), blocks, runBudget), board);
+	return fitBatchResult(lines.join("\n"), blocks, maxOutputBytes, board);
 }
 
 /** One run's part of a batch result: its rendered lines, heading first, and what its stub needs past the cap. */
 type RunBlock = { runId: string; outcome: string; answered: boolean; lines: ReadonlyArray<string> };
 
 const textBytes = (text: string) => Buffer.byteLength(text, "utf8");
+
+/**
+ * A dispatch or collect result within `maxOutputBytes`. The settled board follows the runs whole: its bytes are
+ * reserved out of the cap, so the board a topology produced is never what the cut drops, and the runs fit the rest.
+ */
+export function fitBatchResult(
+	head: string,
+	blocks: ReadonlyArray<RunBlock>,
+	maxOutputBytes: number,
+	board: string | null,
+): string {
+	if (board === null) return fitRunBlocks(head, blocks, maxOutputBytes);
+	return `${fitRunBlocks(head, blocks, Math.max(1024, maxOutputBytes - textBytes(board) - 2))}\n\n${board}`;
+}
 
 /** Where a cut run is read: its whole answer, or its run record when it sealed no answer `mode="answer"` returns. */
 function cutRunPointer(block: RunBlock): string {

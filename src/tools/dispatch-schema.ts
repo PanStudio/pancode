@@ -10,6 +10,7 @@ import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import { RESULT_SUMMARY_MAX_BYTES_CEILING } from "../domains/agents/result-contract-allowance.js";
 import { WORKER_CONTEXT_SPLICE_TOKENS } from "../domains/context/worker/contract.js";
+import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
 import { StringEnum } from "../engine/ai.js";
 import { TOOL_PROFILE_NAMES } from "./profiles.js";
@@ -653,8 +654,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		timeout_ms: Type.Optional(Type.Number({ description: "Abort the dispatch after this many ms." })),
 		max_output_bytes: Type.Optional(
 			Type.Number({
-				description:
-					'Unset, each run returns a compact form: key facts, trust line and an answer excerpt; monitor(mode="record") shows it up to the sealed answer budget and monitor(mode="answer") returns the whole answer. Set, each run returns its full answer within this many bytes in total (default 20000).',
+				description: `Unset, each run returns a compact form: key facts, trust line and an answer excerpt; monitor(mode="record") shows it up to the sealed answer budget and monitor(mode="answer") returns the whole answer. Set, each run returns its full answer within this many bytes in total (default ${BATCH_RESULT_BYTES}).`,
 			}),
 		),
 		result_summary_max_bytes: Type.Optional(

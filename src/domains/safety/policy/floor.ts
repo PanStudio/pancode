@@ -15,7 +15,7 @@ import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.j
 import type { ClassifierCall } from "../action-classifier.js";
 import { resolveScratchDeleteOperands } from "../action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
-import { pinnedPancodeCommand } from "../command-pins.js";
+import { expandsOnlyParameters, pinnedPancodeCommand } from "../command-pins.js";
 import { SHELL_MOVES } from "../command-readings.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
@@ -261,10 +261,19 @@ function isDangerousProcGlob(normalized: string): boolean {
 	);
 }
 
-/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-` / `-X`). */
-function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
+/**
+ * True when a step only lists names or symlink targets, or prints its own words (never reads file contents, e.g. rejects
+ * `du --files0-from` / `--f` / `--exclude-` / `-X`). A command named by path (`./ls`, `./echo`) is a file that may do
+ * anything.
+ */
+function isSafeListerStep(step: {
+	executable: string;
+	args: ReadonlyArray<string>;
+	commandPath?: string | undefined;
+}): boolean {
+	if (step.commandPath !== undefined) return false;
 	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-|-[^-]*X)/u.test(arg));
-	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
+	return NAME_LISTERS.has(step.executable) || NON_FILE_READERS.has(step.executable) || step.executable === "readlink";
 }
 
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
@@ -278,21 +287,10 @@ function replaceConfigDirVar(text: string, configDir: string, anchored: boolean)
 }
 
 /** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
-const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set([
-	"grep",
-	"cat",
-	"head",
-	"tail",
-	"wc",
-	"stat",
-	"echo",
-	"printf",
-	"true",
-	"false",
-	":",
-]);
+const SAFE_CONFIG_DIR_READERS: ReadonlySet<string> = new Set(["grep", "cat", "head", "tail", "wc", "stat"]);
 
-const NON_FILE_CONFIG_READERS: ReadonlySet<string> = new Set(["echo", "printf", "true", "false", ":"]);
+/** Builtins that print their words or nothing, and read no file or input. */
+const NON_FILE_READERS: ReadonlySet<string> = new Set(["echo", "printf", "true", "false", ":"]);
 
 /**
  * True when a glob pattern carries literal stem characters (so `cred*`, `*cred*`, `c*s.yaml`, `credentials.*` match,
@@ -368,11 +366,10 @@ function unsafeStepInsideConfigDir(
 	isConfigDirTarget: (arg: string) => boolean,
 	isSafeOutsideConfigOperand: (arg: string) => boolean,
 ): boolean {
-	if (/\$\(|`|[<>]\(|</u.test(command)) return true;
+	if (/</u.test(command) || !expandsOnlyParameters(command)) return true;
 	const allowedMoveTarget = (target: string): boolean => isConfigDirTarget(target) || isSafeOutsideConfigOperand(target);
 	for (const rawStep of steps) {
-		let executable = rawStep.executable;
-		let args = rawStep.args;
+		let { executable, args, commandPath } = rawStep;
 		// Unwrap `env [-C DIR ...] [NAME=VAL ...] <cmd> <args...>` so the wrapped command is checked too.
 		while (executable === "env") {
 			let i = 0;
@@ -409,6 +406,7 @@ function unsafeStepInsideConfigDir(
 				break;
 			}
 			executable = path.posix.basename(next);
+			commandPath = next.includes("/") ? next : undefined;
 			args = args.slice(i + 1);
 		}
 		if (executable === "") continue;
@@ -425,10 +423,9 @@ function unsafeStepInsideConfigDir(
 			}
 			continue;
 		}
-		if (isSafeListerStep({ executable, args })) continue;
+		if (isSafeListerStep({ executable, args, commandPath })) continue;
 		if (!SAFE_CONFIG_DIR_READERS.has(executable)) return true;
 		if (args.some((arg) => /[$`]/u.test(arg))) return true;
-		if (NON_FILE_CONFIG_READERS.has(executable)) continue;
 		const operands: string[] = [];
 		let afterEnd = false;
 		let hasExplicitPattern = false;
@@ -588,9 +585,9 @@ function credentialReadHit(
 		if (target.operation === "read" && lands(target.path, false)) return hit(target.path);
 	}
 	if (command === null) return null;
-	// Naming the directory reads the store unless every step only lists names/links (with no command/process substitutions).
+	// Naming the directory reads the store unless every step only lists names/links or prints plain words.
 	const steps = shellCommandSteps(command);
-	const listsOnly = !/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every(isSafeListerStep);
+	const listsOnly = steps.length > 0 && steps.every(isSafeListerStep) && expandsOnlyParameters(command);
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
 	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);

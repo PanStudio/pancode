@@ -14,7 +14,7 @@ import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
-import { sealedAnswerBudgetBytes } from "../domains/dispatch/handback.js";
+import { shownAnswerBytes } from "../domains/dispatch/handback.js";
 import { type DispatchOwnership, dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { isTerminalRunEnvelope, type RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
@@ -518,7 +518,7 @@ function runRecord(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 	const answer = result?.state === "resolved" ? result.value.output : null;
 	// The answer leads as plain text at the budget sealed at dispatch (M3), and the JSON below carries a stand-in
 	// instead of a second, escaped copy (WTF-P 0.8.3 C3).
-	const answerBytes = sealedAnswerBudgetBytes(settled.settled.answerBudgetBytes);
+	const answerBytes = shownAnswerBytes(settled.settled.answerBudgetBytes);
 	const answerSection =
 		answer === null
 			? ""
