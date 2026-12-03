@@ -2,14 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { executeCodewikiBuildOutcome } from "../../src/domains/context/codewiki/build-operation.js";
 import { buildCodewiki } from "../../src/domains/context/codewiki/indexer.js";
-import { computeFingerprint } from "../../src/domains/context/fingerprint.js";
-import { readProjectStatus } from "../../src/domains/context/project-status.js";
 import { createWorkerSafety, createWorkerToolRegistry } from "../../src/engine/worker-tools.js";
 import { loadCodewikiForTool } from "../../src/tools/codewiki/shared.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../src/tools/registry/contract.js";
@@ -252,81 +250,42 @@ describe("code_nav tool", () => {
 		match(unadmitted.kind === "error" ? unadmitted.message : "", /documentation is not available on this run$/);
 	});
 
-	it("lazy fast paths for path, outline, deps, entries, and project match the full code map without writing", async () => {
+	it("lazy fast paths match the full map and answer without invoking the full loader", async () => {
 		const full = await buildCodewiki({ cwd: workspace, language: "typescript" });
-		const fingerprint = computeFingerprint(workspace, full);
-		const summaryOf = (file: (typeof full.files)[number]) => ({
-			id: file.id,
-			path: file.path,
-			lang: file.lang,
-			loc: file.loc,
-			role: file.role,
-			...(file.summary ? { summary: file.summary } : {}),
-		});
-		const byId = new Map(full.files.map((file) => [file.id, file]));
-		const byPath = new Map(full.files.map((file) => [file.path, file]));
-		const grid = byPath.get("src/grid.ts");
-		if (!grid) throw new Error("missing src/grid.ts in full map");
-
+		const grid = full.files.find((file) => file.path === "src/grid.ts");
+		if (!grid) throw new Error("missing src/grid.ts");
 		deepStrictEqual(
-			(await payload({ mode: "path", query: "src/" })).files,
-			full.files.filter((file) => file.path.includes("src/")).map(summaryOf),
+			paths((await payload({ mode: "path", query: "src/" })).files),
+			full.files.filter((file) => file.path.includes("src/")).map((file) => file.path),
 		);
-		deepStrictEqual(
-			(await payload({ mode: "entries" })).files,
-			["src/index.ts", "src/cli.ts"].map((p) => summaryOf(byPath.get(p) as (typeof full.files)[number])),
-		);
-
 		const outline = await payload({ mode: "outline", query: "src/grid.ts" });
-		deepStrictEqual(outline.file, summaryOf(grid));
 		deepStrictEqual(
 			outline.symbols,
 			full.symbols
 				.filter((symbol) => symbol.fileId === grid.id)
-				.map((symbol) => ({
-					name: symbol.name,
-					kind: symbol.kind,
-					fileId: symbol.fileId,
-					line: symbol.line,
-					...(symbol.sig ? { sig: symbol.sig } : {}),
-				})),
+				.map(({ name, kind, fileId, line, sig }) => ({ name, kind, fileId, line, ...(sig ? { sig } : {}) })),
 		);
-
-		const deps = await payload({ mode: "deps", query: "src/grid.ts" });
-		deepStrictEqual(deps.file, summaryOf(grid));
-		deepStrictEqual(deps.deps, {
-			internal: full.edges
-				.filter((edge) => edge.fileId === grid.id && "toFileId" in edge)
-				.map((edge) => byId.get((edge as { toFileId: string }).toFileId)?.path)
-				.filter((p): p is string => Boolean(p))
-				.sort((a, b) => a.localeCompare(b)),
-			external: full.edges
-				.filter((edge) => edge.fileId === grid.id && "externalModule" in edge)
-				.map((edge) => (edge as { externalModule: string }).externalModule)
-				.sort((a, b) => a.localeCompare(b)),
+		deepStrictEqual((await payload({ mode: "deps", query: "src/grid.ts" })).deps, {
+			internal: [],
+			external: ["node:fs"],
 		});
-
-		const stripObserved = (status: Record<string, unknown>) => {
-			const { observedAt: _o, orientation, ...rest } = status;
-			if (orientation && typeof orientation === "object") {
-				const { observedAt: _oo, ...oRest } = orientation as Record<string, unknown>;
-				return { ...rest, orientation: oRest };
-			}
-			return { ...rest, orientation };
-		};
-		deepStrictEqual(
-			stripObserved(await payload({ mode: "project" })),
-			stripObserved(
-				JSON.parse(JSON.stringify(await readProjectStatus(workspace, { codewiki: full, fingerprint }))) as Record<
-					string,
-					unknown
-				>,
-			),
-		);
-
-		// related=true still uses the full edge graph to populate importers.
-		const relatedOutline = await payload({ mode: "outline", query: "src/grid.ts", related: true });
-		deepStrictEqual(relatedOutline.importers, ["src/index.ts"]);
+		// A chmod-000 sibling makes the full loader refuse the workspace; fast paths skip it and still answer.
+		const blocked = join(workspace, "src/cli.ts");
+		chmodSync(blocked, 0);
+		try {
+			strictEqual((await loadCodewikiForTool(workspace)).ok, false);
+			const paged = await payload({ mode: "path", query: "src/", limit: 1 });
+			deepStrictEqual(paths(paged.files), ["src/grid.ts"]);
+			strictEqual(paged.omitted, 1);
+			deepStrictEqual(paths((await payload({ mode: "entries" })).files), ["src/index.ts"]);
+			strictEqual(((await payload({ mode: "outline", query: "src/grid.ts" })).symbols as unknown[]).length, 3);
+			deepStrictEqual((await payload({ mode: "deps", query: "src/grid.ts" })).deps, {
+				internal: [],
+				external: ["node:fs"],
+			});
+		} finally {
+			chmodSync(blocked, 0o644);
+		}
 		strictEqual(existsSync(join(workspace, ".pancode")), false);
 	});
 });

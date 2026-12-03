@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { classifyCHeaderLanguage, isAmbiguousHeaderPath } from "../../../core/c-header-language.js";
 import { sha256Hex } from "../../../core/hash.js";
@@ -18,10 +18,8 @@ import {
 	CODEWIKI_VERSION,
 	type Codewiki,
 	type CodewikiEdge,
-	type CodewikiExternalEdge,
 	type CodewikiFile,
 	type CodewikiFileRole,
-	type CodewikiInternalEdge,
 	type CodewikiLanguage,
 	type CodewikiReadFile,
 	type CodewikiSymbol,
@@ -977,6 +975,23 @@ function importsParentModule(imports: ReadonlyArray<string>, specifier: string):
 	return prefix !== specifier && imports.includes(/^\.+$/.test(prefix) ? prefix : prefix.slice(0, -1));
 }
 
+function resolveFileSpecifiers(
+	file: Pick<CodewikiFile, "path" | "lang" | "imports">,
+	pathToTarget: ReadonlyMap<string, string>,
+	resolver: ReturnType<typeof createImportResolver>,
+): { internal: string[]; external: string[] } {
+	const internal = new Set<string>();
+	const external = new Set<string>();
+	for (const specifier of file.imports) {
+		const target = resolver.resolve(file.path, specifier, pathToTarget);
+		// `from pkg import name` lists pkg and pkg.name; a name that is no submodule is a symbol of pkg, not a module.
+		if (!target && file.lang === "python" && importsParentModule(file.imports, specifier)) continue;
+		if (target) internal.add(target);
+		else external.add(specifier);
+	}
+	return { internal: [...internal].sort(compareStrings), external: [...external].sort(compareStrings) };
+}
+
 async function buildEdges(
 	cwd: string,
 	files: ReadonlyArray<CodewikiFile>,
@@ -985,21 +1000,11 @@ async function buildEdges(
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
 	const resolver = createImportResolver(cwd);
 	const edges: CodewikiEdge[] = [];
-	const seen = new Set<string>();
 	for (const file of files) {
-		for (const specifier of file.imports) {
-			await slicer.tick();
-			const target = resolver.resolve(file.path, specifier, pathToId);
-			// `from pkg import name` lists pkg and pkg.name; a name that is no submodule is a symbol of pkg, not a module.
-			if (!target && file.lang === "python" && importsParentModule(file.imports, specifier)) continue;
-			const edge = target
-				? ({ fileId: file.id, toFileId: target } satisfies CodewikiInternalEdge)
-				: ({ fileId: file.id, externalModule: specifier } satisfies CodewikiExternalEdge);
-			const key = "toFileId" in edge ? `${edge.fileId}\0${edge.toFileId}` : `${edge.fileId}\0${edge.externalModule}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			edges.push(edge);
-		}
+		await slicer.tick();
+		const { internal, external } = resolveFileSpecifiers(file, pathToId, resolver);
+		for (const toFileId of internal) edges.push({ fileId: file.id, toFileId });
+		for (const externalModule of external) edges.push({ fileId: file.id, externalModule });
 	}
 	return edges.sort(compareEdges);
 }
@@ -1070,8 +1075,19 @@ async function buildFromPaths(
 	return codewikiFromBuiltFiles(cwd, language, builtFiles, slicer);
 }
 
+function isReadablePath(path: string): boolean {
+	try {
+		accessSync(path, constants.R_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function listIndexedPaths(cwd: string): Promise<string[]> {
-	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS)).filter(isIndexablePath).sort(compareStrings);
+	return (await enumerateWorkspaceFilesAsync(cwd, EXCLUDED_DIRS))
+		.filter((relPath) => isIndexablePath(relPath) && isReadablePath(join(cwd, relPath)))
+		.sort(compareStrings);
 }
 
 /** Build one file's summary metadata without loading tree-sitter. */
@@ -1102,16 +1118,7 @@ export function resolveSingleFileDeps(
 	indexedPaths: ReadonlyArray<string>,
 ): { internal: string[]; external: string[] } {
 	const pathToPath = new Map(indexedPaths.map((path) => [path, path] as const));
-	const resolver = createImportResolver(cwd);
-	const internal = new Set<string>();
-	const external = new Set<string>();
-	for (const specifier of file.imports) {
-		const target = resolver.resolve(file.path, specifier, pathToPath);
-		if (!target && file.lang === "python" && importsParentModule(file.imports, specifier)) continue;
-		if (target) internal.add(target);
-		else external.add(specifier);
-	}
-	return { internal: [...internal].sort(compareStrings), external: [...external].sort(compareStrings) };
+	return resolveFileSpecifiers(file, pathToPath, createImportResolver(cwd));
 }
 
 export async function buildCodewiki(input: BuildCodewikiInput, options: CodewikiBuildOptions = {}): Promise<Codewiki> {

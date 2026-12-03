@@ -16,12 +16,7 @@ import {
 	summarizeIndexedFile,
 } from "../../domains/context/codewiki/indexer.js";
 import { languageForPath } from "../../domains/context/codewiki/paths.js";
-import {
-	CODEWIKI_VERSION,
-	type Codewiki,
-	type CodewikiFile,
-	type CodewikiSymbol,
-} from "../../domains/context/codewiki/schema.js";
+import type { Codewiki, CodewikiFile, CodewikiSymbol } from "../../domains/context/codewiki/schema.js";
 import { computeFingerprint } from "../../domains/context/fingerprint.js";
 import { readWikiPage } from "../../domains/context/wiki/frontmatter.js";
 import { listWikiPages } from "../../domains/context/wiki/layout.js";
@@ -605,6 +600,14 @@ function formatDeps(
 	});
 }
 
+function pathRole(
+	path: string,
+	singleSource: boolean,
+): { lang: CodewikiFile["lang"]; role: CodewikiFile["role"] } | undefined {
+	const lang = languageForPath(path);
+	return lang ? { lang, role: roleFor(path, lang, singleSource) } : undefined;
+}
+
 const isSingleSource = (paths: readonly string[]): boolean =>
 	paths.filter((path) => languageForPath(path) !== "config").length === 1;
 
@@ -636,11 +639,10 @@ async function runWorkspaceProjectLazy(cwd: string): Promise<NavPayload> {
 		const fingerprint = computeFingerprint(cwd, null);
 		const singleSource = isSingleSource(paths);
 		const files = paths.flatMap((path) => {
-			const lang = languageForPath(path);
-			return lang ? [{ id: "", path, lang, loc: 0, role: roleFor(path, lang, singleSource), hash: "", imports: [] }] : [];
+			const info = pathRole(path, singleSource);
+			return info ? [{ path, ...info }] : [];
 		});
-		const codewiki: Codewiki = { version: CODEWIKI_VERSION, language: "unknown", files, symbols: [], edges: [] };
-		return { payload: await readProjectStatus(cwd, { codewiki, fingerprint }), shownCount: 1, totalCount: 1 };
+		return { payload: await readProjectStatus(cwd, { codewiki: { files }, fingerprint }), shownCount: 1, totalCount: 1 };
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		const codemapError = `codemap unavailable. run /context refresh to rebuild it. ${msg}`;
@@ -1098,11 +1100,16 @@ export const codeNavTool: ToolSpec = {
 				if (mode === "entries") {
 					const paths = await listIndexedPaths(cwd);
 					const singleSource = isSingleSource(paths);
-					const roleOf = (path: string) => {
-						const lang = languageForPath(path);
-						return lang ? { lang, role: roleFor(path, lang, singleSource) } : undefined;
-					};
-					return close(await runEntries(paths, roleOf, lazyFileLookup(cwd, singleSource), limit, null, fit));
+					return close(
+						await runEntries(
+							paths,
+							(path) => pathRole(path, singleSource),
+							lazyFileLookup(cwd, singleSource),
+							limit,
+							null,
+							fit,
+						),
+					);
 				}
 				if (mode === "outline" && !related) {
 					if (query.length === 0) return { kind: "error", message: "code_nav: mode=outline requires query path" };
