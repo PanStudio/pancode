@@ -679,7 +679,7 @@ describe("read windowed reader", () => {
 	});
 
 	it("reserves a whole-file read by its size and a range by 256 bytes a line, not the per-call cap (C-17)", async () => {
-		configureGuardrails({ readMaxBytes: 16384, observationTurnBudgetBytes: 32768 });
+		configureGuardrails({ readMaxBytes: 16384, observationTurnBudgetBytes: 49152 });
 		const small = ["a", "b", "c", "d", "e"].map((name) => join(scratch.dir, `${name}.small.txt`));
 		for (const path of small) writeFileSync(path, Array.from({ length: 16 }, (_, i) => fixedLine(i + 1, 64)).join(""));
 		const whole = await Promise.all(
