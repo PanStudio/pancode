@@ -33,7 +33,7 @@ import {
 	startSession,
 	startSessionAsync,
 } from "./manager.js";
-import { forkFromState, forkSessionAtRest } from "./tree/fork.js";
+import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
 import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
 import { buildEntryPreviews } from "./tree/preview.js";
@@ -62,20 +62,10 @@ function hashOf(meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash
 	}
 }
 
-/**
- * The leaf to resume onto: the persisted `/tree` pin when it still names a
- * real turn in this session's tree, otherwise the inferred newest-node leaf.
- * A pin surviving here is what makes a `/tree` switch made without a
- * follow-up message survive quit + resume instead of silently reverting to
- * the abandoned tip (issue #94).
- */
-function resolveLeafOnOpen(resumed: {
-	state: SessionManagerState;
-	nodes: ReadonlyArray<TreeInputNode>;
-}): string | null {
-	const pinned = resumed.state.meta.pinnedLeafTurnId;
-	if (pinned && resumed.nodes.some((node) => node.id === pinned)) return pinned;
-	return computeLeafId(resumed.nodes);
+/** A `/tree` switch without a follow-up message survives quit + resume while its pin still names a turn (#94). */
+function persistedLeafId(meta: SessionMeta, nodes: ReadonlyArray<TreeInputNode>): string | null {
+	const pinned = meta.pinnedLeafTurnId;
+	return pinned && nodes.some((node) => node.id === pinned) ? pinned : computeLeafId(nodes);
 }
 
 /**
@@ -149,10 +139,6 @@ function snapshotForSession(
 		// preview by its kind.
 		reparented.clear();
 	}
-	const persistedLeaf =
-		bundle.meta.pinnedLeafTurnId && bundle.nodes.some((node) => node.id === bundle.meta.pinnedLeafTurnId)
-			? bundle.meta.pinnedLeafTurnId
-			: computeLeafId(bundle.nodes);
 	return buildTreeSnapshot({
 		meta,
 		nodes: [
@@ -167,7 +153,7 @@ function snapshotForSession(
 		// The leaf is the next append point, so it is computed over turn nodes
 		// only: a structural node marks a moment in the timeline, never a place
 		// the session continues from.
-		leafId: currentMeta?.id === sessionId ? currentTurnId : persistedLeaf,
+		leafId: currentMeta?.id === sessionId ? currentTurnId : persistedLeafId(bundle.meta, bundle.nodes),
 	});
 }
 
@@ -318,18 +304,30 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		}
 	}
 
+	function applyPendingName(): void {
+		if (pendingName === null) return;
+		const name = pendingName;
+		pendingName = null;
+		contract.setName(name);
+	}
+
 	function finishCreate(next: SessionManagerState, cwd: string, needsProbe: boolean): SessionMeta {
 		state = next;
 		binding = null;
 		currentTurnId = null;
 		flushPackActivities();
-		if (pendingName !== null) {
-			const name = pendingName;
-			pendingName = null;
-			contract.setName(name);
-		}
+		applyPendingName();
 		emitCreated(next.meta);
 		if (needsProbe) scheduleWorkspaceProbe(next, cwd);
+		return next.meta;
+	}
+
+	function finishFork({ next, nodes }: ForkResult): SessionMeta {
+		state = next;
+		binding = null;
+		currentTurnId = computeLeafId(nodes);
+		// Open the child's telemetry scope after its seeded session.forked record (#434, A9).
+		emitCreated(next.meta);
 		return next.meta;
 	}
 
@@ -340,27 +338,23 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		// background close: resumeSessionState can throw (unsupported format version,
 		// unreadable entries, missing files), and a failed open must leave any prior
 		// session and any in-flight close sealing `sessionId` intact.
-		const resumed = resumeSessionState(sessionId);
+		const { state: next, nodes } = resumeSessionState(sessionId);
 		closingWriters.get(sessionId)?.fence();
-		const leafTurnId = resolveLeafOnOpen(resumed);
+		const leafTurnId = persistedLeafId(next.meta, nodes);
 		const prior = parkCurrent(via === "resume" ? "resume_other" : "switch_branch");
 		if (prior) closeInBackground(prior);
 		context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
-		state = resumed.state;
+		state = next;
 		binding = null;
 		currentTurnId = leafTurnId;
-		if (via === "resume" && pendingName !== null) {
-			const name = pendingName;
-			pendingName = null;
-			contract.setName(name);
-		}
+		if (via === "resume") applyPendingName();
 		context.bus.emit("session.reattached", {
-			sessionId: resumed.state.meta.id,
+			sessionId: next.meta.id,
 			via,
 			at: Date.now(),
-			...hashOf(resumed.state.meta),
+			...hashOf(next.meta),
 		});
-		return resumed.state.meta;
+		return next.meta;
 	}
 
 	const contract: SessionContract = {
@@ -411,7 +405,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// A fresh append moves the leaf past whatever /tree pinned earlier
 			// (or this append could not have been made: see the invariant above),
 			// so the persisted pin is stale and must not outlive it. Once cleared,
-			// resolveLeafOnOpen's timestamp inference is trustworthy again.
+			// timestamp inference is trustworthy again.
 			if (state.meta.pinnedLeafTurnId !== undefined && state.meta.pinnedLeafTurnId !== null) {
 				state.meta.pinnedLeafTurnId = null;
 				persistSessionMeta(state);
@@ -461,49 +455,32 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			assertNotCreating("fork");
 			if (!state) throw new Error("session.fork: no current session to fork from");
 			const prior = state;
-			// forkFromState reads and validates the parent's own ancestry chain
-			// and can throw (unknown or broken parent turn) before it ever creates
-			// the child session; it closes `prior.writer` itself, and only once the
-			// child is known good (see tree/fork.ts). Do not null `state` until
-			// forkFromState returns, for the same reason as resume() above.
-			// The park goes out from inside forkFromState, after the child is known
-			// good and before it closes the parent: park listeners append to the
-			// parent's ledger (System One's pending rows) and a closed writer refuses
-			// them, which is what dropped those rows on a fork.
+			// Keep the parent current if ancestry validation fails. Once the child is known good, beforeClose lets
+			// park listeners append their pending rows to the parent's ledger while its writer is still open.
 			// A child of a session continued elsewhere records the directory it ran in.
 			const cwd = input?.cwd ?? binding?.cwd;
-			const { next, nodes } = forkFromState({
+			const child = forkFromState({
 				from: prior,
 				parentTurnId,
 				...(cwd !== undefined ? { cwd } : {}),
 				beforeClose: () => emitPark(prior.meta.id, "fork", prior.meta),
 				closeParent: closeInBackground,
 			});
-			state = next;
-			binding = null;
-			currentTurnId = computeLeafId(nodes);
-			// The child opens its own telemetry scope after the seeded session.forked record, so its settings changes
-			// and its close at exit are journaled like any created session's (#434, A9).
-			emitCreated(next.meta);
-			return next.meta;
+			return finishFork(child);
 		},
 		forkFrom(sessionId, input) {
 			assertNotCreating("forkFrom");
 			// The parent is read from its file and never written; it may be open elsewhere (SPEC L3, 6.7).
 			// A pending `run --name` is part of the fork's creation, so a named fork never exists unnamed.
 			const name = input?.name ?? pendingName ?? undefined;
-			const { next, nodes } = forkSessionAtRest(sessionId, {
+			const child = forkSessionAtRest(sessionId, {
 				...(input?.atTurnId !== undefined ? { atTurnId: input.atTurnId } : {}),
 				...(name !== undefined ? { name } : {}),
 			});
 			pendingName = null;
 			const prior = parkCurrent("fork");
 			if (prior) closeInBackground(prior);
-			state = next;
-			binding = null;
-			currentTurnId = computeLeafId(nodes);
-			emitCreated(next.meta);
-			return next.meta;
+			return finishFork(child);
 		},
 		nameSession(name) {
 			if (state) contract.setName(name);
