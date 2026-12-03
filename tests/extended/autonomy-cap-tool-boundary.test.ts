@@ -17,6 +17,7 @@ import {
 	type RuntimeDescriptor,
 } from "../../src/domains/providers/index.js";
 import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
+import { BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
@@ -281,6 +282,8 @@ it("a headless yolo run whose turn budget rolls at the tool boundary exits 0 on 
 		) as { text?: string; redirect?: true } | undefined;
 		ok(closing?.text?.includes("Turn budget rolled"), JSON.stringify(closing));
 		strictEqual(closing?.redirect, true);
+		const rolledEnd = events.find((event) => event.type === "agent_end") as { pancodeAbortReason?: string } | undefined;
+		strictEqual(rolledEnd?.pancodeAbortReason, BUDGET_ROLL_REASON);
 		// The roll's stop is the guard's, landed between calls: no stage of the rolled turn's last call was cut (C-10).
 		const { turns } = await f.journal();
 		deepStrictEqual(

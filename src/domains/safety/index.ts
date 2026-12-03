@@ -3,6 +3,7 @@
 export {
 	AUTONOMOUS_CAP_REASON,
 	type AutonomyBoundaryAbortReason,
+	BUDGET_ROLL_REASON,
 	EXPLORATION_STALLED_REASON,
 } from "./autonomy-window.js";
 export type { SafetyContract, SafetyDecision } from "./contract.js";

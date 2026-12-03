@@ -11,6 +11,7 @@ import { rememberMessageCalls } from "../../src/core/message-accounting.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import type { MiddlewareToolChoiceControl } from "../../src/domains/middleware/index.js";
 import type { ProvidersContract } from "../../src/domains/providers/index.js";
+import { BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
@@ -1679,4 +1680,35 @@ test("ansiLinesToHtml converts http/https OSC 8 hyperlinks to escaped anchors an
 			'<div class="ansi-line">unsafe js ctl mail file</div>',
 		].join("\n"),
 	);
+});
+
+test("rolled-over turn receipt renders Rolled over at turn budget live and on replay instead of Done (286)", () => {
+	const assistantMsg = {
+		role: "assistant" as const,
+		content: [{ type: "text" as const, text: "continuing work" }],
+		stopReason: "stop" as const,
+		usage,
+		timestamp: 1,
+	};
+	const live = createChatPanel();
+	live.applyEvent({ type: "agent_start" });
+	live.applyEvent({ type: "message_end", message: assistantMsg as never });
+	live.applyEvent({
+		type: "agent_end",
+		messages: [assistantMsg as never],
+		pancodeAbortReason: BUDGET_ROLL_REASON,
+	} as never);
+	const liveRendered = live.render(120).map(stripTerminalSequences).join("\n");
+	assert.match(liveRendered, /Rolled over at turn budget/u);
+	assert.doesNotMatch(liveRendered, /✓ Done/u);
+
+	const replayed = replay([
+		{ role: "user", payload: { role: "user", content: "continue", timestamp: 0 } },
+		{
+			role: "assistant",
+			payload: { ...assistantMsg, pancodeAbortReason: BUDGET_ROLL_REASON },
+		},
+	]);
+	assert.match(replayed, /Rolled over at turn budget/u);
+	assert.doesNotMatch(replayed, /✓ Done/u);
 });
