@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "5da55d0c36541a7d3cc042883ce2a592ddf9ec9890e20e1b5beb64c63b056804",
+		"sha256": "7fe37bbfdd3b565b9dee7a612523a6304161b5907d424554574342804545a335",
 		"rows": 52,
 		"revoked": 0
 	},
@@ -10,7 +10,7 @@
 			"kind": "extension",
 			"name": "arena",
 			"publisher": "pancode",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
 			"category": null,
 			"tier": "core",
@@ -18,7 +18,7 @@
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "c9867603209969e34392d7b02a05e2811f568483d54bd91764cf637c4a647169",
+			"sha256": "d4c84d9fa06622d7ab25f61fc3ba1e23907404405808b6c4ba663ae09c4007db",
 			"install": "pancode hub install extension:arena"
 		},
 		{
@@ -55,7 +55,7 @@
 			"kind": "extension",
 			"name": "music",
 			"publisher": "pancode",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"description": "Focus radio in a dock pane below PanCode, played by cliamp.",
 			"category": null,
 			"tier": "core",
@@ -63,7 +63,7 @@
 			"source": {
 				"path": "hub/packs/extensions/music"
 			},
-			"sha256": "f33db1ec241fe3f3c4b3b85a33ffd2b61931176bbc064a5e6a90b82cc155829c",
+			"sha256": "d13e3b4c38f6434fc4b596a27421c17402aec9689c02c888b7fa6264ef632a23",
 			"install": "pancode hub install extension:music"
 		},
 		{
@@ -87,7 +87,7 @@
 			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
-			"version": "0.1.8",
+			"version": "0.1.9",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
 			"category": null,
 			"tier": "core",
@@ -95,7 +95,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "c389fa717779a91fee3d1fa5661eab20606eb22ffa96324039614733408654df",
+			"sha256": "97dc5e7c2c3d74e2abe7ba3d88b5eb4a526a59aa456430f99c66e56e629aa5bf",
 			"install": "pancode hub install extension:research"
 		},
 		{
@@ -181,7 +181,7 @@
 			"kind": "plugin",
 			"name": "literature",
 			"publisher": "pancode",
-			"version": "0.3.4",
+			"version": "0.3.5",
 			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
 			"category": null,
 			"tier": "core",
@@ -192,7 +192,7 @@
 			"requires": [
 				"skill:arxiv-literature"
 			],
-			"sha256": "8ab20d6b6ee9a8abaeab3b09c551a32843d6328ddca082e1168468332ff093a2",
+			"sha256": "40a5e9ebf9a944ce4f09de6f182c54e5e18d3b694b14f88968e55aac51ad7c7d",
 			"install": "pancode hub install plugin:literature"
 		},
 		{
@@ -520,7 +520,7 @@
 			"kind": "skill",
 			"name": "pancode-dev",
 			"publisher": "pancode",
-			"version": "0.7.7",
+			"version": "0.7.8",
 			"description": "Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation.",
 			"category": "meta",
 			"tier": "core",
@@ -528,7 +528,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "2a4a371181b22ac2e8630964f2f951f242e8837db84c2b02b26a075bbd1c974a",
+			"sha256": "a867f72163883807eccf64132614ab1e287da5010006c53e060e86f0b9b0cdf9",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
