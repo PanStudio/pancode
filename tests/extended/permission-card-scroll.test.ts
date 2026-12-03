@@ -134,7 +134,36 @@ test("arrows and pages reach the card's scroll while it owns the keys, and the f
 	doesNotMatch(permissionOverlayHint(100, "none", "open", false), /scroll/u);
 });
 
-test("tiny dock budgets fit mutation preview and exact invocation without overflow and reach every line", () => {
+function assertBoundedInspect(
+	label: string,
+	body: ReturnType<typeof createPermissionOverlayBody>,
+	width: number,
+	rowBudget: number,
+	expected: ReadonlyArray<string>,
+	pinned?: string,
+): void {
+	const frame = new PancodeOverlayFrame(body, "Permission required", undefined, PERMISSION_OVERLAY_WIDTH);
+	const seen: string[] = [];
+	let lastText = "";
+	for (let step = 0; step < 30; step++) {
+		body.setBodyRows(rowBudget);
+		const direct = plain(body.render(width));
+		ok(direct.length <= rowBudget, `${label} direct: ${direct.length} > ${rowBudget}`);
+		const dock = plain(frame.renderDockBody(width, rowBudget));
+		ok(dock.length <= rowBudget, `${label} dock: ${dock.length} > ${rowBudget}`);
+		lastText = dock.join("\n");
+		doesNotMatch(lastText, /more rows/u, `${label} overflowed`);
+		match(lastText, /↑↓/u, `${label} step ${step}: missing scroll position cue`);
+		if (pinned !== undefined) ok(lastText.includes(pinned), `${label} step ${step}: lost pinned "${pinned}"`);
+		seen.push(...dock);
+		body.scrollInspect(1);
+	}
+	const joined = seen.join("\n");
+	for (const text of expected) ok(joined.includes(text), `${label} missed "${text}"`);
+	if (pinned !== undefined) ok(lastText.includes(pinned), `${label} at end: lost pinned "${pinned}"`);
+}
+
+test("tiny dock budgets fit mutation preview and exact invocation without overflow and keep the verdict pinned", () => {
 	const mutationFacts = { kind: "edit" as const, bytes: 128, replacements: 1, digest: "1234567890abcdef" };
 	const mutationView: ApprovalRequestView = {
 		requestId: "req-tiny-mutation",
@@ -178,62 +207,35 @@ test("tiny dock budgets fit mutation preview and exact invocation without overfl
 		origin: { kind: "main" },
 		reason: "bash blocked: execute",
 		target: commandLines.join(" && "),
+		consequence: ["modifies build artifacts outside tmp", "restarts the local daemon"],
 	};
 
 	for (const columns of [80, 120]) {
 		const width = Math.min(PERMISSION_OVERLAY_WIDTH, columns) - 4;
 		for (const rowBudget of [6, 4, 3]) {
-			// Mutation preview with neutralized + tabsExpanded tail note
 			const mutationBody = createPermissionOverlayBody(mutationView, () => preview);
 			mutationBody.toggleInspect();
-			const mutationFrame = new PancodeOverlayFrame(
+			assertBoundedInspect(
+				`mutation ${columns}c/${rowBudget}r`,
 				mutationBody,
-				"Permission required",
-				undefined,
-				PERMISSION_OVERLAY_WIDTH,
-			);
-			const mutationSeen: string[] = [];
-			for (let step = 0; step < 30; step++) {
-				mutationBody.setBodyRows(rowBudget);
-				const direct = plain(mutationBody.render(width));
-				ok(direct.length <= rowBudget, `mutation ${columns}c/${rowBudget}r direct: ${direct.length} > ${rowBudget}`);
-				const dock = plain(mutationFrame.renderDockBody(width, rowBudget));
-				ok(dock.length <= rowBudget, `mutation ${columns}c/${rowBudget}r dock: ${dock.length} > ${rowBudget}`);
-				doesNotMatch(dock.join("\n"), /more rows/u, `mutation ${columns}c/${rowBudget}r overflowed`);
-				mutationSeen.push(...dock);
-				mutationBody.scrollInspect(1);
-			}
-			const mutationJoined = mutationSeen.join("\n");
-			for (const line of previewLines) {
-				ok(mutationJoined.includes(line.trim()), `mutation ${columns}c/${rowBudget}r missed "${line}"`);
-			}
-			ok(
-				mutationJoined.includes("tabs shown as spaces"),
-				`mutation ${columns}c/${rowBudget}r missed neutralized/tabs tail note`,
+				width,
+				rowBudget,
+				[...previewLines.map((line) => line.trim()), "Rendered safely:"],
+				rowBudget >= 4 ? "Panos wants to edit a file" : undefined,
 			);
 
-			// Exact invocation on bash call
 			const bashBody = createPermissionOverlayBody(bashView, undefined, () => ({
 				command: commandLines.join("\n"),
 			}));
 			bashBody.toggleInspect();
-			const bashFrame = new PancodeOverlayFrame(bashBody, "Permission required", undefined, PERMISSION_OVERLAY_WIDTH);
-			const bashSeen: string[] = [];
-			for (let step = 0; step < 30; step++) {
-				bashBody.setBodyRows(rowBudget);
-				const direct = plain(bashBody.render(width));
-				ok(direct.length <= rowBudget, `bash ${columns}c/${rowBudget}r direct: ${direct.length} > ${rowBudget}`);
-				const dock = plain(bashFrame.renderDockBody(width, rowBudget));
-				ok(dock.length <= rowBudget, `bash ${columns}c/${rowBudget}r dock: ${dock.length} > ${rowBudget}`);
-				doesNotMatch(dock.join("\n"), /more rows/u, `bash ${columns}c/${rowBudget}r overflowed`);
-				bashSeen.push(...dock);
-				bashBody.scrollInspect(1);
-			}
-			const bashJoined = bashSeen.join("\n");
-			for (const line of commandLines) {
-				ok(bashJoined.includes(line), `bash ${columns}c/${rowBudget}r missed "${line}"`);
-			}
-			ok(bashJoined.includes("Exact invocation"), `bash ${columns}c/${rowBudget}r missed invocation header`);
+			assertBoundedInspect(
+				`bash ${columns}c/${rowBudget}r`,
+				bashBody,
+				width,
+				rowBudget,
+				[...commandLines, "Exact invocation", ...(bashView.consequence ?? [])],
+				rowBudget >= 4 ? "Panos wants to run a command." : undefined,
+			);
 		}
 	}
 });

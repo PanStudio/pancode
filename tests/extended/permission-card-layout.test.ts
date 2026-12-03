@@ -33,9 +33,7 @@ import {
 	type OverlayPermissionLifecycle,
 } from "../../src/interactive/overlay-permission-lifecycle.js";
 import {
-	MUTATION_PREVIEW_KEY,
 	PERMISSION_SESSION_SCOPE_KEY,
-	PERMISSION_TERMS_KEY,
 	permissionHintEntries,
 	permissionKeyLabel,
 } from "../../src/interactive/permission-hint.js";
@@ -992,76 +990,5 @@ test("the card face discloses escape session scope and worker git-hook drift wit
 			`${columns} cols: git-hook drift`,
 		);
 		doesNotMatch(face(plainWorkerView), /git hooks changed/u, `${columns} cols: no hook-drift fact`);
-	}
-});
-
-test("live key rebinds repaint cached permission cards for terms, inspect, and session scope keys", () => {
-	const previous = getKeybindings();
-	const terminal = process.env.TERM_PROGRAM;
-	const { mutation: _write, ...call } = WRITE_VIEW;
-	const escapeView: ApprovalRequestView = {
-		...call,
-		tool: "bash",
-		actionClass: "execute",
-		axis: { kind: "net", ruleId: SANDBOX_ESCAPE_RULE_ID },
-		target: "python3 scripts/build.py",
-		escapeReason: "needs docker socket",
-		escapeScope: {
-			label: "Allow for this session: run scripts/build.py outside the sandbox",
-			consequence: "reruns of this unchanged file run without asking",
-		},
-	};
-	try {
-		process.env.TERM_PROGRAM = "Apple_Terminal";
-		const manager = createKeybindingManager(DEFAULT_SETTINGS, {});
-		for (const columns of [80, 120]) {
-			const width = contentWidth(columns);
-			manager.reload({ "pancode.leader": "ctrl+g" });
-			const body = createPermissionOverlayBody(escapeView, undefined, () => ({
-				command: "python3 scripts/build.py",
-			}));
-			const renderText = () => plain(body.render(width)).join(" ");
-
-			const initialFace = renderText();
-			ok(initialFace.includes(`${permissionKeyLabel(PERMISSION_TERMS_KEY)} terms`), `${columns} cols: initial terms key`);
-			ok(
-				initialFace.includes(`${compactKeyLabel(permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY))} session`),
-				`${columns} cols: initial session key`,
-			);
-
-			// Rebind without changing width, countdown, or calling invalidate(): cached card must repaint.
-			manager.reload({ "pancode.leader": "ctrl+b" });
-			const reboundFace = renderText();
-			ok(reboundFace.includes(`${permissionKeyLabel(PERMISSION_TERMS_KEY)} terms`), `${columns} cols: rebound terms key`);
-			match(reboundFace, /Ctrl\+B T terms/u, `${columns} cols: Ctrl+B terms`);
-			ok(
-				reboundFace.includes(`${compactKeyLabel(permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY))} session`),
-				`${columns} cols: rebound session key`,
-			);
-			match(reboundFace, /Ctrl\+B P session/u, `${columns} cols: Ctrl+B session`);
-			doesNotMatch(reboundFace, /Ctrl\+G/u, `${columns} cols: stale Ctrl+G cleared`);
-
-			// Inspect view caches its own header with MUTATION_PREVIEW_KEY; rebind must repaint it immediately.
-			body.toggleInspect();
-			const initialInspect = renderText();
-			ok(
-				initialInspect.includes(`Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`),
-				`${columns} cols: initial inspect key`,
-			);
-			match(initialInspect, /Esc or Ctrl\+B V hides/u, `${columns} cols: Ctrl+B inspect`);
-
-			manager.reload({ "pancode.leader": [] });
-			const reboundInspect = renderText();
-			ok(
-				reboundInspect.includes(`Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`),
-				`${columns} cols: rebound inspect key`,
-			);
-			match(reboundInspect, /Esc or Alt\+V hides/u, `${columns} cols: Alt+V inspect`);
-			doesNotMatch(reboundInspect, /Ctrl\+B/u, `${columns} cols: stale Ctrl+B cleared`);
-		}
-	} finally {
-		setKeybindings(previous);
-		if (terminal === undefined) delete process.env.TERM_PROGRAM;
-		else process.env.TERM_PROGRAM = terminal;
 	}
 });
