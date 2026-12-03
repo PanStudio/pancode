@@ -65,17 +65,18 @@ const STALE_BOARD_CALLS = 20;
 /** One line of board state: the count, the focus and what waits. */
 export function taskBoardDigest(board: TaskBoardSnapshot): string {
 	const counts = taskBoardCounts(board);
-	const active = board.tasks.find((task) => task.status === "active");
-	const runs = active ? taskRunsSummary(active) : null;
+	const active = board.tasks
+		.filter((task) => task.status === "active")
+		.map((task) => `${task.id} ${task.title}${task.runs?.length ? ` (${taskRunsSummary(task)})` : ""}`);
 	const pending = board.tasks.filter((task) => task.status === "pending");
 	const next = pending.slice(0, 2).map((task) => `${task.id} ${task.title}`);
 	const more = pending.length > next.length ? `, +${pending.length - next.length} more` : "";
 	const otherRuns = board.tasks
-		.filter((task) => task !== active && task.runs?.length)
+		.filter((task) => task.status !== "active" && task.runs?.length)
 		.map((task) => `${task.id} ${taskRunsSummary(task)}`);
 	return (
 		`[Tasks] Board "${board.title}" ${counts.completed}/${counts.total} done; ` +
-		`${active ? `on ${active.id} ${active.title}${runs ? ` (${runs})` : ""}` : "no task started"}` +
+		`${active.length > 0 ? `on ${active.join(", ")}` : "no task started"}` +
 		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}${otherRuns.length ? `; ${otherRuns.join("; ")}` : ""}.`
 	).replace(/\s+/gu, " ");
 }
