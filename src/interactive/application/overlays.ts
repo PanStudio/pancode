@@ -121,7 +121,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	});
 	const { closeOverlay, openResumeOverlayState, toggleDispatchBoardOverlay } = scope.overlayLifecycle;
 
-	const dispatchSteering = createDispatchSteering({
+	const { cancelSelectedDispatch, steerSelectedDispatch } = createDispatchSteering({
 		getSelectedRow: () => dispatchBoard.selectedRow(),
 		notify,
 		abortDispatch: (runId) => deps.dispatch.abort(runId),
@@ -130,7 +130,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 		closeOverlay,
 		requestRender: () => tui.requestRender(),
 	});
-	const { cancelSelectedDispatch, steerSelectedDispatch } = dispatchSteering;
 
 	const cancelActiveRun = (): void => {
 		operatorExtensions?.cancel();
@@ -171,8 +170,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 			try {
 				// A busy /new cancels the run first. Say so, and give back any message typed
 				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-				const wasBusy = deps.chat.isStreaming();
-				if (wasBusy) {
+				if (deps.chat.isStreaming()) {
 					notify("info", "/new: canceling the active run before starting a new session", "session:new");
 					unsent.push(...deps.chat.clearQueuedFollowUps());
 				}
@@ -192,13 +190,11 @@ export function createAppOverlays(scope: ApplicationScope) {
 				footer.refresh();
 				tui.requestRender();
 			}
-		})();
-		newSessionInFlight = run;
-		try {
-			await run;
-		} finally {
+		})().finally(() => {
 			if (newSessionInFlight === run) newSessionInFlight = null;
-		}
+		});
+		newSessionInFlight = run;
+		await run;
 	};
 	/**
 	 * Explicit model-cycle bindings with nothing to step to. The help center documents both
