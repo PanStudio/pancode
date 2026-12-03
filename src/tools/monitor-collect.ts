@@ -423,8 +423,7 @@ export async function collectRuns(
 	const recoveredCount = new Set(failedAttempts.map((entry) => entry.recoveredBy)).size;
 	const head = [
 		`collect complete for ${scope}: total=${rows.length} failed=${failed.length}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
-		// Every run is named up front: per-run detail below can be long, and a
-		// bounded consumer (the turn-control collected block) cuts from the end.
+		// Every run is named up front: per-run detail below can be long, and the batch cap cuts runs to pointers.
 		`runs: ${rows.map((row) => `${row.runId}=${rowState(row)}`).join(" ")}`,
 		...rows.flatMap((row) =>
 			recoveredAttemptLines(

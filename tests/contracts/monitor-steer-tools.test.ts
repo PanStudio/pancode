@@ -9,6 +9,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { fleetEndDocument } from "../../src/domains/dispatch/fleet-end-document.js";
 import { writeFleetResult, writeFleetRootRecord } from "../../src/domains/dispatch/fleet-root-record.js";
+import { BATCH_RESULT_BYTES } from "../../src/domains/dispatch/handback.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
@@ -470,6 +471,11 @@ describe("monitor tool", () => {
 			}
 			strictEqual(totalAnswerBytes <= 8192, true, `total step answers exceeded 8192 bytes: ${totalAnswerBytes}`);
 			match(sections[4] ?? "", /^: monitor\(mode="answer"/u, "fifth step past 8KB budget emits pointer only");
+
+			writeFleetResult(rootId, { ...document, causes: [{ code: "fixture", message: "界".repeat(10_000) }] });
+			const oversized = okResult(await f.call(ToolNames.Monitor, { mode: "collect", run_id: rootId }));
+			strictEqual(Buffer.byteLength(oversized.output) <= BATCH_RESULT_BYTES, true);
+			strictEqual(oversized.output.includes(`monitor(mode="record", run_id="${rootId}")`), true);
 		} finally {
 			await f.stop();
 		}
