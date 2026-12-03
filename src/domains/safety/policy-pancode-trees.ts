@@ -165,6 +165,7 @@ function accountHome(): { name: string; home: string } | null {
 
 /** `~name` for the account running PanCode is its passwd home, whatever HOME holds, as bash reads it. */
 export function accountHomeExpanded(raw: string): string {
+	if (!raw.startsWith("~")) return raw;
 	const account = accountHome();
 	if (account === null) return raw;
 	const prefix = `~${account.name}`;
