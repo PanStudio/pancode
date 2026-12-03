@@ -163,6 +163,14 @@ function placed(spelling: string, bases: ReadonlyArray<string>, memo: PathWalkMe
 
 const segments = (location: string): string[] => location.split("/").filter((part) => part !== "");
 
+function normalizeFloorPath(location: string): string {
+	const lower = location.toLowerCase();
+	if (lower.startsWith("/") && !lower.includes("//")) {
+		return lower.length > 1 && lower.endsWith("/") ? lower.slice(0, -1) : lower;
+	}
+	return `/${segments(lower).join("/")}`;
+}
+
 interface PreparedFloorRoot {
 	lower: string;
 	prefix: string;
@@ -187,8 +195,7 @@ function reachesRoot(
 	roots: ReadonlyArray<PreparedFloorRoot>,
 ): boolean {
 	if (!/[*?[]/u.test(location)) {
-		const lower = location.toLowerCase();
-		const normalized = lower.length > 1 && lower.endsWith("/") ? lower.slice(0, -1) : lower;
+		const normalized = normalizeFloorPath(location);
 		const locPrefix = normalized === "/" ? "/" : `${normalized}/`;
 		for (const root of roots) {
 			if (normalized === root.lower || normalized.startsWith(root.prefix)) return true;
@@ -206,6 +213,15 @@ function reachesRoot(
 		}
 		return written.length >= tree.length || operation === "delete";
 	});
+}
+
+/** Whether one already-placed path lies in, or (for a delete) holds, any of `roots`. */
+export function pancodeFloorReachesRoot(
+	location: string,
+	operation: PathPolicyOperation,
+	roots: ReadonlyArray<string>,
+): boolean {
+	return reachesRoot(location, operation, prepareFloorRoots(roots));
 }
 
 /** The values the command assigns to `name`, unquoted, and the one the session holds. */

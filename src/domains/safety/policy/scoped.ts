@@ -320,14 +320,14 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		scope: OperatorScope | undefined,
 	): SafetyPolicyDecision => {
 		if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
-		const walkMemo = createPathWalkMemo();
-		const decision =
-			scope === undefined
-				? unscopedFloor(rawCall, evaluateCall(rawCall, posture, undefined, null, walkMemo), posture, walkMemo)
-				: evaluateTrueYolo(rawCall, posture, scope);
+		if (scope === undefined) {
+			const walkMemo = createPathWalkMemo();
+			return unscopedFloor(rawCall, evaluateCall(rawCall, posture, undefined, null, walkMemo), posture, walkMemo);
+		}
+		const decision = evaluateTrueYolo(rawCall, posture, scope);
 		// A command the operator's yolo admitted under `safety.sandbox: required`
 		// runs in the main-session sandbox, whatever stage allowed it (#419, #407).
-		if (decision.kind !== "allow" || scope?.scriptSandbox !== "sandboxed") return decision;
+		if (decision.kind !== "allow" || scope.scriptSandbox !== "sandboxed") return decision;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
 		if (

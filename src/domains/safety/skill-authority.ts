@@ -96,6 +96,12 @@ export function candidatesReachAny(
 	return false;
 }
 
+function rootBoundaries(root: string, memo: PathWalkMemo): readonly string[] {
+	const lexical = path.resolve(root);
+	const canonical = canonicalizeExistingPath(root, memo);
+	return canonical === lexical ? [lexical] : [lexical, canonical];
+}
+
 export function skillMutationReason(
 	roots: ReadonlyArray<string>,
 	candidates: ReadonlyArray<MutationCandidate>,
@@ -109,9 +115,7 @@ export function skillMutationReason(
 	for (const root of roots) {
 		if (seenRoots.has(root)) continue;
 		seenRoots.add(root);
-		const lexical = path.resolve(root);
-		const canonical = canonicalizeExistingPath(root, memo);
-		entries.push({ root, boundaries: canonical === lexical ? [lexical] : [lexical, canonical] });
+		entries.push({ root, boundaries: rootBoundaries(root, memo) });
 	}
 	for (const candidate of candidates) {
 		for (const { root, boundaries } of entries) {
@@ -134,11 +138,11 @@ export function foreignDevRootReason(candidates: ReadonlyArray<MutationCandidate
 	if (candidates.length === 0) return null;
 	const held = devRootsHeldByOthers();
 	if (held.length === 0) return null;
-	const entries = held.map(({ root, holder }) => {
-		const lexical = path.resolve(root);
-		const canonical = canonicalizeExistingPath(root, memo);
-		return { root, holder, boundaries: canonical === lexical ? [lexical] : [lexical, canonical] };
-	});
+	const entries = held.map(({ root, holder }) => ({
+		root,
+		holder,
+		boundaries: rootBoundaries(root, memo),
+	}));
 	for (const candidate of candidates) {
 		for (const { root, holder, boundaries } of entries) {
 			for (const boundary of boundaries) {

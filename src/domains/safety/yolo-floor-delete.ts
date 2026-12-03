@@ -86,9 +86,10 @@ function floorTargetReason(
 ): string | null {
 	if (abs === "/") return "the filesystem root";
 	for (const home of homes) {
-		if (isSameOrDescendantResolved(home, abs)) {
-			return home === abs ? `the home directory ${abs}` : `${abs}, which holds the home directory`;
-		}
+		if (home === abs) return `the home directory ${abs}`;
+	}
+	for (const home of homes) {
+		if (isSameOrDescendantResolved(home, abs)) return `${abs}, which holds the home directory`;
 	}
 	if (!workspaceIsFloor && abs !== resolvedWorkspace && isSameOrDescendantResolved(abs, resolvedWorkspace)) return null;
 	return inSystemTree(abs) ? `${abs} in a system tree` : null;
