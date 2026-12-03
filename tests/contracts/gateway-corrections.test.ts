@@ -377,6 +377,12 @@ describe("gateway correction contracts", () => {
 		deepStrictEqual(validate({ op: "chain", steps: [{ id: 1, capability: "tasks", args: '{"action":"list"}' }] }).steps, [
 			{ id: "1", capability: "tasks", args: { action: "list" } },
 		]);
+		// A chain valid before typed items still is, and coercion leaves its step args as sent.
+		const steps = [
+			{ id: "e", capability: "edit", args: { path: "a", edits: [{ oldText: "x", newText: null }] } },
+			{ id: "v", capability: "verify", args: { check: "5", ref: { $from: "e", path: ["output"] } }, after: ["e"] },
+		];
+		deepStrictEqual(validate({ op: "chain", steps }).steps, steps);
 		throws(() => validate({ op: "chain", steps: [{ capability: "tasks", args: null }] }), /steps\.0\.args/);
 	});
 
