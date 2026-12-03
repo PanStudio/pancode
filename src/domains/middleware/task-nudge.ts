@@ -56,6 +56,73 @@ export function buildOpenTasksMessage(board: TaskBoardSnapshot): string {
 	);
 }
 
+/** Tool calls that leave the board unchanged before its digest rides a tool result (overnight: 92 work calls per task). */
+const STALE_BOARD_CALLS = 20;
+
+/** One line of board state: the count, the focus and what waits. */
+export function taskBoardDigest(board: TaskBoardSnapshot): string {
+	const counts = taskBoardCounts(board);
+	const active = board.tasks.find((task) => task.status === "active");
+	const pending = board.tasks.filter((task) => task.status === "pending");
+	const next = pending.slice(0, 2).map((task) => `${task.id} ${task.title}`);
+	const more = pending.length > next.length ? `, +${pending.length - next.length} more` : "";
+	return (
+		`[Tasks] Board "${board.title}" ${counts.completed}/${counts.total} done; ` +
+		`${active ? `on ${active.id} ${active.title}` : "no task started"}` +
+		`${next.length > 0 ? `; next ${next.join(", ")}${more}` : ""}.`
+	);
+}
+
+/**
+ * Keeps an open board in the model's view. A board lived only in the result of the call that changed it, so it left
+ * the window on eviction and 23 of 26 overnight boards never changed after plan. One line states it at every turn
+ * start, and again on a tool result once {@link STALE_BOARD_CALLS} calls have run without the board changing, with a
+ * request to reconcile it. Both ride the uncached tail.
+ */
+export function createTaskBoardDigestRegistration(
+	options: CreateTaskNudgeRegistrationOptions,
+): MiddlewareHookRegistration {
+	let seen = "";
+	let calls = 0;
+	return {
+		id: "observer.task-board-digest",
+		description: "states the open task board at each turn start and after a run of tool calls that left it unchanged",
+		hooks: ["turn_start", "after_tool"],
+		evidence: "count:calls-since-change@task-board",
+		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
+			const mode = input.metadata?.turnMode;
+			if (mode === "proposal" || mode === "answer") return [];
+			let board: TaskBoardSnapshot | null;
+			try {
+				board = options.getBoard();
+			} catch {
+				return [];
+			}
+			if (board === null || openTasks(board).length === 0) return [];
+			const digest = taskBoardDigest(board);
+			if (input.hook === "turn_start" || input.toolName === ToolNames.Tasks || digest !== seen) {
+				seen = digest;
+				calls = 0;
+				return input.hook === "turn_start" ? [{ kind: "inject_reminder", severity: "info", message: digest }] : [];
+			}
+			// A nested gateway capability is the same call the outer occurrence reports.
+			if (input.metadata?.nested === true) return [];
+			calls += 1;
+			if (calls < STALE_BOARD_CALLS) return [];
+			calls = 0;
+			return [
+				{
+					kind: "annotate_tool_result",
+					severity: "info",
+					message:
+						`${digest} ${STALE_BOARD_CALLS} tool calls ran since the board last changed: close what its check has shown finished, ` +
+						"add steps the work revealed and drop moot ones.",
+				},
+			];
+		},
+	};
+}
+
 export function createTaskNudgeRegistration(options: CreateTaskNudgeRegistrationOptions): MiddlewareHookRegistration {
 	return {
 		id: TASK_NUDGE_REGISTRATION_ID,

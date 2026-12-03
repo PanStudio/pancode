@@ -32,7 +32,7 @@ import { createExplorationNudgeRegistrations } from "../../domains/dispatch/nudg
 import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
 import { createGuidanceRegistration } from "../../domains/middleware/guidance.js";
 import { type CompletionFact, createTurnPlanCueRegistration } from "../../domains/middleware/index.js";
-import { createTaskNudgeRegistration } from "../../domains/middleware/task-nudge.js";
+import { createTaskBoardDigestRegistration, createTaskNudgeRegistration } from "../../domains/middleware/task-nudge.js";
 import { createWatchdogRegistration } from "../../domains/middleware/watchdog.js";
 import type { AutonomyWindow } from "../../domains/safety/autonomy-window.js";
 import { createCitationGroundingRegistration } from "../../domains/safety/citation-grounding.js";
@@ -233,6 +233,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	// precedes the finish-contract advisory in effect order.
 	middlewareRegistrar.registerHook(createToolProseRegistration());
 	middlewareRegistrar.registerHook(createTaskNudgeRegistration({ getBoard: () => taskBoard.snapshot() }));
+	middlewareRegistrar.registerHook(createTaskBoardDigestRegistration({ getBoard: () => taskBoard.snapshot() }));
 	const changesTree = sessionChangesTree(getCurrentSettings);
 	for (const registration of createExplorationNudgeRegistrations({
 		workspaceRoot: memoryWorkspaceRoot,
