@@ -276,9 +276,12 @@ function hasActionWithObject(clause: string, nearIntent = false): boolean {
 		const after = scrubbed[index + action[0].length] ?? "";
 		if (before === "." || before === "/" || after === "." || after === "/") continue;
 		if (nearIntent) {
-			const prefix = scrubbed.slice(0, index).trim();
-			if (/[,;:()—–]/.test(prefix)) continue;
-			if (prefix.length > 0 && prefix.split(/\s+/).length > 2) continue;
+			const rawPrefix = scrubbed.slice(0, index);
+			// Ignore verbs inside parenthetical asides, and reset the 2-token window after coordinating `and`/`then`.
+			if ((rawPrefix.match(/\(/g)?.length ?? 0) > (rawPrefix.match(/\)/g)?.length ?? 0)) continue;
+			const localPrefix = (rawPrefix.split(/\b(?:and|then)\b/i).at(-1) ?? "").trim();
+			if (/[,;:()—–]/.test(localPrefix)) continue;
+			if (localPrefix.length > 0 && localPrefix.split(/\s+/).length > 2) continue;
 		}
 		const remainder = scrubbed.slice(index + action[0].length).trimStart();
 		const withoutConnector = remainder.replace(ACTION_OBJECT_CONNECTOR_PATTERN, "");

@@ -44,7 +44,7 @@ const OPERATOR_DEFERRALS = [
 	"I'll run pytest on the slice as soon as you confirm the seam.",
 	"Not implementing yet per your instruction; next I would create clamp.py.",
 	"I will not edit files; I'll explain how to apply the convention in tests/test_coefs.py.",
-	"I'll fold the 259f test cuts (acp-session-close.test.ts) into the next slice and stand by.",
+	"Acknowledged: `259` landed at `60f442173e`; I'll fold the `259f` test cuts (`acp-session-close.test.ts` inline `contextLedger` fixture and `acp-session-health-events.test.ts` `compaction.ended` positive) into the next slice and stand by for the safety r6 verdict and `fixq-255` merge.",
 	"I'll handle the follow-up after 261 lands.",
 	"I'll note the 259f test cuts in the summary.",
 	"Summary of acp-session-close.test.ts:",
@@ -59,6 +59,7 @@ const AFFIRMATIVE_ANNOUNCEMENTS = [
 	"I'll fix the import if the config is valid.",
 	"I'm going to grep for the symbol:",
 	"Let me check the failing assertion in tests/test_coefs.py.",
+	"I'll start the server and run the tests.",
 ];
 
 describe("continuation heuristics preserve proposal-only scope (#365)", () => {
