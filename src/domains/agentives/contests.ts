@@ -244,6 +244,23 @@ export interface ContestBoard {
 	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
 }
 
+function singleTaskDef(options: Pick<ContestBoardOptions, "title" | "writes" | "brief">, fallbackTitle: string) {
+	return {
+		title: clampText(options.title, 200, fallbackTitle),
+		dependsOn: [],
+		writes: clampPaths(options.writes),
+		brief: toDigest(undefined, options.brief),
+	};
+}
+
+function verdictDetails(input: Pick<BodyOf<"verdict">, "outcome" | "decision" | "packet">, cycle: number) {
+	return {
+		cycle: Math.max(1, cycle),
+		decision: clampText(input.decision, 200, input.outcome),
+		packet: toDigest(input.packet, input.decision),
+	};
+}
+
 /** The `member.join` a board records for one of its seats. */
 function memberJoinBody(
 	member: string,
@@ -287,6 +304,7 @@ interface Board {
 	readonly collective: string;
 	readonly tasks: string[];
 	record(draft: Omit<HostEntryDraft, "collective">): string | null;
+	assign(task: string, assignment: Omit<BodyOf<"task.assign">, "kind">): string | null;
 	renderBoard(isolationOverride?: ContestIsolation): string | null;
 	close(outcome: CloseOutcome, manifestSeed: string): Promise<void>;
 }
@@ -330,6 +348,9 @@ async function openBoard(
 		collective,
 		tasks,
 		record,
+		assign(task, assignment) {
+			return record({ task, body: { kind: "task.assign", ...assignment } }) === null ? null : assignment.attempt;
+		},
 		renderBoard(isolationOverride) {
 			const snap = ledger.snapshot({ role: "coord" });
 			const view = snap.state.collectives.find((c) => c.id === collective);
@@ -378,17 +399,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			...(collectiveRoot !== undefined ? { root: collectiveRoot } : {}),
 			isolation: options.isolation,
 		},
-		([task]) => [
-			{
-				task: task ?? "t1",
-				def: {
-					title: clampText(options.title, 200, "contest"),
-					dependsOn: [],
-					writes: clampPaths(options.writes),
-					brief: toDigest(undefined, options.brief),
-				},
-			},
-		],
+		([task]) => [{ task: task ?? "t1", def: singleTaskDef(options, "contest") }],
 	);
 	if (board === null) return null;
 	const { ledger, ledgerId, collective, record } = board;
@@ -442,8 +453,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 		},
 		assignCandidate(slot, member) {
 			const attempt = member !== undefined ? `a${slot}m${member}` : `a${slot}`;
-			const id = record({ task, body: { kind: "task.assign", member: seatForSlot(slot), attempt, slot } });
-			return id === null ? null : attempt;
+			return board.assign(task, { member: seatForSlot(slot), attempt, slot });
 		},
 		joinCandidate(slot, attempt, input) {
 			return record({ task, body: memberJoinBody(seatForSlot(slot), attempt, input, join) });
@@ -473,9 +483,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 					outcome: input.outcome,
 					...(input.outcome === "winner" && input.winnerSlot !== undefined ? { winner: seatForSlot(input.winnerSlot) } : {}),
 					...(input.outcome === "winner" && input.winnerMember !== undefined ? { winnerMember: input.winnerMember } : {}),
-					cycle: Math.max(1, input.cycle ?? 1),
-					decision: clampText(input.decision, 200, input.outcome),
-					packet: toDigest(input.packet, input.decision),
+					...verdictDetails(input, input.cycle ?? 1),
 					...(scores !== undefined ? { scores } : {}),
 				},
 			});
@@ -584,11 +592,7 @@ export async function openCouncilBoard(options: CouncilBoardOptions): Promise<Co
 		seatForIndex,
 		assignSeat(round, seatIndex) {
 			const attempt = `r${round}a${seatIndex + 1}`;
-			const id = record({
-				task: taskForRound(round),
-				body: { kind: "task.assign", member: seatForIndex(seatIndex), attempt },
-			});
-			return id === null ? null : attempt;
+			return board.assign(taskForRound(round), { member: seatForIndex(seatIndex), attempt });
 		},
 		joinSeat(round, seatIndex, attempt, input) {
 			return record({ task: taskForRound(round), body: memberJoinBody(seatForIndex(seatIndex), attempt, input, join) });
@@ -660,17 +664,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 			origin: clampText(options.origin, 200, "review"),
 			isolation: options.isolation,
 		},
-		([task]) => [
-			{
-				task: task ?? "t1",
-				def: {
-					title: clampText(options.title, 200, "review"),
-					dependsOn: [],
-					writes: clampPaths(options.writes),
-					brief: toDigest(undefined, options.brief),
-				},
-			},
-		],
+		([task]) => [{ task: task ?? "t1", def: singleTaskDef(options, "review") }],
 	);
 	if (board === null) return null;
 	const { ledger, ledgerId, collective, record } = board;
@@ -685,9 +679,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 		task,
 		seat,
 		assignCycle(cycle) {
-			const attempt = `a${cycle}`;
-			const id = record({ task, body: { kind: "task.assign", member: seat, attempt } });
-			return id === null ? null : attempt;
+			return board.assign(task, { member: seat, attempt: `a${cycle}` });
 		},
 		joinBuilder(attempt, input) {
 			return record({ task, body: memberJoinBody(seat, attempt, input, join) });
@@ -696,16 +688,7 @@ export async function openReviewBoard(options: ReviewBoardOptions): Promise<Revi
 			return record({ task, body: attemptEndBody(seat, attempt, end) });
 		},
 		recordVerdict(input) {
-			return record({
-				task,
-				body: {
-					kind: "verdict",
-					outcome: input.outcome,
-					cycle: Math.max(1, input.cycle),
-					decision: clampText(input.decision, 200, input.outcome),
-					packet: toDigest(input.packet, input.decision),
-				},
-			});
+			return record({ task, body: { kind: "verdict", outcome: input.outcome, ...verdictDetails(input, input.cycle) } });
 		},
 		renderBoard: board.renderBoard,
 		close: board.close,
