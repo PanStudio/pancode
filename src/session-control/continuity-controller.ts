@@ -202,8 +202,23 @@ export class ContinuityController {
 			sessionId: origin.sessionId,
 			nowMs: this.now(),
 		}).current;
-		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged" && !isCancelledBeforeReduction(prior))
-			throw new Error("An earlier handoff requires operator recovery.");
+		if (prior && prior.phase !== "absent" && prior.phase !== "acknowledged" && !isCancelledBeforeReduction(prior)) {
+			const id = prior.identity?.handoffId;
+			const action = !prior.validated
+				? null
+				: prior.commit !== null
+					? "deliver"
+					: prior.policy !== null && prior.attemptsSpent < prior.policy.maxAttempts
+						? "reduce"
+						: null;
+			throw new Error(
+				id && action
+					? `An earlier handoff (${id}, phase ${prior.phase}) requires operator recovery: run /context recover ${id} ${action}.`
+					: id
+						? `An earlier handoff (${id}, phase ${prior.phase}) requires operator intervention: no recovery action remains.`
+						: "An earlier handoff requires operator recovery.",
+			);
+		}
 		const preparedAtMs = this.now();
 		const policy = {
 			...HANDOFF_POLICY_LIMITS,
@@ -464,6 +479,32 @@ export class ContinuityController {
 		this.live = null;
 	}
 
+	activeDeliveryId(): string | undefined {
+		return this.live?.deliveryId;
+	}
+
+	private matchingTerminalResponseId(
+		live: LiveHandoff,
+		deliveryId: string,
+		continuationTurnId: string | undefined,
+	): string | undefined {
+		if (!continuationTurnId) return undefined;
+		const entries = this.deps.entries();
+		const deliveredPos = entries.findIndex(
+			(entry) =>
+				entry.kind === "handoffTransaction" &&
+				entry.identity.handoffId === live.identity.handoffId &&
+				entry.event.phase === "delivered" &&
+				entry.event.deliveryId === deliveryId,
+		);
+		if (deliveredPos < 0) return undefined;
+		return resolveContinuityEvidence({ entries, unreadableRecords: 0 })
+			.terminalResponses.filter(
+				(row) => row.continuationTurnId === continuationTurnId && row.status === "success" && row.position > deliveredPos,
+			)
+			.at(-1)?.entryId;
+	}
+
 	cancel(): void {
 		this.live?.abort.abort(new Error("Operator cancelled the context handoff."));
 	}
@@ -480,11 +521,24 @@ export class ContinuityController {
 				fold?.validated &&
 				["prepared", "reducing", "ready", "delivered", "resumed"].includes(fold.phase)
 			) {
-				await this.transition(
-					live,
-					{ phase: "paused", reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled" },
-					true,
-				);
+				let event: HandoffEvent = {
+					phase: "paused",
+					reason: live.deliveryId ? "delivery_uncertain" : "operator_cancelled",
+				};
+				if (
+					fold.phase === "delivered" &&
+					live.deliveryId !== undefined &&
+					(fold.action.kind === "none" || live.continuationActive)
+				) {
+					const ackEntryId = this.matchingTerminalResponseId(
+						live,
+						live.deliveryId,
+						fold.state?.delivery?.continuationTurnId,
+					);
+					if (ackEntryId !== undefined)
+						event = { phase: "acknowledged", deliveryId: live.deliveryId, terminalResponseEntryId: ackEntryId };
+				}
+				await this.transition(live, event, true);
 			}
 		} catch (error) {
 			this.deps.notice(`Handoff ${live.identity.handoffId}: ${error instanceof Error ? error.message : String(error)}`);

@@ -77,6 +77,7 @@ function terminalStatus(entry: MessageEntry): TerminalResponseEvidence["status"]
 		if (!block || typeof block !== "object") continue;
 		if ((block as Record<string, unknown>).type === "toolCall") return "empty";
 	}
+	if (record.terminalToolResult === true && stop === "stop") return "success";
 	if (typeof record.text === "string" && record.text.trim().length > 0) return "success";
 	for (const block of content) {
 		if (!block || typeof block !== "object") continue;
@@ -84,6 +85,14 @@ function terminalStatus(entry: MessageEntry): TerminalResponseEvidence["status"]
 		if (typed.type === "text" && typeof typed.text === "string" && typed.text.trim().length > 0) return "success";
 	}
 	return "empty";
+}
+
+/** True when `entry` is a user turn injected into an already-running turn (steer or follow-up). */
+export function isInRunUserTurn(entry: SessionEntry | undefined): boolean {
+	if (entry?.kind !== "message" || entry.role !== "user") return false;
+	const queued =
+		entry.payload && typeof entry.payload === "object" ? (entry.payload as { queued?: unknown }).queued : undefined;
+	return queued === "steer" || queued === "follow-up";
 }
 
 /**
@@ -122,8 +131,9 @@ function terminalResponses(entries: ReadonlyArray<SessionEntry>): TerminalRespon
 			while (ancestor && ancestor !== intent.event.continuationTurnId && !visited.has(ancestor)) {
 				visited.add(ancestor);
 				const parent = messages.get(ancestor);
-				// New operator input ends this delivery's authority, even on the same branch.
-				if (parent?.role === "user") break;
+				// New top-level operator input ends this delivery's authority, even on the same branch;
+				// an in-run queued steer or follow-up stays within the same continuation turn.
+				if (parent?.role === "user" && !isInRunUserTurn(parent)) break;
 				ancestor = parent?.parentTurnId ?? null;
 			}
 			if (ancestor !== intent.event.continuationTurnId) continue;
