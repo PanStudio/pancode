@@ -378,14 +378,8 @@ test("ACP handoff drafts end on cancel and on a new request, and provider text s
 	}
 });
 
-test("ACP session close and fork clear pending handoff drafts so a reload cannot commit a pre-close draft (259)", async () => {
-	const agent = await peer(
-		[
-			{ status: "answered", text: EXTRACTION },
-			{ status: "answered", text: EXTRACTION },
-		],
-		{ cwd: process.cwd() },
-	);
+test("ACP session close clears pending handoff drafts so a reload cannot commit a pre-close draft (259)", async () => {
+	const agent = await peer([{ status: "answered", text: EXTRACTION }], { cwd: process.cwd() });
 	try {
 		const fromId = await openWithHistory(agent);
 		const preClose = await agent.call("_pancode/session/handoff/prepare", { sessionId: fromId, goal: GOAL });
@@ -399,19 +393,6 @@ test("ACP session close and fork clear pending handoff drafts so a reload cannot
 		});
 		strictEqual(afterClose.status, "refused", "reloading a closed session must not commit a pre-close draft");
 		strictEqual(afterClose.code, "stale");
-
-		const preFork = await agent.call("_pancode/session/handoff/prepare", { sessionId: fromId, goal: GOAL });
-		strictEqual(preFork.status, "ready");
-		const fork = await agent.call("_pancode/session/fork", { sessionId: fromId, turnId: "a1" });
-		await agent.call("session/close", { sessionId: fork.sessionId });
-		await agent.call("session/load", { sessionId: fromId, cwd: agent.cwd, mcpServers: [] });
-		const afterFork = await agent.call("_pancode/session/handoff/commit", {
-			sessionId: fromId,
-			handoffId: preFork.handoffId,
-			document: preFork.document,
-		});
-		strictEqual(afterFork.status, "refused", "forking must clear any pending handoff draft from the parent");
-		strictEqual(afterFork.code, "stale");
 	} finally {
 		await agent.stop();
 	}

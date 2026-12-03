@@ -73,21 +73,24 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	const dispatchProgress = new Map<string, DispatchRunTrack>();
 	/** The newest record seen per job, so a turn bracket reuses the controller's own figures. Bounded. */
 	const lastJobs = new Map<string, JobRecord>();
-	/** Run ids from closed or foreign sessions, so late progress/evidence frames carrying no sessionId stay dropped. */
-	const staleRunIds = new Set<string>();
+	/** Owning session id per run from `run.enqueued`/`run.started`, so late frames stay session-scoped across close and reload. */
+	const runSessions = new Map<string, string>();
 	const currentSessionId = (): string | null => scope.activeSessionId ?? scope.boundSessionId;
 	const matchesSession = (eventSessionId: string | null | undefined): boolean => {
 		const current = currentSessionId();
 		return current !== null && (eventSessionId == null || eventSessionId === current);
 	};
-	const rememberStaleRun = (runId: string): void => {
-		staleRunIds.delete(runId);
-		staleRunIds.add(runId);
-		for (const oldest of staleRunIds) {
-			if (staleRunIds.size <= 512) break;
-			staleRunIds.delete(oldest);
+	const rememberRunSession = (runId: string, sessionId: string | null | undefined): void => {
+		if (typeof sessionId !== "string" || sessionId.length === 0) return;
+		runSessions.delete(runId);
+		runSessions.set(runId, sessionId);
+		for (const oldest of runSessions.keys()) {
+			if (runSessions.size <= 512) break;
+			runSessions.delete(oldest);
 		}
 	};
+	const matchesRun = (runId: string, eventSessionId?: string | null): boolean =>
+		matchesSession(eventSessionId ?? runSessions.get(runId));
 	/**
 	 * Sends one frame of the opt-in stream. Every forwarded channel goes through
 	 * here so the envelope, the sequence, and the opt-in check cannot drift per
@@ -211,11 +214,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			bus.subscribe("run.enqueued", (payload: DispatchEnqueuedPayload, context) => {
 				const identity = dispatchIdentity(payload);
 				if (identity === null) return;
-				if (!matchesSession(payload.sessionId ?? context?.sessionId)) {
-					rememberStaleRun(identity.runId);
-					return;
-				}
-				staleRunIds.delete(identity.runId);
+				const owner = payload.sessionId ?? context?.sessionId;
+				rememberRunSession(identity.runId, owner);
+				if (!matchesRun(identity.runId, owner)) return;
 				if (!trackDispatchRun(dispatchProgress, lifecycleFrame("enqueued", identity.runId))) return;
 				forwardEvent("run.enqueued", null, false, {
 					...identity,
@@ -228,11 +229,9 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 			bus.subscribe("run.started", (payload: DispatchStartedPayload, context) => {
 				const identity = dispatchIdentity(payload);
 				if (identity === null) return;
-				if (!matchesSession(payload.sessionId ?? context?.sessionId)) {
-					rememberStaleRun(identity.runId);
-					return;
-				}
-				staleRunIds.delete(identity.runId);
+				const owner = payload.sessionId ?? context?.sessionId;
+				rememberRunSession(identity.runId, owner);
+				if (!matchesRun(identity.runId, owner)) return;
 				if (!trackDispatchRun(dispatchProgress, lifecycleFrame("started", identity.runId))) return;
 				// A run started by a tool call this turn already put on the wire is
 				// the one place the harness knows which agent produced a tool
@@ -249,7 +248,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		unsubscribeEvents.push(
 			bus.subscribe("run.progressed", (payload: DispatchProgressPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (identity === null || !matchesSession(context?.sessionId) || staleRunIds.has(identity.runId)) return;
+				if (identity === null || !matchesRun(identity.runId, context?.sessionId)) return;
 				const state = trackDispatchRun(dispatchProgress, lifecycleFrame("progressed", identity.runId));
 				if (state === null || state.capped) return;
 				state.count += 1;
@@ -269,12 +268,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		unsubscribeEvents.push(
 			bus.subscribe("run.completed", (payload: DispatchCompletedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (
-					identity === null ||
-					!matchesSession(payload.sessionId ?? context?.sessionId) ||
-					staleRunIds.has(identity.runId)
-				)
-					return;
+				if (identity === null || !matchesRun(identity.runId, payload.sessionId ?? context?.sessionId)) return;
+				runSessions.delete(identity.runId);
 				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
 				forwardEvent(
 					"run.completed",
@@ -296,12 +291,8 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		unsubscribeEvents.push(
 			bus.subscribe("run.failed", (payload: DispatchFailedPayload, context) => {
 				const identity = dispatchIdentity(payload);
-				if (
-					identity === null ||
-					!matchesSession(payload.sessionId ?? context?.sessionId) ||
-					staleRunIds.has(identity.runId)
-				)
-					return;
+				if (identity === null || !matchesRun(identity.runId, payload.sessionId ?? context?.sessionId)) return;
+				runSessions.delete(identity.runId);
 				trackDispatchRun(dispatchProgress, lifecycleFrame("ended", identity.runId, payload.outcome));
 				forwardEvent(
 					"run.failed",
@@ -328,7 +319,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 				// the finding prose stays in the run scope, and the tags are filtered to bounded identifiers
 				// rather than truncated into new ones.
 				const runId = safeStoredIdentifier(payload.runId, ACP_MAX_DISPATCH_ID_BYTES);
-				if (runId === null || !matchesSession(context?.sessionId) || staleRunIds.has(runId)) return;
+				if (runId === null || !matchesRun(runId, context?.sessionId)) return;
 				const findings = Array.isArray(payload.findings) ? payload.findings : [];
 				const tags = [...new Set(findings.map((finding) => finding.tag))]
 					.map((tag) => safeStoredIdentifier(tag, ACP_MAX_EVIDENCE_TAG_BYTES))
@@ -486,7 +477,6 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		);
 	}
 	const resetForSession = (): void => {
-		for (const runId of dispatchProgress.keys()) rememberStaleRun(runId);
 		dispatchProgress.clear();
 		lastJobs.clear();
 	};
@@ -495,7 +485,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		unsubscribeEvents.length = 0;
 		dispatchProgress.clear();
 		lastJobs.clear();
-		staleRunIds.clear();
+		runSessions.clear();
 	};
 
 	/**

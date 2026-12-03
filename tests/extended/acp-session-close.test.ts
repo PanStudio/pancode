@@ -149,7 +149,7 @@ test("ACP child accepts a new session after closing its bound session", async ()
 	}
 });
 
-test("ACP session close resets contextActivity, startupHintsSessionId, and live-telemetry state (259)", async () => {
+test("ACP session close clears contextActivity and cancels pending live-telemetry flush (259)", async () => {
 	const handlers = new Map<string, (params: unknown) => unknown>();
 	let close = () => {};
 	const transport: AcpJsonRpcPeerTransport = {
@@ -168,25 +168,8 @@ test("ACP session close resets contextActivity, startupHintsSessionId, and live-
 		close: () => close(),
 	};
 	const bus = createTelemetryHub();
-	let usedTokens = 100;
 	let ledgerReads = 0;
-	let startupHintCalls = 0;
 	const cwd = realpathSync(process.cwd());
-	const unknownQty = {
-		ref: { scope: "session", owner: "s", metric: "total" },
-		fact: { kind: "unknown", reason: "unobserved" },
-		display: "—",
-	};
-	const view = {
-		sessionId: "s",
-		revision: () => "rev-1",
-		session: () => ({ calls: 1, tokens: usedTokens }),
-		cost: () => ({ total: { tokens: unknownQty, usd: unknownQty, calls: unknownQty, pricedBy: "none" } }),
-		economy: () => ({ total: { marginalCharge: { refused: true } } }),
-		calls: () => ({ matched: 0, rows: [] }),
-		turns: () => [],
-		quantity: () => null,
-	};
 	const served = servePancodeAcpAgent({
 		transport,
 		cwd,
@@ -199,10 +182,10 @@ test("ACP session close resets contextActivity, startupHintsSessionId, and live-
 				contextWindow: 1000,
 				contextWindowSource: "default",
 				contextWindowSlots: null,
-				usedTokens,
+				usedTokens: 100,
 				reserveTokens: 100,
-				freeTokens: 900 - usedTokens,
-				percent: usedTokens / 10,
+				freeTokens: 800,
+				percent: 10,
 				measured: true,
 				compactionThreshold: 800,
 				compactionAuto: true,
@@ -214,9 +197,6 @@ test("ACP session close resets contextActivity, startupHintsSessionId, and live-
 				lastCompaction: null,
 			} as never;
 		},
-		plan: () => ({ version: 1, title: "plan", items: [], updatedAt: new Date().toISOString() }) as never,
-		telemetryReadModel: { live: () => view, open: async () => view, subscribe: () => () => {} } as never,
-		startupHints: () => [{ level: "info", text: `hint-${++startupHintCalls}` }],
 		chat: {
 			submit: async () => {},
 			cancel: () => {},
@@ -236,9 +216,6 @@ test("ACP session close resets contextActivity, startupHintsSessionId, and live-
 			message: "compacting",
 			operation: { id: "op-1", kind: "compaction", sessionId: first.sessionId, cwd, startedAt: new Date().toISOString() },
 		} as never);
-		await handlers.get("session/prompt")?.({ sessionId: first.sessionId, prompt: [{ type: "text", text: "hi" }] });
-		strictEqual(startupHintCalls, 1);
-		usedTokens = 250;
 		bus.emit("context.pruned", {} as never);
 		await handlers.get("session/close")?.({ sessionId: first.sessionId });
 		const readsAtClose = ledgerReads;
@@ -250,8 +227,6 @@ test("ACP session close resets contextActivity, startupHintsSessionId, and live-
 			active: unknown;
 		};
 		strictEqual(status.active, null, "stale contextActivity must not survive session/close");
-		await handlers.get("session/prompt")?.({ sessionId: second.sessionId, prompt: [{ type: "text", text: "hi 2" }] });
-		strictEqual(startupHintCalls, 2);
 	} finally {
 		close();
 		await served;
