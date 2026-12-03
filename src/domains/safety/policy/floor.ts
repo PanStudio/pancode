@@ -246,9 +246,9 @@ function isDangerousProcGlob(normalized: string): boolean {
 	);
 }
 
-/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-f` / `-X`). */
+/** True when a step only lists names or symlink targets (never reads file contents, e.g. rejects `du --files0-from` / `--f` / `--exclude-` / `-X`). */
 function isSafeListerStep(step: { executable: string; args: ReadonlyArray<string> }): boolean {
-	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-f|-[^-]*X)/u.test(arg));
+	if (step.executable === "du") return !step.args.some((arg) => /^(?:--f|--exclude-|-[^-]*X)/u.test(arg));
 	return NAME_LISTERS.has(step.executable) || step.executable === "readlink";
 }
 

@@ -3176,6 +3176,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	for (const cmd of [
 		"cat sub/*/*/credentials.yaml",
 		`cd ${cfg} && du --files0=/dev/fd/../cwd/credentials.yaml`,
+		`cd ${cfg} && du --exclude-=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from=/dev/fd/../cwd/credentials.yaml`,
 		`cd ${cfg} && du --files0-from /../proc/self/cwd/cred*`,
 		`env -C ${cfg} du --files0=/dev/fd/../cwd/credentials.yaml`,
