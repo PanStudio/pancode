@@ -201,8 +201,11 @@ export interface TaskBoardStore {
 	apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult;
 	/** The operator's edits since the last call, in words for the model; the caller delivers them. */
 	takeOperatorEdits(): string[];
-	/** Link an in-flight dispatch run to the board and to its active task; a no-op without a board. */
-	attachRun(runId: string, agent?: string): void;
+	/**
+	 * Link an in-flight dispatch run to the board and to a task: the row the first run of the same dispatch `call`
+	 * linked to, else the row started last. A no-op without a board or such a row.
+	 */
+	attachRun(runId: string, agent?: string, call?: string): void;
 	/** Unlink a finished dispatch run and record its outcome on its task; a no-op when it was never attached. */
 	detachRun(runId: string, outcome?: string): void;
 	/**
@@ -533,10 +536,14 @@ function applyMutation(
 	}
 	const tasks = board.tasks.map((task): TaskBoardTask => {
 		if (task.id !== target.id) {
-			// One active task at a time: starting a task parks any other active
-			// task back to pending so the board always names the current focus.
+			// Starting a task parks any other active one so the board names the current focus, except a row whose
+			// dispatched run is still in flight: parking it hid parallel work behind a pending row (319).
 			if (mutation.op === "start" && task.status === "active") {
-				notes.push(`parked ${task.id} back to pending (one task active at a time)`);
+				if (task.runs?.some((run) => board.activeRunIds.includes(run.id))) {
+					notes.push(`${task.id} stays active while its run is in flight`);
+					return task;
+				}
+				notes.push(`parked ${task.id} back to pending (no run of it is in flight)`);
 				return { ...task, status: "pending" };
 			}
 			return task;
@@ -630,6 +637,10 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 	let cachedSessionId: string | null | undefined;
 	let dirty = true;
 	let board: TaskBoardSnapshot | null = null;
+	// A playbook's later steps and a held batch's followers start after the agent has moved to another row, so every
+	// run of one dispatch call follows the call's first run to its row instead of whichever row is active by then (319).
+	let focusId: string | null = null;
+	const firstRunOfCall = new Map<string, string>();
 
 	const syncToSession = (): void => {
 		const sessionId = deps.getSessionId?.() ?? null;
@@ -701,15 +712,23 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 			if (error && ((operator && deps.appendEntry) || mutationRequiresAcknowledgement(board, mutation)))
 				return { ok: false, message: error };
 			if (operator) operatorEdits.push(describeOperatorEdit(mutation, board, nextBoard));
+			if (mutation.op === "start") focusId = mutation.id;
 			board = nextBoard;
 			return { ok: true, board: nextBoard, notes: result.notes };
 		},
-		attachRun(runId: string, agent = "worker"): void {
+		attachRun(runId: string, agent = "worker", call?: string): void {
 			syncToSession();
-			const active = board?.tasks.find((task) => task.status === "active");
-			if (!board || !active || !runId || board.activeRunIds.includes(runId)) return;
+			if (!board || !runId || board.activeRunIds.includes(runId)) return;
+			const first = call === undefined ? undefined : firstRunOfCall.get(call);
+			if (call !== undefined && first === undefined) firstRunOfCall.set(call, runId);
+			const active = board.tasks.filter((task) => task.status === "active");
+			const row =
+				first === undefined
+					? (active.find((task) => task.id === focusId) ?? active[0])
+					: board.tasks.find((task) => task.runs?.some((run) => run.id === first));
+			if (!row) return;
 			const tasks = board.tasks.map((task) =>
-				task === active ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
+				task === row ? { ...task, runs: [...(task.runs ?? []), { id: runId, agent }] } : task,
 			);
 			board = { ...board, tasks, activeRunIds: [...board.activeRunIds, runId] };
 			persist(board);

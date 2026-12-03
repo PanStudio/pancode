@@ -447,6 +447,29 @@ describe("task board done", () => {
 			listed.kind === "ok" ? listed.output : "",
 			/dispatched run r1 \(reviewer\): succeeded\n {2}dispatched run r2 \(scout\): failed/,
 		);
+		// A row with a run in flight stays active when the agent starts another, and a later run of the same dispatch
+		// call follows the call's first run to its row instead of the row started since (319).
+		const parallel = createTaskBoardStore({ appendEntry: () => {} });
+		const rows = createTasksTool({ board: parallel });
+		await rows.run({ action: "plan", title: "Items", tasks: ["One", "Two", "Three"] });
+		await rows.run({ action: "start", id: "t1" });
+		parallel.attachRun("build", "coder", "call-1");
+		const second = await rows.run({ action: "start", id: "t2" });
+		match(second.kind === "ok" ? second.output : "", /t1 stays active while its run is in flight/);
+		parallel.attachRun("verify", "tester", "call-1");
+		parallel.attachRun("other", "coder", "call-2");
+		strictEqual(
+			taskBoardDigest(parallel.snapshot() as TaskBoardSnapshot),
+			'[Tasks] Board "Items" 0/3 done; on t1 One (runs: 2 running), t2 Two (runs: 1 running); next t3 Three.',
+		);
+		parallel.detachRun("build", "succeeded");
+		parallel.detachRun("verify", "succeeded");
+		const third = await rows.run({ action: "start", id: "t3" });
+		match(third.kind === "ok" ? third.output : "", /parked t1 back to pending \(no run of it is in flight\)/);
+		deepStrictEqual(
+			parallel.snapshot()?.tasks.map((task) => task.status),
+			["pending", "active", "active"],
+		);
 		// The linkage is in the ledger, so a resumed session still shows which runs served the row.
 		deepStrictEqual(foldTaskBoard(entries)?.tasks[0]?.runs, [
 			{ id: "r1", agent: "reviewer", outcome: "succeeded" },
