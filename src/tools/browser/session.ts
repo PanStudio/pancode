@@ -97,6 +97,9 @@ class BrowserWorker {
 		key: string,
 		onGone: () => void,
 	): Promise<BrowserWorker> {
+		if (sandbox === undefined && workerSandboxConfigured()) {
+			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
+		}
 		makeDirectorySync(scratchDir);
 		const argv = browserDriverArgv();
 		let file = argv[0] as string;
@@ -108,8 +111,6 @@ class BrowserWorker {
 			file = plan.file;
 			args = plan.args;
 			afterExit = plan.afterExit;
-		} else if (workerSandboxConfigured()) {
-			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
 		}
 		const child = spawn(file, args, {
 			cwd: workspace,
