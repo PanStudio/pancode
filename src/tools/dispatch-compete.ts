@@ -219,6 +219,7 @@ async function scoreCompeteCandidates(
 ) {
 	const { check, metric, direction, resolved } = select;
 	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
+	const baselineTree = git(gate.root, ["rev-parse", `${gate.baseline}^{tree}`]);
 	const records: Array<{
 		position: number;
 		worktree: CandidateWorktree;
@@ -251,6 +252,15 @@ async function scoreCompeteCandidates(
 		}
 		const commit =
 			gate.commits.get(candidateKey) ?? git(gate.root, ["rev-parse", "--verify", `${worktree.branch}^{commit}`]);
+		if (git(gate.root, ["rev-parse", `${commit}^{tree}`]) === baselineTree) {
+			records.push({
+				position,
+				worktree,
+				subject: baseSubject,
+				entry: { ...tag, status: "out", reason: "candidate produced no changes relative to baseline" },
+			});
+			continue;
+		}
 		settings ??= readLayeredSettings(gate.root).settings;
 		const measured =
 			measureOverride !== undefined
@@ -525,17 +535,22 @@ function buildCompeteCandidateRequests(input: {
 	compete: CompeteSettings;
 	group: string;
 	root: string;
+	baseline: string;
 	teamSize: number;
 	board: ContestBoard | null;
 	worktrees: ReadonlyArray<CandidateWorktree>;
 }): DispatchRequest[] {
-	const { deps, base, compete, group, root, teamSize, board, worktrees } = input;
+	const { deps, base, compete, group, root, baseline, teamSize, board, worktrees } = input;
+	const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
 	return worktrees.map((worktree, position) => {
 		const pinned = withResolvedPlanTaskPin(
 			withRunRole(
 				{
 					...withCompeteCandidateRoute(base, compete.candidateRoutes, worktree.index),
+					task: candidateTask,
 					cwd: worktree.path,
+					candidateWorktree: { root, path: worktree.path, base: baseline },
+					...(teamSize > 1 && compete.select !== undefined ? { submissionSelect: compete.select } : {}),
 					protectedArtifactRemap: { sourceRoot: root, workerRoot: worktree.path },
 					gate: {
 						role: "candidate",
@@ -550,9 +565,8 @@ function buildCompeteCandidateRequests(input: {
 			),
 			compete.resolvedTasks?.find((task) => task.role === "candidate" && task.position === position + 1),
 		);
-		const withTask = { ...pinned, task: renderCompeteTeamMemberTask(pinned.task, teamSize) };
-		const checks = withTask.resolvedVerification ?? [];
-		return checks.length > 0 ? { ...withTask, ...candidateVerification(root, worktree, checks) } : withTask;
+		const checks = pinned.resolvedVerification ?? [];
+		return checks.length > 0 ? { ...pinned, ...candidateVerification(root, worktree, checks) } : pinned;
 	});
 }
 
@@ -906,6 +920,7 @@ export async function runCompete(
 				compete,
 				group,
 				root,
+				baseline,
 				teamSize,
 				board,
 				worktrees,

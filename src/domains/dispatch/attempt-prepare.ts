@@ -170,6 +170,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 				return await submitFromSeat(seat, proposal, carried ?? undefined, {
 					projectCwd: lifecycle.cwd,
 					...(req.taskWorktree === undefined ? {} : { taskWorktree: req.taskWorktree }),
+					...(req.candidateWorktree === undefined ? {} : { candidateWorktree: req.candidateWorktree }),
 					...(req.resolvedVerification === undefined ? {} : { resolvedVerification: req.resolvedVerification }),
 					...(req.submissionSelect === undefined ? {} : { select: req.submissionSelect }),
 					settings: lifecycle.settings,

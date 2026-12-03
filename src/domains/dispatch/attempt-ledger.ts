@@ -202,6 +202,7 @@ export async function measureSubmissionSelect(
 export interface SubmitFromSeatContext {
 	projectCwd: string;
 	taskWorktree?: DispatchRequest["taskWorktree"];
+	candidateWorktree?: DispatchRequest["candidateWorktree"];
 	resolvedVerification?: DispatchRequest["resolvedVerification"];
 	select?: SubmissionSelectRule;
 	settings?: EffectiveSettings;
@@ -225,7 +226,7 @@ export async function submitFromSeat(
 	if ("refusal" in ingress) return ingress;
 	const precheck = seat.ledger.validateProposal(ingress, proposal);
 	if (precheck !== null) return { refusal: precheck.code, reason: precheck.reason };
-	const worktree = context.taskWorktree;
+	const worktree = context.taskWorktree ?? context.candidateWorktree;
 	if (worktree === undefined || !existsSync(worktree.path)) {
 		return { refusal: "invalid", reason: "mid-run submit requires a member running in its own worktree" };
 	}
@@ -263,7 +264,12 @@ export async function submitFromSeat(
 				});
 				return await runHostVerification({
 					runId: `${runId}-submit-${snapshot.commit.slice(0, 12)}`,
-					request: { resolvedVerification: remapped, taskWorktree: { ...worktree, path: checkout.path } },
+					request: {
+						resolvedVerification: remapped,
+						...(context.taskWorktree !== undefined
+							? { taskWorktree: { ...context.taskWorktree, path: checkout.path } }
+							: { candidateWorktree: { ...worktree, path: checkout.path } }),
+					},
 					workerSuccessful: true,
 					...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
 					...(checkout.env !== undefined ? { env: checkout.env } : {}),

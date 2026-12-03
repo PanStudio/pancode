@@ -336,13 +336,14 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 			.map(({ artifact }) => artifact.group),
 	);
 	for (const { artifact } of durable) {
+		const ownerRunId = artifact.decider?.runId ?? artifact.winner?.subject.runId;
 		if (
 			artifact.topology !== "compete" ||
 			artifact.outcome !== "winner" ||
 			artifact.winner === undefined ||
 			confirmedGroups.has(artifact.group) ||
-			artifact.decider === undefined ||
-			ownsRun(artifact.decider.runId) !== true
+			ownerRunId === undefined ||
+			ownsRun(ownerRunId) !== true
 		) {
 			continue;
 		}

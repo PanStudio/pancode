@@ -505,6 +505,28 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		apply: Type.Optional(
 			StringEnum(["merge", "preserve"], { description: "merge (default) or preserve the worktree branch." }),
 		),
+		select: Type.Optional(
+			Type.Object(
+				{
+					check: Type.String({
+						minLength: 1,
+						description: "Declared catalog check id to measure each verified candidate or worktree submission.",
+					}),
+					metric: Type.String({
+						minLength: 1,
+						description: "Numeric key in the check's JSON output (or wall_ms for perf-budget).",
+					}),
+					direction: StringEnum(["min", "max"] as const, {
+						description: "Whether lower (min) or higher (max) is better.",
+					}),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"Host-measured scalar scoring: picks the best verified compete winner (exact ties go to the judge) or scores worktree parallel batch submissions.",
+				},
+			),
+		),
 		detach: Type.Optional(
 			Type.Boolean({
 				description:
@@ -549,28 +571,6 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							description:
 								"Members per compete candidate team, 1 to 4 (default 1); candidates * team at most 8; team > 1 requires select.",
 						}),
-					),
-					select: Type.Optional(
-						Type.Object(
-							{
-								check: Type.String({
-									minLength: 1,
-									description: "Declared catalog check id to measure each verified candidate.",
-								}),
-								metric: Type.String({
-									minLength: 1,
-									description: "Numeric key in the check's JSON output (or wall_ms for perf-budget).",
-								}),
-								direction: StringEnum(["min", "max"] as const, {
-									description: "Whether lower (min) or higher (max) wins.",
-								}),
-							},
-							{
-								additionalProperties: false,
-								description:
-									"Compete scored settlement: pick the best verified candidate by host-measured metric; exact ties go to the judge.",
-							},
-						),
 					),
 					apply_winner: Type.Optional(
 						Type.Object(

@@ -19,6 +19,7 @@ import {
 	councilSeatDownReason,
 	councilTooFewLiveSeats,
 	JUDGE_GATE_PROMPT,
+	renderCompeteTeamMemberTask,
 	renderCouncilVoteMemberTask,
 } from "../../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
@@ -493,6 +494,7 @@ export function prepareStrippedArguments(
 			if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 			const subjects: Array<{ runId: string; digest: null }> = [];
 			const teamSize = compete.team ?? 1;
+			const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
 			let position = 0;
 			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
 				for (let member = 1; member <= teamSize; member += 1) {
@@ -503,6 +505,7 @@ export function prepareStrippedArguments(
 							withRunRole(
 								{
 									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+									task: candidateTask,
 									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
 								},
 								roleFacts,
