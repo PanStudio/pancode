@@ -189,12 +189,14 @@ describe("decide tool", () => {
 			],
 			[
 				{ ...GOOD_ARGS, value: "v".repeat(DECIDE_CAPS.valueBytes + 1) },
-				new RegExp(`value exceeds the ${DECIDE_CAPS.valueBytes}-byte cap`, "u"),
+				new RegExp(`value exceeds the ${DECIDE_CAPS.valueBytes}-byte cap \\(513 bytes\\)$`, "u"),
 			],
+			// The size is the trimmed text in UTF-8 bytes: 257 two-byte characters are 514.
+			[{ ...GOOD_ARGS, value: ` ${"é".repeat(257)} ` }, /value exceeds the 512-byte cap \(514 bytes\)$/u],
 			[{ ...GOOD_ARGS, alternatives: [] }, /alternatives must list at least one/u],
 			[
 				{ ...GOOD_ARGS, alternatives: ["a", "b", "c", "d", "e", "f", "g"] },
-				new RegExp(`alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap`, "u"),
+				new RegExp(`alternatives exceeds the ${DECIDE_CAPS.alternatives}-entry cap \\(7 entries\\)$`, "u"),
 			],
 			[
 				{ ...GOOD_ARGS, alternatives: ["x".repeat(DECIDE_CAPS.alternativeBytes + 1)] },
