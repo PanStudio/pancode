@@ -72,6 +72,8 @@ const KEEP = "Keep branch";
 const DISCARD = "Discard";
 const DELETE = "Delete";
 const BACK = "Back";
+const RUN_CHECK = "Run check";
+const SKIP_CHECK = "Skip";
 const LISTED_PATHS = 8;
 const DEFAULT_RETRY_MS = 500;
 
@@ -313,6 +315,75 @@ export async function askLandCard(deps: MergeCardDeps, input: LandCardInput): Pr
 		if (picked.cancelled === true) return { choice: "keep", cause: "escaped" };
 		if (chose(picked, LAND)) return { choice: "land", cause: "answered" };
 		return { choice: "keep", cause: chose(picked, KEEP) ? "answered" : "unlisted" };
+	} finally {
+		session.close();
+	}
+}
+
+export interface RefusedCheckCardInput {
+	agentId: string;
+	runId: string;
+	command: string;
+	cwd: string;
+	branch?: string;
+}
+
+export interface RefusedCheckCardOutcome {
+	choice: "run" | "skip";
+	cause: MergeCardCause;
+}
+
+/**
+ * Main-session operator card for a worker's refused `hub-confirm` package check
+ * (e.g. `pancode extensions test`). Opens on Skip so an accidental Enter never
+ * runs package code; Esc, abort, or unlisted text also settles on Skip.
+ */
+export async function askRefusedCheckCard(
+	deps: MergeCardDeps,
+	input: RefusedCheckCardInput,
+): Promise<RefusedCheckCardOutcome> {
+	const session = openCardSession(deps);
+	const question: AskUserQuestion = {
+		header: "Run worker's package check?",
+		defaultOption: 1,
+		question: [
+			`Worker ${input.agentId} (${input.runId}) tried to run an operator-only package check, which workers cannot run:`,
+			`  ${boundedCheck(input.command)}`,
+			`Working directory: ${boundedCheck(input.cwd)}${input.branch !== undefined ? ` (branch ${input.branch})` : ""}`,
+		].join("\n"),
+		options: [
+			{
+				label: RUN_CHECK,
+				description: "Run this check once on the host against the worker's tree and record its verdict on the run.",
+			},
+			{
+				label: SKIP_CHECK,
+				description: "Do not run it; leave it recorded as an unrun package check.",
+			},
+		],
+	};
+	const presentation: DecisionPresentation = {
+		tier: "workspace",
+		tierLabel: "Package check",
+		title: "Run worker's package check?",
+		kind: "package check",
+		semanticToken: "warning",
+		authorizationCopy:
+			"Run check executes this package test or validation command once on the host inside the verification sandbox, without widening worker hub-confirm policy. Skip runs nothing.",
+		consequenceCopy: "The check's exit status is recorded on the run's host verification and shown to any reviewer.",
+		reversibilityCopy: "Reversible: runs in the verification sandbox over the worker's tree; Skip makes no change.",
+		requestedByCopy: `worker ${input.agentId} (${input.runId})`,
+		requiredActions: [
+			{ id: "record-answer", label: "Choose", consequence: "Runs or skips this refused package check." },
+			{ id: "cancel", label: "Skip", consequence: "Runs nothing and leaves the check unrun." },
+		],
+	};
+	try {
+		const picked = await session.put(question, presentation);
+		if (picked === null) return { choice: "skip", cause: "aborted" };
+		if (picked.cancelled === true) return { choice: "skip", cause: "escaped" };
+		if (chose(picked, RUN_CHECK)) return { choice: "run", cause: "answered" };
+		return { choice: "skip", cause: chose(picked, SKIP_CHECK) ? "answered" : "unlisted" };
 	} finally {
 		session.close();
 	}

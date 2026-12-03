@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
 import { mentionsWorkerToolCallCap } from "../core/guardrails.js";
+import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
@@ -329,9 +330,13 @@ function activityLabels(run: FinishedRun, status: CanonicalTrustStatus): string[
 		);
 	}
 	const hubConfirmBlocked = (run.facts.blockedAttempts ?? []).filter((attempt) => attempt.ruleId === "hub-confirm");
-	if (hubConfirmBlocked.length > 0) {
+	const hostRanPackageChecks = (run.delivered?.hostVerification?.checks ?? []).filter(
+		(check) => check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX) && check.notRun === undefined,
+	).length;
+	const unrunPackageChecks = Math.max(0, hubConfirmBlocked.length - hostRanPackageChecks);
+	if (unrunPackageChecks > 0) {
 		labels.push(
-			`unrun_package_checks=${hubConfirmBlocked.length} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
+			`unrun_package_checks=${unrunPackageChecks} (workers cannot run operator-only hub-confirm package checks; run them from the main session so the operator approval card can authorize them)`,
 		);
 	}
 	const assessment = run.assessment;

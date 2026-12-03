@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { HOST_VERIFICATION_EVENT, type VerificationSlotState } from "../../core/host-verification.js";
+import {
+	HOST_VERIFICATION_EVENT,
+	REFUSED_PACKAGE_CHECK_PREFIX,
+	type VerificationSlotState,
+} from "../../core/host-verification.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { isTestFilePath } from "../../core/test-paths.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
@@ -21,6 +26,8 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
+import { failsTheSameOnBase } from "./host-verification-note.js";
+import { runResolvedCheck } from "./host-verification-runner.js";
 import {
 	compromisedCause,
 	mergeGateVerdict,
@@ -37,8 +44,83 @@ import {
 } from "./run-findings.js";
 import { receiptAssurance } from "./run-settlement.js";
 import { snapshotToolStats } from "./tool-stats.js";
-import type { RunOutcomeCode } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck, RunOutcomeCode } from "./types.js";
 import type { VerificationSlotEvents } from "./verification-slot.js";
+
+const REFUSED_PACKAGE_CHECK_TIMEOUT_MS = 120_000;
+
+function mergeHostVerificationChecks(
+	existing: RunHostVerification | undefined,
+	extraChecks: ReadonlyArray<RunHostVerificationCheck>,
+): RunHostVerification | undefined {
+	if (extraChecks.length === 0) return existing;
+	const checks = [...(existing?.checks ?? []), ...extraChecks];
+	const failed = checks.some((check) => check.exitCode !== 0 && !failsTheSameOnBase(check));
+	const anyExecuted = extraChecks.some((check) => check.notRun === undefined);
+	const status: RunHostVerification["status"] = failed
+		? "rejected"
+		: existing?.status === "not_implicated" || existing?.status === "skipped"
+			? existing.status
+			: existing?.status === "verified" || anyExecuted
+				? "verified"
+				: "skipped";
+	return {
+		status,
+		checks,
+		...(existing?.strategy !== undefined ? { strategy: existing.strategy } : {}),
+		...(existing?.attribution !== undefined ? { attribution: existing.attribution } : {}),
+		...(status !== "verified" && status !== "rejected" && existing?.reason !== undefined
+			? { reason: existing.reason }
+			: {}),
+	};
+}
+
+async function runRefusedPackageChecks(
+	rt: DispatchRuntime,
+	attempt: FinalizingAttempt,
+	slot: VerificationSlotEvents,
+	sharedVenv: boolean,
+	existingSandbox: ReturnType<typeof hostVerificationSandbox> | undefined,
+): Promise<RunHostVerificationCheck[]> {
+	const { activeRun, envelope, lifecycle, refusedPackageChecks, req } = attempt;
+	if (refusedPackageChecks.length === 0 || activeRun.aborted) return [];
+	const results: RunHostVerificationCheck[] = [];
+	const sandbox =
+		existingSandbox ??
+		hostVerificationSandbox(lifecycle.settings, req.taskWorktree ?? req.candidateWorktree ?? lifecycle.cwd);
+	const env = sharedVenv ? { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } : process.env;
+	const stateDir = pancodeStateDir();
+	for (const [index, candidate] of refusedPackageChecks.entries()) {
+		const answer = await rt.grants.askRefusedCheck(activeRun, {
+			agentId: req.agentId,
+			runId: envelope.id,
+			command: candidate.command,
+			cwd: candidate.cwd,
+			...(req.taskWorktree !== undefined ? { branch: req.taskWorktree.branch } : {}),
+		});
+		if (answer === null) break;
+		if (answer.choice !== "run") continue;
+		const outcome = await runResolvedCheck({
+			runId: envelope.id,
+			index: (req.resolvedVerification?.length ?? 0) + index,
+			resolvedCheck: {
+				check: `${REFUSED_PACKAGE_CHECK_PREFIX}${candidate.command}`,
+				argv: candidate.argv,
+				cwd: candidate.cwd,
+				timeoutMs: REFUSED_PACKAGE_CHECK_TIMEOUT_MS,
+				kind: "command",
+			},
+			stateDir,
+			env,
+			...(sandbox !== undefined ? { shellSandbox: sandbox } : {}),
+			onDiagnostic: (error: unknown) =>
+				reportDispatchDiagnostic(`write refused package check memo for ${envelope.id}`, error),
+			slot,
+		});
+		results.push(outcome.check);
+	}
+	return results;
+}
 
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
@@ -122,7 +204,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	// buildReceiptDraft below, which is why batch settlement needs no
 	// receipt restructuring: every member parks here with its outcome
 	// resolved and nothing sealed.
-	const hostVerification =
+	let hostVerification =
 		settlement === undefined
 			? await runHostVerification(hostVerificationInput)
 			: await settlement.arrive(hostVerificationInput);
@@ -134,6 +216,18 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? { homeReads: hostVerificationSandboxPolicy.homeReads }
 			: {}),
 	});
+	// Refused operator-only package checks (`pancode extensions test|validate`) route to a main-session operator card
+	// while the worker's tree is still live so the real pass/fail verdict feeds grading, merge-gate, and reviewer packets (79).
+	if (!skipHostChecks) {
+		const refusedCheckResults = await runRefusedPackageChecks(
+			rt,
+			attempt,
+			hostVerificationSlot,
+			sharedVenv,
+			hostVerificationSandboxPolicy,
+		);
+		hostVerification = mergeHostVerificationChecks(hostVerification, refusedCheckResults);
+	}
 	// Refused attempts often leave their probe script behind; the operator learns of it here, not by accident.
 	const strayFiles =
 		attempt.refusalLimit !== null && checkoutBaseline !== null && checkoutAfter !== null

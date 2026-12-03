@@ -44,6 +44,12 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
 
+export interface RefusedPackageCheck {
+	command: string;
+	argv: string[];
+	cwd: string;
+}
+
 /** Merge the worker's attested host (display only) and machine-id mismatch against preflight onto `node`. */
 export function resolveAttestedNode(
 	node: RunNodeIdentity,
@@ -348,6 +354,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	const finishContractEntries: unknown[] = [];
 	const verifyCalls: VerifyCallLog = { pending: new Map(), calls: [] };
 	const pendingCapabilities = new Map<string, string>();
+	const pendingToolCommands = new Map<string, { command: string; cwd?: string }>();
+	const refusedPackageChecks: RefusedPackageCheck[] = [];
 	// The calls that reached a PanCode tool. A native call the engine refused before that, such as one whose arguments
 	// failed the tool's schema, ends in error without a PanCode start or finish, and still counts as an errored call.
 	const reachedTool = new Set<string>();
@@ -462,6 +470,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		finishContractEntries,
 		verifyCalls,
 		pendingCapabilities,
+		pendingToolCommands,
+		refusedPackageChecks,
 		reachedTool,
 		outputLimitCalls,
 		gatewayFinishes,

@@ -11,6 +11,7 @@
  */
 
 import { sha256Hex } from "../../core/hash.js";
+import { REFUSED_PACKAGE_CHECK_PREFIX } from "../../core/host-verification.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { failsTheSameOnBase, hostCheckNotRunNote } from "./host-verification-note.js";
 import type { RunGatePacket, RunResult } from "./types.js";
@@ -190,8 +191,15 @@ function hostCheckItems(input: PacketSubjectInput | undefined, ordinal: number):
 
 function unrunCheckItems(input: PacketSubjectInput | undefined): PacketUnrunCheck[] | undefined {
 	const blocked = input?.receipt.safety?.blockedAttempts ?? [];
+	let hostRanPackageChecks = (input?.receipt.hostVerification?.checks ?? []).filter(
+		(check) => check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX) && check.notRun === undefined,
+	).length;
 	const items: PacketUnrunCheck[] = [];
 	for (const attempt of blocked) {
+		if (attempt.ruleId === "hub-confirm" && hostRanPackageChecks > 0) {
+			hostRanPackageChecks -= 1;
+			continue;
+		}
 		if (attempt.ruleId === "hub-confirm" || attempt.tool === "verify" || attempt.actionClass === "execute") {
 			items.push({
 				tool: attempt.tool,

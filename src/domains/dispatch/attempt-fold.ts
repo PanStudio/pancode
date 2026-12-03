@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { relative, resolve as resolvePath } from "node:path";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
+import { relativePathEscapes } from "../../core/path-containment.js";
 import { isSkillActivation } from "../../core/skill-activation.js";
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -11,6 +13,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../../core/worker-output.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../../engine/worker-tools.js";
 import { WORKER_REFUSAL_LIMIT_PREFIX } from "../../lib/worker-wire/spec-contract.js";
+import { HUB_CONFIRM_RULE_ID, parseStandaloneExtensionCheckArgv } from "../safety/index.js";
 import { isFlowRestrictionSet, mergeFlowRestrictions } from "../safety/information-flow.js";
 import type { SpawnedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -59,6 +62,95 @@ function foldProviderFailure(
 	attempt.providerErrorMessage = null;
 }
 
+const MAX_REFUSED_PACKAGE_CHECKS = 4;
+
+/** Capture a worker's blocked standalone `pancode extensions test|validate` call for the post-run operator check card (79). */
+function recordRefusedPackageCheck(
+	refusedPackageChecks: SpawnedAttempt["refusedPackageChecks"],
+	pendingCommand: { command: string; cwd?: string } | undefined,
+	payload: { outcome?: unknown; ruleId?: unknown },
+	baseCwd: string,
+): void {
+	if (
+		pendingCommand === undefined ||
+		payload.outcome !== "blocked" ||
+		payload.ruleId !== HUB_CONFIRM_RULE_ID ||
+		refusedPackageChecks.length >= MAX_REFUSED_PACKAGE_CHECKS
+	) {
+		return;
+	}
+	const argv = parseStandaloneExtensionCheckArgv(pendingCommand.command);
+	if (argv === null) return;
+	const resolvedCwd = pendingCommand.cwd ? resolvePath(baseCwd, pendingCommand.cwd) : baseCwd;
+	if (relativePathEscapes(relative(baseCwd, resolvedCwd))) return;
+	const key = `${resolvedCwd}\0${argv.join("\0")}`;
+	if (!refusedPackageChecks.some((entry) => `${entry.cwd}\0${entry.argv.join("\0")}` === key)) {
+		refusedPackageChecks.push({ command: pendingCommand.command.trim(), argv, cwd: resolvedCwd });
+	}
+}
+
+function recordPendingToolStart(attempt: SpawnedAttempt, toolCallId: string, toolName: string, args: unknown): void {
+	const effective = effectiveToolCall(toolName, args);
+	attempt.pendingCapabilities.set(toolCallId, effective.toolName);
+	if (effective.toolName === ToolNames.Bash && isRecord(effective.args) && typeof effective.args.command === "string") {
+		attempt.pendingToolCommands.set(toolCallId, {
+			command: effective.args.command,
+			...(typeof effective.args.cwd === "string" ? { cwd: effective.args.cwd } : {}),
+		});
+	}
+}
+
+function foldToolFinishEvent(
+	attempt: SpawnedAttempt,
+	payload: Parameters<typeof recordToolCompletion>[1] &
+		Parameters<typeof foldToolDecision>[0] & {
+			tool: string;
+			toolCallId?: string;
+			skillActivation?: unknown;
+		},
+): void {
+	const {
+		blockedAttempts,
+		gatewayFinishes,
+		guardBlockedAttempts,
+		inFlightCalls,
+		inFlightTools,
+		lifecycle,
+		pendingCapabilities,
+		pendingToolCommands,
+		permissionRequestedAttempts,
+		refusedPackageChecks,
+		req,
+		safetyDecisionCounts,
+		skillActivations,
+		toolStats,
+	} = attempt;
+	recordToolCompletion(inFlightTools, payload);
+	recordCallFinish(inFlightCalls, payload);
+	const callId = payload.toolCallId ?? "";
+	const tool = pendingCapabilities.get(callId) ?? payload.tool;
+	pendingCapabilities.delete(callId);
+	const pendingCommand = pendingToolCommands.get(callId);
+	pendingToolCommands.delete(callId);
+	recordRefusedPackageCheck(
+		refusedPackageChecks,
+		pendingCommand,
+		payload,
+		req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd,
+	);
+	if (tool === ToolNames.Gateway && payload.toolCallId) gatewayFinishes.set(payload.toolCallId, { ...payload, tool });
+	else recordToolFinish(toolStats, { ...payload, tool });
+	if (isSkillActivation(payload.skillActivation)) skillActivations.push(payload.skillActivation);
+	foldToolDecision(
+		payload,
+		tool,
+		safetyDecisionCounts,
+		blockedAttempts,
+		guardBlockedAttempts,
+		permissionRequestedAttempts,
+	);
+}
+
 export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) {
 	const { context } = rt;
 	const {
@@ -85,7 +177,6 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 		resolvePermission,
 		runEffects,
 		safetyDecisionCounts,
-		skillActivations,
 		tokenMeter,
 		toolStats,
 		trustedOutcomeCodes,
@@ -187,7 +278,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			for (const id of outputLimitCutOffToolCallIds(event.message)) outputLimitCalls.add(id);
 		}
 		if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) {
-			pendingCapabilities.set(event.toolCallId, effectiveToolCall(event.toolName, event.args).toolName);
+			recordPendingToolStart(attempt, event.toolCallId, event.toolName, event.args);
 		}
 		if (event.type === "pancode_steer_received") {
 			acknowledgeSteer(event.payload?.sequence);
@@ -531,24 +622,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 			});
 		}
 		if (event.type === "pancode_tool_finish" && event.payload && typeof event.payload.tool === "string") {
-			recordToolCompletion(inFlightTools, event.payload);
-			recordCallFinish(inFlightCalls, event.payload);
-			const tool = pendingCapabilities.get(event.payload.toolCallId ?? "") ?? event.payload.tool;
-			pendingCapabilities.delete(event.payload.toolCallId ?? "");
-			if (tool === ToolNames.Gateway && event.payload.toolCallId)
-				gatewayFinishes.set(event.payload.toolCallId, { ...event.payload, tool });
-			else recordToolFinish(toolStats, { ...event.payload, tool });
-			if (isSkillActivation(event.payload.skillActivation)) {
-				skillActivations.push(event.payload.skillActivation);
-			}
-			foldToolDecision(
-				event.payload,
-				tool,
-				safetyDecisionCounts,
-				blockedAttempts,
-				guardBlockedAttempts,
-				permissionRequestedAttempts,
-			);
+			foldToolFinishEvent(attempt, event.payload as Parameters<typeof foldToolFinishEvent>[1]);
 		}
 	};
 	return { foldWorkerEvent };

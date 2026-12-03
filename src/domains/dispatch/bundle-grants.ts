@@ -23,10 +23,14 @@ import { projectGrant } from "./grant-ledger.js";
 import {
 	askLandCard,
 	askMergeCard,
+	askRefusedCheckCard,
 	createMergeCardQueue,
+	type MergeCardDeps,
 	type MergeCardInput,
 	type MergeCardOutcome,
 	mergeCardCauseNote,
+	type RefusedCheckCardInput,
+	type RefusedCheckCardOutcome,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
@@ -44,61 +48,44 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	// members, each waits its turn here while the members that merge cleanly
 	// have already landed.
 	const mergeCardQueue = createMergeCardQueue();
-	const askWithheldMerge = async (run: ActiveRun, input: MergeCardInput): Promise<MergeCardOutcome | null> => {
+	const runOperatorCard = async <T>(
+		run: ActiveRun,
+		label: string,
+		releaseSlotWhenAlone: boolean,
+		open: (deps: MergeCardDeps) => Promise<T>,
+	): Promise<T | null> => {
 		const operator = options?.operatorAsk;
 		if (operator === undefined || !operator.available()) return null;
-		// Contained yolo never waits on a card: the merge stays withheld, its branch preserved, as headless.
+		// Contained yolo never waits on a card: behaves as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
-		// A run canceled before its turn never shows a card; the watch below polls
-		// once a second and would let one flash up first.
 		if (run.aborted) return null;
-		// The worker has exited and nothing runs on its lease, but the assignment
-		// holds a global, node, and endpoint slot until the receipt settles, and an
-		// attended card has no deadline. Release it so a lone dispatch is not
-		// queued behind a slot nothing uses. Not when a sibling is queued or still
-		// active: releasing is what would admit it into this checkout while the
-		// operator's Merge lands (the writer lease refuses only an overlapping
-		// writer from another dispatch call, never one beside a worktree run, so it
-		// would not stop it), and a batch's members share one checkout. They keep
-		// today's order, with the slot held until the card settles. The later settle
-		// releases by the same member key and finds nothing left when released.
-		const siblingsShareCheckout =
-			rt.capacity.pendingCapacity.size > 0 ||
-			rt.capacity.capacityAdmission.queuedCount() > 0 ||
-			[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
-		if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
+		if (releaseSlotWhenAlone) {
+			const siblingsShareCheckout =
+				rt.capacity.pendingCapacity.size > 0 ||
+				rt.capacity.capacityAdmission.queuedCount() > 0 ||
+				[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
+			if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
+		}
 		const canceled = new AbortController();
 		const watch = setInterval(() => {
 			if (run.aborted) canceled.abort();
 		}, 1000);
 		watch.unref?.();
-		// The worker has exited, so its heartbeat and pid say nothing about this run.
-		// Mark the run as waiting on the operator and let the orchestrator vouch for
-		// it: the watchdog stops classifying it stale or dead, and a second PanCode on
-		// this state directory sees a live pid instead of an abandoned row.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
 		run.awaitingOperator = true;
-		const vouch = (): void => {
-			rt.runs.ledger?.update(run.runId, {
-				status: "running",
-				pid: process.pid,
-				heartbeatAt: new Date(now()).toISOString(),
-				outcomeDetail: "awaiting operator: merge card",
-			});
-		};
-		vouch();
+		rt.runs.ledger?.update(run.runId, {
+			status: "running",
+			pid: process.pid,
+			heartbeatAt: new Date(now()).toISOString(),
+			outcomeDetail: `awaiting operator: ${label}`,
+		});
 		try {
 			return await mergeCardQueue(async () => {
-				// A card queued behind others can outlive its run.
 				if (run.aborted) return null;
-				// An attended operator decides in their own time, like a permission
-				// prompt: a card that settled itself after two minutes vanished with
-				// no word on screen. Esc and a run cancel still settle on Keep branch.
-				return askMergeCard({ ask: operator.ask, signal: canceled.signal }, input);
+				return open({ ask: operator.ask, signal: canceled.signal });
 			});
 		} catch (error) {
-			// A card that cannot be shown leaves the merge withheld, the same as no operator.
-			reportDispatchDiagnostic(`merge card for ${run.runId}`, error);
+			reportDispatchDiagnostic(`${label} for ${run.runId}`, error);
 			return null;
 		} finally {
 			clearInterval(watch);
@@ -106,6 +93,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			rt.runs.ledger?.update(run.runId, { pid: workerPid, outcomeDetail: null });
 		}
 	};
+	const askWithheldMerge = (run: ActiveRun, input: MergeCardInput): Promise<MergeCardOutcome | null> =>
+		runOperatorCard(run, "merge card", true, (deps) => askMergeCard(deps, input));
+	const askRefusedCheck = (run: ActiveRun, input: RefusedCheckCardInput): Promise<RefusedCheckCardOutcome | null> =>
+		runOperatorCard(run, "package check card", false, (deps) => askRefusedCheckCard(deps, input));
 	// `dispatch land`: the agent asks, the operator answers a Land card, and the
 	// host lands the branch with fleet land's checks, so a sandboxed agent never
 	// needs a sandbox escape to land a branch the operator approves.
@@ -500,6 +491,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		adoptedAsks,
 		answeredElsewhere,
 		answeredElsewhereReason,
+		askRefusedCheck,
 		askWithheldMerge,
 		crossProcessFleet,
 		disposeGrants,
