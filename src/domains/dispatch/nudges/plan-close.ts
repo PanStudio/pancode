@@ -63,9 +63,8 @@ export function createPlanCloseRegistration(deps: { canAsk: () => boolean }): Mi
 					return [{ kind: "inject_reminder", audience: "model", message: reminder.message }];
 				}
 				if (input.metadata?.requestContinuation !== true) {
-					const rawText = input.text ?? "";
-					const request = operatorPlanRequestText(rawText, input.metadata?.promptChars);
-					const wantsPlan = isPlanRequest(rawText, input.metadata?.promptChars);
+					const request = operatorPlanRequestText(input.text ?? "", input.metadata?.promptChars);
+					const wantsPlan = isPlanRequest(request);
 					planOnly = wantsPlan && isPlanOnlyRequest(request);
 					interviewFirst = wantsPlan && INTERVIEW_FIRST_REQUEST.test(request);
 					const proposal = input.metadata?.turnMode === "proposal";

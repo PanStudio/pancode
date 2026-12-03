@@ -544,34 +544,16 @@ describe("reminders gate on the turn's callable tools", () => {
 		ok(afterWrite("error").some((e) => e.kind === "inject_reminder" && e.message.includes("Before the first edit")));
 	});
 
-	it("turn-plan cue stays silent when plan-close is armed and fires on non-plan approval/path mentions (287)", () => {
-		const metadata = {
-			conversationMessages: 0,
-			activeCapabilityNames: surface(
-				ToolNames.Dispatch,
-				ToolNames.AskUser,
-				ToolNames.Edit,
-				ToolNames.CodeNav,
-				ToolNames.Tasks,
-				ToolNames.Gateway,
-			),
-		};
-		deepStrictEqual(
-			turnPlan().evaluate({
-				hook: "turn_start",
-				sessionId: "s-plan-close",
-				text: "Write a plan for:\n1. Refactor the cache layer in src/cache.\n2. Update the retry helper in src/retry.",
-				metadata,
-			}),
-			[],
-		);
-		const approvalEffects = turnPlan().evaluate({
-			hook: "turn_start",
-			sessionId: "s-approval",
-			text:
-				"The 227 PLAN is OK. Now implement:\n1. Fix fleet-plan-runs.ts in dispatch.\n2. Update the retry helper in src/retry.",
-			metadata,
-		});
-		ok(approvalEffects.some((e) => e.kind === "inject_reminder" && e.message.includes("request lists 2 parts")));
+	it("an armed plan-close drops only the turn-plan parallel note, and an approval or a path does not arm it (287)", () => {
+		const names = surface(ToolNames.Dispatch, ToolNames.AskUser, ToolNames.Edit, ToolNames.CodeNav);
+		const notes = (text: string) =>
+			turnPlan()
+				.evaluate({ hook: "turn_start", text, metadata: { conversationMessages: 0, activeCapabilityNames: names } })
+				.map((e) => (e.kind === "inject_reminder" ? e.message : ""))
+				.join("\n");
+		const parts = "\n1. Fix fleet-plan-runs.ts in dispatch.\n2. Update the retry helper in src/retry.";
+		const plan = notes(`Write a plan for:${parts}`);
+		ok(!plan.includes("request lists") && plan.includes("Before the first edit"), plan);
+		ok(notes(`The 227 PLAN is OK. Now implement:${parts}`).includes("request lists 2 parts"));
 	});
 });

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-const PLAN_REQUEST = /\bplan(?:s|ning)?\b/iu;
+// Only a request for a plan arms (287): plan-only, "plan" leading a clause or after please/you/let's/to/then/first/and,
+// or the object of a request verb; never an identifier, a path, an approval or a reference to an agreed plan.
+const PLAN_REQUEST =
+	/\bplan-only\b|(?:(?:^|\n|[.!?;:]\s)\s*|\b(?:please|you|let['’]s|to|then|first|and)[\s,]+|\b(?:make|write|draft|give|propose|outline|need|want|create|come up with|what['’]s)\s+(?:(?:up|out|me|us)\s+)?(?:(?:an?|the|this|that|your|my|our)\s+)?(?:[\w-]+\s+)?)plan(?:ning)?(?![\w'’-]|[./\\]\w|:?\s+(?:approved|ok|okay|lgtm|is|looks|sounds)\b)/iu;
 const DISCUSSION_REQUEST =
 	/^\s*(?:(?:let['’]s|let us|please|(?:can|could|would) (?:we|you)|i want to)\s+)?discuss\b|^\s*(?:(?:this is|for|just|only|continue the)\s+)?discussion\b|^\s*.{0,100}\b(?:me|i(?:['’]m| am))\s+sharing\b/iu;
 const LONG_MESSAGE_CHARS = 4_000;
-const PLAN_APPROVAL_PHRASE =
-	/(?<!\b(?:do\s+not|don['’]t|never|not)\s+)\b(?:(?:(?:the|this|that|your)\s+)?(?:[\w#-]+\s+){0,2}plans?\s+(?:is|are|looks?|sounds?|seems?)\s+(?:ok|okay|good|fine|great|solid|approved|lgtm|ready)\b|(?:approve[ds]?|accept(?:ed)?|ok(?:ay)?\s+with|lgtm\s+(?:on|with)|go\s+ahead\s+with|proceed\s+with|carry\s+out|execute|implement|follow)\s+(?:the|this|that|your)\s+(?:[\w#-]+\s+){0,2}plans?\b|(?:[\w#-]+\s+)?plans?\s*[:-]\s*(?:ok|okay|approved|lgtm|good|fine)\b)/giu;
 
 /** Strip code fences, attachments, blockquotes, and long pasted tails down to the operator's own request (#431). */
 export function operatorPlanRequestText(text: string, promptChars?: unknown): string {
@@ -27,22 +28,9 @@ export function operatorPlanRequestText(text: string, promptChars?: unknown): st
 		: prose;
 }
 
-/** Drop inline code, file paths, dotted/underscored/hyphenated identifiers (except `plan-only`), and approval phrases (item 287). */
-function stripNonRequestPlanMentions(text: string): string {
-	return text
-		.replace(/`[^`\n]+`/gu, " ")
-		.replace(/(?<![\w-])[^\s"'()[\]{}]*[\\/][^\s"'()[\]{}]*/gu, " ")
-		.replace(/\b[\w-]+(?:\.[\w-]+)+\b/gu, " ")
-		.replace(/\b\w*_\w*\b/gu, " ")
-		.replace(/(?<![\w-])(?!plan-only\b)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?![\w-])/giu, " ")
-		.replace(PLAN_APPROVAL_PHRASE, " ");
-}
-
-/** Whether the operator's request asks for a plan (excluding pasted evidence, paths/identifiers, approvals, and discussions; #431, 287). */
-export function isPlanRequest(text: string, promptChars?: unknown): boolean {
-	const request = operatorPlanRequestText(text, promptChars);
-	if (DISCUSSION_REQUEST.test(request)) return false;
-	return PLAN_REQUEST.test(stripNonRequestPlanMentions(request));
+/** Whether a request already reduced by operatorPlanRequestText asks for a plan and is not a discussion (#431, 287). */
+export function isPlanRequest(request: string): boolean {
+	return PLAN_REQUEST.test(request) && !DISCUSSION_REQUEST.test(request);
 }
 
 /**
