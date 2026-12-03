@@ -145,19 +145,12 @@ export function yoloFloorDeleteHit(
 	const workspaceIsFloor =
 		resolvedWorkspace === "/" || homes.some((home) => isSameOrDescendantResolved(home, resolvedWorkspace));
 	const hit = (abs: string): string | null => floorTargetReason(abs, homes, resolvedWorkspace, workspaceIsFloor);
-	const place = (target: string, bases: ReadonlyArray<string> | null): string[] => {
-		if (path.isAbsolute(target)) {
-			const lexical = path.resolve(target);
-			const real = canonicalizeRawPath(target, "/", memo);
-			return real === null || real === lexical ? [lexical] : [lexical, real];
-		}
-		if (bases === null) return [];
-		return bases.flatMap((base) => {
+	const place = (target: string, bases: ReadonlyArray<string> | null): string[] =>
+		(path.isAbsolute(target) ? ["/"] : (bases ?? [])).flatMap((base) => {
 			const lexical = path.resolve(base, target);
 			const real = canonicalizeRawPath(target, base, memo);
 			return real === null || real === lexical ? [lexical] : [lexical, real];
 		});
-	};
 	const roots = [...homes.flatMap(ancestors), ...SYSTEM_TREES];
 	/** Why a relative target is a hit from a directory the floor cannot place: it may name a protected root. */
 	const unplaced = (target: string): string | null => {
