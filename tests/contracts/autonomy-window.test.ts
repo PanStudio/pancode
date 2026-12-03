@@ -22,7 +22,6 @@ import {
 	describeOpenDecision,
 	headlessHaltNotice,
 	OPEN_DECISION_LIMIT,
-	settledCallTokens,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
@@ -109,10 +108,10 @@ test("the autonomous window counts across continuations, latches once and reopen
 
 test("token and minute caps trip on the next call event, never between turns", () => {
 	const tokens = windowFixture({ toolCalls: 0, minutes: 0, tokens: 1000 });
-	tokens.window.tokens(600);
-	tokens.window.tokens(Number.NaN);
+	tokens.window.tokens({ total: { value: 600 } });
+	tokens.window.tokens({ total: { value: Number.NaN } });
 	strictEqual(tokens.halts.length, 0);
-	tokens.window.tokens(400);
+	tokens.window.tokens({ total: { value: 400 } });
 	strictEqual(tokens.halts[0]?.kind, "tokens");
 
 	const minutes = windowFixture({ toolCalls: 0, minutes: 1, tokens: 0 });
@@ -160,10 +159,15 @@ test("a new session starts a fresh window", () => {
 	strictEqual(fx.window.usage().toolCalls, 1);
 });
 
-test("settled call tokens weigh cache reads at one tenth and the notices name the way back", () => {
-	// A breakdown wins over the total, which counts cache reads in full; reads weigh 0.1 (cw-2).
+test("settled call tokens weigh carried prefix at one tenth and the notices name the way back", () => {
+	const countOne = (usage: unknown): number => {
+		const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+		fx.window.tokens(usage);
+		return fx.window.usage().tokens;
+	};
+	// A breakdown wins over the total, which counts cache reads in full; carried prefix weighs 0.1 (cw-2).
 	strictEqual(
-		settledCallTokens({
+		countOne({
 			total: { value: 91_300 },
 			input: { value: 800 },
 			cacheRead: { value: 90_000 },
@@ -173,12 +177,9 @@ test("settled call tokens weigh cache reads at one tenth and the notices name th
 		10_300,
 	);
 	// A total alone cannot be weighted, so it counts in full.
-	strictEqual(settledCallTokens({ total: { value: 90 } }), 90);
-	strictEqual(
-		settledCallTokens({ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }),
-		14,
-	);
-	strictEqual(settledCallTokens(null), 0);
+	strictEqual(countOne({ total: { value: 90 } }), 90);
+	strictEqual(countOne({ input: { value: 10 }, cacheRead: { value: 5 }, output: { value: 3 }, cacheWrite: {} }), 14);
+	strictEqual(countOne(null), 0);
 	const halt: AutonomyHalt = {
 		kind: "calls",
 		limit: 600,
@@ -345,6 +346,58 @@ test("an open decision's command hides whole quoted credentials that hold spaces
 	}
 });
 
+test("a cache miss mid-window counts only prompt growth plus weighted prefix and output, and resets on reopen (291)", () => {
+	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 5_000_000 });
+	// Call 1 (first in window): input 1,000 + cacheWrite 500 + cacheRead 100,000*0.1 + output 200 = 11,700 (prompt 101,500).
+	fx.window.tokens({
+		input: { value: 1_000 },
+		cacheRead: { value: 100_000 },
+		cacheWrite: { value: 500 },
+		output: { value: 200 },
+	});
+	// Call 2 (provider cache miss: whole 103,500 prefix sent as input): growth 2,000 + 101,500*0.1 + output 300 = 12,450.
+	fx.window.tokens({
+		input: { value: 103_500 },
+		cacheRead: { value: 0 },
+		cacheWrite: { value: 0 },
+		output: { value: 300 },
+	});
+	// Call 3 (cache hit, prompt grows by 1,500 to 105,000): growth 1,500 + 103,500*0.1 + output 250 = 12,100.
+	fx.window.tokens({
+		input: { value: 1_500 },
+		cacheRead: { value: 103_500 },
+		cacheWrite: { value: 0 },
+		output: { value: 250 },
+	});
+	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100);
+	// Compaction shrinks prompt (cold 20,000 input): growth 0 + 20,000*0.1 + output 400 = 2,400.
+	fx.window.tokens({
+		input: { value: 20_000 },
+		cacheRead: { value: 0 },
+		cacheWrite: { value: 0 },
+		output: { value: 400 },
+	});
+	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400);
+	// Growth after compaction measures from the shrunken 20,000 baseline, not the pre-compaction peak:
+	// prompt 25,000 -> growth 5,000 + 20,000*0.1 + output 100 = 7,100.
+	fx.window.tokens({
+		input: { value: 5_000 },
+		cacheRead: { value: 20_000 },
+		cacheWrite: { value: 0 },
+		output: { value: 100 },
+	});
+	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400 + 7_100);
+	// Operator speaks -> previousPrompt resets, so the next call falls back to first-call split.
+	fx.window.reopen();
+	fx.window.tokens({
+		input: { value: 5_000 },
+		cacheRead: { value: 0 },
+		cacheWrite: { value: 0 },
+		output: { value: 100 },
+	});
+	strictEqual(fx.window.usage().tokens, 5_100);
+});
+
 test("an ended yolo audit stays ended: late settlements never reopen it", () => {
 	const names: string[] = [];
 	let ended: Record<string, unknown> | undefined;
@@ -362,7 +415,7 @@ test("an ended yolo audit stays ended: late settlements never reopen it", () => 
 	window.toolCall();
 	window.end();
 	window.toolCall();
-	window.tokens(10);
+	window.tokens({ total: { value: 10 } });
 	window.turnStarted();
 	window.openDecision({ tool: "bash", command: "ls", kind: "operator-only" });
 	window.end();
@@ -629,6 +682,7 @@ function gatedLoop(halt: { current: AutonomyHalt | null }) {
 	const entries: SessionEntry[] = [];
 	const session = {
 		current: () => ({ id: "autonomy-session", cwd: process.cwd(), cwdHash: "autonomy-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {

@@ -992,21 +992,30 @@ function resolveFileSpecifiers(
 	return { internal: [...internal].sort(compareStrings), external: [...external].sort(compareStrings) };
 }
 
+async function resolveEdgesForFiles(
+	cwd: string,
+	targetFiles: ReadonlyArray<CodewikiFile>,
+	pathToId: ReadonlyMap<string, string>,
+	slicer: CooperativeSlicer,
+): Promise<CodewikiEdge[]> {
+	const resolver = createImportResolver(cwd);
+	const edges: CodewikiEdge[] = [];
+	for (const file of targetFiles) {
+		await slicer.tick();
+		const { internal, external } = resolveFileSpecifiers(file, pathToId, resolver);
+		for (const toFileId of internal) edges.push({ fileId: file.id, toFileId });
+		for (const externalModule of external) edges.push({ fileId: file.id, externalModule });
+	}
+	return edges;
+}
+
 async function buildEdges(
 	cwd: string,
 	files: ReadonlyArray<CodewikiFile>,
 	slicer: CooperativeSlicer,
 ): Promise<CodewikiEdge[]> {
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
-	const resolver = createImportResolver(cwd);
-	const edges: CodewikiEdge[] = [];
-	for (const file of files) {
-		await slicer.tick();
-		const { internal, external } = resolveFileSpecifiers(file, pathToId, resolver);
-		for (const toFileId of internal) edges.push({ fileId: file.id, toFileId });
-		for (const externalModule of external) edges.push({ fileId: file.id, externalModule });
-	}
-	return edges.sort(compareEdges);
+	return (await resolveEdgesForFiles(cwd, files, pathToId, slicer)).sort(compareEdges);
 }
 
 function compareFiles(a: CodewikiFile, b: CodewikiFile): number {
@@ -1026,11 +1035,114 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 	return aTarget.localeCompare(bTarget);
 }
 
+const TS_JS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
+
+function reverseStemsForAddedPath(relPath: string, stems: Set<string>, pyModules: Set<string>): void {
+	stems.add(relPath);
+	for (const ext of RESOLUTION_EXTENSIONS) {
+		if (!relPath.endsWith(ext)) continue;
+		const stem = relPath.slice(0, -ext.length);
+		stems.add(stem);
+		if (TS_JS_EXTENSIONS.has(ext)) stems.add(`${stem}.js`);
+		if (stem === "index") stems.add("");
+		else if (stem.endsWith("/index")) stems.add(stem.slice(0, -"/index".length));
+		if (ext === ".py") pyModules.add(stem.slice(stem.lastIndexOf("/") + 1));
+		break;
+	}
+}
+
+function importsTouchAdded(
+	cwd: string,
+	file: CodewikiFile,
+	addedStems: ReadonlySet<string>,
+	addedPyModules: ReadonlySet<string>,
+): boolean {
+	if (file.imports.length === 0) return false;
+	if (/\.pyw?$/.test(file.path)) {
+		if (addedPyModules.size === 0) return false;
+		return file.imports.some((spec) => /^\.+$/.test(spec) || addedPyModules.has(spec.slice(spec.lastIndexOf(".") + 1)));
+	}
+	const fromDir = dirname(join(cwd, file.path));
+	for (const spec of file.imports) {
+		const cleaned = spec.replace(/\\/g, "/");
+		if (!cleaned.startsWith(".") && !cleaned.startsWith("/")) continue;
+		const baseRel = normalizeRel(cwd, resolve(fromDir, cleaned));
+		if (!relativePathEscapes(baseRel) && addedStems.has(baseRel)) return true;
+	}
+	return false;
+}
+
+/**
+ * Update edges only for changed files and unchanged files whose resolved targets can shift.
+ *
+ * This rule mirrors `candidatePathsForImport` and `createImportResolver` (relative/absolute
+ * specifiers for non-Python files; `__init__.py` package roots and `src/` for Python); if the
+ * resolver ever learns workspace package names or tsconfig/jsconfig aliases, this must change
+ * with it. An unindexed file appearing or disappearing on disk (such as a gitignored file or an
+ * exact non-indexable path matching an earlier candidate) can also shadow a later candidate via
+ * `isFile`, which only a full rebuild notices because unindexed paths do not enter `changedPathSet`.
+ */
+async function updateEdgesIncremental(
+	cwd: string,
+	files: ReadonlyArray<CodewikiFile>,
+	previous: Pick<Codewiki, "files" | "edges">,
+	changedPathSet: ReadonlySet<string>,
+	slicer: CooperativeSlicer,
+): Promise<CodewikiEdge[]> {
+	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
+	const oldPathToId = new Map(previous.files.map((file) => [file.path, file.id] as const));
+	const addedPaths = [...pathToId.keys()].filter((path) => !oldPathToId.has(path));
+	const deletedPaths: string[] = [];
+	const deletedFileIds = new Set<string>();
+	for (const [path, id] of oldPathToId) {
+		if (!pathToId.has(path)) {
+			deletedPaths.push(path);
+			deletedFileIds.add(id);
+		}
+	}
+	if ([...addedPaths, ...deletedPaths].some((path) => path === "__init__.py" || path.endsWith("/__init__.py"))) {
+		return buildEdges(cwd, files, slicer);
+	}
+	const addedStems = new Set<string>();
+	const addedPyModules = new Set<string>();
+	for (const path of addedPaths) reverseStemsForAddedPath(path, addedStems, addedPyModules);
+	const reResolveIds = new Set<string>();
+	for (const path of changedPathSet) {
+		const id = pathToId.get(path);
+		if (id) reResolveIds.add(id);
+	}
+	if (deletedFileIds.size > 0) {
+		for (const edge of previous.edges) {
+			if ("toFileId" in edge && deletedFileIds.has(edge.toFileId) && !deletedFileIds.has(edge.fileId)) {
+				reResolveIds.add(edge.fileId);
+			}
+		}
+	}
+	if (addedPaths.length > 0) {
+		for (const file of files) {
+			if (!reResolveIds.has(file.id) && importsTouchAdded(cwd, file, addedStems, addedPyModules)) {
+				reResolveIds.add(file.id);
+			}
+		}
+	}
+	if (reResolveIds.size >= files.length / 2) return buildEdges(cwd, files, slicer);
+	const dropOutgoingIds = new Set<string>([...reResolveIds, ...deletedFileIds]);
+	const keptEdges = previous.edges.filter((edge) => !dropOutgoingIds.has(edge.fileId));
+	const nextEdges = await resolveEdgesForFiles(
+		cwd,
+		files.filter((file) => reResolveIds.has(file.id)),
+		pathToId,
+		slicer,
+	);
+	return [...keptEdges, ...nextEdges].sort(compareEdges);
+}
+
 async function codewikiFromBuiltFiles(
 	cwd: string,
 	language: ProjectType,
 	builtFiles: ReadonlyArray<BuiltFile>,
 	slicer: CooperativeSlicer,
+	incrementalEdges?: { previous: Pick<Codewiki, "files" | "edges">; changedPathSet: ReadonlySet<string> },
 ): Promise<Codewiki> {
 	const singleSource = builtFiles.filter((item) => item.file.lang !== "config").length === 1;
 	const normalizedBuilt = builtFiles.map((item) => ({
@@ -1038,12 +1150,21 @@ async function codewikiFromBuiltFiles(
 		file: { ...item.file, role: roleFor(item.file.path, item.file.lang, singleSource) },
 	}));
 	const normalizedFiles = normalizedBuilt.map((item) => item.file).sort(compareFiles);
+	const edges = incrementalEdges
+		? await updateEdgesIncremental(
+				cwd,
+				normalizedFiles,
+				incrementalEdges.previous,
+				incrementalEdges.changedPathSet,
+				slicer,
+			)
+		: await buildEdges(cwd, normalizedFiles, slicer);
 	return {
 		version: CODEWIKI_VERSION,
 		language,
 		files: normalizedFiles,
 		symbols: normalizedBuilt.flatMap((item) => item.symbols).sort(compareCodewikiSymbols),
-		edges: await buildEdges(cwd, normalizedFiles, slicer),
+		edges,
 	};
 }
 
@@ -1261,7 +1382,10 @@ export async function updateCodewikiPaths(
 	const keptFiles: BuiltFile[] = codewiki.files
 		.filter((file) => !changedPathSet.has(file.path))
 		.map((file) => ({ file, symbols: symbolsByFileId.get(file.id) ?? [] }));
-	return codewikiFromBuiltFiles(cwd, codewiki.language, [...keptFiles, ...rebuiltFiles], slicer);
+	return codewikiFromBuiltFiles(cwd, codewiki.language, [...keptFiles, ...rebuiltFiles], slicer, {
+		previous: codewiki,
+		changedPathSet,
+	});
 }
 
 /**

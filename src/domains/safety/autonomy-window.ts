@@ -3,8 +3,8 @@
 /**
  * The autonomous window (ob-yolo D6): how far yolo runs on its own before it
  * pauses for the operator. It counts tool calls, active turn time and cap tokens
- * (cache reads at one tenth, `settledCallTokens`) since the operator last spoke,
- * across every continuation PanCode sends itself,
+ * (prompt growth and output in full, carried prefix at one tenth, `callCapUsage`)
+ * since the operator last spoke, across every continuation PanCode sends itself,
  * and latches a halt when one passes its cap or the safety judge escalates.
  * The latch holds until the operator speaks or resumes; until then every
  * automatic continuation is refused.
@@ -31,8 +31,13 @@ const JUDGE_STREAK_REASON = "judge-streak";
  * unattended streak of read-only calls that kept reading after every note and two refused rounds.
  */
 export const EXPLORATION_STALLED_REASON = "exploration_stalled";
-/** Typed abort reasons carried on tool-boundary autonomy halts (items 238, 247). */
-export type AutonomyBoundaryAbortReason = typeof AUTONOMOUS_CAP_REASON | typeof EXPLORATION_STALLED_REASON;
+/** The abort reason carried when a yolo turn rolls over at its per-turn call or observation budget (item 286). */
+export const BUDGET_ROLL_REASON = "budget-roll";
+/** Typed abort reasons carried on tool-boundary autonomy/budget halts (items 238, 247, 286). */
+export type AutonomyBoundaryAbortReason =
+	| typeof AUTONOMOUS_CAP_REASON
+	| typeof EXPLORATION_STALLED_REASON
+	| typeof BUDGET_ROLL_REASON;
 /** A headless run a cap paused exits as a spend ceiling does. */
 export const AUTONOMOUS_CAP_EXIT_CODE = 4;
 /** A headless run the judge's block streak ended exits as a permission refusal does. */
@@ -51,7 +56,7 @@ export interface AutonomousCaps {
 export interface AutonomyUsage {
 	toolCalls: number;
 	activeMs: number;
-	/** Cap tokens: cache reads weighted as `settledCallTokens` weighs them, so not the tokens processed. */
+	/** Cap tokens: prompt growth and output in full, carried prefix at one tenth (`callCapUsage`). */
 	tokens: number;
 }
 
@@ -118,8 +123,8 @@ export interface AutonomyWindow {
 	toolCall(): void;
 	/** Settled main-session tool calls since the turn started, counted at yolo only. */
 	turnToolCalls(): number;
-	/** Tokens one settled main-session model call spent. */
-	tokens(count: number): void;
+	/** Usage one settled main-session model call reported (`call.settled` payload.usage). */
+	tokens(usage: unknown): void;
 	turnStarted(): void;
 	turnSettled(): void;
 	/**
@@ -167,6 +172,7 @@ export function createAutonomyWindow(deps: AutonomyWindowDeps): AutonomyWindow {
 	let toolCalls = 0;
 	let turnToolCalls = 0;
 	let tokens = 0;
+	let previousPrompt: number | null = null;
 	let activeMs = 0;
 	let turnStart: number | null = null;
 	/** What earlier windows of this process spent: an operator's word or a session change starts a window, not a visit. */
@@ -200,6 +206,7 @@ export function createAutonomyWindow(deps: AutonomyWindowDeps): AutonomyWindow {
 		banked.tokens += spent.tokens;
 		toolCalls = 0;
 		tokens = 0;
+		previousPrompt = null;
 		activeMs = 0;
 		turnStart = turnStart === null ? null : now();
 		halt = null;
@@ -281,9 +288,12 @@ export function createAutonomyWindow(deps: AutonomyWindowDeps): AutonomyWindow {
 			check(caps);
 		},
 		turnToolCalls: () => turnToolCalls,
-		tokens(count) {
+		tokens(callUsage) {
 			const caps = counting();
-			if (caps === null || !Number.isFinite(count) || count <= 0) return;
+			if (caps === null) return;
+			const { tokens: count, prompt } = callCapUsage(callUsage, previousPrompt);
+			if (prompt !== null) previousPrompt = prompt;
+			if (count <= 0) return;
 			tokens += count;
 			check(caps);
 		},
@@ -400,28 +410,31 @@ export function autonomousCaps(
 	return { toolCalls: limits.autonomousToolCalls, minutes: limits.autonomousMinutes, tokens: limits.autonomousTokens };
 }
 
-/**
- * The weight of one cache-read token in the autonomous token cap (cw-2). A cached prefix is read again on every call,
- * so at full weight it, not new work, would trip the cap; input, cache writes and output count at 1.
- */
-const CACHE_READ_CAP_WEIGHT = 0.1;
+/** Weight of carried prefix tokens in the autonomous token cap (cw-2, item 291). */
+const CARRIED_PREFIX_CAP_WEIGHT = 0.1;
 
 /**
- * Cap tokens one settled call spent: input, cache writes and output in full and cache reads at
- * `CACHE_READ_CAP_WEIGHT`, rounded to a whole token. The provider's total is used only when no breakdown came with it.
+ * Cap tokens for one settled call: growth over `previousPrompt` and output in full, carried prefix at
+ * `CARRIED_PREFIX_CAP_WEIGHT` (first call without `previousPrompt` carries `cacheRead`; total-only counts in full).
  */
-export function settledCallTokens(usage: unknown): number {
-	if (usage === null || typeof usage !== "object") return 0;
-	const value = (field: string): number => {
+function callCapUsage(usage: unknown, previousPrompt: number | null): { tokens: number; prompt: number | null } {
+	if (usage === null || typeof usage !== "object") return { tokens: 0, prompt: null };
+	const read = (field: string): number => {
 		const fact = (usage as Record<string, unknown>)[field];
 		const n = fact !== null && typeof fact === "object" ? (fact as { value?: unknown }).value : undefined;
 		return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 	};
-	const full = value("input") + value("cacheWrite") + value("output");
-	const cacheRead = value("cacheRead");
-	if (full > 0 || cacheRead > 0) return Math.round(full + cacheRead * CACHE_READ_CAP_WEIGHT);
-	// A total alone says nothing of how much of it was cache reads, so it cannot be weighted and counts in full.
-	return Math.round(value("total"));
+	const input = read("input");
+	const cacheRead = read("cacheRead");
+	const cacheWrite = read("cacheWrite");
+	const output = read("output");
+	const prompt = input + cacheRead + cacheWrite;
+	if (prompt === 0 && output === 0) return { tokens: Math.round(read("total")), prompt: null };
+	const carried = Math.min(prompt, previousPrompt ?? cacheRead);
+	return {
+		tokens: Math.round(prompt - carried + carried * CARRIED_PREFIX_CAP_WEIGHT + output),
+		prompt: prompt > 0 ? prompt : null,
+	};
 }
 
 /** Name a refused call for the operator: credentials scrubbed by key and by value shape, then clipped to 200 characters. */
