@@ -607,8 +607,21 @@ test("workerSpawnMasks refuses sibling over-cap, timeout, and git failure while 
 		process.env.PATH = prevPath;
 	}
 
-	// 3. Sibling over-cap refusal (>512 secrets in sibling main checkout).
-	for (let i = 0; i < 600; i += 1) {
+	// 3. Aggregate >512 across own (500) + sibling (20) caps silently at 512 (v097 parity), while a sibling
+	// holding >512 secrets on its own refuses naming that sibling checkout.
+	for (let i = 0; i < 500; i += 1) {
+		mkdirSync(join(wt, `w${i}`), { recursive: true });
+		writeFileSync(join(wt, `w${i}`, ".env"), `W=${i}\n`);
+	}
+	for (let i = 0; i < 20; i += 1) {
+		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
+		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
+	}
+	invalidateWorkspaceSecretScans();
+	const combinedMasks = workerSpawnMasks(wtSpec, "bwrap", wt);
+	strictEqual(combinedMasks.filter((m) => m.path.startsWith(`${wt}/`) || m.path.startsWith(`${mainRepo}/`)).length, 512);
+
+	for (let i = 20; i < 600; i += 1) {
 		mkdirSync(join(mainRepo, `s${i}`), { recursive: true });
 		writeFileSync(join(mainRepo, `s${i}`, ".env"), `S=${i}\n`);
 	}

@@ -781,7 +781,7 @@ export function discoverSecretMasks(
 		.map((mask) => physicalPath(mask.path) ?? path.resolve(mask.path));
 	const cappedRoots: string[] = [];
 	const cappedWorkspaceRoots: string[] = [];
-	const candidates: Array<{ root: string; candidate: SecretCandidate }> = [];
+	const candidates: SecretCandidate[] = [];
 	const allRoots = [...workspaceRoots, ...scratchRoots];
 	const siblingDeadline = roots.siblingBounds !== undefined ? performance.now() + roots.siblingBounds.budgetMs : null;
 	let siblingRefusal: SiblingSecretRefusal | undefined;
@@ -802,17 +802,21 @@ export function discoverSecretMasks(
 			if (isWorkspaceRoot) cappedWorkspaceRoots.push(root);
 		}
 		if (scan.failure !== undefined) {
-			siblingRefusal ??= { ...scan.failure, root };
+			siblingRefusal = { ...scan.failure, root };
 			break;
 		}
-		for (const candidate of scan.candidates) candidates.push({ root, candidate });
+		if (rootDeadline !== null && scan.candidates.length > SECRET_MASK_LIMIT) {
+			siblingRefusal = { kind: "mask-limit", root };
+			break;
+		}
+		candidates.push(...scan.candidates);
 	}
-	let capped = cappedRoots.length > 0;
-	let maskLimitHit = false;
+	let capped = cappedRoots.length > 0 || siblingRefusal !== undefined;
+	let maskLimitHit = siblingRefusal?.kind === "mask-limit";
 	const taken = new Set(existing.map((mask) => mask.path));
 	const directories = existing.filter((mask) => mask.kind === "directory").map((mask) => mask.path);
 	const masks: SandboxMaskedPath[] = [];
-	for (const { root, candidate } of candidates) {
+	for (const candidate of candidates) {
 		const target = physicalPath(candidate.path);
 		if (target === null || taken.has(target)) continue;
 		if (directories.some((dir) => isStrictDescendant(target, dir))) continue;
@@ -826,7 +830,6 @@ export function discoverSecretMasks(
 		if (masks.length >= SECRET_MASK_LIMIT) {
 			capped = true;
 			maskLimitHit = true;
-			if (siblingRoots?.has(root)) siblingRefusal ??= { kind: "mask-limit", root };
 			break;
 		}
 		taken.add(target);
