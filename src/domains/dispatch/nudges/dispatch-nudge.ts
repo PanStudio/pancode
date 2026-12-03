@@ -36,10 +36,9 @@ import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
  * durable store, which removes it from the open list and silences the nudge,
  * including across session resume.
  *
- * Deliberate non-triggers: batches with runs still in flight (there is
- * nothing to collect yet; the dispatch board shows live progress), aborted or
- * errored turns, and at turn end surfaces without the monitor tool (nudging
- * them would loop against a wall).
+ * A headless reply cannot leave running batches for a later turn, so it gets
+ * one chance to wait for their results through monitor. Attended sessions
+ * leave them running; aborted and errored turns are never restarted.
  */
 
 const DETACHED_DISPATCH_NUDGE_REGISTRATION_ID = "nudge.detached-dispatch";
@@ -520,11 +519,17 @@ export interface CreateDetachedDispatchNudgeRegistrationOptions {
 const isReady = (view: DetachedBatchNudgeView): boolean =>
 	view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total;
 
+function collectCall(id: string, viaGateway = false): string {
+	const target = isFleetRootId(id) ? "run_id" : "batch_id";
+	return viaGateway
+		? `gateway(op="call", capability="monitor", args=${JSON.stringify({ mode: "collect", [target]: id })})`
+		: `monitor(mode="collect", ${target}=${JSON.stringify(id)})`;
+}
+
 function settledBatchNotice(view: DetachedBatchNudgeView): string {
 	const outcomes = Object.entries(view.terminalOutcomes ?? {}).map(([outcome, count]) => `${count} ${outcome}`);
 	const runs = `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
-	const target = isFleetRootId(view.id) ? "run_id" : "batch_id";
-	return `[PanCode] Detached batch ${view.id} finished (${runs}). Its results are not in your context yet: monitor(mode="collect", ${target}="${view.id}") returns them.`;
+	return `[PanCode] Detached batch ${view.id} finished (${runs}). Its results are not in your context yet: ${collectCall(view.id)} returns them.`;
 }
 
 export function createDetachedDispatchNudgeRegistration(
@@ -533,7 +538,7 @@ export function createDetachedDispatchNudgeRegistration(
 	// Batches this session detached that are still running, and the settled ones a tool boundary already named.
 	const watching = new Set<string>();
 	const told = new Set<string>();
-	let askedToWaitIn: string | undefined;
+	let askedToWait = false;
 	const settledSinceLastCall = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
 		const started = input.toolResultDetails;
 		if (started?.mode === "detached" && typeof started.batchId === "string") watching.add(started.batchId);
@@ -552,10 +557,12 @@ export function createDetachedDispatchNudgeRegistration(
 	return {
 		id: DETACHED_DISPATCH_NUDGE_REGISTRATION_ID,
 		description:
-			"name a detached batch that settled mid-turn at the next tool boundary, and at turn end request continuation so the turn controller collects finished results before the next model call",
-		hooks: ["after_tool", "turn_end"],
+			"name settled batches at tool boundaries, collect finished results at turn end, and let a headless reply wait for running batches once",
+		hooks: ["turn_start", "after_tool", "turn_end"],
 		evidence: "count:ready-detached-batches@turn-end",
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
+			// A continuation may have a new ledger id, but it does not start a new operator turn.
+			if (input.hook === "turn_start" && input.metadata?.requestContinuation !== true) askedToWait = false;
 			if (input.hook === "after_tool") return settledSinceLastCall(input);
 			if (input.hook !== "turn_end") return [];
 			// Only settled stop turns are candidates; aborted and errored turns
@@ -587,7 +594,27 @@ export function createDetachedDispatchNudgeRegistration(
 					fact: "uncollected_run",
 				});
 			}
-			if (ready.length > 0) {
+			if (
+				options.endsWithTurn &&
+				!askedToWait &&
+				running.length > 0 &&
+				input.text?.trim() &&
+				typeof activeToolNames === "string" &&
+				input.metadata?.terminalToolResult !== true &&
+				input.metadata?.completionState === undefined &&
+				input.metadata?.toolsLocked !== true
+			) {
+				askedToWait = true;
+				const attached = input.metadata?.activeToolNames;
+				const viaGateway = typeof attached === "string" && !attached.split(",").includes(ToolNames.Monitor);
+				const calls = running.map(({ id }) => collectCall(id, viaGateway));
+				effects.push({
+					kind: "request_continuation",
+					note: "detached batches are still running at a headless turn end",
+					message: `[PanCode] This run ends with your reply. Wait for the running batches with ${calls.join(", ")}, then answer from their results.`,
+					fact: "uncollected_run",
+				});
+			} else if (ready.length > 0) {
 				effects.push({
 					kind: "request_continuation",
 					note: "finished detached batches are waiting",
@@ -595,28 +622,8 @@ export function createDetachedDispatchNudgeRegistration(
 					message: `PanCode will collect ${ready.length} finished detached batch(es) before the next model call.`,
 					fact: "uncollected_run",
 				});
-				return effects;
-			}
-			// A headless reply over a batch still running ended the run: the process waited for the workers and
-			// exited, and their results reached nobody. The turn goes on once to wait for them; a second ask would
-			// loop against a model that will not.
-			const turn = input.metadata?.userTurnId ?? input.turnId ?? input.runId;
-			if (options.endsWithTurn === true && running.length > 0 && askedToWaitIn !== turn) {
-				askedToWaitIn = typeof turn === "string" ? turn : undefined;
-				const calls = running.map(
-					(view) => `monitor(mode="wait", ${isFleetRootId(view.id) ? "run_id" : "batch_id"}="${view.id}")`,
-				);
-				effects.push({
-					kind: "request_continuation",
-					note: "detached batches are still running at a headless turn end",
-					message: `[PanCode] ${running.length} detached dispatch batch(es) are still running, and this run ends with your reply. Wait for them now with ${calls.join(", ")}, then answer from their results.`,
-					fact: "uncollected_run",
-				});
-				return effects;
-			}
-			// Fleet design 4.3: a declared turn over a child still running has an uncollected run; nothing is ready
-			// to collect, so only the fact is sealed.
-			if (input.metadata?.completionState !== undefined && running.length > 0) {
+			} else if (input.metadata?.completionState !== undefined && running.length > 0) {
+				// A declared turn seals the uncollected fact without asking for more work (fleet design 4.3).
 				effects.push({
 					kind: "inject_reminder",
 					audience: "model",
