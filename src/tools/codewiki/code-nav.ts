@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
 import {
 	indexSingleFile,
@@ -39,7 +40,7 @@ import {
 	CODE_NAV_DEFAULT_RELATED_LIMIT as DEFAULT_RELATED_LIMIT,
 	CODE_NAV_MAX_LIMIT as MAX_LIMIT,
 } from "./code-nav-surface.js";
-import { loadNavIndexForTool, loadPancodeNavIndex, renderJson } from "./shared.js";
+import { loadNavIndexForTool, renderJson } from "./shared.js";
 
 const REGEX_SYNTAX_HINTS = /\.\*|\.\+|\^|\$|\\[dDwWsSbB]|\(\?:|\(\?=|\(\?!/;
 const PANCODE_CODEWIKI_RELATIVE_PATH = join("dist", "assets", "codemap.json.gz");

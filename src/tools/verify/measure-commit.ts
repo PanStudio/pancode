@@ -276,7 +276,6 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 			try {
 				entryParent = realpathSync(dirname(worktreePath));
 			} catch {
-				// The registration's parent dir is gone or unreadable, so it cannot be one of our scratch checkouts under the disk parent.
 				continue;
 			}
 			if (entryParent !== canonicalParent) continue;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { parentPort, workerData } from "node:worker_threads";
 import { gunzip } from "node:zlib";
-import { codewikiNeedsBackfill, parseCodewikiRaw, readCodewiki } from "./artifact.js";
+import { codewikiArtifactSummary, parseCodewikiRaw, readCodewiki } from "./artifact.js";
 import { executeCodewikiBuildOutcome } from "./build-operation.js";
 import type {
 	CodewikiBuildWorkerData,
@@ -98,12 +98,13 @@ if ("resident" in data) {
 			if (oldest !== undefined) navCache.delete(oldest);
 		}
 		const navIndex = packNavIndex(codewiki);
-		const artifact = {
-			needsBackfill: codewikiNeedsBackfill(codewiki),
-			loc: codewiki.files.reduce((sum, file) => (file.lang === "config" ? sum : sum + file.loc), 0),
-		};
 		return {
-			result: { navIndex, artifact, fingerprint: outcome.fingerprint, changed: outcome.changed },
+			result: {
+				navIndex,
+				artifact: codewikiArtifactSummary(codewiki),
+				fingerprint: outcome.fingerprint,
+				changed: outcome.changed,
+			},
 			transfer: [navIndex.buffer],
 		};
 	};

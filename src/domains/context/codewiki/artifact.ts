@@ -215,6 +215,12 @@ export function codewikiNeedsBackfill(codewiki: Codewiki): boolean {
 	const reparse = grammarNowCached();
 	return codewiki.files.some((file) => file.hash.length === 0 || reparse(file));
 }
+export function codewikiArtifactSummary(codewiki: Codewiki): { needsBackfill: boolean; loc: number } {
+	return {
+		needsBackfill: codewikiNeedsBackfill(codewiki),
+		loc: codewiki.files.reduce((sum, file) => (file.lang === "config" ? sum : sum + file.loc), 0),
+	};
+}
 export function structuralCodewikiHash(codewiki: Codewiki): string {
 	return sha256Hex(JSON.stringify(normalizeCodewiki(codewiki)));
 }

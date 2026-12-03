@@ -94,6 +94,17 @@ describe("code_nav tool", () => {
 		strictEqual(existsSync(join(workspace, ".pancode")), false, "the read-only index leaves no artifact behind");
 	});
 
+	it("orders mixed-case symbol results with localeCompare rather than code points", async () => {
+		writeFileSync(join(workspace, "src/Zebra.ts"), "export function shared(): number { return 1; }\n");
+		writeFileSync(join(workspace, "src/apple.ts"), "export function shared(): number { return 2; }\n");
+		const result = await payload({ mode: "symbol", query: "shared" });
+		deepStrictEqual(
+			(result.symbols as Array<{ path: string }>).map((symbol) => symbol.path),
+			["src/apple.ts", "src/Zebra.ts"],
+		);
+		deepStrictEqual(paths(result.files), ["src/apple.ts", "src/Zebra.ts"]);
+	});
+
 	it("bounds a result by limit and names the continuation, or the next mode to try on a miss", async () => {
 		const bounded = await payload({ mode: "path", query: "src/", limit: 1 });
 		deepStrictEqual(paths(bounded.files), ["src/cli.ts"]);

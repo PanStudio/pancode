@@ -6,7 +6,7 @@ import { Worker } from "node:worker_threads";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import type { Fingerprint } from "../fingerprint.js";
 import { sourceWorkerUrl } from "../source-worker-url.js";
-import { codemapPath, codewikiNeedsBackfill, readCodewiki, writeCodewiki } from "./artifact.js";
+import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } from "./artifact.js";
 import type {
 	CodewikiArtifactRef,
 	CodewikiBuildProgress,
@@ -39,11 +39,7 @@ function buildWorkerUrl(): URL {
 }
 
 function artifactRef(current: Codewiki): CodewikiArtifactRef {
-	return {
-		source: "artifact",
-		needsBackfill: codewikiNeedsBackfill(current),
-		loc: current.files.reduce((sum, file) => (file.lang === "config" ? sum : sum + file.loc), 0),
-	};
+	return { source: "artifact", ...codewikiArtifactSummary(current) };
 }
 
 type CodewikiWriteRequest = Exclude<CodewikiBuildWorkerRequest, { kind: "check" }>;
@@ -302,16 +298,25 @@ export function coordinateCodewikiExclusive<T>(
 	);
 }
 
+const NAV_CACHE_LIMIT = 4;
 let navWorker: Worker | null = null;
 let navWorkerCallId = 0;
 let navWorkerTail: Promise<void> = Promise.resolve();
 let navWorkerIdleTimer: NodeJS.Timeout | undefined;
+/** Mirrors the worker's LRU workspace slots: true when backed by a disk artifact, false when transient-only. */
+const navWorkerDiskBacked = new Map<string, boolean>();
 
-function resetNavWorker(): void {
+function clearNavWorkerState(worker?: Worker): void {
+	if (worker !== undefined && navWorker !== worker) return;
 	clearTimeout(navWorkerIdleTimer);
 	navWorkerIdleTimer = undefined;
-	const worker = navWorker;
+	navWorkerDiskBacked.clear();
 	navWorker = null;
+}
+
+function resetNavWorker(): void {
+	const worker = navWorker;
+	clearNavWorkerState();
 	if (worker) void worker.terminate().catch(() => undefined);
 }
 
@@ -322,11 +327,14 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 			clearTimeout(navWorkerIdleTimer);
 			navWorkerIdleTimer = undefined;
 			if (navWorker === null) {
-				navWorker = new Worker(buildWorkerUrl(), {
+				const created = new Worker(buildWorkerUrl(), {
 					workerData: { resident: true } satisfies CodewikiBuildWorkerData,
 					execArgv: [],
 					resourceLimits: { maxOldGenerationSizeMb: 1024 },
 				});
+				// Permanent exit listener so a worker that dies while idle is never reused.
+				created.once("exit", () => clearNavWorkerState(created));
+				navWorker = created;
 			}
 			const worker = navWorker;
 			worker.ref();
@@ -337,7 +345,7 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 			let onError: ((error: Error) => void) | undefined;
 			let onExit: ((code: number) => void) | undefined;
 			try {
-				return await new Promise<NavWorkerOutcome>((resolve, reject) => {
+				const outcome = await new Promise<NavWorkerOutcome>((resolve, reject) => {
 					timer = setTimeout(() => {
 						resetNavWorker();
 						reject(new Error(`codewiki nav worker exceeded ${BUILD_TIMEOUT_MS} ms`));
@@ -357,7 +365,6 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 						reject(new Error(`codewiki nav worker failed: ${error.message}`, { cause: error }));
 					};
 					onExit = (code) => {
-						if (navWorker === worker) navWorker = null;
 						reject(new Error(`codewiki nav worker exited with code ${code} before returning a result`));
 					};
 					worker.on("message", onMessage);
@@ -365,6 +372,15 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 					worker.once("exit", onExit);
 					worker.postMessage({ id, request } satisfies NavWorkerCall);
 				});
+				if (request.kind === "nav") {
+					navWorkerDiskBacked.delete(request.cwd);
+					navWorkerDiskBacked.set(request.cwd, request.diskIdentity !== null);
+					if (navWorkerDiskBacked.size > NAV_CACHE_LIMIT) {
+						const oldest = navWorkerDiskBacked.keys().next().value;
+						if (oldest !== undefined) navWorkerDiskBacked.delete(oldest);
+					}
+				}
+				return outcome;
 			} finally {
 				clearTimeout(timer);
 				if (onMessage) worker.off("message", onMessage);
@@ -372,8 +388,12 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 				if (onExit) worker.off("exit", onExit);
 				if (navWorker === worker) {
 					worker.unref();
-					navWorkerIdleTimer = setTimeout(resetNavWorker, NAV_WORKER_IDLE_MS);
-					navWorkerIdleTimer.unref();
+					// Tear down after idle only when every cached workspace has a disk artifact;
+					// otherwise keep the unref'd worker so transient workspaces refresh incrementally.
+					if ([...navWorkerDiskBacked.values()].every(Boolean)) {
+						navWorkerIdleTimer = setTimeout(resetNavWorker, NAV_WORKER_IDLE_MS);
+						navWorkerIdleTimer.unref();
+					}
 				}
 			}
 		});

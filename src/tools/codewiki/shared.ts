@@ -4,11 +4,7 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { codemapPath } from "../../domains/context/codewiki/artifact.js";
 import type { NavWorkerArtifactSummary } from "../../domains/context/codewiki/build-worker-protocol.js";
-import {
-	afterCodewikiWritesAhead,
-	loadPancodeNavIndex,
-	reconcileNavIndexCandidate,
-} from "../../domains/context/codewiki/coordinator.js";
+import { afterCodewikiWritesAhead, reconcileNavIndexCandidate } from "../../domains/context/codewiki/coordinator.js";
 import type { NavIndex } from "../../domains/context/codewiki/nav-index.js";
 import type { Fingerprint } from "../../domains/context/fingerprint.js";
 import { readPancodeState } from "../../domains/context/state.js";
@@ -94,8 +90,6 @@ async function reconcileNavIndexForTool(workspace: string): Promise<NavIndexTool
 		return codewikiUnavailable(err);
 	}
 }
-
-export { loadPancodeNavIndex };
 
 export function renderJson(value: unknown): string {
 	return JSON.stringify(value);
