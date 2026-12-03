@@ -12,6 +12,7 @@ import { interopAgentKind } from "../../src/core/interop-agents.js";
 import { readTelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import type { WorkerTelemetryFrame } from "../../src/core/telemetry/forwarder.js";
 import { factKnownValue } from "../../src/core/telemetry/known.js";
+import { RESULT_CONTRACT_REPAIR_LIMIT } from "../../src/domains/agents/result-contract-repair.js";
 import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usage.js";
 import { peerModeCapabilities } from "../../src/domains/interop/peer-modes.js";
 import type { InteropAgentRecord } from "../../src/domains/interop/types.js";
@@ -21,12 +22,13 @@ import codexCliRuntime from "../../src/domains/providers/runtimes/codex/codex-cl
 import { opencodeCliRuntime, piCliRuntime } from "../../src/domains/providers/runtimes/external-cli-peers.js";
 import { buildCodexExecArgs, startCodexCliWorkerRun } from "../../src/engine/codex/subprocess-runtime.js";
 import { bindExternalUsage, observeExternalWorkerRun } from "../../src/engine/external-call-telemetry.js";
-import { externalCliConnector } from "../../src/engine/external-cli/connectors.js";
+import { externalCliConnector, withResultContractRepair } from "../../src/engine/external-cli/connectors.js";
 import { cliWorkOrderPrompt, startJsonlCliRun } from "../../src/engine/external-cli/jsonl-runner.js";
 import { buildOpenCodeCliArgs, OPENCODE_CLI_CONNECTOR } from "../../src/engine/external-cli/opencode.js";
 import { buildPiCliArgs, PI_CLI_CONNECTOR } from "../../src/engine/external-cli/pi.js";
 import { createProcessTreeTerminator } from "../../src/engine/external-subprocess.js";
-import type { AgentMessage } from "../../src/engine/types.js";
+import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
+import { assistantMessageText } from "../../src/engine/worker-assistant-reply.js";
 import type { WorkerRunInput } from "../../src/engine/worker-run-types.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { handleRun } from "../../src/session-control/slash-handlers/run.js";
@@ -96,6 +98,47 @@ function assistant(messages: AgentMessage[]): AgentMessage & { role: "assistant"
 }
 
 describe("PanCode external CLI connectors", { skip: process.platform === "win32" }, () => {
+	it("reruns a CLI whose result misses its contract on its prior output, read-only, up to the limit (296)", async () => {
+		const drive = async (runtime: WorkerRunInput["runtime"], replies: string[]) => {
+			const runs: WorkerRunInput[] = [];
+			const events: string[] = [];
+			const frames: WorkerTelemetryFrame[] = [];
+			const first = input(scratch([]).root, runtime, { resultContract: { kind: "review-verdict" }, sessionId: "s-1" });
+			first.telemetryContext = { sessionId: null, runId: "repair-296", agent: { role: "worker", id: "repair-296" } };
+			const { messages } = await observeExternalWorkerRun(
+				first,
+				(event) => (event.type === "pancode_telemetry" ? frames.push(event) : events.push(event.type)),
+				(observed) =>
+					withResultContractRepair(first, observed, (run, emit) => {
+						const text = replies[runs.push(run) - 1] ?? "";
+						const usage = { input: 10, output: 1, totalTokens: 11 };
+						const message = bindExternalUsage(
+							{ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage } as unknown as AgentMessage,
+							{ usage, coverage: "complete" },
+						);
+						emit({ type: "message_end", message } as AgentEvent);
+						emit({ type: "agent_end", messages: [message] } as AgentEvent);
+						return { promise: Promise.resolve({ messages: [message], exitCode: 0 }), abort() {} };
+					}),
+			).promise;
+			const usage = runUsageFromCallRecords(frames.map(({ record }) => record));
+			return { runs, events, tokens: factKnownValue(usage.sums.totalTokens), texts: messages.map(assistantMessageText) };
+		};
+		const verdict = JSON.stringify({ verdict: "pass", checks: [{ name: "diff", passed: true, evidence: "read it" }] });
+		const repaired = await drive(piCliRuntime, ["Looks right.", verdict]);
+		deepStrictEqual(repaired.texts, ["Looks right.", verdict]);
+		match(repaired.runs[1]?.task ?? "", /Looks right\.\n\nYour previous response[\s\S]*Validator reason: /u);
+		deepStrictEqual([repaired.runs[1]?.readOnly, repaired.runs[1]?.sessionId], [true, undefined]);
+		deepStrictEqual(
+			repaired.events.filter((type) => type === "agent_end"),
+			["agent_end"],
+			"only the final run's end reaches the parent",
+		);
+		equal(repaired.tokens, 22, "the rerun's usage adds to the first run's, never replaces it");
+		const exhausted = await drive(opencodeCliRuntime, ["a", "b", "c", "d"]);
+		equal(exhausted.runs.length, 1 + RESULT_CONTRACT_REPAIR_LIMIT);
+		equal(exhausted.runs[1]?.readOnly, undefined, "opencode run cannot enforce read-only");
+	});
 	it("projects named modes with explicit setup and parses isolated placement", () => {
 		const kind = interopAgentKind("codex");
 		ok(kind);

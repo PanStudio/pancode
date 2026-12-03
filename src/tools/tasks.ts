@@ -59,7 +59,7 @@ function waitingTrailer(tasks: ReadonlyArray<UserTask>): string[] {
 function renderTaskBoardText(
 	board: TaskBoardSnapshot,
 	userTasks: ReadonlyArray<UserTask> = [],
-	showNext = false,
+	after?: TasksAction,
 ): string {
 	const counts = taskBoardCounts(board);
 	const lines: string[] = [`board "${board.title}" ${counts.completed}/${counts.total} done`];
@@ -103,7 +103,9 @@ function renderTaskBoardText(
 			}
 		}
 	}
-	if (showNext && counts.open > 0) {
+	if (after === "done") {
+		lines.push("next: review this board; add any newly needed authorized step and drop any that no longer apply.");
+	} else if ((after === "plan" || after === "start") && counts.open > 0) {
 		lines.push(
 			`next: carry out only operator-authorized work; use action="start" before working a pending task. ` +
 				`An explicit request to start a demo or inspection authorizes read-only work within that request's scope without another approval. ` +
@@ -261,28 +263,17 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 	const spec: ToolSpec = {
 		name: ToolNames.Tasks,
 		description:
-			"Session task board: chain known start -> work and done -> start -> next work with gateway op=chain and after dependencies; " +
-			"done needs note with observed results; successful returned state is authoritative (no immediate list). " +
-			"When IDs and arguments are known, include bookkeeping with the next substantive operation in the same model response. " +
-			'Example chain steps: {id:"close",capability:"tasks",args:{action:"done",id:"t1",note:"Observed prior result; no checks required"}}, ' +
-			'{id:"start",capability:"tasks",args:{action:"start",id:"t2"},after:["close"]}, ' +
-			'{id:"work",capability:"read",args:{path:"known.txt"},after:["start"]}; substitute actual known IDs, paths and note. ' +
-			"plan declares a titled board (replaces any prior board); add appends tasks; " +
-			"pick moves one operator task uN onto the board; start marks one task active (the current focus); " +
-			"done requires note with the completion claim and any failed or unrun checks; only verification receipts prove observed checks. " +
-			"block parks it with a required note; drop cancels it; list shows the board. " +
-			"For operator handoff, pick the intended uN before work and use its linked tN; CLI hand alone does not pick it. Never pick unrelated tasks. " +
-			"A successful mutation's returned board and operator-task snapshot are authoritative; list only if that state is missing, stale or inconsistent. " +
-			"Before claiming completion, confirm from that state that the linked row is completed and the operator task done on the same session/board link; report IDs and states. " +
-			"Each dependent step's after names its predecessor's step id. Mark done only for work and check results already observed; " +
-			"after orders execution, not evidence: never predict a successful result or prewrite done for work/checks in that chain. " +
-			"Failed mutations, including partial operator-task updates, are not successful completion; inspect and reconcile actual state before claiming success. " +
-			"Initial ID discovery and final closure may stand alone. " +
-			"Work that did not happen is blocked or dropped, never done. A self-created plan is not operator authorization. " +
-			"When the operator explicitly asks to start a demo or inspection, perform read-only work within that request's scope without asking again; " +
-			"block only unrequested file changes or individual tasks awaiting a real operator decision, and continue authorized tasks. " +
-			"For proposal-only work, plan/add with initialStatus=blocked and note naming the pending operator decision; " +
-			"wait for an explicit operator go-ahead before start or implementation. A skill-install choice does not grant that go-ahead.",
+			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
+			"use add to extend an existing board. Each row is one checkable step, including a dispatch and its collection. " +
+			"start one row before work. As soon as you check the result, mark it done with a note of what you observed, naming failed or unrun checks. " +
+			"At most one done per model response. It may share the next known start and work call; never predict a result. " +
+			"Read the returned board: add newly needed steps, drop moot ones. Use list if state is missing or stale, e.g. after a dispatch. " +
+			"block unfinished work with a reason or drop it; a done note is a claim, not a verification receipt. " +
+			"For operator handoff, pick the intended uN before work, no others, and use its linked tN; CLI hand alone does not pick it. " +
+			"Confirm the returned row is completed and the operator task done on the same session/board link; report IDs and states. " +
+			"Reconcile failed or partial updates before claiming completion. A self-created plan is not operator authorization. " +
+			"For proposal-only work, plan/add with initialStatus=blocked and a note naming the decision; wait for explicit operator go-ahead. " +
+			"A skill choice is not approval. Continue authorized work, including a requested read-only demo or inspection, without asking again.",
 		parameters: Type.Object({
 			action: StringEnum(TASKS_ACTIONS, { description: "Board action." }),
 			title: Type.Optional(Type.String({ description: "Board title (plan)." })),
@@ -435,10 +426,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				}
 			}
 			const noteLines = result.notes.map((note) => `note: ${note}`);
-			const output = [
-				...noteLines,
-				renderTaskBoardText(result.board, userTasks, typedAction === "plan" || typedAction === "start"),
-			].join("\n");
+			const output = [...noteLines, renderTaskBoardText(result.board, userTasks, typedAction)].join("\n");
 			return { kind: "ok", output, details: boardDetails(typedAction, result.board) };
 		},
 	};

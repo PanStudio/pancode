@@ -113,30 +113,32 @@ export function externalUsageFacts(observation: ExternalUsageObservation): Exter
 	};
 }
 
-/** An external summary as the sums run.usage_reported records; a partial call count keeps one unknown call (#434). */
+/** Disjoint external summaries as run.usage_reported sums; a partial call count keeps one unknown call (#434). */
 export function reportedUsageSums(
 	facts: ExternalUsageFacts,
+	...earlier: ExternalUsageFacts[]
 ): Pick<RunUsage, "usage" | "totalTokens" | "apiCalls" | "unmeteredCalls" | "pricing" | "coverage"> {
-	const one = (fact: Fact<number>) => sumFacts([fact]);
-	const counted = (fact: Fact<number>) => sumFacts(facts.callCountPartial ? [fact, unknown] : [fact]);
+	const all = [facts, ...earlier];
+	const one = (pick: (entry: ExternalUsageFacts) => Fact<number>, calls = false) =>
+		sumFacts(all.flatMap((entry) => (calls && entry.callCountPartial ? [pick(entry), unknown] : [pick(entry)])));
 	return {
 		usage: {
-			input: one(facts.usage.input),
-			cacheRead: one(facts.usage.cacheRead),
-			cacheWrite: one(facts.usage.cacheWrite),
-			cacheWrite1h: one(facts.usage.cacheWrite1h),
-			output: one(facts.usage.output),
-			reasoning: one(facts.usage.reasoning),
+			input: one((entry) => entry.usage.input),
+			cacheRead: one((entry) => entry.usage.cacheRead),
+			cacheWrite: one((entry) => entry.usage.cacheWrite),
+			cacheWrite1h: one((entry) => entry.usage.cacheWrite1h),
+			output: one((entry) => entry.usage.output),
+			reasoning: one((entry) => entry.usage.reasoning),
 		},
-		totalTokens: one(facts.totalTokens),
-		apiCalls: counted(facts.apiCalls),
-		unmeteredCalls: counted(facts.unmeteredCalls),
+		totalTokens: one((entry) => entry.totalTokens),
+		apiCalls: one((entry) => entry.apiCalls, true),
+		unmeteredCalls: one((entry) => entry.unmeteredCalls, true),
 		pricing: {
-			usd: one(facts.pricing.usd),
+			usd: one((entry) => entry.pricing.usd),
 			pricedBy: facts.pricing.pricedBy,
 			...(facts.pricing.freeRule !== undefined ? { freeRule: facts.pricing.freeRule } : {}),
 		},
-		coverage: facts.coverage,
+		coverage: all.every((entry) => entry.coverage === facts.coverage) ? facts.coverage : "partial",
 	};
 }
 
@@ -272,7 +274,7 @@ export function observeExternalWorkerRun(
 	);
 	const connection = externalConnection(input);
 
-	let revision = 0;
+	const reports: ExternalUsageFacts[] = [];
 	const calls = new Set<string>();
 	const servedModels = new Set<string>();
 	telemetryHub().emit("process.started", {}, context);
@@ -335,10 +337,11 @@ export function observeExternalWorkerRun(
 				telemetryHub().emit(
 					"run.usage_reported",
 					{
-						...reportedUsageSums(facts),
+						// A whole-run snapshot: a #296 repair rerun's report adds to the runs before it.
+						...reportedUsageSums(facts, ...reports),
 						source: input.runtime.id === "claude-sdk" ? "claude-sdk" : "external-cli",
 						scope: "run",
-						revision: revision++,
+						revision: reports.push(facts) - 1,
 						connection,
 					},
 					context,
