@@ -632,18 +632,15 @@ function decodeAnsiCBody(body: string): string {
 	return body.replace(
 		/\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(.)|([\s\S]))/gu,
 		(_all, hex: string, u4: string, u8: string, octal: string, control: string, other: string) => {
+			const digits = hex ?? u4 ?? u8;
 			const code =
-				hex !== undefined
-					? Number.parseInt(hex, 16)
-					: u4 !== undefined
-						? Number.parseInt(u4, 16)
-						: u8 !== undefined
-							? Number.parseInt(u8, 16)
-							: octal !== undefined
-								? Number.parseInt(octal, 8)
-								: control !== undefined
-									? control.charCodeAt(0) & 0x1f
-									: null;
+				digits !== undefined
+					? Number.parseInt(digits, 16)
+					: octal !== undefined
+						? Number.parseInt(octal, 8)
+						: control !== undefined
+							? control.charCodeAt(0) & 0x1f
+							: null;
 			if (code !== null) return code <= 0x10ffff ? String.fromCodePoint(code) : "";
 			return ANSI_C_ESCAPES[other] ?? other;
 		},
