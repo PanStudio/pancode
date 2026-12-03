@@ -223,25 +223,19 @@ export function noteSessionDeleted(id: string): void {
 
 export const SESSION_FILE_MODE = 0o600;
 
-function sessionFiles(dir: string): PancodeSessionFile {
+function sessionDirPaths(meta: PancodeSessionMeta): { dir: string; paths: PancodeSessionFile } {
+	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
 	return {
-		current: join(dir, "current.jsonl"),
-		tree: join(dir, "tree.json"),
-		meta: join(dir, "meta.json"),
+		dir,
+		paths: { current: join(dir, "current.jsonl"), tree: join(dir, "tree.json"), meta: join(dir, "meta.json") },
 	};
 }
 
 export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
+	const { dir, paths } = sessionDirPaths(meta);
 	// Transcripts hold every prompt and tool result: owner-only, like credentials.
 	makeDirectorySync(dir, 0o700);
-	return sessionFiles(dir);
-}
-
-async function sessionPathsAsync(meta: PancodeSessionMeta): Promise<PancodeSessionFile> {
-	const dir = join(pancodeStateDir(), "sessions", meta.cwdHash, meta.id);
-	await makeDirectory(dir, 0o700);
-	return sessionFiles(dir);
+	return paths;
 }
 
 // meta.json and tree.json rewrites delegate to the canonical writer. Neither
@@ -1421,7 +1415,8 @@ export async function createSessionAsync(input: CreateSessionInput): Promise<{
 	writer: PancodeSessionWriter;
 }> {
 	const { meta, initialEntries, initialTree } = prepareNewSession(input);
-	const paths = await sessionPathsAsync(meta);
+	const { dir, paths } = sessionDirPaths(meta);
+	await makeDirectory(dir, 0o700);
 	await Promise.all([
 		writeJsonlFileAtomicAsync(paths.current, initialEntries),
 		safeResourceWriteAsync(paths.tree, JSON.stringify(initialTree, null, 2), { mode: SESSION_FILE_MODE }),

@@ -145,7 +145,8 @@ export function createAppOverlays(scope: ApplicationScope) {
 
 	let newSessionInFlight: Promise<boolean> | null = null;
 	const startNewSession = async (): Promise<void> => {
-		if (!deps.onNewSessionAsync) {
+		const session = deps.session;
+		if (!session) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");
 			return;
 		}
@@ -153,35 +154,43 @@ export function createAppOverlays(scope: ApplicationScope) {
 			await newSessionInFlight;
 			return;
 		}
-		const createNew = deps.onNewSessionAsync;
 		const run = (async (): Promise<boolean> => {
-			try {
-				// A busy /new cancels the run first. Say so, and give back any message typed
-				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-				const wasBusy = deps.chat.isStreaming();
-				if (wasBusy) notify("info", "/new: canceling the active run before starting a new session", "session:new");
-				const unsent = wasBusy ? deps.chat.clearQueuedFollowUps() : [];
-				const settlement = settleChatBeforeSessionSwitch(deps.chat);
-				if (settlement) await settlement;
-				unsent.push(...deps.chat.clearQueuedFollowUps());
-				await createNew();
+			const unsent: string[] = [];
+			const restoreUnsent = (announce: boolean): void => {
+				if (unsent.length === 0) return;
+				const current = editor.getExpandedText();
+				editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
+				if (announce) notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+			};
+			const resetSessionUi = (): void => {
 				presentation.resetForNewSession();
 				exitSummary.sessionChanged();
 				resetTranscript();
 				deps.chat.resetForSession(null);
-				if (unsent.length > 0) {
-					const current = editor.getExpandedText();
-					editor.setLiteralText([unsent.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
-					notify("info", "a message queued behind the old run was put back in the editor", "session:new");
+			};
+			try {
+				// A busy /new cancels the run first. Say so, and give back any message typed
+				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
+				const wasBusy = deps.chat.isStreaming();
+				if (wasBusy) {
+					notify("info", "/new: canceling the active run before starting a new session", "session:new");
+					unsent.push(...deps.chat.clearQueuedFollowUps());
 				}
-				footer.refresh();
-				tui.requestRender();
+				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				if (settlement) await settlement;
+				unsent.push(...deps.chat.clearQueuedFollowUps());
+				await session.createAsync(deps.routedSessionInput?.());
+				resetSessionUi();
+				restoreUnsent(true);
 				return true;
 			} catch (error) {
+				if (session.current() === null) resetSessionUi();
+				restoreUnsent(false);
 				notify("error", `/new failed: ${error instanceof Error ? error.message : String(error)}`, "session:new");
+				return false;
+			} finally {
 				footer.refresh();
 				tui.requestRender();
-				return false;
 			}
 		})();
 		newSessionInFlight = run;

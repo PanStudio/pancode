@@ -17,7 +17,7 @@ import type { SubmitTurn } from "./submit-turn.js";
 export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitState): ChatLoop["submit"] {
 	const { deps, messagePath, middleware, operatorMemory, queues } = loop;
 	return async function submit(text: string, options: ChatSubmitOptions = {}): Promise<void> {
-		const pendingCreate = deps.session?.pendingCreate?.();
+		const pendingCreate = deps.session?.pendingCreate();
 		if (pendingCreate) await pendingCreate.catch(() => undefined);
 		let owner: AbortController | null = null;
 		// Until the prompt runs there is no foreground stream to release.

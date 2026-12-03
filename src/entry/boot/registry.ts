@@ -374,6 +374,11 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		decisionBoard.invalidate();
 		resetDecisionBaseline();
 	});
+	// Every create/fork path emits session.created once state points at the new
+	// session; refold eagerly so cache-only island reads stay warm after /new.
+	bus.subscribe("session.created", () => {
+		taskBoard.snapshot();
+	});
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is
 	// live until it finalizes either way. attach/detach are no-ops when no board
