@@ -44,12 +44,7 @@ import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import type { LedgerPageSource } from "../../src/lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../src/tools/builtin-tool-catalog.js";
 import { closeWhenSettled } from "../../src/tools/dispatch-ledger.js";
-import {
-	holdWorthyContext,
-	isolateDispatchState,
-	makeDispatchBundle,
-	restoreDispatchState,
-} from "../harness/dispatch.js";
+import { forkedContext, isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -395,7 +390,11 @@ test("members of one board batch share their prompt prefix, so the stagger holds
 		// A small head costs less to prefill again than to wait for, so it names no group to hold for.
 		assert.equal(sharedPrefixSignature("head", [], request("t")), null);
 		assert.equal(typeof sharedPrefixSignature("n".repeat(4 * PREFIX_HOLD_FLOOR_TOKENS), [], request("t")), "string");
-		const shared = holdWorthyContext();
+		// A fork's dynamic messages follow the run's own assignment, so only its history and system prompt count.
+		const briefing = [{ id: "dispatch-briefing", body: "n".repeat(4 * PREFIX_HOLD_FLOOR_TOKENS), contentHash: "" }];
+		assert.equal(typeof sharedPrefixSignature("head", briefing, request("t")), "string");
+		assert.equal(sharedPrefixSignature("head", briefing, { ...request("t"), ...forkedContext(8) }), null);
+		const shared = forkedContext();
 		const batch = await bundle.contract.dispatchBatch(peers.tasks.map((task) => ({ ...request(task), ...shared })));
 		for (const member of spawned) member.finish();
 		await batch.finalPromise.catch(() => undefined);

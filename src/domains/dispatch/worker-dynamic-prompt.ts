@@ -55,8 +55,9 @@ const AGENT_BOARD_MESSAGE_ID = "dispatch-agent-ledger";
 
 /**
  * The prompt a batch's members can share in the provider's cache: the composition without the agent board, whose
- * roster names each member's peers as admitted so far. The shared-prefix stagger groups runs by it, so a prefix
- * under the hold floor has none. A forked seed's messages ride outside the composition and count by their estimate.
+ * roster names each member's peers as admitted so far. The shared-prefix stagger groups runs by it, so a head under
+ * the hold floor has none. A forked seed's history follows the system prompt and the run's own assignment follows it,
+ * so a fork's head is that history, counted by its estimate, and not the dynamic messages after the assignment.
  */
 export function sharedPrefixSignature(
 	systemPrompt: string,
@@ -68,8 +69,8 @@ export function sharedPrefixSignature(
 		.map((message) => message.body)
 		.join("\n\n");
 	const seed = req.contextSeed?.provenance;
-	const tokens = (systemPrompt.length + shared.length) / 4 + (seed?.mode === "fork" ? seed.estimatedTokens : 0);
-	if (tokens < PREFIX_HOLD_FLOOR_TOKENS) return null;
+	const head = systemPrompt.length / 4 + (seed?.mode === "fork" ? seed.estimatedTokens : shared.length / 4);
+	if (head < PREFIX_HOLD_FLOOR_TOKENS) return null;
 	return promptCompositionHash([systemPrompt, shared, ...(seed ? [seed.contentHash] : [])]);
 }
 

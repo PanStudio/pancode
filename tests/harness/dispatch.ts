@@ -125,10 +125,10 @@ export function restoreDispatchState(): void {
 	isolated = null;
 }
 
-/** A forked parent context big enough that the batch sharing it clears the shared-prefix hold floor. */
-export function holdWorthyContext(): Pick<DispatchRequest, "context" | "contextSeed"> {
+/** A forked parent context of `chars` characters; by default its batch clears the shared-prefix hold floor. */
+export function forkedContext(chars = 5 * PREFIX_HOLD_FLOOR_TOKENS): Pick<DispatchRequest, "context" | "contextSeed"> {
 	const snapshot = captureWorkerContext({ sessionId: "parent", leafTurnId: "leaf", cwd: process.cwd() }, [
-		{ role: "user", content: "n".repeat(5 * PREFIX_HOLD_FLOOR_TOKENS), timestamp: 1 },
+		{ role: "user", content: "n".repeat(chars), timestamp: 1 },
 	]);
 	return { context: { mode: "fork" }, contextSeed: selectWorkerContext(snapshot, { mode: "fork" }) };
 }
