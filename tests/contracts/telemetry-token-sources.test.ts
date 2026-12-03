@@ -102,6 +102,7 @@ it("a recorded faux session splits each turn's input by source, summing to the c
 	const entries: SessionEntry[] = [];
 	const session = {
 		current: () => ({ id: SESSION_ID, cwd: env.dir, cwdHash: "token-sources-repo" }),
+		pendingCreate: () => null,
 		tree: () => ({ leafId: entries.at(-1)?.turnId ?? null }),
 		leafId: () => entries.at(-1)?.turnId ?? null,
 		append(turn: TurnInput) {

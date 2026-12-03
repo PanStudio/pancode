@@ -124,6 +124,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 				role: "user",
 				text: event.display?.text ?? event.text,
 				at: stamp(),
+				queued: true,
 				...(event.origin !== undefined ? { origin: event.origin } : {}),
 			});
 			const note = event.display?.note;
