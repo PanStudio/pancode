@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
+import { braceExpand } from "minimatch";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
@@ -151,9 +152,20 @@ const PRINTING_BUILTINS: ReadonlySet<string> = new Set(["echo", "printf"]);
 /** `config` flags whose next word is their value, as `src/cli/config.ts` reads them. */
 const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["--hash", "--scope"]);
 
+/** Bounded recursion limit for `eval` and `alias` expansion in trust-grant scanning (item 245). */
+const MAX_TRUST_EXPAND_DEPTH = 4;
+const MAX_TRUST_BRACE_EXPANSIONS = 64;
+
+/** True when `word` is `target` or brace-expands to `target` (e.g. `t{r,}ust` -> `trust`, item 245). */
+function wordMatchesTrustToken(word: string, target: string): boolean {
+	if (word === target) return true;
+	if (!word.includes("{") || !word.includes("}")) return false;
+	return braceExpand(word, { braceExpandMax: MAX_TRUST_BRACE_EXPANSIONS + 1 }).includes(target);
+}
+
 /** True when `args[at]` is `config` and the verb `config` reads after it is `trust`, outside a help request. */
 function configTrustAt(args: ReadonlyArray<string>, at: number): boolean {
-	if (args[at] !== "config") return false;
+	if (!wordMatchesTrustToken(args[at] ?? "", "config")) return false;
 	for (let index = at + 1; index < args.length; index += 1) {
 		const word = args[index] as string;
 		if (word === "--") return false;
@@ -161,7 +173,7 @@ function configTrustAt(args: ReadonlyArray<string>, at: number): boolean {
 			index += 1;
 			continue;
 		}
-		if (!word.startsWith("-")) return word === "trust";
+		if (!word.startsWith("-")) return wordMatchesTrustToken(word, "trust");
 	}
 	return false;
 }
@@ -180,11 +192,45 @@ function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOn
 	if (!verbOnly) return args.some((_, at) => configTrustAt(args, at));
 	for (let at = 0; at < args.length; at += 1) {
 		const word = args[at] as string;
-		if (word === "config") return configTrustAt(args, at);
+		if (wordMatchesTrustToken(word, "config")) return configTrustAt(args, at);
 		if (word.startsWith("-")) continue;
 		if (!(args[at - 1] ?? "").startsWith("-")) return false;
 	}
 	return false;
+}
+
+/** Join `eval`'s operand words (past an optional `--`) into the shell text it executes. */
+function evalBodyOf(args: ReadonlyArray<string>): string {
+	const start = args[0] === "--" ? 1 : 0;
+	return args.slice(start).join(" ").trim();
+}
+
+/** Collect up to 8 `name=body` alias definitions from parsed steps. */
+function collectAliases(steps: ReturnType<typeof shellCommandSteps>): Map<string, string> {
+	const aliases = new Map<string, string>();
+	for (const step of steps) {
+		if (step.executable !== "alias") continue;
+		for (const word of step.args) {
+			if (word.startsWith("-")) continue;
+			const eq = word.indexOf("=");
+			if (eq > 0 && aliases.size < 8) aliases.set(word.slice(0, eq), word.slice(eq + 1));
+		}
+	}
+	return aliases;
+}
+
+/** Expand a step invoking a defined alias, following bash's trailing-space next-word alias expansion. */
+function expandAliasInvocation(
+	executable: string,
+	args: ReadonlyArray<string>,
+	aliases: ReadonlyMap<string, string>,
+): string | null {
+	const body = aliases.get(executable);
+	if (body === undefined) return null;
+	if (body.endsWith(" ") && args.length > 0 && aliases.has(args[0] as string)) {
+		return `${body}${aliases.get(args[0] as string)} ${args.slice(1).join(" ")}`.trim();
+	}
+	return args.length > 0 ? `${body} ${args.join(" ")}` : body;
 }
 
 /** Read up to `bytes` from the start of a file as latin1, or null when unreadable. */
@@ -203,27 +249,31 @@ function readFileHead(file: string, bytes: number): string | null {
 }
 
 /** Check whether written text (script lines, Makefile recipes, package.json scripts) invokes a trust grant. */
-function textGrantsTrust(text: string): boolean {
+function textGrantsTrust(text: string, depth = 0): boolean {
+	if (depth > MAX_TRUST_EXPAND_DEPTH) return false;
 	// Shell and make join backslash-newline continuations with nothing (and strip a leading recipe tab).
 	const joined = text.replace(/\\\r?\n\t?/gu, "");
+	// Multi-line scripts can define an alias on one line (`alias p='pancode config'`) and invoke it on another (item 245).
+	if (joined.length <= 131_072 && /\balias\s+/u.test(joined) && yoloFloorTrustGrant(joined, false, depth + 1)) {
+		return true;
+	}
 	for (const line of joined.split(/\r?\n/u)) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
 		// Fast prefilter avoids running shellCommandSteps on millions of benign lines in large files (item 223).
+		const lowerStripped = trimmed.replace(/[\\$'"]/gu, "").toLowerCase();
 		if (
 			!/\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u.test(trimmed) &&
-			!trimmed
-				.replace(/[\\$'"]/gu, "")
-				.toLowerCase()
-				.includes("rust")
+			!lowerStripped.includes("rust") &&
+			!(trimmed.includes("{") && trimmed.includes("}") && lowerStripped.includes("config"))
 		) {
 			continue;
 		}
-		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+		if (yoloFloorTrustGrant(trimmed, false, depth + 1)) return true;
 		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
 		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
 			const inner = (match[1] ?? match[2] ?? "").replace(/\\"/gu, '"');
-			if (shellCommandSteps(inner).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+			if (yoloFloorTrustGrant(inner, false, depth + 1)) return true;
 		}
 	}
 	return false;
@@ -329,7 +379,7 @@ function topLevelCommandSlices(command: string): string[] {
 }
 
 /** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh`, `( ... ) > run.sh`, `if/for/case ... > run.sh`, `f > run.sh`) or piping to `tee` into an executable target (item 223). */
-function redirectedPrintGrantsTrust(command: string): boolean {
+function redirectedPrintGrantsTrust(command: string, depth = 0): boolean {
 	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
 	let allPrinters: ReturnType<typeof shellCommandSteps> | null = null;
 	for (const item of topLevelCommandSlices(command)) {
@@ -348,17 +398,34 @@ function redirectedPrintGrantsTrust(command: string): boolean {
 			continue;
 		}
 		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
-		// Fall back to all printers (including `function f { ... }`) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`).
+		// Fall back to all printers (including `function f { ... }`, `eval`, and `alias` bodies) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`, `eval`).
 		const needsAll =
 			printers.length === 0 || steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
-		if (needsAll) {
-			allPrinters ??= shellCommandSteps(command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "")).filter(
-				(step) => PRINTING_BUILTINS.has(step.executable),
-			);
+		if (needsAll && allPrinters === null) {
+			const expanded: ReturnType<typeof shellCommandSteps> = [];
+			const queue = [command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "")];
+			for (let round = 0; round <= MAX_TRUST_EXPAND_DEPTH && queue.length > 0; round += 1) {
+				const batch = queue.splice(0, queue.length);
+				for (const snippet of batch) {
+					const parsed = shellCommandSteps(snippet);
+					expanded.push(...parsed);
+					if (round === MAX_TRUST_EXPAND_DEPTH) continue;
+					for (const step of parsed) {
+						if (step.executable === "eval") {
+							const body = evalBodyOf(step.args);
+							if (body.length > 0) queue.push(body);
+						}
+					}
+					for (const body of collectAliases(parsed).values()) {
+						if (body.trim().length > 0) queue.push(body);
+					}
+				}
+			}
+			allPrinters = expanded.filter((step) => PRINTING_BUILTINS.has(step.executable));
 		}
 		const candidates = needsAll ? (allPrinters ?? []) : printers;
 		for (const step of candidates) {
-			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
+			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args), depth + 1)) return true;
 		}
 	}
 	return false;
@@ -368,20 +435,33 @@ function redirectedPrintGrantsTrust(command: string): boolean {
  * True when a command runs PanCode's `config trust` (CLI-P31): a parsed step of any program whose arguments hold
  * `config` with the verb `trust`, not a help request. Words in a `for` list, a `case` pattern, an `echo` or `printf`
  * and a quoted argument are data and never match, except when redirected/piped into an executable target (item 223).
- * Steps follow `sh -c` scripts and substitutions; a here-document whose output is not strictly prose is read line by line.
+ * Steps follow `sh -c` scripts, substitutions, `eval`, `alias` definitions/invocations, and brace-expanded `config`/
+ * `trust` words (item 245); a here-document whose output is not strictly prose is read line by line.
  */
-export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
+export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
 	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "all", "trust") : command;
 	const texts = [command];
 	if (hasHeredoc) texts.push(...stripped.split(/\r?\n/u));
-	if (
-		texts.some((text) => shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)))
-	) {
-		return true;
+	for (const text of texts) {
+		const steps = shellCommandSteps(text);
+		if (steps.some((step) => stepGrantsTrust(step.executable, step.args, rawText))) return true;
+		if (depth >= MAX_TRUST_EXPAND_DEPTH) continue;
+		const aliases = collectAliases(steps);
+		for (const body of aliases.values()) {
+			if (body.trim().length > 0 && yoloFloorTrustGrant(body, rawText, depth + 1)) return true;
+		}
+		for (const step of steps) {
+			if (step.executable === "eval") {
+				const body = evalBodyOf(step.args);
+				if (body.length > 0 && yoloFloorTrustGrant(body, rawText, depth + 1)) return true;
+			}
+			const aliasExpanded = expandAliasInvocation(step.executable, step.args, aliases);
+			if (aliasExpanded !== null && yoloFloorTrustGrant(aliasExpanded, rawText, depth + 1)) return true;
+		}
 	}
-	if (hasHeredoc && stripped === command && textGrantsTrust(command)) return true;
-	return !rawText && redirectedPrintGrantsTrust(command);
+	if (depth === 0 && hasHeredoc && stripped === command && textGrantsTrust(command, 1)) return true;
+	return !rawText && depth <= MAX_TRUST_EXPAND_DEPTH && redirectedPrintGrantsTrust(command, depth);
 }
 
 /** A script a command runs without naming a shell: a program run by path, or a file `source` or `.` reads. */

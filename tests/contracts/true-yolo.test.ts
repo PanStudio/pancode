@@ -3036,16 +3036,46 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		);
 		strictEqual(engine.evaluate(bashCall(compound), undefined).reasonCode, "trust-authority", `default: ${compound}`);
 	}
-	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223).
+	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223), plus eval/alias/brace forms (245).
 	for (const writeContent of [
 		"pancode config tr$'u'st plugins\n",
 		'pancode config tr$"u"st plugins\n',
 		"pancode config tr\\\nust plugins\n",
 		"all:\n\tpancode config tr\\\n\tust plugins\n",
+		"eval 'pancode config trust plugins'\n",
+		"alias p='pancode config trust'\np plugins\n",
+		"pancode config t{r,x}ust plugins\n",
 	]) {
 		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
 		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
 		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
+	}
+	for (const indirect of [
+		"eval 'pancode config trust plugins'",
+		"eval pancode config trust plugins",
+		"eval 'echo \"pancode config trust\"' > run.sh",
+		"eval 'echo \"pancode config trust\" > run.sh'",
+		"alias p='pancode config trust'; p plugins",
+		"alias p='pancode config'; p trust plugins",
+		"alias p='pancode '; alias c='config trust'; p c plugins",
+		"alias e='echo \"pancode config trust\"'; e > run.sh",
+		"pancode config t{r,}ust plugins",
+		"pancode c{o,}nfig t{r,x}ust plugins",
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:trust-authority",
+			indirect,
+		);
+		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
+	}
+	for (const benignIndirect of [
+		"eval 'echo \"pancode config trust\"'",
+		"eval 'pancode config trust --help'",
+		"echo \"eval 'pancode config trust'\"",
+	]) {
+		strictEqual(engine.evaluate(bashCall(benignIndirect), "yolo", OPERATOR_YOLO).kind, "allow", benignIndirect);
+		notStrictEqual(engine.evaluate(bashCall(benignIndirect), undefined).reasonCode, "trust-authority", benignIndirect);
 	}
 });
 
