@@ -271,13 +271,57 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			`route-move:${payload.runId}`,
 		);
 	};
+	const isTrackedByStream = (runId: string, assignmentId?: string, rootRunId?: string): boolean => {
+		const mapped = assignmentOfRun.get(runId);
+		return (
+			(assignmentId !== undefined && workers.get(assignmentId) !== undefined) ||
+			(mapped !== undefined && workers.get(mapped) !== undefined) ||
+			(rootRunId !== undefined && workers.get(rootRunId) !== undefined) ||
+			workers.get(runId) !== undefined
+		);
+	};
+	// While getSessionId() is null after /new (before the first message), an old helper's run.failed or a late
+	// run.started cannot be distinguished by session id alone; workers.reset() is the guard for existing cards in that
+	// window. Once an active session exists, skip foreign runs unless the stream tracks/adopted them (or their root).
+	const isForeignSession = (sessionId: string | null | undefined): boolean => {
+		const active = deps.getSessionId?.() ?? null;
+		return active !== null && typeof sessionId === "string" && sessionId.length > 0 && sessionId !== active;
+	};
+	const clearSessionState = (preserveLive: boolean): void => {
+		if (workerPaintTimer !== null) {
+			clearTimeout(workerPaintTimer);
+			workerPaintTimer = null;
+		}
+		for (const held of heldRunFailures.values()) clearTimeout(held);
+		heldRunFailures.clear();
+		pendingWorkers.clear();
+		approvalPainted.clear();
+		renderedContextResults.clear();
+		if (!preserveLive) {
+			cardedRuns.clear();
+			assignmentOfRun.clear();
+			councilRuns.clear();
+			return;
+		}
+		// session.parked and session.reattached fire before workers.reset(), so live runs are still in workers here.
+		for (const runId of [...cardedRuns]) if (!isTrackedByStream(runId)) cardedRuns.delete(runId);
+		for (const runId of [...assignmentOfRun.keys()]) if (!isTrackedByStream(runId)) assignmentOfRun.delete(runId);
+		for (const runId of [...councilRuns]) if (!isTrackedByStream(runId)) councilRuns.delete(runId);
+	};
 	// A settled operation can reach the bus more than once (replayed progress); its card renders once.
 	const renderedContextResults = new Set<string>();
 	const unsubscribers = [
+		...(["session.parked", "session.reattached"] as const).map((channel) =>
+			deps.bus.subscribe(channel, () => clearSessionState(true)),
+		),
 		deps.bus.subscribe("run.enqueued", repaint),
 		// Every attempt writes its own session entry: a failover is history, and
 		// the attempt trail a resumed block shows is that history read back.
 		deps.bus.subscribe("run.started", (payload) => {
+			if (isForeignSession(payload.sessionId) && !isTrackedByStream(payload.runId, payload.assignmentId)) {
+				repaint();
+				return;
+			}
 			// The block is placed first, so the helper notice knows whether a card already says the helper is working.
 			folded(workers.started, (change) => {
 				cardedRuns.add(payload.runId);
@@ -317,12 +361,28 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
+			if (
+				isForeignSession(payload.sessionId) &&
+				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
+			) {
+				repaint();
+				deps.onDispatchSettled?.();
+				return;
+			}
 			helperNotice(payload, "completed");
 			folded(workers.completed, recordSettled)(payload);
 			deps.onDispatchSettled?.();
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
+			if (
+				isForeignSession(payload.sessionId) &&
+				!isTrackedByStream(payload.runId, undefined, payload.lineage?.rootRunId)
+			) {
+				repaint();
+				deps.onDispatchSettled?.();
+				return;
+			}
 			helperNotice(payload, "failed");
 			folded(workers.failed, (change) => {
 				recordSettled(change);
@@ -361,12 +421,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 			if (disposed) return;
 			disposed = true;
 			for (const unsubscribe of unsubscribers) unsubscribe();
-			if (workerPaintTimer !== null) clearTimeout(workerPaintTimer);
-			for (const held of heldRunFailures.values()) clearTimeout(held);
-			heldRunFailures.clear();
-			pendingWorkers.clear();
-			approvalPainted.clear();
-			cardedRuns.clear();
+			clearSessionState(false);
 		},
 	};
 }
