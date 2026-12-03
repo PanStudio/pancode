@@ -65,6 +65,10 @@ export function permissionTermsRows(theme: PancodeTheme, view: ApprovalRequestVi
 /** The fewest diff rows a window should open with before the facts above it give way. */
 const MIN_INSPECTION_ROWS = 4;
 
+function splitFirstRow(rows: ReadonlyArray<string>): [string[], string[]] {
+	return [rows.slice(0, 1), rows.slice(1)];
+}
+
 /** The card with the mutation open: pins identity/target/rule as room allows and windows the diff inside `bodyRows`. */
 export function permissionInspectionLines(
 	view: ApprovalRequestView,
@@ -82,7 +86,7 @@ export function permissionInspectionLines(
 	const notes: string[] = [];
 	if (preview.neutralized) notes.push(`control characters shown as ${GLYPH.sep}`);
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");
-	const verdict = verdictRows(theme, view, content);
+	const [verdictLead, verdictRest] = splitFirstRow(verdictRows(theme, view, content));
 	const target = view.target !== undefined && view.target.length > 0 ? targetRows(theme, view.target, content) : [];
 	const rule = sectionRule(theme, content, previewLabel(preview.heading), {
 		meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
@@ -93,34 +97,25 @@ export function permissionInspectionLines(
 	];
 	const factsRows = factRows(theme, facts, content, CARD_FACT_ROWS);
 	const reasonRows = previewReason(theme, preview.heading, content);
-	const fullHead = [...verdict, ...target, ...factsRows, rule, ...reasonRows];
+	const belowLead = [...verdictRest, ...target, ...factsRows, rule, ...reasonRows];
 	const tail =
 		notes.length > 0 ? [fitRow(theme.fg("annotation", `Rendered safely: ${notes.join(", ")}.`), content)] : [];
-	const [v0, vRest] = [verdict.slice(0, 1), verdict.slice(1)];
-	const [t0, tRest] = [target.slice(0, 1), target.slice(1)];
-	const compact = [...v0, ...t0, rule];
-	const detailOverflow = [...vRest, ...tRest, ...factsRows, ...reasonRows];
+	const [targetLead, targetRest] = splitFirstRow(target);
+	const compact = [...verdictLead, ...targetLead, rule];
+	const detailOverflow = [...verdictRest, ...targetRest, ...factsRows, ...reasonRows];
 	const fullNeed = Math.min(wrapped.length, MIN_INSPECTION_ROWS) + (wrapped.length > MIN_INSPECTION_ROWS ? 1 : 0);
 	const extra: PinRung[] = [
-		{ head: fullHead, tail, minRoom: fullNeed },
+		{ head: [...verdictLead, ...belowLead], tail, minRoom: fullNeed },
 		{ head: compact, overflow: detailOverflow, tail },
 		{ head: compact, overflow: detailOverflow },
-		{ head: [...v0, rule], overflow: [...vRest, ...target, ...factsRows, ...reasonRows] },
+		{ head: [...verdictLead, rule], overflow: [...verdictRest, ...target, ...factsRows, ...reasonRows] },
 	];
-	return windowReadingRows(
-		v0,
-		[...vRest, ...target, ...factsRows, rule, ...reasonRows],
-		wrapped,
-		scroll,
-		bodyRows,
-		content,
-		{
-			unit: "lines",
-			unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
-			tail,
-			extra,
-		},
-	);
+	return windowReadingRows(verdictLead, belowLead, wrapped, scroll, bodyRows, content, {
+		unit: "lines",
+		unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS,
+		tail,
+		extra,
+	});
 }
 
 /**
@@ -158,16 +153,18 @@ export function windowReadingRows(
 	opts: { unit?: string; unboundedRows?: number; tail?: ReadonlyArray<string>; extra?: ReadonlyArray<PinRung> } = {},
 ) {
 	const theme = pancodeTheme();
-	const [v0, vRest] = [verdict.slice(0, 1), verdict.slice(1)];
+	const [verdictLead, verdictRest] = splitFirstRow(verdict);
+	const fullHead = [...verdict, ...sub];
+	const belowLead = [...verdictRest, ...sub];
 	const rungs: PinRung[] = [
 		...(opts.extra ?? [
-			{ head: [...verdict, ...sub] },
-			{ head: [...v0, ...sub], overflow: vRest },
+			{ head: fullHead },
+			{ head: [...verdictLead, ...sub], overflow: verdictRest },
 			{ head: verdict, overflow: sub },
 		]),
-		{ head: v0, overflow: [...vRest, ...sub] },
-		{ head: v0, overflow: [...vRest, ...sub], minRoom: 1 },
-		{ head: [], overflow: [...verdict, ...sub] },
+		{ head: verdictLead, overflow: belowLead },
+		{ head: verdictLead, overflow: belowLead, minRoom: 1 },
+		{ head: [], overflow: fullHead },
 	];
 	const { tail } = opts;
 	const unbounded = budget <= 0;
