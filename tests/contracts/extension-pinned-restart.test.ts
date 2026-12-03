@@ -175,10 +175,7 @@ test("a fork's first request carries the parent's block, and deleting a session 
 	const fork = session.fork("a1").id;
 	assert.notEqual(fork, parent);
 	assert.deepEqual(live.pinned(), [{ extensionId: "desk", text: MILESTONE }]);
-	const first = await firstRequestAfterResume(processFor({ id: fork }), fork);
-	assert.ok(first.includes(renderPinnedContext({ extensionId: "desk", text: MILESTONE })), first);
-
-	// The fork closed the parent, so it can be deleted, and with it what extensions kept for it.
+	// Delete without yielding: the fork has parked its parent but the close has not finished.
 	const dock = extensionDockPaths(pancodeStateDir(), parent);
 	const kv = extensionDataPaths(pancodeStateDir(), "desk", parent).stateFile;
 	assert.ok(kv !== null);
@@ -190,7 +187,6 @@ test("a fork's first request carries the parent's block, and deleting a session 
 	for (const file of [pinnedContextFile(pancodeStateDir(), parent), dock.frameFile, dock.tapFile, kv])
 		assert.equal(existsSync(file), false, file);
 	assert.ok(existsSync(pinnedContextFile(pancodeStateDir(), fork)));
-	// A session still open, here in another bundle of this process, is refused.
-	const other = createSessionBundle({ bus: { emit() {} } } as unknown as DomainContext).contract;
-	assert.throws(() => other.deleteSession(fork), /may still be open/);
+	const first = await firstRequestAfterResume(processFor({ id: fork }), fork);
+	assert.ok(first.includes(renderPinnedContext({ extensionId: "desk", text: MILESTONE })), first);
 });

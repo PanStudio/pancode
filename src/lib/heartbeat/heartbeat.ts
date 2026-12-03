@@ -70,7 +70,15 @@ export interface ReleasedFence {
 let surface: SessionSurface = "tui";
 let terminate: ((notice: string) => void) | null = null;
 /** Sessions this process holds, so a SIGTERM can name the terminate request that came with it. */
-const heldSessions = new Set<string>();
+const heldSessions = new Map<PancodeSessionWriter, string>();
+
+/** A process can host several bundles. A parked writer cannot release another writer's claim. */
+export function localSessionWriter(id: string, except?: PancodeSessionWriter): PancodeSessionWriter | undefined {
+	for (const [writer, held] of heldSessions) {
+		if (held === id && writer !== except && (writer.publishingClose || !writer.fenced)) return writer;
+	}
+	return undefined;
+}
 
 /**
  * The orchestrator names its surface once at boot and hands over the one
@@ -89,7 +97,7 @@ export function configureSessionHeartbeat(input: {
 	surface = input.surface;
 	terminate = input.terminate;
 	input.signalNotice(() => {
-		for (const id of heldSessions) {
+		for (const id of heldSessions.values()) {
 			const notice = terminateNotice(id);
 			if (notice !== null) return notice;
 		}
@@ -442,7 +450,7 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 		return current !== null && !sameOwner(current, owner);
 	});
 	publish();
-	heldSessions.add(meta.id);
+	heldSessions.set(writer, meta.id);
 	const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 	timer.unref();
 
@@ -454,11 +462,12 @@ export function startSessionHeartbeat(input: { meta: PancodeSessionMeta; writer:
 
 	return () => {
 		stop();
-		heldSessions.delete(meta.id);
-		if (writer.fenced || stateRootRemoved()) return;
+		heldSessions.delete(writer);
+		if (stateRootRemoved() || localSessionWriter(meta.id)) return;
 		// Remove only a record that still names this process; a successor's is not ours.
 		const current = readLiveRecord(meta.id);
-		if (current !== null && sameOwner(current, owner)) removeQuietly(liveRecordPath(meta.id));
-		removeQuietly(terminateRequestPath(meta.id));
+		if (current !== null && !sameOwner(current, owner)) return;
+		if (current !== null) removeQuietly(liveRecordPath(meta.id));
+		if (!writer.fenced) removeQuietly(terminateRequestPath(meta.id));
 	};
 }
