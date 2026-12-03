@@ -365,7 +365,7 @@ Repository Source Code
 | **Generation** | `pancode context index` (model-free); `context init` can also generate guidance | `pancode context wiki` (worker dispatches) |
 | **Inference Cost** | 0 tokens (pure AST and lexical parsing) | Planning turn + 1 worker dispatch per page |
 | **Prompt Representation** | Snapshot availability and bounded orientation, with `code_nav` retrieval pointers | Bounded checkpoint-coverage hint; pages are retrieved with `code_nav mode=wiki` |
-| **Update Triggers** | Session-start reconciliation, notified tool edits, demand navigation, and explicit index/refresh commands | Explicit operator command |
+| **Update Triggers** | Session-start reconciliation, notified tool edits, and explicit index/refresh commands; `code_nav` reconciles a read-only in-memory index without writing the artifact | Explicit operator command |
 
 <details>
 <summary>Structural index schema v5 and symbol resolution</summary>
@@ -373,9 +373,10 @@ Repository Source Code
 `.pancode/codemap.json` records:
 - **Files**: Path, language, line count, role (entry, test, module, config), and content hash.
 - **Symbols**: Extracted functions, classes, interfaces, and types with source line positions.
-- **Limits**: A file over 2 MiB is indexed with its hash, size and line count but no symbols. Each tree-sitter parse has a one-second budget, after which the file falls back to line-pattern extraction. A build that fails names the file it was working on.
-- **Dependencies**: Explicit import specifiers and internal module references.
-- **Fast Navigation**: Powers the `code_nav` tool (modes `symbol`, `path`, `entries`, `outline`, `deps`, `dependents`, `wiki` and `project`), allowing the agent to locate symbols and callers without running full repository text searches.
+- **Limits**: A file over 2 MiB is indexed with its hash, size and line count but no symbols. A source over 512 Ki characters skips tree-sitter and uses line-pattern extraction. Each tree-sitter parse has a one-second budget, after which the file falls back to line-pattern extraction. A build that fails names the file it was working on.
+- **Dependencies**: Explicit import specifiers and internal module references. An incremental build keeps the edges of unaffected files and re-resolves only changed files, importers of deleted files, and files whose imports match an added path; adding or deleting an `__init__.py` rebuilds every edge.
+
+`code_nav` answers without full repository text searches. Mode `wiki` reads `.pancode/wiki`. In the workspace, modes `project`, `path`, `entries`, `deps`, and `outline` without `related=true` read the enumerated files directly and build no full index. Modes `symbol` and `dependents`, `outline` with `related=true`, and every `source=pancode` query load the full index through a resident worker thread, which reconciles it in memory and does not write `codemap.json`. Dependents and importers are import edges, not call sites.
 
 `pancode context map [--out <path>] [--json]` builds or reconciles the index with current files and writes a standalone HTML codebase map without a model call or renderer installation. The overview shows up to eight areas with inferred responsibility headings. Expand an area to inspect symbols, local source lines, directional imports, and external import names. Static imports are observed evidence, not runtime calls. All local locations describe the working tree at generation time. Remote links pin a Git revision only when clean status, indexed hashes, Git blobs, workspace root and a GitHub origin agree. The default artifact is `.pancode/artifacts/maps/<repo>.html`; `--out` honors an explicit HTML destination and `--json` prints a receipt including bytes and SHA-256. Output destinations must use `.html` or `.htm`. Use `/skill map-codebase` for PanCode to explain and refine the map using code navigation and source reading.
 
@@ -402,6 +403,9 @@ Repository Source Code
 | Observation pool | [observation.ts](../../src/tools/observation.ts) | per-turn pool sizing |
 | Project handbooks | [pancode-md.ts](../../src/domains/context/pancode-md.ts) | `loadProjectPancodeMd`, `HANDBOOK_TARGETS` |
 | Codemap artifact | [artifact.ts](../../src/domains/context/codewiki/artifact.ts) | `writeCodewiki`, `readCodewiki` |
+| Codemap indexer | [indexer.ts](../../src/domains/context/codewiki/indexer.ts) | `listIndexedPaths`, incremental edge updates |
+| Navigation worker | [coordinator.ts](../../src/domains/context/codewiki/coordinator.ts) | `reconcileNavIndexCandidate`, `loadPancodeNavIndex` |
+| `code_nav` tool | [code-nav.ts](../../src/tools/codewiki/code-nav.ts) | lazy workspace paths, full-index modes |
 | Context CLI | `src/cli/context.ts` | `context`, `init`, `refresh`, `wiki`, `reset`, `index`, `map`, `replay`, `working-set` |
 | Docs & Guidance Engine | [docs-engine.ts](../../src/tools/context/docs-engine.ts) | `listDocsCorpus`, `searchDocs` |
 

@@ -56,7 +56,14 @@ Dispatched workers are non-interactive. Coordination between the orchestrator an
 PanCode divides worker output into two isolated streams to protect control signals from bulk data starvation:
 
 1. **Bulk Lane (`stdout`)**:
-   Streams turn execution events as single-line NDJSON objects, capped by `WORKER_BULK_FRAME_MAX_BYTES` (4 MiB). To prevent quadratic payload explosion during streaming, `projectWorkerEventForStdout` ([event-projection.ts](../../src/worker/event-projection.ts)) slims `message_update` events by stripping cumulative message snapshots before emission. The lane carries two families of frames. The agent loop's own events pass through unchanged: `agent_start`, `turn_start`, `message_start`, `message_update`, `message_end`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `turn_end`, and `agent_end`. The PanCode events below ride beside them ([worker-events.ts](../../src/engine/worker-events.ts)):
+   Streams turn execution events as single-line NDJSON objects, capped by `WORKER_BULK_FRAME_MAX_BYTES` (4 MiB). The lane carries two families of frames. The first is the agent loop's own events: `agent_start`, `turn_start`, `message_start`, `message_update`, `message_end`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `turn_end`, and `agent_end`. Before emission, `projectWorkerEventForStdout` ([event-projection.ts](../../src/worker/event-projection.ts)) slims four of them so content already sent does not cross again:
+
+   * `message_update` drops its top-level cumulative `message` and the nested `assistantMessageEvent.partial`, keeping the incremental `delta` and the block discriminants, so a streamed reply grows the lane linearly instead of quadratically.
+   * `message_start` keeps its message's metadata (role, stop reason and every other field) but reduces its `content` to the thinking blocks, as `type` and `thinking` text without the signature.
+   * `turn_end` drops only `toolResults`; its reply `message`, which `run --agent` takes as the answer, stays whole.
+   * `agent_end` reduces each message in `messages` the same way as `message_start`.
+
+   Every other event, `message_end` included, passes through unchanged. The kept fields are the ones host readers take from these frames: the `--agent --json` URL scrub reads a message's role and stop reason, and the dispatch `--json` segment account counts the `agent_end` messages, sums their usage, and estimates reasoning from the thinking text when a provider reports no reasoning count. The PanCode events below ride beside the agent loop's events ([worker-events.ts](../../src/engine/worker-events.ts)):
 
    | Event | Payload |
    | --- | --- |
