@@ -205,6 +205,7 @@ const NEVER_OFFER_CAUSES: ReadonlySet<FailureCause> = new Set<FailureCause>([
 	"turn_timeout",
 	"output_cap",
 	"loop_guard",
+	"tool_budget",
 	"oversized_tool_result",
 	"shutdown",
 	"budget_wait_aborted",

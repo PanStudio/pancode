@@ -164,6 +164,7 @@ function failureCause(failure: Record<string, unknown>): FailureCause | undefine
 		case "shutdown":
 		case "parent_cancel":
 		case "loop_guard":
+		case "tool_budget":
 		case "oversized_tool_result":
 		// A compaction summary's stall watchdog (CLI-P9).
 		case "stall_first_token":
