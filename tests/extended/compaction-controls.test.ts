@@ -1096,18 +1096,20 @@ describe("production compaction controls", () => {
 					tagCompactionFailure(
 						new Error("compaction estimated input 250000 tokens plus output 1024 exceeds model context window 100000"),
 						"window",
+						undefined,
+						100_000,
 					),
 				);
 			},
 			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
 			emitNotice: (text) => notices.push(text),
 		});
-		// Leave protectLastSteps high enough that pre-summary eviction skips and llm_summary runs, then fallback evicts
-		// with protectLastSteps: 1 against a lower target.
+		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; high protectLastSteps skips pre-summary
+		// eviction so llm_summary runs, then fallback evicts with protectLastSteps: 1.
 		f.settings.context.workingSet.enabled = true;
 		f.settings.context.workingSet.protectLastSteps = 20;
 		f.settings.context.workingSet.target = 0.05;
-		f.settings.context.compaction.threshold = 0.01;
+		f.settings.context.compaction.threshold = 0.7;
 		const entries = saved.entries.slice(0, 17);
 		f.state.writer.replaceEntries(entries);
 		f.pinLeaf(entries.at(-1)?.turnId ?? null);
@@ -1124,7 +1126,7 @@ describe("production compaction controls", () => {
 		strictEqual(summaryAttempts, 1, "deterministic window failure must not retry");
 		ok(tokensAfter < tokensBefore, `expected summary-less eviction to reduce tokens (${tokensBefore} -> ${tokensAfter})`);
 		ok(
-			notices.some((n) => /compaction summary skipped:.*100k tokens.*without a summary/iu.test(n)),
+			notices.some((n) => /compaction summary skipped:.*100k tokens.*compacted without a summary/iu.test(n)),
 			`expected one-line notice naming compaction window, got: ${notices.join(" | ")}`,
 		);
 		strictEqual(
@@ -1136,7 +1138,18 @@ describe("production compaction controls", () => {
 		await context.runAutoCompact(runtime, false);
 		strictEqual(summaryAttempts, 1, "subsequent automatic passes must not retry the oversized summary call");
 
-		// 2. Doctor warns when context.compaction.model has a context window under half of the chat model's.
+		// Required-fit overflow with eviction disabled throws without emitting a misleading "continuing" notice.
+		notices.length = 0;
+		f.settings.context.workingSet.enabled = false;
+		await rejects(context.runAutoCompact(runtime, true, undefined, "overflow"), /exceeds model context window/u);
+		strictEqual(
+			notices.some((n) => /continuing without a summary/u.test(n)),
+			false,
+			"required-fit throw must not emit a continuing notice",
+		);
+
+		// 2. Doctor warns on the incident's own single-connection config: copilot capabilities 1M, chat opus,
+		// compaction copilot/claude-haiku-5.5 with 100k from per-model snapshot or catalog (even with no probe).
 		const warnSettings = structuredClone(f.settings);
 		warnSettings.connections = [
 			{
@@ -1145,29 +1158,46 @@ describe("production compaction controls", () => {
 				defaultModel: "claude-opus-4.6",
 				capabilities: { contextWindow: 1_000_000 },
 			},
-			{
-				id: "small",
-				runtime: "openai-compat",
-				url: "http://127.0.0.1:1",
-				defaultModel: "haiku",
-				capabilities: { contextWindow: 100_000 },
-			},
 		];
 		warnSettings.chat.connection = "copilot";
 		warnSettings.chat.model = "claude-opus-4.6";
-		warnSettings.context.compaction.model = "small/haiku";
-		const warning = compactionWindowFinding(warnSettings, new Map(), new Map(), () => undefined);
-		ok(warning !== null && warning.level === "warn");
-		match(warning.detail, /100k.*under half.*1\.0M/iu);
+		warnSettings.context.compaction.model = "copilot/claude-haiku-5.5";
+		const snapshotWarning = compactionWindowFinding(
+			warnSettings,
+			new Map([
+				[
+					"copilot",
+					{
+						version: 1,
+						connectionId: "copilot",
+						runtimeId: "copilot-sdk",
+						url: "https://api.githubcopilot.com",
+						observedAt: "2026-12-02T00:00:00.000Z",
+						models: ["claude-opus-4.6", "claude-haiku-5.5"],
+						modelCapabilities: { "claude-haiku-5.5": { contextWindow: 100_000 } },
+					},
+				],
+			]),
+			new Map(),
+			() => undefined,
+		);
+		ok(snapshotWarning !== null && snapshotWarning.level === "warn");
+		match(snapshotWarning.detail, /100k.*under half.*1\.0M/iu);
 
-		// At or above half (e.g. 500K vs 1M), or when context.compaction.model is unset, no warning is emitted.
-		warnSettings.connections[1] = {
-			id: "small",
-			runtime: "openai-compat",
-			url: "http://127.0.0.1:1",
-			defaultModel: "haiku",
-			capabilities: { contextWindow: 500_000 },
-		};
+		const catalogWarning = compactionWindowFinding(warnSettings, new Map(), new Map(), (_rt, id) =>
+			id === "claude-haiku-5.5" ? 100_000 : undefined,
+		);
+		ok(catalogWarning !== null && catalogWarning.level === "warn");
+		match(catalogWarning.detail, /100k.*under half.*1\.0M/iu);
+
+		// At or above half (500k vs 1M), same model, or unset stays quiet.
+		strictEqual(
+			compactionWindowFinding(warnSettings, new Map(), new Map(), (_rt, id) =>
+				id === "claude-haiku-5.5" ? 500_000 : undefined,
+			),
+			null,
+		);
+		warnSettings.context.compaction.model = "copilot/claude-opus-4.6";
 		strictEqual(
 			compactionWindowFinding(warnSettings, new Map(), new Map(), () => undefined),
 			null,

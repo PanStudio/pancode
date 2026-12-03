@@ -2,14 +2,23 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CheckpointDefect, CompactionFailureCause } from "../../../core/telemetry/context-schemas.js";
 
-/** Why a compaction failed and, for a refused checkpoint, what the validator refused (FX-6). */
-type CompactionFailure = { cause: CompactionFailureCause; defect?: CheckpointDefect };
+/** Why a compaction failed and, for a refused checkpoint or window rejection, what caused it (FX-6). */
+type CompactionFailure = { cause: CompactionFailureCause; defect?: CheckpointDefect; contextWindow?: number };
 const compactionFailures = new WeakMap<object, CompactionFailure>();
 
 /** Mark an error with its compaction failure cause; the first mark stands. Returns the error for `throw`. */
-export function tagCompactionFailure<T>(error: T, cause: CompactionFailureCause, defect?: CheckpointDefect): T {
+export function tagCompactionFailure<T>(
+	error: T,
+	cause: CompactionFailureCause,
+	defect?: CheckpointDefect,
+	contextWindow?: number,
+): T {
 	if (typeof error === "object" && error !== null && !compactionFailures.has(error))
-		compactionFailures.set(error, defect === undefined ? { cause } : { cause, defect });
+		compactionFailures.set(error, {
+			cause,
+			...(defect !== undefined ? { defect } : {}),
+			...(contextWindow !== undefined ? { contextWindow } : {}),
+		});
 	return error;
 }
 

@@ -245,6 +245,8 @@ async function runSummaryRequest(
 					`compaction estimated input ${estimatedInput} tokens plus output ${minOutput} tokens exceeds model context window ${contextWindow}; use a larger compaction model or reduce the working set`,
 				),
 				"window",
+				undefined,
+				contextWindow,
 			);
 		}
 		if (maxTokens !== undefined) maxTokens = Math.min(maxTokens, contextWindow - estimatedInput);

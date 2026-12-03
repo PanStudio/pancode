@@ -296,17 +296,7 @@ export function connectionIsActive(settings: ReturnType<typeof readSettings>, id
 	);
 }
 
-/**
- * Default automatic compaction triggers at 70% of the chat window, so a compaction model whose window is under half
- * the chat model's will routinely exceed its window on a normal compaction span and fall back to eviction only.
- */
-const COMPACTION_WINDOW_MIN_RATIO = 0.5;
-
-function positiveWindow(value: unknown): number | null {
-	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-/** Warn when a configured `context.compaction.model` has a context window under half of the active chat model's. */
+/** Warn when `context.compaction.model` has a window under half of the chat model's (default auto-compact triggers at 0.70). */
 export function compactionWindowFinding(
 	settings: Readonly<PancodeSettings>,
 	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
@@ -314,32 +304,29 @@ export function compactionWindowFinding(
 	catalogWindow: (runtimeId: string, modelId: string) => number | undefined,
 ): DoctorFinding | null {
 	const override = settings.context.compaction.model?.trim();
-	if (!override) return null;
-	const chatConn = settings.connections.find((entry) => entry.id === settings.chat.connection);
+	const chatConn = override ? settings.connections.find((e) => e.id === settings.chat.connection) : undefined;
 	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
-	if (!chatConn || !chatModel) return null;
+	if (!override || !chatConn || !chatModel) return null;
 	const slash = override.indexOf("/");
-	const compConn = slash > 0 ? settings.connections.find((entry) => entry.id === override.slice(0, slash)) : chatConn;
+	const compConn = slash > 0 ? settings.connections.find((e) => e.id === override.slice(0, slash)) : chatConn;
 	const compModel = slash > 0 ? override.slice(slash + 1) : override;
-	if (!compConn || !compModel || (compConn.id === chatConn.id && compModel === chatModel)) return null;
-	const windowFor = (conn: ConnectionDescriptor, modelId: string): number | null => {
-		const probe = observations.get(conn.id)?.probe;
-		return (
-			positiveWindow(probe?.modelCapabilities?.[modelId]?.contextWindow) ??
-			positiveWindow(probe?.discoveredCapabilities?.contextWindow) ??
-			positiveWindow(conn.capabilities?.contextWindow) ??
-			positiveWindow(snapshots.get(conn.id)?.modelCapabilities?.[modelId]?.contextWindow) ??
-			positiveWindow(catalogWindow(conn.runtime, modelId))
-		);
-	};
+	if (!compConn || !compModel) return null;
+	const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+	// Per-model sources win over connection-wide windows so a shared connection never hides a smaller compaction model.
+	const windowFor = (c: ConnectionDescriptor, id: string): number | null =>
+		pos(observations.get(c.id)?.probe?.modelCapabilities?.[id]?.contextWindow) ??
+		pos(snapshots.get(c.id)?.modelCapabilities?.[id]?.contextWindow) ??
+		pos(catalogWindow(c.runtime, id)) ??
+		pos(observations.get(c.id)?.probe?.discoveredCapabilities?.contextWindow) ??
+		pos(c.capabilities?.contextWindow);
 	const chatWindow = windowFor(chatConn, chatModel);
 	const compWindow = windowFor(compConn, compModel);
-	if (chatWindow === null || compWindow === null || compWindow >= chatWindow * COMPACTION_WINDOW_MIN_RATIO) return null;
+	if (chatWindow === null || compWindow === null || compWindow >= chatWindow * 0.5) return null;
 	return {
 		ok: true,
 		level: "warn",
 		name: "compaction model window",
-		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, under half of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}); oversized compaction spans will skip summaries and fall back to eviction — use a larger compaction model or leave context.compaction.model blank`,
+		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, under half of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}). Oversized compaction spans will skip summaries and fall back to eviction; use a larger compaction model or leave context.compaction.model blank`,
 	};
 }
 
@@ -674,15 +661,11 @@ export async function runDoctorModelChecks(
 			row.detail = `repaired after confirmation: ${changes.map(({ repair }) => `${repair.path}: '${repair.from}' -> '${repair.to}'`).join(", ")}`;
 		}
 	}
-	const compactionWindow = compactionWindowFinding(
+	const compWin = compactionWindowFinding(
 		settings,
 		snapshots,
 		observations,
-		(runtimeId, modelId) => getCatalogModelForRuntime(runtimeId, modelId)?.contextWindow,
+		(rt, id) => getCatalogModelForRuntime(rt, id)?.contextWindow,
 	);
-	return [
-		...findings,
-		...(compactionWindow ? [compactionWindow] : []),
-		...(await systemOneFindings(registry, findings, observations)),
-	];
+	return [...findings, ...(compWin ? [compWin] : []), ...(await systemOneFindings(registry, findings, observations))];
 }
