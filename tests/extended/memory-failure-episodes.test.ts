@@ -40,7 +40,7 @@ test("an observed same-operation success closes an episode and two fresh errors 
 		const historical = bank.snapshot().procedural[0];
 		ok(historical);
 		deepStrictEqual(receipt("ok"), []);
-		deepStrictEqual(bank.snapshot().procedural, [historical], "success must preserve procedure history");
+		deepStrictEqual(bank.snapshot().procedural, [], "success retires the resolved procedural entry");
 		deepStrictEqual(receipt("error"), [], "old trajectory errors cannot count into the fresh episode");
 		deepStrictEqual(memory.evaluate({ hook: "turn_end", sessionId: "A" }), []);
 		strictEqual(
@@ -49,15 +49,11 @@ test("an observed same-operation success closes an episode and two fresh errors 
 			"new two-error episode may warn without a new turn_start",
 		);
 		const entries = bank.snapshot().procedural;
-		strictEqual(entries.length, 2);
-		const fresh = entries.find((entry) => entry.id !== historical.id);
+		strictEqual(entries.length, 1);
+		const fresh = entries[0];
 		ok(fresh);
 		match(fresh.content, /failed 2 times; first observed at step 4/);
 		notStrictEqual(fresh.id, historical.id);
-		deepStrictEqual(
-			entries.find((entry) => entry.id === historical.id),
-			historical,
-		);
 	} finally {
 		memory.dispose();
 	}
@@ -175,10 +171,14 @@ test("canonical argument ordering retains the existing operation identity", () =
 				metadata: { resultKind, errorMessage: "fixture error" },
 			});
 		observe({ command: "pnpm test", cwd: "/fixture" }, "error");
+		const firstId = bank.snapshot().procedural[0]?.id;
+		ok(firstId);
 		observe({ cwd: "/fixture", command: "pnpm test" }, "ok");
+		deepStrictEqual(bank.snapshot().procedural, []);
 		deepStrictEqual(observe({ command: "pnpm test", cwd: "/fixture" }, "error"), []);
 		strictEqual(observe({ cwd: "/fixture", command: "pnpm test" }, "error")[0]?.kind, "annotate_tool_result");
-		strictEqual(bank.snapshot().procedural.length, 2);
+		strictEqual(bank.snapshot().procedural.length, 1);
+		notStrictEqual(bank.snapshot().procedural[0]?.id, firstId);
 	} finally {
 		memory.dispose();
 	}
@@ -213,10 +213,35 @@ test("registry-produced error/ok receipts close and reopen the actual same read 
 		const repeated = await invoke();
 		ok(repeated.kind === "error");
 		ok(repeated.message.includes("[middleware:warn] Memory:"));
-		strictEqual(bank.snapshot().procedural.length, 2);
-		ok(bank.snapshot().procedural.some((entry) => entry.id === oldId));
+		strictEqual(bank.snapshot().procedural.length, 1);
+		notStrictEqual(bank.snapshot().procedural[0]?.id, oldId);
 	} finally {
 		memory.dispose();
 		scratch.restore();
+	}
+});
+
+test("post-compaction restoration omits procedural failures retired by a later success while keeping unresolved ones (276)", () => {
+	const { memory, receipt } = fixture();
+	try {
+		const scope = { sessionId: "A", branchAnchorTurnId: "root" };
+		memory.bindCommitScope(scope);
+		receipt("error", "pnpm lint");
+		receipt("error", "pnpm test");
+		receipt("ok", "pnpm lint");
+		memory.notifyContextCommitted({ ...scope, kind: "summary", commitId: "c1", outcome: "summarized" });
+		const offer = memory.prepareRestoration(null, 2000);
+		ok(offer);
+		strictEqual(offer.message.includes("pnpm lint"), false, "resolved failure must not be re-injected");
+		match(offer.message, /pnpm test/, "still-unresolved failure stays restored");
+		ok(memory.acknowledgeRestoration(offer));
+
+		receipt("ok", "pnpm test");
+		memory.notifyContextCommitted({ ...scope, kind: "summary", commitId: "c2", outcome: "summarized" });
+		const clean = memory.prepareRestoration(null, 2000);
+		ok(clean);
+		strictEqual(clean.message, "", "when every failure resolved, restoration injects nothing");
+	} finally {
+		memory.dispose();
 	}
 });
