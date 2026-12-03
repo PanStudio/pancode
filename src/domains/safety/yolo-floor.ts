@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
+import { braceExpand } from "minimatch";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
@@ -151,17 +152,50 @@ const PRINTING_BUILTINS: ReadonlySet<string> = new Set(["echo", "printf"]);
 /** `config` flags whose next word is their value, as `src/cli/config.ts` reads them. */
 const CONFIG_VALUE_FLAGS: ReadonlySet<string> = new Set(["--hash", "--scope"]);
 
-/** True when `args[at]` is `config` and the verb `config` reads after it is `trust`, outside a help request. */
-function configTrustAt(args: ReadonlyArray<string>, at: number): boolean {
-	if (args[at] !== "config") return false;
+/** Bounded recursion limit for `eval` and `alias` expansion in trust-grant scanning (item 245). */
+const MAX_TRUST_EXPAND_DEPTH = 4;
+const MAX_TRUST_BRACE_WORD_BYTES = 4096;
+
+/** Expand one brace word without ever throwing on oversized words; marks when the cap was hit (item 245). */
+function safeBraceExpand(word: string): { words: string[]; capped: boolean } {
+	if (!word.includes("{") || !word.includes("}") || (!word.includes(",") && !word.includes(".."))) {
+		return { words: [word], capped: false };
+	}
+	if (word.length > MAX_TRUST_BRACE_WORD_BYTES) return { words: [word], capped: true };
+	const expanded = braceExpand(word, { braceExpandMax: 65 });
+	if (expanded.length >= 65) return { words: [word], capped: true };
+	return { words: expanded.length === 0 ? [""] : expanded, capped: false };
+}
+
+interface TrustArg {
+	word: string;
+	capped: boolean;
+	oversized: boolean;
+}
+
+function isConfigArg(entry: TrustArg): boolean {
+	return entry.word === "config" || (entry.capped && entry.word.includes("config"));
+}
+
+/** True when `args[at]` is `config` and the verb `config` reads after it is `trust` (or a capped brace expansion), outside a help request. */
+function configTrustAt(executable: string, args: ReadonlyArray<TrustArg>, at: number): boolean {
+	const head = args[at];
+	if (head === undefined || !isConfigArg(head)) return false;
+	const isPancode = executable === "pancode" || executable === "pancode.cjs";
 	for (let index = at + 1; index < args.length; index += 1) {
-		const word = args[index] as string;
-		if (word === "--") return false;
-		if (CONFIG_VALUE_FLAGS.has(word)) {
+		const entry = args[index] as TrustArg;
+		if (entry.word === "--") return false;
+		if (entry.word === "") continue;
+		if (entry.capped) {
+			// Fail closed when brace expansion hits the cap on a pancode/config step (or an oversized word mentioning trust/flags).
+			if (!entry.oversized || isPancode || /trust|scope|hash/iu.test(entry.word)) return true;
+			return false;
+		}
+		if (CONFIG_VALUE_FLAGS.has(entry.word)) {
 			index += 1;
 			continue;
 		}
-		if (!word.startsWith("-")) return word === "trust";
+		if (!entry.word.startsWith("-")) return entry.word === "trust";
 	}
 	return false;
 }
@@ -169,22 +203,108 @@ function configTrustAt(args: ReadonlyArray<string>, at: number): boolean {
 /**
  * One step's argv grants, revokes or pins workspace trust: `config trust` in any program's arguments but a help
  * request. The program name is not trusted, since a symlink, alias or wrapper can be PanCode's launcher by any name.
+ * Brace words expand into argv words first (`{--scope,user}` -> `--scope`, `user`; empty `{,}` -> `""`; capped
+ * expansions after `config` fail closed without ever throwing on oversized words, item 245).
  * With `verbOnly`, `config` must be the program's own verb: its first positional, or one after only `--flag value`
  * pairs, so a quotes-dropped reading does not take a message's words for an argv.
  */
-function stepGrantsTrust(executable: string, args: ReadonlyArray<string>, verbOnly: boolean): boolean {
+function stepGrantsTrust(executable: string, rawArgs: ReadonlyArray<string>, verbOnly: boolean): boolean {
 	if (PRINTING_BUILTINS.has(executable)) return false;
-	const end = args.indexOf("--");
+	const args: TrustArg[] = [];
+	for (const raw of rawArgs) {
+		const { words, capped } = safeBraceExpand(raw);
+		const oversized = raw.length > MAX_TRUST_BRACE_WORD_BYTES;
+		for (const word of words) args.push({ word, capped, oversized });
+	}
+	const end = args.findIndex((entry) => entry.word === "--");
 	const options = end === -1 ? args : args.slice(0, end);
-	if (options.includes("--help") || options.includes("-h")) return false;
-	if (!verbOnly) return args.some((_, at) => configTrustAt(args, at));
+	if (options.some((entry) => entry.word === "--help" || entry.word === "-h")) return false;
+	if (!verbOnly) return args.some((_, at) => configTrustAt(executable, args, at));
 	for (let at = 0; at < args.length; at += 1) {
-		const word = args[at] as string;
-		if (word === "config") return configTrustAt(args, at);
-		if (word.startsWith("-")) continue;
-		if (!(args[at - 1] ?? "").startsWith("-")) return false;
+		const entry = args[at] as TrustArg;
+		if (isConfigArg(entry)) return configTrustAt(executable, args, at);
+		if (entry.word === "" || entry.word.startsWith("-")) continue;
+		if (!(args[at - 1]?.word ?? "").startsWith("-")) return false;
 	}
 	return false;
+}
+
+const INTERESTING_ALIAS_BASE_RE = /(?:pancode|config|fig|trust|rust|eval|alias|\\|\{)/iu;
+const INTERESTING_ALIAS_PRINT_RE = /(?:pancode|config|fig|trust|rust|eval|alias|echo|printf|\\|\{)/iu;
+
+/**
+ * Expand shell snippets into every parsed step and snippet reachable through `eval` and `alias` definitions/invocations
+ * (including alias chains and trailing-space next-word expansion), bounded by `maxDepth` rounds (item 245).
+ */
+function expandTrustSteps(
+	initialTexts: ReadonlyArray<string>,
+	maxDepth = MAX_TRUST_EXPAND_DEPTH,
+	includePrinters = false,
+): { steps: ReturnType<typeof shellCommandSteps>; texts: string[] } {
+	const steps: ReturnType<typeof shellCommandSteps> = [];
+	const aliases = new Map<string, string>();
+	const seen = new Set<string>();
+	const aliasInterestRe = includePrinters ? INTERESTING_ALIAS_PRINT_RE : INTERESTING_ALIAS_BASE_RE;
+	let frontier = [...initialTexts];
+	for (let round = 0; round <= maxDepth && frontier.length > 0; round += 1) {
+		const roundSteps: ReturnType<typeof shellCommandSteps> = [];
+		for (const text of frontier) {
+			if (seen.has(text)) continue;
+			seen.add(text);
+			const parsed = shellCommandSteps(text);
+			roundSteps.push(...parsed);
+			steps.push(...parsed);
+		}
+		if (round === maxDepth) break;
+		const next: string[] = [];
+		const enqueue = (snippet: string): void => {
+			const trimmed = snippet.trim();
+			if (trimmed.length > 0 && !seen.has(trimmed)) next.push(trimmed);
+		};
+		for (const step of roundSteps) {
+			if (step.executable !== "alias") continue;
+			for (const word of step.args) {
+				if (word.startsWith("-")) continue;
+				const eq = word.indexOf("=");
+				if (eq <= 0) continue;
+				const name = word.slice(0, eq);
+				const body = word.slice(eq + 1);
+				if (!aliasInterestRe.test(body) && !aliases.has(body.trim().split(/\s+/u)[0] ?? "")) continue;
+				aliases.set(name, body);
+				enqueue(body);
+			}
+		}
+		for (const step of roundSteps) {
+			if (step.executable === "eval") {
+				enqueue(step.args.slice(step.args[0] === "--" ? 1 : 0).join(" "));
+			}
+			const body = aliases.get(step.executable);
+			if (body === undefined) continue;
+			enqueue(
+				body.endsWith(" ") && step.args.length > 0 && aliases.has(step.args[0] as string)
+					? `${body}${aliases.get(step.args[0] as string)} ${step.args.slice(1).join(" ")}`
+					: step.args.length > 0
+						? `${body} ${step.args.join(" ")}`
+						: body,
+			);
+		}
+		frontier = next;
+	}
+	return { steps, texts: [...seen] };
+}
+
+const ESCAPE_RE = /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u;
+
+/** Fast prefilter: true only when text could hold `trust`, a char escape, or a brace expression beside `fig`. */
+function mightGrantTrust(text: string): boolean {
+	if (!/[rRfF\\]/u.test(text)) return false;
+	if (text.includes("\\") && ESCAPE_RE.test(text)) return true;
+	const hasStripChars = text.includes("\\") || text.includes("$") || text.includes("'") || text.includes('"');
+	const lower = (hasStripChars ? text.replace(/[\\$'"]/gu, "") : text).toLowerCase();
+	if (lower.includes("rust")) return true;
+	return (
+		text.includes("{") && text.includes("}") && (text.includes(",") || text.includes("..")) && lower.includes("fig")
+	);
 }
 
 /** Read up to `bytes` from the start of a file as latin1, or null when unreadable. */
@@ -203,28 +323,50 @@ function readFileHead(file: string, bytes: number): string | null {
 }
 
 /** Check whether written text (script lines, Makefile recipes, package.json scripts) invokes a trust grant. */
-function textGrantsTrust(text: string): boolean {
+function textGrantsTrust(text: string, depth = 0): boolean {
+	if (depth > MAX_TRUST_EXPAND_DEPTH) return false;
 	// Shell and make join backslash-newline continuations with nothing (and strip a leading recipe tab).
-	const joined = text.replace(/\\\r?\n\t?/gu, "");
-	for (const line of joined.split(/\r?\n/u)) {
+	const joined = text.includes("\\\n") || text.includes("\\\r\n") ? text.replace(/\\\r?\n\t?/gu, "") : text;
+	const hasRedirect = joined.includes(">") || joined.includes("tee");
+	const aliasInterestRe = hasRedirect ? INTERESTING_ALIAS_PRINT_RE : INTERESTING_ALIAS_BASE_RE;
+	const aliasLines: string[] = [];
+	const trustLines: string[] = [];
+	const lines = joined.split(/\r?\n/u);
+	for (const line of lines) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
-		// Fast prefilter avoids running shellCommandSteps on millions of benign lines in large files (item 223).
-		if (
-			!/\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[0-7]{1,3})/u.test(trimmed) &&
-			!trimmed
-				.replace(/[\\$'"]/gu, "")
-				.toLowerCase()
-				.includes("rust")
-		) {
-			continue;
+		if (trimmed.includes("alias") && /\balias\s+/u.test(trimmed)) {
+			const eq = trimmed.indexOf("=");
+			if (eq > 0 && aliasInterestRe.test(trimmed.slice(eq + 1))) aliasLines.push(trimmed);
 		}
-		if (shellCommandSteps(trimmed).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+		if (!mightGrantTrust(trimmed)) continue;
+		trustLines.push(trimmed);
+		// Fast gate: skip full shell parsing when a single line has no config/fig/pancode/eval/escape token alongside trust.
+		if (
+			(trimmed.includes("\\") || /config|fig|pancode|eval|alias/iu.test(trimmed)) &&
+			yoloFloorTrustGrant(trimmed, false, depth + 1)
+		) {
+			return true;
+		}
 		// Check quoted command values (such as package.json `"scripts"` entries or inline shell strings).
 		for (const match of trimmed.matchAll(/"((?:[^"\\]|\\.)+)"|'([^']+)'/gu)) {
 			const inner = (match[1] ?? match[2] ?? "").replace(/\\"/gu, '"');
-			if (shellCommandSteps(inner).some((step) => stepGrantsTrust(step.executable, step.args, false))) return true;
+			if (mightGrantTrust(inner) && yoloFloorTrustGrant(inner, false, depth + 1)) return true;
 		}
+	}
+	// Multi-line scripts can define an alias on one line (`alias p='pancode config'`) and invoke it on another (item 245).
+	if (aliasLines.length > 0 && (trustLines.length > 0 || aliasLines.some(mightGrantTrust))) {
+		const defined = new Set<string>();
+		for (const line of aliasLines) {
+			for (const m of line.matchAll(/\b([A-Za-z_]\w*)=/gu)) {
+				if (m[1] !== undefined) defined.add(m[1]);
+			}
+		}
+		const callLines = lines
+			.map((line) => line.trim())
+			.filter((trimmed) => trimmed.length > 0 && defined.has(trimmed.split(/\s+/u)[0] ?? ""));
+		const combined = [...new Set([...aliasLines, ...trustLines, ...callLines])].join("\n");
+		if (yoloFloorTrustGrant(combined, false, depth + 1)) return true;
 	}
 	return false;
 }
@@ -329,7 +471,7 @@ function topLevelCommandSlices(command: string): string[] {
 }
 
 /** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh`, `( ... ) > run.sh`, `if/for/case ... > run.sh`, `f > run.sh`) or piping to `tee` into an executable target (item 223). */
-function redirectedPrintGrantsTrust(command: string): boolean {
+function redirectedPrintGrantsTrust(command: string, depth = 0): boolean {
 	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
 	let allPrinters: ReturnType<typeof shellCommandSteps> | null = null;
 	for (const item of topLevelCommandSlices(command)) {
@@ -348,17 +490,18 @@ function redirectedPrintGrantsTrust(command: string): boolean {
 			continue;
 		}
 		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
-		// Fall back to all printers (including `function f { ... }`) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`).
+		// Fall back to all printers (including `function f { ... }`, `eval`, and `alias` bodies) when the redirecting slice has no printer or runs any non-printer step (`fi`, `done`, `f`, `cat`, `eval`).
 		const needsAll =
 			printers.length === 0 || steps.some((step) => !PRINTING_BUILTINS.has(step.executable) && step.executable !== "tee");
-		if (needsAll) {
-			allPrinters ??= shellCommandSteps(command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "")).filter(
-				(step) => PRINTING_BUILTINS.has(step.executable),
+		if (needsAll && allPrinters === null) {
+			const stripped = command.replace(/\bfunction\s+[A-Za-z_]\w*(?:\s*\(\s*\))?\s*(?=\{)/gu, "");
+			allPrinters = expandTrustSteps([stripped], Math.max(0, MAX_TRUST_EXPAND_DEPTH - depth), true).steps.filter((step) =>
+				PRINTING_BUILTINS.has(step.executable),
 			);
 		}
 		const candidates = needsAll ? (allPrinters ?? []) : printers;
 		for (const step of candidates) {
-			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
+			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args), depth + 1)) return true;
 		}
 	}
 	return false;
@@ -368,20 +511,40 @@ function redirectedPrintGrantsTrust(command: string): boolean {
  * True when a command runs PanCode's `config trust` (CLI-P31): a parsed step of any program whose arguments hold
  * `config` with the verb `trust`, not a help request. Words in a `for` list, a `case` pattern, an `echo` or `printf`
  * and a quoted argument are data and never match, except when redirected/piped into an executable target (item 223).
- * Steps follow `sh -c` scripts and substitutions; a here-document whose output is not strictly prose is read line by line.
+ * Steps follow `sh -c` scripts, substitutions, `eval`, `alias` definitions/invocations, and brace-expanded `config`/
+ * `trust` words (item 245); a here-document whose output is not strictly prose is read line by line.
  */
-export function yoloFloorTrustGrant(command: string, rawText = false): boolean {
+export function yoloFloorTrustGrant(command: string, rawText = false, depth = 0): boolean {
 	const hasHeredoc = /<<(?!<)/u.test(command);
 	const stripped = hasHeredoc ? withoutDataHeredocBodies(command, "all", "trust") : command;
-	const texts = [command];
-	if (hasHeredoc) texts.push(...stripped.split(/\r?\n/u));
-	if (
-		texts.some((text) => shellCommandSteps(text).some((step) => stepGrantsTrust(step.executable, step.args, rawText)))
-	) {
-		return true;
+	const hasRedirect = command.includes(">") || command.includes("tee");
+	const texts = hasHeredoc && stripped === command ? [] : [command];
+	if (hasHeredoc) {
+		const aliasRe = hasRedirect ? INTERESTING_ALIAS_PRINT_RE : INTERESTING_ALIAS_BASE_RE;
+		for (const line of stripped.split(/\r?\n/u)) {
+			const trimmed = line.trim();
+			if (trimmed.length === 0) continue;
+			if (
+				mightGrantTrust(trimmed) ||
+				(trimmed.includes("alias") &&
+					/\balias\s+/u.test(trimmed) &&
+					trimmed.includes("=") &&
+					aliasRe.test(trimmed.slice(trimmed.indexOf("=") + 1)))
+			) {
+				texts.push(trimmed);
+			}
+		}
+		if (texts.length === 0 && stripped !== command) texts.push(command);
 	}
-	if (hasHeredoc && stripped === command && textGrantsTrust(command)) return true;
-	return !rawText && redirectedPrintGrantsTrust(command);
+	const expanded = expandTrustSteps(texts, Math.max(0, MAX_TRUST_EXPAND_DEPTH - depth), hasRedirect);
+	if (expanded.steps.some((step) => stepGrantsTrust(step.executable, step.args, rawText))) return true;
+	if (depth === 0 && hasHeredoc && stripped === command && textGrantsTrust(command, 1)) return true;
+	return (
+		!rawText &&
+		depth <= MAX_TRUST_EXPAND_DEPTH &&
+		hasRedirect &&
+		expanded.texts.some((snippet) => redirectedPrintGrantsTrust(snippet, depth))
+	);
 }
 
 /** A script a command runs without naming a shell: a program run by path, or a file `source` or `.` reads. */

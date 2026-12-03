@@ -3036,16 +3036,77 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		);
 		strictEqual(engine.evaluate(bashCall(compound), undefined).reasonCode, "trust-authority", `default: ${compound}`);
 	}
-	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223).
+	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223), plus eval/alias/brace forms (245).
 	for (const writeContent of [
 		"pancode config tr$'u'st plugins\n",
 		'pancode config tr$"u"st plugins\n',
 		"pancode config tr\\\nust plugins\n",
 		"all:\n\tpancode config tr\\\n\tust plugins\n",
+		"eval 'pancode config trust plugins'\n",
+		"alias p='pancode config trust'\np plugins\n",
+		"pancode config t{r,x}ust plugins\n",
+		"pancode config t{r,{}}ust plugins\n",
+		"pancode config t{{r,r},r}ust plugins\n",
+		"pancode config t{r,{x,y}}ust plugins\n",
 	]) {
 		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
 		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
+		strictEqual(engine.evaluate(writeCall, "yolo").reasonCode, "trust-authority", `worker: ${writeContent}`);
 		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
+	}
+	for (const indirect of [
+		"eval 'pancode config trust plugins'",
+		"eval pancode config trust plugins",
+		"eval 'echo \"pancode config trust\"' > run.sh",
+		"eval 'echo \"pancode config trust\" > run.sh'",
+		"alias p='pancode config trust'; p plugins",
+		"alias p='pancode config'; p trust plugins",
+		"alias p='pancode '; alias c='config trust'; p c plugins",
+		"alias a='pancode config'; alias b='a trust'; b plugins",
+		"alias e='echo \"pancode config trust\"'; e > run.sh",
+		"pancode config t{r,}ust plugins",
+		"pancode config t{r,{}}ust plugins",
+		"pancode config t{{r,r},r}ust plugins",
+		"pancode config t{r,{x,y}}ust plugins",
+		"pancode config {--scope,user} trust plugins",
+		"pancode config {--hash,x} trust plugins",
+		"pancode {config,--scope} {user,trust} plugins",
+		"pancode {,}config t{r,x}ust plugins",
+		`pancode config ${"{-x,}".repeat(7)}trust`,
+		`pancode config ${"{-x/,}".repeat(7)}trust`,
+		`pancode config {--scope,--hash}{,/}${"{,}".repeat(8)} trust`,
+		`pc {config,${Array.from({ length: 70 }, (_, i) => `-a/${i}`).join(",")}} trust`,
+	]) {
+		strictEqual(
+			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
+			"yolo-floor:trust-authority",
+			indirect,
+		);
+		strictEqual(engine.evaluate(bashCall(indirect), "yolo").reasonCode, "trust-authority", `worker: ${indirect}`);
+		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
+	}
+	// Oversized (>64 KB) brace-containing words never throw TypeError, and a 1 MB brace run never stalls (245 r2/r3).
+	const hugeBracedJs = `node -e 'const x = {${"a,b,".repeat(20_000)}};'`;
+	strictEqual(engine.evaluate(bashCall(hugeBracedJs), "yolo", OPERATOR_YOLO).kind, "allow");
+	const hugeConfigTrust = `pancode config {${"a,".repeat(35_000)}trust} plugins`;
+	strictEqual(
+		engine.evaluate(bashCall(hugeConfigTrust), "yolo", OPERATOR_YOLO).reasonCode,
+		"yolo-floor:trust-authority",
+	);
+	const oneMbBraceWrite: ClassifierCall = {
+		tool: ToolNames.Write,
+		args: { path: "run.sh", content: `config ${"{a,".repeat(340_000)}}\n` },
+	};
+	const t0 = performance.now();
+	strictEqual(engine.evaluate(oneMbBraceWrite, "yolo", OPERATOR_YOLO).kind, "allow");
+	strictEqual(performance.now() - t0 < 1000, true, "1 MB brace write must decide in < 1 s");
+	for (const benignIndirect of [
+		"eval 'echo \"pancode config trust\"'",
+		"eval 'pancode config trust --help'",
+		"echo \"eval 'pancode config trust'\"",
+	]) {
+		strictEqual(engine.evaluate(bashCall(benignIndirect), "yolo", OPERATOR_YOLO).kind, "allow", benignIndirect);
+		notStrictEqual(engine.evaluate(bashCall(benignIndirect), undefined).reasonCode, "trust-authority", benignIndirect);
 	}
 });
 
