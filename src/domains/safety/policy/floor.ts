@@ -230,7 +230,7 @@ function findCredentialLinks(
 
 /** `/proc/<id>/cwd` resolves to the shell's cwd (`base`); `/proc/<id>/root` resolves to `/`. */
 const PROC_MAGIC_PREFIX =
-	/(?:^|\/\.\.)\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/(cwd|root)(?=\/|\$|$)/u;
+	/^\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/(cwd|root)(?=\/|\$|$)/u;
 
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
 function replaceConfigDirVar(text: string, configDir: string, anchored: boolean): string {
@@ -370,13 +370,11 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		const proc = PROC_MAGIC_PREFIX.exec(raw);
+		const collapsed = raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
+		const proc = PROC_MAGIC_PREFIX.exec(collapsed);
+		const procTail = proc === null ? "" : collapsed.slice(proc[0].length);
 		const rewritten =
-			proc === null
-				? raw
-				: proc[1] === "cwd"
-					? `${base}${raw.slice(proc.index + proc[0].length)}`
-					: raw.slice(proc.index + proc[0].length) || "/";
+			proc === null ? raw : proc[1] === "cwd" ? `${base}${procTail}` : procTail.replace(/^\/(?=\$)/u, "") || "/";
 		let target = replaceConfigDirVar(
 			rewritten
 				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
@@ -469,6 +467,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		resolvedLinkNames ??= new Set(findCredentialLinks(dirs, files, dirs, memo, 8).map(({ full }) => path.basename(full)));
 		return resolvedLinkNames;
 	};
+	const inConfigDir = bases?.some((base) => dirs.has(base)) === true;
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
@@ -488,7 +487,12 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			}
 			continue;
 		}
-		if (bases.some((base) => lands(token, !listsOnly, base))) return hit(token);
+		if (
+			bases.some((base) => lands(token, !listsOnly, base)) ||
+			((inConfigDir || /(?:^|\/)proc\//u.test(token)) && storeNames.has(path.posix.basename(token.replace(/\/+$/u, ""))))
+		) {
+			return hit(token);
+		}
 	}
 	return null;
 }

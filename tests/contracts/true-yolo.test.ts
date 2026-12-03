@@ -3180,7 +3180,13 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${cfg} && cat /proc/thread-self/cwd/credentials.yaml`,
 		`cd ${cfg} && cat /dev/null/../proc/self/cwd/credentials.yaml`,
 		`cd ${cfg} && cat /proc/self/cwd/*`,
+		`cd ${cfg} && cat /proc/*/cwd/credentials.yaml`,
+		`cd ${cfg} && cat /proc/self/./cwd/credentials.yaml`,
+		`cd ${cfg} && cat /proc/self/c*/credentials.yaml`,
+		`cd ${cfg} && cat /proc/self/root/proc/self/cwd/credentials.yaml`,
 		`cat /proc/1/root${cfg}/credentials.yaml`,
+		`cat /proc/*/root${cfg}/credentials.yaml`,
+		`cat /proc/self/root/$HOME/.config/pancode/credentials.yaml`,
 		"cat ws-cfg-lin?/credentials.yaml",
 	]) {
 		strictEqual(
