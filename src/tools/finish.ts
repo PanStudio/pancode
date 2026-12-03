@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
+import { replySegment } from "../core/answer-segments.js";
 import {
 	COMPLETION_LIMITATION_REASONS,
 	COMPLETION_STATES,
@@ -10,20 +11,11 @@ import {
 } from "../core/completion.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
+import { isRecord } from "../core/type-guards.js";
 import type { CompletionFact } from "../domains/middleware/index.js";
 import { StringEnum } from "../engine/ai.js";
 import { claimsToolsGone, TOOLS_OPEN_REFUSAL } from "./limitation.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
-
-/**
- * The main agent's completion declaration (fleet design 4.3). The model writes its reply text and calls `finish` alone
- * in the same response; the result ends the turn (`terminate`), so no further round is spent. A `finish` in a user turn
- * with no reply text yet still records its declaration, and its result asks for the reply instead of ending the turn
- * (#316): the next text-only response is the reply and ends the turn, on every route. The declaration is the
- * typed signal every reader takes: the run envelope, `run --exit-code`, the finish gate and the open-tasks nudge. It is
- * never read from the reply text. The tool is pure: the tool_call and tool_result pair in the session ledger is its
- * whole effect.
- */
 
 /**
  * How a turn ended as the host seals it (fleet design 4.3): the claim as given beside the host's assessment.
@@ -76,6 +68,30 @@ export function completionOfToolResult(toolName: string, result: unknown): Compl
 	return parseCompletion(details?.completion);
 }
 
+/** A closing finish result, or a pending one immediately followed by its text-only reply (#316). */
+export function closingCompletion(last: unknown, previous: unknown): CompletionDeclaration | null {
+	const delayed = isRecord(last) && last.role === "assistant";
+	const result = delayed ? previous : last;
+	if (
+		!isRecord(result) ||
+		result.role !== "toolResult" ||
+		result.toolName !== ToolNames.Finish ||
+		result.isError === true ||
+		!isRecord(result.details)
+	)
+		return null;
+	if (delayed !== (result.details.replyPending === true)) return null;
+	if (
+		delayed &&
+		(last.stopReason !== "stop" ||
+			!Array.isArray(last.content) ||
+			last.content.some((block) => block?.type === "toolCall") ||
+			replySegment(last) === null)
+	)
+		return null;
+	return parseCompletion(result.details.completion);
+}
+
 /**
  * `finish` declares how the reply it closes ended, so it runs alone: a call beside it would settle after the turn
  * ended. Only the finish call is refused; its siblings run, and the model declares once it has their results.
@@ -89,7 +105,7 @@ export function finishSiblingRefusal(
 	return {
 		block: true,
 		reason:
-			"finish must be the only tool call in its response: it did not run, and the other calls in this batch did. Use their results, then write your reply to the user as text and, in that same response, call finish as the only tool call.",
+			"finish must be the only tool call in its response. The other calls ran; use their results, then call finish.",
 	};
 }
 
@@ -171,17 +187,9 @@ function normalizeLimitations(value: unknown): unknown {
 
 export const finishTool: ToolSpec = {
 	name: ToolNames.Finish,
-	// The schema stays at its floor (fleet design open question 10): the enums carry the meaning, and the operating
-	// fragments carry the guidance on when and how to declare. The wording is measured (CLI-P49): "call it alone"
-	// read to some models as "the response is only this call", so the description says the reply text comes first.
-	// One rule, stated first and the same wherever finish is named (this description, the catalog objective, the
-	// tool contract line, operating.report): finish follows a turn that called another tool, never a text-only
-	// reply. The harness already works that way (`finishRoundDue` needs calledWork; an attended turn never needs
-	// it), but the old opening "Declare how the turn ended" read as owed on every turn beside "a greeting needs no
-	// tools": 10 of 18 headless "hi" runs called finish, and gemini-4-carbon spent 154 s and 10.7k reasoning
-	// tokens on "hi" deciding which rule won (lab 2026-11-22).
+	// Lead with the work precondition: otherwise models call finish even on greetings (CLI-P49).
 	description:
-		"After tool work, declare how the turn ended (done, partly_done, or not_done) with finish as the only tool call, beside your reply; without one, finish asks for it. A text-only reply that called no tool skips finish. Your reply states only what is done and what is left for the user, never further work you will do next.",
+		"After tool work, declare done, partly_done or not_done with finish as the only tool call. Reply with what is done and what is left for the user, beside finish or as text afterward. No tool work: just reply.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		limitations: Type.Optional(
@@ -205,19 +213,9 @@ export const finishTool: ToolSpec = {
 		// M-37: a finish call that runs proves the tools are open, so a limitation saying they are gone is false.
 		if (completion.limitations.some((entry) => claimsToolsGone(entry.what)))
 			return { kind: "error", message: `finish: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
-		// #316: with no reply in this user turn (or no host word on it), the declaration stands and the turn waits for the
-		// reply, so the call is never a wasted round and the turn still ends on text the operator reads.
-		if (options?.finishReplied !== true)
-			return {
-				kind: "ok",
-				output: `${declarationText(completion)}${FINISH_REPLY_REQUEST}\n`,
-				details: { completion, replyPending: true },
-			};
-		return {
-			kind: "ok",
-			output: declarationText(completion),
-			details: { completion },
-			terminate: true,
-		};
+		const output = declarationText(completion);
+		return options?.finishReplied === true
+			? { kind: "ok", output, details: { completion }, terminate: true }
+			: { kind: "ok", output: `${output}${FINISH_REPLY_REQUEST}\n`, details: { completion, replyPending: true } };
 	},
 };

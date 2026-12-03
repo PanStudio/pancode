@@ -4,7 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { Context } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
@@ -159,6 +159,14 @@ async function stoppedTurn(
 					result,
 					isError,
 				} as unknown as AgentEvent);
+				await push({
+					...result,
+					role: "toolResult",
+					toolName: call.name,
+					toolCallId: call.id,
+					isError,
+					timestamp: Date.now(),
+				} as AgentMessage);
 				const text = result.content.find((block) => block.type === "text")?.text ?? "";
 				gates.push(text);
 			};
@@ -511,7 +519,7 @@ test("a bare finish records its declaration and asks for the reply, counted on t
 	deepStrictEqual(retries, []);
 });
 
-test("repeated bare finish with reworded summaries stays declared and ends finish_without_reply within the repeat-detector bound (attended and headless)", async (t) => {
+test("repeated bare finish with reworded summaries ends undeclared on abort within the repeat-detector bound (attended and headless)", async (t) => {
 	for (const headless of [false, true] as const) {
 		const scratch = await isolatePancodeEnv(`pancode-bare-finish-bound-${headless ? "headless" : "attended"}-`);
 		const faux = registerEngineFauxProvider({
@@ -555,35 +563,14 @@ test("repeated bare finish with reworded summaries stays declared and ends finis
 			} as unknown as SessionContract;
 
 			let requests = 0;
+			const finish = (index: number) => ({
+				type: "toolCall" as const,
+				id: `fin-${index}`,
+				name: "finish",
+				arguments: { state: "partly_done", unverified: [`reworded summary ${index}`] },
+			});
 			faux.setResponses(
-				Array.from({ length: 20 }, (_, index) => (_context: Context) => {
-					requests += 1;
-					return {
-						role: "assistant" as const,
-						content: [
-							{ type: "thinking" as const, thinking: `attempt ${index + 1}` },
-							{
-								type: "toolCall" as const,
-								id: `fin-${index + 1}`,
-								name: "finish",
-								arguments: { state: "done", unverified: [`reworded summary ${index + 1}`] },
-							},
-						],
-						api: faux.api,
-						provider: "fixture",
-						model: "chat",
-						stopReason: "toolUse" as const,
-						timestamp: Date.now(),
-						usage: {
-							input: 1,
-							output: 1,
-							cacheRead: 0,
-							cacheWrite: 0,
-							totalTokens: 2,
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-						},
-					};
-				}),
+				Array.from({ length: 20 }, () => () => fauxAssistantMessage(finish(++requests), { stopReason: "toolUse" })),
 			);
 
 			const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
@@ -680,8 +667,8 @@ test("repeated bare finish with reworded summaries stays declared and ends finis
 				// Exact repeat-detector bound: 2 bare finishes that ask for the reply + 2 repeat blocks (entering synthesis
 				// lockout) + 2 lockout denials + 1 backstop stop = 7 requests, never the 60-call budget.
 				strictEqual(requests, 7, `headless=${headless}: expected 7 requests, got ${requests}`);
-				// #316: the first bare finish already recorded the declaration.
-				strictEqual(loop.lastTurnCompletion?.()?.declared, true, `headless=${headless}`);
+				// #316: the backstop cancelled the run before any reply, so no pending claim is sealed.
+				strictEqual(loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
 				strictEqual(settledTurns.at(-1)?.bareFinishRefusals, 2, `headless=${headless}: ${JSON.stringify(settledTurns)}`);
 				strictEqual(settledTurns.at(-1)?.terminal?.cause, "loop_guard", `headless=${headless}`);
 				// The last model response before the backstop abort classifies as finish_without_reply.
@@ -698,6 +685,27 @@ test("repeated bare finish with reworded summaries stays declared and ends finis
 						(entry as { payload?: { protocolRetry?: boolean } }).payload?.protocolRetry === true,
 				);
 				deepStrictEqual(retries, [], `headless=${headless}`);
+
+				// A fresh turn cannot inherit the cancelled declaration. A fresh finish seals the same claim
+				// in one request beside a reply, or two with the reply following the tool result.
+				const reply = { type: "text" as const, text: "The checks are still outstanding." };
+				for (const [responses, claimed] of [
+					[[fauxAssistantMessage(reply)], null],
+					[[fauxAssistantMessage([reply, finish(21)], { stopReason: "toolUse" })], "partly_done"],
+					[[fauxAssistantMessage(finish(22), { stopReason: "toolUse" }), fauxAssistantMessage(reply)], "partly_done"],
+				] as const) {
+					requests = 0;
+					faux.setResponses(
+						responses.map((response) => () => {
+							requests++;
+							return response;
+						}),
+					);
+					await loop.submit("Report status.");
+					await loop.whenSettled();
+					strictEqual(requests, responses.length);
+					strictEqual(loop.lastTurnCompletion?.()?.claimed, claimed);
+				}
 			} finally {
 				unsubStop();
 				loop.dispose();

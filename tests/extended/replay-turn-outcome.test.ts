@@ -1758,7 +1758,13 @@ test("a finish declaring partly_done or not_done settles that receipt, live and 
 			{ role: "tool_result", payload: result },
 			{ role: "assistant", payload: { text: "", stopReason: "stop", terminalToolResult: true, toolName: "finish" } },
 		]);
-		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed])
+		const delayed = replay([
+			{ role: "user", payload: { text: "work" } },
+			{ role: "assistant", payload: { ...call, content: call.content.slice(1) } },
+			{ role: "tool_result", payload: { ...result, result: { details: { completion: { state }, replyPending: true } } } },
+			success,
+		]);
+		for (const rendered of [live.render(120).map(stripTerminalSequences).join("\n"), replayed, delayed])
 			assert.match(rendered, new RegExp(`^${receipt}`, "mu"), rendered);
 	}
 });

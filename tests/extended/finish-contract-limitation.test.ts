@@ -1327,7 +1327,7 @@ describe("the finish declaration (fleet design 4.3)", () => {
 		// bare finish is counted on its turn's turn.settled so the rate per model is readable (absent when there was none).
 		strictEqual(
 			finishTool.description,
-			"After tool work, declare how the turn ended (done, partly_done, or not_done) with finish as the only tool call, beside your reply; without one, finish asks for it. A text-only reply that called no tool skips finish. Your reply states only what is done and what is left for the user, never further work you will do next.",
+			"After tool work, declare done, partly_done or not_done with finish as the only tool call. Reply with what is done and what is left for the user, beside finish or as text afterward. No tool work: just reply.",
 		);
 		for (const text of [
 			FINISH_REPLY_REQUEST,

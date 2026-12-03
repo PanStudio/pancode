@@ -364,6 +364,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			};
 			state.finishOutputRefused = false;
 			state.turnReplied = false;
+			state.turnCompletion = null;
 			if (!deps.session) return;
 			if (!deps.session.current()) {
 				const settings = deps.getSettings();
@@ -398,8 +399,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			}
 			state.synthesisToolLock = false;
 			state.toolBudgetLock = false;
-			// FX-38: a declaration belongs to the turn that made it; a message handed over inside the run starts an undeclared one.
-			state.turnCompletion = null;
 			deps.middlewareToolChoice.reset();
 			startTurnUsage(userTurn.id);
 		},
