@@ -157,11 +157,11 @@ function classifyBoardSubmissions(entries: ReadonlyArray<BoardEntry>): {
 
 function submissionDerivationLabel(item: ClassifiedSubmission): string | null {
 	if (item.classification === undefined) return null;
-	if (item.source === undefined || item.classification === "distinct") return "distinct";
+	if (item.classification === "distinct") return "distinct";
 	const ref = `${item.source.member}#${item.source.id}`;
 	if (item.classification === "reuse") return `reuse of ${ref} (after cursor exposure)`;
 	if (item.classification === "derived") {
-		return `derived from ${ref} (${item.basis ?? "measured shared hunk"}, after cursor exposure)`;
+		return `derived from ${ref} (${item.source.basis}, after cursor exposure)`;
 	}
 	return `independent reproduction of ${ref} (without cursor exposure)`;
 }

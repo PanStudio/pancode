@@ -9,11 +9,11 @@
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
-import { gitExecFileAsync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync, gitSpawn } from "../../core/internal-git-run.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../../core/tool-env-controls.js";
 import type { BodyOf, LedgerTaskDef } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader } from "./audience.js";
-import { digestSubmissionDiff, type SubmissionRecord } from "./derivation.js";
+import { createSubmissionDiffDigester, type SubmissionRecord } from "./derivation.js";
 import type { CollectiveView, GrantView } from "./fold.js";
 import { grantOpen } from "./fold.js";
 import type { AgentLedger, LedgerIngress } from "./ledger.js";
@@ -228,27 +228,79 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 }
 
 export type SubmissionFact = Omit<SubmissionRecord, "id" | "seq" | "member">;
-export type SubmissionGitFacts = Pick<SubmissionRecord, "tree" | "patch" | "hunks">;
+type SubmissionGitFacts = Pick<SubmissionRecord, "tree" | "patch" | "hunks">;
 
-const SUBMISSION_DIFF_MAX_BYTES = 256 * 1024 * 1024;
-const SUBMISSION_DIFF_ARGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
-
-function submissionGitOptions() {
-	return {
-		encoding: "utf8" as const,
-		timeout: 30_000,
-		maxBuffer: SUBMISSION_DIFF_MAX_BYTES,
-		...TOOL_SESSION_SPAWN,
-		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	};
+async function runSubmissionGitRevParse(cwd: string, rev: string): Promise<string> {
+	return (
+		await gitExecFileAsync(["-C", cwd, "rev-parse", "--verify", rev], {
+			encoding: "utf8",
+			timeout: 30_000,
+			...TOOL_SESSION_SPAWN,
+			env: dropHostTerminalEnv(withoutRepositoryEnv()),
+		})
+	).stdout.trim();
 }
 
-async function runSubmissionGit(cwd: string, args: string[]): Promise<string> {
-	return (await gitExecFileAsync(["-C", cwd, ...args], submissionGitOptions())).stdout;
+async function streamSubmissionDiffDigest(
+	gitCwd: string,
+	base: string,
+	commit: string,
+): Promise<{ patch: string; hunks: string[] }> {
+	const child = gitSpawn(
+		[
+			"-C",
+			gitCwd,
+			"diff",
+			"-U0",
+			"--full-index",
+			"--no-color",
+			"--no-ext-diff",
+			"--src-prefix=a/",
+			"--dst-prefix=b/",
+			`${base}..${commit}`,
+		],
+		{
+			stdio: ["ignore", "pipe", "pipe"],
+			...TOOL_SESSION_SPAWN,
+			env: dropHostTerminalEnv(withoutRepositoryEnv()),
+		},
+	);
+	const digester = createSubmissionDiffDigester();
+	let tail = "";
+	let stderr = "";
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		child.kill("SIGKILL");
+	}, 30_000);
+	child.stdout?.setEncoding("latin1");
+	child.stderr?.setEncoding("utf8");
+	child.stdout?.on("data", (chunk: string) => {
+		const lines = (tail + chunk).split("\n");
+		tail = lines.pop() ?? "";
+		for (const line of lines) digester.pushLine(line);
+	});
+	child.stderr?.on("data", (chunk: string) => {
+		if (stderr.length < 4096) stderr += chunk;
+	});
+	try {
+		await new Promise<void>((resolve, reject) => {
+			child.once("error", reject);
+			child.once("close", (code, signal) => {
+				if (timedOut) reject(new Error("git diff timed out after 30000ms"));
+				else if (code === 0) resolve();
+				else reject(new Error(`git diff failed (${signal ?? code}): ${stderr.trim()}`));
+			});
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+	if (tail.length > 0) digester.pushLine(tail);
+	return digester.finish();
 }
 
 /**
- * Compute tree, whitespace-preserving patch id and bounded hunk digests for `base..commit`.
+ * Compute tree, verbatim patch id and bounded hunk digests for `base..commit`.
  * Returns `null` when `commit` and `base` share the same tree (an empty artifact).
  */
 export async function submissionGitFacts(
@@ -257,12 +309,11 @@ export async function submissionGitFacts(
 	commit: string,
 ): Promise<SubmissionGitFacts | null> {
 	const [tree, baseTree] = await Promise.all([
-		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]).then((out) => out.trim()),
-		runSubmissionGit(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]).then((out) => out.trim()),
+		runSubmissionGitRevParse(gitCwd, `${commit}^{tree}`),
+		runSubmissionGitRevParse(gitCwd, `${base}^{tree}`),
 	]);
 	if (tree === baseTree) return null;
-	const diffText = await runSubmissionGit(gitCwd, ["diff", "-U0", ...SUBMISSION_DIFF_ARGS, `${base}..${commit}`]);
-	return { tree, ...digestSubmissionDiff(diffText) };
+	return { tree, ...(await streamSubmissionDiffDigest(gitCwd, base, commit)) };
 }
 
 /** Summarize declared host verification checks as submission check `{ id, status }`. */
