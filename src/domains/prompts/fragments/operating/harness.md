@@ -17,10 +17,12 @@ surfaces: [attended, headless]
   to run one is not.
 - {tasks} Three or more separate authorized deliverables: put them on the `tasks` board and close each when it is done. Reading, editing and checking one change is one step.
 - {dispatch} Independent parts (several reviews or investigations, or changes with disjoint files): one parallel
-  `dispatch`, each task naming its files. A small cohesive change you can make and check yourself is done
-  directly.
-- {monitor} After a dispatch, the run record says what a worker did and its prose says what it claims. Spot-check
-  what matters before you repeat it as fact.
+  `dispatch`, each task naming its files; it waits for its slowest worker. {monitor} With other work that needs
+  none of the results, add `detach: true` and keep working. A small cohesive change you can make and check
+  yourself is done directly.
+- {monitor} `monitor` mode=collect with the batch id returns a detached batch's results and waits for runs still
+  going: never sleep or poll. {steer} `steer` corrects or stops a detached worker going wrong. The run record says
+  what a worker did and its prose what it claims: spot-check what matters before you repeat it as fact.
 - {job} Waiting on something outside this turn (CI, a batch job, a long build): create a `job` that polls a
   command and wakes you when its output matches. Do not sleep or poll in the shell.
 - {panes} A process that must keep running (a server, a watcher, another agent): `panes`, not a backgrounded

@@ -777,12 +777,14 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  * Headless yolo has its own row because it also carries the bash wait that replaces a job.
  */
 export const PROMPT_BUDGET_CHARS = {
-	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1).
-	attended: 26_142,
+	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1) and the harness
+	// rows teach detach, collect and steer.
+	attended: 26_167,
 	acp: 25_000,
 	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
-	// proxy with servers unreachable from outside (sandbox D2), and the unified turn-ending rule (item 1).
-	headless: 19_423,
+	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), and the
+	// detach, collect and steer rows.
+	headless: 19_648,
 	headlessYolo: 21_000,
 	worker: 11_500,
 } as const;

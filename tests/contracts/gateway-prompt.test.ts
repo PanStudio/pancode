@@ -190,7 +190,9 @@ describe("gateway in the session prompt", () => {
 			// 13,966: dispatch names its route field connection, four bytes longer than target.
 			// 14,621: edit takes notebook cell operations (lead23 APPROVE 2026-11-29 18:17Z), instead of a new tool.
 			// 15,945: context attaches directly on the coordinator (+1,324 bytes, full description kept; maintainer 2026-12-01).
-			ok(total <= 15_945, `eleven attached tools must stay within 15,945 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+			// 23,485: monitor, steer and tasks attach (+1,261, +2,897, +3,323): behind the gateway 53 of 54 overnight
+			// dispatches blocked on their workers and 13 of 35 sessions opened a board; dispatch's detach sentence is +36.
+			ok(total <= 23_485, `fourteen attached tools must stay within 23,485 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 			const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 			ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 			doesNotMatch(
