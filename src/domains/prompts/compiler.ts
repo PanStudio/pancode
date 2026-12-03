@@ -778,8 +778,8 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  */
 export const PROMPT_BUDGET_CHARS = {
 	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1) and the harness
-	// teaches detach, collect and steer.
-	attended: 26_299,
+	// teaches detach, collect and steer, and delegating names the review loop, playbooks and compete.
+	attended: 26_530,
 	acp: 25_000,
 	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
 	// proxy with servers unreachable from outside (sandbox D2), the unified turn-ending rule (item 1), and the
