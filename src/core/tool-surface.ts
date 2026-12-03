@@ -364,7 +364,7 @@ export function isExtensionToolResult(input: {
 
 /**
  * Whether a settled tool error (`isError: true` / `outcome: "error"`) is a refusal rather than an execution failure:
- * refused `finish` calls (`no_reply`, `tools_open`, sibling/missing-output gates) and extension tool errors outside
+ * refused `finish` calls (`tools_open`, sibling/missing-output gates) and extension tool errors outside
  * an interview (e.g. a gate or write guard rejecting a call). Shared by headless run accounting (`tools.refused`)
  * and session run digests (`refusals.toolRefusals`) so both classify identical calls identically.
  */

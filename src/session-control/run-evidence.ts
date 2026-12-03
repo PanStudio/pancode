@@ -41,6 +41,12 @@ export class RunEvidenceLog {
 		this.#entries.push({ attemptId: this.#attemptId, message });
 	}
 
+	/** The event before the just-recorded message, never from a previous run. */
+	previousMessage(): AgentMessage | undefined {
+		const prior = this.#entries.at(-2);
+		return prior?.attemptId === this.#attemptId ? prior.message : undefined;
+	}
+
 	/** The attempt slice: the current attempt's messages only. */
 	attempt(): AgentMessage[] {
 		return this.#entries.filter((entry) => entry.attemptId === this.#attemptId).map((entry) => entry.message);

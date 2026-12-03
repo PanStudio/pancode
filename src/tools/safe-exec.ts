@@ -365,6 +365,7 @@ export const gitTool: ToolSpec = {
 				...(launch.policy !== undefined ? { shellSandbox: launch.policy } : {}),
 				launchLabel: launch.label,
 				env: typedGitInspectEnv(),
+				truncateOutputOnly: true,
 			};
 			return runVectorTool("git", "git", gitInspectArgv(check.op, check.args), check.args, inspect);
 		}

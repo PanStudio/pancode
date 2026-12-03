@@ -13,7 +13,7 @@ import { createWorkerGitContext } from "../../src/tools/git-exec.js";
 import { gitCallIdentity } from "../../src/tools/git-inspect.js";
 import { applyToolProfile } from "../../src/tools/profiles.js";
 import type { ToolRegistry } from "../../src/tools/registry/contract.js";
-import { gitTool } from "../../src/tools/safe-exec.js";
+import { gitTool, runVectorTool } from "../../src/tools/safe-exec.js";
 import { createTaskWorktree } from "../../src/tools/task-worktree.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -166,7 +166,21 @@ describe("git tool", () => {
 			await refusal({ command: "log -20" }),
 			'git: expected args.op to be status, diff, log, show, add, or commit; got ""; unrecognized field "command". Example: gateway({op:"call",capability:"git",args:{"op":"log","rev":"main","limit":5,"stat":true}})',
 		);
-		match(await refusal({ op: "log", max_output_bytes: 8 }), /^git: output exceeded 8 bytes/);
+	});
+
+	it("returns the leading output of an inspect op over max_output_bytes, and a hard cap keeps the whole characters that fit", async () => {
+		// Item 315: max_output_bytes was a hard child cap, and git's first chunk
+		// already crossed it, so the call came back with 0 bytes.
+		const sha = git(repo, "rev-parse", "HEAD~1");
+		const show = await call({ op: "show", rev: "HEAD~1", max_output_bytes: 200 });
+		ok(show.output.startsWith(`commit ${sha}\n`), show.output);
+		match(show.output, /\[\.\.\. \d+ bytes omitted \.\.\.\]/);
+		ok(Buffer.byteLength(show.output) <= 200);
+		// A hard-capped command (the mutation ops' path) keeps the part of the
+		// crossing chunk that fits, cut before the character the cap splits.
+		git(repo, "commit", "-qm", "h\u00e9llo");
+		const capped = await runVectorTool("git", "git", ["log", "-n", "1", "--format=%s"], { max_output_bytes: 2 });
+		strictEqual(capped.kind === "error" ? capped.message : capped.kind, "git: output exceeded 2 bytes\n\nh");
 	});
 
 	it("inspects a named revision with show, log rev, and a diff range, and refuses an option-shaped revision", async () => {

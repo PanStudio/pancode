@@ -1020,14 +1020,17 @@ export function runCommandVector(
 				return;
 			}
 			if (outputCapped) return;
+			const room = maxOutputBytes - outputBytes;
 			outputBytes += chunk.byteLength;
+			let kept = chunk;
 			if (outputBytes > maxOutputBytes) {
 				outputCapped = true;
 				killChild();
-				return;
+				// Keep the part that fits, without a character the cap would split.
+				kept = trimIncompleteUtf8Suffix(chunk.subarray(0, room));
 			}
-			if (target === "stdout") stdout += chunk.toString("utf8");
-			else stderr += chunk.toString("utf8");
+			if (target === "stdout") stdout += kept.toString("utf8");
+			else stderr += kept.toString("utf8");
 		};
 
 		child.stdout?.on("data", (chunk: Buffer) => appendChunk("stdout", chunk));
