@@ -291,6 +291,23 @@ describe("monitor tool", () => {
 		}
 	});
 
+	it("waits on a running playbook step, not on the fleet root a finished sibling step settled (327)", async () => {
+		const f = await fixture(scratch);
+		try {
+			const lineage = { parentRunId: "fleet-t4steps0001", rootRunId: "fleet-t4steps0001", attempt: 0, depth: 1 };
+			const built = await f.contract.dispatch({ ...f.request, lineage });
+			f.workers[0]?.finish();
+			strictEqual((await built.finalPromise).outcome, "succeeded");
+			const verifying = await f.contract.dispatch({ ...f.request, lineage });
+
+			const waited = okResult(await f.call(ToolNames.Monitor, { mode: "wait", run_id: verifying.runId, timeout_ms: 20 }));
+			strictEqual(waited.details?.timedOut, true);
+			doesNotMatch(waited.output, new RegExp(built.runId));
+		} finally {
+			await f.stop();
+		}
+	});
+
 	it("blocks collect until its runs finish or its timeout elapses (D3)", async (t) => {
 		const f = await fixture(scratch);
 		let now = 0;
