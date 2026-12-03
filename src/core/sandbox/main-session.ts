@@ -70,6 +70,7 @@ import {
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
 import { protectedInside } from "./worker-policy.js";
 import {
+	hostCorepackHome,
 	pancodeConfigDirMask,
 	physicalSandboxPath,
 	privateHomeCacheMask,
@@ -1387,11 +1388,13 @@ function planMainSandboxLaunch(
 			message: `sandbox: the main-session sandbox is unavailable (${aliased.message}); the command was not run`,
 		};
 	}
+	const corepackHome = egress === "off" ? hostCorepackHome(physicalPolicy.writableRoots, cwd) : undefined;
+	const corepack = corepackHome !== undefined ? [corepackHome] : [];
 	const npmUserConfig =
 		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
 			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
 			: undefined;
-	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig);
+	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig, corepack);
 	if (homeReads instanceof Error) return { kind: "refused", message: `sandbox: ${homeReads.message}` };
 	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
 	// run writes only its own fresh scratch directory, which no editor opens.
@@ -1412,10 +1415,10 @@ function planMainSandboxLaunch(
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
 					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
-					revealReadOnly: npmUserConfig !== undefined ? [npmUserConfig] : [],
+					revealReadOnly: [...(npmUserConfig !== undefined ? [npmUserConfig] : []), ...corepack],
 				})
 			: null;
-	const base: SandboxInvocationSpec = {
+	const rawBase: SandboxInvocationSpec = {
 		...mainSandboxInvocationSpec(
 			{ ...physicalPolicy, readOnlyPaths: [...physicalPolicy.readOnlyPaths, ...startup.readOnlyPaths] },
 			command,
@@ -1428,6 +1431,10 @@ function planMainSandboxLaunch(
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
 	};
+	const base: SandboxInvocationSpec =
+		corepackHome !== undefined && rawBase.setEnv !== undefined
+			? { ...rawBase, setEnv: { ...rawBase.setEnv, COREPACK_HOME: corepackHome } }
+			: rawBase;
 	const spec: SandboxInvocationSpec =
 		helper !== null
 			? {
@@ -1481,11 +1488,12 @@ function mainHomeReadPlan(
 	cwd: string,
 	backend: SandboxBackend,
 	npmUserConfig: string | undefined,
+	corepack: ReadonlyArray<string>,
 ): HomeReadPlan | Error | undefined {
 	if (policy.homeReads === undefined) return undefined;
 	const workspace = policy.secretRoots.workspace;
 	const readGitDirs = policy.readOnly === true ? (mainSandboxGitLayout(workspace)?.mountDirs ?? []) : [];
-	const ownFiles = npmUserConfig !== undefined ? [npmUserConfig] : [];
+	const ownFiles = [...(npmUserConfig !== undefined ? [npmUserConfig] : []), ...corepack];
 	return planHomeReads({
 		list: policy.homeReads,
 		backend,
