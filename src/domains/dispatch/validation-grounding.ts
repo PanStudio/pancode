@@ -451,7 +451,14 @@ export function describeUngroundedValidations(grounding: ValidationGrounding): s
 		return msg("unverifiable validation", " and executed no command at all");
 	const writeMode =
 		grounding.ungrounded.length > 0 &&
-		grounding.ungrounded.every((name) => checkWritesTree(name.replace(/^[\s`'"]+|[\s`'"]+$/gu, "").split(/\s+/u)));
+		grounding.ungrounded.every((name) =>
+			checkWritesTree(
+				name
+					.trim()
+					.replace(/^[`'"]+|[`'"]+$/gu, "")
+					.split(/\s+/u),
+			),
+		);
 	return msg(
 		"unmatched validation",
 		writeMode
