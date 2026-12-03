@@ -15,7 +15,7 @@ import type {
 } from "../../middleware/index.js";
 import type { DispatchContract } from "../contract.js";
 import { refusedCallsWords } from "../failure-headline.js";
-import { fleetRootResultNotSavedMessage } from "../fleet-root-record.js";
+import { fleetRootResultNotSavedMessage, isFleetRootId } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
 import { readRunResultFacts } from "../run-result-facts.js";
@@ -23,21 +23,23 @@ import { isTerminalRunEnvelope, type RunOutcome } from "../types.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 
 /**
- * Detached-dispatch collection nudge, packaged as a turn_end hook
- * registration (same shape as the open-tasks nudge in task-nudge.ts).
+ * Detached-dispatch collection nudge, packaged as a hook registration (same
+ * shape as the open-tasks nudge in task-nudge.ts).
  *
  * A detached batch returns before its runs finish, so nothing in the turn
- * forces the model back to the results. When a settled turn ends while at
- * least one uncollected batch has every run terminal, the turn is carried
- * onward with a `request_continuation`. The turn controller collects the
+ * forces the model back to the results. While the turn goes on, the tool
+ * boundary after a batch settles names it once with the collect call, so a
+ * model that kept working neither polls nor guesses. When a settled turn ends
+ * while at least one uncollected batch has every run terminal, the turn is
+ * carried onward with a `request_continuation`. The turn controller collects the
  * ready batches before the next model call and supplies their results. Collection marks the batch in the
  * durable store, which removes it from the open list and silences the nudge,
  * including across session resume.
  *
  * Deliberate non-triggers: batches with runs still in flight (there is
  * nothing to collect yet; the dispatch board shows live progress), aborted or
- * errored turns, and surfaces without the monitor tool (nudging them would
- * loop against a wall).
+ * errored turns, and at turn end surfaces without the monitor tool (nudging
+ * them would loop against a wall).
  */
 
 const DETACHED_DISPATCH_NUDGE_REGISTRATION_ID = "nudge.detached-dispatch";
@@ -359,15 +361,25 @@ function incrementTerminalOutcome(counts: DetachedTerminalOutcomeCounts, outcome
  */
 export function openDetachedBatchViews(
 	dispatch: Pick<DispatchContract, "detached" | "getRun" | "owner" | "assignments">,
+	only?: Iterable<string>,
 ): DetachedBatchNudgeView[] {
 	const detached = dispatch.detached;
 	if (!detached) return [];
 	let records: ReturnType<typeof detached.list>;
 	try {
-		records = detached.list();
+		// `list` folds every ledger on the machine; named batches read only their own.
+		records =
+			only === undefined
+				? detached.list()
+				: [...only].flatMap((id) => {
+						const record = detached.get(id);
+						return record !== null && record.collectedAt === null ? [record] : [];
+					});
 	} catch {
 		return [];
 	}
+	// Nothing named reaches no owner: a deferred contract's owner() throws and starts the engine load.
+	if (records.length === 0) return [];
 	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch));
 	const owned = records.filter((record) => ownership.collectsBatch(record));
 	return owned.map((record) => {
@@ -496,20 +508,52 @@ export function collectedElsewhereLine(view: CollectedElsewhereView): string {
 }
 
 export interface CreateDetachedDispatchNudgeRegistrationOptions {
-	/** Live view of open detached batches; see openDetachedBatchViews. */
-	getOpenBatches: () => ReadonlyArray<DetachedBatchNudgeView>;
+	/**
+	 * Live view of open detached batches; see openDetachedBatchViews. With `only`, the named batches and every
+	 * uncollected fleet root, read without the machine-wide scan.
+	 */
+	getOpenBatches: (only?: Iterable<string>) => ReadonlyArray<DetachedBatchNudgeView>;
+}
+
+const isReady = (view: DetachedBatchNudgeView): boolean =>
+	view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total;
+
+function settledBatchNotice(view: DetachedBatchNudgeView): string {
+	const outcomes = Object.entries(view.terminalOutcomes ?? {}).map(([outcome, count]) => `${count} ${outcome}`);
+	const runs = `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
+	const target = isFleetRootId(view.id) ? "run_id" : "batch_id";
+	return `[PanCode] Detached batch ${view.id} finished (${runs}). Its results are not in your context yet: monitor(mode="collect", ${target}="${view.id}") returns them.`;
 }
 
 export function createDetachedDispatchNudgeRegistration(
 	options: CreateDetachedDispatchNudgeRegistrationOptions,
 ): MiddlewareHookRegistration {
+	// Batches this session detached that are still running, and the settled ones a tool boundary already named.
+	const watching = new Set<string>();
+	const told = new Set<string>();
+	const settledSinceLastCall = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
+		const started = input.toolResultDetails;
+		if (started?.mode === "detached" && typeof started.batchId === "string") watching.add(started.batchId);
+		let views: ReadonlyArray<DetachedBatchNudgeView>;
+		try {
+			views = options.getOpenBatches(watching);
+		} catch {
+			return [];
+		}
+		const settled = views.filter((view) => isReady(view) && !told.has(view.id));
+		for (const view of settled) told.add(view.id);
+		// Stop reading a batch once named, or once gone from the open list (collected, by the model or the turn controller).
+		for (const id of watching) if (told.has(id) || !views.some((view) => view.id === id)) watching.delete(id);
+		return settled.map((view) => ({ kind: "inject_reminder", audience: "model", message: settledBatchNotice(view) }));
+	};
 	return {
 		id: DETACHED_DISPATCH_NUDGE_REGISTRATION_ID,
 		description:
-			"request continuation so the turn controller collects finished detached results before the next model call",
-		hooks: ["turn_end"],
+			"name a detached batch that settled mid-turn at the next tool boundary, and at turn end request continuation so the turn controller collects finished results before the next model call",
+		hooks: ["after_tool", "turn_end"],
 		evidence: "count:ready-detached-batches@turn-end",
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
+			if (input.hook === "after_tool") return settledSinceLastCall(input);
 			if (input.hook !== "turn_end") return [];
 			// Only settled stop turns are candidates; aborted and errored turns
 			// already carry their own recovery path. Absent stopReason is "stop",
@@ -527,9 +571,7 @@ export function createDetachedDispatchNudgeRegistration(
 				return [];
 			}
 			const unsaved = views.filter((view) => view.resultNotSaved !== undefined);
-			const ready = views.filter(
-				(view) => view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total,
-			);
+			const ready = views.filter(isReady);
 			const running = views.filter((view) => view.resultNotSaved === undefined && view.terminal < view.total);
 			const effects: MiddlewareEffect[] = [];
 			if (unsaved.length > 0) {

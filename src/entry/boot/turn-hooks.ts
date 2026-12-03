@@ -251,7 +251,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	middlewareRegistrar.registerHook(createUnbackedWorkerClaimRegistration());
 	middlewareRegistrar.registerHook(
 		createDetachedDispatchNudgeRegistration({
-			getOpenBatches: () => [...openDetachedBatchViews(dispatch), ...uncollectedFleetRootViews(fleetRuns)],
+			getOpenBatches: (only) => [...openDetachedBatchViews(dispatch, only), ...uncollectedFleetRootViews(fleetRuns)],
 		}),
 	);
 	const taskEstablished = (): boolean => {
