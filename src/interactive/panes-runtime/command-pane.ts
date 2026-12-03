@@ -121,6 +121,22 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		}
 	};
 
+	const pruneExitedSummaries = (): void => {
+		const tracked = new Set<string>([
+			...ctx.mux
+				.exitedPanes()
+				.filter((e) => e.kind === "command")
+				.map((e) => e.name.toLowerCase()),
+			...ctx.mux
+				.list()
+				.filter((r) => r.kind === "command")
+				.map((r) => paneDisplayName(r).toLowerCase()),
+		]);
+		for (const key of exitedSummaries.keys()) {
+			if (!tracked.has(key)) exitedSummaries.delete(key);
+		}
+	};
+
 	const getExitedSummary = (name: string): PanesCommandExitSummary | undefined => {
 		const key = name.trim().toLowerCase();
 		for (const [paneId, pending] of pendingRecords) {
@@ -129,13 +145,7 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 				break;
 			}
 		}
-		const stillTracked =
-			ctx.mux.exitedPanes().some((entry) => entry.kind === "command" && entry.name.toLowerCase() === key) ||
-			ctx.mux.list().some((record) => record.kind === "command" && paneDisplayName(record).toLowerCase() === key);
-		if (!stillTracked) {
-			exitedSummaries.delete(key);
-			return undefined;
-		}
+		pruneExitedSummaries();
 		return exitedSummaries.get(key);
 	};
 
@@ -239,5 +249,5 @@ export function createCommandPaneOp(ctx: CommandPaneOpContext) {
 		}
 	}
 
-	return { openCommandPane, getExitedSummary };
+	return { openCommandPane, getExitedSummary, pruneExitedSummaries };
 }

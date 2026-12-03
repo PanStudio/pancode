@@ -13,7 +13,7 @@ import {
 	type PanesShareCapReason,
 } from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
-import { maskCommandOutput, maskTruncatedHead } from "../lib/output-mask/output-mask.js";
+import { maskCommandOutput, maskOutputWindow } from "../lib/output-mask/output-mask.js";
 import { consumeBoundKeyboardAdmission, createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
@@ -85,10 +85,6 @@ function formatExitStatus(exit: Pick<PanesCommandExitSummary, "outcome" | "exitC
 		: `exited (${exit.outcome}${exit.exitCode !== null ? `, code ${exit.exitCode}` : ""})`;
 }
 
-function maskPaneOutput(text: string, truncated: boolean, secrets: ReadonlyArray<string>): string {
-	return truncated ? maskTruncatedHead(text, secrets) : maskCommandOutput(text, secrets);
-}
-
 function formatExitedCommandOutput(
 	name: string,
 	exit: PanesCommandExitSummary | undefined,
@@ -132,7 +128,7 @@ async function handleWaitCommandOutput(
 	});
 	if (waited.status === "matched") {
 		const secrets = await bashSecretValues();
-		const text = maskPaneOutput(waited.text, waited.truncated, secrets);
+		const text = maskOutputWindow(waited.text, secrets, waited.truncated);
 		const firstLine = waited.text.split("\n", 1)[0];
 		const matchedLine =
 			waited.matchedLine !== null && !(waited.truncated && waited.matchedLine === firstLine)
@@ -520,7 +516,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const lines = typeof args.lines === "number" ? args.lines : undefined;
 				const cmdRead = await deps.panes.readCommand(target, lines);
 				if (cmdRead.status === "read") {
-					const text = maskPaneOutput(cmdRead.text, cmdRead.truncated, await bashSecretValues());
+					const text = maskOutputWindow(cmdRead.text, await bashSecretValues(), cmdRead.truncated);
 					return {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${cmdRead.name}${cmdRead.truncated ? ", truncated" : ""} ---\n${text}`,
@@ -549,7 +545,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const result = await deps.panes.read(target, lines);
 				if (result.status === "read") {
 					// A peer's terminal shows whatever its commands printed, so it is masked as bash output is.
-					const text = maskPaneOutput(result.text, result.truncated, await bashSecretValues());
+					const text = maskOutputWindow(result.text, await bashSecretValues(), result.truncated);
 					return {
 						kind: "ok",
 						output: `${UNTRUSTED_CONTENT_BANNER}\n--- ${result.label}${result.truncated ? ", truncated" : ""} ---\n${text}`,

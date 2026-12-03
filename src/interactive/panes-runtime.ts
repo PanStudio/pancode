@@ -439,6 +439,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		getWatch: () => watchController,
 		getBoard: () => boardController,
 		getExitedCommandSummary: commandPane.getExitedSummary,
+		pruneExitedSummaries: commandPane.pruneExitedSummaries,
 	});
 
 	return {

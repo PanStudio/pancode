@@ -17,7 +17,7 @@ import {
 import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
-import { maskCommandOutput, maskTruncatedHead } from "../lib/output-mask/output-mask.js";
+import { maskCommandOutput, maskOutputWindow } from "../lib/output-mask/output-mask.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 
 const CONTROL_ENV_KEYS = new Set<string>(CAPTURED_TOOL_CONTROL_ENV_KEYS);
@@ -255,11 +255,7 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 			rawDetailText !== undefined || rawTail !== undefined ? await bashSecretValues(shellSandbox.env.secretNames) : [];
 		const detail = rawDetailText !== undefined ? maskCommandOutput(rawDetailText, secrets) : undefined;
 		const tail =
-			rawTail !== undefined
-				? rawTail.truncated
-					? maskTruncatedHead(rawTail.text, secrets, rawTail.omittedBytes)
-					: maskCommandOutput(rawTail.text, secrets)
-				: undefined;
+			rawTail !== undefined ? maskOutputWindow(rawTail.text, secrets, rawTail.truncated, rawTail.omittedBytes) : undefined;
 		const exitRecord = {
 			outcome,
 			exitCode,
