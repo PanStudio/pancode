@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { type CheckoutRootLookup, checkoutRootLookup } from "../../tools/task-worktree.js";
+import { type CheckoutRootLookup, createAsyncCheckoutRootLookup } from "../../tools/task-worktree.js";
 import { admitAttemptRoute, delegateToAcpPeer, openAttemptAdmission } from "./attempt-admit.js";
 import { createAttemptFold } from "./attempt-fold.js";
 import { failAttemptSeat, seatRequest } from "./attempt-ledger.js";
@@ -33,7 +33,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 	}> {
 		// Filled phase by phase; each phase reads only what an earlier one set.
 		const attempt = {} as NativeAttemptState;
-		attempt.checkoutRoot = checkoutRoot ?? checkoutRootLookup();
+		attempt.checkoutRoot = checkoutRoot ?? (await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]));
 		const openedAttempt = Object.assign(
 			attempt,
 			openAttemptAdmission(rt, attempt, req, probeClaims, observer, preparation, settlement),

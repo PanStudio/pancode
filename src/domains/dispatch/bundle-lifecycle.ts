@@ -42,7 +42,7 @@ import {
 } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { type WorkerEnvelope, withStaticHead } from "./envelope.js";
+import { withStaticHead } from "./envelope.js";
 import {
 	type EffectiveSettings,
 	envelopeStaticHeadInput,
@@ -90,7 +90,7 @@ import {
 } from "./worker-dynamic-prompt.js";
 import { type WorkerMcpNetworkWithheld, workerMcpRuntimeRefusal } from "./worker-mcp.js";
 import { prepareWorkerModelListing, prepareWorkerModelMetadata } from "./worker-model-metadata.js";
-import { resolveEffectiveWorkerBudget, workerSandboxFor, workerSandboxPromptLine } from "./worker-spec.js";
+import { resolveEffectiveWorkerBudget, workerSandboxForAsync, workerSandboxPromptLine } from "./worker-spec.js";
 
 export function createLifecycleResolver(rt: DispatchRuntime) {
 	const { context, options } = rt;
@@ -143,12 +143,8 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 	 * only at its first call. The operator hears it at admission instead.
 	 */
 	function announceMcpSandboxNoNetwork(
-		req: DispatchRequest,
-		pathScope: DispatchPathScope,
-		envelope: WorkerEnvelope,
 		effectiveTools: ReadonlyArray<ToolName>,
-		connection: ResolvedConnection,
-		settings: EffectiveSettings,
+		sandbox: import("../../core/sandbox/types.js").WorkerSandboxSpec | undefined,
 		mcp: WorkerMcpAttestation | undefined,
 		withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
 		placedSandbox: SandboxAvailability,
@@ -158,13 +154,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		);
 		const offeredWithheld = withheld.filter((entry) => servers.some((server) => server.serverId === entry.serverId));
 		if (servers.length === 0) return;
-		const sandbox = workerSandboxFor({
-			runtimeKind: connection.runtime.kind,
-			req,
-			pathScope,
-			envelope,
-			settings,
-		}).spec;
 		if (sandbox === undefined) return;
 		const message = workerMcpNoNetworkNotice(
 			{
@@ -286,13 +275,17 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		}
 		assertPostRuntimeToolCompatibility(req.agentId, spec, envelope, connection);
 		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
-		announceMcpSandboxNoNetwork(
+		const workerSandbox = await workerSandboxForAsync({
+			resultContract: dispatchResultContract(req, recipe) ?? null,
+			runtimeKind: connection.runtime.kind,
 			req,
 			pathScope,
 			envelope,
-			effectiveTools,
-			connection,
 			settings,
+		});
+		announceMcpSandboxNoNetwork(
+			effectiveTools,
+			workerSandbox.spec,
 			admission.mcp,
 			admission.mcpNetworkWithheld ?? [],
 			stage.placedSandbox,
@@ -428,17 +421,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			cwd,
 			projectContextTier: tier,
 			autonomy: "default",
-			...workerSandboxPromptLine(
-				{
-					resultContract: dispatchResultContract(req, recipe) ?? null,
-					runtimeKind: connection.runtime.kind,
-					req,
-					pathScope,
-					envelope,
-					settings,
-				},
-				stage.placedSandbox,
-			),
+			...workerSandboxPromptLine(workerSandbox, stage.placedSandbox),
 			onPermission: workerPermissionMode,
 			permit,
 			...(req.taskWorktree !== undefined ? { taskWorktree: true } : {}),
@@ -546,6 +529,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			// Sealed over the compiled prompt, so the worker can prove the head it sends is the one admitted (DESIGN 4.4).
 			envelope: withStaticHead(envelope, envelopeStaticHeadInput(connection, systemPrompt, envelope)),
 			placedSandbox: stage.placedSandbox,
+			workerSandbox,
 			...(peerStale !== null ? { peerStale } : {}),
 			...(peer?.overlay !== undefined
 				? {

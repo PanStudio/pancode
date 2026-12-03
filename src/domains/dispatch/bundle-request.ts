@@ -8,12 +8,12 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import {
 	type CheckoutRootLookup,
-	checkoutRootLookup,
 	cleanupAccountedTaskWorktree,
-	createTaskWorktree,
+	createAsyncCheckoutRootLookup,
+	createTaskWorktreeAsync,
 } from "../../tools/task-worktree.js";
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
-import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRoot } from "../../tools/worktree-root.js";
+import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -100,8 +100,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// Restart recovery settles before any run is admitted, so no stale
 		// worktree or abandoned lease is reused (boot-recovery.ts).
 		await rt.recovery.awaitStartupRecovery();
-		// Every stage of this admission, the attempt's included, reads the checkout once.
-		const checkoutRoot = checkoutRootLookup();
+		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c).
+		let checkoutRoot = await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]);
 		// A retry re-enters here with the request it was first admitted under, so
 		// only a request that has never been stamped takes the current session.
 		const sessionOrigin = options?.getSessionOrigin?.();
@@ -238,7 +238,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				// only: with fleet nodes the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
 				const fleetSettings = getEffectiveSettings()?.fleet;
-				let worktreeRoot = resolveWorktreeRoot({
+				let worktreeRoot = await resolveWorktreeRootAsync({
 					setting: fleetSettings?.worktrees?.root ?? "disk",
 					projectRoot: root,
 					remoteEligible: (fleetSettings?.nodes?.length ?? 0) > 0,
@@ -254,7 +254,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
-				taskWorktree = createTaskWorktree(
+				taskWorktree = await createTaskWorktreeAsync(
 					root,
 					runId,
 					req.taskWorktreeBase,
@@ -290,6 +290,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				...(writeRoots === undefined ? {} : { writeRoots }),
 				...(resolvedVerification === undefined ? {} : { resolvedVerification }),
 			};
+			// Seed the new worktree's cwd asynchronously so envelope-stage never forks git synchronously (265c).
+			checkoutRoot = await createAsyncCheckoutRootLookup([workerCwd], new Map([[requestedCwd, root]]));
 		}
 		let handle: Awaited<ReturnType<typeof dispatchAttempt>>;
 		try {

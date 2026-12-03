@@ -99,7 +99,7 @@ import { pancodeConfigPath } from "../../src/core/xdg.js";
 import { resolveWorkerEnvelope } from "../../src/domains/dispatch/envelope.js";
 import { workerIsolationRefusal } from "../../src/domains/dispatch/model-route-binding.js";
 import type { SpawnedWorker, SpawnOptions } from "../../src/domains/dispatch/worker-spawn.js";
-import { workerSandboxFor } from "../../src/domains/dispatch/worker-spec.js";
+import { workerSandboxFor, workerSandboxForAsync } from "../../src/domains/dispatch/worker-spec.js";
 import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import { EMPTY_CAPABILITIES } from "../../src/domains/providers/index.js";
 import type { ConnectionDescriptor } from "../../src/domains/providers/types/connection-descriptor.js";
@@ -455,7 +455,7 @@ test("under bwrap a running command cannot read PanCode's credential store after
 	assert.doesNotMatch(output, /STORE_BEFORE|STORE_AFTER|credentials\.yaml\.tmp/u, output);
 });
 
-test("workerSandboxFor shares task worktree dependencies only when the placed envelope has a sandbox backend", (t) => {
+test("workerSandboxFor shares task worktree dependencies only when the placed envelope has a sandbox backend", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-gate-")));
 	const externalParent = realpathSync(mkdtempSync(join(tmpdir(), "pancode-worktree-dep-parent-")));
 	t.after(() => {
@@ -532,11 +532,11 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 	});
 	assert.equal(allowed.spec?.unconfined, true);
 
-	const sandboxed = workerSandboxFor({
-		runtimeKind: "http",
+	const sandboxedInput = {
+		runtimeKind: "http" as const,
 		req: {
 			agentId: "coder",
-			executionRole: "builder",
+			executionRole: "builder" as const,
 			task: "edit",
 			cwd: sandboxedWorktree.path,
 			taskWorktree: sandboxedWorktree,
@@ -544,10 +544,12 @@ test("workerSandboxFor shares task worktree dependencies only when the placed en
 		pathScope: emptyScope(sandboxedWorktree.path),
 		envelope: baseEnvelope("bwrap"),
 		settings: undefined,
-	});
+	};
+	const sandboxed = workerSandboxFor(sandboxedInput);
 	assert.equal(existsSync(join(sandboxedWorktree.path, "node_modules", "dep")), true);
 	assert.equal(sandboxed.spec?.backendExpected, true);
 	assert.equal(sandboxed.spec?.readableRoots.includes(root), true);
+	assert.deepEqual(await workerSandboxForAsync(sandboxedInput), sandboxed);
 });
 
 /** A fake home with a project, its sibling, a listed tool reached through a link, and a git identity. */

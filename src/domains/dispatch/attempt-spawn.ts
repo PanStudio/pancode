@@ -11,7 +11,7 @@ import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import { INTERNAL_HELPER_RESULT_KINDS, validateStructuredHelperResult } from "../agents/result-contract.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import { mergeFlowRestrictions } from "../safety/information-flow.js";
-import { createRunEffectsRecorder } from "../safety/run-effects.js";
+import { createRunEffectsRecorder, gitRunsConfiguredHelpersAsync } from "../safety/run-effects.js";
 import { telemetryRunDirectory } from "../telemetry/index.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { PreparedAttempt } from "./attempt-state.js";
@@ -378,6 +378,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// it validated. The sealed mutation-report contract is measured against
 	// this, so a reported path the run never touched cannot seal as fact.
 	const runEffects = createRunEffectsRecorder(lifecycle.cwd, {
+		gitHelpers: await gitRunsConfiguredHelpersAsync(lifecycle.cwd),
 		scratchRoots: lifecycle.settings?.safety.scratchRoots ?? [],
 		onWriteRecordDowngraded(downgrade) {
 			const runId = attempt.runIdForPermissionAudit;

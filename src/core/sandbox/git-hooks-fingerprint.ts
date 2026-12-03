@@ -12,6 +12,7 @@ import {
 	type Stats,
 	statSync,
 } from "node:fs";
+import { readdir, stat as statAsync } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../hash.js";
@@ -524,6 +525,56 @@ function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | unde
 /** Walkers kept for repeat dispatches into the same tree. */
 const DIRECTORY_WALKERS_KEPT = 16;
 const directoryWalkers = new Map<string, () => { tops: string[]; capped: boolean }>();
+const asyncDirectoryWalkers = new Map<string, () => Promise<{ tops: string[]; capped: boolean }>>();
+
+function createRepositoryWalkerAsync(root: string): () => Promise<{ tops: string[]; capped: boolean }> {
+	let walked = new Map<string, ListedDirectory>();
+	return async () => {
+		const next = new Map<string, ListedDirectory>();
+		const tops: string[] = [];
+		let capped = false;
+		const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+		for (let at = 0; at < queue.length; at += 1) {
+			if (next.size >= DISCOVERY_MAX_DIRECTORIES) {
+				capped = true;
+				break;
+			}
+			const { dir, depth } = queue[at] as { dir: string; depth: number };
+			let stat: Stats;
+			try {
+				stat = await statAsync(dir);
+			} catch {
+				continue;
+			}
+			const key = statKey(stat);
+			let listed = walked.get(dir);
+			if (listed === undefined || listed.key !== key) {
+				let entries: Dirent[];
+				try {
+					entries = await readdir(dir, { withFileTypes: true });
+				} catch {
+					continue;
+				}
+				listed = {
+					key,
+					repository: entries.some((entry) => entry.name === ".git"),
+					subdirs: entries
+						.filter((entry) => entry.isDirectory() && !DISCOVERY_SKIPPED.has(entry.name))
+						.map((entry) => path.join(dir, entry.name)),
+				};
+			}
+			next.set(dir, listed);
+			if (listed.repository) tops.push(dir);
+			if (depth >= DISCOVERY_MAX_DEPTH) {
+				if (listed.subdirs.length > 0) capped = true;
+				continue;
+			}
+			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1 });
+		}
+		walked = next;
+		return { tops, capped };
+	};
+}
 
 /**
  * Both hosts can have Git hooks in a shared checkout. The worker adds the ones its Git
@@ -545,6 +596,29 @@ export function withWorkerGitHookPaths(
 		directoryWalkers.set(base, walk);
 	}
 	const hooks = hooksDirectoriesOf(repositoryScopes(base, walk().tops)).filter((dir) =>
+		spec.writableRoots.some((writable) => isStrictDescendant(dir, writable)),
+	);
+	return { ...spec, readOnlyPaths: [...new Set([...spec.readOnlyPaths, ...hooks])] };
+}
+
+/** Async twin of {@link withWorkerGitHookPaths} for async dispatch admission (265c). */
+export async function withWorkerGitHookPathsAsync(
+	spec: WorkerSandboxSpec | undefined,
+	root: string,
+): Promise<WorkerSandboxSpec | undefined> {
+	if (spec === undefined || spec.writableRoots.length === 0) return spec;
+	const base = path.resolve(root);
+	let walk = asyncDirectoryWalkers.get(base);
+	if (walk === undefined) {
+		walk = createRepositoryWalkerAsync(base);
+		if (asyncDirectoryWalkers.size >= DIRECTORY_WALKERS_KEPT) {
+			const oldest = asyncDirectoryWalkers.keys().next().value;
+			if (oldest !== undefined) asyncDirectoryWalkers.delete(oldest);
+		}
+		asyncDirectoryWalkers.set(base, walk);
+	}
+	const { tops } = await walk();
+	const hooks = hooksDirectoriesOf(repositoryScopes(base, tops)).filter((dir) =>
 		spec.writableRoots.some((writable) => isStrictDescendant(dir, writable)),
 	);
 	return { ...spec, readOnlyPaths: [...new Set([...spec.readOnlyPaths, ...hooks])] };

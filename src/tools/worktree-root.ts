@@ -17,10 +17,11 @@
  */
 
 import { lstatSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
+import { readFile, statfs } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../core/hash.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { taskWorktreeClaimParent } from "../core/task-worktree-claim.js";
 
@@ -47,14 +48,7 @@ function unescapeMountField(field: string): string {
 	return field.replace(/\\([0-7]{3})/gu, (_match, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
 }
 
-/** Longest mount point that is `path` or an ancestor of it, from /proc/mounts. */
-function procMountsType(path: string): string | null {
-	let text: string;
-	try {
-		text = readFileSync("/proc/mounts", "utf8");
-	} catch {
-		return null;
-	}
+function parseProcMountsType(text: string, path: string): string | null {
 	const target = resolve(path);
 	let best: { point: string; type: string } | null = null;
 	for (const line of text.split("\n")) {
@@ -67,6 +61,46 @@ function procMountsType(path: string): string | null {
 		if (covers && (best === null || point.length >= best.point.length)) best = { point, type };
 	}
 	return best?.type ?? null;
+}
+
+/** Longest mount point that is `path` or an ancestor of it, from /proc/mounts. */
+function procMountsType(path: string): string | null {
+	try {
+		return parseProcMountsType(readFileSync("/proc/mounts", "utf8"), path);
+	} catch {
+		return null;
+	}
+}
+
+async function procMountsTypeAsync(path: string): Promise<string | null> {
+	try {
+		return parseProcMountsType(await readFile("/proc/mounts", "utf8"), path);
+	} catch {
+		return null;
+	}
+}
+
+function parseLsTreeBytes(listing: string): number {
+	let total = 0;
+	for (const entry of listing.split("\0")) {
+		// `<mode> <type> <object> <size>\t<path>`; a submodule's size is `-`.
+		const size = Number.parseInt(entry.slice(0, entry.indexOf("\t")).trim().split(/\s+/u)[3] ?? "", 10);
+		if (Number.isSafeInteger(size)) total += size;
+	}
+	return total;
+}
+
+async function workingTreeBytesAsync(projectRoot: string): Promise<number | null> {
+	try {
+		const { stdout } = await gitExecFileAsync(["-C", projectRoot, "ls-tree", "-r", "-l", "-z", "HEAD"], {
+			encoding: "utf8",
+			timeout: 30_000,
+			maxBuffer: 256 * 1024 * 1024,
+		});
+		return parseLsTreeBytes(stdout);
+	} catch {
+		return null;
+	}
 }
 
 export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
@@ -91,13 +125,7 @@ export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
 				timeout: 30_000,
 				maxBuffer: 256 * 1024 * 1024,
 			}).toString("utf8");
-			let total = 0;
-			for (const entry of listing.split("\0")) {
-				// `<mode> <type> <object> <size>\t<path>`; a submodule's size is `-`.
-				const size = Number.parseInt(entry.slice(0, entry.indexOf("\t")).trim().split(/\s+/u)[3] ?? "", 10);
-				if (Number.isSafeInteger(size)) total += size;
-			}
-			return total;
+			return parseLsTreeBytes(listing);
 		} catch {
 			return null;
 		}
@@ -215,6 +243,57 @@ export function resolveWorktreeRoot(input: ResolveWorktreeRootInput): ResolvedWo
 	}
 	// `auto` means "tmpfs when it is there": on a host without one, disk is its
 	// second answer, not a failure. A tmpfs that is short of room is reported.
+	if (setting === "auto" && !sawTmpfs) return disk;
+	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
+}
+
+/** Async twin of {@link resolveWorktreeRoot} so `git ls-tree` never blocks the event loop on worktree creation (265c). */
+export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
+	if (input.facts !== undefined) return resolveWorktreeRoot(input);
+	const disk: ResolvedWorktreeRoot = { parent: diskWorktreeParent(input.projectRoot), kind: "disk" };
+	const { setting } = input;
+	if (setting === "disk") return disk;
+	if (input.remoteEligible) {
+		return { ...disk, notice: "fleet nodes are configured, so task worktrees stay under the project root" };
+	}
+	const freeBytesAsync = async (target: string): Promise<number | null> => {
+		try {
+			const stats = await statfs(target);
+			return stats.bavail * stats.bsize;
+		} catch {
+			return null;
+		}
+	};
+	let cachedTreeBytes: Promise<number | null> | undefined;
+	const treeBytes = () => (cachedTreeBytes ??= workingTreeBytesAsync(input.projectRoot));
+	const checkSpace = async (base: string): Promise<string | null> => {
+		const [tree, free] = await Promise.all([treeBytes(), freeBytesAsync(base)]);
+		if (tree === null) return "the working tree could not be sized";
+		if (free === null) return `free space on ${base} could not be read`;
+		const needed = tree * 2 + WORKTREE_FREE_SPACE_MARGIN_BYTES;
+		return free >= needed ? null : `${base} has ${formatMiB(free)} free and a worktree needs ${formatMiB(needed)}`;
+	};
+	if (isAbsolute(setting)) {
+		const short = await checkSpace(setting);
+		if (short !== null) return { ...disk, notice: `${short}; using the project root` };
+		return { parent: customParent(setting, input.projectRoot), kind: "path", base: resolve(setting) };
+	}
+	const reasons: string[] = [];
+	let sawTmpfs = false;
+	for (const base of HOST_WORKTREE_ROOT_FACTS.tmpfsCandidates()) {
+		const type = await procMountsTypeAsync(base);
+		if (type !== "tmpfs") {
+			reasons.push(`${base} is ${type ?? "not a readable mount"}, not tmpfs`);
+			continue;
+		}
+		sawTmpfs = true;
+		const short = await checkSpace(base);
+		if (short !== null) {
+			reasons.push(short);
+			continue;
+		}
+		return { parent: tmpfsParent(base, input.projectRoot, HOST_WORKTREE_ROOT_FACTS), kind: "tmpfs", base };
+	}
 	if (setting === "auto" && !sawTmpfs) return disk;
 	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
 }

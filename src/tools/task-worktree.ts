@@ -13,6 +13,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
 import { stripAuthoredTrailers } from "../core/commit-message.js";
 import { sha256Hex } from "../core/hash.js";
@@ -197,8 +198,8 @@ export type CheckoutRootLookup = (cwd: string) => string | null;
  * One admission's checkout reads: every stage of an admission asks about the same few directories, so each is read
  * once and every stage sees the same answer. Made fresh per admission, never shared across them.
  */
-export function checkoutRootLookup(): CheckoutRootLookup {
-	const answers = new Map<string, string | null>();
+export function checkoutRootLookup(seed?: ReadonlyMap<string, string | null>): CheckoutRootLookup {
+	const answers = new Map<string, string | null>(seed);
 	return (cwd) => {
 		const key = resolvePath(cwd);
 		const known = answers.get(key);
@@ -207,6 +208,21 @@ export function checkoutRootLookup(): CheckoutRootLookup {
 		answers.set(key, answer);
 		return answer;
 	};
+}
+
+/** Pre-populate a {@link CheckoutRootLookup} asynchronously so downstream sync stages never fork `git` (265c). */
+export async function createAsyncCheckoutRootLookup(
+	cwds: ReadonlyArray<string>,
+	existing?: ReadonlyMap<string, string | null>,
+): Promise<CheckoutRootLookup> {
+	const seed = new Map<string, string | null>(existing);
+	const unique = [...new Set(cwds.map((cwd) => resolvePath(cwd)))].filter((dir) => !seed.has(dir));
+	await Promise.all(
+		unique.map(async (dir) => {
+			seed.set(dir, await gitCheckoutRootAsync(dir));
+		}),
+	);
+	return checkoutRootLookup(seed);
 }
 
 /**
@@ -310,6 +326,108 @@ export function createTaskWorktree(
 				...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 				ownerToken,
 				// What restart recovery needs to tell a crashed run from a live one.
+				state: "active" satisfies TaskWorktreeState,
+				apply,
+				createdAt: new Date().toISOString(),
+				owner: currentProcessLease(),
+				path,
+			},
+			null,
+			2,
+		)}\n`,
+		{ encoding: "utf8", flag: "wx" },
+	);
+	return {
+		root: canonical,
+		runId,
+		path,
+		parent,
+		branch,
+		base: resolvedLandBase,
+		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
+		ownerToken,
+	};
+}
+
+async function excludeProjectWorktreesFromStatusAsync(root: string): Promise<void> {
+	try {
+		const excludePath = await gitAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
+		let current = "";
+		try {
+			current = await readFile(excludePath, "utf8");
+		} catch {
+			// Absent exclude file starts empty.
+		}
+		if (current.split(/\r?\n/u).includes(CLAIMS_EXCLUDE_PATTERN)) return;
+		safeResourceWrite(
+			excludePath,
+			`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${CLAIMS_EXCLUDE_PATTERN}\n`,
+		);
+	} catch {
+		// Best effort: an unwritable info/exclude leaves the claim visible to git status, and the run is unaffected.
+	}
+}
+
+/** Async twin of {@link createTaskWorktree} so `git worktree add` never blocks the main event loop on dispatch (265c). */
+export async function createTaskWorktreeAsync(
+	root: string,
+	runId: string,
+	base?: string,
+	apply: TaskWorktreeApply = "merge",
+	worktreeParent?: string,
+	landBase?: string,
+): Promise<TaskWorktree> {
+	validateRunId(runId);
+	const canonical = await realpath(root);
+	if (base === undefined) {
+		try {
+			await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		} catch {
+			throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
+		}
+	}
+	const [resolvedBase, sourceBranch] = await Promise.all([
+		base !== undefined ? Promise.resolve(base) : gitAsync(canonical, ["rev-parse", "HEAD"]),
+		gitAsync(canonical, ["branch", "--show-current"]),
+	]);
+	const resolvedLandBase = landBase ?? resolvedBase;
+	const claimParent = diskWorktreeParent(canonical);
+	const parent = worktreeParent ?? claimParent;
+	const path = join(parent, runId);
+	const branch = `pancode/task/${runId}`;
+	makeDirectorySync(claimParent);
+	await excludeProjectWorktreesFromStatusAsync(canonical);
+	makeDirectorySync(parent, 0o700);
+	if (!isCanonicalWorktreePathInside(parent, path))
+		throw new Error(`task worktree path escapes its parent for run ${runId}`);
+	await gitAsync(canonical, [
+		...(parent !== claimParent ? ["-c", "checkout.workers=4"] : []),
+		"worktree",
+		"add",
+		"-b",
+		branch,
+		path,
+		resolvedBase,
+	]);
+	try {
+		await gitAsync(canonical, ["config", `branch.${branch}.pancode-base`, resolvedLandBase]);
+		if (sourceBranch.length > 0) await gitAsync(canonical, ["config", `branch.${branch}.pancode-source`, sourceBranch]);
+	} catch {
+		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
+	}
+	const ownerToken = randomBytes(16).toString("hex");
+	await writeFile(
+		claimPathFor(canonical, runId),
+		`${JSON.stringify(
+			{
+				version: 2,
+				kind: TASK_WORKTREE_KIND,
+				root: canonical,
+				runId,
+				branch,
+				base: resolvedLandBase,
+				...(sourceBranch.length > 0 ? { sourceBranch } : {}),
+				ownerToken,
 				state: "active" satisfies TaskWorktreeState,
 				apply,
 				createdAt: new Date().toISOString(),

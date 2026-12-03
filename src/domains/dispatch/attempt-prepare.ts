@@ -130,6 +130,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 						: {}),
 					budget: lifecycle.budget,
 					...(lifecycle.settings ? { settings: lifecycle.settings } : {}),
+					workerSandbox: lifecycle.workerSandbox,
 					workerPermissionResponder:
 						options?.workerPermissionResponder === true && !operatorContainedYolo(attempt.specAutonomySettings),
 					permit: lifecycle.permit,
