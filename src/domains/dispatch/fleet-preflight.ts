@@ -17,6 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDevVersion, readBuildProvenance } from "../../core/build-info.js";
 import { sha256Hex } from "../../core/hash.js";
+import { machineFingerprintFromRaw, observeMachineFingerprintSync } from "../../core/machine-id.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { installedBuildId } from "../../core/running-build.js";
 import { runCommandVector } from "../../core/safe-exec.js";
@@ -368,16 +369,13 @@ function machineFingerprint(lines: ReadonlyArray<string>): string | null {
 			.find((line) => line.startsWith("machine="))
 			?.slice("machine=".length)
 			.trim() ?? "";
-	if (!/^[0-9A-Fa-f-]{16,64}$/u.test(raw)) return null;
-	return sha256Hex(`pancode-machine\0${raw.toLowerCase()}`).slice(0, 16);
+	return machineFingerprintFromRaw(raw);
 }
 
-let localMachine: Promise<string | null> | undefined;
+let localMachine: string | null | undefined;
 /** This client's own fingerprint, so a node that is this machine is named as such. */
-function localMachineFingerprint(): Promise<string | null> {
-	localMachine ??= runCommandVector("sh", ["-c", MACHINE_PROBE], { timeoutMs: 5000 })
-		.then((result) => machineFingerprint(result.stdout.split("\n").map((line) => line.trim())))
-		.catch(() => null);
+function localMachineFingerprint(): string | null {
+	if (localMachine === undefined) localMachine = observeMachineFingerprintSync();
 	return localMachine;
 }
 
@@ -655,7 +653,7 @@ export async function runFleetNodePreflight(
 	record.machine = machineFingerprint(lines);
 	record.sandbox = parseNodeSandbox(lines, pancodeEntryCliBase(node) === null);
 	const notes: string[] = [];
-	if (record.machine !== null && record.machine === (await localMachineFingerprint()))
+	if (record.machine !== null && record.machine === localMachineFingerprint())
 		notes.push("this node is the machine running this client, so its workers share local CPU, memory and models");
 	checks.pathParity = lines.includes("cwd=ok");
 	checks.stateDirWritable = lines.includes("state=ok") || lines.includes("state=creatable");

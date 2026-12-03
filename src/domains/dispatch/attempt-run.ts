@@ -175,7 +175,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			pid: worker.pid,
 			lineage: publishedLineage(attempt.lineage, hostRun),
 			identity,
-			node: placement?.node ?? LOCAL_RUN_NODE,
+			node: attempt.node,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
 			...runProvenanceFields(req, lifecycle),
 			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),

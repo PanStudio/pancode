@@ -16,11 +16,13 @@ import { telemetryRunDirectory } from "../telemetry/index.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { PreparedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { LOCAL_RUN_NODE } from "./bundle-support.js";
 import type { DispatchPrefixGroup } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { createWorkerOutputCapture, workerOutputCaptureBytes } from "./event-pump.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { prepareFleetChangeReturn } from "./fleet-change-return.js";
+import { readFleetPreflightRecords } from "./fleet-preflight.js";
 import { workerIsolationSpawn } from "./model-route-binding.js";
 import {
 	claimSharedPrefix,
@@ -30,16 +32,44 @@ import {
 } from "./prefix-stagger.js";
 import { openRunTelemetry } from "./run-telemetry.js";
 import type { InFlightCall, ToolFinishPayload } from "./tool-stats.js";
-import {
-	type RunOutcomeCode,
-	type RunResultUpstreamResponse,
-	type RunSteeringProvenance,
-	runKindSupportsLiveSteering,
-	type ToolCallStat,
+import type {
+	RunNodeIdentity,
+	RunOutcomeCode,
+	RunResultUpstreamResponse,
+	RunSteeringProvenance,
+	ToolCallStat,
 } from "./types.js";
+import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
+
+/** Merge the worker's attested host (display only) and machine-id mismatch against preflight onto `node`. */
+export function resolveAttestedNode(
+	node: RunNodeIdentity,
+	attestation: { host: string; machine?: string },
+	recordedMachine: (nodeId: string) => string | null,
+): RunNodeIdentity {
+	if (node.kind !== "ssh") return node;
+	const cleaned = attestation.host.trim();
+	if (cleaned.length === 0) return node;
+	const expected = recordedMachine(node.id);
+	const hostMismatch = expected !== null && attestation.machine !== undefined && attestation.machine !== expected;
+	return {
+		...node,
+		attestedHost: cleaned,
+		...(hostMismatch ? { hostMismatch: true } : {}),
+	};
+}
+
+function preflightMachineForNode(nodeId: string): string | null {
+	try {
+		return readFleetPreflightRecords().find((item) => item.nodeId === nodeId && item.ok)?.machine ?? null;
+	} catch {
+		// Unreadable preflight store skips mismatch detection rather than blocking a live worker.
+		return null;
+	}
+}
 
 export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedAttempt) {
 	const { context } = rt;
@@ -92,11 +122,23 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		}
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
+		attempt.node = placement?.node ?? LOCAL_RUN_NODE;
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
 			monotonicNow,
 			onModelLoaded,
+			onAnnounce: (attestation: { host: string; machine?: string }) => {
+				const merged = resolveAttestedNode(attempt.node, attestation, preflightMachineForNode);
+				if (merged === attempt.node) return;
+				attempt.node = merged;
+				const runId = attempt.envelope?.id;
+				if (runId !== undefined) {
+					const active = rt.runs.active.get(runId);
+					if (active) active.node = merged;
+					rt.runs.ledger?.update(runId, { node: merged });
+				}
+			},
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
 			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),

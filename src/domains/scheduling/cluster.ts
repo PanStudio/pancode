@@ -21,6 +21,7 @@
  */
 
 import type { FleetNodeSettings } from "../../core/defaults.js";
+import type { EventPayload } from "../../core/telemetry/events.js";
 import type { LocalCapacity, LocalCapacityBound } from "./local-capacity.js";
 
 export type FleetNodeState = "online" | "offline";
@@ -96,6 +97,8 @@ export interface FleetRegistryOptions {
 	localCapacity?: () => LocalCapacity;
 	/** Durable lease-derived usage; never a process-local counter. */
 	activeWorkers?: (nodeId: string) => number;
+	/** Invoked when a node transitions to offline or confirms online on a channel success. */
+	onStateChange?: (change: EventPayload<"node.state_changed">) => void;
 }
 
 function freshState(): NodeRuntimeState {
@@ -180,6 +183,11 @@ export function createFleetRegistry(
 			if (state.state === "online" && state.consecutiveFailures >= NODE_DEATH_FAILURE_THRESHOLD) {
 				state.state = "offline";
 				state.stateReason = `classified dead after ${state.consecutiveFailures} consecutive channel failures (${reason})`;
+				options?.onStateChange?.({
+					nodeId: id,
+					state: "offline",
+					reason: state.stateReason,
+				});
 			}
 			return state.state;
 		},
@@ -196,11 +204,14 @@ export function createFleetRegistry(
 			const state = stateFor(id);
 			state.consecutiveFailures = 0;
 			state.lastSeenMs = now();
-			if (state.state === "offline") {
-				// A node that just completed a run over its channel is alive again.
-				state.state = "online";
-				state.stateReason = null;
-			}
+			state.state = "online";
+			state.stateReason = null;
+			// Emit on every SSH channel success so another process's offline mark clears and lastSeenAt stays fresh.
+			options?.onStateChange?.({
+				nodeId: id,
+				state: "online",
+				reason: null,
+			});
 		},
 	};
 }
