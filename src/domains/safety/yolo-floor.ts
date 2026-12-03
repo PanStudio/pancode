@@ -75,6 +75,10 @@ export const YOLO_FLOOR_AUTHORITY_RULE_IDS: ReadonlySet<string> = new Set([
 export const YOLO_FLOOR_AUTHORITY_REMEDY =
 	"only the operator makes this change: ask them to run it themselves; a script, a file or any wrapper that runs it is refused the same way";
 
+/** The remedy a raw-text authority-class hit gives: quoted data holding an operator-only command is refused as data (item 278). */
+export const YOLO_FLOOR_AUTHORITY_DATA_REMEDY =
+	"text containing an operator-only command (a trust grant, a settings change or PanCode state) is refused even as data; only the operator makes this change, so remove or rephrase the text rather than moving it to a script";
+
 /** Every reason code a floor block carries starts with this. */
 export const YOLO_FLOOR_REASON_PREFIX = "yolo-floor:";
 
@@ -252,8 +256,10 @@ function expandTrustSteps(
 			if (seen.has(text)) continue;
 			seen.add(text);
 			const parsed = shellCommandSteps(text);
-			roundSteps.push(...parsed);
-			steps.push(...parsed);
+			for (const step of parsed) {
+				roundSteps.push(step);
+				steps.push(step);
+			}
 		}
 		if (round === maxDepth) break;
 		const next: string[] = [];
@@ -801,7 +807,7 @@ export function yoloFloorRawCandidates(command: string): { candidates: string[];
 	}
 	const literal = placed.length === 0 ? "" : `${placed.join(" && ")} && `;
 	const prefixes = unplacedCd ? [literal, `${literal}cd ${RAW_TEXT_UNPLACED_CD} && `] : [literal];
-	const candidates = new Set<string>([stripped]);
+	const candidates = new Set<string>();
 	const charged = new Set<string>([stripped]);
 	let bytes = stripped.length;
 	for (const words of pieces) {
@@ -819,5 +825,7 @@ export function yoloFloorRawCandidates(command: string): { candidates: string[];
 			for (const prefix of prefixes) candidates.add(`${prefix}${text}`);
 		}
 	}
+	// Put narrow per-piece candidates ahead of the whole line so refusals quote the offending command, not its preamble (278).
+	candidates.add(stripped);
 	return { candidates: [...candidates], overflow: false };
 }

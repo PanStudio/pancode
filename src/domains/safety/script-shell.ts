@@ -227,20 +227,18 @@ function hereDocumentEnds(tokens: ReadonlyArray<ShellToken>): string[] {
  * where it lands and keeps where the shell was.
  */
 export function commandMoveBases(command: string, cwd: string): string[] | null {
-	const steps = shellCommandSteps(command, homedir());
+	const home = homedir();
+	const steps = shellCommandSteps(command, home);
 	// Any CDPATH assignment can redirect a relative `cd` to an unplaced directory (item 224).
 	if (setNames(command, steps).has("CDPATH")) return null;
 	const shell = newScriptShell([cwd]);
 	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
-	const envMoves: string[] = [];
-	for (const walk of extractCommandPathWalks(command)) {
-		for (const event of walk) {
-			if (event.kind === "cd" && event.viaEnv === true) {
-				envMoves.push(event.target.replace(/^~(?=\/|$)/u, homedir()));
-			}
-		}
-	}
+	const envMoves = extractCommandPathWalks(command).flatMap((walk) =>
+		walk.flatMap((event) =>
+			event.kind === "cd" && event.viaEnv === true ? [event.target.replace(/^~(?=\/|$)/u, home)] : [],
+		),
+	);
 	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command), envMoves);
 	return problem === null ? shell.cwds : null;
 }

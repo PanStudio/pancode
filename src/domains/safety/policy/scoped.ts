@@ -170,7 +170,8 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const walkMemo = createPathWalkMemo();
 		const classification = classify(call, walkMemo);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		const homes = settingsHomes(effectiveScratchRoots(scope.scratchRoots, cwd));
+		const scratchRoots = effectiveScratchRoots(scope.scratchRoots, cwd);
+		const homes = settingsHomes(scratchRoots);
 		const floor = floorBlock(call, callCwd, judgedCommand, false, homes, walkMemo);
 		const pending =
 			floor?.ruleId === LOGIN_PATH_PENDING_RULE_ID || floor?.ruleId === SCRIPT_UNPLACEABLE_RULE_ID ? floor : null;
@@ -181,7 +182,7 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 			rawCall,
 			posture,
 			{
-				scratchRoots: effectiveScratchRoots(scope.scratchRoots, cwd),
+				scratchRoots,
 				contained: scope.sandbox && containedShellCall(call, classification, judgedCommand),
 				snapshots: scope.snapshots,
 				...(scope.readOnly === true ? { readOnly: true as const } : {}),
@@ -270,8 +271,9 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const other = escalates ? current : through;
 		const note = `a declared validation wrapper runs the rest of its line, judged as ${inner.trim()}`;
 		const reasons = [...new Set([...(escalates ? [note] : []), ...own.reasons, ...other.reasons])];
-		const boxes = escalates ? [through.shellSandbox, current.shellSandbox] : [current.shellSandbox];
-		const present = boxes.filter((box) => box !== undefined);
+		const present = (escalates ? [through.shellSandbox, current.shellSandbox] : [current.shellSandbox]).filter(
+			(box) => box !== undefined,
+		);
 		const shellSandbox = present.find((box) => box.readOnly === true) ?? present[0];
 		const rest: SafetyPolicyDecision = { ...own };
 		delete rest.shellSandbox;

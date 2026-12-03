@@ -65,6 +65,7 @@ import type { YoloFloorHit } from "../yolo-floor.js";
 import {
 	MAX_RAW_TEXT_BYTES,
 	writeEditTrustGrant,
+	YOLO_FLOOR_AUTHORITY_DATA_REMEDY,
 	YOLO_FLOOR_AUTHORITY_REMEDY,
 	YOLO_FLOOR_AUTHORITY_RULE_IDS,
 	YOLO_FLOOR_PACK_RULE_IDS,
@@ -148,6 +149,8 @@ const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
 
 /** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen at the first `{` (fail-closed, item 224). */
 const MAX_GLOB_BRACE_PRODUCT = 64;
+/** `minimatch` throws `TypeError: pattern is too long` above 65,536 characters; longer patterns fail closed (item 275). */
+const MAX_GLOB_PATTERN_LENGTH = 65_536;
 
 /**
  * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), using `optimizationLevel: 2`
@@ -155,6 +158,9 @@ const MAX_GLOB_BRACE_PRODUCT = 64;
  * appends `/**`, or matches everything when the suffix from that `/` holds a `.` or `..` segment.
  */
 function compileSafeGlob(pattern: string): Minimatch {
+	if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
+		return new Minimatch("**", { dot: true, nobrace: true });
+	}
 	const braceAt = pattern.indexOf("{");
 	if (
 		braceAt < 0 ||
@@ -318,6 +324,7 @@ function matchesUnplacedCredentialToken(
 	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 ): boolean {
+	if (token.length > MAX_GLOB_PATTERN_LENGTH && /[*?[{]/u.test(token)) return true;
 	const candidates = token.includes("{") ? braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }) : [token];
 	if (candidates.length > MAX_GLOB_BRACE_PRODUCT) return true;
 	for (const candidate of candidates) {
@@ -864,9 +871,15 @@ export function createEngineFloor(
 			if (hit !== null) {
 				// Moving an operator-only command into a file changes nothing: the script scan refuses it there too (CLI-P31).
 				const remedy = YOLO_FLOOR_AUTHORITY_RULE_IDS.has(hit.match.ruleId)
-					? YOLO_FLOOR_AUTHORITY_REMEDY
+					? YOLO_FLOOR_AUTHORITY_DATA_REMEDY
 					: "write that text to a file with the write tool and pass the file";
-				const reason = `matched ${YOLO_FLOOR_RULE_IDS.rawText}: ${RAW_TEXT_REASON}: "${candidate.slice(0, 200)}" is a floor command even if it is only quoted data (fail-closed); ${remedy}`;
+				let from = Math.max(0, candidate.search(/\b(?:trust|config)\b/iu) - 30);
+				if (from > 0 && candidate.charCodeAt(from) >= 0xdc00 && candidate.charCodeAt(from) <= 0xdfff) from += 1;
+				let to = Math.min(candidate.length, from + 120);
+				if (to < candidate.length && candidate.charCodeAt(to - 1) >= 0xd800 && candidate.charCodeAt(to - 1) <= 0xdbff)
+					to -= 1;
+				const excerpt = `${from > 0 ? "..." : ""}${Buffer.from(candidate.slice(from, to), "utf8").toString("utf8")}${to < candidate.length ? "..." : ""}`;
+				const reason = `matched ${YOLO_FLOOR_RULE_IDS.rawText}: ${RAW_TEXT_REASON}: "${excerpt}" is a floor command even if it is only quoted data (fail-closed); ${remedy}`;
 				return held(
 					{ match: { ...hit.match, ruleId: YOLO_FLOOR_RULE_IDS.rawText, reason }, source: hit.source },
 					[hit.match.reason],

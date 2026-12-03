@@ -312,24 +312,17 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		return {
 			waitTurn(signal) {
 				if (signal === undefined) return prev;
-				if (signal.aborted) {
-					release();
-					return Promise.reject(new AdmissionCanceledError());
-				}
 				return new Promise<void>((resolve, reject) => {
-					const onAbort = (): void => {
+					const abort = (): void => {
 						release();
 						reject(new AdmissionCanceledError());
 					};
-					signal.addEventListener("abort", onAbort, { once: true });
+					if (signal.aborted) return abort();
+					signal.addEventListener("abort", abort, { once: true });
 					void prev.then(() => {
-						signal.removeEventListener("abort", onAbort);
-						if (signal.aborted) {
-							release();
-							reject(new AdmissionCanceledError());
-							return;
-						}
-						resolve();
+						signal.removeEventListener("abort", abort);
+						if (signal.aborted) abort();
+						else resolve();
 					});
 				});
 			},
@@ -347,16 +340,9 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		signal: AbortSignal | undefined,
 		ticket?: AdmissionOrderTicket,
 	): Promise<LaunchAcquisition> {
-		if (ticket !== undefined) {
-			try {
-				await ticket.waitTurn(signal);
-			} catch (error) {
-				ticket.release();
-				throw error;
-			}
-		}
 		let launchPromise: Promise<LaunchAcquisition>;
 		try {
+			if (ticket !== undefined) await ticket.waitTurn(signal);
 			launchPromise = acquireLaunch({
 				admit: async () => {
 					if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, node);
