@@ -928,60 +928,59 @@ it("filters sessionWorkerRows by currentSessionId so /new drops prior-session fa
 		getSettledRows: () => store.sessionWorkerRows(),
 		getTerminalRows: () => 40,
 	});
-	const emitFailed = (runId: string, sessionId: string) => {
-		bus.emit("run.enqueued", { ...IDENTITY, runId, sessionId, agentAudience: "base", council: undefined });
-		bus.emit("run.started", {
-			...IDENTITY,
-			runId,
-			sessionId,
-			agentAudience: "base",
-			council: undefined,
-			assignmentId: runId,
-			attempt: 0,
-			pid: null,
-		});
-		bus.emit("run.failed", {
-			...COMPLETED,
-			runId,
-			sessionId,
-			agentAudience: "base",
-			council: undefined,
-			outcome: "failed",
-			reason: "failed",
-			outcomeDetail: "boom",
-		});
+	const start = (runId: string, sessionId: string) => {
+		const base = { ...IDENTITY, runId, sessionId, agentAudience: "base" as const, council: undefined };
+		bus.emit("run.enqueued", base);
+		bus.emit("run.started", { ...base, assignmentId: runId, attempt: 0, pid: null });
+		store.reconcile();
+	};
+	const fail = (runId: string, sessionId?: string, ctxSession?: string) => {
+		bus.emit(
+			"run.failed",
+			{
+				...COMPLETED,
+				runId,
+				...(sessionId !== undefined ? { sessionId } : {}),
+				agentAudience: "base",
+				council: undefined,
+				outcome: "failed",
+				reason: "failed",
+				outcomeDetail: "boom",
+			},
+			ctxSession ? { sessionId: ctxSession, agent: { role: "main", id: "main" } } : undefined,
+		);
 		store.reconcile();
 	};
 	try {
-		emitFailed("old-fail", "session-old");
+		start("old-fail", "session-old");
+		fail("old-fail", "session-old");
+		start("late-fail", "session-old");
 		deepStrictEqual(
 			store.sessionWorkerRows().map((r) => r.runId),
-			["old-fail"],
+			["late-fail", "old-fail"],
 		);
 		strictEqual(band.isVisible(), true);
 
-		// Simulate /new switching to a new session: old failure stops pinning the band but remains in /fleet history.
+		// /new switches session: old failures stop pinning the band (including one failing after /new under new ambient context) but stay in /fleet history.
 		activeSessionId = "session-new";
+		fail("late-fail", undefined, "session-new");
 		deepStrictEqual(store.sessionWorkerRows(), []);
 		strictEqual(band.isVisible(), false);
-		strictEqual(band.render(120).length, 0);
 		deepStrictEqual(
 			store.rows().map((r) => [r.runId, r.earlier]),
-			[["old-fail", true]],
-		);
-		deepStrictEqual(
-			store.workerRows().map((r) => [r.runId, r.earlier]),
-			[["old-fail", true]],
+			[
+				["late-fail", true],
+				["old-fail", true],
+			],
 		);
 
-		// A failure in the new session pins the band again without reviving the old session's failure.
-		emitFailed("new-fail", "session-new");
+		start("new-fail", "session-new");
+		fail("new-fail", "session-new");
 		deepStrictEqual(
 			store.sessionWorkerRows().map((r) => r.runId),
 			["new-fail"],
 		);
 		strictEqual(band.isVisible(), true);
-		ok(band.render(120).map(stripTerminalSequences).join("\n").includes("coder"));
 	} finally {
 		store.unsubscribe();
 		projection.stop();

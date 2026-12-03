@@ -336,8 +336,7 @@ export function createDispatchBoardStore(
 				const fromEarlierSession =
 					activeSession !== null &&
 					isTerminalStatus(row.status) &&
-					row.sessionId !== undefined &&
-					row.sessionId !== null &&
+					typeof row.sessionId === "string" &&
 					row.sessionId !== activeSession;
 				return {
 					...row,
@@ -397,15 +396,7 @@ export function createDispatchBoardStore(
 				...boardOrder([...workers.filter((row) => row.earlier === true), ...history.filter((row) => row.earlier === true)]),
 			];
 		},
-		sessionWorkerRows: () => {
-			const activeSession = currentSessionId?.() ?? null;
-			const rows = projectRows(false);
-			return boardOrder(
-				activeSession === null
-					? rows
-					: rows.filter((row) => row.sessionId === undefined || row.sessionId === null || row.sessionId === activeSession),
-			);
-		},
+		sessionWorkerRows: () => boardOrder(projectRows(false).filter((row) => row.earlier !== true)),
 		reconcile() {
 			projection.reconcileRuns();
 			current = projection.snapshot();
