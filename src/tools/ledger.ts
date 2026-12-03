@@ -39,20 +39,20 @@ export interface LedgerToolDeps {
 
 const NO_LEDGER = "There is no coordination ledger for this run: no peers are running alongside it.";
 
-const REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
-	budget: `this run has used all ${LEDGER_POSTS_PER_ATTEMPT} of its ledger posts; nothing further is postable`,
-	"no-ledger": NO_LEDGER,
-	invalid: "that entry does not fit the ledger",
-	closed: "the ledger is closed; nothing further is postable",
-	full: "the ledger is full; nothing further is postable",
-	unavailable: "the orchestrator could not append the entry; it was not posted",
-	"channel-closed": "the orchestrator channel is closed; the entry was not posted",
-	"outcome-unknown": "the orchestrator channel closed before it answered; the entry may or may not be on the board",
-};
+const REFUSAL_SENTENCES = new Map<string, string>([
+	["budget", `this run has used all ${LEDGER_POSTS_PER_ATTEMPT} of its ledger posts; nothing further is postable`],
+	["no-ledger", NO_LEDGER],
+	["invalid", "that entry does not fit the ledger"],
+	["closed", "the ledger is closed; nothing further is postable"],
+	["full", "the ledger is full; nothing further is postable"],
+	["unavailable", "the orchestrator could not append the entry; it was not posted"],
+	["channel-closed", "the orchestrator channel is closed; the entry was not posted"],
+	["outcome-unknown", "the orchestrator channel closed before it answered; the entry may or may not be on the board"],
+]);
 
 /** Turn one refusal token from the port into a sentence a model can act on, with the host's reason when it gave one. */
 function refusalMessage(reason: string, detail: string | undefined): string {
-	const sentence = REFUSAL_SENTENCES[reason] ?? reason;
+	const sentence = REFUSAL_SENTENCES.get(reason) ?? reason;
 	return detail === undefined ? sentence : `${sentence}: ${detail}`;
 }
 
