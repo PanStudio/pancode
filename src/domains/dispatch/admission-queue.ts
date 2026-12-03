@@ -110,11 +110,9 @@ export function createAdmissionQueue<T>(options: {
 					effectiveDeadline === undefined
 						? undefined
 						: setTimeout(expire, Math.min(2_147_483_647, Math.max(0, effectiveDeadline - now())));
-				const sequence = nextSequence;
-				nextSequence += 1;
 				entries.set(request.requestId, {
 					request: bounded,
-					sequence,
+					sequence: nextSequence++,
 					startedAt: performance.now(),
 					resolve,
 					reject,

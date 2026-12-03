@@ -336,6 +336,13 @@ function parseGitHelperListing(listing: string): boolean {
 	);
 }
 
+const GIT_HELPER_CONFIG_ARGV = ["config", "--get-regexp", GIT_HELPER_KEYS];
+
+function isMissingOrNoMatch(error: unknown): boolean {
+	const failure = error as { code?: unknown; status?: unknown };
+	return failure.code === "ENOENT" || failure.code === 1 || failure.status === 1;
+}
+
 /**
  * Whether the effective git config at `cwd` names a program that `git status`, `git diff`, `git log` or
  * `git show` would run: a `core.fsmonitor` hook, `diff.external`, or a diff driver's `command` or `textconv`
@@ -343,38 +350,30 @@ function parseGitHelperListing(listing: string): boolean {
  * all answer false, because then no git command can run a helper there. Any other failure answers true.
  */
 export function gitRunsConfiguredHelpers(cwd: string, env: NodeJS.ProcessEnv = process.env): boolean {
-	let listing: string;
 	try {
-		listing = gitExecFileSync(["config", "--get-regexp", GIT_HELPER_KEYS], {
-			cwd,
-			env,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 5000,
-		});
+		return parseGitHelperListing(
+			gitExecFileSync(GIT_HELPER_CONFIG_ARGV, {
+				cwd,
+				env,
+				encoding: "utf8",
+				stdio: ["ignore", "pipe", "ignore"],
+				timeout: 5000,
+			}),
+		);
 	} catch (error) {
-		const failure = error as { code?: unknown; status?: unknown };
-		return !(failure.code === "ENOENT" || failure.status === 1);
+		return !isMissingOrNoMatch(error);
 	}
-	return parseGitHelperListing(listing);
 }
 
-/** Async twin of {@link gitRunsConfiguredHelpers} for async dispatch spawn (265c). */
 export async function gitRunsConfiguredHelpersAsync(
 	cwd: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
 	try {
-		const { stdout } = await gitExecFileAsync(["config", "--get-regexp", GIT_HELPER_KEYS], {
-			cwd,
-			env,
-			encoding: "utf8",
-			timeout: 5000,
-		});
+		const { stdout } = await gitExecFileAsync(GIT_HELPER_CONFIG_ARGV, { cwd, env, encoding: "utf8", timeout: 5000 });
 		return parseGitHelperListing(stdout);
 	} catch (error) {
-		const failure = error as { code?: unknown; status?: unknown };
-		return !(failure.code === "ENOENT" || failure.code === 1 || failure.status === 1);
+		return !isMissingOrNoMatch(error);
 	}
 }
 

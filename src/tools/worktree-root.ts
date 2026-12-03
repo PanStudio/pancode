@@ -82,9 +82,11 @@ function parseLsTreeBytes(listing: string): number {
 	return total;
 }
 
+const LS_TREE_TAIL = ["ls-tree", "-r", "-l", "-z", "HEAD"] as const;
+
 async function workingTreeBytesAsync(projectRoot: string): Promise<number | null> {
 	try {
-		const { stdout } = await gitExecFileAsync(["-C", projectRoot, "ls-tree", "-r", "-l", "-z", "HEAD"], {
+		const { stdout } = await gitExecFileAsync(["-C", projectRoot, ...LS_TREE_TAIL], {
 			encoding: "utf8",
 			timeout: 30_000,
 			maxBuffer: 256 * 1024 * 1024,
@@ -112,7 +114,7 @@ export const HOST_WORKTREE_ROOT_FACTS: WorktreeRootFacts = {
 	},
 	workingTreeBytes(projectRoot) {
 		try {
-			const listing = gitExecFileSync(["-C", projectRoot, "ls-tree", "-r", "-l", "-z", "HEAD"], {
+			const listing = gitExecFileSync(["-C", projectRoot, ...LS_TREE_TAIL], {
 				stdio: ["ignore", "pipe", "ignore"],
 				timeout: 30_000,
 				maxBuffer: 256 * 1024 * 1024,
@@ -239,19 +241,13 @@ export function resolveWorktreeRoot(input: ResolveWorktreeRootInput): ResolvedWo
 	return { ...disk, notice: `no usable tmpfs (${reasons.join("; ") || "no candidates"}); using the project root` };
 }
 
-/** Gather host facts asynchronously and delegate to {@link resolveWorktreeRoot} so `git ls-tree` never blocks (265c). */
-export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
-	if (input.facts !== undefined || input.setting === "disk" || input.remoteEligible) {
-		return resolveWorktreeRoot(input);
-	}
-	const freeBytesAsync = async (target: string): Promise<number | null> => {
-		try {
-			const stats = await statfs(target);
-			return stats.bavail * stats.bsize;
-		} catch {
-			return null;
-		}
-	};
+async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
+	if (input.facts !== undefined || input.setting === "disk" || input.remoteEligible) return resolveWorktreeRoot(input);
+	const freeBytesAsync = (target: string): Promise<number | null> =>
+		statfs(target).then(
+			(stats) => stats.bavail * stats.bsize,
+			() => null,
+		);
 	if (isAbsolute(input.setting)) {
 		const [tree, free] = await Promise.all([workingTreeBytesAsync(input.projectRoot), freeBytesAsync(input.setting)]);
 		return resolveWorktreeRoot({
@@ -260,12 +256,7 @@ export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput):
 		});
 	}
 	const candidates = HOST_WORKTREE_ROOT_FACTS.tmpfsCandidates();
-	let mountsText: string | null = null;
-	try {
-		mountsText = await readFile("/proc/mounts", "utf8");
-	} catch {
-		// Unreadable /proc/mounts leaves every candidate type null.
-	}
+	const mountsText = await readFile("/proc/mounts", "utf8").catch(() => null);
 	const types = new Map(
 		candidates.map((base) => [base, mountsText === null ? null : parseProcMountsType(mountsText, base)]),
 	);
@@ -285,6 +276,15 @@ export async function resolveWorktreeRootAsync(input: ResolveWorktreeRootInput):
 			workingTreeBytes: () => tree,
 		},
 	});
+}
+
+/** Resolve and prepare the worktree parent asynchronously, falling back to the project root if untrusted. */
+export async function prepareWorktreeRootAsync(input: ResolveWorktreeRootInput): Promise<ResolvedWorktreeRoot> {
+	const resolved = await resolveWorktreeRootAsync(input);
+	const untrusted = prepareWorktreeParent(resolved);
+	return untrusted === null
+		? resolved
+		: { parent: diskWorktreeParent(input.projectRoot), kind: "disk", notice: `${untrusted}; using the project root` };
 }
 
 /**

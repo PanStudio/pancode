@@ -13,7 +13,7 @@ import {
 	createTaskWorktree,
 } from "../../tools/task-worktree.js";
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
-import { diskWorktreeParent, prepareWorktreeParent, resolveWorktreeRootAsync } from "../../tools/worktree-root.js";
+import { prepareWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
@@ -272,19 +272,11 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				// only: with fleet nodes the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
 				const fleetSettings = getEffectiveSettings()?.fleet;
-				let worktreeRoot = await resolveWorktreeRootAsync({
+				const worktreeRoot = await prepareWorktreeRootAsync({
 					setting: fleetSettings?.worktrees?.root ?? "disk",
 					projectRoot: root,
 					remoteEligible: (fleetSettings?.nodes?.length ?? 0) > 0,
 				});
-				const untrusted = prepareWorktreeParent(worktreeRoot);
-				if (untrusted !== null) {
-					worktreeRoot = {
-						parent: diskWorktreeParent(root),
-						kind: "disk",
-						notice: `${untrusted}; using the project root`,
-					};
-				}
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
