@@ -947,7 +947,7 @@ test("shared primitives fit the status line and mark a pending chip", () => {
 	deepStrictEqual([19, 20, 29, 30, 43, 44].map(heightClass), ["H1", "H2", "H2", "H3", "H3", "H4"]);
 });
 
-test("the card face discloses escape session scope and safety-judge escalation without opening Terms", () => {
+test("the card face discloses escape session scope and worker git-hook drift without opening Terms", () => {
 	const { mutation: _write, ...call } = WRITE_VIEW;
 	const escapeView: ApprovalRequestView = {
 		...call,
@@ -968,13 +968,14 @@ test("the card face discloses escape session scope and safety-judge escalation w
 		origin: { kind: "worker", agentId: "coder", runId: "run-1" },
 		target: "git commit -m fix",
 	};
-	const judgeView: ApprovalRequestView = {
+	// markForwarded always sets forwardedByMain: true on the git-hook-drift path.
+	const hookDriftView: ApprovalRequestView = {
 		...workerBase,
-		workerGrant: { authority: "main", forwardedByMain: false, fromJudge: true },
+		workerGrant: { authority: "main", forwardedByMain: true, fromJudge: true },
 	};
 	const plainWorkerView: ApprovalRequestView = {
 		...workerBase,
-		workerGrant: { authority: "main", forwardedByMain: false },
+		workerGrant: { authority: "main", forwardedByMain: true },
 	};
 	const sessionButton = `${compactKeyLabel(permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY))} session`;
 	for (const columns of [80, 120]) {
@@ -985,8 +986,12 @@ test("the card face discloses escape session scope and safety-judge escalation w
 		match(escapeFace, /session\s+run scripts\/build\.py outside the sandbox/u, `${columns} cols: escape scope`);
 		doesNotMatch(escapeFace, /Allow for this session:/u, `${columns} cols: stripped prefix`);
 		ok(escapeFace.includes(sessionButton), `${columns} cols: session button`);
-		match(face(judgeView), /judge\s+safety judge escalated this call/u, `${columns} cols: judge escalation`);
-		doesNotMatch(face(plainWorkerView), /safety judge escalated this call/u, `${columns} cols: no judge fact`);
+		match(
+			face(hookDriftView),
+			/hooks\s+git hooks changed; only you decide this call; allowing accepts them/u,
+			`${columns} cols: git-hook drift`,
+		);
+		doesNotMatch(face(plainWorkerView), /git hooks changed/u, `${columns} cols: no hook-drift fact`);
 	}
 });
 

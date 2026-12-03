@@ -18,6 +18,7 @@ import {
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
+	WORKER_HOOK_DRIFT_FACE_TEXT,
 } from "../core/views/approval-words.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -297,8 +298,8 @@ export function islandParts(
 	if (view.escapeScope !== undefined) {
 		facts.push({ label: "session", value: escapeScopeWords(view.escapeScope.label) });
 	}
-	if (view.workerGrant?.fromJudge === true) {
-		facts.push({ label: "judge", value: "safety judge escalated this call", tone: "warning" });
+	if (view.workerGrant?.authority !== "operator" && view.workerGrant?.fromJudge === true) {
+		facts.push({ label: "hooks", value: WORKER_HOOK_DRIFT_FACE_TEXT, tone: "warning" });
 	}
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
 	else if (view.origin.kind === "worker" && isFileMutationTool(view.tool)) {

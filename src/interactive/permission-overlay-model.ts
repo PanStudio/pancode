@@ -15,6 +15,7 @@ import {
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
+import { ESCAPE_SCOPE_OPTION_PREFIX } from "../domains/safety/escape-scope.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
@@ -212,7 +213,9 @@ function choiceList(
 
 /** Strips the session-option prefix from an escape scope label so the scope words read directly on the card. */
 export function escapeScopeWords(label: string): string {
-	return label.replace(/^Allow for this session:\s*/u, "");
+	return label.startsWith(ESCAPE_SCOPE_OPTION_PREFIX)
+		? label.slice(ESCAPE_SCOPE_OPTION_PREFIX.length).trimStart()
+		: label;
 }
 
 export function permissionChoices(
