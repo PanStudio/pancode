@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -49,13 +48,13 @@ import type { SpawnedWorker } from "./worker-spawn.js";
 export function resolveAttestedNode(
 	node: RunNodeIdentity,
 	attestation: { host: string; machine?: string },
-	recordedMachine: string | null,
+	recordedMachine: (nodeId: string) => string | null,
 ): RunNodeIdentity {
 	if (node.kind !== "ssh") return node;
-	const cleaned = attestation.host.trim().slice(0, 256);
+	const cleaned = attestation.host.trim();
 	if (cleaned.length === 0) return node;
-	const hostMismatch =
-		recordedMachine !== null && attestation.machine !== undefined && attestation.machine !== recordedMachine;
+	const expected = recordedMachine(node.id);
+	const hostMismatch = expected !== null && attestation.machine !== undefined && attestation.machine !== expected;
 	return {
 		...node,
 		attestedHost: cleaned,
@@ -63,12 +62,9 @@ export function resolveAttestedNode(
 	};
 }
 
-function preflightMachineForNode(nodeId: string, projectRoot: string): string | null {
+function preflightMachineForNode(nodeId: string): string | null {
 	try {
-		const records = readFleetPreflightRecords();
-		const exact = records.find((item) => item.nodeId === nodeId && item.projectRoot === projectRoot && item.ok);
-		const fallback = exact ?? records.find((item) => item.nodeId === nodeId && item.ok);
-		return fallback?.machine ?? null;
+		return readFleetPreflightRecords().find((item) => item.nodeId === nodeId && item.ok)?.machine ?? null;
 	} catch {
 		// Unreadable preflight store skips mismatch detection rather than blocking a live worker.
 		return null;
@@ -127,15 +123,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
 		attempt.node = placement?.node ?? LOCAL_RUN_NODE;
-		const projectRoot = resolve(req.taskWorktree?.root ?? lifecycle.cwd);
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
 			monotonicNow,
 			onModelLoaded,
 			onAnnounce: (attestation: { host: string; machine?: string }) => {
-				const recordedMachine = attempt.node.kind === "ssh" ? preflightMachineForNode(attempt.node.id, projectRoot) : null;
-				const merged = resolveAttestedNode(attempt.node, attestation, recordedMachine);
+				const merged = resolveAttestedNode(attempt.node, attestation, preflightMachineForNode);
+				if (merged === attempt.node) return;
 				attempt.node = merged;
 				const runId = attempt.envelope?.id;
 				if (runId !== undefined) {

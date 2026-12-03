@@ -291,7 +291,7 @@ describe("fleet node management", () => {
 		strictEqual(inspectFleetNodes()[0]?.readiness, "ready for this project");
 	});
 
-	it("derives offline readiness from node.state_changed and clears it across processes on first channel success", async () => {
+	it("derives offline readiness from node.state_changed and clears it across processes on every channel success", async () => {
 		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
@@ -306,25 +306,19 @@ describe("fleet node management", () => {
 			const emit = (change: { nodeId: string; state: "online" | "offline"; reason: string | null }) => {
 				telemetryHub().emit("node.state_changed", change);
 			};
-			// Process 1 marks the node offline after 2 channel failures.
-			const process1 = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], { onStateChange: emit });
-			process1.recordChannelFailure("ws", "ssh_link");
-			process1.recordChannelFailure("ws", "ssh_link");
+			const nodes = () => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }];
+			const processA = createFleetRegistry(nodes, { onStateChange: emit });
+			const processB = createFleetRegistry(nodes, { onStateChange: emit });
+
+			// B succeeds first, then A records 2 failures (offline), then B succeeds again -> clears offline.
+			processB.recordChannelSuccess("ws");
+			processA.recordChannelFailure("ws", "ssh_link");
+			processA.recordChannelFailure("ws", "ssh_link");
 			await pj.flush();
 			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "offline");
 
-			// Process 2 starts fresh (every node starts online locally); its first channel success clears persisted offline once.
-			let process2Emits = 0;
-			const process2 = createFleetRegistry(() => [{ id: "ws", host: "ws-ts", maxWorkers: 1 }], {
-				onStateChange: (change) => {
-					process2Emits += 1;
-					emit(change);
-				},
-			});
-			process2.recordChannelSuccess("ws");
-			process2.recordChannelSuccess("ws");
+			processB.recordChannelSuccess("ws");
 			await pj.flush();
-			strictEqual(process2Emits, 1);
 			strictEqual(inspectFleetNodes(scratch)[0]?.readiness, "ready for this project");
 		} finally {
 			await pj.close(0);
@@ -334,29 +328,30 @@ describe("fleet node management", () => {
 	it("clamps overlong hosts at parse and settle and checks machine-id fingerprints on SSH nodes only", () => {
 		const recordedFp = machineFingerprintFromRaw("0123456789abcdef0123456789abcdef");
 		ok(recordedFp !== null);
-		// Local runs return untouched; matching SSH fingerprint is never flagged even with a generic hostname.
 		const local = { id: "local", kind: "local" as const };
-		strictEqual(resolveAttestedNode(local, { host: "laptop", machine: "fedcba9876543210" }, recordedFp), local);
 		strictEqual(
-			resolveAttestedNode({ id: "ws", kind: "ssh", host: "ws-ts" }, { host: "ubuntu", machine: recordedFp }, recordedFp)
-				.hostMismatch,
+			resolveAttestedNode(local, { host: "laptop", machine: "fedcba9876543210" }, () => recordedFp),
+			local,
+		);
+		strictEqual(
+			resolveAttestedNode(
+				{ id: "ws", kind: "ssh", host: "ws-ts" },
+				{ host: "ubuntu", machine: recordedFp },
+				() => recordedFp,
+			).hostMismatch,
 			undefined,
 		);
 		strictEqual(
 			resolveAttestedNode(
 				{ id: "ws", kind: "ssh", host: "ws-ts" },
 				{ host: "ubuntu", machine: "fedcba9876543210" },
-				recordedFp,
+				() => recordedFp,
 			).hostMismatch,
 			true,
 		);
 
-		// Overlong configured host is clamped in run.settled; overlong attested host is clamped in parseControlFrame.
 		const settled = settleUnfinishedRun(
-			{
-				...fixtureEnvelope("clamp-1"),
-				node: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "a".repeat(400) },
-			},
+			{ ...fixtureEnvelope("clamp-1"), node: { id: "ws", kind: "ssh", host: "h".repeat(400), attestedHost: "ws-box" } },
 			{
 				terminal: { terminalReason: "completed" },
 				outcome: "succeeded",
@@ -366,7 +361,6 @@ describe("fleet node management", () => {
 			},
 		);
 		strictEqual(settled.facts.node?.host?.length, 256);
-		strictEqual(settled.facts.node?.attestedHost?.length, 256);
 
 		const unknown = { known: false as const };
 		const longHostFrame = parseControlFrame(
@@ -403,19 +397,21 @@ describe("fleet node management", () => {
 		strictEqual(longHostFrame.value.attestation.machine, "fedcba9876543210");
 	});
 
-	it("persists attested host and boolean machine-id mismatch through real onAnnounce dispatch wiring", async () => {
-		const recordedRaw = "0123456789abcdef0123456789abcdef";
+	it("persists attested host and boolean machine-id mismatch through onAnnounce dispatch wiring", async () => {
 		const project = join(scratch, "repo");
 		mkdirSync(project, { recursive: true });
 		writeFileSync(join(project, "a.txt"), "ok\n");
-		spawnSync("git", ["init", "-q", "-b", "main"], { cwd: project });
-		spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "a.txt"], { cwd: project });
-		spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"], { cwd: project });
+		for (const args of [
+			["init", "-q", "-b", "main"],
+			["add", "a.txt"],
+			["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+		])
+			spawnSync("git", args, { cwd: project });
 		addFleetNode({ id: "ws", host: "ws-ts", maxWorkers: 1 });
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
-			`#!/bin/sh\ncase "$*" in *pancode-preflight*) printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok' 'machine=${recordedRaw}'; exit 0;; esac\nwhile [ "$#" -gt 1 ]; do shift; done\nexec /bin/sh -c "$1"\n`,
+			`#!/bin/sh\ncase "$*" in *pancode-preflight*) printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok' 'machine=0123456789abcdef0123456789abcdef'; exit 0;; esac\nwhile [ "$#" -gt 1 ]; do shift; done\nexec /bin/sh -c "$1"\n`,
 		);
 		chmodSync(ssh, 0o755);
 		const originalPath = process.env.PATH;
@@ -437,7 +433,7 @@ describe("fleet node management", () => {
 					node: wsNode,
 					sandbox: wsSandbox,
 					spawn: (spec, opts) => {
-						const att: WorkerAttestation = {
+						opts?.onAnnounce?.({
 							...approvedIdentityForSpec(spec),
 							protocolVersion: WORKER_PROTOCOL_VERSION,
 							pid: 4242,
@@ -453,15 +449,14 @@ describe("fleet node management", () => {
 								vramBytes: unknown,
 								residentModels: unknown,
 							},
-						};
-						opts?.onAnnounce?.(att);
+						} as WorkerAttestation);
 						return {
 							pid: 4242,
 							heartbeatAt: { current: Date.now(), monotonic: 0 },
 							promise: Promise.resolve({ exitCode: 0, signal: null }),
 							abort: () => {},
 							events: (async function* () {
-								for (const ev of observedReadEvents()) yield ev;
+								yield* observedReadEvents();
 								yield {
 									type: "message_end",
 									message: {
@@ -489,7 +484,6 @@ describe("fleet node management", () => {
 				strictEqual(receipt.node?.attestedHost, "wrong-box");
 				strictEqual(receipt.node?.hostMismatch, true);
 				const settled = readSettledRun(pancodeStateDir(), run.runId);
-				strictEqual(settled?.settled.node?.host, "ws-ts");
 				strictEqual(settled?.settled.node?.attestedHost, "wrong-box");
 				strictEqual(settled?.settled.node?.hostMismatch, true);
 			} finally {

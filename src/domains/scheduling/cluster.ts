@@ -89,8 +89,6 @@ interface NodeRuntimeState {
 	stateReason: string | null;
 	consecutiveFailures: number;
 	lastSeenMs: number | null;
-	/** Whether this process has already emitted an online confirmation for this node. */
-	reportedOnline: boolean;
 }
 
 export interface FleetRegistryOptions {
@@ -99,12 +97,12 @@ export interface FleetRegistryOptions {
 	localCapacity?: () => LocalCapacity;
 	/** Durable lease-derived usage; never a process-local counter. */
 	activeWorkers?: (nodeId: string) => number;
-	/** Invoked when a node transitions to offline or confirms online (including first success per process). */
+	/** Invoked when a node transitions to offline or confirms online on a channel success. */
 	onStateChange?: (change: EventPayload<"node.state_changed">) => void;
 }
 
 function freshState(): NodeRuntimeState {
-	return { state: "online", stateReason: null, consecutiveFailures: 0, lastSeenMs: null, reportedOnline: false };
+	return { state: "online", stateReason: null, consecutiveFailures: 0, lastSeenMs: null };
 }
 
 export function createFleetRegistry(
@@ -184,7 +182,6 @@ export function createFleetRegistry(
 			state.consecutiveFailures += 1;
 			if (state.state === "online" && state.consecutiveFailures >= NODE_DEATH_FAILURE_THRESHOLD) {
 				state.state = "offline";
-				state.reportedOnline = false;
 				state.stateReason = `classified dead after ${state.consecutiveFailures} consecutive channel failures (${reason})`;
 				options?.onStateChange?.({
 					nodeId: id,
@@ -207,17 +204,14 @@ export function createFleetRegistry(
 			const state = stateFor(id);
 			state.consecutiveFailures = 0;
 			state.lastSeenMs = now();
-			if (state.state === "offline" || !state.reportedOnline) {
-				// Emit on offline->online recovery and once per process so a previous process's offline mark clears.
-				state.state = "online";
-				state.stateReason = null;
-				state.reportedOnline = true;
-				options?.onStateChange?.({
-					nodeId: id,
-					state: "online",
-					reason: null,
-				});
-			}
+			state.state = "online";
+			state.stateReason = null;
+			// Emit on every SSH channel success so another process's offline mark clears and lastSeenAt stays fresh.
+			options?.onStateChange?.({
+				nodeId: id,
+				state: "online",
+				reason: null,
+			});
 		},
 	};
 }

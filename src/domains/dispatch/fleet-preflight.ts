@@ -374,9 +374,9 @@ function machineFingerprint(lines: ReadonlyArray<string>): string | null {
 
 let localMachine: string | null | undefined;
 /** This client's own fingerprint, so a node that is this machine is named as such. */
-function localMachineFingerprint(): Promise<string | null> {
+function localMachineFingerprint(): string | null {
 	if (localMachine === undefined) localMachine = observeMachineFingerprintSync();
-	return Promise.resolve(localMachine);
+	return localMachine;
 }
 
 const PREFLIGHT_MARKER = "pancode-preflight/1";
@@ -653,7 +653,7 @@ export async function runFleetNodePreflight(
 	record.machine = machineFingerprint(lines);
 	record.sandbox = parseNodeSandbox(lines, pancodeEntryCliBase(node) === null);
 	const notes: string[] = [];
-	if (record.machine !== null && record.machine === (await localMachineFingerprint()))
+	if (record.machine !== null && record.machine === localMachineFingerprint())
 		notes.push("this node is the machine running this client, so its workers share local CPU, memory and models");
 	checks.pathParity = lines.includes("cwd=ok");
 	checks.stateDirWritable = lines.includes("state=ok") || lines.includes("state=creatable");
