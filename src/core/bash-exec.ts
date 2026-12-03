@@ -175,19 +175,6 @@ export function createBashOutputProgressController(
 
 	const snapshot = (): BashCommandProgress => ({ stdout, stderr, outputBytes });
 
-	const finishDecoders = (): void => {
-		// A hard byte cap may bisect a multibyte code point. Discard the
-		// decoder's incomplete suffix instead of manufacturing U+FFFD.
-		if (outputCapped) return;
-		for (const target of ["stdout", "stderr"] as const) {
-			const rest = target === "stdout" ? stdoutDecoder.end() : stderrDecoder.end();
-			if (rest.length === 0) continue;
-			if (target === "stdout") stdout += rest;
-			else stderr += rest;
-			onOutput?.(target, rest);
-		}
-	};
-
 	const emitUpdate = (final = false): void => {
 		if (onUpdate === undefined || !updateDirty) return;
 		if (phase !== "active" && !(final && phase === "settling")) return;
@@ -254,7 +241,17 @@ export function createBashOutputProgressController(
 			if (phase !== "active") return { ...snapshot(), outputCapped };
 			phase = "settling";
 			clearUpdateTimer();
-			finishDecoders();
+			// A hard byte cap may bisect a multibyte code point. Discard the
+			// decoder's incomplete suffix instead of manufacturing U+FFFD.
+			if (!outputCapped) {
+				for (const target of ["stdout", "stderr"] as const) {
+					const rest = target === "stdout" ? stdoutDecoder.end() : stderrDecoder.end();
+					if (rest.length === 0) continue;
+					if (target === "stdout") stdout += rest;
+					else stderr += rest;
+					onOutput?.(target, rest);
+				}
+			}
 			emitUpdate(true);
 			phase = "settled";
 			return { ...snapshot(), outputCapped };
@@ -432,11 +429,10 @@ async function bashSpawnPlan(): Promise<BashSpawnPlan> {
 	// A command waits on it now, so the capture must keep the process alive until it settles.
 	holdLoginEnvCapture?.();
 	const captured = await capture;
-	if (captured === null) return { env: buildToolEnv(), source: baseToolEnv(process.env) };
 	// Captured (login-transformed) values win; keys added to process.env after
 	// the capture still flow through; the PanCode control keys are re-stripped
 	// last so they never reach the child from either source.
-	const merged = { ...process.env, ...captured };
+	const merged = captured === null ? process.env : { ...process.env, ...captured };
 	return { env: buildToolEnv(merged), source: baseToolEnv(merged) };
 }
 
@@ -586,8 +582,7 @@ function scanLinuxCommandProcesses(
 		started.set(pid, start);
 		// A zombie spends no more CPU and is not a live member.
 		if (fields[0] === "Z") continue;
-		if (pid === rootPid || Number(fields[2]) === groupId || (known.get(pid) !== undefined && known.get(pid) === start))
-			seeds.push(pid);
+		if (pid === rootPid || Number(fields[2]) === groupId || known.get(pid) === start) seeds.push(pid);
 	}
 	let total = 0;
 	const members = new Map<number, string>();
