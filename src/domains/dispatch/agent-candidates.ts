@@ -61,7 +61,7 @@ const TASK_TYPE_RULES: ReadonlyArray<readonly [AgentTaskType, RegExp]> = [
 	["test", /\b(tests?|unit tests?|coverage|spec file)\b/i],
 	["docs", /\b(documentation|docs|readme|changelog|comment|docstring)\b/i],
 	["code_review", /\b(review|audit|critique|inspect for)\b/i],
-	["debug", /\b(debug|fix|bug|crash|failure|broken|regression)\b/i],
+	["debug", /\b(debug|fix|bugs?|defects?|crash|failure|broken|regression)\b/i],
 	["refactor", /\b(refactor|clean ?up|restructure|rename|extract|simplify)\b/i],
 	["config", /\b(config|configuration|settings|setup|install|ci pipeline|workflow file)\b/i],
 	[
@@ -73,9 +73,9 @@ const TASK_TYPE_RULES: ReadonlyArray<readonly [AgentTaskType, RegExp]> = [
 	["code_write", /\b(write|implement|add|create|build|develop|introduce)\b/i],
 ];
 // A test filename is an object of inspection, not an instruction to write or
-// run tests. The ordered generic `test` rule below would otherwise consume it.
+// run tests. The generic `test` rule would otherwise consume it.
 const LEADING_READ_TASK =
-	/^(?:please\s+)?(?:read|inspect|explain|summarize|describe|map|locate|trace|look at|find where)\b/i;
+	/^(?:please\s+)?(?:read|inspect|explain|summarize|describe|map|locate|trace|look at|find where|judge|rank)\b/i;
 /**
  * The repair family: a fix asked for by any of these verbs is the same change.
  * One list, so "resolve the parser crash" reads like "fix the parser crash".
@@ -187,18 +187,27 @@ function jobForTaskShape(taskType: AgentTaskType, mutates: boolean, readOnly: bo
 	}
 }
 
+function requestedTaskType(request: string, mutates: boolean, leadingRead: boolean): AgentTaskType {
+	if (!mutates && leadingRead) {
+		// The deliverable in “locate X and judge whether it is a defect” is a diagnosis, not a map.
+		// Only prose counts: reading tests/review.test.ts is still orientation.
+		const prose = request.replace(/(?<!\S)(?=\S*[./]\w)\S+/g, " ");
+		if (/\b(?:review|rank|audit|critique|inspect for)\b/i.test(prose)) return "code_review";
+		if (/\b(?:defects?|bugs?|root[ -]causes?|debug|diagnose)\b/i.test(prose)) return "debug";
+		if (/\bjudge\b/i.test(prose)) return "code_review";
+	}
+	if (!mutates && RUN_RECORD_TASK.test(request)) return "run_records";
+	if (leadingRead && !MUTATION_REQUEST.test(request)) return "code_read";
+	return TASK_TYPE_RULES.find(([, pattern]) => pattern.test(request))?.[0] ?? "unknown";
+}
+
 export function classifyAgentTask(task: string): AgentTaskFeatures {
 	const text = withoutCodeMembers(task.trim());
 	const request = text.replace(POLITE_REQUEST_LEAD, "");
 	const mutates = asksForMutation(text);
-	const readOnly =
-		!mutates && (taskSentences(text).some((sentence) => sentence.question) || LEADING_READ_TASK.test(request));
-	const taskType: AgentTaskType =
-		!mutates && RUN_RECORD_TASK.test(request)
-			? "run_records"
-			: LEADING_READ_TASK.test(request) && !MUTATION_REQUEST.test(request)
-				? "code_read"
-				: (TASK_TYPE_RULES.find(([, pattern]) => pattern.test(request))?.[0] ?? "unknown");
+	const leadingRead = LEADING_READ_TASK.test(request);
+	const readOnly = !mutates && (leadingRead || taskSentences(text).some((sentence) => sentence.question));
+	const taskType = requestedTaskType(request, mutates, leadingRead);
 	const job = jobForTaskShape(taskType, mutates, readOnly);
 	const domain = DOMAIN_RULES.find(([, pattern]) => pattern.test(text))?.[0] ?? "general";
 	const words = text.split(/\s+/u).filter(Boolean).length;

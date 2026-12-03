@@ -24,7 +24,7 @@ const claude = (binary: string | undefined): InteropAgentRecord => ({
 
 const agentSpecs = [
 	{ id: "coder", audience: "base", description: "Implements bounded code changes." },
-	{ id: "scout", audience: "shadow", capabilityClass: "read-only", description: "Reconnaissance and code review." },
+	{ id: "scout", audience: "shadow", capabilityClass: "read-only", description: "Locates and maps code." },
 ];
 
 /** One bundle per test: a second isolatePancodeEnv inside the same test waits on the first. */
@@ -77,7 +77,7 @@ it("lists catalog names without purposes under a 48k window, keeping agent marke
 	const compile = await promptCompiler(t, claude(undefined), ["dispatch"]);
 	const full = await compile(200_000);
 	const compact = await compile(32_768);
-	ok(full.includes("- coder: Implements") && full.includes("- scout: (shadow, read-only) Recon"), full);
+	ok(full.includes("- coder: Implements") && full.includes("- scout: (shadow, read-only) Locates"), full);
 	const catalog = compact.slice(compact.indexOf("# Catalogs"));
 	ok(catalog.includes("\n- coder\n") && !catalog.includes("Implements"), catalog);
 	ok(catalog.includes("\n- scout (shadow, read-only)\n"), catalog);

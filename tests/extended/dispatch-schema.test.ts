@@ -173,6 +173,25 @@ describe("dispatch schema composition", () => {
 		);
 	});
 
+	it("routes read-led tasks by the requested result, not a verdict word in a filename (338)", () => {
+		for (const [task, recipe] of [
+			["Locate X and judge whether it is a defect", "debugger"],
+			["Trace the root cause of the failing tests.", "debugger"],
+			["Read the tests and review the fix.", "reviewer"],
+			["Inspect the diff and rank the defects.", "reviewer"],
+			["Map the changes and judge whether they meet the criteria.", "reviewer"],
+			["Locate tests/review.test.ts and cite the assertions.", "scout"],
+			["Locate the defect and fix it.", "coder"],
+		] as const) {
+			const parsed = dispatchRequestsFromArgs(
+				{ tasks: [task] },
+				{ auto: { approvedAuthorities: ["read-only", "workspace-edit"], authorityBasis: "yolo-policy" } },
+			);
+			assert.ok(parsed.ok, parsed.ok ? "" : parsed.message);
+			assert.equal(parsed.requests[0]?.agentId, recipe, task);
+		}
+	});
+
 	it("resolves an omitted agent from the job table, typed write scope outranking the prose classifier (M4)", () => {
 		const parsed = dispatchRequestsFromArgs(
 			{
@@ -193,6 +212,7 @@ describe("dispatch schema composition", () => {
 					"List the result labels: correct, incorrect, and unknown.",
 					"Why does the parser crash? Which dependency do we need to patch?",
 					"Explain how the checkout service generates customer receipts.",
+					"Judge whether the retry loop in src/retry.ts is a defect.",
 				],
 			},
 			{
@@ -223,6 +243,7 @@ describe("dispatch schema composition", () => {
 				"scout",
 				"debugger",
 				"scout",
+				"debugger",
 			],
 		);
 		// The fix family writes, so a pinned read-only scout on a repair is refused, not seated.
@@ -243,7 +264,7 @@ describe("dispatch schema composition", () => {
 		assert.ok(renderAgentCatalogSectionsFromSpecs([]).stable.startsWith(DISPATCH_JOB_TABLE_TEXT));
 		assert.match(
 			DISPATCH_JOB_TABLE_TEXT,
-			/^Job table \([^)]*\): inspect=scout; review a diff=reviewer; run checks=verifier; diagnose a failure=debugger; add tests=tester; implement=coder;/u,
+			/^Job table \([^)]*\): locate or map code=scout; review a diff=reviewer; run checks=verifier; diagnose a failure or defect=debugger; add tests=tester; implement=coder;/u,
 		);
 		// The ruled reviewer: read-only by class, verify required, its verdict in the review gate's shape.
 		const reviewer = discoverAgentRecipes(loadSkills, process.cwd()).find((recipe) => recipe.id === "reviewer");
