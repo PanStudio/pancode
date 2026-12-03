@@ -232,6 +232,8 @@ function findCredentialLinks(
 const PROC_MAGIC_PREFIX =
 	/^\/proc\/(?:self|thread-self|\$\$|\$\{\$\}|\$BASHPID|\$\{BASHPID\}|\d+)\/(cwd|root)(?=\/|\$|$)/u;
 
+const collapseSlashes = (raw: string): string => raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
+
 /** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
 function replaceConfigDirVar(text: string, configDir: string, anchored: boolean): string {
 	return text.replace(
@@ -370,7 +372,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		const collapsed = raw.replace(/\/{2,}/gu, "/").replace(/\/\.(?=\/|$)/gu, "");
+		const collapsed = collapseSlashes(raw);
 		const proc = PROC_MAGIC_PREFIX.exec(collapsed);
 		const procTail = proc === null ? "" : collapsed.slice(proc[0].length);
 		const rewritten =
@@ -479,6 +481,9 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		}
 		if (judged.has(token)) continue;
 		judged.add(token);
+		const collapsed = collapseSlashes(token);
+		const isProc = collapsed.startsWith("/proc/");
+		if (!listsOnly && isProc && /[*?[{]/u.test(collapsed)) return hit(token);
 		if (bases === null) {
 			if (
 				lands(token, !listsOnly) ||
@@ -490,7 +495,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		}
 		if (
 			bases.some((base) => lands(token, !listsOnly, base)) ||
-			((inConfigDir || /(?:^|\/)proc\//u.test(token)) && storeNames.has(path.posix.basename(token.replace(/\/+$/u, ""))))
+			((inConfigDir || isProc) && storeNames.has(path.posix.basename(collapsed.replace(/\/+$/u, ""))))
 		) {
 			return hit(token);
 		}
