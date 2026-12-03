@@ -29,7 +29,7 @@ import {
 	toToolDeclaration,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
-import { isMcpToolName, ToolNames } from "../core/tool-names.js";
+import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
 import { classify, STEER_CANCEL_REASON } from "../domains/safety/action-classifier.js";
@@ -706,8 +706,11 @@ function isMutatingToolCall(toolName: string, rawArgs: unknown): boolean {
 	if (name === ToolNames.Panes && args?.action === "open") return bashCommandMutates(args.command);
 	const classified = classify({ tool: name, ...(args !== undefined ? { args } : {}) });
 	if (classified.reasons.includes(STEER_CANCEL_REASON)) return false;
-	// An MCP tool's class is the operator's to set; unclassified, it may change state.
-	return classified.actionClass === "unknown" ? isMcpToolName(name) : classified.actionClass !== "read";
+	// Every MCP tool except resource reads is held because the loop cannot see the operator's per-tool class.
+	if (classified.actionClass === "unknown") {
+		return isMcpToolName(name) && !isMcpResourceCapability(name.slice(name.indexOf("__") + 2));
+	}
+	return classified.actionClass !== "read";
 }
 
 async function executeToolCalls(
