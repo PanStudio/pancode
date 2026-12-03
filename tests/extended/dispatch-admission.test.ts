@@ -418,7 +418,7 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", () => {
+	it("hands out prompt cache lanes across processes: workers on their lease, main sessions beside it, both freed with their owner (M-11)", async () => {
 		const peer = { pid: 999_001, token: "peer-birth" };
 		let peerAlive = true;
 		const probe: LeaseOwnerProbe = {
@@ -435,8 +435,8 @@ describe("dispatch admission boundary", () => {
 		// Workers take lanes on their leases, and no capacity reader counts a main session's lane.
 		const peerLease = acquireCapacityLease({ assignmentId: "peer-worker", nodeId: "local", limits, ...asPeer });
 		const ownLease = acquireCapacityLease({ assignmentId: "own-worker", nodeId: "local", limits, probe });
-		strictEqual(claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
-		strictEqual(claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
+		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((lease) => lease.leaseId === ownLease.leaseId)?.cacheLane, {
 			key: "worker head",
 			lane: 1,
@@ -446,7 +446,7 @@ describe("dispatch admission boundary", () => {
 		peerAlive = false;
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
 		const later = acquireCapacityLease({ assignmentId: "later-worker", nodeId: "local", limits, probe });
-		strictEqual(claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
+		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
 		// A released conversation resumed in another process takes its old lane back while it is free.
 		releaseMainCacheLanes(undefined);
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);

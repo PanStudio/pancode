@@ -13,7 +13,7 @@ import {
 	applyTaskWorktree,
 	createTaskWorktree,
 	discardIdleTaskWorktree,
-	gitCheckoutRoot,
+	gitCheckoutRootAsync,
 	reopenTaskWorktree,
 	settleTaskWorktree,
 	type TaskWorktree,
@@ -24,7 +24,7 @@ import {
 	allowedWorktreeParents,
 	diskWorktreeParent,
 	prepareWorktreeParent,
-	resolveWorktreeRoot,
+	resolveWorktreeRootAsync,
 	type WorktreeRootSetting,
 } from "../../tools/worktree-root.js";
 
@@ -42,8 +42,8 @@ export interface FleetTaskWorktreeInput {
 }
 
 /** Create the run's worktree, or take back the one a resumed run left. Throws before any step starts. */
-export function openFleetTaskWorktree(input: FleetTaskWorktreeInput): TaskWorktree {
-	const root = gitCheckoutRoot(input.workspaceRoot);
+export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Promise<TaskWorktree> {
+	const root = await gitCheckoutRootAsync(input.workspaceRoot);
 	if (root === null) {
 		throw new Error(
 			`fleet ${input.fleetRootId}: a playbook with scope 'worktree' runs in a task worktree, and ${input.workspaceRoot} is not a git checkout`,
@@ -63,7 +63,7 @@ export function openFleetTaskWorktree(input: FleetTaskWorktreeInput): TaskWorktr
 		reopenTaskWorktree(kept.worktree);
 		return kept.worktree;
 	}
-	let resolved = resolveWorktreeRoot({ setting, projectRoot: root, remoteEligible: input.remoteEligible });
+	let resolved = await resolveWorktreeRootAsync({ setting, projectRoot: root, remoteEligible: input.remoteEligible });
 	const untrusted = prepareWorktreeParent(resolved);
 	if (untrusted !== null) {
 		resolved = { parent: diskWorktreeParent(root), kind: "disk", notice: `${untrusted}; using the project root` };

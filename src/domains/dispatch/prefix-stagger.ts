@@ -107,9 +107,12 @@ export function claimCacheLane(key: string): { lane: number; release: () => void
  * with the lease (FL-17, M-11). Only when the lease store cannot take it (the lease is gone, the store unreadable or
  * locked past the timeout) does the worker fall back to this process's own lanes, which `release` frees.
  */
-export function claimWorkerCacheLane(leaseId: string, key: string): { lane: number; release: () => void } {
+export async function claimWorkerCacheLane(
+	leaseId: string,
+	key: string,
+): Promise<{ lane: number; release: () => void }> {
 	try {
-		const lane = claimLeaseCacheLane(leaseId, key);
+		const lane = await claimLeaseCacheLane(leaseId, key);
 		if (lane !== null) return { lane, release: () => {} };
 	} catch {
 		// Fall through to the in-process lanes.

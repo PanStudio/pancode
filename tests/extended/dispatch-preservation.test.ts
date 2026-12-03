@@ -737,7 +737,7 @@ test("a capped worker's dirty task worktree is committed on its preserved branch
 	const { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } = await import("../../src/tools/task-worktree.js");
 	const { partialResultDetail, preservesPartialResult } = await import("../../src/domains/dispatch/merge-gate.js");
 	try {
-		const task = createTaskWorktree(root, "cappedrun");
+		const task = await createTaskWorktree(root, "cappedrun");
 		// The faked run stopped at its tool-call cap with an edit and a new file uncommitted.
 		writeFileSync(join(task.path, "base.txt"), "half done");
 		writeFileSync(join(task.path, "new.txt"), "new");

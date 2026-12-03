@@ -33,7 +33,7 @@ function git(cwd: string, ...args: string[]): string {
 	).trim();
 }
 
-it("offers read-only git inspection to researcher, including the council profile", () => {
+it("offers read-only git inspection to researcher, including the council profile", async () => {
 	const researcher = discoverAgentRecipes(loadSkills, process.cwd()).find(
 		(recipe) => recipe.id === "researcher" && recipe.source === "builtin",
 	);
@@ -269,7 +269,7 @@ it("admits typed add and commit only on the attested task branch, and asks the o
 		writeFileSync(join(repo, "a.txt"), "one\n");
 		git(repo, "add", ".");
 		git(repo, "commit", "-qm", "base");
-		const worktree = createTaskWorktree(repo, "run-typed");
+		const worktree = await createTaskWorktree(repo, "run-typed");
 		process.chdir(worktree.path);
 		const parks: string[] = [];
 		const registry = createWorkerToolRegistry(

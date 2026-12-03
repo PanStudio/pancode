@@ -28,8 +28,8 @@ describe("fleet land", () => {
 	}
 
 	/** A finished run that kept its worktree, as a withheld merge or apply mode preserve leaves it. */
-	function keptTask(runId: string, file: string, text: string, commit = true) {
-		const task = createTaskWorktree(root, runId, undefined, "preserve");
+	async function keptTask(runId: string, file: string, text: string, commit = true) {
+		const task = await createTaskWorktree(root, runId, undefined, "preserve");
 		writeFileSync(join(task.path, file), text);
 		if (commit)
 			applyTaskWorktree({
@@ -58,8 +58,8 @@ describe("fleet land", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("merges a kept branch onto a moved destination and releases it, carrying unrelated local edits", () => {
-		const task = keptTask("t1", "a.txt", "task\n");
+	it("merges a kept branch onto a moved destination and releases it, carrying unrelated local edits", async () => {
+		const task = await keptTask("t1", "a.txt", "task\n");
 		writeFileSync(join(root, "b.txt"), "operator\n");
 		git(root, "commit", "-q", "-am", "operator commit");
 		writeFileSync(join(root, "b.txt"), "uncommitted\n");
@@ -75,8 +75,8 @@ describe("fleet land", () => {
 		deepStrictEqual(git(root, "branch", "--list", "pancode/task/*"), "");
 	});
 
-	it("lands a held branch for the operator's Land card only on what the card showed", () => {
-		const task = keptTask("t9", "a.txt", "task\n");
+	it("lands a held branch for the operator's Land card only on what the card showed", async () => {
+		const task = await keptTask("t9", "a.txt", "task\n");
 		const cardFor = (tip: string) => {
 			const preview = previewTaskWorktree(task, tip);
 			settleTaskWorktree(task, preview);
@@ -108,8 +108,8 @@ describe("fleet land", () => {
 		strictEqual(git(root, "ls-tree", "--name-only", "HEAD", "notes.txt"), "");
 	});
 
-	it("refuses a conflicting branch before changing the checkout", () => {
-		keptTask("t2", "a.txt", "task\n");
+	it("refuses a conflicting branch before changing the checkout", async () => {
+		await keptTask("t2", "a.txt", "task\n");
 		writeFileSync(join(root, "a.txt"), "operator\n");
 		git(root, "commit", "-q", "-am", "operator rewrites a");
 		const head = git(root, "rev-parse", "HEAD");
@@ -120,8 +120,8 @@ describe("fleet land", () => {
 		strictEqual(git(root, "status", "--porcelain"), "");
 	});
 
-	it("discards a run it will not land, uncommitted work and conflicts included, leaving the checkout alone (R2-F17)", () => {
-		const task = keptTask("t5", "a.txt", "task\n");
+	it("discards a run it will not land, uncommitted work and conflicts included, leaving the checkout alone (R2-F17)", async () => {
+		const task = await keptTask("t5", "a.txt", "task\n");
 		writeFileSync(join(task.path, "scratch.txt"), "uncommitted\n");
 		writeFileSync(join(root, "a.txt"), "operator\n");
 		git(root, "commit", "-q", "-am", "operator commit");
@@ -141,8 +141,8 @@ describe("fleet land", () => {
 		strictEqual(git(root, "status", "--porcelain"), "");
 	});
 
-	it("squashes uncommitted work a kept worktree still holds, only when landing", () => {
-		const task = keptTask("t3", "c.txt", "crashed run\n", false);
+	it("squashes uncommitted work a kept worktree still holds, only when landing", async () => {
+		const task = await keptTask("t3", "c.txt", "crashed run\n", false);
 		const plan = planTaskLand({ root, ref: "t3", mode: "squash" });
 		strictEqual(plan.uncommitted, 1);
 		strictEqual(git(task.path, "status", "--porcelain"), "?? c.txt");
@@ -152,10 +152,10 @@ describe("fleet land", () => {
 		strictEqual(git(root, "show", "HEAD:c.txt"), "crashed run");
 	});
 
-	it("lands a same-size edit made in the second the worktree's index was written", () => {
+	it("lands a same-size edit made in the second the worktree's index was written", async () => {
 		// Fixed stamps make the entry racily clean: its mtime equals the index's, and ctime is not compared.
 		git(root, "config", "core.trustctime", "false");
-		const task = keptTask("t6", "a.txt", "a\n", false);
+		const task = await keptTask("t6", "a.txt", "a\n", false);
 		const file = join(task.path, "a.txt");
 		const stamp = 1_700_000_000;
 		utimesSync(file, stamp, stamp);
@@ -170,9 +170,9 @@ describe("fleet land", () => {
 		strictEqual(git(root, "show", "HEAD:a.txt"), "z");
 	});
 
-	it("resolves a kept task branch for run --review in its worktree and refuses a branch the reviewer cannot see", () => {
+	it("resolves a kept task branch for run --review in its worktree and refuses a branch the reviewer cannot see", async () => {
 		const base = git(root, "rev-parse", "HEAD");
-		const task = keptTask("t4", "a.txt", "task\n");
+		const task = await keptTask("t4", "a.txt", "task\n");
 		const subject = resolveReviewSubject({ root, ref: "pancode/task/t4", agentId: "reviewer" });
 		if ("refusal" in subject) throw new Error(subject.refusal);
 		strictEqual(subject.worktree, task.path);
@@ -187,8 +187,8 @@ describe("fleet land", () => {
 		strictEqual(taskBranchRefusal("review pancode/task/t4.", task.path, "reviewer"), null);
 	});
 
-	it("squashes a partial:-tip branch through fleet land without losing or capturing staged work", () => {
-		const task = createTaskWorktree(root, "t7");
+	it("squashes a partial:-tip branch through fleet land without losing or capturing staged work", async () => {
+		const task = await createTaskWorktree(root, "t7");
 		writeFileSync(join(task.path, "a.txt"), "partial-work\n");
 		git(task.path, "add", "a.txt");
 		git(task.path, "commit", "-q", "-m", "partial: finish parser cleanup");
@@ -253,7 +253,7 @@ describe("fleet land", () => {
 		strictEqual(git(root, "branch", "--list", "pancode/task/mine"), "pancode/task/mine");
 
 		// 3. Commit on main while card is open does NOT trigger false drift; Delete discards cleanly.
-		const tOk = keptTask("d1", "a.txt", "task-d1\n");
+		const tOk = await keptTask("d1", "a.txt", "task-d1\n");
 		const okRes = await runHost(["d1"], async () => {
 			writeFileSync(join(root, "a.txt"), "main-conflict\n");
 			git(root, "add", "a.txt");
@@ -265,7 +265,7 @@ describe("fleet land", () => {
 		strictEqual(git(root, "branch", "--list", tOk.branch), "");
 
 		// 4. Commit on the task branch while card is open -> refused on pin drift, branch kept.
-		const tDrift = keptTask("d2", "b.txt", "task-d2\n");
+		const tDrift = await keptTask("d2", "b.txt", "task-d2\n");
 		const driftRes = await runHost(["d2"], async () => {
 			writeFileSync(join(tDrift.path, "b.txt"), "task-d2-v2\n");
 			git(tDrift.path, "add", "b.txt");
@@ -278,7 +278,7 @@ describe("fleet land", () => {
 		match(git(root, "branch", "--list", tDrift.branch), /pancode\/task\/d2/u);
 
 		// 5. Must-fix 1: kept worktree detached or on another branch is refused before any card (precious work untouched).
-		const tOff = keptTask("d-off", "b.txt", "task-doff\n");
+		const tOff = await keptTask("d-off", "b.txt", "task-doff\n");
 		git(tOff.path, "checkout", "-q", "--detach");
 		writeFileSync(join(tOff.path, "precious.txt"), "keep me\n");
 		const offRes = await runHost(["d-off"], async () => del);
@@ -287,9 +287,9 @@ describe("fleet land", () => {
 		strictEqual(existsSync(join(tOff.path, "precious.txt")), true);
 
 		// 6. Must-fix 2: batch [x1, x2, x3] with x2 branch checked out elsewhere -> partial, single-line detail naming removed x1, failed x2 error:, and untouched x3.
-		keptTask("x1", "a.txt", "task-x1\n");
-		const tX2 = keptTask("x2", "b.txt", "task-x2\n");
-		const tX3 = keptTask("x3", "b.txt", "task-x3\n");
+		await keptTask("x1", "a.txt", "task-x1\n");
+		const tX2 = await keptTask("x2", "b.txt", "task-x2\n");
+		const tX3 = await keptTask("x3", "b.txt", "task-x3\n");
 		const blocker = join(root, "..", `blocker-${Date.now()}`);
 		git(root, "worktree", "add", "--force", blocker, tX2.branch);
 		try {
@@ -310,7 +310,7 @@ describe("fleet land", () => {
 		writeFileSync(join(root, ".gitignore"), ".pancode/\nsecret.env\n");
 		git(root, "add", ".gitignore");
 		git(root, "commit", "-qm", "ignore secret.env");
-		const tMany = keptTask("d-many", "b.txt", "c0\n");
+		const tMany = await keptTask("d-many", "b.txt", "c0\n");
 		for (let i = 1; i < 25; i += 1) git(tMany.path, "commit", "-q", "--allow-empty", "-m", `c${i}`);
 		writeFileSync(join(tMany.path, "secret.env"), "API_KEY=1\n");
 		let cardText = "";
