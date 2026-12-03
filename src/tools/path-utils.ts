@@ -116,10 +116,7 @@ export function resolveMutationTarget(
  * and NFD with the curly apostrophe. Read admission judges each of them too,
  * because any of them can name a link the plain spelling does not.
  */
-const PATH_VARIANT_TRIGGERS = /[ '\u0080-\uFFFF]/;
-
 export function readPathVariants(resolved: string): string[] {
-	if (!PATH_VARIANT_TRIGGERS.test(resolved)) return [];
 	const nfd = tryNfdVariant(resolved);
 	const variants = [tryMacOSScreenshotPath(resolved), nfd, tryCurlyQuoteVariant(resolved), tryCurlyQuoteVariant(nfd)];
 	return [...new Set(variants)].filter((variant) => variant !== resolved);
