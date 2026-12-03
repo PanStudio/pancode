@@ -174,13 +174,11 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			if (proposal.body.kind === "submit") {
 				const signals: AbortSignal[] = [submitAbort.signal];
 				if (attempt.preparation?.signal !== undefined) signals.push(attempt.preparation.signal);
-				const collectiveDeadline = seat.ledger.collective(seat.ref.collective)?.policy.limits.deadlineAt;
-				const prepDeadline = attempt.preparation?.deadlineAt;
-				const minDeadline =
-					collectiveDeadline !== undefined && prepDeadline !== undefined
-						? Math.min(collectiveDeadline, prepDeadline)
-						: (collectiveDeadline ?? prepDeadline);
-				if (minDeadline !== undefined) signals.push(AbortSignal.timeout(Math.max(0, minDeadline - Date.now())));
+				const minDeadline = Math.min(
+					seat.ledger.collective(seat.ref.collective)?.policy.limits.deadlineAt ?? Number.POSITIVE_INFINITY,
+					attempt.preparation?.deadlineAt ?? Number.POSITIVE_INFINITY,
+				);
+				if (Number.isFinite(minDeadline)) signals.push(AbortSignal.timeout(Math.max(0, minDeadline - Date.now())));
 				const submitSignal = signals.length === 1 ? submitAbort.signal : AbortSignal.any(signals);
 				return await submitFromSeat(seat, proposal, attempt.trustedFlow ?? undefined, {
 					projectCwd: lifecycle.cwd,
