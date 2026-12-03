@@ -4,6 +4,7 @@ import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/ant
 import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
+import { formatCount } from "../../../core/format-time.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
@@ -23,6 +24,7 @@ import {
 	openAuthStorage,
 	resolveAuthConnection,
 } from "../../providers/auth/index.js";
+import type { ConnectionModelSnapshot } from "../../providers/connection-model-cache.js";
 import { credentialsPresent } from "../../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../../providers/probe/fingerprint.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
@@ -294,6 +296,53 @@ export function connectionIsActive(settings: ReturnType<typeof readSettings>, id
 	);
 }
 
+/**
+ * Default automatic compaction triggers at 70% of the chat window, so a compaction model whose window is under half
+ * the chat model's will routinely exceed its window on a normal compaction span and fall back to eviction only.
+ */
+const COMPACTION_WINDOW_MIN_RATIO = 0.5;
+
+function positiveWindow(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Warn when a configured `context.compaction.model` has a context window under half of the active chat model's. */
+export function compactionWindowFinding(
+	settings: Readonly<PancodeSettings>,
+	snapshots: ReadonlyMap<string, ConnectionModelSnapshot | null>,
+	observations: ReadonlyMap<string, DoctorProbeObservation | null>,
+	catalogWindow: (runtimeId: string, modelId: string) => number | undefined,
+): DoctorFinding | null {
+	const override = settings.context.compaction.model?.trim();
+	if (!override) return null;
+	const chatConn = settings.connections.find((entry) => entry.id === settings.chat.connection);
+	const chatModel = settings.chat.model ?? chatConn?.defaultModel;
+	if (!chatConn || !chatModel) return null;
+	const slash = override.indexOf("/");
+	const compConn = slash > 0 ? settings.connections.find((entry) => entry.id === override.slice(0, slash)) : chatConn;
+	const compModel = slash > 0 ? override.slice(slash + 1) : override;
+	if (!compConn || !compModel || (compConn.id === chatConn.id && compModel === chatModel)) return null;
+	const windowFor = (conn: ConnectionDescriptor, modelId: string): number | null => {
+		const probe = observations.get(conn.id)?.probe;
+		return (
+			positiveWindow(probe?.modelCapabilities?.[modelId]?.contextWindow) ??
+			positiveWindow(probe?.discoveredCapabilities?.contextWindow) ??
+			positiveWindow(conn.capabilities?.contextWindow) ??
+			positiveWindow(snapshots.get(conn.id)?.modelCapabilities?.[modelId]?.contextWindow) ??
+			positiveWindow(catalogWindow(conn.runtime, modelId))
+		);
+	};
+	const chatWindow = windowFor(chatConn, chatModel);
+	const compWindow = windowFor(compConn, compModel);
+	if (chatWindow === null || compWindow === null || compWindow >= chatWindow * COMPACTION_WINDOW_MIN_RATIO) return null;
+	return {
+		ok: true,
+		level: "warn",
+		name: "compaction model window",
+		detail: `context.compaction.model '${override}' has a ${formatCount(compWindow)}-token context window, under half of chat model '${chatConn.id}/${chatModel}' (${formatCount(chatWindow)}); oversized compaction spans will skip summaries and fall back to eviction — use a larger compaction model or leave context.compaction.model blank`,
+	};
+}
+
 export async function runDoctorModelChecks(
 	options: {
 		fix?: boolean;
@@ -334,7 +383,13 @@ export async function runDoctorModelChecks(
 		{ getRuntimeRegistry, closestRuntimeId },
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
-		{ listKnownModelsForRuntime, readConnectionModelSnapshot, runtimeEnforcement, runtimeListsModelsLive },
+		{
+			getCatalogModelForRuntime,
+			listKnownModelsForRuntime,
+			readConnectionModelSnapshot,
+			runtimeEnforcement,
+			runtimeListsModelsLive,
+		},
 	] = await Promise.all([
 		import("../../providers/registry.js"),
 		import("../../providers/runtimes/builtins.js"),
@@ -348,8 +403,9 @@ export async function runDoctorModelChecks(
 		registerBuiltinRuntimes(registry);
 		await loadPluginRuntimes(registry, settings);
 	}
-	// Kept per connection so each bound System One engine can report its own round trip.
+	// Kept per connection so each bound System One engine and the compaction-window check reuse the sweep.
 	const observations = new Map<string, DoctorProbeObservation | null>();
+	const snapshots = new Map<string, ConnectionModelSnapshot | null>();
 	const auth = openAuthStorage();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
@@ -434,6 +490,7 @@ export async function runDoctorModelChecks(
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
 			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
+			snapshots.set(connection.id, snapshot);
 			const acpFinding =
 				runtime.kind === "acp" ? await acpAgentConnectionFinding(settings, connection, active, snapshot) : null;
 			observations.set(connection.id, observation);
@@ -617,5 +674,15 @@ export async function runDoctorModelChecks(
 			row.detail = `repaired after confirmation: ${changes.map(({ repair }) => `${repair.path}: '${repair.from}' -> '${repair.to}'`).join(", ")}`;
 		}
 	}
-	return [...findings, ...(await systemOneFindings(registry, findings, observations))];
+	const compactionWindow = compactionWindowFinding(
+		settings,
+		snapshots,
+		observations,
+		(runtimeId, modelId) => getCatalogModelForRuntime(runtimeId, modelId)?.contextWindow,
+	);
+	return [
+		...findings,
+		...(compactionWindow ? [compactionWindow] : []),
+		...(await systemOneFindings(registry, findings, observations)),
+	];
 }

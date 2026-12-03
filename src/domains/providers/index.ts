@@ -21,7 +21,7 @@ export {
 	warmableBackend,
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
-export { resolveEffectivePricing } from "./catalog.js";
+export { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {

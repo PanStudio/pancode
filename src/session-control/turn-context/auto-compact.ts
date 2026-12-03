@@ -723,33 +723,26 @@ export function createAutoCompactSummary(
 			decision.measure(compaction.compactionTokens.after);
 		};
 		// A failed overflow summary counts too, so later automatic folds stop paying a broken summarizer; overflow
-		// recovery and /compact still run while paused. Deterministic window failures pause immediately instead of
-		// repeating an identical oversized call 3x (item 235). Only an operator's /compact stays out of the count.
-		const countAutomaticFailure = (error?: unknown): void => {
-			if (force && trigger !== "overflow") return;
-			if (error !== undefined && compactionFailureOf(error, false).cause === "window") {
-				if (shared.autoCompactFailures < AUTO_COMPACT_FAILURE_LIMIT) {
-					shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
-					deps.emitNotice(
-						"automatic compaction paused: history exceeds the compaction model context window; switch compaction model or run /compact",
-					);
-				}
-				return;
-			}
-			if (++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
+		// recovery and /compact still run while paused. Only an operator's /compact stays out of the count.
+		const countAutomaticFailure = (): void => {
+			if ((!force || trigger === "overflow") && ++shared.autoCompactFailures === AUTO_COMPACT_FAILURE_LIMIT)
 				deps.emitNotice(
 					`automatic compaction paused after ${AUTO_COMPACT_FAILURE_LIMIT} consecutive failures; run /compact to retry`,
 				);
 		};
-		// A refused or failed overflow summary does not end the turn: the eviction stage runs once more with only the
-		// newest step protected, and the turn goes on when that alone fits the request, with no summary written.
-		const fitWithoutSummary = (error: unknown): boolean => {
+		const windowErrorTokens = (error: unknown): string | null => {
+			const match = /exceeds model context window (\d+)/u.exec(error instanceof Error ? error.message : String(error));
+			return match?.[1] ? `${formatCount(Number(match[1]))} tokens` : null;
+		};
+		// A refused or failed overflow summary — or any summary that exceeded its model's context window (item 235) —
+		// falls back to eviction with only the newest step protected, without retrying the oversized summary call.
+		const fitWithoutSummary = (error: unknown, windowFailure = false): boolean => {
 			const session = deps.session;
-			if (!requiredFit || !session?.current() || !settings.context.workingSet.enabled) return false;
+			if ((!requiredFit && !windowFailure) || !session?.current() || !settings.context.workingSet.enabled) return false;
 			const workingSet = { ...settings.context.workingSet, protectLastSteps: 1 };
-			let fit = false;
+			let stage: ReturnType<ContextFold["runEvictionStage"]>;
 			try {
-				fit = contextFold.runEvictionStage({
+				stage = contextFold.runEvictionStage({
 					...foldInput(session, liveContextEstimate(agentRuntime, pendingUserText)),
 					...stageRoute,
 					settings: { ...settings, context: { ...settings.context, workingSet } },
@@ -757,11 +750,19 @@ export function createAutoCompactSummary(
 					summaryFailed: true,
 					structural: true,
 					superseded: false,
-				}).fit;
+				});
 			} catch {
 				return false;
 			}
-			if (!fit) return false;
+			if (requiredFit ? !stage.fit : !stage.committed && !stage.fit) return false;
+			if (windowFailure) {
+				const window = windowErrorTokens(error);
+				deps.emitNotice(
+					`[PanCode] compaction summary skipped: history exceeds compaction model context window${window ? ` (${window})` : ""}; compacted without a summary.`,
+				);
+				settleWithoutSummary("summary exceeded compaction model window; compacted by eviction only");
+				return true;
+			}
 			const reason = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/u, "");
 			deps.emitNotice(
 				`[PanCode] overflow summary failed (${reason}); the request was fitted by evicting older observations instead, without a summary.`,
@@ -883,10 +884,26 @@ export function createAutoCompactSummary(
 			});
 		} catch (error) {
 			decision.stage({ stage: "llm_summary", outcome: "failed", reason: "error" });
+			summarySignal?.throwIfAborted();
+			if (compactionFailureOf(error, false).cause === "window") {
+				// Deterministic window failure: skip retries on this route and fall back to summary-less eviction (item 235).
+				if (!force || trigger === "overflow") shared.autoCompactFailures = AUTO_COMPACT_FAILURE_LIMIT;
+				if (fitWithoutSummary(error, true)) return true;
+				if (!summaryLifecycleStarted) startSummaryLifecycle();
+				emitCompactionActivity("failed", compactionFailureMessage(error));
+				const window = windowErrorTokens(error);
+				deps.emitNotice(
+					`[PanCode] compaction summary skipped: history exceeds compaction model context window${window ? ` (${window})` : ""}; continuing without a summary.`,
+				);
+				if (!requiredFit) {
+					settleWithoutSummary("summary exceeded compaction model window; continuing without a summary");
+					return preSummaryStageActed;
+				}
+				throw error;
+			}
 			if (!summaryLifecycleStarted) startSummaryLifecycle();
 			emitCompactionActivity("failed", compactionFailureMessage(error));
-			summarySignal?.throwIfAborted();
-			countAutomaticFailure(error);
+			countAutomaticFailure();
 			if (fitWithoutSummary(error)) return true;
 			throw error;
 		}

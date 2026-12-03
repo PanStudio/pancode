@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { estimateTokens, type SessionEntry } from "../../session/index.js";
 import {
 	checkedHistorySummary,
 	checkpointRetryText,
@@ -9,14 +8,6 @@ import {
 } from "./checkpoint-validation.js";
 import { addCompactionUsage, runSummaryStream } from "./summary-stream.js";
 import type { CompactInput, FoldScope } from "./types.js";
-
-export interface ChunkFoldSource {
-	slice: readonly SessionEntry[];
-	previousEntries: readonly SessionEntry[];
-	representChunk: (slice: readonly SessionEntry[], previousEntries: readonly SessionEntry[], split: boolean) => string;
-	exceedsWindow: (userText: string) => boolean;
-	chunkTokenBudget: number;
-}
 
 /** The portable summary calls of one fold: the checkpoint retry, and the split fold's concurrent or serial pair. */
 export async function summarizePortable({
@@ -28,8 +19,6 @@ export async function summarizePortable({
 	liveCovered,
 	historyText,
 	prefixText,
-	historyChunks,
-	prefixChunks,
 	summaryParts,
 }: {
 	input: CompactInput;
@@ -40,8 +29,6 @@ export async function summarizePortable({
 	liveCovered: boolean;
 	historyText: string | undefined;
 	prefixText: string | undefined;
-	historyChunks?: ChunkFoldSource;
-	prefixChunks?: ChunkFoldSource;
 	summaryParts: string[];
 }): Promise<void> {
 	// A reply the checkpoint validator refuses is asked for once more with the refusal in the request, on every pass
@@ -95,81 +82,6 @@ export async function summarizePortable({
 			);
 		return `**Turn Context (split turn):**\n\n${text}`;
 	};
-	const summarizeMaybeChunked = async (
-		userText: string,
-		history: boolean,
-		check: (text: string) => string,
-		source: ChunkFoldSource | undefined,
-		call: CompactInput = input,
-	): Promise<string> => {
-		if (!source?.exceedsWindow(userText)) return checkedSummary(userText, history, check, call);
-		// Fold an oversized span in window-sized rolling chunks so a smaller compaction model succeeds instead of
-		// failing deterministically at the window fit check (item 235).
-		let entriesToFold = source.slice;
-		let carryPrevious = source.previousEntries;
-		if (carryPrevious.length > 1 && carryPrevious[0]?.kind === "compactionSummary") {
-			entriesToFold = [...carryPrevious.slice(1), ...entriesToFold];
-			carryPrevious = carryPrevious.slice(0, 1);
-		}
-		if (entriesToFold.length <= 1) return checkedSummary(userText, history, check, call);
-		let cursor = 0;
-		let summary = "";
-		for (let chunkIndex = 0; cursor < entriesToFold.length; chunkIndex += 1) {
-			const prevTokens = carryPrevious.reduce((sum, entry) => sum + estimateTokens(entry), 0);
-			const target = Math.max(1024, source.chunkTokenBudget - prevTokens);
-			let end = cursor + 1;
-			let acc = Math.min(estimateTokens(entriesToFold[cursor] as SessionEntry), 512);
-			while (end < entriesToFold.length) {
-				const next = Math.min(estimateTokens(entriesToFold[end] as SessionEntry), 512);
-				if (acc + next > target) break;
-				acc += next;
-				end += 1;
-			}
-			let text = source.representChunk(
-				entriesToFold.slice(cursor, end),
-				carryPrevious,
-				!history && end === entriesToFold.length,
-			);
-			if (source.exceedsWindow(text) && end > cursor + 1) {
-				let lo = cursor + 1;
-				let hi = end;
-				while (lo + 1 < hi) {
-					const mid = Math.floor((lo + hi) / 2);
-					const probe = source.representChunk(
-						entriesToFold.slice(cursor, mid),
-						carryPrevious,
-						!history && mid === entriesToFold.length,
-					);
-					if (source.exceedsWindow(probe)) hi = mid;
-					else {
-						lo = mid;
-						text = probe;
-					}
-				}
-				end = lo;
-				text = source.representChunk(
-					entriesToFold.slice(cursor, end),
-					carryPrevious,
-					!history && end === entriesToFold.length,
-				);
-			}
-			const isFinal = end >= entriesToFold.length;
-			summary = await checkedSummary(text, history || !isFinal, isFinal ? check : checkHistory, call);
-			carryPrevious = [
-				{
-					kind: "compactionSummary",
-					turnId: `chunk-${chunkIndex}`,
-					parentTurnId: null,
-					timestamp: "",
-					summary,
-					firstKeptTurnId: "",
-					tokensBefore: 0,
-				},
-			];
-			cursor = end;
-		}
-		return summary;
-	};
 	// MD10: with a second slot free, a split fold's two portable summaries run together. The requests are the serial
 	// ones and the results install history first. A failure cancels the sibling and commits nothing; a sibling that
 	// already completed reported its own call, so it is still charged.
@@ -213,8 +125,8 @@ export async function summarizePortable({
 		try {
 			// Both settle before the slot is released: a cancelled request may still hold the server until it stops.
 			const parts = await Promise.allSettled([
-				cancelSiblingOnFailure(summarizeMaybeChunked(historyText, true, checkHistory, historyChunks, call(0))),
-				cancelSiblingOnFailure(summarizeMaybeChunked(prefixText, false, checkPrefix, prefixChunks, call(1))),
+				cancelSiblingOnFailure(checkedSummary(historyText, true, checkHistory, call(0))),
+				cancelSiblingOnFailure(checkedSummary(prefixText, false, checkPrefix, call(1))),
 			]);
 			if (firstFailure !== undefined) throw firstFailure.error;
 			for (const part of parts) if (part.status === "fulfilled") summaryParts.push(part.value);
@@ -223,8 +135,7 @@ export async function summarizePortable({
 		}
 	} else {
 		if (!liveCovered && historyText !== undefined)
-			summaryParts.push(await summarizeMaybeChunked(historyText, true, checkHistory, historyChunks));
-		if (!liveCovered && prefixText !== undefined)
-			summaryParts.push(await summarizeMaybeChunked(prefixText, false, checkPrefix, prefixChunks));
+			summaryParts.push(await checkedSummary(historyText, true, checkHistory));
+		if (!liveCovered && prefixText !== undefined) summaryParts.push(await checkedSummary(prefixText, false, checkPrefix));
 	}
 }
