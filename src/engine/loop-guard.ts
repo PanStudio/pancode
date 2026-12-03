@@ -319,7 +319,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				lockout.recordRecovery(input, turnKey, workspaceMutated);
 				evidence.recordSuccessfulResult(input);
 				evidence.recordResultForStagnation(input);
-				if (evidence.recordRepeatCredit(input)) evidence.clearStagnation(turnKey);
+				if (evidence.recordRepeatCredit(input, options.now?.() ?? Date.now())) evidence.clearStagnation(turnKey);
 				const effects = [
 					...evidence.crossArgumentResultEffects(input),
 					...readCoverage.readCoverageEffects(input),
@@ -418,12 +418,9 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 						? evidence.collectEpoch(turnKey, input.toolArgs)
 						: null;
 				const credit =
-					input.toolName !== undefined ? evidence.getRepeatCredit(turnKey, input.toolName, input.toolArgs) : undefined;
-				const creditEpoch = credit?.epoch ?? 0;
-				const repeatKey =
-					collectEpoch === null
-						? `${turnKey}|${epoch}|${creditEpoch}|${fingerprint}`
-						: `${turnKey}|${epoch}|collect:${collectEpoch}|${fingerprint}`;
+					input.toolName !== undefined ? evidence.takeRepeatCredit(turnKey, input.toolName, input.toolArgs, now) : undefined;
+				const progress = collectEpoch === null ? (credit?.epoch ?? 0) : `collect:${collectEpoch}`;
+				const repeatKey = `${turnKey}|${epoch}|${progress}|${credit?.waited ?? 0}|${fingerprint}`;
 				// An extension tool declared neither read-only nor idempotent, such as
 				// a desk's next_step, answers the same arguments with a new step, so a
 				// verbatim repeat is not a loop. Stagnation and the turn budget still
