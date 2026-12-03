@@ -489,7 +489,7 @@ async function recordBatchWorktreeSubmissions(
 					run: run.receipt.runId,
 					end: end.entry,
 					retention: hasLocalBranch(gitCwd, worktree.branch) ? "branch" : "unreferenced",
-					seen: end.seen ?? 0,
+					...(end.seen === undefined ? {} : { seen: end.seen }),
 					patch: facts.patch,
 					hunks: facts.hunks,
 					...(check === undefined ? {} : { check }),

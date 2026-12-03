@@ -282,6 +282,7 @@ export async function submitFromSeat(
 	const admitted = proposeFromSeat(seat, proposal, flow, context.projectCwd);
 	if ("refusal" in admitted) return admitted;
 	const builtOn = proposal.body.kind === "submit" ? proposal.body.builtOn : undefined;
+	const seen = seat.confirmedCursor?.();
 	const submissionId = recordSubmission(
 		{ ledger: seat.ledger, collective: seat.ref.collective, member: seat.member },
 		{
@@ -292,7 +293,7 @@ export async function submitFromSeat(
 			end: admitted.id,
 			midRun: true,
 			retention: "unreferenced",
-			seen: seat.confirmedCursor?.() ?? 0,
+			...(seen === undefined ? {} : { seen }),
 			patch: facts.patch,
 			hunks: facts.hunks,
 			...(check === undefined ? {} : { check }),

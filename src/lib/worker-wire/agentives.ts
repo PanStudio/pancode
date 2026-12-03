@@ -320,7 +320,7 @@ const HOST_BODIES = {
 		midRun: Type.Optional(Type.Boolean()),
 		/** How `commit` is retained: pinned by its preserved task branch (settlement) or unreferenced for git's prune window (mid-run). */
 		retention: Type.Optional(Type.Enum(["branch", "unreferenced"] as const)),
-		seen: Count(0),
+		seen: Type.Optional(Count(0)),
 		patch: PatchId,
 		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),
 		check: Type.Optional(

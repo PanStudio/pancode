@@ -272,6 +272,7 @@ export function submissionGitFacts(gitCwd: string, base: string, commit: string)
 	if (tree === baseTree) return null;
 	const diffText = runSubmissionGitBytes(gitCwd, [
 		"diff",
+		"-U0",
 		"--no-color",
 		"--no-ext-diff",
 		"--src-prefix=a/",

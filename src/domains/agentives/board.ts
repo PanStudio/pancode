@@ -416,8 +416,12 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	);
 	const assignments = options.assignments ?? [];
 	const findings = [...(options.runFindings ?? [])];
-	const { summary: submissionSummary, byId: classifiedSubmissions } = classifyBoardSubmissions(ordered);
-	const submissionLine = submissionSummaryLine(submissionSummary);
+	const classificationSource =
+		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : ordered;
+	const { summary: submissionSummary, byId: classifiedSubmissions } = classifyBoardSubmissions(classificationSource);
+	const submissionLine = visible.some((entry) => entry.body.kind === "submission")
+		? submissionSummaryLine(submissionSummary)
+		: null;
 	const seats = new Map<string, string>();
 	if (options.roster !== undefined) {
 		const titles = new Map<string, string>();

@@ -64,9 +64,12 @@ function sharesHunk(candidate: SubmissionRecord, earlierHunks: ReadonlySet<strin
 	return candidate.hunks.some((digest) => earlierHunks.has(digest));
 }
 
-/** Entry ids have the invariant `e<seq>` (`store.ts` stamps `id: \`e${seq}\``), so `end` names its kernel seq. */
-function exposureSeq(submission: Pick<SubmissionRecord, "end">): number {
-	return Number(submission.end.slice(1));
+/**
+ * Sequence at which peers could first observe `submission`: for mid-run submissions, the host `submission` entry's own
+ * sequence (`submit` proposals are not shown on the board); for settlement submissions, the `attempt.end` sequence.
+ */
+function exposureSeq(submission: Pick<SubmissionRecord, "end" | "seq" | "midRun">): number {
+	return submission.midRun === true ? submission.seq : Number(submission.end.slice(1));
 }
 
 function toSource(entry: SubmissionRecord): DerivationSource {
@@ -96,19 +99,22 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 		let derivedMatch: SubmissionRecord | undefined;
 		let independentMatch: SubmissionRecord | undefined;
 
-		for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
-			if (earlierEndSeq >= candidateEndSeq) continue;
-			const exposed = earlierEndSeq <= candidate.seen;
-			const same = sameArtifact(candidate, earlier);
-			if (same && exposed) {
-				reuseMatch ??= earlier;
-				break;
-			}
-			if (exposed && (candidate.builtOn?.includes(earlier.id) === true || sharesHunk(candidate, earlierHunks))) {
-				derivedMatch ??= earlier;
-			}
-			if (same && !exposed) {
-				independentMatch ??= earlier;
+		if (candidate.seen !== undefined) {
+			for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
+				if (earlierEndSeq >= candidateEndSeq) continue;
+				if (earlier.member === candidate.member) continue;
+				const exposed = earlierEndSeq <= candidate.seen;
+				const same = sameArtifact(candidate, earlier);
+				if (same && exposed) {
+					reuseMatch ??= earlier;
+					break;
+				}
+				if (exposed && (candidate.builtOn?.includes(earlier.id) === true || sharesHunk(candidate, earlierHunks))) {
+					derivedMatch ??= earlier;
+				}
+				if (same && !exposed) {
+					independentMatch ??= earlier;
+				}
 			}
 		}
 

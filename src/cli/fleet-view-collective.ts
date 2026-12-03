@@ -281,6 +281,26 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 		}
 	}
 
+	const submissions = collective.board.submissions ?? [];
+	if (submissions.length > 0) {
+		lines.push(`submissions (${submissions.length}):`);
+		for (const sub of submissions) {
+			const kind = sub.midRun === true ? "mid-run " : "";
+			const ret = sub.retention !== undefined ? ` (${sub.retention})` : "";
+			const chk =
+				sub.check === undefined
+					? ""
+					: ` check=${sanitizeBounded(sub.check.id, 64)}:${sub.check.status}${sub.check.value !== undefined ? `(${sub.check.metric ?? "value"}=${sub.check.value})` : ""}`;
+			lines.push(
+				...wrapViewerValue(
+					`  ${sub.id} `,
+					`${kind}${sub.member} run=${sub.run} commit=${sub.commit.slice(0, 12)}${ret}${chk}`,
+					columns,
+				),
+			);
+		}
+	}
+
 	if (collective.verdicts.length > 0) {
 		lines.push(`verdicts (${collective.verdicts.length}):`);
 		for (const verdict of collective.verdicts) {
