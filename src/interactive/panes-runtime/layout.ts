@@ -7,7 +7,13 @@ import { resolve } from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { DOCK_SLOTS, PARKING_TAB_LABEL } from "../../domains/panes/dock-controller.js";
-import { findOwnedTabByName, type MuxContract, type MuxPaneRecord, PANE_LAYOUTS } from "../../domains/panes/index.js";
+import {
+	findOwnedTabByName,
+	type MuxContract,
+	type MuxPaneKind,
+	type MuxPaneRecord,
+	PANE_LAYOUTS,
+} from "../../domains/panes/index.js";
 import type {
 	BoundFocusTarget,
 	BoundKeyboardTarget,
@@ -22,6 +28,7 @@ import type {
 	PanesInventoryPane,
 	PanesInventoryTab,
 	PanesOperations,
+	PanesOutputWaitResult,
 	PanesParkResult,
 	PanesRenameResult,
 	PanesResizeResult,
@@ -32,6 +39,11 @@ import type {
 } from "../../domains/panes/operations.js";
 
 const PANE_NAME_MAX_CHARS = 48;
+const DEFAULT_OUTPUT_WAIT_MS = 30_000;
+const MIN_OUTPUT_WAIT_MS = 100;
+const MAX_OUTPUT_WAIT_MS = 600_000;
+const DEFAULT_OUTPUT_WAIT_LINES = 200;
+const MAX_OUTPUT_WAIT_LINES = 400;
 /** Reserved targets, anchor names and singleton dock names that user-named panes or tabs cannot claim. */
 const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"self",
@@ -193,6 +205,77 @@ export async function checkOpenNames(
 	return await findNameCollision(mux, paneName);
 }
 
+function paneRecordKind(record: MuxPaneRecord): MuxPaneKind {
+	return record.kind ?? (record.purpose === "utility" ? "utility" : "view");
+}
+
+async function waitPaneOutput(
+	ctx: PanesLayoutOperationsContext,
+	request: Parameters<PanesOperations["waitOutput"]>[0],
+): Promise<PanesOutputWaitResult> {
+	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
+	const matchText = typeof request.match === "string" && request.match.length > 0 ? request.match : null;
+	const regexText = typeof request.regex === "string" && request.regex.length > 0 ? request.regex : null;
+	if (
+		(matchText !== null) === (regexText !== null) ||
+		(request.match !== undefined && matchText === null) ||
+		(request.regex !== undefined && regexText === null)
+	) {
+		return { status: "refused", reason: "provide exactly one of match or regex (non-empty)" };
+	}
+	const trimmed = request.target.trim();
+	const pane = matchExactPane(ctx.mux.list(), request.target);
+	if (!pane) {
+		const needle = trimmed.toLowerCase();
+		const exited = ctx.mux.exitedPanes().find((entry) => entry.name.toLowerCase() === needle);
+		if (exited) return { status: "gone", target: exited.name };
+		return { status: "not-found", target: trimmed };
+	}
+	const name = paneDisplayName(pane);
+	const kind = paneRecordKind(pane);
+	if (kind !== "command") {
+		return {
+			status: "refused",
+			reason: `pane '${name}' is a ${kind} pane; output wait applies only to command panes`,
+		};
+	}
+	const rawTimeout =
+		request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs) ? request.timeoutMs : DEFAULT_OUTPUT_WAIT_MS;
+	const timeoutMs = Math.min(MAX_OUTPUT_WAIT_MS, Math.max(MIN_OUTPUT_WAIT_MS, Math.floor(rawTimeout)));
+	const rawLines =
+		request.lines !== undefined && Number.isFinite(request.lines) ? request.lines : DEFAULT_OUTPUT_WAIT_LINES;
+	const lines = Math.min(MAX_OUTPUT_WAIT_LINES, Math.max(1, Math.floor(rawLines)));
+	const pattern = regexText ?? matchText;
+	if (pattern === null) return { status: "refused", reason: "provide exactly one of match or regex (non-empty)" };
+	const outcome = await ctx.mux.waitForPaneOutput(pane.ref.paneId, {
+		match: pattern,
+		...(regexText !== null ? { regex: true } : {}),
+		lines,
+		timeoutMs,
+		...(request.signal !== undefined ? { signal: request.signal } : {}),
+	});
+	switch (outcome.status) {
+		case "matched":
+			return {
+				status: "matched",
+				name,
+				matchedLine: outcome.matchedLine,
+				text: outcome.text,
+				truncated: outcome.truncated,
+			};
+		case "timed-out":
+			return { status: "timed-out", name };
+		case "cancelled":
+			return { status: "cancelled", name };
+		case "gone":
+			return { status: "gone", target: name };
+		case "invalid-pattern":
+			return { status: "refused", reason: outcome.reason };
+		case "failed":
+			return { status: "unavailable", reason: outcome.reason };
+	}
+}
+
 export function createPanesLayoutOperations(
 	ctx: PanesLayoutOperationsContext,
 ): Pick<
@@ -209,6 +292,7 @@ export function createPanesLayoutOperations(
 	| "park"
 	| "wake"
 	| "close"
+	| "waitOutput"
 > {
 	/** Resolve singleton dock controllers strictly by owned pane identity, never by user-supplied name. */
 	const isFilesControllerPane = (record: MuxPaneRecord): boolean => {
@@ -399,7 +483,7 @@ export function createPanesLayoutOperations(
 				const tab = parked ? "parked" : (tabNameById.get(record.ref.tabId) ?? "main");
 				panes.push({
 					name,
-					kind: record.kind ?? (record.purpose === "utility" ? "utility" : "view"),
+					kind: paneRecordKind(record),
 					tab,
 					visibility: parked ? "parked" : "visible",
 					status: "running",
@@ -675,5 +759,7 @@ export function createPanesLayoutOperations(
 				return { status: "not-found", target: trimmed };
 			});
 		},
+
+		waitOutput: (request) => waitPaneOutput(ctx, request),
 	};
 }

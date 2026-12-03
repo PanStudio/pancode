@@ -34,11 +34,16 @@ import type { SandboxAvailability } from "../../src/core/sandbox/types.js";
 import { telemetryHub } from "../../src/core/telemetry/hub.js";
 import { setToolEnvAutonomy, setToolEnvBoardFacts } from "../../src/core/tool-env-controls.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { UNTRUSTED_CONTENT_BANNER } from "../../src/core/untrusted-content.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import type { DispatchSnapshot } from "../../src/domains/dispatch/contract.js";
 import type { MuxContract } from "../../src/domains/panes/contract.js";
+import { createPaneRegistry } from "../../src/domains/panes/pane-registry.js";
 import { deliverPeerPrompt, PEER_INBOX_TOKEN, parsePeerPromptRequest } from "../../src/domains/panes/peer-inbox.js";
-import type { MuxPaneRecord } from "../../src/domains/panes/types.js";
+import { createTabLayoutOps, type MuxPaneOutputWaitOutcome } from "../../src/domains/panes/runtime/arrange.js";
+import type { MuxRuntimeContext } from "../../src/domains/panes/runtime/context.js";
+import type { MuxClient } from "../../src/domains/panes/socket-client.js";
+import { MuxError, type MuxPaneKind, type MuxPaneRecord } from "../../src/domains/panes/types.js";
 import {
 	paneCommandRunnerArgv,
 	paneRunSpecsDir,
@@ -67,18 +72,34 @@ interface RecordedOpenRequest {
 	onRefused?: (reason: string) => void;
 }
 
+interface RecordedWaitRequest {
+	paneId: string;
+	match: string;
+	regex?: boolean;
+	lines?: number;
+	timeoutMs: number;
+	signal?: AbortSignal;
+}
+
 function fakeMux(
 	available = true,
 	options: {
 		refuseReason?: string;
 		refuseNull?: boolean;
 		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
+		exited?: Array<{ name: string; kind: MuxPaneKind; tabName: string }>;
+		waitForPaneOutput?: (
+			paneId: string,
+			request: Omit<RecordedWaitRequest, "paneId">,
+		) => Promise<MuxPaneOutputWaitOutcome>;
 	} = {},
 ) {
 	const calls: string[] = [];
 	const openRequests: RecordedOpenRequest[] = [];
+	const waitRequests: RecordedWaitRequest[] = [];
 	const records: MuxPaneRecord[] = [];
 	const goneHandlers: Array<(record: MuxPaneRecord) => void> = [];
+	const exitedPanes = [...(options.exited ?? [])];
 	let next = 0;
 	const mux = {
 		available: () => available,
@@ -93,9 +114,17 @@ function fakeMux(
 		ownedTabs: () => [],
 		parkedTabNames: () => [],
 		parkedPaneIdsForTab: () => [],
-		exitedPanes: () => [],
+		exitedPanes: () => exitedPanes,
 		forgetExited: () => false,
 		liveSnapshot: async () => null,
+		async waitForPaneOutput(
+			paneId: string,
+			request: Omit<RecordedWaitRequest, "paneId">,
+		): Promise<MuxPaneOutputWaitOutcome> {
+			waitRequests.push({ paneId, ...request });
+			if (options.waitForPaneOutput) return await options.waitForPaneOutput(paneId, request);
+			return { status: "timed-out" };
+		},
 		async openUtilityPane(request: RecordedOpenRequest) {
 			openRequests.push(request);
 			if (options.refuseReason !== undefined) {
@@ -147,6 +176,7 @@ function fakeMux(
 		mux: mux as unknown as MuxContract,
 		calls,
 		openRequests,
+		waitRequests,
 		emitPaneGone(paneId: string) {
 			const record = records.find((entry) => entry.ref.paneId === paneId);
 			if (!record) return;
@@ -177,12 +207,19 @@ function fixture(
 		refuseReason?: string;
 		refuseNull?: boolean;
 		placement?: { share?: number; shareCapped?: boolean; stacked?: boolean };
+		exited?: Array<{ name: string; kind: MuxPaneKind; tabName: string }>;
+		waitForPaneOutput?: (
+			paneId: string,
+			request: Omit<RecordedWaitRequest, "paneId">,
+		) => Promise<MuxPaneOutputWaitOutcome>;
 	} = {},
 ) {
-	const { mux, calls, openRequests, emitPaneGone } = fakeMux(options.available ?? true, {
+	const { mux, calls, openRequests, waitRequests, emitPaneGone } = fakeMux(options.available ?? true, {
 		...(options.refuseReason !== undefined ? { refuseReason: options.refuseReason } : {}),
 		...(options.refuseNull !== undefined ? { refuseNull: options.refuseNull } : {}),
 		...(options.placement !== undefined ? { placement: options.placement } : {}),
+		...(options.exited !== undefined ? { exited: options.exited } : {}),
+		...(options.waitForPaneOutput !== undefined ? { waitForPaneOutput: options.waitForPaneOutput } : {}),
 	});
 	const panes = createPanesRuntime({
 		mux,
@@ -203,9 +240,13 @@ function fixture(
 		panes,
 		calls,
 		openRequests,
+		waitRequests,
 		emitPaneGone,
-		async call(args: Record<string, unknown>): Promise<ToolResult> {
-			const verdict = await registry.invoke({ tool: ToolNames.Panes, args });
+		async call(args: Record<string, unknown>, invokeOptions?: { signal?: AbortSignal }): Promise<ToolResult> {
+			const verdict = await registry.invoke(
+				{ tool: ToolNames.Panes, args },
+				invokeOptions?.signal ? { signal: invokeOptions.signal } : undefined,
+			);
 			if (verdict.kind !== "ok") throw new Error(`panes was not admitted: ${JSON.stringify(verdict)}`);
 			return verdict.result;
 		},
@@ -892,5 +933,261 @@ describe("command pane runner (S4.1)", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("command pane output wait (S4.2)", () => {
+	const bwrapAvailable: SandboxAvailability = {
+		available: true,
+		backend: "bwrap",
+		executable: "/usr/bin/bwrap",
+		reason: null,
+	};
+
+	it("waits with match or regex, masks env secrets in both matchedLine and body, and wraps with UNTRUSTED_CONTENT_BANNER", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-"));
+		const prevSecret = process.env.PANCODE_WAIT_TEST_API_KEY;
+		const secretValue = "sk-wait-test-secret-9988776655";
+		process.env.PANCODE_WAIT_TEST_API_KEY = secretValue;
+		try {
+			const f = fixture({
+				stateDir: () => stateDir,
+				sandboxAvailability: () => bwrapAvailable,
+				waitForPaneOutput: async (_paneId, req) => ({
+					status: "matched",
+					matchedLine: `listening on :3000 token=${secretValue}`,
+					text: `booting...\nlistening on :3000 token=${secretValue}\nready (${req.regex ? "regex" : "match"})`,
+					truncated: req.regex === true,
+				}),
+			});
+			const opened = await f.panes.open({ command: "node server.js", name: "server" });
+			strictEqual(opened.status, "opened");
+
+			const byMatch = await f.call({
+				action: "wait",
+				target: "server",
+				match: "listening",
+				lines: 50,
+				timeout_ms: 5_000,
+			});
+			const matchOut = output(byMatch);
+			ok(matchOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server matched ---\n`));
+			ok(matchOut.includes("matched: listening on :3000 token="));
+			strictEqual(matchOut.includes(secretValue), false, "secret must be masked in matchedLine and body");
+			deepStrictEqual(byMatch.kind === "ok" ? byMatch.details : null, {
+				action: "wait",
+				name: "server",
+				matched: true,
+				truncated: false,
+			});
+			deepStrictEqual(f.waitRequests[0], {
+				paneId: "p1",
+				match: "listening",
+				lines: 50,
+				timeoutMs: 5_000,
+			});
+
+			const byRegex = await f.call({
+				action: "wait",
+				target: "server",
+				regex: "listening on :\\d+",
+				timeout_ms: 999_999,
+				lines: 999,
+			});
+			const regexOut = output(byRegex);
+			ok(regexOut.startsWith(`${UNTRUSTED_CONTENT_BANNER}\n--- server matched, truncated ---\n`));
+			strictEqual(regexOut.includes(secretValue), false);
+			deepStrictEqual(f.waitRequests[1], {
+				paneId: "p1",
+				match: "listening on :\\d+",
+				regex: true,
+				lines: 400,
+				timeoutMs: 600_000,
+			});
+		} finally {
+			if (prevSecret === undefined) delete process.env.PANCODE_WAIT_TEST_API_KEY;
+			else process.env.PANCODE_WAIT_TEST_API_KEY = prevSecret;
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	it("handles timed-out, cancelled, exited/gone, invalid-pattern, and non-command view pane refusals", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-outcomes-"));
+		let nextOutcome: MuxPaneOutputWaitOutcome = { status: "timed-out" };
+		try {
+			let seenSignal: AbortSignal | undefined;
+			const f = fixture({
+				stateDir: () => stateDir,
+				sandboxAvailability: () => bwrapAvailable,
+				exited: [{ name: "done-job", kind: "command", tabName: "main" }],
+				waitForPaneOutput: async (_paneId, req) => {
+					seenSignal = req.signal;
+					return nextOutcome;
+				},
+			});
+			strictEqual((await f.panes.open({ command: "npm run dev", name: "dev" })).status, "opened");
+			strictEqual((await f.call({ action: "open", view: "shell", name: "notes" })).kind, "ok");
+
+			// Timed out
+			nextOutcome = { status: "timed-out" };
+			const timedOut = await f.call({ action: "wait", target: "dev", match: "ready" });
+			strictEqual(output(timedOut), "pane 'dev' did not match within the wait budget. Call action=wait again.");
+			deepStrictEqual(timedOut.kind === "ok" ? timedOut.details : null, {
+				action: "wait",
+				name: "dev",
+				matched: false,
+				timedOut: true,
+			});
+
+			// Cancelled (forwards AbortSignal)
+			const controller = new AbortController();
+			nextOutcome = { status: "cancelled" };
+			match(
+				errorMessage(await f.call({ action: "wait", target: "dev", match: "ready" }, { signal: controller.signal })),
+				/was cancelled/,
+			);
+			strictEqual(seenSignal, controller.signal);
+
+			// Exited / gone
+			match(
+				errorMessage(await f.call({ action: "wait", target: "DONE-JOB", match: "ready" })),
+				/pane 'done-job' has closed or exited/,
+			);
+
+			// Invalid regex pattern
+			nextOutcome = { status: "invalid-pattern", reason: "invalid regular expression" };
+			match(errorMessage(await f.call({ action: "wait", target: "dev", regex: "[" })), /invalid regular expression/);
+
+			// Non-command view pane refused
+			match(
+				errorMessage(await f.call({ action: "wait", target: "notes", match: "hi" })),
+				/pane 'notes' is a view pane; output wait applies only to command panes/,
+			);
+
+			// Both match and regex refused
+			match(
+				errorMessage(await f.call({ action: "wait", target: "dev", match: "a", regex: "b" })),
+				/provide exactly one of match or regex \(non-empty\)/,
+			);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	it("explains that action=wait on a command pane without match or regex requires match or regex", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "pancode-cmd-wait-req-"));
+		try {
+			const f = fixture({ stateDir: () => stateDir, sandboxAvailability: () => bwrapAvailable });
+			strictEqual((await f.panes.open({ command: "npm test", name: "tests" })).status, "opened");
+			strictEqual(
+				errorMessage(await f.call({ action: "wait", target: "tests" })),
+				"panes: waiting on command pane 'tests' requires match or regex",
+			);
+		} finally {
+			rmSync(stateDir, { recursive: true, force: true });
+		}
+	});
+
+	it("maps MuxError timeout, aborted, not_found, invalid_regex in createTabLayoutOps.waitForPaneOutput and rethrows transport errors", async () => {
+		const registry = createPaneRegistry();
+		registry.record({
+			ref: { paneId: "p1", tabId: "t1", workspaceId: "w1" },
+			purpose: "utility",
+			label: "srv",
+			name: "srv",
+			kind: "command",
+			openedAt: 1,
+		});
+		let nextResult: () => Promise<{
+			matchedLine: string | null;
+			read: { paneId: string; text: string; truncated: boolean };
+		}> = async () => ({ matchedLine: "ready", read: { paneId: "p1", text: "ready\n", truncated: false } });
+		const live = {
+			paneWaitForOutput: async () => await nextResult(),
+		} as unknown as MuxClient;
+		const rethrown: unknown[] = [];
+		const ctx = {
+			detection: {
+				socketPath: "/fixture.sock",
+				server: null,
+				self: { workspaceId: "w1", tabId: "t1", paneId: "self" },
+				reason: "ok",
+			},
+			log: () => undefined,
+			now: () => 0,
+			registry,
+			anchorPaneId: "self",
+			docks: null,
+			ownedTabs: new Map(),
+			exitedPanes: new Map(),
+			failedUtilityPanes: new Set(),
+			attempt: async <T>(_what: string, run: (client: MuxClient) => Promise<T>, fallback: T): Promise<T> => {
+				try {
+					return await run(live);
+				} catch (error) {
+					rethrown.push(error);
+					return fallback;
+				}
+			},
+			followMove: () => undefined,
+		} as unknown as MuxRuntimeContext;
+		const ops = createTabLayoutOps(ctx);
+
+		// Unowned pane -> gone immediately
+		deepStrictEqual(await ops.waitForPaneOutput("foreign", { match: "x", timeoutMs: 1_000 }), { status: "gone" });
+
+		// Matched
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), {
+			status: "matched",
+			matchedLine: "ready",
+			text: "ready\n",
+			truncated: false,
+		});
+
+		// Timeout (kind and wireCode)
+		nextResult = async () => {
+			throw new MuxError("timeout", "timed out");
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "timed-out" });
+		nextResult = async () => {
+			throw new MuxError("unknown", "timed out", { wireCode: "timeout" });
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "timed-out" });
+
+		// Aborted
+		nextResult = async () => {
+			throw new MuxError("aborted", "cancelled");
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "cancelled" });
+
+		// Not found -> gone
+		nextResult = async () => {
+			throw new MuxError("not_found", "pane missing");
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), { status: "gone" });
+
+		// Invalid regex
+		nextResult = async () => {
+			throw new MuxError("invalid_params", "bad regex", { wireCode: "invalid_regex" });
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "[", regex: true, timeoutMs: 1_000 }), {
+			status: "invalid-pattern",
+			reason: "invalid regular expression",
+		});
+
+		// None of the above should have rethrown to attempt
+		strictEqual(rethrown.length, 0);
+
+		// Transport error must rethrow to attempt so attempt degrades health and returns fallback
+		const transportErr = new MuxError("transport", "socket closed");
+		nextResult = async () => {
+			throw transportErr;
+		};
+		deepStrictEqual(await ops.waitForPaneOutput("p1", { match: "ready", timeoutMs: 1_000 }), {
+			status: "failed",
+			reason: "the pane host is not reachable",
+		});
+		strictEqual(rethrown.length, 1);
+		strictEqual(rethrown[0], transportErr);
 	});
 });

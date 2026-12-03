@@ -143,6 +143,12 @@ interface MuxPaneWaitRequest {
 	regex?: boolean;
 	lines?: number;
 	timeoutMs: number;
+	signal?: AbortSignal;
+}
+
+export interface MuxPaneWaitResult {
+	matchedLine: string | null;
+	read: MuxPaneRead;
 }
 
 interface MuxReportMetadataRequest {
@@ -249,7 +255,7 @@ export interface MuxClient {
 	 * Block until the pane's output matches, including output already there.
 	 * Rejects with a timeout when nothing matched inside `timeoutMs`.
 	 */
-	paneWaitForOutput(request: MuxPaneWaitRequest): Promise<MuxPaneRead>;
+	paneWaitForOutput(request: MuxPaneWaitRequest): Promise<MuxPaneWaitResult>;
 	workspaceList(): Promise<ReadonlyArray<MuxWorkspace>>;
 	workspaceCreate(request: MuxWorkspaceCreateRequest): Promise<{ workspace: MuxWorkspace; rootPane: MuxPane }>;
 	workspaceFocus(workspaceId: string): Promise<void>;
@@ -715,7 +721,7 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 			);
 			return readPaneRead(result.read, "pane.read");
 		},
-		async paneWaitForOutput(request: MuxPaneWaitRequest): Promise<MuxPaneRead> {
+		async paneWaitForOutput(request: MuxPaneWaitRequest): Promise<MuxPaneWaitResult> {
 			const result = await callObject(
 				"pane.wait_for_output",
 				params({
@@ -729,8 +735,12 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 				// The server holds the request open for the whole wait, so the local
 				// budget has to outlast it or every long wait reads as a dead socket.
 				request.timeoutMs + requestTimeoutMs,
+				request.signal,
 			);
-			return readPaneRead(result.read, "pane.wait_for_output");
+			return {
+				matchedLine: optionalString(result, "matched_line"),
+				read: readPaneRead(result.read, "pane.wait_for_output"),
+			};
 		},
 		async workspaceList(): Promise<ReadonlyArray<MuxWorkspace>> {
 			const result = await callObject("workspace.list", {});

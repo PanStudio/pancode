@@ -366,6 +366,15 @@ export type PanesWaitResult =
 	| { status: "not-found"; target: string }
 	| { status: "unavailable"; reason: string };
 
+export type PanesOutputWaitResult =
+	| { status: "matched"; name: string; matchedLine: string | null; text: string; truncated: boolean }
+	| { status: "timed-out"; name: string }
+	| { status: "cancelled"; name: string }
+	| { status: "gone"; target: string }
+	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
+	| { status: "unavailable"; reason: string };
+
 export type PanesCloseResult =
 	| { status: "closed"; closed: number; labels: ReadonlyArray<string>; kind?: "pane" | "tab"; keptForeign?: boolean }
 	| { status: "not-found"; target: string }
@@ -478,6 +487,15 @@ export interface PanesOperations {
 		signal?: AbortSignal;
 	}): Promise<PanesSendResult>;
 	wait(target: string, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<PanesWaitResult>;
+	/** Wait server-side until a command pane's output matches a substring or regex. */
+	waitOutput(request: {
+		target: string;
+		match?: string;
+		regex?: string;
+		lines?: number;
+		timeoutMs?: number;
+		signal?: AbortSignal;
+	}): Promise<PanesOutputWaitResult>;
 	/**
 	 * The files pane as one operator verb. `toggle` is the keybinding's single
 	 * tap: it opens or reveals the pane and moves the keyboard in, or parks it

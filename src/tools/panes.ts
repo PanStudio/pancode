@@ -15,7 +15,7 @@ import {
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { consumeBoundKeyboardAdmission, createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";
-import type { RegistryDeps } from "./registry/contract.js";
+import type { RegistryDeps, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
@@ -77,6 +77,56 @@ function shareCapNote(
 		return `${prefix} (capped to keep PanCode at least 60 columns)`;
 	}
 	return placement.stacked ? `${prefix} (stacked under the dock)` : prefix;
+}
+
+async function handleWaitCommandOutput(
+	deps: PanesToolDeps,
+	target: string,
+	args: Record<string, unknown>,
+	options: ToolInvokeOptions | undefined,
+): Promise<ToolResult> {
+	if (args.match !== undefined && typeof args.match !== "string") {
+		return { kind: "error", message: "panes: match must be text" };
+	}
+	if (args.regex !== undefined && typeof args.regex !== "string") {
+		return { kind: "error", message: "panes: regex must be text" };
+	}
+	const waited = await deps.panes.waitOutput({
+		target,
+		...(typeof args.match === "string" ? { match: args.match } : {}),
+		...(typeof args.regex === "string" ? { regex: args.regex } : {}),
+		...(typeof args.lines === "number" ? { lines: args.lines } : {}),
+		...(typeof args.timeout_ms === "number" ? { timeoutMs: args.timeout_ms } : {}),
+		...(options?.signal ? { signal: options.signal } : {}),
+	});
+	if (waited.status === "matched") {
+		const secrets = await bashSecretValues(options?.shellSandbox?.env.secretNames);
+		const text = maskCommandOutput(waited.text, secrets);
+		const matchedLine = waited.matchedLine !== null ? maskCommandOutput(waited.matchedLine, secrets) : null;
+		const output = `${UNTRUSTED_CONTENT_BANNER}\n--- ${waited.name} matched${waited.truncated ? ", truncated" : ""} ---\n${matchedLine !== null ? `matched: ${matchedLine}\n` : ""}${text}`;
+		return {
+			kind: "ok",
+			output,
+			details: { action: "wait", name: waited.name, matched: true, truncated: waited.truncated },
+		};
+	}
+	if (waited.status === "timed-out") {
+		return {
+			kind: "ok",
+			output: `pane '${waited.name}' did not match within the wait budget. Call action=wait again.`,
+			details: { action: "wait", name: waited.name, matched: false, timedOut: true },
+		};
+	}
+	if (waited.status === "cancelled") {
+		return { kind: "error", message: `panes: the wait on '${waited.name}' was cancelled` };
+	}
+	if (waited.status === "gone") {
+		return { kind: "error", message: `panes: pane '${waited.target}' has closed or exited` };
+	}
+	if (waited.status === "not-found") {
+		return { kind: "error", message: `panes: no pane matches '${waited.target}'` };
+	}
+	return { kind: "error", message: `panes: ${waited.reason}` };
 }
 
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
@@ -388,6 +438,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 			}
 			if (action === "wait") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=wait requires target" };
+				if (args.match !== undefined || args.regex !== undefined) {
+					return await handleWaitCommandOutput(deps, target, args, options);
+				}
 				const result = await deps.panes.wait(target, {
 					...(typeof args.timeout_ms === "number" ? { timeoutMs: args.timeout_ms } : {}),
 					...(options?.signal ? { signal: options.signal } : {}),
@@ -412,6 +465,20 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					};
 				}
 				if (result.status === "gone") return { kind: "error", message: `panes: ${result.target} has closed` };
+				if (result.status === "not-found") {
+					const inv = await deps.panes.inventory();
+					const lower = target.toLowerCase();
+					const cmdPane = inv.panes.find((pane) => pane.kind === "command" && pane.name.toLowerCase() === lower);
+					if (cmdPane !== undefined) {
+						return {
+							kind: "error",
+							message:
+								cmdPane.status === "exited"
+									? `panes: pane '${cmdPane.name}' has closed or exited`
+									: `panes: waiting on command pane '${cmdPane.name}' requires match or regex`,
+						};
+					}
+				}
 				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
 			}
 			if (action === "read") {
