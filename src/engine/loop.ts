@@ -670,15 +670,10 @@ async function failTruncatedToolCalls(
 	return { messages, terminate: false };
 }
 
-const HELD_AFTER_FAILED_MUTATION = "held: an earlier change in this response failed";
-
 function bashCommandMutates(command: unknown): boolean {
-	if (typeof command !== "string" || command.trim().length === 0) return false;
-	if (shellCommandOnlyReads(command)) return false;
+	if (typeof command !== "string" || command.trim().length === 0 || shellCommandOnlyReads(command)) return false;
 	const verdict = shellCommandVerdict(command, false);
-	if (verdict === "inspection") return false;
-	if (verdict === "check") return checkCommandShape(command, false) !== "pure";
-	return true;
+	return verdict !== "inspection" && (verdict !== "check" || checkCommandShape(command, false) !== "pure");
 }
 
 /**
@@ -753,14 +748,14 @@ async function executeSequentially(
 		const mutating = mutatingFlags[index] === true;
 		let done: FinalizedToolCall;
 		if (priorMutationFailed && mutating && !signal.aborted) {
-			done = { toolCall, result: errorResult(HELD_AFTER_FAILED_MUTATION), isError: true };
+			done = { toolCall, result: errorResult("held: an earlier change in this response failed"), isError: true };
 		} else {
 			const preparation = await prepareToolCall(context, message, toolCall, config, signal);
 			done =
 				preparation.kind === "immediate"
 					? { toolCall, result: preparation.result, isError: preparation.isError }
 					: await executePrepared(preparation, signal, toolUpdates(toolCall, emit));
-			if (done.isError && mutating && (preparation.kind !== "immediate" || preparation.blockedByHook !== true)) {
+			if (done.isError && mutating && !(preparation.kind === "immediate" && preparation.blockedByHook)) {
 				priorMutationFailed = true;
 			}
 		}

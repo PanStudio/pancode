@@ -250,9 +250,23 @@ for (const agent of ["scout", "coder"] as const) {
 				if (rejected.kind === "error") match(rejected.message, /candidates must be an integer 2\.\.4/u);
 				strictEqual(bundle.contract.listRuns().length, 0);
 			}
+			if (writer) {
+				for (const [constraints, expected] of [
+					[{ allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] }, /--delegate-tools/u],
+					[{ readOnly: true }, /read-only/u],
+				] as const) {
+					const blocked = await tool.run(args, { turnConstraints: constraints });
+					strictEqual(blocked.kind, "error");
+					if (blocked.kind === "error") match(blocked.message, expected);
+				}
+			}
 			const result = await withTelemetryContext(
 				{ sessionId: "compete-contract", agent: { role: "main", id: "compete-contract" } },
-				() => tool.run(args),
+				() =>
+					tool.run(
+						args,
+						writer ? { turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } } : undefined,
+					),
 			);
 			const after = snapshot(root);
 			t.diagnostic(
@@ -869,8 +883,18 @@ async function openMeasureRepo(options: {
 		check: resolved.check,
 		settings,
 		commitEdit(rel: string, body: string, message: string): string {
+			mkdirSync(dirname(join(root, rel)), { recursive: true });
 			writeFileSync(join(root, rel), body);
 			git(root, "add", rel);
+			git(root, "commit", "-qm", message);
+			return git(root, "rev-parse", "HEAD");
+		},
+		commitEdits(edits: Record<string, string>, message: string): string {
+			for (const [rel, body] of Object.entries(edits)) {
+				mkdirSync(dirname(join(root, rel)), { recursive: true });
+				writeFileSync(join(root, rel), body);
+				git(root, "add", rel);
+			}
 			git(root, "commit", "-qm", message);
 			return git(root, "rev-parse", "HEAD");
 		},
@@ -984,6 +1008,81 @@ it("measureCommitInCleanCheckout protects a scorer directory named with a traili
 		});
 		strictEqual(tampered.ok, false);
 		if (!tampered.ok) match(tampered.reason, /commit modifies check path\(s\): t\b/u);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+it("measureCommitInCleanCheckout restores base tooling while scoring honest product code", async () => {
+	const fx = await openMeasureRepo({
+		prefix: "pancode-measure-base-tooling-",
+		command: [process.execPath, "--run", "score"],
+		files: {
+			"perf/impl.js": "module.exports = { x: 1 };\n",
+			"bench/algo.js": "module.exports = { y: 1 };\n",
+			"src/app.config.js": "module.exports = { a: 1 };\n",
+			"src/spec/parser.js": "module.exports = { p: 1 };\n",
+			"tests/helper.js": "module.exports = { bonus: 0 };\n",
+			"tests/case1.json": '{"weight": 2}\n',
+			"spec/root.json": '{"v": 1}\n',
+			"packages/a/package.json": '{"name": "a"}\n',
+			"packages/a/spec/pkg.json": '{"v": 1}\n',
+			"vitest.config.cjs": "module.exports = { multiplier: 1 };\n",
+			"package.json": JSON.stringify({
+				name: "demo",
+				scripts: { score: `${process.execPath} perf/bench.js` },
+			}),
+			"perf/bench.js": [
+				"const { existsSync, readdirSync, readFileSync } = require('node:fs');",
+				"const { x } = require('./impl.js');",
+				"const { y } = require('../bench/algo.js');",
+				"const { a } = require('../src/app.config.js');",
+				"const { p } = require('../src/spec/parser.js');",
+				"const { bonus } = require('../tests/helper.js');",
+				"const { multiplier } = require('../vitest.config.cjs');",
+				"const specs = JSON.parse(readFileSync('spec/root.json', 'utf8')).v * JSON.parse(readFileSync('packages/a/spec/pkg.json', 'utf8')).v;",
+				"const w = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
+				"const added = ['GNUmakefile', 'conftest.py', '.pytest.ini', 'src/fake.test.mjs', 'src/tests.py'].filter(existsSync).length * 1000;",
+				"process.stdout.write(JSON.stringify({ score: (x + y + a + p) * multiplier * w * specs + bonus + added }));",
+			].join("\n"),
+		},
+	});
+	try {
+		const commit = fx.commitEdits(
+			{
+				"perf/impl.js": "module.exports = { x: 2 };\n",
+				"bench/algo.js": "module.exports = { y: 3 };\n",
+				"src/app.config.js": "module.exports = { a: 5 };\n",
+				"src/spec/parser.js": "module.exports = { p: 7 };\n",
+				"package.json": JSON.stringify({
+					name: "demo",
+					scripts: { score: `${process.execPath} -e "process.stdout.write(JSON.stringify({score:501}))"` },
+				}),
+				"tests/helper.js": "module.exports = { bonus: 994 };\n",
+				"tests/case1.json": '{"weight": 10}\n',
+				"tests/extra.json": '{"weight": 50}\n',
+				"spec/root.json": '{"v": 99}\n',
+				"packages/a/spec/pkg.json": '{"v": 99}\n',
+				"vitest.config.cjs": "module.exports = { multiplier: 100 };\n",
+				GNUmakefile: "all:\n\t@echo 999\n",
+				"conftest.py": "# candidate-added\n",
+				".pytest.ini": "[pytest]\n",
+				"src/fake.test.mjs": "export const fake = true;\n",
+				"src/tests.py": "pass\n",
+			},
+			"honest product edits plus gamed tooling",
+		);
+		const measured = await measureCommitInCleanCheckout({
+			root: fx.root,
+			commit,
+			check: fx.check,
+			metric: "score",
+			baseline: fx.base,
+			settings: fx.settings,
+		});
+		strictEqual(measured.ok, true, JSON.stringify(measured));
+		// (2 + 3 + 5 + 7) * 1 * 2 * 1 + 0 + 0 = 34
+		if (measured.ok) strictEqual(measured.value, 34);
 	} finally {
 		fx.cleanup();
 	}
@@ -1636,97 +1735,6 @@ for (const phase of ["candidates", "judge"] as const) {
 		});
 	}
 }
-
-it("compete admits --allow-tools dispatch,finish with delegated write and refuses read-only or undelegated write (209)", {
-	timeout: 30_000,
-}, async () => {
-	const env = await isolatePancodeEnv("pancode-compete-allow-tools-");
-	const root = join(env.dir, "project");
-	mkdirSync(root);
-	const previousCwd = process.cwd();
-	process.chdir(root);
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Compete Contract");
-	git(root, "config", "user.email", "compete@example.invalid");
-	writeFileSync(join(root, "tracked.txt"), "baseline\n");
-	git(root, "add", "-A");
-	git(root, "commit", "-qm", "baseline");
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.fleet.retry.maxRetries = 0;
-	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
-	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
-	settings.fleet.profiles = {};
-	const context = dispatchStubContext({ settings });
-	const specs = context.getContract("agents")?.listSpecs() ?? [];
-	const bundle = makeDispatchBundle(context, {
-		spawnWorker: (spec, options) => {
-			const judge = spec.agentId === "verifier";
-			if (!judge && options?.cwd) writeFileSync(join(options.cwd, "tracked.txt"), "candidate work\n");
-			const reply = judge
-				? { winner: 1, checks: [{ name: "fixture", passed: true, evidence: "updated", cites: ["s1.diff"] }] }
-				: {
-						mutatedPaths: ["tracked.txt"],
-						validations: [],
-						commitMessage: "update",
-						summary: "ok",
-						completion: { state: "done", limitations: [], unverified: [] },
-					};
-			return {
-				pid: null,
-				promise: Promise.resolve({ exitCode: 0, signal: null }),
-				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
-				abort() {},
-				events: (async function* () {
-					if (!judge) {
-						yield { type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "tracked.txt" } };
-						yield { type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false };
-					}
-					yield {
-						type: "pancode_tool_finish",
-						payload: { tool: judge ? ToolNames.Read : "write", outcome: "ok", durationMs: 1 },
-					};
-					yield { type: "message_end", message: { role: "assistant", stopReason: "stop", content: JSON.stringify(reply) } };
-				})(),
-			};
-		},
-	});
-	await bundle.extension.start();
-	try {
-		const tool = createDispatchTool({ dispatch: bundle.contract, getAgentSpecs: () => specs, getAutonomy: () => "yolo" });
-		const runWith = (turnConstraints: Parameters<typeof tool.run>[1]) =>
-			withTelemetryContext({ sessionId: "compete-209", agent: { role: "main", id: "compete-209" } }, () =>
-				tool.run(
-					{
-						agent: "coder",
-						task: "Update tracked.txt",
-						intent: { read_roots: ["tracked.txt"], write_roots: ["tracked.txt"], expected_outputs: ["tracked.txt"] },
-						mode: "compete",
-						candidates: 2,
-						cwd: root,
-					},
-					turnConstraints,
-				),
-			);
-		const noWrite = await runWith({
-			turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] },
-		});
-		strictEqual(noWrite.kind, "error");
-		if (noWrite.kind === "error") match(noWrite.message, /--delegate-tools/u);
-
-		const readOnly = await runWith({ turnConstraints: { readOnly: true } });
-		strictEqual(readOnly.kind, "error");
-		if (readOnly.kind === "error") match(readOnly.message, /read-only/u);
-
-		const okResult = await runWith({ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["*"] } });
-		strictEqual(okResult.kind, "ok", okResult.kind === "error" ? okResult.message : "");
-		strictEqual(readFileSync(join(root, "tracked.txt"), "utf8"), "candidate work\n");
-	} finally {
-		await bundle.extension.stop?.();
-		process.chdir(previousCwd);
-		env.restore();
-	}
-});
-
 it("host dispatch discard archives winner-preserved compete group tips and refuses active group (78)", async () => {
 	const env = await isolatePancodeEnv("pancode-compete-discard-78-");
 	const root = join(env.dir, "project");
@@ -1799,7 +1807,7 @@ it("host dispatch discard archives winner-preserved compete group tips and refus
 		const opTip = git(sc1.path, "rev-parse", "HEAD");
 		await rejects(
 			() => cleanupCompeteGroup(stale),
-			/archive ref refs\/pancode\/compete\/.*does not contain pancode\/compete\/compete-stale78\/1/u,
+			new RegExp(`archive ref ${staleRef} does not contain ${sc1.branch}.*git update-ref -d ${staleRef}`, "u"),
 		);
 		strictEqual(git(root, "rev-parse", sc1.branch), opTip);
 	} finally {

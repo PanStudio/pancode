@@ -41,6 +41,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	let subscribeHeldBoard = attempt.subscribeHeldBoard;
 	const {
 		abort,
+		abortSubmit,
 		admitLedgerPost,
 		closeRunJournal,
 		endpoint,
@@ -298,9 +299,13 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		ledgerSeat: attempt.ledgerSeat,
 		abort: () => {
 			attempt.callsAtAbort ??= [...inFlightCalls.values()];
+			abortSubmit();
 			abort();
 		},
-		kill: abort,
+		kill: () => {
+			abortSubmit();
+			abort();
+		},
 		...(steer ? { steer } : {}),
 		...(resolvePermission ? { resolvePermission } : {}),
 		...(holdPermission ? { holdPermission } : {}),

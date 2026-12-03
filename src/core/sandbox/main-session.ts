@@ -1400,7 +1400,8 @@ function planMainSandboxLaunch(
 		policy.readOnly !== true && physicalPolicy.sandboxCache !== undefined
 			? mainSandboxNpmUserConfig(physicalPolicy.sandboxCache, aliased, homedir(), physicalPolicy)
 			: undefined;
-	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, npmUserConfig, corepackHome);
+	const ownReadOnly = [npmUserConfig, corepackHome].filter((entry): entry is string => entry !== undefined);
+	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, ownReadOnly);
 	if (homeReads instanceof Error) return { kind: "refused", message: `sandbox: ${homeReads.message}` };
 	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
 	// run writes only its own fresh scratch directory, which no editor opens.
@@ -1421,10 +1422,7 @@ function planMainSandboxLaunch(
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
 					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
-					revealReadOnly: [
-						...(npmUserConfig !== undefined ? [npmUserConfig] : []),
-						...(corepackHome !== undefined ? [corepackHome] : []),
-					],
+					revealReadOnly: ownReadOnly,
 				})
 			: null;
 	const base: SandboxInvocationSpec = {
@@ -1493,22 +1491,17 @@ function mainHomeReadPlan(
 	physicalPolicy: MainSandboxPolicy,
 	cwd: string,
 	backend: SandboxBackend,
-	npmUserConfig: string | undefined,
-	corepackHome?: string,
+	ownReadOnly: ReadonlyArray<string>,
 ): HomeReadPlan | Error | undefined {
 	if (policy.homeReads === undefined) return undefined;
 	const workspace = policy.secretRoots.workspace;
 	const readGitDirs = policy.readOnly === true ? (mainSandboxGitLayout(workspace)?.mountDirs ?? []) : [];
-	const ownFiles = [
-		...(npmUserConfig !== undefined ? [npmUserConfig] : []),
-		...(corepackHome !== undefined ? [corepackHome] : []),
-	];
 	return planHomeReads({
 		list: policy.homeReads,
 		backend,
 		admitted: [
 			...new Set(
-				[workspace, ...readGitDirs, ...ownFiles]
+				[workspace, ...readGitDirs, ...ownReadOnly]
 					.map(physicalSandboxPath)
 					.concat(
 						physicalPolicy.writableRoots,

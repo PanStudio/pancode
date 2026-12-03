@@ -262,20 +262,16 @@ export function hostCorepackHome(writableRoots: ReadonlyArray<string>, cwd: stri
 	if (!path.isAbsolute(candidate)) return undefined;
 	let resolved: string;
 	try {
-		const stat = statSync(candidate, { throwIfNoEntry: false });
-		if (!stat?.isDirectory()) return undefined;
+		if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return undefined;
 		resolved = realpathSync(candidate);
 	} catch {
 		return undefined;
 	}
 	if (resolved === path.parse(resolved).root) return undefined;
 	const home = physicalSandboxPath(homedir());
-	const physCwd = physicalSandboxPath(cwd);
-	const roots = writableRoots.map(physicalSandboxPath);
+	const roots = [cwd, ...writableRoots].map(physicalSandboxPath);
 	if (
 		isSameOrDescendant(home, resolved) ||
-		isSameOrDescendant(physCwd, resolved) ||
-		isSameOrDescendant(resolved, physCwd) ||
 		roots.some((root) => isSameOrDescendant(root, resolved) || isSameOrDescendant(resolved, root))
 	) {
 		return undefined;
@@ -473,20 +469,18 @@ export function composeWorkerSandboxInvocation(
 		maskedPaths,
 		outer !== undefined,
 	);
+	const physCwd = physicalSandboxPath(cwd);
+	const readableRoots = policy.readableRoots.map(physicalSandboxPath);
+	const gitWritablePaths = policy.gitWritablePaths.map(physicalSandboxPath);
 	const masks = [...maskedPaths, ...sockets.masks];
 	const aliased =
 		availability.backend === "bwrap"
-			? withMountAliases(masks, undefined, [
-					physicalSandboxPath(cwd),
-					...policy.readableRoots.map(physicalSandboxPath),
-					...writableRoots,
-					...policy.gitWritablePaths.map(physicalSandboxPath),
-				])
+			? withMountAliases(masks, undefined, [physCwd, ...readableRoots, ...writableRoots, ...gitWritablePaths])
 			: masks;
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
 	const corepackHome =
-		!policy.network && !egressBridge ? hostCorepackHome([...writableRoots, ...policy.gitWritablePaths], cwd) : undefined;
+		!policy.network && !egressBridge ? hostCorepackHome([...writableRoots, ...gitWritablePaths], physCwd) : undefined;
 	const homeReads =
 		policy.homeReads === undefined
 			? undefined
@@ -495,13 +489,13 @@ export function composeWorkerSandboxInvocation(
 					backend: availability.backend,
 					admitted: [
 						...new Set([
-							...policy.readableRoots.map(physicalSandboxPath),
+							...readableRoots,
 							...writableRoots,
-							...policy.gitWritablePaths.map(physicalSandboxPath),
+							...gitWritablePaths,
 							...(corepackHome !== undefined ? [corepackHome] : []),
 						]),
 					],
-					cwd: physicalSandboxPath(cwd),
+					cwd: physCwd,
 				});
 	if (homeReads instanceof Error) throw new Error(`sandbox: ${homeReads.message}`);
 	const helper = egressBridge ? egressSetupHelper() : null;
@@ -520,11 +514,11 @@ export function composeWorkerSandboxInvocation(
 			: null;
 	const spec: SandboxInvocationSpec = {
 		command,
-		cwd: physicalSandboxPath(cwd),
+		cwd: physCwd,
 		writableRoots,
 		readOnlyPaths: [...policy.readOnlyPaths.map(physicalSandboxPath), ...protectedStartup.readOnlyPaths],
-		gitWritablePaths: policy.gitWritablePaths.map(physicalSandboxPath),
-		readableRoots: policy.readableRoots.map(physicalSandboxPath),
+		gitWritablePaths,
+		readableRoots,
 		network: policy.network,
 		maskedPaths: [
 			...aliased,

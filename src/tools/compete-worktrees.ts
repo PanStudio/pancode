@@ -798,8 +798,11 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 
 	for (const branch of exactGroupBranches(ownership.root, ownership.group)) {
 		const parsed = parseCompeteBranch(branch);
-		const tag = parsed !== null ? competeCandidateTag(parsed.index, parsed.member) : (branch.split("/").at(-1) ?? "");
-		const ref = workspaceCheckpointRef("compete", `${ownership.group}:${tag}`);
+		if (parsed === null) continue;
+		const ref = workspaceCheckpointRef(
+			"compete",
+			`${ownership.group}:${competeCandidateTag(parsed.index, parsed.member)}`,
+		);
 		const tip = `refs/heads/${branch}^{commit}`;
 		let archived = false;
 		try {
@@ -812,7 +815,9 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 			try {
 				git(ownership.root, ["merge-base", "--is-ancestor", tip, ref]);
 			} catch {
-				throw new Error(`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch}`);
+				throw new Error(
+					`archive ref ${ref} does not contain ${branch}; refusing to delete ${branch} (inspect ${branch}, then run \`git update-ref -d ${ref}\` to re-archive and retry)`,
+				);
 			}
 		}
 		git(ownership.root, ["branch", "-D", branch]);

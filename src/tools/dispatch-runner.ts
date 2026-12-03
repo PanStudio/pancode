@@ -415,15 +415,13 @@ function worktreeConstraintRefusal(
 	snapshot: DispatchExecutionSnapshot | undefined,
 	constraints: ToolInvokeOptions["turnConstraints"],
 ): string | null {
-	if (
-		constraints === undefined ||
-		(snapshot?.kind !== "apply-winner" &&
-			snapshot?.kind !== "land" &&
-			snapshot?.kind !== "discard" &&
-			!(snapshot?.kind === "dispatch" && snapshot.mode === "compete"))
-	) {
-		return null;
-	}
+	const kind = snapshot?.kind;
+	const applies =
+		kind === "apply-winner" ||
+		kind === "land" ||
+		kind === "discard" ||
+		(kind === "dispatch" && snapshot?.mode === "compete");
+	if (constraints === undefined || !applies) return null;
 	if (constraints.readOnly === true) {
 		return "dispatch: compete/worktree application cannot run under a read-only ceiling";
 	}
