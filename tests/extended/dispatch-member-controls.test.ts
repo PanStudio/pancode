@@ -142,7 +142,15 @@ describe("dispatch member controls", () => {
 	beforeEach(async () => {
 		scratch = await isolatePancodeEnv("pancode-member-controls-");
 	});
-	afterEach(() => scratch.restore());
+	let shutdown: (() => Promise<void>) | undefined;
+	afterEach(async () => {
+		try {
+			await shutdown?.();
+		} finally {
+			shutdown = undefined;
+			scratch.restore();
+		}
+	});
 	async function fixture(
 		maxRetries = 0,
 		onSpawn?: (worker: ReturnType<typeof controlledWorker>, count: number, spec: WorkerSpec) => void,
@@ -153,7 +161,6 @@ describe("dispatch member controls", () => {
 		settings.fleet.retry.maxRetries = maxRetries;
 		tune?.(settings);
 		const workers: ReturnType<typeof controlledWorker>[] = [];
-		const spawned = deferred<void>();
 		const { concurrency } = settings.fleet;
 		const ctx = dispatchStubContext({
 			settings,
@@ -165,7 +172,6 @@ describe("dispatch member controls", () => {
 				const worker = controlledWorker();
 				workers.push(worker);
 				onSpawn?.(worker, workers.length, spec);
-				if (workers.length === 3) spawned.resolve();
 				return worker.worker;
 			},
 		});
@@ -174,6 +180,12 @@ describe("dispatch member controls", () => {
 		ok(resolveWorkerPermission, "real dispatch must expose worker permission control");
 		const stop = bundle.extension.stop;
 		ok(stop, "real dispatch must expose lifecycle shutdown");
+		const stopWorkers = async () => {
+			shutdown = undefined;
+			for (const worker of workers) worker.finish();
+			await stop.call(bundle.extension);
+		};
+		shutdown = stopWorkers;
 		const request: DispatchRequest = {
 			agentId: "scout",
 			executionRole: "explorer",
@@ -182,137 +194,152 @@ describe("dispatch member controls", () => {
 			requestOrigin: "internal",
 			resultContractOverride: { kind: "provenance-report" },
 		};
+		function onScheduled(callback: () => void) {
+			ctx.bus.subscribe("run.progressed", ({ event }) => {
+				if (isProgressEvent(event) && event.type === "retry_scheduled") callback();
+			});
+		}
+		function retryStarted() {
+			const started = deferred<string>();
+			ctx.bus.subscribe("run.progressed", ({ event }) => {
+				if (!isProgressEvent(event) || event.type !== "attempt_start") return;
+				ok(typeof event.runId === "string", "attempt_start must identify its attempt");
+				started.resolve(event.runId);
+			});
+			return started.promise;
+		}
+		function reserveMembers(...members: string[]) {
+			const resolution = bundle.contract.preview?.(request);
+			const reservations = bundle.contract.reservations;
+			ok(resolution);
+			ok(reservations);
+			const { ownerId } = reservations.prepare({
+				topology: "parallel",
+				tasks: members.map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			return {
+				ownerId,
+				release: () => reservations.release(ownerId),
+				launch: (memberId: string, overrides: Partial<DispatchRequest> = {}) =>
+					bundle.contract.dispatch({ ...request, lineage, ...overrides, reservation: { ownerId, memberId } }),
+			};
+		}
 		return {
 			...bundle,
+			reserveMembers,
 			contract: { ...bundle.contract, resolveWorkerPermission },
 			workers,
 			ctx,
-			spawned,
 			request,
-			async stop() {
-				for (const worker of workers) worker.finish();
-				await stop.call(bundle.extension);
-			},
+			onScheduled,
+			retryStarted,
+			aborts: () => workers.map((worker) => worker.aborts()),
+			stop: stopWorkers,
 		};
 	}
 	const lineage = { parentRunId: "fleet-root", rootRunId: "fleet-root", attempt: 0, depth: 1 };
 
 	it("addresses three simultaneous members exactly and refuses their ambiguous fleet root", async () => {
 		const f = await fixture();
-		try {
-			const handles = [];
-			for (let i = 0; i < 3; i += 1) handles.push(await f.contract.dispatch({ ...f.request, lineage }));
-			for (const operation of [
-				() => f.contract.steer("fleet-root", "ambiguous"),
-				() => f.contract.resolveWorkerPermission("fleet-root", "p", "approve"),
-				() => f.contract.abort("fleet-root"),
-			])
-				throws(operation, /multiple fleet members/u);
-			for (const [index, handle] of handles.entries()) {
-				f.contract.steer(handle.runId, `guide-${index}`);
-				f.contract.resolveWorkerPermission(handle.runId, `permission-${index}`, "approve");
-			}
-			for (const [index, worker] of f.workers.entries()) {
-				const messages = worker.messages as Array<{ type: string; text?: string; requestId?: string }>;
-				deepStrictEqual(
-					messages.filter((message) => message.type === "steer").map((message) => message.text),
-					[`guide-${index}`],
-				);
-				deepStrictEqual(
-					messages.filter((message) => message.type === "permission_decision").map((message) => message.requestId),
-					[`permission-${index}`],
-				);
-			}
-			const second = handles[1];
-			ok(second);
-			f.contract.abort(second.runId);
+		const handles = [];
+		for (let i = 0; i < 3; i += 1) handles.push(await f.contract.dispatch({ ...f.request, lineage }));
+		for (const operation of [
+			() => f.contract.steer("fleet-root", "ambiguous"),
+			() => f.contract.resolveWorkerPermission("fleet-root", "p", "approve"),
+			() => f.contract.abort("fleet-root"),
+		])
+			throws(operation, /multiple fleet members/u);
+		for (const [index, handle] of handles.entries()) {
+			f.contract.steer(handle.runId, `guide-${index}`);
+			f.contract.resolveWorkerPermission(handle.runId, `permission-${index}`, "approve");
+		}
+		for (const [index, worker] of f.workers.entries()) {
+			const messages = worker.messages as Array<{ type: string; text?: string; requestId?: string }>;
 			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[0, 1, 0],
-			);
-			throws(() => f.contract.steer(second.runId, "too late"), /aborting|not active/u);
-			throws(() => f.contract.resolveWorkerPermission(second.runId, "late", "approve"), /aborting|not active/u);
-			f.workers[0]?.finish();
-			f.workers[2]?.finish();
-			const receipts = await Promise.all(handles.map((handle) => handle.finalPromise));
-			deepStrictEqual(
-				receipts.map((receipt) => receipt.outcome),
-				["succeeded", "canceled", "succeeded"],
+				messages.filter((message) => message.type === "steer").map((message) => message.text),
+				[`guide-${index}`],
 			);
 			deepStrictEqual(
-				receipts.map((receipt) => receipt.runId),
-				handles.map((handle) => handle.runId),
+				messages.filter((message) => message.type === "permission_decision").map((message) => message.requestId),
+				[`permission-${index}`],
 			);
-			for (const receipt of receipts) {
-				const envelope = f.contract.getRun(receipt.runId);
-				ok(envelope);
-			}
-		} finally {
-			await f.stop();
+		}
+		const second = handles[1];
+		ok(second);
+		f.contract.abort(second.runId);
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[0, 1, 0],
+		);
+		throws(() => f.contract.steer(second.runId, "too late"), /aborting|not active/u);
+		throws(() => f.contract.resolveWorkerPermission(second.runId, "late", "approve"), /aborting|not active/u);
+		f.workers[0]?.finish();
+		f.workers[2]?.finish();
+		const receipts = await Promise.all(handles.map((handle) => handle.finalPromise));
+		deepStrictEqual(
+			receipts.map((receipt) => receipt.outcome),
+			["succeeded", "canceled", "succeeded"],
+		);
+		deepStrictEqual(
+			receipts.map((receipt) => receipt.runId),
+			handles.map((handle) => handle.runId),
+		);
+		for (const receipt of receipts) {
+			const envelope = f.contract.getRun(receipt.runId);
+			ok(envelope);
 		}
 	});
 
 	it("a terminal member does not forward controls to a live sibling or its higher attempt", async () => {
 		const f = await fixture();
-		try {
-			const first = await f.contract.dispatch({ ...f.request, lineage });
-			const second = await f.contract.dispatch({ ...f.request, lineage });
-			f.workers[1]?.finish();
-			await second.finalPromise;
-			const retry = await f.contract.dispatch({
-				...f.request,
-				lineage: { ...lineage, parentRunId: second.runId, attempt: 1 },
-			});
-			f.contract.steer(first.runId, "first only");
-			f.contract.resolveWorkerPermission(first.runId, "first", "deny");
-			f.contract.abort(first.runId);
-			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[1, 0, 0],
-			);
-			await first.finalPromise;
-			throws(() => f.contract.steer(first.runId, "stale"), /not active/u);
-			throws(() => f.contract.resolveWorkerPermission(first.runId, "stale", "deny"), /not active/u);
-			f.contract.abort(first.runId);
-			strictEqual(f.workers[2]?.aborts(), 0);
-			f.contract.steer(second.runId, "own continuation");
-			f.contract.resolveWorkerPermission(retry.runId, "retry", "approve");
-			f.contract.abort(second.runId);
-			strictEqual(f.workers[2]?.aborts(), 1);
-			strictEqual((await retry.finalPromise).outcome, "canceled");
-			const messages = f.workers[2]?.messages as Array<{ type: string; text?: string }>;
-			deepStrictEqual(
-				messages.filter((message) => message.type === "steer").map((message) => message.text),
-				["own continuation"],
-			);
-		} finally {
-			await f.stop();
-		}
+		const first = await f.contract.dispatch({ ...f.request, lineage });
+		const second = await f.contract.dispatch({ ...f.request, lineage });
+		f.workers[1]?.finish();
+		await second.finalPromise;
+		const retry = await f.contract.dispatch({
+			...f.request,
+			lineage: { ...lineage, parentRunId: second.runId, attempt: 1 },
+		});
+		f.contract.steer(first.runId, "first only");
+		f.contract.resolveWorkerPermission(first.runId, "first", "deny");
+		f.contract.abort(first.runId);
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[1, 0, 0],
+		);
+		await first.finalPromise;
+		throws(() => f.contract.steer(first.runId, "stale"), /not active/u);
+		throws(() => f.contract.resolveWorkerPermission(first.runId, "stale", "deny"), /not active/u);
+		f.contract.abort(first.runId);
+		strictEqual(f.workers[2]?.aborts(), 0);
+		f.contract.steer(second.runId, "own continuation");
+		f.contract.resolveWorkerPermission(retry.runId, "retry", "approve");
+		f.contract.abort(second.runId);
+		strictEqual(f.workers[2]?.aborts(), 1);
+		strictEqual((await retry.finalPromise).outcome, "canceled");
+		const messages = f.workers[2]?.messages as Array<{ type: string; text?: string }>;
+		deepStrictEqual(
+			messages.filter((message) => message.type === "steer").map((message) => message.text),
+			["own continuation"],
+		);
 	});
 
 	it("assignment IDs still cancel a scheduled retry without changing its immutable failed receipt", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(1);
 		const scheduled = deferred<void>();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (!isProgressEvent(event.event)) return;
-			if (event.event.type === "retry_scheduled") scheduled.resolve();
-		});
-		try {
-			const handle = await f.contract.dispatch(f.request);
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			await scheduled.promise;
-			strictEqual(timers.callbacks.size, 1);
-			throws(() => f.contract.steer(handle.runId, "queued"), /not active/u);
-			f.contract.abort(handle.runId);
-			strictEqual(timers.callbacks.size, 0);
-			const receipt = await handle.finalPromise;
-			strictEqual(receipt.outcome, "failed");
-			strictEqual(f.contract.assignments?.get(handle.runId)?.status, "canceled");
-			strictEqual(f.workers.length, 1);
-		} finally {
-			await f.stop();
-		}
+		f.onScheduled(() => scheduled.resolve());
+		const handle = await f.contract.dispatch(f.request);
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await scheduled.promise;
+		strictEqual(timers.callbacks.size, 1);
+		throws(() => f.contract.steer(handle.runId, "queued"), /not active/u);
+		f.contract.abort(handle.runId);
+		strictEqual(timers.callbacks.size, 0);
+		const receipt = await handle.finalPromise;
+		strictEqual(receipt.outcome, "failed");
+		strictEqual(f.contract.assignments?.get(handle.runId)?.status, "canceled");
+		strictEqual(f.workers.length, 1);
 	});
 
 	it("a scheduled retry holds its attempt on the collective: the launch takes it, and a canceled one ends retry-suppressed", async (context) => {
@@ -327,13 +354,8 @@ describe("dispatch member controls", () => {
 			foldLedger(readLedgerSource("retry-ledger").entries).collectives.find((c) => c.id === peers.collective)?.attempts ??
 			[];
 		let scheduled = deferred<void>();
-		const retryStarted = deferred<string>();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (!isProgressEvent(event.event)) return;
-			if (event.event.type === "retry_scheduled") scheduled.resolve();
-			if (event.event.type === "attempt_start" && typeof event.event.runId === "string")
-				retryStarted.resolve(event.event.runId);
-		});
+		const retryStarted = f.retryStarted();
+		f.onScheduled(() => scheduled.resolve());
 		try {
 			const handle = await f.contract.dispatch({
 				...f.request,
@@ -349,7 +371,7 @@ describe("dispatch member controls", () => {
 
 			scheduled = deferred<void>();
 			timers.runNext();
-			const retryId = await retryStarted.promise;
+			const retryId = await retryStarted;
 			strictEqual(attempts().length, 2, "the launch takes the held attempt instead of assigning another");
 			strictEqual(attempts()[1]?.run, retryId);
 			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
@@ -404,288 +426,200 @@ describe("dispatch member controls", () => {
 		const timers = holdRetries(context);
 		const f = await fixture(1);
 		const scheduled = deferred<void>();
-		const retryStarted = deferred<string>();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (!isProgressEvent(event.event)) return;
-			if (event.event.type === "retry_scheduled") scheduled.resolve();
-			if (event.event.type === "attempt_start") {
-				ok(typeof event.event.runId === "string", "attempt_start must identify its attempt");
-				retryStarted.resolve(event.event.runId);
-			}
-		});
-		try {
-			const first = await f.contract.dispatch(f.request);
-			const second = await f.contract.dispatch(f.request);
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			await scheduled.promise;
-			timers.runNext();
-			const retryId = await retryStarted.promise;
-			f.contract.steer(first.runId, "retry guidance");
-			f.contract.resolveWorkerPermission(first.runId, "retry permission", "deny");
-			f.contract.abort(first.runId);
-			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[0, 0, 1],
-			);
-			f.workers[1]?.finish();
-			const [canceled, succeeded] = await Promise.all([first.finalPromise, second.finalPromise]);
-			strictEqual(canceled.runId, retryId);
-			for (const id of [first.runId, second.runId, retryId]) {
-				const record = readVerifiedRun(pancodeStateDir(), id);
-				ok(record, `attempt ${id} must have a verified sealed run journal`);
-			}
-			strictEqual(canceled.outcome, "canceled");
-			strictEqual(succeeded.outcome, "succeeded");
-			strictEqual(f.contract.assignments?.getStored(retryId)?.assignmentId, first.runId);
-		} finally {
-			await f.stop();
+		const retryStarted = f.retryStarted();
+		f.onScheduled(() => scheduled.resolve());
+		const first = await f.contract.dispatch(f.request);
+		const second = await f.contract.dispatch(f.request);
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await scheduled.promise;
+		timers.runNext();
+		const retryId = await retryStarted;
+		f.contract.steer(first.runId, "retry guidance");
+		f.contract.resolveWorkerPermission(first.runId, "retry permission", "deny");
+		f.contract.abort(first.runId);
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[0, 0, 1],
+		);
+		f.workers[1]?.finish();
+		const [canceled, succeeded] = await Promise.all([first.finalPromise, second.finalPromise]);
+		strictEqual(canceled.runId, retryId);
+		for (const id of [first.runId, second.runId, retryId]) {
+			const record = readVerifiedRun(pancodeStateDir(), id);
+			ok(record, `attempt ${id} must have a verified sealed run journal`);
 		}
+		strictEqual(canceled.outcome, "canceled");
+		strictEqual(succeeded.outcome, "succeeded");
+		strictEqual(f.contract.assignments?.getStored(retryId)?.assignmentId, first.runId);
 	});
 	it("canceling a reserved fleet member preserves its sibling's scheduled retry and receipt", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(1);
-		const retryStarted = deferred<string>();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (!isProgressEvent(event.event)) return;
-			if (event.event.type === "attempt_start") {
-				ok(typeof event.event.runId === "string", "attempt_start must identify its attempt");
-				retryStarted.resolve(event.event.runId);
-			}
-		});
-		try {
-			const resolution = f.contract.preview?.(f.request);
-			ok(resolution);
-			const reservations = f.contract.reservations;
-			ok(reservations);
-			const reservation = reservations.prepare({
-				topology: "parallel",
-				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
-			});
-			const first = await f.contract.dispatch({
-				...f.request,
-				lineage,
-				reservation: { ownerId: reservation.ownerId, memberId: "first" },
-			});
-			const second = await f.contract.dispatch({
-				...f.request,
-				lineage,
-				reservation: { ownerId: reservation.ownerId, memberId: "second" },
-			});
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			const firstReceipt = await first.finalPromise;
-			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			const secondReceipt = await second.finalPromise;
-			strictEqual(timers.callbacks.size, 2);
-			f.contract.abort(first.runId);
-			strictEqual(timers.callbacks.size, 1);
-			deepStrictEqual(
-				f.contract.snapshot().retrying.map((run) => run.runId),
-				[second.runId],
-			);
-			strictEqual(firstReceipt.outcome, "failed");
-			strictEqual(secondReceipt.outcome, "failed");
-			timers.runNext();
-			const retryId = await retryStarted.promise;
-			throws(() => f.contract.steer(first.runId, "stale sibling"), /not active/u);
-			f.contract.steer(second.runId, "own retry");
-			f.contract.abort(retryId);
-			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[0, 0, 1],
-			);
-		} finally {
-			await f.stop();
-		}
+		const retryStarted = f.retryStarted();
+		const reservation = f.reserveMembers("first", "second");
+		const first = await reservation.launch("first");
+		const second = await reservation.launch("second");
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		const firstReceipt = await first.finalPromise;
+		f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		const secondReceipt = await second.finalPromise;
+		strictEqual(timers.callbacks.size, 2);
+		f.contract.abort(first.runId);
+		strictEqual(timers.callbacks.size, 1);
+		deepStrictEqual(
+			f.contract.snapshot().retrying.map((run) => run.runId),
+			[second.runId],
+		);
+		strictEqual(firstReceipt.outcome, "failed");
+		strictEqual(secondReceipt.outcome, "failed");
+		timers.runNext();
+		const retryId = await retryStarted;
+		throws(() => f.contract.steer(first.runId, "stale sibling"), /not active/u);
+		f.contract.steer(second.runId, "own retry");
+		f.contract.abort(retryId);
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[0, 0, 1],
+		);
 	});
 	it("parallel fleet members each hold a lease and a reservation member of their own", async () => {
 		const f = await fixture();
-		try {
-			const resolution = f.contract.preview?.(f.request);
-			ok(resolution);
-			const reservation = f.contract.reservations?.prepare({
-				topology: "parallel",
-				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
-			});
-			ok(reservation);
-			const member = (memberId: string) =>
-				f.contract.dispatch({ ...f.request, lineage, reservation: { ownerId: reservation.ownerId, memberId } });
-			const first = await member("first");
-			const second = await member("second");
-			deepStrictEqual(
-				storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
-				[
-					[first.runId, "first"],
-					[second.runId, "second"],
-				],
-			);
-			strictEqual(capacityLeaseUsage().global, 2);
-			deepStrictEqual(
-				getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
-				["consumed", "consumed"],
-			);
-			const secondLease = storedLeases()[1]?.leaseId;
-			f.workers[0]?.finish();
-			await first.finalPromise;
-			await f.contract.assignments?.flushWrites?.();
-			deepStrictEqual(
-				storedLeases().map((lease) => lease.leaseId),
-				[secondLease],
-				"a settled member releases its own lease, never its running sibling's",
-			);
-		} finally {
-			await f.stop();
-		}
+		const reservation = f.reserveMembers("first", "second");
+		const first = await reservation.launch("first");
+		const second = await reservation.launch("second");
+		deepStrictEqual(
+			storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
+			[
+				[first.runId, "first"],
+				[second.runId, "second"],
+			],
+		);
+		strictEqual(capacityLeaseUsage().global, 2);
+		deepStrictEqual(
+			getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
+			["consumed", "consumed"],
+		);
+		const secondLease = storedLeases()[1]?.leaseId;
+		f.workers[0]?.finish();
+		await first.finalPromise;
+		await f.contract.assignments?.flushWrites?.();
+		deepStrictEqual(
+			storedLeases().map((lease) => lease.leaseId),
+			[secondLease],
+			"a settled member releases its own lease, never its running sibling's",
+		);
 	});
 
 	it("a fleet's next step admitted before the last step's release lands keeps its own lease through a heartbeat", async (context) => {
 		const beat = captureCapacityHeartbeat(context);
 		const f = await fixture();
-		try {
-			const build = await f.contract.dispatch({ ...f.request, lineage });
-			const buildLease = storedLeases()[0]?.leaseId;
-			f.workers[0]?.finish();
-			await build.finalPromise;
-			// The build's durable release is still in flight when the review is admitted.
-			const review = await f.contract.dispatch({ ...f.request, lineage });
-			await f.contract.assignments?.flushWrites?.();
-			const [reviewLease] = storedLeases();
-			strictEqual(reviewLease?.assignmentId, review.runId);
-			ok(reviewLease.leaseId !== buildLease);
-			beat();
-			f.workers[1]?.finish();
-			strictEqual((await review.finalPromise).outcome, "succeeded", "the review is never stopped as capacity lost");
-		} finally {
-			await f.stop();
-		}
+		const build = await f.contract.dispatch({ ...f.request, lineage });
+		const buildLease = storedLeases()[0]?.leaseId;
+		f.workers[0]?.finish();
+		await build.finalPromise;
+		// The build's durable release is still in flight when the review is admitted.
+		const review = await f.contract.dispatch({ ...f.request, lineage });
+		await f.contract.assignments?.flushWrites?.();
+		const [reviewLease] = storedLeases();
+		strictEqual(reviewLease?.assignmentId, review.runId);
+		ok(reviewLease.leaseId !== buildLease);
+		beat();
+		f.workers[1]?.finish();
+		strictEqual((await review.finalPromise).outcome, "succeeded", "the review is never stopped as capacity lost");
 	});
 
 	it("a member's retry after backoff renews the member's lease instead of taking a second slot", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(1);
-		const retryStarted = deferred<string>();
+		const retryStarted = f.retryStarted();
 		const completed = new Map<string, ReturnType<typeof deferred<void>>>();
 		const completion = (runId: string) => {
 			const entry = completed.get(runId) ?? deferred<void>();
 			completed.set(runId, entry);
 			return entry;
 		};
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (isProgressEvent(event.event) && event.event.type === "attempt_start" && typeof event.event.runId === "string")
-				retryStarted.resolve(event.event.runId);
-		});
 		f.ctx.bus.subscribe("run.completed", (event) => completion(event.runId).resolve());
-		try {
-			const first = await f.contract.dispatch({ ...f.request, lineage });
-			const [held] = storedLeases();
-			strictEqual(held?.assignmentId, first.runId);
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			const failed = await first.finalPromise;
-			strictEqual(failed.outcome, "failed");
-			deepStrictEqual(storedLeases(), [held], "the member keeps its slot through the backoff");
-			timers.runNext();
-			const retryId = await retryStarted.promise;
-			deepStrictEqual(
-				storedLeases().map((lease) => [lease.leaseId, lease.assignmentId]),
-				[[held.leaseId, first.runId]],
-			);
-			strictEqual(capacityLeaseUsage().global, 1);
-			f.workers[1]?.finish();
-			await completion(retryId).promise;
-			await f.contract.assignments?.flushWrites?.();
-			strictEqual(capacityLeaseUsage().global, 0);
-		} finally {
-			await f.stop();
-		}
+		const first = await f.contract.dispatch({ ...f.request, lineage });
+		const [held] = storedLeases();
+		strictEqual(held?.assignmentId, first.runId);
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		const failed = await first.finalPromise;
+		strictEqual(failed.outcome, "failed");
+		deepStrictEqual(storedLeases(), [held], "the member keeps its slot through the backoff");
+		timers.runNext();
+		const retryId = await retryStarted;
+		deepStrictEqual(
+			storedLeases().map((lease) => [lease.leaseId, lease.assignmentId]),
+			[[held.leaseId, first.runId]],
+		);
+		strictEqual(capacityLeaseUsage().global, 1);
+		f.workers[1]?.finish();
+		await completion(retryId).promise;
+		await f.contract.assignments?.flushWrites?.();
+		strictEqual(capacityLeaseUsage().global, 0);
 	});
 
 	it("aborting a fleet member in retry backoff or ending its chain releases its capacity lease", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(1);
-		try {
-			const resolution = f.contract.preview?.(f.request);
-			const reservations = f.contract.reservations;
-			ok(resolution);
-			ok(reservations);
-			const reservation = reservations.prepare({
-				topology: "parallel",
-				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
-			});
-			const first = await f.contract.dispatch({
-				...f.request,
-				lineage,
-				reservation: { ownerId: reservation.ownerId, memberId: "first" },
-			});
-			const second = await f.contract.dispatch({
-				...f.request,
-				lineage,
-				reservation: { ownerId: reservation.ownerId, memberId: "second" },
-			});
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			await first.finalPromise;
-			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			await second.finalPromise;
-			strictEqual(timers.callbacks.size, 2);
-			strictEqual(capacityLeaseUsage().global, 2);
+		const reservation = f.reserveMembers("first", "second");
+		const first = await reservation.launch("first");
+		const second = await reservation.launch("second");
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await first.finalPromise;
+		f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await second.finalPromise;
+		strictEqual(timers.callbacks.size, 2);
+		strictEqual(capacityLeaseUsage().global, 2);
 
-			// Aborting a fleet member while its retry waits in backoff releases only its lease.
-			f.contract.abort(first.runId);
-			await f.contract.assignments?.flushWrites?.();
-			deepStrictEqual(
-				storedLeases().map((lease) => lease.assignmentId),
-				[second.runId],
-				"aborting first in backoff releases its lease while second keeps its own",
-			);
-			strictEqual(capacityLeaseUsage().global, 1);
+		// Aborting a fleet member while its retry waits in backoff releases only its lease.
+		f.contract.abort(first.runId);
+		await f.contract.assignments?.flushWrites?.();
+		deepStrictEqual(
+			storedLeases().map((lease) => lease.assignmentId),
+			[second.runId],
+			"aborting first in backoff releases its lease while second keeps its own",
+		);
+		strictEqual(capacityLeaseUsage().global, 1);
 
-			// Releasing the plan reservation while second's retry waits ends its chain; when the timer fires, its lease frees.
-			reservations.release(reservation.ownerId);
-			timers.runNext();
-			await f.contract.assignments?.flushWrites?.();
-			deepStrictEqual(storedLeases(), [], "ended retry chain releases its lease when its timer fires");
-			strictEqual(capacityLeaseUsage().global, 0);
-		} finally {
-			await f.stop();
-		}
+		// Releasing the plan reservation while second's retry waits ends its chain; when the timer fires, its lease frees.
+		reservation.release();
+		timers.runNext();
+		await f.contract.assignments?.flushWrites?.();
+		deepStrictEqual(storedLeases(), [], "ended retry chain releases its lease when its timer fires");
+		strictEqual(capacityLeaseUsage().global, 0);
 	});
 
 	it("a member whose first launch fails releases its own lease", async () => {
 		const f = await fixture(0, (_worker, count) => {
 			if (count === 1) throw new Error("fixture spawn refused");
 		});
-		try {
-			await rejects(f.contract.dispatch({ ...f.request, lineage }), /fixture spawn refused/u);
-			strictEqual(capacityLeaseUsage().global, 0);
-		} finally {
-			await f.stop();
-		}
+		await rejects(f.contract.dispatch({ ...f.request, lineage }), /fixture spawn refused/u);
+		strictEqual(capacityLeaseUsage().global, 0);
 	});
 
 	it("aborting a fleet member that waits for capacity cancels its own admission request", async () => {
 		const f = await fixture(0, undefined, (settings) => {
 			settings.fleet.concurrency = 1;
 		});
-		try {
-			await f.contract.dispatch({ ...f.request, lineage });
-			let settled = false;
-			const queued = f.contract.dispatch({ ...f.request, lineage, runIdHint: "queued-member" });
-			const outcome = queued.then(
-				() => "admitted",
-				(error: unknown) => error,
-			);
-			void outcome.finally(() => {
-				settled = true;
-			});
-			// The sibling holds the only slot, so the member cannot be admitted; abort until it reaches the queue.
-			while (!settled) {
-				f.contract.abort("queued-member");
-				await setImmediate();
-			}
-			ok((await outcome) instanceof AdmissionCanceledError);
-			strictEqual(capacityLeaseUsage().global, 1);
-			strictEqual(f.workers.length, 1, "the canceled member never launched");
-		} finally {
-			await f.stop();
+		await f.contract.dispatch({ ...f.request, lineage });
+		let settled = false;
+		const queued = f.contract.dispatch({ ...f.request, lineage, runIdHint: "queued-member" });
+		const outcome = queued.then(
+			() => "admitted",
+			(error: unknown) => error,
+		);
+		void outcome.finally(() => {
+			settled = true;
+		});
+		// The sibling holds the only slot, so the member cannot be admitted; abort until it reaches the queue.
+		while (!settled) {
+			f.contract.abort("queued-member");
+			await setImmediate();
 		}
+		ok((await outcome) instanceof AdmissionCanceledError);
+		strictEqual(capacityLeaseUsage().global, 1);
+		strictEqual(f.workers.length, 1, "the canceled member never launched");
 	});
 
 	it("withheld merge card keeps a fleet member's lease while a sibling fleet member is queued for capacity", async () => {
@@ -769,23 +703,19 @@ describe("dispatch member controls", () => {
 	it("a lost member lease stops that member alone", async (context) => {
 		const beat = captureCapacityHeartbeat(context);
 		const f = await fixture();
-		try {
-			const first = await f.contract.dispatch({ ...f.request, lineage });
-			await f.contract.dispatch({ ...f.request, lineage });
-			const lost = storedLeases().find((lease) => lease.assignmentId === first.runId);
-			ok(lost);
-			releaseCapacityLease(lost.leaseId);
-			beat();
-			const receipt = await first.finalPromise;
-			strictEqual(receipt.outcome, "canceled");
-			match(receipt.outcomeDetail ?? "", /capacity lost/u);
-			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[1, 0],
-			);
-		} finally {
-			await f.stop();
-		}
+		const first = await f.contract.dispatch({ ...f.request, lineage });
+		await f.contract.dispatch({ ...f.request, lineage });
+		const lost = storedLeases().find((lease) => lease.assignmentId === first.runId);
+		ok(lost);
+		releaseCapacityLease(lost.leaseId);
+		beat();
+		const receipt = await first.finalPromise;
+		strictEqual(receipt.outcome, "canceled");
+		match(receipt.outcomeDetail ?? "", /capacity lost/u);
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[1, 0],
+		);
 	});
 	it("cancellation during retry startup reaches the handle that arrives afterward", async (context) => {
 		const timers = holdRetries(context);
@@ -794,27 +724,21 @@ describe("dispatch member controls", () => {
 			if (count === 3) abort();
 		});
 		const scheduled = deferred<void>();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (isProgressEvent(event.event) && event.event.type === "retry_scheduled") scheduled.resolve();
-		});
-		try {
-			const first = await f.contract.dispatch(f.request);
-			const second = await f.contract.dispatch(f.request);
-			abort = () => f.contract.abort(first.runId);
-			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-			await scheduled.promise;
-			timers.runNext();
-			const receipt = await first.finalPromise;
-			strictEqual(receipt.outcome, "canceled");
-			deepStrictEqual(
-				f.workers.map((worker) => worker.aborts()),
-				[0, 0, 1],
-			);
-			f.workers[1]?.finish();
-			strictEqual((await second.finalPromise).outcome, "succeeded");
-		} finally {
-			await f.stop();
-		}
+		f.onScheduled(() => scheduled.resolve());
+		const first = await f.contract.dispatch(f.request);
+		const second = await f.contract.dispatch(f.request);
+		abort = () => f.contract.abort(first.runId);
+		f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+		await scheduled.promise;
+		timers.runNext();
+		const receipt = await first.finalPromise;
+		strictEqual(receipt.outcome, "canceled");
+		deepStrictEqual(
+			f.workers.map((worker) => worker.aborts()),
+			[0, 0, 1],
+		);
+		f.workers[1]?.finish();
+		strictEqual((await second.finalPromise).outcome, "succeeded");
 	});
 
 	for (const channel of ["missing", "closed"] as const) {
@@ -824,73 +748,52 @@ describe("dispatch member controls", () => {
 				if (channel === "missing") delete worker.worker.send;
 				else worker.worker.send = () => false;
 			});
-			try {
-				const first = await f.contract.dispatch({ ...f.request, lineage });
-				const second = await f.contract.dispatch({ ...f.request, lineage });
-				throws(() => f.contract.steer(second.runId, "guidance"), /no input channel|no longer accepts input/u);
-				throws(
-					() => f.contract.resolveWorkerPermission(second.runId, "permission", "approve"),
-					/no input channel|no longer accepts input/u,
-				);
-				strictEqual(f.workers[0]?.messages.length, 0);
-				f.contract.abort(second.runId, { cause: "timeout", detail: "explicit member deadline" });
-				const receipt = await second.finalPromise;
-				// A deadline is a bound, not an operator action (DESIGN 4.5, M8).
-				strictEqual(receipt.outcome, "timed_out");
-				match(receipt.outcomeDetail ?? "", /explicit member deadline/u);
-				match(receipt.outcomeDetail ?? "", /worker process signal: SIGTERM/u);
-				strictEqual(f.workers[0]?.aborts(), 0);
-				f.workers[0]?.finish();
-				await first.finalPromise;
-				throws(() => f.contract.steer("unknown-run", "missing"), /not active/u);
-				throws(() => f.contract.resolveWorkerPermission("unknown-run", "p", "deny"), /not active/u);
-			} finally {
-				await f.stop();
-			}
+			const first = await f.contract.dispatch({ ...f.request, lineage });
+			const second = await f.contract.dispatch({ ...f.request, lineage });
+			throws(() => f.contract.steer(second.runId, "guidance"), /no input channel|no longer accepts input/u);
+			throws(
+				() => f.contract.resolveWorkerPermission(second.runId, "permission", "approve"),
+				/no input channel|no longer accepts input/u,
+			);
+			strictEqual(f.workers[0]?.messages.length, 0);
+			f.contract.abort(second.runId, { cause: "timeout", detail: "explicit member deadline" });
+			const receipt = await second.finalPromise;
+			// A deadline is a bound, not an operator action (DESIGN 4.5, M8).
+			strictEqual(receipt.outcome, "timed_out");
+			match(receipt.outcomeDetail ?? "", /explicit member deadline/u);
+			match(receipt.outcomeDetail ?? "", /worker process signal: SIGTERM/u);
+			strictEqual(f.workers[0]?.aborts(), 0);
+			f.workers[0]?.finish();
+			await first.finalPromise;
+			throws(() => f.contract.steer("unknown-run", "missing"), /not active/u);
+			throws(() => f.contract.resolveWorkerPermission("unknown-run", "p", "deny"), /not active/u);
 		});
 	}
 
 	for (const parentKnown of [false, true]) {
 		it(`independent repair members reject stale controls with ${parentKnown ? "a known different member" : "the fleet root"} as parent`, async () => {
 			const f = await fixture();
-			try {
-				const resolution = f.contract.preview?.(f.request);
-				const reservations = f.contract.reservations;
-				ok(resolution);
-				ok(reservations);
-				const reservation = reservations.prepare({
-					topology: "parallel",
-					tasks: ["repair-a", "repair-b"].map((memberId) => ({ memberId, wave: 0, resolution })),
-				});
-				const a = await f.contract.dispatch({
-					...f.request,
-					lineage: { ...lineage, attempt: 1 },
-					reservation: { ownerId: reservation.ownerId, memberId: "repair-a" },
-				});
-				const b = await f.contract.dispatch({
-					...f.request,
-					lineage: { ...lineage, parentRunId: parentKnown ? a.runId : lineage.parentRunId, attempt: parentKnown ? 2 : 1 },
-					reservation: { ownerId: reservation.ownerId, memberId: "repair-b" },
-				});
-				f.contract.steer(b.runId, "exact B");
-				f.workers[0]?.finish();
-				const aReceipt = await a.finalPromise;
-				throws(() => f.contract.steer(a.runId, "stale A"), /not active/u);
-				throws(() => f.contract.resolveWorkerPermission(a.runId, "stale A", "approve"), /not active/u);
-				f.contract.abort(a.runId);
-				deepStrictEqual(
-					f.workers.map((w) => w.aborts()),
-					[0, 0],
-				);
-				f.workers[1]?.finish();
-				const bReceipt = await b.finalPromise;
-				deepStrictEqual([aReceipt.outcome, bReceipt.outcome], ["succeeded", "succeeded"]);
-				for (const receipt of [aReceipt, bReceipt]) {
-					const envelope = f.contract.getRun(receipt.runId);
-					ok(envelope);
-				}
-			} finally {
-				await f.stop();
+			const reservation = f.reserveMembers("repair-a", "repair-b");
+			const a = await reservation.launch("repair-a", { lineage: { ...lineage, attempt: 1 } });
+			const b = await reservation.launch("repair-b", {
+				lineage: { ...lineage, parentRunId: parentKnown ? a.runId : lineage.parentRunId, attempt: parentKnown ? 2 : 1 },
+			});
+			f.contract.steer(b.runId, "exact B");
+			f.workers[0]?.finish();
+			const aReceipt = await a.finalPromise;
+			throws(() => f.contract.steer(a.runId, "stale A"), /not active/u);
+			throws(() => f.contract.resolveWorkerPermission(a.runId, "stale A", "approve"), /not active/u);
+			f.contract.abort(a.runId);
+			deepStrictEqual(
+				f.workers.map((w) => w.aborts()),
+				[0, 0],
+			);
+			f.workers[1]?.finish();
+			const bReceipt = await b.finalPromise;
+			deepStrictEqual([aReceipt.outcome, bReceipt.outcome], ["succeeded", "succeeded"]);
+			for (const receipt of [aReceipt, bReceipt]) {
+				const envelope = f.contract.getRun(receipt.runId);
+				ok(envelope);
 			}
 		});
 	}
@@ -899,105 +802,63 @@ describe("dispatch member controls", () => {
 		const f = await fixture(0, undefined, (settings) => {
 			settings.fleet.concurrency = 2;
 		});
-		try {
-			const resolution = f.contract.preview?.(f.request);
-			const reservations = f.contract.reservations;
-			ok(resolution);
-			ok(reservations);
-			const reservation = reservations.prepare({
-				topology: "parallel",
-				tasks: ["repair-a", "repair-b"].map((memberId) => ({ memberId, wave: 0, resolution })),
-			});
-			const repairReq = (memberId: string): DispatchRequest => ({
-				...f.request,
-				lineage: { ...lineage, attempt: 1 },
-				reservation: { ownerId: reservation.ownerId, memberId },
-				assignmentDeadlineAt: Date.now() + 500,
-			});
-			const a = await f.contract.dispatch(repairReq("repair-a"));
-			const b = await f.contract.dispatch(repairReq("repair-b"));
-			deepStrictEqual(
-				storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
-				[
-					[a.runId, "repair-a"],
-					[b.runId, "repair-b"],
-				],
-			);
-			strictEqual(capacityLeaseUsage().global, 2);
-			deepStrictEqual(
-				getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
-				["consumed", "consumed"],
-			);
-			f.workers[0]?.finish();
-			f.workers[1]?.finish();
-			await Promise.all([a.finalPromise, b.finalPromise]);
-			await f.contract.assignments?.flushWrites?.();
-			strictEqual(capacityLeaseUsage().global, 0);
-		} finally {
-			await f.stop();
-		}
+		const reservation = f.reserveMembers("repair-a", "repair-b");
+		const repair = (memberId: string) =>
+			reservation.launch(memberId, { lineage: { ...lineage, attempt: 1 }, assignmentDeadlineAt: Date.now() + 500 });
+		const a = await repair("repair-a");
+		const b = await repair("repair-b");
+		deepStrictEqual(
+			storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
+			[
+				[a.runId, "repair-a"],
+				[b.runId, "repair-b"],
+			],
+		);
+		strictEqual(capacityLeaseUsage().global, 2);
+		deepStrictEqual(
+			getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
+			["consumed", "consumed"],
+		);
+		f.workers[0]?.finish();
+		f.workers[1]?.finish();
+		await Promise.all([a.finalPromise, b.finalPromise]);
+		await f.contract.assignments?.flushWrites?.();
+		strictEqual(capacityLeaseUsage().global, 0);
 	});
 
 	it("canceling one repair's queued retry preserves its sibling's continuation", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(2);
-		try {
-			const resolution = f.contract.preview?.(f.request);
-			const reservations = f.contract.reservations;
-			ok(resolution);
-			ok(reservations);
-			const reservation = reservations.prepare({
-				topology: "parallel",
-				tasks: ["repair-a", "repair-b"].map((memberId) => ({ memberId, wave: 0, resolution })),
-			});
-			const handles = [];
-			for (const memberId of ["repair-a", "repair-b"])
-				handles.push(
-					await f.contract.dispatch({
-						...f.request,
-						lineage: { ...lineage, attempt: 2 },
-						reservation: { ownerId: reservation.ownerId, memberId },
-					}),
-				);
-			for (const [i, handle] of handles.entries()) {
-				f.workers[i]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
-				await handle.finalPromise;
-			}
-			const a = handles[0];
-			const b = handles[1];
-			ok(a);
-			ok(b);
-			strictEqual(timers.callbacks.size, 2);
-			f.contract.abort(a.runId);
-			deepStrictEqual(
-				f.contract.snapshot().retrying.map((r) => r.runId),
-				[b.runId],
-			);
-			const drainMember = f.contract.drainMember;
-			ok(drainMember);
-			await drainMember(a.runId);
-			strictEqual(timers.callbacks.size, 1);
-			const started = deferred<string>();
-			f.ctx.bus.subscribe("run.progressed", (event) => {
-				if (isProgressEvent(event.event) && event.event.type === "attempt_start") {
-					ok(typeof event.event.runId === "string");
-					started.resolve(event.event.runId);
-				}
-			});
-			timers.runNext();
-			strictEqual(f.contract.getRun(await started.promise)?.lineage?.attempt, 3);
-			f.contract.steer(b.runId, "own genuine retry");
-			f.contract.abort(b.runId);
-			await drainMember(b.runId);
-			deepStrictEqual(
-				f.workers.map((w) => w.aborts()),
-				[0, 0, 1],
-			);
-			strictEqual((await a.finalPromise).outcome, "failed");
-			strictEqual((await b.finalPromise).outcome, "failed");
-		} finally {
-			await f.stop();
+		const reservation = f.reserveMembers("repair-a", "repair-b");
+		const launch = (memberId: string) => reservation.launch(memberId, { lineage: { ...lineage, attempt: 2 } });
+		const a = await launch("repair-a");
+		const b = await launch("repair-b");
+		for (const [i, handle] of [a, b].entries()) {
+			f.workers[i]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await handle.finalPromise;
 		}
+		strictEqual(timers.callbacks.size, 2);
+		f.contract.abort(a.runId);
+		deepStrictEqual(
+			f.contract.snapshot().retrying.map((r) => r.runId),
+			[b.runId],
+		);
+		const drainMember = f.contract.drainMember;
+		ok(drainMember);
+		await drainMember(a.runId);
+		strictEqual(timers.callbacks.size, 1);
+		const started = f.retryStarted();
+		timers.runNext();
+		strictEqual(f.contract.getRun(await started)?.lineage?.attempt, 3);
+		f.contract.steer(b.runId, "own genuine retry");
+		f.contract.abort(b.runId);
+		await drainMember(b.runId);
+		deepStrictEqual(
+			f.workers.map((w) => w.aborts()),
+			[0, 0, 1],
+		);
+		strictEqual((await a.finalPromise).outcome, "failed");
+		strictEqual((await b.finalPromise).outcome, "failed");
 	});
 
 	it("production fleet settles on a successful retry, runs its dependent planner and counts attempts and proposals", async (context) => {
@@ -1041,9 +902,7 @@ describe("dispatch member controls", () => {
 					: { exitCode: 0, signal: null },
 			);
 		});
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (isProgressEvent(event.event) && event.event.type === "retry_scheduled") timers.runNext();
-		});
+		f.onScheduled(() => timers.runNext());
 		const plan = compileExecutionPlan({
 			topology: "sequential",
 			rootTask: "retry and proposal costs",
@@ -1063,55 +922,51 @@ describe("dispatch member controls", () => {
 				...(id === "planner" ? { plan: { roster: ["verifier"], maxTasks: 1, proposals: true } } : {}),
 			})),
 		});
-		try {
-			const agents = f.ctx.getContract("agents");
-			ok(agents);
-			const outcome = await executeFleetRun({
-				plan,
-				dispatch: f.contract,
-				agents,
-				playbookName: "member-retry",
-				commands: null,
-				workspaceRoot,
-				fleetRootId: "fleet-retry-success",
-				attributionEnabled: false,
-			});
-			strictEqual(outcome.result.results.get("first")?.succeeded, true);
-			strictEqual(outcome.result.results.get("planner")?.succeeded, true);
-			strictEqual(outcome.cleanRun, true);
-			deepStrictEqual(outcome.result.skipped, []);
-			strictEqual(f.workers.length, 5);
-			deepStrictEqual(
-				outcome.receipts.map((receipt) => receipt.outcome),
-				["failed", "succeeded", "succeeded", "succeeded", "succeeded"],
-			);
-			strictEqual(new Set(outcome.receipts.map((receipt) => receipt.runId)).size, 5);
-			strictEqual(outcome.result.results.get("first")?.terminalRunId, outcome.receipts[1]?.runId);
-			strictEqual(outcome.result.results.get("planner")?.terminalRunId, outcome.receipts[3]?.runId);
-			// Every receipt is one contribution; these stub workers send no call telemetry, so each run's cost is unknown
-			// and the fleet total stays a lower bound instead of a sum that took them for zero (#434).
-			const { usd } = outcome.totalCost;
-			strictEqual(usd.coverage.measured + usd.coverage.estimated + usd.unknownCount, 5);
-			for (const receipt of outcome.receipts) {
-				const envelope = f.contract.getRun(receipt.runId);
-				ok(envelope);
-			}
-			// The root's verdict is its collective's close; the failed first attempt, its retry and the planner ended on it.
-			const root = foldLedger(readLedgerSource(normalizeLedgerId(outcome.rootId)).entries).collectives.find(
-				(view) => view.policy.root === outcome.rootId,
-			);
-			strictEqual(root?.close?.outcome, "succeeded");
-			deepStrictEqual(
-				root?.attempts.map((attempt) => [attempt.end?.run, attempt.end?.outcome]),
-				[
-					[outcome.receipts[0]?.runId, "failed"],
-					[outcome.receipts[1]?.runId, "succeeded"],
-					[outcome.receipts[3]?.runId, "succeeded"],
-				],
-			);
-		} finally {
-			await f.stop();
+		const agents = f.ctx.getContract("agents");
+		ok(agents);
+		const outcome = await executeFleetRun({
+			plan,
+			dispatch: f.contract,
+			agents,
+			playbookName: "member-retry",
+			commands: null,
+			workspaceRoot,
+			fleetRootId: "fleet-retry-success",
+			attributionEnabled: false,
+		});
+		strictEqual(outcome.result.results.get("first")?.succeeded, true);
+		strictEqual(outcome.result.results.get("planner")?.succeeded, true);
+		strictEqual(outcome.cleanRun, true);
+		deepStrictEqual(outcome.result.skipped, []);
+		strictEqual(f.workers.length, 5);
+		deepStrictEqual(
+			outcome.receipts.map((receipt) => receipt.outcome),
+			["failed", "succeeded", "succeeded", "succeeded", "succeeded"],
+		);
+		strictEqual(new Set(outcome.receipts.map((receipt) => receipt.runId)).size, 5);
+		strictEqual(outcome.result.results.get("first")?.terminalRunId, outcome.receipts[1]?.runId);
+		strictEqual(outcome.result.results.get("planner")?.terminalRunId, outcome.receipts[3]?.runId);
+		// Every receipt is one contribution; these stub workers send no call telemetry, so each run's cost is unknown
+		// and the fleet total stays a lower bound instead of a sum that took them for zero (#434).
+		const { usd } = outcome.totalCost;
+		strictEqual(usd.coverage.measured + usd.coverage.estimated + usd.unknownCount, 5);
+		for (const receipt of outcome.receipts) {
+			const envelope = f.contract.getRun(receipt.runId);
+			ok(envelope);
 		}
+		// The root's verdict is its collective's close; the failed first attempt, its retry and the planner ended on it.
+		const root = foldLedger(readLedgerSource(normalizeLedgerId(outcome.rootId)).entries).collectives.find(
+			(view) => view.policy.root === outcome.rootId,
+		);
+		strictEqual(root?.close?.outcome, "succeeded");
+		deepStrictEqual(
+			root?.attempts.map((attempt) => [attempt.end?.run, attempt.end?.outcome]),
+			[
+				[outcome.receipts[0]?.runId, "failed"],
+				[outcome.receipts[1]?.runId, "succeeded"],
+				[outcome.receipts[3]?.runId, "succeeded"],
+			],
+		);
 	});
 
 	it("fleet proposals overlap within admitted capacity and retain roster order after failure", {
@@ -1176,80 +1031,76 @@ describe("dispatch member controls", () => {
 				return f.contract.dispatch(...args);
 			},
 		};
-		try {
-			const agents = f.ctx.getContract("agents");
-			ok(agents);
-			const pending = executeFleetRun({
-				plan,
-				dispatch,
-				agents,
-				playbookName: "proposals",
-				commands: null,
-				workspaceRoot: scratch.dir,
-				fleetRootId: "fleet-proposals",
-				attributionEnabled: false,
+		const agents = f.ctx.getContract("agents");
+		ok(agents);
+		const pending = executeFleetRun({
+			plan,
+			dispatch,
+			agents,
+			playbookName: "proposals",
+			commands: null,
+			workspaceRoot: scratch.dir,
+			fleetRootId: "fleet-proposals",
+			attributionEnabled: false,
+		});
+		await started[1]?.promise;
+		await setImmediate();
+		strictEqual(f.workers.length, 2, "two proposals run before either settles; the third waits for capacity");
+		strictEqual(capacityLeaseUsage().global, 2, "each active proposal owns a capacity lease");
+		ok(ownerId);
+		strictEqual(getDispatchReservation(ownerId)?.members.length, 4, "proposals and planner share the reservation");
+		finish[1]?.();
+		await started[2]?.promise;
+		strictEqual(f.workers.length, 3, "the freed slot starts the third proposal while the first still runs");
+		finish[2]?.();
+		finish[0]?.();
+		const outcome = await pending;
+		strictEqual(
+			briefing,
+			"PROPOSAL verifier\nproposal-1\n\nPROPOSAL architect\nproposal-2\n\nPROPOSAL tester\n[proposal failed]",
+		);
+		deepStrictEqual(
+			outcome.receipts.slice(0, 3).map((receipt) => receipt.agentId),
+			roster,
+		);
+		for (const receipt of outcome.receipts.slice(0, 3)) {
+			deepStrictEqual(receipt.lineage, {
+				parentRunId: "fleet-proposals",
+				rootRunId: "fleet-proposals",
+				attempt: 0,
+				depth: 1,
 			});
-			await started[1]?.promise;
-			await setImmediate();
-			strictEqual(f.workers.length, 2, "two proposals run before either settles; the third waits for capacity");
-			strictEqual(capacityLeaseUsage().global, 2, "each active proposal owns a capacity lease");
-			ok(ownerId);
-			strictEqual(getDispatchReservation(ownerId)?.members.length, 4, "proposals and planner share the reservation");
-			finish[1]?.();
-			await started[2]?.promise;
-			strictEqual(f.workers.length, 3, "the freed slot starts the third proposal while the first still runs");
-			finish[2]?.();
-			finish[0]?.();
-			const outcome = await pending;
-			strictEqual(
-				briefing,
-				"PROPOSAL verifier\nproposal-1\n\nPROPOSAL architect\nproposal-2\n\nPROPOSAL tester\n[proposal failed]",
-			);
-			deepStrictEqual(
-				outcome.receipts.slice(0, 3).map((receipt) => receipt.agentId),
-				roster,
-			);
-			for (const receipt of outcome.receipts.slice(0, 3)) {
-				deepStrictEqual(receipt.lineage, {
-					parentRunId: "fleet-proposals",
-					rootRunId: "fleet-proposals",
-					attempt: 0,
-					depth: 1,
-				});
-				const envelope = f.contract.getRun(receipt.runId);
-				ok(envelope);
-			}
-			strictEqual(getDispatchReservation(ownerId)?.status, "released");
-			await f.contract.assignments?.flushWrites?.();
-			await setImmediate();
-			strictEqual(capacityLeaseUsage().global, 0);
-			const controller = new AbortController();
-			const canceled = executeFleetRun({
-				plan,
-				dispatch,
-				agents,
-				playbookName: "proposals",
-				commands: null,
-				workspaceRoot: scratch.dir,
-				fleetRootId: "fleet-proposals-cancel",
-				attributionEnabled: false,
-				signal: controller.signal,
-			});
-			const canceledResult = rejects(canceled);
-			await started[5]?.promise;
-			controller.abort();
-			await canceledResult;
-			deepStrictEqual(
-				f.workers.slice(4).map((worker) => worker.aborts()),
-				[1, 1],
-			);
-			strictEqual(f.workers.length, 6, "cancellation prevents the queued proposal and planner from launching");
-			await f.contract.assignments?.flushWrites?.();
-			await setImmediate();
-			strictEqual(capacityLeaseUsage().global, 0);
-		} finally {
-			await f.stop();
+			const envelope = f.contract.getRun(receipt.runId);
+			ok(envelope);
 		}
+		strictEqual(getDispatchReservation(ownerId)?.status, "released");
+		await f.contract.assignments?.flushWrites?.();
+		await setImmediate();
+		strictEqual(capacityLeaseUsage().global, 0);
+		const controller = new AbortController();
+		const canceled = executeFleetRun({
+			plan,
+			dispatch,
+			agents,
+			playbookName: "proposals",
+			commands: null,
+			workspaceRoot: scratch.dir,
+			fleetRootId: "fleet-proposals-cancel",
+			attributionEnabled: false,
+			signal: controller.signal,
+		});
+		const canceledResult = rejects(canceled);
+		await started[5]?.promise;
+		controller.abort();
+		await canceledResult;
+		deepStrictEqual(
+			f.workers.slice(4).map((worker) => worker.aborts()),
+			[1, 1],
+		);
+		strictEqual(f.workers.length, 6, "cancellation prevents the queued proposal and planner from launching");
+		await f.contract.assignments?.flushWrites?.();
+		await setImmediate();
+		strictEqual(capacityLeaseUsage().global, 0);
 	});
 
 	for (const phase of ["queued", "admitting", "running"] as const) {
@@ -1416,28 +1267,22 @@ describe("dispatch member controls", () => {
 		const timers = holdRetries(context);
 		const f = await fixture(2);
 		const scheduled = deferred<"retry">();
-		f.ctx.bus.subscribe("run.progressed", (event) => {
-			if (isProgressEvent(event.event) && event.event.type === "retry_scheduled") scheduled.resolve("retry");
+		f.onScheduled(() => scheduled.resolve("retry"));
+		const handle = await f.contract.dispatch({ ...f.request, failover: "none" });
+		// The refusal a released 0.6.2 worker writes for a version 9 spec.
+		f.workers[0]?.finish({
+			exitCode: 1,
+			signal: null,
+			stderrTail:
+				"[worker] fatal: WorkerSpec version 9 is unsupported (expected version 8). Re-dispatch the request to generate a valid attested, budget-bearing worker specification.",
 		});
-		try {
-			const handle = await f.contract.dispatch({ ...f.request, failover: "none" });
-			// The refusal a released 0.6.2 worker writes for a version 9 spec.
-			f.workers[0]?.finish({
-				exitCode: 1,
-				signal: null,
-				stderrTail:
-					"[worker] fatal: WorkerSpec version 9 is unsupported (expected version 8). Re-dispatch the request to generate a valid attested, budget-bearing worker specification.",
-			});
-			const settled = await Promise.race([handle.finalPromise, scheduled.promise]);
-			ok(settled !== "retry", "a pinned node that cannot read the spec must not be retried");
-			strictEqual(settled.outcome, "failed");
-			strictEqual(timers.callbacks.size, 0);
-			strictEqual(f.workers.length, 1);
-			match(settled.outcomeDetail ?? "", /WorkerSpec version 9 is not one this worker reads .*different PanCode builds/u);
-			ok(!(settled.outcomeDetail ?? "").includes("Re-dispatch"));
-		} finally {
-			await f.stop();
-		}
+		const settled = await Promise.race([handle.finalPromise, scheduled.promise]);
+		ok(settled !== "retry", "a pinned node that cannot read the spec must not be retried");
+		strictEqual(settled.outcome, "failed");
+		strictEqual(timers.callbacks.size, 0);
+		strictEqual(f.workers.length, 1);
+		match(settled.outcomeDetail ?? "", /WorkerSpec version 9 is not one this worker reads .*different PanCode builds/u);
+		ok(!(settled.outcomeDetail ?? "").includes("Re-dispatch"));
 	});
 
 	it("keeps steer directive sequences strictly monotonic after a failed worker write and ignores duplicate sequence records", async () => {
@@ -1527,46 +1372,42 @@ describe("dispatch member controls", () => {
 				settings.fleet.concurrency = 1;
 			},
 		);
-		try {
-			const handles = await Promise.all([
-				f.contract.dispatch({
-					...f.request,
-					agentId: "coder",
-					executionRole: "builder",
-					task: "order-A",
-					cwd: repoA,
-					worktree: true,
-					apply: "preserve",
-				}),
-				f.contract.dispatch({ ...f.request, task: "order-B", cwd: dirB }),
-				f.contract.dispatch({ ...f.request, task: "order-C", cwd: dirC }),
-			]);
-			await Promise.all(handles.map((handle) => handle.finalPromise));
-			deepStrictEqual(spawnOrder, ["order-A", "order-B", "order-C"]);
-
-			// Aborting a middle waiter (B) while A is still in pre-admission must not let C overtake A (265c).
-			spawnOrder.length = 0;
-			const abortB = new AbortController();
-			const pA2 = f.contract.dispatch({
+		const handles = await Promise.all([
+			f.contract.dispatch({
 				...f.request,
 				agentId: "coder",
 				executionRole: "builder",
-				task: "order-A2",
+				task: "order-A",
 				cwd: repoA,
 				worktree: true,
 				apply: "preserve",
-			});
-			const pB2 = f.contract.dispatch({ ...f.request, task: "order-B2", cwd: dirB }, undefined, {
-				signal: abortB.signal,
-			});
-			const pC2 = f.contract.dispatch({ ...f.request, task: "order-C2", cwd: dirC });
-			abortB.abort();
-			await rejects(pB2, /cancel|abort/iu);
-			const [hA2, hC2] = await Promise.all([pA2, pC2]);
-			await Promise.all([hA2.finalPromise, hC2.finalPromise]);
-			deepStrictEqual(spawnOrder, ["order-A2", "order-C2"]);
-		} finally {
-			await f.stop();
-		}
+			}),
+			f.contract.dispatch({ ...f.request, task: "order-B", cwd: dirB }),
+			f.contract.dispatch({ ...f.request, task: "order-C", cwd: dirC }),
+		]);
+		await Promise.all(handles.map((handle) => handle.finalPromise));
+		deepStrictEqual(spawnOrder, ["order-A", "order-B", "order-C"]);
+
+		// Aborting a middle waiter (B) while A is still in pre-admission must not let C overtake A (265c).
+		spawnOrder.length = 0;
+		const abortB = new AbortController();
+		const pA2 = f.contract.dispatch({
+			...f.request,
+			agentId: "coder",
+			executionRole: "builder",
+			task: "order-A2",
+			cwd: repoA,
+			worktree: true,
+			apply: "preserve",
+		});
+		const pB2 = f.contract.dispatch({ ...f.request, task: "order-B2", cwd: dirB }, undefined, {
+			signal: abortB.signal,
+		});
+		const pC2 = f.contract.dispatch({ ...f.request, task: "order-C2", cwd: dirC });
+		abortB.abort();
+		await rejects(pB2, /cancel|abort/iu);
+		const [hA2, hC2] = await Promise.all([pA2, pC2]);
+		await Promise.all([hA2.finalPromise, hC2.finalPromise]);
+		deepStrictEqual(spawnOrder, ["order-A2", "order-C2"]);
 	});
 });
