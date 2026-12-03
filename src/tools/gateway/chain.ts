@@ -138,23 +138,6 @@ function shapeOf(value: unknown): string {
 	return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 }
 
-/** A step's args, accepting the JSON-encoded object some model families send in place of the object. */
-function stepArgs(value: unknown, at: string): Record<string, unknown> {
-	if (value === undefined) throw new Error(`${at}.args is missing`);
-	if (isRecord(value)) return value;
-	if (typeof value === "string") {
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(value);
-		} catch {
-			/* Reported below. */
-		}
-		if (isRecord(parsed)) return parsed;
-		throw new Error(`${at}.args must be an object (got a string that is not a JSON object)`);
-	}
-	throw new Error(`${at}.args must be an object (got ${shapeOf(value)})`);
-}
-
 function parseSteps(value: unknown): Step[] {
 	if (!Array.isArray(value) || value.length === 0 || value.length > CHAIN_MAX_STEPS) {
 		throw new Error(`steps must contain 1..${CHAIN_MAX_STEPS} operations`);
@@ -170,7 +153,10 @@ function parseSteps(value: unknown): Step[] {
 			throw new Error(`${at}.id must match ${STEP_ID.source}`);
 		if (typeof entry.capability !== "string" || !entry.capability.trim())
 			throw new Error(`${at}.capability must be a non-empty string`);
-		const args = withStepIdRefs(stepArgs(entry.args, at)) as Record<string, unknown>;
+		// The envelope normalizer has already read a JSON-string args as its object.
+		if (entry.args === undefined) throw new Error(`${at}.args is missing`);
+		if (!isRecord(entry.args)) throw new Error(`${at}.args must be an object (got ${shapeOf(entry.args)})`);
+		const args = withStepIdRefs(entry.args) as Record<string, unknown>;
 		if (entry.after !== undefined && (!Array.isArray(entry.after) || entry.after.some((id) => typeof id !== "string")))
 			throw new Error(`${at}.after must be an array of step ids`);
 		if (entry.capability.trim() === ToolNames.Gateway) throw new Error("nested gateways are not chain steps");

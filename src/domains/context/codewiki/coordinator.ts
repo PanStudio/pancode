@@ -38,6 +38,14 @@ function buildWorkerUrl(): URL {
 	return sourceWorkerUrl(new URL("./build-worker.ts", import.meta.url));
 }
 
+function startBuildWorker(workerData: CodewikiBuildWorkerData): Worker {
+	// Do not inherit test-runner/application `--import` hooks. In particular,
+	// `--import tsx` would be re-resolved from a hermetic fixture cwd before the
+	// source bootstrap can install its absolute loader.
+	// A runaway read or parse fails the worker, not the host process.
+	return new Worker(buildWorkerUrl(), { workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 1024 } });
+}
+
 function artifactRef(current: Codewiki): CodewikiArtifactRef {
 	return { source: "artifact", ...codewikiArtifactSummary(current) };
 }
@@ -54,26 +62,8 @@ type CodewikiWriteRequest = Exclude<CodewikiBuildWorkerRequest, { kind: "check" 
  * object is shipped as it was given.
  */
 function byReference(request: CodewikiWriteRequest, held: Codewiki | null): CodewikiWriteRequest {
-	if (request.kind === "build" || request.current === null || "source" in request.current) return request;
-	if (held === null || request.current !== held) return request;
+	if (request.kind === "build" || held === null || request.current !== held) return request;
 	return { ...request, current: artifactRef(held) };
-}
-
-/** An unchanged outcome omits the artifact; restore the very object the caller handed in. */
-function withHandedArtifact(
-	outcome: CodewikiBuildWorkerOutcome,
-	request: CodewikiBuildWorkerRequest,
-): CodewikiBuildWorkerOutcome {
-	if (
-		outcome.codewiki ||
-		request.kind === "build" ||
-		request.kind === "check" ||
-		request.current === null ||
-		"source" in request.current
-	) {
-		return outcome;
-	}
-	return { ...outcome, codewiki: request.current };
 }
 
 async function executeInWorker(
@@ -81,17 +71,8 @@ async function executeInWorker(
 	onProgress?: (progress: CodewikiBuildProgress) => void,
 	signal?: AbortSignal,
 ): Promise<CodewikiBuildWorkerOutcome> {
-	// Do not inherit test-runner/application `--import` hooks. In particular,
-	// `--import tsx` would be re-resolved from a hermetic fixture cwd before the
-	// source bootstrap can install its absolute loader.
 	signal?.throwIfAborted();
-	const workerData: CodewikiBuildWorkerData = { request };
-	// A runaway read or parse fails the worker, not the host process.
-	const worker = new Worker(buildWorkerUrl(), {
-		workerData,
-		execArgv: [],
-		resourceLimits: { maxOldGenerationSizeMb: 1024 },
-	});
+	const worker = startBuildWorker({ request });
 	let exited = false;
 	const exit = new Promise<void>((resolve) => {
 		worker.once("exit", () => {
@@ -99,7 +80,6 @@ async function executeInWorker(
 			resolve();
 		});
 	});
-	let timer: NodeJS.Timeout | undefined;
 	let lastProgress: CodewikiBuildProgress | undefined;
 	let onAbort: (() => void) | undefined;
 	try {
@@ -108,21 +88,17 @@ async function executeInWorker(
 			const finish = (callback: () => void): void => {
 				if (settled) return;
 				settled = true;
-				if (timer) clearTimeout(timer);
+				clearTimeout(timer);
 				callback();
 			};
 			onAbort = () =>
 				finish(() => reject(signal?.reason ?? new DOMException("Context operation cancelled", "AbortError")));
 			signal?.addEventListener("abort", onAbort, { once: true });
-			if (signal?.aborted) {
-				onAbort();
-				return;
-			}
 			const detail = (): string =>
 				lastProgress
 					? ` during ${lastProgress.stage}${lastProgress.path ? `; last reported file: ${lastProgress.path}` : ""}`
 					: " before reporting progress";
-			timer = setTimeout(() => {
+			const timer = setTimeout(() => {
 				finish(() => reject(new Error(`codewiki build worker exceeded ${BUILD_TIMEOUT_MS} ms${detail()}`)));
 			}, BUILD_TIMEOUT_MS);
 			timer.unref();
@@ -134,7 +110,7 @@ async function executeInWorker(
 					return;
 				}
 				finish(() => {
-					if (message.ok) resolve(withHandedArtifact(message.result, request));
+					if (message.ok) resolve(message.result);
 					else {
 						const error = new Error(message.error);
 						if (message.stack) error.stack = message.stack;
@@ -156,7 +132,6 @@ async function executeInWorker(
 	} finally {
 		if (onAbort) signal?.removeEventListener("abort", onAbort);
 		if (signal?.aborted && !exited) await worker.terminate().catch(() => undefined);
-		if (timer) clearTimeout(timer);
 		if (!exited) {
 			await Promise.race([
 				exit,
@@ -206,7 +181,7 @@ export interface CodewikiCoordinatedResult {
 	wrote: boolean;
 }
 
-export interface CodewikiCoordinateOptions {
+interface CodewikiCoordinateOptions {
 	signal?: AbortSignal;
 	onProgress?: (progress: CodewikiBuildProgress) => void;
 	/** Never create an artifact merely because a background session happened to start. */
@@ -258,7 +233,10 @@ export function coordinateCodewikiWrite(
 						options.onProgress,
 						options.signal,
 					);
-					const codewiki = outcome.codewiki ?? current;
+					// An unchanged outcome omits the artifact; restore the very object the caller handed in.
+					const handed =
+						request.kind === "build" || request.current === null || "source" in request.current ? null : request.current;
+					const codewiki = outcome.codewiki ?? handed ?? current;
 					if (!codewiki) throw new Error("codewiki reconciliation returned no artifact");
 					const worker: CodewikiBuildWorkerResult = { codewiki, fingerprint: outcome.fingerprint, changed: outcome.changed };
 					options.signal?.throwIfAborted();
@@ -327,11 +305,7 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 			clearTimeout(navWorkerIdleTimer);
 			navWorkerIdleTimer = undefined;
 			if (navWorker === null) {
-				const created = new Worker(buildWorkerUrl(), {
-					workerData: { resident: true } satisfies CodewikiBuildWorkerData,
-					execArgv: [],
-					resourceLimits: { maxOldGenerationSizeMb: 1024 },
-				});
+				const created = startBuildWorker({ resident: true });
 				// Permanent exit and error listeners so a worker that dies while idle is never reused or unhandled.
 				created.once("exit", () => clearNavWorkerState(created));
 				created.on("error", () => {
@@ -341,8 +315,7 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 			}
 			const worker = navWorker;
 			worker.ref();
-			navWorkerCallId += 1;
-			const id = navWorkerCallId;
+			const id = ++navWorkerCallId;
 			let timer: NodeJS.Timeout | undefined;
 			let onMessage: ((message: NavWorkerResponse) => void) | undefined;
 			let onError: ((error: Error) => void) | undefined;
@@ -407,13 +380,6 @@ function runInNavWorker(request: NavWorkerRequest): Promise<NavWorkerOutcome> {
 	return result;
 }
 
-export interface NavIndexReconcileResult {
-	navIndex: NavIndex;
-	artifact: NavWorkerArtifactSummary;
-	fingerprint: Fingerprint;
-	changed: boolean;
-}
-
 /**
  * Reconcile a read-only compact NavIndex in the resident build worker without structured-cloning the full Codewiki
  * graph onto the main thread. Keeps the last synced Codewiki per workspace inside the worker so post-edit refreshes
@@ -425,7 +391,7 @@ export async function reconcileNavIndexCandidate(options: {
 	diskIdentity: string | null;
 	cached: { navIndex: NavIndex; artifact: NavWorkerArtifactSummary; fingerprint: Fingerprint } | null;
 	previous: Fingerprint | null;
-}): Promise<NavIndexReconcileResult> {
+}): Promise<{ navIndex: NavIndex; artifact: NavWorkerArtifactSummary; fingerprint: Fingerprint; changed: boolean }> {
 	const outcome = await runInNavWorker({
 		kind: "nav",
 		cwd: options.cwd,

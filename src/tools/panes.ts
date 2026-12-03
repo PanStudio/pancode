@@ -54,13 +54,17 @@ async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
 	};
 }
 
-/** The shared failure wording for the three actions that address a handoff pane. */
-function handoffMiss(
+/** Actions that address one pane, tab or run by name, so an empty target is refused before dispatch. */
+const TARGETED_ACTIONS = new Set(["show", "rename", "resize", "park", "wake", "send", "wait", "read", "close"]);
+
+/** The failure for a target that matched nothing, or the reason the panes host refused or could not act. */
+function targetMiss(
 	result: { status: "not-found"; target: string } | { status: "refused" | "unavailable"; reason: string },
-): string {
-	return result.status === "not-found"
-		? `no handoff pane matches '${result.target}'; open one with action=handoff`
-		: result.reason;
+	noun: string,
+	hint = "",
+): ToolResult {
+	const detail = result.status === "not-found" ? `no ${noun} matches '${result.target}'${hint}` : result.reason;
+	return { kind: "error", message: `panes: ${detail}` };
 }
 
 function shareCapNote(
@@ -147,10 +151,7 @@ async function handleWaitCommandOutput(
 	if (waited.status === "gone") {
 		return await formatGoneError(waited.target, waited.exit);
 	}
-	if (waited.status === "not-found") {
-		return { kind: "error", message: `panes: no pane matches '${waited.target}'` };
-	}
-	return { kind: "error", message: `panes: ${waited.reason}` };
+	return targetMiss(waited, "pane");
 }
 
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
@@ -170,9 +171,11 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				};
 			}
 			const target = typeof args.target === "string" ? args.target.trim() : "";
+			if (target.length === 0 && TARGETED_ACTIONS.has(action)) {
+				return { kind: "error", message: `panes: action=${action} requires target` };
+			}
 			if (action === "list") return await describeInventory(deps);
 			if (action === "show") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=show requires target" };
 				const result = await deps.panes.show(target);
 				if (result.status === "watching") {
 					return {
@@ -223,7 +226,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: share must be a number" };
 				}
 				const result = await deps.panes.open({
-					...(hasCommand ? { command: args.command as string } : {}),
+					...(typeof args.command === "string" ? { command: args.command } : {}),
 					...(typeof args.view === "string" ? { view: args.view as PanesViewId } : {}),
 					...(typeof args.name === "string" ? { name: args.name } : {}),
 					...(typeof args.where === "string" ? { where: args.where as MuxPanePlacement } : {}),
@@ -261,10 +264,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						},
 					};
 				}
-				if (result.status === "missing-binary") {
-					return { kind: "error", message: `panes: ${result.detail}` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return { kind: "error", message: `panes: ${result.status === "missing-binary" ? result.detail : result.reason}` };
 			}
 			if (action === "focus" || action === "zoom") {
 				const bound = consumeBoundKeyboardAdmission(args);
@@ -281,10 +281,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 							details: { action: "focus", kind: result.kind, name: result.name },
 						};
 					}
-					if (result.status === "not-found") {
-						return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
-					}
-					return { kind: "error", message: `panes: ${result.reason}` };
+					return targetMiss(result, "pane or tab");
 				}
 				const result = await deps.panes.executeZoomTarget(bound.target, bound.zoomMode);
 				if (result.status === "zoomed") {
@@ -295,13 +292,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "zoom", name, zoom: bound.zoomMode },
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "pane");
 			}
 			if (action === "rename") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=rename requires target" };
 				const nextName = typeof args.name === "string" ? args.name.trim() : "";
 				if (nextName.length === 0) return { kind: "error", message: "panes: action=rename requires name" };
 				const result = await deps.panes.rename(target, nextName);
@@ -312,13 +305,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "rename", kind: result.kind, from: result.from, to: result.to },
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "pane or tab");
 			}
 			if (action === "resize") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=resize requires target" };
 				if (typeof args.share !== "number")
 					return { kind: "error", message: "panes: action=resize requires numeric share" };
 				const result = await deps.panes.resize(target, args.share);
@@ -335,13 +324,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						},
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "pane");
 			}
 			if (action === "park") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=park requires target" };
 				const result = await deps.panes.park(target);
 				if (result.status === "parked") {
 					return {
@@ -350,13 +335,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "park", name: result.name },
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "pane");
 			}
 			if (action === "wake") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=wake requires target" };
 				const result = await deps.panes.wake(target);
 				if (result.status === "woken") {
 					const shareNote = shareCapNote(result, "when-capped");
@@ -372,10 +353,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						},
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "pane");
 			}
 			if (action === "arrange") {
 				const layout = typeof args.layout === "string" ? args.layout : "";
@@ -396,10 +374,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "arrange", count: result.count, layout: result.layout, tab: result.tab },
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no tab matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "tab");
 			}
 			if (action === "handoff") {
 				const peer = typeof args.peer === "string" ? args.peer : "";
@@ -429,7 +404,6 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.status === "missing-binary" ? result.detail : result.reason}` };
 			}
 			if (action === "send") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=send requires target" };
 				if (args.text !== undefined && typeof args.text !== "string")
 					return { kind: "error", message: "panes: text must be text" };
 				if ("keys" in args) {
@@ -469,10 +443,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						details: { action: "send", name: result.label },
 					};
 				}
-				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
+				return targetMiss(result, "handoff pane", "; open one with action=handoff");
 			}
 			if (action === "wait") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=wait requires target" };
 				if (args.match !== undefined || args.regex !== undefined) {
 					return await handleWaitCommandOutput(deps, target, args, options);
 				}
@@ -502,10 +475,9 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "gone") {
 					return await formatGoneError(result.target, result.exit);
 				}
-				return { kind: "error", message: `panes: ${handoffMiss(result)}` };
+				return targetMiss(result, "handoff pane", "; open one with action=handoff");
 			}
 			if (action === "read") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=read requires target" };
 				const lines = typeof args.lines === "number" ? args.lines : undefined;
 				const cmdRead = await deps.panes.readCommand(target, lines);
 				if (cmdRead.status === "gone") {
@@ -545,7 +517,6 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				};
 			}
 			if (action === "close") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=close requires target" };
 				const result = await deps.panes.close(target);
 				if (result.status === "closed") {
 					const noun = result.kind === "tab" ? "tab" : "pane(s)";
@@ -561,10 +532,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						},
 					};
 				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no PanCode-owned pane or tab matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return targetMiss(result, "PanCode-owned pane or tab");
 			}
 			return {
 				kind: "error",

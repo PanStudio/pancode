@@ -464,4 +464,67 @@ describe("failed mutating tool call holds later mutations in the same response (
 			deepStrictEqual(results.get(id), { text: "held: an earlier change in this response failed", isError: true });
 		}
 	});
+
+	it("runs pure check batches with scratch logs and read-only substitutions in parallel and unheld (item 303)", async () => {
+		const ran: string[] = [];
+		const failing = new Set(["c-red", "e1"]);
+		let active = 0;
+		let maxActive = 0;
+		const makeTool = (name: string): AgentTool<typeof anyArgs> => ({
+			name,
+			label: name,
+			description: name,
+			parameters: anyArgs,
+			async execute(id) {
+				ran.push(id);
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				await new Promise<void>((resolve) => setImmediate(resolve));
+				active -= 1;
+				return { content: [{ type: "text", text: id }], details: {}, isError: failing.has(id) };
+			},
+		});
+		const bash = (id: string, command: string) => call(id, "bash", { command });
+		const run = fixture(
+			[
+				assistant(
+					[
+						bash("t1", "pnpm run test:file $(cat f1) > $TMPDIR/t1.log 2>&1; grep FAIL $TMPDIR/t1.log"),
+						bash("t2", "pnpm run test:file $(cat f2) > /tmp/t2.log 2>&1; grep FAIL /tmp/t2.log"),
+						bash("t3", "pnpm run test:file a.test.ts 2>&1 | tee $TMPDIR/t3.log | grep FAIL"),
+					],
+					"toolUse",
+				),
+				assistant(
+					[
+						bash("c-red", "pnpm run test:file $(cat f) > $TMPDIR/t.log 2>&1; grep FAIL $TMPDIR/t.log"),
+						call("w1", "write", { path: "b.ts", content: "y" }),
+						call("e1", "edit", { path: "a.ts", edits: [{ oldText: "old", newText: "new" }] }),
+						bash("c-ok", "pnpm run test:file a.test.ts > $TMPDIR/t.log 2>&1"),
+						// Held: a writing substitution, a workspace log, a TMPDIR escape, a substituted target or wrapper, -u.
+						bash("h1", "pnpm run test:file $(rm src/a.ts) > $TMPDIR/t.log 2>&1"),
+						bash("h2", "pnpm run test:file a.test.ts > test.log 2>&1"),
+						bash("h3", "pnpm run test:file a.test.ts > $TMPDIR/../src/out.ts 2>&1"),
+						bash("h4", "pnpm run test:file a.test.ts > $(echo /tmp/t.log) 2>&1"),
+						bash("h5", "timeout $(cat f) pnpm run test:file a.test.ts"),
+						bash("h6", "pnpm test -u > $TMPDIR/t.log 2>&1"),
+					],
+					"toolUse",
+				),
+				done(),
+			],
+			{
+				initialState: {
+					model: MODEL,
+					thinkingLevel: "off",
+					systemPrompt: "test",
+					tools: [makeTool("bash"), makeTool("write"), makeTool("edit")],
+				},
+			},
+		);
+
+		await run.agent.prompt("run test batches");
+		strictEqual(maxActive, 3);
+		deepStrictEqual(ran, ["t1", "t2", "t3", "c-red", "w1", "e1", "c-ok"]);
+	});
 });
