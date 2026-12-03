@@ -40,6 +40,7 @@ import { evaluateAdmission } from "../../src/domains/safety/admission.js";
 import { setValidationWrappers } from "../../src/domains/safety/check-prefix.js";
 import type { SafetyContract } from "../../src/domains/safety/contract.js";
 import { denialLines } from "../../src/domains/safety/denial.js";
+import { pancodeFloorReachesRoot } from "../../src/domains/safety/pancode-tree-floor.js";
 import {
 	createSafetyPolicyEngine,
 	type OperatorScope,
@@ -2786,5 +2787,61 @@ test("yolo and credential floors honor exported TMPDIR and non-leading pins with
 	for (const [command, expected] of cases) {
 		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
 		strictEqual(expected === "allow" ? decision.kind : decision.reasonCode, expected, command);
+	}
+});
+
+test("pancodeFloorReachesRoot matches Windows drive and UNC roots identically to POSIX roots (282)", () => {
+	const driveRoot = "C:\\Users\\x\\.config\\pancode";
+	const uncBackslashRoot = "\\\\server\\share\\.config\\pancode";
+	const uncForwardRoot = "//server/share/.config/pancode";
+	strictEqual(pancodeFloorReachesRoot(driveRoot, "write", [driveRoot]), true);
+	strictEqual(pancodeFloorReachesRoot(driveRoot.toLowerCase(), "write", [driveRoot]), true);
+	strictEqual(pancodeFloorReachesRoot(driveRoot, "delete", [driveRoot]), true);
+	strictEqual(pancodeFloorReachesRoot("C:\\Users\\x\\.config\\other", "write", [driveRoot]), false);
+	strictEqual(pancodeFloorReachesRoot(uncBackslashRoot, "write", [uncBackslashRoot]), true);
+	strictEqual(pancodeFloorReachesRoot(uncBackslashRoot.toUpperCase(), "delete", [uncBackslashRoot]), true);
+	strictEqual(pancodeFloorReachesRoot("\\\\server\\share\\.config\\other", "write", [uncBackslashRoot]), false);
+	strictEqual(pancodeFloorReachesRoot(uncForwardRoot, "write", [uncForwardRoot]), true);
+	strictEqual(pancodeFloorReachesRoot(`${uncForwardRoot}/state`, "write", [uncForwardRoot]), true);
+	strictEqual(pancodeFloorReachesRoot("//server/share", "delete", [uncForwardRoot]), true);
+	strictEqual(pancodeFloorReachesRoot("//server/share", "write", [uncForwardRoot]), false);
+});
+
+test("yolo delete floor checks exact home match across all home forms before ancestry (282)", async (t) => {
+	const home = await isolatePancodeEnv("pancode-yolo-home-exact-282-");
+	t.after(() => home.restore());
+	const base = workspace("pancode-yolo-home-link-282-");
+	const realHome = join(base, "real");
+	mkdirSync(realHome, { recursive: true });
+	// HOME points to a symlink inside its own target, so homeForms() lists [linkHome, realHome, ...]:
+	// linkHome is a descendant of realHome, while realHome matches realHome exactly.
+	const linkHome = join(realHome, "link");
+	symlinkSync(realHome, linkHome);
+	const previousHome = process.env.HOME;
+	process.env.HOME = linkHome;
+	t.after(() => {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
+	});
+	const cwd = workspace("pancode-yolo-home-exact-cwd-282-");
+	const engine = engineFor(cwd);
+	const deleteReal = { tool: ToolNames.Bash, args: { command: `rm -rf ${realHome}` } };
+	const deleteAncestor = { tool: ToolNames.Bash, args: { command: `rm -rf ${base}` } };
+	const postures: ReadonlyArray<[string, Parameters<typeof engine.evaluate>[1], Parameters<typeof engine.evaluate>[2]]> =
+		[
+			["default", "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true }],
+			["contained-yolo", "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: false }],
+			["unconfined-yolo", "yolo", OPERATOR_YOLO],
+		];
+	for (const [label, posture, scope] of postures) {
+		const exact = engine.evaluate(deleteReal, posture, scope);
+		strictEqual(exact.kind, "block", label);
+		strictEqual(exact.reasonCode, "yolo-floor:yolo-floor-delete-target", label);
+		strictEqual(exact.reasons.join("\n").includes(`the home directory ${realHome}`), true, label);
+		doesNotMatch(exact.reasons.join("\n"), /which holds the home directory/u, label);
+		const ancestor = engine.evaluate(deleteAncestor, posture, scope);
+		strictEqual(ancestor.kind, "block", label);
+		strictEqual(ancestor.reasonCode, "yolo-floor:yolo-floor-delete-target", label);
+		match(ancestor.reasons.join("\n"), /which holds the home directory/u, label);
 	}
 });

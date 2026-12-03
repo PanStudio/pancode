@@ -543,4 +543,17 @@ describe("reminders gate on the turn's callable tools", () => {
 		deepStrictEqual(afterWrite("ok"), []);
 		ok(afterWrite("error").some((e) => e.kind === "inject_reminder" && e.message.includes("Before the first edit")));
 	});
+
+	it("a plan request drops only the turn-plan parallel note without ask_user too, and an approval or a path does not (287)", () => {
+		const names = surface(ToolNames.Dispatch, ToolNames.Edit, ToolNames.CodeNav);
+		const notes = (text: string) =>
+			turnPlan()
+				.evaluate({ hook: "turn_start", text, metadata: { conversationMessages: 0, activeCapabilityNames: names } })
+				.map((e) => (e.kind === "inject_reminder" ? e.message : ""))
+				.join("\n");
+		const parts = "\n1. Fix fleet-plan-runs.ts in dispatch.\n2. Update the retry helper in src/retry.";
+		const plan = notes(`Write a plan for:${parts}`);
+		ok(!plan.includes("request lists") && plan.includes("Before the first edit"), plan);
+		ok(notes(`The 227 PLAN is OK. Now implement:${parts}`).includes("request lists 2 parts"));
+	});
 });

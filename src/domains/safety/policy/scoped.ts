@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { createPathWalkMemo } from "../../../core/path-canonical.js";
+import { createPathWalkMemo, type PathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -63,9 +63,10 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 	): SafetyPolicyDecision => {
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		const base = baseDecision(call, classify(call), callCwd, posture, judgedCommand);
+		const walkMemo = createPathWalkMemo();
+		const base = baseDecision(call, classify(call, walkMemo), callCwd, posture, judgedCommand);
 		const homes = settingsHomes(effectiveScratchRoots(scope.scratchRoots, cwd));
-		const scanned = floorBlock(call, callCwd, judgedCommand, false, homes);
+		const scanned = floorBlock(call, callCwd, judgedCommand, false, homes, walkMemo);
 		// Unconfined yolo has no judge, and a script the floor cannot place or read is never refused outright (row 215), so
 		// it runs as it did before.
 		const floor = scanned?.ruleId === SCRIPT_UNPLACEABLE_RULE_ID ? null : scanned;
@@ -75,10 +76,10 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		if (floor !== null) return gateDecision("block", base, floor);
 		if (scope.worker === true && !EXECUTION_TOOLS.has(call.tool) && call.tool !== ToolNames.RunScript) {
 			const targets = pathPolicyTargets(call, callCwd);
-			const hit = startupPathHit(call, mutationCandidates(targets, callCwd, null, createPathWalkMemo()));
+			const hit = startupPathHit(call, mutationCandidates(targets, callCwd, null, walkMemo));
 			if (hit !== null) return gateDecision("block", base, startupPathPolicyInput(hit));
 		}
-		const normal = evaluateCall(rawCall, posture, undefined, homes);
+		const normal = evaluateCall(rawCall, posture, undefined, homes, walkMemo);
 		if (normal.kind === "allow" || holdsAtYolo(normal)) return normal;
 		const heldDecision = yoloHeldDecision(
 			call,
@@ -116,22 +117,30 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		scope: OperatorDefaultScope,
 	): SafetyPolicyDecision => {
 		const call = normalizeCallPaths(rawCall);
-		const classification = classify(call);
+		const walkMemo = createPathWalkMemo();
+		const classification = classify(call, walkMemo);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
 		const scratchRoots = effectiveScratchRoots(scope.scratchRoots, cwd);
-		const floor = floorBlock(call, callCwd, judgedCommand, false, settingsHomes(scratchRoots));
+		const homes = settingsHomes(scratchRoots);
+		const floor = floorBlock(call, callCwd, judgedCommand, false, homes, walkMemo);
 		const pending =
 			floor?.ruleId === LOGIN_PATH_PENDING_RULE_ID || floor?.ruleId === SCRIPT_UNPLACEABLE_RULE_ID ? floor : null;
 		if (floor !== null && pending === null)
 			return gateDecision("block", baseDecision(call, classification, callCwd, posture, judgedCommand), floor);
 		const leavesSandbox = scope.sandbox && call.args?.unsandboxed === true && runsProjectCommand(call, judgedCommand);
-		const normal = evaluateCall(rawCall, posture, {
-			scratchRoots,
-			contained: scope.sandbox && containedShellCall(call, classification, judgedCommand),
-			snapshots: scope.snapshots,
-			...(scope.readOnly === true ? { readOnly: true as const } : {}),
-			...(leavesSandbox ? { leavesSandbox: true as const } : {}),
-		});
+		const normal = evaluateCall(
+			rawCall,
+			posture,
+			{
+				scratchRoots,
+				contained: scope.sandbox && containedShellCall(call, classification, judgedCommand),
+				snapshots: scope.snapshots,
+				...(scope.readOnly === true ? { readOnly: true as const } : {}),
+				...(leavesSandbox ? { leavesSandbox: true as const } : {}),
+			},
+			homes,
+			walkMemo,
+		);
 		// The floor could not place the sourced file yet, or could not place or read a script the call runs: whatever the net
 		// would block stays blocked, an ask the net raises keeps its rule (leaving the sandbox, an operator-only change, a
 		// damage-control finding) with this reason added, and an allow asks, so the safety judge decides it rather than the
@@ -156,13 +165,14 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		rawCall: ClassifierCall,
 		normal: SafetyPolicyDecision,
 		posture: string | undefined,
+		walkMemo: PathWalkMemo,
 	): SafetyPolicyDecision => {
 		if (normal.kind === "block" || (rawCall.tool !== ToolNames.Bash && rawCall.tool !== ToolNames.RunScript))
 			return normal;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
 		// The scoped floor's own reading, narrowed to the `.git` and credential-store rules that hold at every posture.
-		const floor = floorBlock(call, callCwd, judgedCommand, true);
+		const floor = floorBlock(call, callCwd, judgedCommand, true, null, walkMemo);
 		if (
 			floor === null ||
 			(floor.ruleId !== YOLO_FLOOR_RULE_IDS.workspaceGit && floor.ruleId !== YOLO_FLOOR_RULE_IDS.pancodeCredentials)
@@ -260,9 +270,11 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		scope: OperatorScope | undefined,
 	): SafetyPolicyDecision => {
 		if (scope?.level === "default") return evaluateOperatorDefault(rawCall, posture, scope);
-		return scope === undefined
-			? unscopedFloor(rawCall, evaluateCall(rawCall, posture), posture)
-			: evaluateTrueYolo(rawCall, posture, scope);
+		if (scope === undefined) {
+			const walkMemo = createPathWalkMemo();
+			return unscopedFloor(rawCall, evaluateCall(rawCall, posture, undefined, null, walkMemo), posture, walkMemo);
+		}
+		return evaluateTrueYolo(rawCall, posture, scope);
 	};
 
 	return { evaluateScoped, evaluateOperatorDefault };

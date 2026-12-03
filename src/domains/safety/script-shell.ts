@@ -494,8 +494,8 @@ const MID_WORDS: ReadonlySet<string> = new Set(["then", "do", "else", "elif", "!
 function lineContext(reader: ScriptReader, tokens: ReadonlyArray<ShellToken>): ScriptContext {
 	const probe: ScriptReader = { frames: [...reader.frames], heredocs: [], base: reader.base, names: reader.names };
 	let context = framesContext(probe.frames);
-	trackFrames(probe, tokens, (frames) => {
-		context = deeperContext(context, framesContext(frames));
+	trackFrames(probe, tokens, (frame) => {
+		context = deeperContext(context, frame === "loop" || frame === "function" ? frame : "branch");
 	});
 	// A conditional or background operator makes the line's effects uncertain.
 	if (tokens.some((token) => token.operator && ["&&", "||", "|", "&", "|&"].includes(token.value)))
@@ -532,7 +532,7 @@ const SHELL_REDIRECTS: ReadonlySet<string> = new Set([
 function trackFrames(
 	reader: ScriptReader,
 	tokens: ReadonlyArray<ShellToken>,
-	onOpen?: (frames: ReadonlyArray<Frame>) => void,
+	onOpen?: (frame: Frame) => void,
 ): string | null {
 	const frames = reader.frames;
 	let commandPosition = true;
@@ -540,7 +540,7 @@ function trackFrames(
 	let functionName = false;
 	const open = (frame: Frame) => {
 		frames.push(frame);
-		onOpen?.(frames);
+		onOpen?.(frame);
 	};
 	for (let index = 0; index < tokens.length; index += 1) {
 		const token = tokens[index] as ShellToken;
