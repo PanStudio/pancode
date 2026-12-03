@@ -36,6 +36,7 @@ import type { AgentLedgerPort } from "../../lib/worker-wire/protocol.js";
 import { WORKER_EXIT_PERMISSION_REQUIRED, type WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import { toolCallFacts } from "../../tools/agent-tools.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
+import { isMutatingToolCall, MUTATION_HOLD_MESSAGE, MutationHoldTracker } from "../mutation-hold.js";
 import type { AgentEvent, AgentMessage } from "../types.js";
 import {
 	WORKER_REFUSAL_REPORT_BLOCK,
@@ -56,6 +57,7 @@ import {
 	claudeToolsOutsideProfile,
 	coerceToolInput,
 	emitClaudeToolPermissionDecision,
+	type MappedClaudeToolCall,
 	mapClaudeToolCall,
 } from "./tool-safety.js";
 
@@ -383,6 +385,8 @@ interface PermissionGateInput {
 	allowedTools: ReadonlySet<string>;
 	budgetGate?: ClaudeWorkerBudgetGate;
 	pendingSkillPolicy?: PendingSkillToolPolicy;
+	/** Per-response mutation hold shared across built-in hooks and bridged PanCode MCP tools (item 249). */
+	mutationHold: MutationHoldTracker;
 }
 
 export interface ClaudeWorkerBudgetGate {
@@ -512,15 +516,36 @@ function decideToolUse(
 		: decide();
 }
 
-function buildPostToolUseHook(emit: WorkerEventEmit, cwd: string): HookCallback {
+function isMappedClaudeCallMutating(mapped: MappedClaudeToolCall): boolean {
+	return isMutatingToolCall(mapped.known ? mapped.pancodeToolName : mapped.claudeToolName, mapped.args);
+}
+
+function isClaudeCallMutating(toolName: string, toolInput: unknown, cwd: string): boolean {
+	return isMappedClaudeCallMutating(mapClaudeToolCall(toolName, coerceToolInput(toolInput), cwd));
+}
+
+function buildPostToolUseHook(
+	emit: WorkerEventEmit,
+	cwd: string,
+	mutationHold: MutationHoldTracker,
+	handledToolDecisions: ReadonlyMap<string, ClaudeToolPermissionDecision>,
+): HookCallback {
 	return async (hookInput) => {
 		if (hookInput.hook_event_name !== "PostToolUse" && hookInput.hook_event_name !== "PostToolUseFailure")
 			return { continue: true };
 		const mapped = mapClaudeToolCall(hookInput.tool_name, coerceToolInput(hookInput.tool_input), cwd);
-		// The bridge already reported this call's outcome from PanCode's own result.
+		// The bridge already reported this call's outcome (and recorded mutationHold) from PanCode's own result.
 		if (mapped.bridged === true) return { continue: true };
 		const callFacts = toolCallFacts(mapped.pancodeToolName, mapped.args);
 		const failed = hookInput.hook_event_name === "PostToolUseFailure";
+		if (failed) {
+			const decision = hookInput.tool_use_id ? handledToolDecisions.get(hookInput.tool_use_id) : undefined;
+			mutationHold.recordOutcome({
+				mutating: isMappedClaudeCallMutating(mapped),
+				isError: true,
+				blockedByHook: decision?.kind === "deny",
+			});
+		}
 		if (!failed && callFacts) {
 			const response = coerceToolInput(hookInput.tool_response);
 			const file = coerceToolInput(response.file);
@@ -586,6 +611,16 @@ function buildCanUseTool(input: PermissionGateInput): CanUseTool {
 			if (options.toolUseID !== undefined) blocked.toolUseID = options.toolUseID;
 			return blocked;
 		}
+		if (input.mutationHold.shouldHold(isClaudeCallMutating(toolName, toolInput, input.cwd))) {
+			const held: PermissionResult = {
+				behavior: "deny",
+				message: MUTATION_HOLD_MESSAGE,
+				interrupt: false,
+				decisionClassification: "user_reject",
+			};
+			if (options.toolUseID !== undefined) held.toolUseID = options.toolUseID;
+			return held;
+		}
 		const decision = decideToolUseOnce(input, options.toolUseID, toolName, toolInput);
 		return permissionResultForDecision(decision, options.toolUseID, input);
 	};
@@ -608,6 +643,16 @@ function buildPreToolUseHook(input: PermissionGateInput): HookCallback {
 					hookEventName: "PreToolUse",
 					permissionDecision: "deny",
 					permissionDecisionReason: WORKER_REFUSAL_REPORT_BLOCK,
+				},
+			};
+		}
+		if (input.mutationHold.shouldHold(isClaudeCallMutating(hookInput.tool_name, hookInput.tool_input, input.cwd))) {
+			return {
+				continue: true,
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					permissionDecision: "deny",
+					permissionDecisionReason: MUTATION_HOLD_MESSAGE,
 				},
 			};
 		}
@@ -709,6 +754,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 						: [],
 				)
 			: undefined;
+	const mutationHold = new MutationHoldTracker();
 	const permissionGate: PermissionGateInput = {
 		...(input.telemetryContext !== undefined ? { telemetryContext: input.telemetryContext } : {}),
 		...(input.permitAllowance?.executeAutonomy !== undefined
@@ -738,14 +784,17 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 		allowedTools: allowedToolSet,
 		...(budgetGate ? { budgetGate } : {}),
 		...(skillPolicy !== undefined ? { pendingSkillPolicy: skillPolicy } : {}),
+		mutationHold,
 	};
 	const canUseTool = buildCanUseTool(permissionGate);
 	const preToolUseHook = buildPreToolUseHook(permissionGate);
-	const postToolUseHook = buildPostToolUseHook(emit, process.cwd());
+	const postToolUseHook = buildPostToolUseHook(emit, process.cwd(), mutationHold, permissionGate.handledToolDecisions);
 	const repairs = input.resultContract && finalOnlyContractRepairs(input.resultContract, input.cwd ?? process.cwd());
 
 	const postToolBatchHook: HookCallback = async (hookInput) => {
-		if (hookInput.hook_event_name !== "PostToolBatch" || !budgetGate?.phaseReached()) return { continue: true };
+		if (hookInput.hook_event_name !== "PostToolBatch") return { continue: true };
+		mutationHold.reset();
+		if (!budgetGate?.phaseReached()) return { continue: true };
 		if (input.budget?.synthesis === false) {
 			budgetFailure = true;
 			emit({ type: "pancode_run_outcome", payload: { outcomeCode: "worker_tool_call_cap_exhausted" } });
@@ -776,7 +825,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 			PreToolUse: [{ hooks: [preToolUseHook] }],
 			PostToolUse: [{ hooks: [postToolUseHook] }],
 			PostToolUseFailure: [{ hooks: [postToolUseHook] }],
-			...(budgetGate ? { PostToolBatch: [{ hooks: [postToolBatchHook] }] } : {}),
+			PostToolBatch: [{ hooks: [postToolBatchHook] }],
 		},
 		includePartialMessages: true,
 		persistSession: false,
@@ -896,6 +945,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 							: {}),
 					},
 					signal: abortController.signal,
+					mutationHold,
 				});
 				if (bridge !== null) {
 					options.mcpServers = { [CLAUDE_SDK_PANCODE_SERVER]: bridge };
@@ -921,6 +971,12 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 			});
 			abortController.signal.throwIfAborted();
 			queryHandle = query({ prompt, options });
+			let activeResponseId: string | undefined;
+			const syncResponseBoundary = (id: unknown): void => {
+				if (typeof id !== "string" || id.length === 0 || id === activeResponseId) return;
+				activeResponseId = id;
+				mutationHold.reset();
+			};
 			for await (const sdkMessage of queryHandle) {
 				if (sdkMessage.type === "system" && (sdkMessage as { subtype?: string }).subtype === "init") {
 					const init = sdkMessage as { model?: string; session_id?: string; uuid?: string };
@@ -930,7 +986,11 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 				}
 				if (sdkMessage.type === "stream_event") {
 					const event = coerceToolInput((sdkMessage as { event?: unknown }).event);
-					if (event.type === "message_start") captureCall(coerceToolInput(event.message));
+					if (event.type === "message_start") {
+						const started = coerceToolInput(event.message);
+						syncResponseBoundary(started.id);
+						captureCall(started);
+					}
 					if (event.type === "message_delta" && currentCall)
 						captureCall({ id: currentCall, usage: event.usage, stop_reason: coerceToolInput(event.delta).stop_reason });
 					if (event.type === "message_stop" && currentCall) captureCall({ id: currentCall, complete: true });
@@ -938,18 +998,22 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 					continue;
 				}
 				if (sdkMessage.type === "assistant") {
-					captureCall(coerceToolInput((sdkMessage as { message?: unknown }).message));
+					const assistantMsg = coerceToolInput((sdkMessage as { message?: unknown }).message);
+					captureCall(assistantMsg);
 					const text = extractAssistantText(sdkMessage);
 					if (text.length > 0 && text.length >= streamState.text.length) {
 						streamState.text = text;
 					}
 					const assistant = sdkMessage as { message?: { model?: string; id?: string }; uuid?: string; request_id?: string };
+					syncResponseBoundary(assistantMsg.id ?? assistant.request_id);
 					if (typeof assistant.message?.model === "string") responseModel = assistant.message.model;
 					if (typeof assistant.request_id === "string") responseId = assistant.request_id;
 					else if (typeof assistant.uuid === "string") responseId = assistant.uuid;
 					continue;
 				}
 				if (sdkMessage.type === "result") {
+					activeResponseId = undefined;
+					mutationHold.reset();
 					result = sdkMessage;
 					pendingTurns--;
 					const clean = pendingTurns <= 0 && !resultError(result) && !permissionFailure && !budgetFailure && !aborted;
