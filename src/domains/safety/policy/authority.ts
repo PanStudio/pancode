@@ -75,8 +75,12 @@ export function createEngineAuthority(
 		walkMemo: ReturnType<typeof createPathWalkMemo>,
 		deletes: CompiledPathPolicy,
 		homes: SettingsHomeScope | null,
+		skipWriteEditTrust = false,
 	): AuthorityBlock | null => {
-		if ((command !== null && invokesTrustMutation(command)) || writeEditTrustGrant(call, callCwd)) {
+		if (
+			(command !== null && invokesTrustMutation(command)) ||
+			(!skipWriteEditTrust && writeEditTrustGrant(call, callCwd))
+		) {
 			return {
 				reasonCode: "trust-authority",
 				reasons: [

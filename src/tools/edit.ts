@@ -8,6 +8,7 @@ import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import { StringEnum } from "../engine/ai.js";
 import {
 	applyEditsToNormalizedContent,
+	applyLargeExactEdits,
 	type Edit,
 	generateDiffString,
 	normalizeToLF,
@@ -79,33 +80,6 @@ async function classifyEndings(bytes: Buffer): Promise<"\n" | "\r\n"> {
 		}
 	}
 	return crlf ? "\r\n" : "\n";
-}
-
-/** Large edits keep original endings and slice only the matched regions. */
-function applyLargeExactEdits(content: string, edits: Edit[], ending: "\n" | "\r\n"): string {
-	const matches = edits
-		.map((edit, editIndex) => {
-			const oldText = restoreLineEndings(normalizeToLF(edit.oldText), ending);
-			if (!oldText) throw new Error(`edits[${editIndex}].oldText must not be empty`);
-			const index = content.indexOf(oldText);
-			if (index < 0)
-				throw new Error("Files above 1 MiB require exact matches; fuzzy matching is skipped to bound allocation");
-			if (content.indexOf(oldText, index + oldText.length) >= 0)
-				throw new Error("The text must be unique; provide more context");
-			return { index, length: oldText.length, replacement: restoreLineEndings(normalizeToLF(edit.newText), ending) };
-		})
-		.sort((a, b) => a.index - b.index);
-	const pieces: string[] = [];
-	let cursor = 0;
-	for (const entry of matches) {
-		if (entry.index < cursor) throw new Error("Edits overlap; target disjoint regions");
-		pieces.push(content.slice(cursor, entry.index), entry.replacement);
-		cursor = entry.index + entry.length;
-	}
-	pieces.push(content.slice(cursor));
-	const result = pieces.join("");
-	if (result === content) throw new Error("No changes made; replacements produced identical content");
-	return result;
 }
 
 const editEntrySchema = Type.Object({

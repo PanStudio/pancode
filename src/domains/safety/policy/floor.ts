@@ -3,7 +3,7 @@
 import { type Dirent, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { Minimatch } from "minimatch";
+import { braceExpand, Minimatch } from "minimatch";
 import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.js";
@@ -141,75 +141,56 @@ const TRUST_AUTHORITY_FLOOR_HIT: YoloFloorHit = {
 	reason: `matched ${YOLO_FLOOR_RULE_IDS.trustAuthority}: workspace trust grants are operator-only; end your turn and tell the operator to run /trust or /mcp trust <id> in this session`,
 };
 
-/** Maximum brace-expansion product passed to `Minimatch`; wider patterns replace `{...}` with `*` (fail-closed, item 224). */
+/** Maximum brace-expansion product passed to `Minimatch`; wider patterns widen `{...}` groups (fail-closed, item 224). */
 const MAX_GLOB_BRACE_PRODUCT = 64;
 
 /**
- * Compile one `Minimatch` matcher with bounded brace expansion so `{a,b}{a,b}...` cannot hang the synchronous gate
- * (item 224). Any nested braces or brace product exceeding `MAX_GLOB_BRACE_PRODUCT` widens each `{...}` group to `*`.
+ * Compile one `Minimatch` matcher bounded by `minimatch.braceExpand` (`braceExpandMax`), so neither repeated `{a,b}`
+ * nor stepped ranges `{a..z..1}` can hang the synchronous gate (item 224). Over the bound, each top-level `{...}`
+ * widens to `*`, or cuts at the preceding `/` with `/**` when any widened group holds `/`.
  */
 function compileSafeGlob(pattern: string): Minimatch {
-	if (!pattern.includes("{")) return new Minimatch(pattern, { dot: true });
-	const groups: Array<{ start: number; end: number }> = [];
-	let product = 1;
-	let unsafe = false;
+	if (
+		!pattern.includes("{") ||
+		braceExpand(pattern, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 }).length <= MAX_GLOB_BRACE_PRODUCT
+	) {
+		return new Minimatch(pattern, { dot: true });
+	}
+	let out = "";
 	for (let i = 0; i < pattern.length; i += 1) {
-		if (pattern[i] === "\\") {
+		if (pattern[i] === "\\" && i + 1 < pattern.length) {
+			out += pattern.slice(i, i + 2);
 			i += 1;
 			continue;
 		}
-		if (pattern[i] !== "{") continue;
+		if (pattern[i] !== "{") {
+			out += pattern[i];
+			continue;
+		}
 		let depth = 1;
-		let commas = 0;
 		let j = i + 1;
 		while (j < pattern.length && depth > 0) {
-			if (pattern[j] === "\\") {
-				j += 2;
-				continue;
-			}
-			if (pattern[j] === "{") {
-				depth += 1;
-				unsafe = true;
-			} else if (pattern[j] === "}") {
-				depth -= 1;
-			} else if (pattern[j] === "," && depth === 1) {
-				commas += 1;
-			}
-			j += 1;
-		}
-		if (depth !== 0) {
-			unsafe = true;
-			break;
-		}
-		const body = pattern.slice(i + 1, j - 1);
-		let factor = commas + 1;
-		if (commas === 0) {
-			const numRange = /^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$/u.exec(body);
-			if (numRange?.[1] !== undefined && numRange[2] !== undefined) {
-				const step = Math.max(1, Math.abs(Number(numRange[3] ?? 1)));
-				factor = Math.floor(Math.abs(Number(numRange[2]) - Number(numRange[1])) / step) + 1;
-			} else if (/^[A-Za-z]\.\.[A-Za-z]$/u.test(body)) {
-				factor = Math.abs(body.charCodeAt(3) - body.charCodeAt(0)) + 1;
+			if (pattern[j] === "\\") j += 2;
+			else {
+				if (pattern[j] === "{") depth += 1;
+				else if (pattern[j] === "}") depth -= 1;
+				j += 1;
 			}
 		}
-		product *= Math.max(1, factor);
-		if (product > MAX_GLOB_BRACE_PRODUCT) unsafe = true;
-		groups.push({ start: i, end: j });
+		if (pattern.slice(i + 1, depth === 0 ? j - 1 : pattern.length).includes("/")) {
+			const slash = out.lastIndexOf("/");
+			return new Minimatch(slash < 0 ? "**" : `${out.slice(0, slash)}/**`, { dot: true, nobrace: true });
+		}
+		out += "*";
 		i = j - 1;
 	}
-	if (!unsafe) return new Minimatch(pattern, { dot: true });
-	let widened = pattern;
-	for (let k = groups.length - 1; k >= 0; k -= 1) {
-		const g = groups[k] as { start: number; end: number };
-		widened = `${widened.slice(0, g.start)}*${widened.slice(g.end)}`;
-	}
-	return new Minimatch(widened, { dot: true, nobrace: true });
+	return new Minimatch(out, { dot: true, nobrace: true });
 }
 
 /**
  * Walk breadth-first up to `maxDepth` levels under `roots`, returning basenames of symlinks whose realpath lands in
- * `files` or `dirs`. Counts only directories and symlinks against the 4096 cap (so wide regular-file dirs never hide a
- * deeper symlink) and defers `node_modules` until the primary queue drains (item 222). Exhausting the cap fails open.
+ * `files` or `dirs`. Counts only directories and symlinks against the 4096 cap, finishes already-queued dirs without
+ * enqueuing more once the cap hits, and defers `node_modules` until the primary queue drains (item 222).
  */
 function findCredentialLinkNames(
 	roots: Iterable<string>,
@@ -226,9 +207,9 @@ function findCredentialLinkNames(
 	const deferred: Array<{ dirPath: string; depth: number }> = [];
 	for (const root of roots) queue.push({ dirPath: root, depth: maxDepth });
 	let at = 0;
-	while (remaining > 0) {
+	while (true) {
 		if (at >= queue.length) {
-			if (deferred.length === 0) break;
+			if (remaining <= 0 || deferred.length === 0) break;
 			queue.push(...deferred);
 			deferred.length = 0;
 		}
@@ -247,16 +228,14 @@ function findCredentialLinkNames(
 		}
 		for (const entry of entries) {
 			if (!entry.isSymbolicLink() && !entry.isDirectory()) continue;
-			if (remaining <= 0) return names;
-			remaining -= 1;
-			const full = path.join(dirPath, entry.name);
 			if (entry.isSymbolicLink()) {
-				const real = canonicalizePath(full, memo);
+				const real = canonicalizePath(path.join(dirPath, entry.name), memo);
 				if (real === null) continue;
 				if (files.has(real) || dirs.has(real)) {
 					names.push(entry.name);
 					if (stopAtFirst) return names;
-				} else if (depth > 0) {
+				} else if (depth > 0 && remaining > 0) {
+					remaining -= 1;
 					try {
 						if (statSync(real).isDirectory()) {
 							(entry.name === "node_modules" ? deferred : queue).push({ dirPath: real, depth: depth - 1 });
@@ -265,12 +244,61 @@ function findCredentialLinkNames(
 						// Dangling symlink; cannot be traversed.
 					}
 				}
-			} else if (depth > 0) {
-				(entry.name === "node_modules" ? deferred : queue).push({ dirPath: full, depth: depth - 1 });
+			} else if (depth > 0 && remaining > 0) {
+				remaining -= 1;
+				(entry.name === "node_modules" ? deferred : queue).push({
+					dirPath: path.join(dirPath, entry.name),
+					depth: depth - 1,
+				});
 			}
 		}
 	}
 	return names;
+}
+
+/** Short-lived monotonic cache for unplaced-cd symlink walks, stamped by config/extensions/plugins dir mtimes (item 224). */
+const UNPLACED_LINK_CACHE_TTL_MS = 2_000;
+const unplacedLinkCache = new Map<string, { expiresAt: number; stamp: string; names: ReadonlySet<string> }>();
+
+function configDirStamp(dirs: ReadonlySet<string>): string {
+	const parts: string[] = [];
+	for (const dir of [...dirs].sort()) {
+		for (const probe of [dir, path.join(dir, "extensions"), path.join(dir, "plugins")]) {
+			try {
+				const st = statSync(probe);
+				parts.push(`${probe}:${st.mtimeMs}:${st.ctimeMs}`);
+			} catch {
+				parts.push(`${probe}:0`);
+			}
+		}
+	}
+	return parts.join("|");
+}
+
+function cachedCredentialLinkNames(
+	dirs: ReadonlySet<string>,
+	files: ReadonlySet<string>,
+	memo: ReturnType<typeof createPathWalkMemo>,
+): ReadonlySet<string> {
+	const key = [...dirs].sort().join("\0");
+	const stamp = configDirStamp(dirs);
+	const now = performance.now();
+	const cached = unplacedLinkCache.get(key);
+	if (cached !== undefined && cached.stamp === stamp && now < cached.expiresAt) return cached.names;
+	const names = new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8));
+	if (unplacedLinkCache.size >= 16) unplacedLinkCache.clear();
+	unplacedLinkCache.set(key, { expiresAt: now + UNPLACED_LINK_CACHE_TTL_MS, stamp, names });
+	return names;
+}
+
+/** Expand `$PANCODE_CONFIG_DIR` / `${PANCODE_CONFIG_DIR}` in a token (anchored) or full command (unanchored). */
+function replaceConfigDirVar(text: string, configDir: string, anchored: boolean): string {
+	return text.replace(
+		anchored
+			? /^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u
+			: /\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu,
+		configDir,
+	);
 }
 
 /** Plain non-recursive file readers safe to run from inside a config dir when every operand stays off the store. */
@@ -310,15 +338,11 @@ function matchesCredentialName(pattern: string, names: ReadonlySet<string>): boo
 	return false;
 }
 
-/**
- * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
- * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Bare names, `..`
- * traversals, and PanCode-specific config suffixes match; unrelated project subdirs like `config/credentials.yaml` do not.
- */
-function matchesUnplacedCredentialToken(
+/** Judge one brace-expanded path candidate after an unresolvable `cd` (item 224). */
+function matchesUnplacedSingleToken(
 	token: string,
 	storeNames: ReadonlySet<string>,
-	linkNames: ReadonlySet<string>,
+	getLinkNames: () => ReadonlySet<string>,
 	dirs: ReadonlySet<string>,
 ): boolean {
 	const clean = token.replace(/^(?:~\+\/|\$\{PWD\}\/|\$PWD\/)/u, "");
@@ -326,17 +350,37 @@ function matchesUnplacedCredentialToken(
 	const rawDirPart = slash < 0 ? "" : clean.slice(0, slash);
 	const namePart = slash < 0 ? clean : clean.slice(slash + 1);
 	if (namePart === "") return false;
-	const hitsStore = matchesCredentialName(namePart, storeNames);
-	const hitsLink = linkNames.size > 0 && matchesCredentialName(namePart, linkNames);
-	if (!hitsStore && !hitsLink) return false;
-	if (rawDirPart === "") return true;
-	if (/[*?[{]/u.test(rawDirPart)) return true;
-	const dirPart = path.posix.normalize(rawDirPart);
-	if (dirPart === "." || /^(?:\.\.?)(?:\/\.\.?)*$/u.test(dirPart)) return true;
-	const trimmedDir = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
-	if (trimmedDir === "" || trimmedDir === "pancode") return true;
-	if (!trimmedDir.includes("/")) return false;
-	return [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmedDir}`));
+	const dirCanReachConfig = (): boolean => {
+		if (rawDirPart === "" || /[*?[{]/u.test(rawDirPart)) return true;
+		const dirPart = path.posix.normalize(rawDirPart);
+		if (dirPart === "." || /^(?:\.\.?)(?:\/\.\.?)*$/u.test(dirPart)) return true;
+		const trimmedDir = dirPart.replace(/^(?:\.\.?\/)+/u, "").replace(/\/+$/u, "");
+		if (trimmedDir === "" || trimmedDir === "pancode") return true;
+		if (!trimmedDir.includes("/")) return false;
+		return [...dirs].some((dir) => dir.replaceAll("\\", "/").endsWith(`/${trimmedDir}`));
+	};
+	if (!dirCanReachConfig()) return false;
+	if (matchesCredentialName(namePart, storeNames)) return true;
+	if (/[*?[{]/u.test(namePart) && !globHasLiteralStem(namePart)) return false;
+	const linkNames = getLinkNames();
+	return linkNames.size > 0 && matchesCredentialName(namePart, linkNames);
+}
+
+/**
+ * Whether `token` could reach a credential store or symlink from an unplaced `cd` (`bases === null`), using the actual
+ * store basenames from `pancodeCredentialStorePaths` rather than an inline regex (item 224). Brace-expands tokens
+ * within `MAX_GLOB_BRACE_PRODUCT` (failing closed over the bound) so `{../credentials.yaml,x}` cannot split inside `{}`.
+ */
+function matchesUnplacedCredentialToken(
+	token: string,
+	storeNames: ReadonlySet<string>,
+	getLinkNames: () => ReadonlySet<string>,
+	dirs: ReadonlySet<string>,
+): boolean {
+	if (!token.includes("{")) return matchesUnplacedSingleToken(token, storeNames, getLinkNames, dirs);
+	const expanded = braceExpand(token, { braceExpandMax: MAX_GLOB_BRACE_PRODUCT + 1 });
+	if (expanded.length > MAX_GLOB_BRACE_PRODUCT) return true;
+	return expanded.some((alt) => matchesUnplacedSingleToken(alt, storeNames, getLinkNames, dirs));
 }
 
 /** True when a command cd'd into a config dir itself and runs an interpreter, recursive search, substitution, or dynamic operand. */
@@ -390,10 +434,13 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const memo = createPathWalkMemo();
 	const lands = (raw: string, wholeDirectory: boolean, base = callCwd): boolean => {
 		const home = homedir();
-		let target = raw
-			.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
-			.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base)
-			.replace(/^(?:\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$))/u, primaryConfigDir);
+		let target = replaceConfigDirVar(
+			raw
+				.replace(/^(?:~(?=\/|$)|\$\{HOME\}|\$HOME(?!\w))/u, home)
+				.replace(/^(?:~\+(?=\/|$)|\$\{PWD\}|\$PWD(?=\/|$))/u, base),
+			primaryConfigDir,
+			true,
+		);
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(raw) &&
@@ -450,9 +497,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	const listsOnly =
 		!/\$\(|`|[<>]\(/u.test(command) && steps.length > 0 && steps.every((step) => NAME_LISTERS.has(step.executable));
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
-	const expandedCommand = /\s/u.test(primaryConfigDir)
-		? command
-		: command.replace(/\$\{PANCODE_CONFIG_DIR\}|\$PANCODE_CONFIG_DIR(?=\/|$|\s|["'])/gu, primaryConfigDir);
+	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
 	const bases = commandMoveBases(expandedCommand, callCwd);
 	if (
 		bases !== null &&
@@ -469,8 +514,11 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 			moveTargetCounts.set(event.target, (moveTargetCounts.get(event.target) ?? 0) + 1);
 		}
 	}
-	const unplacedLinkNames =
-		bases === null && !listsOnly ? new Set(findCredentialLinkNames(dirs, files, dirs, memo, 8)) : new Set<string>();
+	let resolvedLinkNames: ReadonlySet<string> | null = null;
+	const getLinkNames = (): ReadonlySet<string> => {
+		resolvedLinkNames ??= cachedCredentialLinkNames(dirs, files, memo);
+		return resolvedLinkNames;
+	};
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
@@ -484,7 +532,7 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 		if (bases === null) {
 			if (
 				lands(token, !listsOnly) ||
-				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, unplacedLinkNames, dirs))
+				(!listsOnly && matchesUnplacedCredentialToken(token, storeNames, getLinkNames, dirs))
 			) {
 				return hit(token);
 			}

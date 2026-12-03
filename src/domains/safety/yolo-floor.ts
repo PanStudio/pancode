@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { projectEditedFileContent } from "../../tools/edit-diff.js";
+import { MAX_PROJECTED_EDIT_BYTES, projectEditedFileContent } from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
@@ -259,7 +259,13 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 	if (call.tool === ToolNames.Edit) {
 		const projected = projectEditedFileContent(targetOnDisk, replacements, filePath);
 		if (projected !== null) return textGrantsTrust(projected);
-		// Fail closed on unprojected edits (absent oldText race or >32 MiB) if newText introduces a trust verb.
+		// Fail closed on executable targets above the projection cap (item 223).
+		try {
+			if (statSync(targetOnDisk).size > MAX_PROJECTED_EDIT_BYTES) return true;
+		} catch {
+			// Missing/unreadable file handled by snippet fallback below.
+		}
+		// Fail closed on unprojected edits (absent oldText race) if newText introduces a trust verb.
 		return snippets.some((snippet) => textGrantsTrust(snippet) || /\btrust\b/iu.test(snippet));
 	}
 	return snippets.some(textGrantsTrust);
@@ -315,9 +321,10 @@ function topLevelCommandSlices(command: string): string[] {
 	return slices;
 }
 
-/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh` / `( ... ) > run.sh`) or piping to `tee` into an executable target, scoped per top-level command item (item 223). */
+/** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh`, `( ... ) > run.sh`, `if/for/case ... > run.sh`, `f > run.sh`) or piping to `tee` into an executable target (item 223). */
 function redirectedPrintGrantsTrust(command: string): boolean {
 	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
+	let allPrinters: ReturnType<typeof shellCommandSteps> | null = null;
 	for (const item of topLevelCommandSlices(command)) {
 		if (!/>/u.test(item) && !/\btee\b/u.test(item)) continue;
 		const writeTargets: string[] = [];
@@ -333,8 +340,16 @@ function redirectedPrintGrantsTrust(command: string): boolean {
 		if (!writeTargets.some((target) => !IGNORED_PRINT_REDIRECT_TARGETS.has(target) && isExecutableTrustTarget(target))) {
 			continue;
 		}
-		for (const step of steps) {
-			if (!PRINTING_BUILTINS.has(step.executable)) continue;
+		const printers = steps.filter((step) => PRINTING_BUILTINS.has(step.executable));
+		// Compound/function redirects (`fi > run.sh`, `done > Makefile`, `f > run.sh`) have no printer inside the closing slice.
+		let candidates = printers;
+		if (candidates.length === 0) {
+			if (allPrinters === null) {
+				allPrinters = shellCommandSteps(command).filter((step) => PRINTING_BUILTINS.has(step.executable));
+			}
+			candidates = allPrinters;
+		}
+		for (const step of candidates) {
 			if (textGrantsTrust(expandPrintedArgs(step.executable, step.args))) return true;
 		}
 	}

@@ -509,12 +509,39 @@ export function applyEditsToNormalizedContent(
 }
 
 const LARGE_EDIT_EXACT_THRESHOLD_BYTES = 1024 * 1024;
-const MAX_PROJECTED_EDIT_BYTES = 32 * 1024 * 1024;
+export const MAX_PROJECTED_EDIT_BYTES = 32 * 1024 * 1024;
+
+/** Large edits keep original endings and slice only the matched regions. */
+export function applyLargeExactEdits(content: string, edits: ReadonlyArray<Edit>, ending: "\n" | "\r\n"): string {
+	const matches = edits
+		.map((edit, editIndex) => {
+			const oldText = restoreLineEndings(normalizeToLF(edit.oldText), ending);
+			if (!oldText) throw new Error(`edits[${editIndex}].oldText must not be empty`);
+			const index = content.indexOf(oldText);
+			if (index < 0)
+				throw new Error("Files above 1 MiB require exact matches; fuzzy matching is skipped to bound allocation");
+			if (content.indexOf(oldText, index + oldText.length) >= 0)
+				throw new Error("The text must be unique; provide more context");
+			return { index, length: oldText.length, replacement: restoreLineEndings(normalizeToLF(edit.newText), ending) };
+		})
+		.sort((a, b) => a.index - b.index);
+	const pieces: string[] = [];
+	let cursor = 0;
+	for (const entry of matches) {
+		if (entry.index < cursor) throw new Error("Edits overlap; target disjoint regions");
+		pieces.push(content.slice(cursor, entry.index), entry.replacement);
+		cursor = entry.index + entry.length;
+	}
+	pieces.push(content.slice(cursor));
+	const result = pieces.join("");
+	if (result === content) throw new Error("No changes made; replacements produced identical content");
+	return result;
+}
 
 /**
  * Project `edits` onto an existing UTF-8 file on disk, returning the resulting LF-normalized text or null when the
- * file is absent/unreadable/too large or any replacement fails to match. Files over 1 MiB use exact unique matching
- * (mirroring `edit.ts`), so safety gates project >1 MiB edits identically to the edit tool (item 223).
+ * file is absent/unreadable/too large or any replacement fails to match. Files over 1 MiB reuse `applyLargeExactEdits`
+ * so safety gates project >1 MiB edits identically to the edit tool (item 223).
  */
 export function projectEditedFileContent(
 	filePath: string,
@@ -526,27 +553,9 @@ export function projectEditedFileContent(
 		const size = statSync(filePath).size;
 		if (size > MAX_PROJECTED_EDIT_BYTES) return null;
 		const normalized = normalizeToLF(stripBom(readFileSync(filePath, "utf8")).text);
-		if (size <= LARGE_EDIT_EXACT_THRESHOLD_BYTES) {
-			return applyEditsToNormalizedContent(normalized, edits, displayPath).newContent;
-		}
-		const matches = edits
-			.map((edit) => {
-				const oldText = normalizeToLF(edit.oldText);
-				if (oldText.length === 0) throw new Error("empty oldText");
-				const index = normalized.indexOf(oldText);
-				if (index < 0 || normalized.indexOf(oldText, index + oldText.length) >= 0) throw new Error("unmatched");
-				return { index, length: oldText.length, newText: normalizeToLF(edit.newText) };
-			})
-			.sort((a, b) => a.index - b.index);
-		const pieces: string[] = [];
-		let cursor = 0;
-		for (const entry of matches) {
-			if (entry.index < cursor) return null;
-			pieces.push(normalized.slice(cursor, entry.index), entry.newText);
-			cursor = entry.index + entry.length;
-		}
-		pieces.push(normalized.slice(cursor));
-		return pieces.join("");
+		return size <= LARGE_EDIT_EXACT_THRESHOLD_BYTES
+			? applyEditsToNormalizedContent(normalized, edits, displayPath).newContent
+			: applyLargeExactEdits(normalized, edits, "\n");
 	} catch {
 		return null;
 	}
