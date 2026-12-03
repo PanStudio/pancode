@@ -55,11 +55,9 @@ function loadTreeSitterExtractor(): Promise<TreeSitterExtractor> {
 	return treeSitterExtractorPromise;
 }
 
+const TS_JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
 const RESOLUTION_EXTENSIONS = [
-	".ts",
-	".tsx",
-	".mts",
-	".cts",
+	...TS_JS_EXTENSIONS,
 	".js",
 	".jsx",
 	".mjs",
@@ -81,8 +79,6 @@ const RESOLUTION_EXTENSIONS = [
 	".rb",
 	".cs",
 ];
-
-const TS_JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
 
 function compareStrings(a: string, b: string): number {
 	return a.localeCompare(b);
@@ -878,15 +874,18 @@ function buildFile(
 	return { file: sourceFile, symbols };
 }
 
-function candidatePathsForImport(cwd: string, fromRel: string, specifier: string): string[] {
-	const fromDir = dirname(join(cwd, fromRel));
+function localImportBase(fromDir: string, specifier: string): string | null {
 	const cleaned = specifier.replace(/\\/g, "/");
-	const base = cleaned.startsWith(".") || cleaned.startsWith("/") ? resolve(fromDir, cleaned) : "";
+	return cleaned.startsWith(".") || cleaned.startsWith("/") ? resolve(fromDir, cleaned) : null;
+}
+
+function candidatePathsForImport(cwd: string, fromRel: string, specifier: string): string[] {
+	const base = localImportBase(dirname(join(cwd, fromRel)), specifier);
 	if (!base) return [];
 	const candidates = [base];
 	for (const ext of RESOLUTION_EXTENSIONS) candidates.push(`${base}${ext}`);
 	for (const ext of RESOLUTION_EXTENSIONS) candidates.push(join(base, `index${ext}`));
-	if (cleaned.endsWith(".js")) {
+	if (specifier.endsWith(".js")) {
 		const stripped = base.replace(/\.js$/, "");
 		for (const ext of TS_JS_EXTENSIONS) candidates.push(`${stripped}${ext}`);
 	}
@@ -994,11 +993,10 @@ function resolveFileSpecifiers(
 }
 
 async function resolveEdgesForFiles(
-	cwd: string,
 	targetFiles: ReadonlyArray<CodewikiFile>,
 	pathToId: ReadonlyMap<string, string>,
 	slicer: CooperativeSlicer,
-	resolver = createImportResolver(cwd),
+	resolver: ReturnType<typeof createImportResolver>,
 ): Promise<CodewikiEdge[]> {
 	const edges: CodewikiEdge[] = [];
 	for (const file of targetFiles) {
@@ -1016,7 +1014,7 @@ async function buildEdges(
 	slicer: CooperativeSlicer,
 ): Promise<CodewikiEdge[]> {
 	const pathToId = new Map(files.map((file) => [file.path, file.id] as const));
-	return (await resolveEdgesForFiles(cwd, files, pathToId, slicer)).sort(compareEdges);
+	return (await resolveEdgesForFiles(files, pathToId, slicer, createImportResolver(cwd))).sort(compareEdges);
 }
 
 function compareFiles(a: CodewikiFile, b: CodewikiFile): number {
@@ -1039,10 +1037,7 @@ function compareEdges(a: CodewikiEdge, b: CodewikiEdge): number {
 /**
  * Update edges only for changed files and unchanged files whose resolved targets can shift.
  *
- * Uses `createImportResolver`'s own `candidatesFor` for additions so invalidation cannot drift
- * from resolution. An unindexed file appearing or disappearing on disk (such as a gitignored
- * file) can still shadow a later candidate via `isFile`, which only a full rebuild notices
- * because unindexed paths do not enter `changedPathSet`.
+ * Only a full rebuild notices unindexed paths (e.g. gitignored files) shadowing indexed targets.
  */
 async function updateEdgesIncremental(
 	cwd: string,
@@ -1055,11 +1050,12 @@ async function updateEdgesIncremental(
 	const oldPathToId = new Map(previous.files.map((file) => [file.path, file.id] as const));
 	const addedPaths = new Set<string>();
 	const deletedFileIds = new Set<string>();
-	const reResolveIds = new Set<string>();
+	const invalidatedIds = new Set<string>();
 	for (const path of changedPathSet) {
 		const id = pathToId.get(path);
 		const oldId = oldPathToId.get(path);
-		if (id) reResolveIds.add(id);
+		if (id) invalidatedIds.add(id);
+		else if (oldId) invalidatedIds.add(oldId);
 		if (Boolean(id) === Boolean(oldId)) continue;
 		if (path === "__init__.py" || path.endsWith("/__init__.py")) return buildEdges(cwd, files, slicer);
 		if (id) addedPaths.add(path);
@@ -1067,39 +1063,35 @@ async function updateEdgesIncremental(
 	}
 	if (deletedFileIds.size > 0) {
 		for (const edge of previous.edges) {
-			if ("toFileId" in edge && deletedFileIds.has(edge.toFileId) && !deletedFileIds.has(edge.fileId)) {
-				reResolveIds.add(edge.fileId);
-			}
+			if ("toFileId" in edge && deletedFileIds.has(edge.toFileId)) invalidatedIds.add(edge.fileId);
 		}
 	}
 	const resolver = createImportResolver(cwd);
 	if (addedPaths.size > 0) {
-		const touchesAdded = new Map<readonly string[], boolean>();
+		// Invert local extension, .js and directory/index lookups once per addition. Extra bases
+		// are harmless: the resolver decides the target. Expanding every import costs seconds.
+		const bases = new Set(addedPaths);
+		for (const path of addedPaths) {
+			const stem = path.replace(/\.[^./]+$/, "");
+			bases.add(stem);
+			bases.add(`${stem}.js`);
+			if (stem === "index" || stem.endsWith("/index")) bases.add(stem.slice(0, -"/index".length));
+		}
 		for (const file of files) {
-			if (reResolveIds.has(file.id)) continue;
-			for (const specifier of file.imports) {
-				const candidates = resolver.candidatesFor(file.path, specifier);
-				if (candidates.length === 0) continue;
-				let hit = touchesAdded.get(candidates);
-				if (hit === undefined) {
-					hit = candidates.some((candidate) => addedPaths.has(candidate));
-					touchesAdded.set(candidates, hit);
-				}
-				if (hit) {
-					reResolveIds.add(file.id);
-					break;
-				}
-			}
+			await slicer.tick();
+			if (invalidatedIds.has(file.id) || file.imports.length === 0) continue;
+			const fromDir = dirname(join(cwd, file.path));
+			const hit = file.imports.some((spec) => {
+				if (file.lang === "python") return resolver.candidatesFor(file.path, spec).some((path) => addedPaths.has(path));
+				const base = localImportBase(fromDir, spec);
+				return base !== null && bases.has(normalizeRel(cwd, base));
+			});
+			if (hit) invalidatedIds.add(file.id);
 		}
 	}
-	const keptEdges = previous.edges.filter((edge) => !reResolveIds.has(edge.fileId) && !deletedFileIds.has(edge.fileId));
-	const nextEdges = await resolveEdgesForFiles(
-		cwd,
-		files.filter((file) => reResolveIds.has(file.id)),
-		pathToId,
-		slicer,
-		resolver,
-	);
+	const keptEdges = previous.edges.filter((edge) => !invalidatedIds.has(edge.fileId));
+	const affected = files.filter((file) => invalidatedIds.has(file.id));
+	const nextEdges = await resolveEdgesForFiles(affected, pathToId, slicer, resolver);
 	return [...keptEdges, ...nextEdges].sort(compareEdges);
 }
 
