@@ -3,7 +3,7 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import type { PancodeSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
@@ -16,6 +16,7 @@ import {
 	type AutonomousCaps,
 	type AutonomyHalt,
 	type AutonomyStatus,
+	type AutonomyWindowDeps,
 	autonomousCaps,
 	autonomyHaltNotice,
 	createAutonomyWindow,
@@ -37,20 +38,29 @@ import { renderCompactDashboard } from "../../src/interactive/footer/pages.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { footerState } from "../harness/footer-fixture.js";
-import { isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-function windowFixture(initial: AutonomousCaps | null) {
-	let caps = initial;
+const NO_CAPS: AutonomousCaps = { toolCalls: 0, minutes: 0, tokens: 0 };
+
+function windowFixture(
+	initial: Partial<AutonomousCaps> | null = {},
+	options: Pick<AutonomyWindowDeps, "confinement" | "emit"> = {},
+) {
+	let caps = initial === null ? null : { ...NO_CAPS, ...initial };
 	let clock = 0;
 	let session = "s1";
 	const halts: AutonomyHalt[] = [];
-	const events: Array<{ name: string; payload: Record<string, unknown> }> = [];
+	const events: Array<{ name: string; payload: Record<string, unknown>; session: string | null }> = [];
 	const window = createAutonomyWindow({
 		caps: () => caps,
 		onHalt: (halt) => halts.push(halt),
 		session: () => session,
 		now: () => clock,
-		emit: (name, payload) => events.push({ name, payload: payload as Record<string, unknown> }),
+		...options,
+		emit: (name, payload, session) => {
+			options.emit?.(name, payload, session);
+			events.push({ name, payload: payload as Record<string, unknown>, session });
+		},
 	});
 	return {
 		window,
@@ -69,7 +79,7 @@ function windowFixture(initial: AutonomousCaps | null) {
 }
 
 test("the autonomous window counts across continuations, latches once and reopens when the operator speaks", () => {
-	const fx = windowFixture({ toolCalls: 3, minutes: 0, tokens: 0 });
+	const fx = windowFixture({ toolCalls: 3 });
 	fx.window.turnStarted();
 	fx.window.toolCall();
 	fx.window.toolCall();
@@ -107,14 +117,14 @@ test("the autonomous window counts across continuations, latches once and reopen
 });
 
 test("token and minute caps trip on the next call event, never between turns", () => {
-	const tokens = windowFixture({ toolCalls: 0, minutes: 0, tokens: 1000 });
+	const tokens = windowFixture({ tokens: 1000 });
 	tokens.window.tokens({ total: { value: 600 } });
 	tokens.window.tokens({ total: { value: Number.NaN } });
 	strictEqual(tokens.halts.length, 0);
 	tokens.window.tokens({ total: { value: 400 } });
 	strictEqual(tokens.halts[0]?.kind, "tokens");
 
-	const minutes = windowFixture({ toolCalls: 0, minutes: 1, tokens: 0 });
+	const minutes = windowFixture({ minutes: 1 });
 	minutes.window.turnStarted();
 	minutes.advance(61_000);
 	minutes.window.turnSettled();
@@ -138,7 +148,7 @@ test("below yolo nothing counts; at yolo with every cap off a judge escalation s
 	strictEqual(off.halts.length, 0);
 	strictEqual(off.window.usage().toolCalls, 0);
 
-	const zero = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+	const zero = windowFixture();
 	for (let i = 0; i < 50; i += 1) zero.window.toolCall();
 	strictEqual(zero.halts.length, 0);
 	zero.window.haltFor("judge", "3 blocks in a row");
@@ -149,7 +159,7 @@ test("below yolo nothing counts; at yolo with every cap off a judge escalation s
 });
 
 test("a new session starts a fresh window", () => {
-	const fx = windowFixture({ toolCalls: 2, minutes: 0, tokens: 0 });
+	const fx = windowFixture({ toolCalls: 2 });
 	fx.window.toolCall();
 	fx.window.toolCall();
 	strictEqual(fx.window.halted()?.kind, "calls");
@@ -161,7 +171,7 @@ test("a new session starts a fresh window", () => {
 
 test("settled call tokens weigh carried prefix at one tenth and the notices name the way back", () => {
 	const countOne = (usage: unknown): number => {
-		const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+		const fx = windowFixture();
 		fx.window.tokens(usage);
 		return fx.window.usage().tokens;
 	};
@@ -198,20 +208,16 @@ test("settled call tokens weigh carried prefix at one tenth and the notices name
 });
 
 test("yolo journals entering, open decisions without their command, the halt, the resume and the end", () => {
-	let caps: AutonomousCaps | null = { toolCalls: 2, minutes: 0, tokens: 0 };
-	const events: Array<{ name: string; payload: Record<string, unknown>; session: string | null }> = [];
-	const window = createAutonomyWindow({
-		caps: () => caps,
-		onHalt: () => {},
-		session: () => "s1",
-		now: () => 0,
-		confinement: () => "contained",
-		emit: (name, payload, session) => {
-			const project = journalDefinition(name).project as ((p: unknown) => unknown) | undefined;
-			ok(validPayload(name, project?.(payload) ?? payload), name);
-			events.push({ name, payload: payload as Record<string, unknown>, session });
+	const { window, events } = windowFixture(
+		{ toolCalls: 2 },
+		{
+			confinement: () => "contained",
+			emit(name, payload) {
+				const project = journalDefinition(name).project as ((p: unknown) => unknown) | undefined;
+				ok(validPayload(name, project?.(payload) ?? payload), name);
+			},
 		},
-	});
+	);
 	window.turnStarted();
 	window.openDecision({ tool: "bash", command: "git push origin main", kind: "operator-only", rule: "git-push" });
 	window.toolCall();
@@ -229,21 +235,15 @@ test("yolo journals entering, open decisions without their command, the halt, th
 	strictEqual(events[2]?.payload.openDecisions, 1);
 	deepStrictEqual(events[4]?.payload, { reason: "shutdown", toolCalls: 0, tokens: 0, activeMs: 0, openDecisions: 1 });
 	// Leaving yolo ends the stretch once; below yolo nothing is recorded.
-	const later = createAutonomyWindow({
-		caps: () => caps,
-		onHalt: () => {},
-		session: () => "s1",
-		now: () => 0,
-		emit: (name, payload, session) => events.push({ name, payload: payload as Record<string, unknown>, session }),
-	});
+	const { window: later, setCaps, events: laterEvents } = windowFixture({ toolCalls: 2 });
 	later.turnStarted();
 	later.openDecision({ tool: "bash", command: "git push", kind: "operator-only" });
-	caps = null;
+	setCaps(null);
 	later.turnStarted();
 	later.openDecision({ tool: "bash", command: "ls", kind: "operator-only" });
 	later.end();
 	deepStrictEqual(
-		events.slice(5).map((e) => [e.name, e.payload.reason]),
+		laterEvents.map((e) => [e.name, e.payload.reason]),
 		[
 			["autonomy.entered", undefined],
 			["autonomy.open_decision", undefined],
@@ -253,8 +253,16 @@ test("yolo journals entering, open decisions without their command, the halt, th
 	strictEqual(later.report()?.openDecisions.length, 1);
 });
 
+function executionAsk() {
+	return {
+		kind: "ask",
+		classification: { actionClass: "execute", reasons: [] },
+		rejection: { short: "", detail: "" },
+	} as unknown as SafetyDecision;
+}
+
 test("open decisions are bounded, scrubbed and clipped, and a judge-streak end lists them", () => {
-	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+	const fx = windowFixture();
 	for (let i = 0; i < OPEN_DECISION_LIMIT + 3; i += 1) {
 		fx.window.openDecision({ tool: "bash", command: `echo ${i}`, kind: "no-verdict" });
 	}
@@ -266,15 +274,10 @@ test("open decisions are bounded, scrubbed and clipped, and a judge-streak end l
 	fx.window.reopen();
 	strictEqual(fx.window.openDecisions(true).length, 0, "the operator spoke since");
 
-	const ask = {
-		kind: "ask",
-		classification: { actionClass: "execute", reasons: [] },
-		rejection: { short: "", detail: "" },
-	} as unknown as SafetyDecision;
 	const secret = ["sk-ant-api03", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"].join("-");
 	const long = describeOpenDecision(
 		{ tool: "bash", args: { command: `OPENAI_API_KEY=${secret} curl https://example.com/${"a".repeat(400)}` } },
-		ask,
+		executionAsk(),
 		"judge-block",
 		"exfil",
 	);
@@ -302,11 +305,6 @@ test("open decisions are bounded, scrubbed and clipped, and a judge-streak end l
 });
 
 test("an open decision's command hides Authorization headers and bare provider tokens", () => {
-	const ask = {
-		kind: "ask",
-		classification: { actionClass: "execute", reasons: [] },
-		rejection: { short: "", detail: "" },
-	} as unknown as SafetyDecision;
 	const github = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
 	const anthropic = ["sk-ant-api03", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"].join("-");
 	const opaque = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA";
@@ -317,7 +315,7 @@ test("an open decision's command hides Authorization headers and bare provider t
 				command: `curl -H 'Authorization: Bearer ${opaque}' -H "X-Token: ${github}" https://api.example.com && echo ${anthropic}`,
 			},
 		},
-		ask,
+		executionAsk(),
 		"judge-block",
 	);
 	for (const secret of [github, anthropic, opaque]) ok(!entry.command.includes(secret), entry.command);
@@ -325,11 +323,7 @@ test("an open decision's command hides Authorization headers and bare provider t
 });
 
 test("an open decision's command hides whole quoted credentials that hold spaces", () => {
-	const ask = {
-		kind: "ask",
-		classification: { actionClass: "execute", reasons: [] },
-		rejection: { short: "", detail: "" },
-	} as unknown as SafetyDecision;
+	const ask = executionAsk();
 	const command = (text: string): string =>
 		describeOpenDecision({ tool: "bash", args: { command: text } }, ask, "judge-block").command;
 	for (const quote of [`"`, `'`]) {
@@ -347,70 +341,37 @@ test("an open decision's command hides whole quoted credentials that hold spaces
 });
 
 test("a cache miss mid-window counts only prompt growth plus weighted prefix and output, and resets on reopen (291)", () => {
-	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 5_000_000 });
+	const fx = windowFixture({ tokens: 5_000_000 });
+	function settle(input: number, output: number, cacheRead = 0, cacheWrite = 0) {
+		fx.window.tokens({
+			input: { value: input },
+			output: { value: output },
+			cacheRead: { value: cacheRead },
+			cacheWrite: { value: cacheWrite },
+		});
+	}
 	// Call 1 (first in window): input 1,000 + cacheWrite 500 + cacheRead 100,000*0.1 + output 200 = 11,700 (prompt 101,500).
-	fx.window.tokens({
-		input: { value: 1_000 },
-		cacheRead: { value: 100_000 },
-		cacheWrite: { value: 500 },
-		output: { value: 200 },
-	});
+	settle(1_000, 200, 100_000, 500);
 	// Call 2 (provider cache miss: whole 103,500 prefix sent as input): growth 2,000 + 101,500*0.1 + output 300 = 12,450.
-	fx.window.tokens({
-		input: { value: 103_500 },
-		cacheRead: { value: 0 },
-		cacheWrite: { value: 0 },
-		output: { value: 300 },
-	});
+	settle(103_500, 300);
 	// Call 3 (cache hit, prompt grows by 1,500 to 105,000): growth 1,500 + 103,500*0.1 + output 250 = 12,100.
-	fx.window.tokens({
-		input: { value: 1_500 },
-		cacheRead: { value: 103_500 },
-		cacheWrite: { value: 0 },
-		output: { value: 250 },
-	});
+	settle(1_500, 250, 103_500);
 	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100);
 	// Compaction shrinks prompt (cold 20,000 input): growth 0 + 20,000*0.1 + output 400 = 2,400.
-	fx.window.tokens({
-		input: { value: 20_000 },
-		cacheRead: { value: 0 },
-		cacheWrite: { value: 0 },
-		output: { value: 400 },
-	});
+	settle(20_000, 400);
 	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400);
 	// Growth after compaction measures from the shrunken 20,000 baseline, not the pre-compaction peak:
 	// prompt 25,000 -> growth 5,000 + 20,000*0.1 + output 100 = 7,100.
-	fx.window.tokens({
-		input: { value: 5_000 },
-		cacheRead: { value: 20_000 },
-		cacheWrite: { value: 0 },
-		output: { value: 100 },
-	});
+	settle(5_000, 100, 20_000);
 	strictEqual(fx.window.usage().tokens, 11_700 + 12_450 + 12_100 + 2_400 + 7_100);
 	// Operator speaks -> previousPrompt resets, so the next call falls back to first-call split.
 	fx.window.reopen();
-	fx.window.tokens({
-		input: { value: 5_000 },
-		cacheRead: { value: 0 },
-		cacheWrite: { value: 0 },
-		output: { value: 100 },
-	});
+	settle(5_000, 100);
 	strictEqual(fx.window.usage().tokens, 5_100);
 });
 
 test("an ended yolo audit stays ended: late settlements never reopen it", () => {
-	const names: string[] = [];
-	let ended: Record<string, unknown> | undefined;
-	const window = createAutonomyWindow({
-		caps: () => ({ toolCalls: 0, minutes: 0, tokens: 0 }),
-		onHalt: () => {},
-		session: () => "s1",
-		now: () => 0,
-		emit: (name, payload) => {
-			names.push(name);
-			if (name === "autonomy.ended") ended = payload as Record<string, unknown>;
-		},
-	});
+	const { window, events } = windowFixture();
 	window.turnStarted();
 	window.toolCall();
 	window.end();
@@ -419,12 +380,15 @@ test("an ended yolo audit stays ended: late settlements never reopen it", () => 
 	window.turnStarted();
 	window.openDecision({ tool: "bash", command: "ls", kind: "operator-only" });
 	window.end();
-	deepStrictEqual(names, ["autonomy.entered", "autonomy.ended"]);
-	strictEqual(ended?.toolCalls, 1);
+	deepStrictEqual(
+		events.map((event) => event.name),
+		["autonomy.entered", "autonomy.ended"],
+	);
+	strictEqual(events[1]?.payload.toolCalls, 1);
 });
 
 test("a pending judge halt is dropped when its turn settles, the operator speaks or the session changes", () => {
-	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+	const fx = windowFixture();
 	const block = { tool: "bash", command: "git push", kind: "judge-block" as const };
 	fx.window.turnStarted();
 	fx.window.haltFor("judge", "3 blocks in a row", true);
@@ -455,7 +419,7 @@ test("a pending judge halt is dropped when its turn settles, the operator speaks
 });
 
 test("the headless halt notice and the journaled halt count the call that crossed the line, as the report does", () => {
-	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+	const fx = windowFixture();
 	fx.window.turnStarted();
 	fx.window.toolCall();
 	fx.window.toolCall();
@@ -478,7 +442,7 @@ test("the headless halt notice and the journaled halt count the call that crosse
 });
 
 test("the exit summary closes a yolo session with its window, its halt and the decisions it left", () => {
-	const fx = windowFixture({ toolCalls: 3, minutes: 0, tokens: 0 });
+	const fx = windowFixture({ toolCalls: 3 });
 	fx.window.openDecision({ tool: "bash", command: "git push origin main", kind: "operator-only", rule: "git-push" });
 	for (let i = 0; i < 3; i += 1) fx.window.toolCall();
 	const collector = createExitSummaryCollector({
@@ -503,25 +467,28 @@ test("the exit summary closes a yolo session with its window, its halt and the d
 	collector.dispose();
 });
 
-test("a project may tighten an autonomous cap but never loosen or disable it", async (t) => {
-	const home = await isolatePancodeEnv("pancode-autonomy-caps-");
-	t.after(() => home.restore());
+async function trustedSettingsFixture(t: TestContext, prefix: string) {
+	const home = await isolatePancodeEnvForTest(t, prefix);
 	const workspace = join(home.dir, "workspace");
 	const projectDir = join(workspace, ".pancode");
 	mkdirSync(projectDir, { recursive: true });
 	mkdirSync(join(home.dir, "config"), { recursive: true });
-	writeFileSync(
-		join(home.dir, "config", "settings.yaml"),
+	return (userYaml: string, projectYaml: string) => {
+		writeFileSync(join(home.dir, "config", "settings.yaml"), userYaml);
+		writeFileSync(join(projectDir, "settings.yaml"), projectYaml);
+		const snapshot = captureProjectSurface(workspace, "settings");
+		if (!snapshot.contentHash) throw new Error("missing project settings hash");
+		recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
+		return readLayeredSettings(workspace);
+	};
+}
+
+test("a project may tighten an autonomous cap but never loosen or disable it", async (t) => {
+	const layer = await trustedSettingsFixture(t, "pancode-autonomy-caps-");
+	const layered = layer(
 		"version: 2\nsafety:\n  limits:\n    autonomousToolCalls: 100\n    autonomousTokens: 0\n",
-	);
-	writeFileSync(
-		join(projectDir, "settings.yaml"),
 		"safety:\n  limits:\n    autonomousToolCalls: 50\n    autonomousMinutes: 0\n    autonomousTokens: 9000000\n",
 	);
-	const snapshot = captureProjectSurface(workspace, "settings");
-	if (!snapshot.contentHash) throw new Error("missing project settings hash");
-	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
-	const layered = readLayeredSettings(workspace);
 	const limits = layered.settings.safety.limits;
 	strictEqual(limits.autonomousToolCalls, 50, "tightening is kept");
 	strictEqual(limits.autonomousMinutes, DEFAULT_SETTINGS.safety.limits.autonomousMinutes, "0 would disable it");
@@ -532,14 +499,8 @@ test("a project may tighten an autonomous cap but never loosen or disable it", a
 });
 
 test("a project may tighten any safety or fleet limit and switch review on, never loosen or switch them off", async (t) => {
-	const home = await isolatePancodeEnv("pancode-project-limits-");
-	t.after(() => home.restore());
-	const workspace = join(home.dir, "workspace");
-	const projectDir = join(workspace, ".pancode");
-	mkdirSync(projectDir, { recursive: true });
-	mkdirSync(join(home.dir, "config"), { recursive: true });
-	writeFileSync(
-		join(home.dir, "config", "settings.yaml"),
+	const layer = await trustedSettingsFixture(t, "pancode-project-limits-");
+	const layered = layer(
 		[
 			"version: 2",
 			"safety:",
@@ -554,9 +515,6 @@ test("a project may tighten any safety or fleet limit and switch review on, neve
 			"    toolCallsPerRun: 50",
 			"",
 		].join("\n"),
-	);
-	writeFileSync(
-		join(projectDir, "settings.yaml"),
 		[
 			"safety:",
 			"  limits:",
@@ -573,10 +531,6 @@ test("a project may tighten any safety or fleet limit and switch review on, neve
 			"",
 		].join("\n"),
 	);
-	const snapshot = captureProjectSurface(workspace, "settings");
-	if (!snapshot.contentHash) throw new Error("missing project settings hash");
-	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
-	const layered = readLayeredSettings(workspace);
 	const { safety, fleet } = layered.settings;
 	strictEqual(safety.limits.sessionCostUsd, 2, "0 would switch the cost ceiling off");
 	strictEqual(safety.limits.chatToolCallsPerTurn, 40);
@@ -595,15 +549,10 @@ test("a project may tighten any safety or fleet limit and switch review on, neve
 	]);
 
 	// With the operator's ceiling and review off, a project may still switch both on.
-	writeFileSync(join(home.dir, "config", "settings.yaml"), "version: 2\nsafety:\n  limits:\n    sessionCostUsd: 0\n");
-	writeFileSync(
-		join(projectDir, "settings.yaml"),
+	const tightened = layer(
+		"version: 2\nsafety:\n  limits:\n    sessionCostUsd: 0\n",
 		"safety:\n  limits:\n    sessionCostUsd: 3\n  review:\n    enabled: true\n",
-	);
-	const next = captureProjectSurface(workspace, "settings");
-	if (!next.contentHash) throw new Error("missing project settings hash");
-	recordProjectSurfaceTrust(workspace, "settings", next.contentHash);
-	const tightened = readLayeredSettings(workspace).settings.safety;
+	).settings.safety;
 	strictEqual(tightened.limits.sessionCostUsd, 3);
 	strictEqual(tightened.review.enabled, true);
 });
@@ -658,7 +607,7 @@ test("the footer shows YOLO mode, escalates ending/paused windows to the alert r
 });
 
 test("the autonomous window counts the running turn's tool calls from its start", () => {
-	const fx = windowFixture({ toolCalls: 100, minutes: 0, tokens: 0 });
+	const fx = windowFixture({ toolCalls: 100 });
 	fx.window.turnStarted();
 	fx.window.toolCall();
 	fx.window.toolCall();
@@ -762,8 +711,7 @@ function gatedLoop(halt: { current: AutonomyHalt | null }) {
 }
 
 test("a paused window refuses PanCode's own continuations until the operator speaks or resumes", async (t) => {
-	const home = await isolatePancodeEnv("pancode-autonomy-gate-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-autonomy-gate-");
 	const halt: { current: AutonomyHalt | null } = {
 		current: { kind: "calls", limit: 5, detail: "5-call cap", usage: { toolCalls: 5, activeMs: 0, tokens: 0 } },
 	};
@@ -804,7 +752,7 @@ test("the judge host reports its escalation, which a paused yolo window latches 
 		appendEntry: (input: unknown) => input,
 	} as unknown as SessionContract;
 	const escalations: SafetyJudgeNote[] = [];
-	const fx = windowFixture({ toolCalls: 0, minutes: 0, tokens: 0 });
+	const fx = windowFixture();
 	const rules = ["remote-code", "publish", "unclear", "destroy-data"];
 	const seat = createSafetyJudgeHost({
 		settings: () =>

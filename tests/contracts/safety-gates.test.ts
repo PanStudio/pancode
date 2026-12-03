@@ -54,8 +54,9 @@ import { describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { readTool } from "../../src/tools/read.js";
-import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
+import type { PermissionRequiredMeta, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { writeTool } from "../../src/tools/write.js";
 import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
@@ -144,6 +145,14 @@ describe("safety gate boundary", () => {
 		return createSafetyPolicyEngine({ cwd: scratch, projectPolicy: loadProjectSafetyPolicy(scratch) });
 	}
 
+	function bashCall(command: string, cwd?: string) {
+		return { tool: ToolNames.Bash, args: { command, ...(cwd === undefined ? {} : { cwd }) } };
+	}
+
+	function hasReason(decision: ReturnType<SafetyPolicyEngine["evaluate"]>, text: string) {
+		return decision.reasons.some((reason) => reason.includes(text));
+	}
+
 	function executionDisposition(
 		policy: SafetyPolicyEngine,
 		tool: string,
@@ -209,22 +218,13 @@ describe("safety gate boundary", () => {
 		const grep = evaluate("grep -rn SECRET .");
 		strictEqual(grep.kind, "block");
 		strictEqual(grep.reasonCode, "secret_path_bash");
-		strictEqual(
-			grep.reasons?.some((reason) => reason.includes("--exclude=.env")),
-			true,
-		);
+		strictEqual(hasReason(grep, "--exclude=.env"), true);
 		strictEqual(evaluate("grep -rn --exclude=.env SECRET .").kind === "block", false);
 		const rg = evaluate("rg SECRET");
 		strictEqual(rg.kind, "block");
-		strictEqual(
-			rg.reasons?.some((reason) => reason.includes("-g '!.env'")),
-			true,
-		);
+		strictEqual(hasReason(rg, "-g '!.env'"), true);
 		strictEqual(evaluate("rg -g '!.env' SECRET .").kind === "block", false);
-		strictEqual(
-			evaluate("ag SECRET").reasons?.some((reason) => reason.includes("--ignore=.env")),
-			true,
-		);
+		strictEqual(hasReason(evaluate("ag SECRET"), "--ignore=.env"), true);
 		strictEqual(evaluate("grep -rn SECRET src").kind === "block", false, "a tree with no protected file is untouched");
 		strictEqual(evaluate("grep -n SECRET src/x.ts").kind === "block", false);
 	});
@@ -324,27 +324,15 @@ describe("safety gate boundary", () => {
 
 	it("recognizes only safe complete command chains inside the workspace", () => {
 		const policy = engine();
-		const admitted = policy.evaluate({
-			tool: ToolNames.Bash,
-			args: { command: "cd pkg && npm run build && git status" },
-		});
+		const build = bashCall("cd pkg && npm run build && git status");
+		const admitted = policy.evaluate(build);
 		strictEqual(admitted.kind, "allow");
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "cd pkg && npm run build && git status" } }, "confirmed")
-				.kind,
-			"allow",
-		);
+		strictEqual(policy.evaluate(build, "confirmed").kind, "allow");
 		strictEqual(admitted.execRecognition, "unrecognized");
-		strictEqual(
-			executionDisposition(policy, ToolNames.Bash, { command: "cd pkg && npm run build && git status" }, "default"),
-			"ask",
-		);
-		strictEqual(
-			executionDisposition(policy, ToolNames.Bash, { command: "cd pkg && npm run build && git status" }, "yolo"),
-			"allow",
-		);
+		strictEqual(executionDisposition(policy, build.tool, build.args, "default"), "ask");
+		strictEqual(executionDisposition(policy, build.tool, build.args, "yolo"), "allow");
 		// A test runner is recognized without confirmation (#377), so the same chain runs.
-		const testChain = policy.evaluate({ tool: ToolNames.Bash, args: { command: "cd pkg && npm test && git status" } });
+		const testChain = policy.evaluate(bashCall("cd pkg && npm test && git status"));
 		strictEqual(testChain.kind, "allow");
 		strictEqual(testChain.execRecognition, "recognized");
 
@@ -356,20 +344,14 @@ describe("safety gate boundary", () => {
 		]) {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).execRecognition, "unrecognized");
 		}
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "cd /etc && ls" } }).actionClass,
-			"system_modify",
-		);
+		strictEqual(policy.evaluate(bashCall("cd /etc && ls")).actionClass, "system_modify");
 		for (const command of ["npm run build 2>&1 | tail -30", "npm run lint > output.txt"]) {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }).kind, "allow", command);
 			strictEqual(executionDisposition(policy, ToolNames.Bash, { command }, "default"), "ask", command);
 			strictEqual(executionDisposition(policy, ToolNames.Bash, { command }, "yolo"), "allow", command);
 		}
 		// A recognized runner piped into read-only inspection stays recognized.
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "npm test 2>&1 | tail -30" } }).execRecognition,
-			"recognized",
-		);
+		strictEqual(policy.evaluate(bashCall("npm test 2>&1 | tail -30")).execRecognition, "recognized");
 	});
 
 	it("tracks chain directories for scoped command admission and approval previews", () => {
@@ -397,14 +379,8 @@ describe("safety gate boundary", () => {
 		}
 		const preview = policy.evaluate({ tool: ToolNames.Bash, args: { command: "cd pkg && npm run build" } });
 		strictEqual(preview.kind, "allow");
-		strictEqual(
-			preview.reasons.some((reason) => reason.includes("build: pkg-build")),
-			true,
-		);
-		strictEqual(
-			preview.reasons.some((reason) => reason.includes("build: root-build")),
-			false,
-		);
+		strictEqual(hasReason(preview, "build: pkg-build"), true);
+		strictEqual(hasReason(preview, "build: root-build"), false);
 	});
 
 	it("admits destructive command quotations in task prose while blocking bash execution", () => {
@@ -465,10 +441,48 @@ describe("safety gate boundary", () => {
 		}
 	});
 
-	it("asks for a policy-recognized outward command on native, Claude SDK and ACP admission (F4)", async () => {
-		const command = "git push origin main";
-		// In-memory project policy; the named safety.yaml is never written.
-		const policy = createSafetyPolicyEngine({
+	function countExecutions(registry: ToolRegistry, specs: ToolSpec[], output: string) {
+		let count = 0;
+		for (const spec of specs) {
+			registry.register({
+				...spec,
+				run: async () => {
+					count++;
+					return { kind: "ok", output };
+				},
+			});
+		}
+		return () => count;
+	}
+
+	function cancelAsks(registry: ToolRegistry, reason: string) {
+		let count = 0;
+		registry.onPermissionRequired((_call, _decision, meta) => {
+			count++;
+			registry.cancelParkedCall(meta.requestId, reason);
+		});
+		return () => count;
+	}
+
+	async function acpEntry(
+		safety: SafetyContract,
+		toolCall: { kind: string; rawInput: Record<string, unknown> },
+		allowedTools?: readonly string[],
+	) {
+		const mediator = new AcpToolMediator({
+			safety,
+			cwd: scratch,
+			toolGovernance: "pancode-policy",
+			...(allowedTools ? { allowedTools } : {}),
+		});
+		await mediator.handle({ toolCall, options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }] });
+		return mediator.snapshot().toolCallLog[0];
+	}
+
+	const outwardCommand = "git push origin main";
+	// In-memory project policy; the named safety.yaml is never written.
+	function outwardPolicy() {
+		return createSafetyPolicyEngine({
 			cwd: scratch,
 			projectPolicy: {
 				trustVerdict: "trusted",
@@ -479,7 +493,7 @@ describe("safety gate boundary", () => {
 				commands: [
 					{
 						id: "push-main",
-						command,
+						command: outwardCommand,
 						actionClass: "execute",
 						shellOperators: "deny",
 						env: { mode: "none", allow: [] },
@@ -491,6 +505,11 @@ describe("safety gate boundary", () => {
 				informationFlow: EMPTY_INFORMATION_FLOW_INPUT,
 			},
 		});
+	}
+
+	it("asks for a policy-recognized outward command on native, Claude SDK and ACP admission (F4)", async () => {
+		const command = outwardCommand;
+		const policy = outwardPolicy();
 		const safety: SafetyContract = {
 			...createWorkerSafety({ cwd: scratch }),
 			evaluate(call, posture): SafetyDecision {
@@ -505,13 +524,9 @@ describe("safety gate boundary", () => {
 
 		const registry = createRegistry({ safety, autonomy: () => "default" });
 		registry.register(bashTool);
-		let nativeAsked = false;
-		registry.onPermissionRequired((_call, _decision, meta) => {
-			nativeAsked = true;
-			registry.cancelParkedCall(meta.requestId, "contract: denied");
-		});
-		await registry.invoke({ tool: ToolNames.Bash, args: { command } });
-		strictEqual(nativeAsked, true);
+		const asks = cancelAsks(registry, "contract: denied");
+		await registry.invoke(bashCall(command));
+		strictEqual(asks() > 0, true);
 
 		const sdk = emitClaudeToolPermissionDecision({
 			toolName: "Bash",
@@ -523,12 +538,7 @@ describe("safety gate boundary", () => {
 		strictEqual(sdk.kind, "deny");
 		strictEqual(sdk.kind === "deny" && sdk.permissionRequired, true);
 
-		const mediator = new AcpToolMediator({ safety, cwd: scratch, toolGovernance: "pancode-policy" });
-		await mediator.handle({
-			toolCall: { kind: "execute", rawInput: { command } },
-			options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-		});
-		const [entry] = mediator.snapshot().toolCallLog;
+		const entry = await acpEntry(safety, { kind: "execute", rawInput: { command } });
 		strictEqual(entry?.decision, "denied");
 		strictEqual(entry?.reason?.startsWith("permission_required: autonomy default"), true, entry?.reason);
 	});
@@ -538,34 +548,11 @@ describe("safety gate boundary", () => {
 		try {
 			writeFileSync(join(outside, "notes.txt"), "outside\n");
 			const outsidePath = join(outside, "notes.txt");
-			// In-memory project policy recognizing an outward push; nothing is written or run.
-			const outwardPolicy = createSafetyPolicyEngine({
-				cwd: scratch,
-				projectPolicy: {
-					trustVerdict: "trusted",
-					path: join(scratch, ".pancode", "safety.yaml"),
-					hash: null,
-					valid: true,
-					errors: [],
-					commands: [
-						{
-							id: "push-main",
-							command: "git push origin main",
-							actionClass: "execute",
-							shellOperators: "deny",
-							env: { mode: "none", allow: [] },
-							requireConfirmation: false,
-						},
-					],
-					pathPolicy: {},
-					disableDefaultPathPolicy: false,
-					informationFlow: EMPTY_INFORMATION_FLOW_INPUT,
-				},
-			});
+			const policy = outwardPolicy();
 			const outwardSafety: SafetyContract = {
 				...createWorkerSafety({ cwd: scratch }),
 				evaluate(call, posture): SafetyDecision {
-					const decision = outwardPolicy.evaluate(call, posture);
+					const decision = policy.evaluate(call, posture);
 					if (decision.kind === "allow") return { kind: "allow", classification: decision.classification, policy: decision };
 					const rejection = decision.rejection ?? { short: decision.reasonCode, detail: decision.reasonCode, hints: [] };
 					return { kind: decision.kind, classification: decision.classification, rejection, policy: decision };
@@ -581,6 +568,21 @@ describe("safety gate boundary", () => {
 				acp: { kind: string; rawInput: Record<string, unknown> };
 				expected: Disposition;
 			}
+			function shellCase(
+				name: string,
+				command: string,
+				expected: Disposition,
+				safety = createWorkerSafety({ cwd: scratch }),
+			): ParityCase {
+				return {
+					name,
+					safety,
+					expected,
+					native: bashCall(command),
+					sdk: { toolName: "Bash", input: { command } },
+					acp: { kind: "execute", rawInput: { command } },
+				};
+			}
 			const rooted = createWorkerSafety({ cwd: scratch, writeRoots: [join(scratch, "pkg/")] });
 			const cases: ParityCase[] = [
 				{
@@ -591,14 +593,7 @@ describe("safety gate boundary", () => {
 					acp: { kind: "read", rawInput: { path: outsidePath } },
 					expected: "ask",
 				},
-				{
-					name: "policy-recognized outward command",
-					safety: outwardSafety,
-					native: { tool: ToolNames.Bash, args: { command: "git push origin main" } },
-					sdk: { toolName: "Bash", input: { command: "git push origin main" } },
-					acp: { kind: "execute", rawInput: { command: "git push origin main" } },
-					expected: "ask",
-				},
+				shellCase("policy-recognized outward command", outwardCommand, "ask", outwardSafety),
 				{
 					name: "write-root escape",
 					safety: rooted,
@@ -607,39 +602,20 @@ describe("safety gate boundary", () => {
 					acp: { kind: "edit", rawInput: { path: join(scratch, "escape.txt"), content: "x" } },
 					expected: "deny",
 				},
-				{
-					name: "tool outside the admitted surface",
-					safety: createWorkerSafety({ cwd: scratch }),
-					allowedTools: [ToolNames.Read],
-					native: { tool: ToolNames.Bash, args: { command: "ls" } },
-					sdk: { toolName: "Bash", input: { command: "ls" } },
-					acp: { kind: "execute", rawInput: { command: "ls" } },
-					expected: "deny",
-				},
-				{
-					name: "damage-control operator rail",
-					safety: createWorkerSafety({ cwd: scratch }),
-					native: { tool: ToolNames.Bash, args: { command: "gcloud iam policies list" } },
-					sdk: { toolName: "Bash", input: { command: "gcloud iam policies list" } },
-					acp: { kind: "execute", rawInput: { command: "gcloud iam policies list" } },
-					expected: "ask",
-				},
+				{ ...shellCase("tool outside the admitted surface", "ls", "deny"), allowedTools: [ToolNames.Read] },
+				shellCase("damage-control operator rail", "gcloud iam policies list", "ask"),
 			];
 			for (const entry of cases) {
 				const registry = createRegistry({ safety: entry.safety, principal: "worker", autonomy: () => "default" });
 				for (const spec of [readTool, writeTool, bashTool]) {
 					registry.register({ ...spec, run: async () => ({ kind: "ok", output: "stub" }) });
 				}
-				let parked = false;
-				registry.onPermissionRequired((_call, _decision, meta) => {
-					parked = true;
-					registry.cancelParkedCall(meta.requestId, "contract: denied");
-				});
+				const asks = cancelAsks(registry, "contract: denied");
 				const verdict = await registry.invoke(
 					entry.native,
 					entry.allowedTools !== undefined ? { allowedTools: entry.allowedTools as never } : undefined,
 				);
-				const native: Disposition = parked ? "ask" : verdict.kind === "ok" ? "allow" : "deny";
+				const native: Disposition = asks() > 0 ? "ask" : verdict.kind === "ok" ? "allow" : "deny";
 
 				const sdkDecision = emitClaudeToolPermissionDecision({
 					...entry.sdk,
@@ -650,17 +626,7 @@ describe("safety gate boundary", () => {
 				});
 				const sdk: Disposition = sdkDecision.kind === "allow" ? "allow" : sdkDecision.permissionRequired ? "ask" : "deny";
 
-				const mediator = new AcpToolMediator({
-					safety: entry.safety,
-					cwd: scratch,
-					toolGovernance: "pancode-policy",
-					...(entry.allowedTools !== undefined ? { allowedTools: entry.allowedTools } : {}),
-				});
-				await mediator.handle({
-					toolCall: entry.acp,
-					options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-				});
-				const [logged] = mediator.snapshot().toolCallLog;
+				const logged = await acpEntry(entry.safety, entry.acp, entry.allowedTools);
 				const acp: Disposition =
 					logged?.decision === "approved"
 						? "allow"
@@ -681,14 +647,7 @@ describe("safety gate boundary", () => {
 	it("keeps a safety-net confirmation rail operator-only so a main-issued grant cannot clear it", async () => {
 		const safety = createWorkerSafety({ cwd: scratch });
 		const registry = createRegistry({ safety, principal: "worker", autonomy: () => "default" });
-		let executed = 0;
-		registry.register({
-			...bashTool,
-			run: async () => {
-				executed += 1;
-				return { kind: "ok", output: "stub" };
-			},
-		});
+		const executed = countExecutions(registry, [bashTool], "stub");
 		const parks: Array<{ decision: SafetyDecision; meta: PermissionRequiredMeta }> = [];
 		registry.onPermissionRequired((_call, decision, meta) => {
 			parks.push({ decision, meta });
@@ -706,7 +665,7 @@ describe("safety gate boundary", () => {
 			issuer: "main",
 		});
 		strictEqual(registry.parkedCount(), 1);
-		strictEqual(executed, 0);
+		strictEqual(executed(), 0);
 		const underMainGrant = evaluateAdmission({
 			principal: "worker",
 			effects: [rail],
@@ -732,7 +691,7 @@ describe("safety gate boundary", () => {
 
 		await registry.resumeParkedCalls({ actionClass, requestId: park.meta.requestId, requestedBy: "tool:one_shot" });
 		strictEqual((await pending).kind, "ok");
-		strictEqual(executed, 1);
+		strictEqual(executed(), 1);
 	});
 
 	it("yolo clears ordinary confirmation rails while damage control still decides", () => {
@@ -741,11 +700,11 @@ describe("safety gate boundary", () => {
 			"version: 1\ncommands:\n  - id: approved-build\n    command: npm run build\n    actionClass: execute\n    requireConfirmation: true\n",
 		);
 		const policy = engine();
-		const confirmed = policy.evaluate({ tool: ToolNames.Bash, args: { command: "npm run build" } });
-		strictEqual(confirmed.kind, "ask");
-		strictEqual(confirmed.reasonCode, "project-policy:approved-build");
-		strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command: "npm run build" } }, "confirmed").kind, "allow");
-		strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command: "npm run build" } }, "yolo").kind, "allow");
+		const build = bashCall("npm run build");
+		const unconfirmed = policy.evaluate(build);
+		strictEqual(unconfirmed.kind, "ask");
+		strictEqual(unconfirmed.reasonCode, "project-policy:approved-build");
+		for (const posture of ["confirmed", "yolo"]) strictEqual(policy.evaluate(build, posture).kind, "allow", posture);
 		for (const [command, kind] of [
 			["npm run build $(cat args)", "allow"],
 			["npm run build && sudo apt update", "allow"],
@@ -811,74 +770,43 @@ describe("safety gate boundary", () => {
 		const script = join(tmpdir(), "analysis.py");
 		const calls = [
 			{ tool: ToolNames.Write, args: { path: script, content: "print(1)\n" } },
-			{ tool: ToolNames.Bash, args: { command: `python3 '${script}'`, cwd: scratch } },
-			{ tool: ToolNames.Bash, args: { command: "python3 - <<'PY'\nprint(1)\nPY", cwd: scratch } },
-			{ tool: ToolNames.Bash, args: { command: `cat > '${script}' <<'PY'\nprint(1)\nPY`, cwd: scratch } },
+			bashCall(`python3 '${script}'`, scratch),
+			bashCall("python3 - <<'PY'\nprint(1)\nPY", scratch),
+			bashCall(`cat > '${script}' <<'PY'\nprint(1)\nPY`, scratch),
 		];
 		for (const level of ["default", "yolo"] as const) {
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch }), autonomy: () => level });
-			let executed = 0;
-			let approvals = 0;
-			for (const spec of [writeTool, bashTool]) {
-				registry.register({
-					...spec,
-					async run() {
-						executed++;
-						return { kind: "ok", output: "admitted" };
-					},
-				});
-			}
-			registry.onPermissionRequired((_call, _decision, meta) => {
-				approvals++;
-				registry.cancelParkedCall(meta.requestId, "No operator approval in this contract");
-			});
+			const executed = countExecutions(registry, [writeTool, bashTool], "admitted");
+			const approvals = cancelAsks(registry, "No operator approval in this contract");
 			for (const call of calls) {
 				strictEqual((await registry.invoke(call)).kind, level === "yolo" ? "ok" : "blocked", JSON.stringify(call));
 			}
-			strictEqual(executed, level === "yolo" ? calls.length : 0);
-			strictEqual(approvals, level === "yolo" ? 0 : calls.length);
+			strictEqual(executed(), level === "yolo" ? calls.length : 0);
+			strictEqual(approvals(), level === "yolo" ? 0 : calls.length);
 
-			const confirmation = await registry.invoke({
-				tool: ToolNames.Bash,
-				args: { command: "git restore .", cwd: scratch },
-			});
+			const confirmation = await registry.invoke(bashCall("git restore .", scratch));
 			strictEqual(confirmation.kind, "blocked");
-			strictEqual(approvals, level === "yolo" ? 1 : calls.length + 1);
-			const blocked = await registry.invoke({
-				tool: ToolNames.Bash,
-				args: { command: "git reset --hard", cwd: scratch },
-			});
+			strictEqual(approvals(), level === "yolo" ? 1 : calls.length + 1);
+			const blocked = await registry.invoke(bashCall("git reset --hard", scratch));
 			strictEqual(blocked.kind, "blocked");
-			strictEqual(executed, level === "yolo" ? calls.length : 0);
-			strictEqual(approvals, level === "yolo" ? 1 : calls.length + 1, "a hard block cannot become an approval");
+			strictEqual(executed(), level === "yolo" ? calls.length : 0);
+			strictEqual(approvals(), level === "yolo" ? 1 : calls.length + 1, "a hard block cannot become an approval");
 			strictEqual(registry.hasParkedCalls(), false);
 		}
 	});
 
 	it("a worker's interpreter readback and unrecognized commands run inside its write-confined sandbox as main bash's contained call does; without that sandbox they ask (row 371, M-49)", async () => {
-		const readback = {
-			tool: ToolNames.Bash,
-			args: {
-				command: `python3 -B -c 'from pathlib import Path; assert Path("a.txt").read_bytes() == b"aaaa"'`,
-				cwd: scratch,
-			},
-		};
-		const plain = { tool: ToolNames.Bash, args: { command: "python3 analysis.py", cwd: scratch } };
-		const outward = { tool: ToolNames.Bash, args: { command: "curl -X POST -d x https://example.com", cwd: scratch } };
+		const readback = bashCall(
+			`python3 -B -c 'from pathlib import Path; assert Path("a.txt").read_bytes() == b"aaaa"'`,
+			scratch,
+		);
+		const plain = bashCall("python3 analysis.py", scratch);
+		const outward = bashCall("curl -X POST -d x https://example.com", scratch);
 		for (const confined of [false, true]) {
 			const safety = createWorkerSafety({ cwd: scratch, ...(confined ? { sandboxConfinesWrites: true } : {}) });
 			const registry = createRegistry({ safety, autonomy: () => "default" });
-			let executed = 0;
-			registry.register({
-				...bashTool,
-				async run() {
-					executed++;
-					return { kind: "ok", output: "admitted" };
-				},
-			});
-			registry.onPermissionRequired((_call, _decision, meta) => {
-				registry.cancelParkedCall(meta.requestId, "workers run non-interactively");
-			});
+			const executed = countExecutions(registry, [bashTool], "admitted");
+			cancelAsks(registry, "workers run non-interactively");
 			strictEqual((await registry.invoke(readback)).kind, confined ? "ok" : "blocked");
 			if (!confined) strictEqual(safety.evaluate(readback).policy?.ruleId, "bash-hidden-content");
 			// An unrecognized command takes the same contained verdict there (M-49); an outward one, which main bash's
@@ -890,7 +818,7 @@ describe("safety gate boundary", () => {
 			strictEqual(escaped.kind, confined ? "block" : "ask");
 			if (confined) strictEqual(escaped.policy?.ruleId, "bash-cwd-escape");
 			strictEqual(safety.evaluate({ tool: ToolNames.Bash, args: { command: "git reset --hard" } }).kind, "block");
-			strictEqual(executed, confined ? 2 : 0);
+			strictEqual(executed(), confined ? 2 : 0);
 		}
 	});
 
@@ -1106,6 +1034,18 @@ describe("safety gate boundary", () => {
 		}
 	});
 
+	function assertMutationRule(
+		policy: SafetyPolicyEngine | SafetyContract,
+		command: string,
+		rule: "skill-authority" | "hub-confirm",
+	) {
+		const call = bashCall(command);
+		const decision = policy.evaluate(call);
+		strictEqual(decision.kind, rule === "hub-confirm" ? "ask" : "block", command);
+		strictEqual("reasonCode" in decision ? decision.reasonCode : decision.policy?.reasonCode, rule, command);
+		strictEqual(policy.evaluate(call, "confirmed").kind, rule === "hub-confirm" ? "allow" : "block", command);
+	}
+
 	it("blocks every installed-skill update spelling with subcommand flags in main and worker admissions", () => {
 		for (const policy of [engine(), createWorkerSafety({ cwd: scratch })]) {
 			for (const command of [
@@ -1121,17 +1061,8 @@ describe("safety gate boundary", () => {
 				"tsx /opt/pancode/src/cli/index.ts skills sync --force",
 				"npx --yes pancode skills sync --force",
 				"npm exec -- pancode skills sync --force",
-			]) {
-				const call = { tool: ToolNames.Bash, args: { command } };
-				const decision = policy.evaluate(call);
-				strictEqual(decision.kind, command.includes(" hub ") ? "ask" : "block", command);
-				strictEqual(
-					"reasonCode" in decision ? decision.reasonCode : decision.policy?.reasonCode,
-					command.includes(" hub ") ? "hub-confirm" : "skill-authority",
-					command,
-				);
-				strictEqual(policy.evaluate(call, "confirmed").kind, command.includes(" hub ") ? "allow" : "block", command);
-			}
+			])
+				assertMutationRule(policy, command, "skill-authority");
 		}
 	});
 
@@ -1151,17 +1082,8 @@ describe("safety gate boundary", () => {
 				"node /opt/pancode/dist/cli/index.js hub install skill:example --yes",
 				"npx --yes pancode hub install skill:example --yes",
 				"npm exec -- pancode hub install skill:example --yes",
-			]) {
-				const call = { tool: ToolNames.Bash, args: { command } };
-				const decision = policy.evaluate(call);
-				strictEqual(decision.kind, command.includes(" hub ") ? "ask" : "block", command);
-				strictEqual(
-					"reasonCode" in decision ? decision.reasonCode : decision.policy?.reasonCode,
-					command.includes(" hub ") ? "hub-confirm" : "skill-authority",
-					command,
-				);
-				strictEqual(policy.evaluate(call, "confirmed").kind, command.includes(" hub ") ? "allow" : "block", command);
-			}
+			])
+				assertMutationRule(policy, command, "hub-confirm");
 		}
 	});
 
@@ -1173,24 +1095,14 @@ describe("safety gate boundary", () => {
 			"pancode extensions test ./draft-extension",
 			"pancode extensions validate ./draft-extension",
 		]) {
-			const call = { tool: ToolNames.Bash, args: { command } };
-			const decision = policy.evaluate(call);
-			strictEqual(decision.kind, "ask", command);
-			strictEqual(decision.reasonCode, "hub-confirm", command);
-			strictEqual(policy.evaluate(call, "confirmed").kind, "allow", command);
+			assertMutationRule(policy, command, "hub-confirm");
 		}
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "pancode archive import ./archive.json --dry-run" } }).kind,
-			"allow",
-		);
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "pancode extensions install ./draft-extension" } }).kind,
-			"block",
-		);
-		strictEqual(
-			policy.evaluate({ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:example" } }).kind,
-			"ask",
-		);
+		for (const [command, kind] of [
+			["pancode archive import ./archive.json --dry-run", "allow"],
+			["pancode extensions install ./draft-extension", "block"],
+			["pancode hub install plugin:example", "ask"],
+		] as const)
+			strictEqual(policy.evaluate(bashCall(command)).kind, kind, command);
 	});
 
 	it("never lets a hub command bypass direct instruction or credential protections", () => {
@@ -1260,17 +1172,8 @@ describe("safety gate boundary", () => {
 			["pancode hub install 'skill:example#suffix' --yes # --help", ["hub", "install", "skill:example#suffix", "--yes"]],
 		] as const) {
 			deepStrictEqual(shellArgv(command), argv, command);
-			for (const policy of [main, worker]) {
-				const call = { tool: ToolNames.Bash, args: { command } };
-				const decision = policy.evaluate(call);
-				strictEqual(decision.kind, command.includes(" hub ") ? "ask" : "block", command);
-				strictEqual(
-					"reasonCode" in decision ? decision.reasonCode : decision.policy?.reasonCode,
-					command.includes(" hub ") ? "hub-confirm" : "skill-authority",
-					command,
-				);
-				strictEqual(policy.evaluate(call, "confirmed").kind, command.includes(" hub ") ? "allow" : "block", command);
-			}
+			for (const policy of [main, worker])
+				assertMutationRule(policy, command, argv[0] === "hub" ? "hub-confirm" : "skill-authority");
 		}
 	});
 
@@ -1287,17 +1190,8 @@ describe("safety gate boundary", () => {
 			const actual = shellArgv(command);
 			if (argv !== null) deepStrictEqual(actual, argv, command);
 			else strictEqual(actual.includes("sync"), true, command);
-			for (const policy of [main, worker]) {
-				const call = { tool: ToolNames.Bash, args: { command } };
-				const decision = policy.evaluate(call);
-				strictEqual(decision.kind, command.includes(" hub ") ? "ask" : "block", command);
-				strictEqual(
-					"reasonCode" in decision ? decision.reasonCode : decision.policy?.reasonCode,
-					command.includes(" hub ") ? "hub-confirm" : "skill-authority",
-					command,
-				);
-				strictEqual(policy.evaluate(call, "confirmed").kind, command.includes(" hub ") ? "allow" : "block", command);
-			}
+			for (const policy of [main, worker])
+				assertMutationRule(policy, command, argv?.[0] === "hub" ? "hub-confirm" : "skill-authority");
 		}
 	});
 
@@ -1891,11 +1785,7 @@ describe("safety gate boundary", () => {
 			for (const command of ["rg x src", "rg -n TODO src/a.js", "rg --files", "git log | rg foo"]) {
 				const decision = evaluate(command);
 				strictEqual(decision.execRecognition !== "recognized", true, command);
-				strictEqual(
-					decision.reasons?.some((reason) => reason.includes("RIPGREP_CONFIG_PATH")),
-					true,
-					command,
-				);
+				strictEqual(hasReason(decision, "RIPGREP_CONFIG_PATH"), true, command);
 			}
 			strictEqual(evaluate("cat a.txt").execRecognition, "recognized", "only rg depends on the variable");
 			// An empty value is ignored by ripgrep.
@@ -1984,21 +1874,42 @@ describe("safety gate boundary", () => {
 		deepStrictEqual(recalled.approved.informationFlow.mcp.docs, { url: "https://mcp.example.invalid/mcp" });
 	});
 
+	function policyText(bindings: "connections" | "targets", recipient: string): string {
+		return [
+			"version: 1",
+			"informationFlow:",
+			`  ${bindings}:`,
+			"    local:",
+			"      runtime: llamacpp",
+			"      endpoint: http://127.0.0.1:8080/v1",
+			"  sources:",
+			"    - id: secrets",
+			"      paths: [secrets/]",
+			`      recipients: ["${recipient}"]`,
+		].join("\n");
+	}
+
+	function writeStaleSnapshot(policyPath: string, policyHash: string, sources: unknown[]) {
+		const workspaceRoot = realpathSync(scratch);
+		const file = join(workspaceTrustDirectory(), `${sha256Hex(workspaceRoot)}.flow.json`);
+		const informationFlow = {
+			groups: {},
+			targets: { local: { runtime: "llamacpp", endpoint: "http://127.0.0.1:8080/v1" } },
+			mcp: {},
+			sources,
+		};
+		writeFileSync(file, JSON.stringify({ version: 1, workspaceRoot, policyPath, policyHash, informationFlow }));
+		return file;
+	}
+
+	function approveSafety() {
+		const reviewed = captureProjectSurface(scratch, "safety");
+		strictEqual(reviewed.contentHash !== null, true);
+		recordProjectSurfaceTrust(scratch, "safety", reviewed.contentHash as string);
+	}
+
 	it("pins a connection:<id> recipient through informationFlow.connections and refuses the old targets key", () => {
 		const policyFile = join(scratch, ".pancode", "safety.yaml");
-		const policyText = (bindings: string, recipient: string): string =>
-			[
-				"version: 1",
-				"informationFlow:",
-				`  ${bindings}:`,
-				"    local:",
-				"      runtime: llamacpp",
-				"      endpoint: http://127.0.0.1:8080/v1",
-				"  sources:",
-				"    - id: secrets",
-				"      paths: [secrets/]",
-				`      recipients: ["${recipient}"]`,
-			].join("\n");
 		writeFileSync(policyFile, policyText("connections", "connection:local"));
 		const loaded = loadProjectSafetyPolicy(scratch);
 		strictEqual(loaded.valid, true, JSON.stringify(loaded.errors));
@@ -2027,79 +1938,10 @@ describe("safety gate boundary", () => {
 
 	it("fails flow-governed tools and transfers closed when an approved safety.yaml is invalid, with or without a snapshot", async () => {
 		const policyFile = join(scratch, ".pancode", "safety.yaml");
-		const staleYaml = [
-			"version: 1",
-			"informationFlow:",
-			"  targets:",
-			"    local:",
-			"      runtime: llamacpp",
-			"      endpoint: http://127.0.0.1:8080/v1",
-			"  sources:",
-			"    - id: secrets",
-			"      paths: [secrets/]",
-			'      recipients: ["target:local"]',
-		].join("\n");
+		const staleYaml = policyText("targets", "target:local");
 		writeFileSync(policyFile, staleYaml);
 		writeFileSync(join(scratch, "notes.txt"), "hello\n");
 
-		const makeRegistry = () => {
-			const safety = createWorkerSafety({ cwd: scratch });
-			const registry = createRegistry({ safety, autonomy: () => "default" });
-			let executed = 0;
-			const stub = (name: string) => ({
-				...readTool,
-				name: name as typeof readTool.name,
-				baseActionClass: "read" as const,
-				run: async () => {
-					executed += 1;
-					return { kind: "ok" as const, output: "ran" };
-				},
-			});
-			for (const name of [
-				ToolNames.Read,
-				ToolNames.Ls,
-				ToolNames.Count,
-				ToolNames.Grep,
-				ToolNames.Find,
-				ToolNames.Data,
-				ToolNames.Store,
-				ToolNames.WebFetch,
-				ToolNames.WebRead,
-				"mcp_srv__query",
-			]) {
-				registry.register(stub(name));
-			}
-			registry.register({
-				...writeTool,
-				run: async () => {
-					executed += 1;
-					return { kind: "ok", output: "wrote" };
-				},
-			});
-			registry.register({
-				...bashTool,
-				run: async () => {
-					executed += 1;
-					return { kind: "ok", output: "ran" };
-				},
-			});
-			return { safety, registry, executed: () => executed };
-		};
-
-		// Untrusted invalid safety.yaml never acquires authority to block reads or flow transfers.
-		{
-			const { safety, registry, executed } = makeRegistry();
-			strictEqual(safety.policy?.informationFlow?.().refusal, null);
-			strictEqual((await registry.invoke({ tool: ToolNames.Read, args: { path: "notes.txt" } })).kind, "ok");
-			strictEqual(executed(), 1);
-		}
-
-		// Approve the invalid 0.9.1-shaped safety.yaml (no .flow.json snapshot exists).
-		const reviewed = captureProjectSurface(scratch, "safety");
-		strictEqual(reviewed.contentHash !== null, true);
-		recordProjectSurfaceTrust(scratch, "safety", reviewed.contentHash as string);
-
-		const canonicalPolicy = realpathSync(policyFile);
 		const flowCalls = [
 			{ tool: ToolNames.Read, args: { path: "notes.txt" } },
 			{ tool: ToolNames.Ls, args: { path: "." } },
@@ -2112,6 +1954,33 @@ describe("safety gate boundary", () => {
 			{ tool: ToolNames.WebFetch, args: { url: "https://example.invalid/a" } },
 			{ tool: ToolNames.WebRead, args: { url: "https://example.invalid/a" } },
 		];
+		const makeRegistry = () => {
+			const safety = createWorkerSafety({ cwd: scratch });
+			const registry = createRegistry({ safety, autonomy: () => "default" });
+			let executed = 0;
+			const run = (output: string) => async () => {
+				executed += 1;
+				return { kind: "ok" as const, output };
+			};
+			for (const { tool } of flowCalls) {
+				registry.register({ ...readTool, name: tool as typeof readTool.name, baseActionClass: "read", run: run("ran") });
+			}
+			registry.register({ ...writeTool, run: run("wrote") });
+			registry.register({ ...bashTool, run: run("ran") });
+			return { safety, registry, executed: () => executed };
+		};
+
+		// Untrusted invalid safety.yaml never acquires authority to block reads or flow transfers.
+		{
+			const { safety, registry, executed } = makeRegistry();
+			strictEqual(safety.policy?.informationFlow?.().refusal, null);
+			strictEqual((await registry.invoke({ tool: ToolNames.Read, args: { path: "notes.txt" } })).kind, "ok");
+			strictEqual(executed(), 1);
+		}
+
+		// Approve the invalid 0.9.1-shaped safety.yaml (no .flow.json snapshot exists).
+		approveSafety();
+		const canonicalPolicy = realpathSync(policyFile);
 
 		const assertLockedOut = async (): Promise<string> => {
 			const { safety, registry, executed } = makeRegistry();
@@ -2156,30 +2025,16 @@ describe("safety gate boundary", () => {
 		const withoutSnapshot = await assertLockedOut();
 
 		// Now drop a stale 0.9.1-shaped .flow.json snapshot beside the trust record; refusal stays identical.
-		const snapshotFile = join(workspaceTrustDirectory(), `${sha256Hex(realpathSync(scratch))}.flow.json`);
-		writeFileSync(
-			snapshotFile,
-			JSON.stringify({
-				version: 1,
-				workspaceRoot: realpathSync(scratch),
-				policyPath: canonicalPolicy,
-				policyHash: sha256Hex(staleYaml),
-				informationFlow: {
-					groups: {},
-					targets: { local: { runtime: "llamacpp", endpoint: "http://127.0.0.1:8080/v1" } },
-					mcp: {},
-					sources: [{ id: "secrets", paths: ["secrets/"], tools: [], recipients: ["target:local"] }],
-				},
-			}),
-		);
+		writeStaleSnapshot(canonicalPolicy, sha256Hex(staleYaml), [
+			{ id: "secrets", paths: ["secrets/"], tools: [], recipients: ["target:local"] },
+		]);
 		const withSnapshot = await assertLockedOut();
 		strictEqual(withSnapshot, withoutSnapshot);
 
 		// Malformed YAML with a secret on the next line never echoes raw file text into the refusal.
 		const secretLine = "sk-1234567890abcdefghijklmnop";
 		writeFileSync(policyFile, `version: [invalid yaml\nsecret: ${secretLine}\n`);
-		const malformed = captureProjectSurface(scratch, "safety");
-		recordProjectSurfaceTrust(scratch, "safety", malformed.contentHash as string);
+		approveSafety();
 		const malformedRefusal = createSafetyPolicyEngine({ cwd: scratch }).informationFlow().refusal ?? "";
 		strictEqual(malformedRefusal.includes(canonicalPolicy), true, malformedRefusal);
 		strictEqual(malformedRefusal.includes("YAML"), true, malformedRefusal);
@@ -2190,42 +2045,15 @@ describe("safety gate boundary", () => {
 
 	it("refuses stale or malformed .flow.json snapshots on changed policies and recovers on re-approval", async () => {
 		const policyFile = join(scratch, ".pancode", "safety.yaml");
-		const validWithSources = [
-			"version: 1",
-			"informationFlow:",
-			"  connections:",
-			"    local:",
-			"      runtime: llamacpp",
-			"      endpoint: http://127.0.0.1:8080/v1",
-			"  sources:",
-			"    - id: secrets",
-			"      paths: [secrets/]",
-			'      recipients: ["connection:local"]',
-		].join("\n");
+		const validWithSources = policyText("connections", "connection:local");
 		writeFileSync(policyFile, "version: 1\n");
-		const initial = captureProjectSurface(scratch, "safety");
-		recordProjectSurfaceTrust(scratch, "safety", initial.contentHash as string);
+		approveSafety();
 		const canonicalRoot = realpathSync(scratch);
 		const canonicalPolicy = realpathSync(policyFile);
-		const snapshotFile = join(workspaceTrustDirectory(), `${sha256Hex(canonicalRoot)}.flow.json`);
 
 		// Edit safety.yaml without re-approving (verdict: changed) while a stale 0.9.1 snapshot sits on disk.
 		writeFileSync(policyFile, validWithSources);
-		writeFileSync(
-			snapshotFile,
-			JSON.stringify({
-				version: 1,
-				workspaceRoot: canonicalRoot,
-				policyPath: canonicalPolicy,
-				policyHash: "old-hash",
-				informationFlow: {
-					groups: {},
-					targets: { local: { runtime: "llamacpp", endpoint: "http://127.0.0.1:8080/v1" } },
-					mcp: {},
-					sources: [],
-				},
-			}),
-		);
+		const snapshotFile = writeStaleSnapshot(canonicalPolicy, "old-hash", []);
 		const staleSafety = createWorkerSafety({ cwd: scratch });
 		const staleRefusal = staleSafety.policy?.informationFlow?.().refusal ?? "";
 		strictEqual(staleRefusal.includes(snapshotFile), true, staleRefusal);
@@ -2236,8 +2064,7 @@ describe("safety gate boundary", () => {
 		strictEqual((await staleRegistry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } })).kind, "blocked");
 
 		// Recovery 1 (sources > 0): approving the fixed file overwrites the stale snapshot and restores reads.
-		const fixed = captureProjectSurface(scratch, "safety");
-		recordProjectSurfaceTrust(scratch, "safety", fixed.contentHash as string);
+		approveSafety();
 		const recoveredWithSources = createWorkerSafety({ cwd: scratch });
 		strictEqual(recoveredWithSources.policy?.informationFlow?.().refusal, null);
 		strictEqual(recallApprovedFlowPolicy(canonicalRoot).kind, "approved");
@@ -2248,8 +2075,7 @@ describe("safety gate boundary", () => {
 		// Recovery 2 (sources === 0): approving a policy with no sources removes even a bad-JSON snapshot.
 		writeFileSync(snapshotFile, "{not json");
 		writeFileSync(policyFile, "version: 1\n");
-		const noSources = captureProjectSurface(scratch, "safety");
-		recordProjectSurfaceTrust(scratch, "safety", noSources.contentHash as string);
+		approveSafety();
 		const recoveredEmpty = createSafetyPolicyEngine({ cwd: scratch });
 		strictEqual(recoveredEmpty.informationFlow().refusal, null);
 		strictEqual(existsSync(snapshotFile), false);
@@ -2264,8 +2090,7 @@ describe("safety gate boundary", () => {
 
 		// Approve the workspace's canonical .pancode/safety.yaml.
 		writeFileSync(policyFile, "version: 1\n");
-		const approved = captureProjectSurface(scratch, "safety");
-		recordProjectSurfaceTrust(scratch, "safety", approved.contentHash as string);
+		approveSafety();
 
 		// Replacing it with a directory (EISDIR, hash === null) fails both execution and flow closed.
 		rmSync(policyFile);
@@ -2328,11 +2153,7 @@ describe("safety gate boundary", () => {
 			strictEqual(failed.kind, "block");
 			strictEqual(failed.ruleId, "policy-evaluation-error");
 			strictEqual(failed.reasonCode, "policy-evaluation-error");
-			strictEqual(
-				failed.reasons.some((reason) => reason.includes("simulated evaluator overflow")),
-				true,
-				failed.reasons.join("; "),
-			);
+			strictEqual(hasReason(failed, "simulated evaluator overflow"), true, failed.reasons.join("; "));
 
 			// 2. 1 MB brace word fails closed in compileSafeGlob instead of throwing minimatch TypeError: pattern is too long,
 			// while a plain >64 KiB word under an unplaced cd is not falsely flagged as a credential glob.

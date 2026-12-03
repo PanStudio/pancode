@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { before, test } from "node:test";
+import { before, type TestContext, test } from "node:test";
 import { scratchRootFindings, shellSandboxFinding } from "../../src/cli/doctor.js";
 import { runPancodeRun } from "../../src/cli/run.js";
 import {
@@ -29,7 +29,7 @@ import { readSettings, settingsPath } from "../../src/core/config.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { mainSandboxPolicy, mainShellContained } from "../../src/core/sandbox/main-session.js";
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
-import { mcpToolName, ToolNames } from "../../src/core/tool-names.js";
+import { mcpToolName, type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { autonomyCeilingRefusal, type YoloHostFacts, yoloRootRefusal } from "../../src/core/yolo-host.js";
 import { evaluateMainGrant } from "../../src/domains/dispatch/grant-authority.js";
@@ -59,93 +59,71 @@ import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { invokeRegisteredTool, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
-import type { ToolInvokeOptions } from "../../src/tools/registry/contract.js";
+import type { RegistryDeps, ToolInvokeOptions, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { createRunScriptTool, runScriptSafetyProjection } from "../../src/tools/run-script.js";
 import { writeTool } from "../../src/tools/write.js";
-import { isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 const OPERATOR_YOLO: OperatorYoloScope = { scratchRoots: [] };
 
 test("execution telemetry distinguishes risky YOLO auto-approval from Default and includes failed executions", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-receipt-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-receipt-");
 	const root = workspace("pancode-yolo-receipt-workspace-");
 	const previousCwd = process.cwd();
 	process.chdir(root);
 	t.after(() => process.chdir(previousCwd));
 	const capability = mcpToolName("receipt", "query");
 	if (capability === null) throw new Error("Invalid MCP receipt fixture name");
-	for (const autonomy of ["default", "yolo"] as const) {
-		const registry = createRegistry({
+	const query = {
+		...writeTool,
+		name: capability,
+		baseActionClass: "read" as const,
+		run: async () => ({ kind: "ok" as const, output: "query ran" }),
+	};
+	function receipts() {
+		const events: ToolFinishEvent[] = [];
+		const invoke = (registry: ToolRegistry, tool: ToolName, args: Record<string, unknown>) => {
+			events.length = 0;
+			return invokeRegisteredTool(registry, tool, args, { telemetry: { onFinish: (event) => events.push(event) } });
+		};
+		return { events, invoke };
+	}
+	const registryAt = (autonomy: "default" | "yolo") =>
+		createRegistry({
 			safety: createWorkerSafety({ cwd: root }),
 			autonomy: () => autonomy,
 			scratchRoots: () => [],
 		});
+	for (const autonomy of ["default", "yolo"] as const) {
+		const { events, invoke } = receipts();
+		const registry = registryAt(autonomy);
 		registry.register(writeTool);
-		const events: ToolFinishEvent[] = [];
-		await invokeRegisteredTool(
-			registry,
-			ToolNames.Write,
-			{ path: join(root, `${autonomy}.txt`), content: autonomy },
-			{
-				telemetry: { onFinish: (event) => events.push(event) },
-			},
-		);
+		await invoke(registry, ToolNames.Write, { path: join(root, `${autonomy}.txt`), content: autonomy });
 		strictEqual(readFileSync(join(root, `${autonomy}.txt`), "utf8"), autonomy);
 		strictEqual(events[0]?.autoApproved, autonomy === "yolo" ? "yolo" : undefined);
 		strictEqual(events[0]?.decision, "allowed");
-		registry.register({
-			...writeTool,
-			name: capability,
-			baseActionClass: "read",
-			run: async () => ({ kind: "ok", output: "query ran" }),
-		});
+		registry.register(query);
 		registry.register(createGatewayTool({ registry }));
-		events.length = 0;
-		await invokeRegisteredTool(
-			registry,
-			ToolNames.Gateway,
-			{ op: "call", capability, args: { path: join(root, "query.txt"), content: "" } },
-			{ telemetry: { onFinish: (event) => events.push(event) } },
-		);
+		const queryArgs = { path: join(root, "query.txt"), content: "" };
+		await invoke(registry, ToolNames.Gateway, { op: "call", capability, args: queryArgs });
 		strictEqual(events[0]?.tool, ToolNames.Gateway);
 		strictEqual(events[0]?.outcome, "ok");
 		strictEqual(events[0]?.actionClass, "read");
 		strictEqual(events[0]?.autoApproved, autonomy === "yolo" ? "yolo" : undefined);
-		events.length = 0;
 		const chainPath = join(root, `${autonomy}-chain.txt`);
-		await invokeRegisteredTool(
-			registry,
-			ToolNames.Gateway,
-			{
-				op: "chain",
-				steps: [{ id: "write", capability: ToolNames.Write, args: { path: chainPath, content: autonomy } }],
-			},
-			{ telemetry: { onFinish: (event) => events.push(event) } },
-		);
+		await invoke(registry, ToolNames.Gateway, {
+			op: "chain",
+			steps: [{ id: "write", capability: ToolNames.Write, args: { path: chainPath, content: autonomy } }],
+		});
 		strictEqual(readFileSync(chainPath, "utf8"), autonomy);
 		strictEqual(events[0]?.outcome, "ok");
 		strictEqual(events[0]?.autoApproved, autonomy === "yolo" ? "yolo" : undefined);
 	}
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd: root }),
-		autonomy: () => "yolo",
-		scratchRoots: () => [],
-	});
+	const { events, invoke } = receipts();
+	const registry = registryAt("yolo");
 	registry.register({ ...writeTool, run: async () => ({ kind: "error", message: "execution failed" }) });
-	const events: ToolFinishEvent[] = [];
-	await rejects(
-		invokeRegisteredTool(
-			registry,
-			ToolNames.Write,
-			{ path: join(root, "failed.txt"), content: "x" },
-			{
-				telemetry: { onFinish: (event) => events.push(event) },
-			},
-		),
-		/execution failed/,
-	);
+	await rejects(invoke(registry, ToolNames.Write, { path: join(root, "failed.txt"), content: "x" }), /execution failed/);
 	strictEqual(events[0]?.outcome, "error");
 	strictEqual(events[0]?.autoApproved, "yolo");
 	const safety = createWorkerSafety({ cwd: root });
@@ -166,35 +144,17 @@ test("execution telemetry distinguishes risky YOLO auto-approval from Default an
 		},
 	});
 	preparationFailure.register(writeTool);
-	events.length = 0;
 	await rejects(
-		invokeRegisteredTool(
-			preparationFailure,
-			ToolNames.Write,
-			{ path: join(root, "not-started.txt"), content: "x" },
-			{
-				telemetry: { onFinish: (event) => events.push(event) },
-			},
-		),
+		invoke(preparationFailure, ToolNames.Write, { path: join(root, "not-started.txt"), content: "x" }),
 		/preparation failed/,
 	);
 	strictEqual(existsSync(join(root, "not-started.txt")), false);
 	strictEqual(events[0]?.autoApproved, undefined);
-	preparationFailure.register({
-		...writeTool,
-		name: capability,
-		baseActionClass: "read",
-		run: async () => ({ kind: "ok", output: "query ran" }),
-	});
+	preparationFailure.register(query);
 	preparationFailure.register(createGatewayTool({ registry: preparationFailure }));
-	events.length = 0;
+	const queryArgs = { path: join(root, "not-queried.txt"), content: "" };
 	await rejects(
-		invokeRegisteredTool(
-			preparationFailure,
-			ToolNames.Gateway,
-			{ op: "call", capability, args: { path: join(root, "not-queried.txt"), content: "" } },
-			{ telemetry: { onFinish: (event) => events.push(event) } },
-		),
+		invoke(preparationFailure, ToolNames.Gateway, { op: "call", capability, args: queryArgs }),
 		/preparation failed/,
 	);
 	strictEqual(events[0]?.outcome, "error");
@@ -215,8 +175,20 @@ function workspace(prefix: string): string {
 	return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
+function bashCall(command: string) {
+	return { tool: ToolNames.Bash, args: { command } };
+}
+
 function engineFor(cwd: string) {
 	return createSafetyPolicyEngine({ cwd, projectPolicy: loadProjectSafetyPolicy(cwd) });
+}
+
+async function floorFixture(t: TestContext, prefix: string) {
+	const cwd = workspace(`${prefix}-`);
+	const home = await isolatePancodeEnvForTest(t, `${prefix}-home-`);
+	const engine = engineFor(cwd);
+	const judge = (command: string) => engine.evaluate(bashCall(command), "yolo", OPERATOR_YOLO);
+	return { home, cwd, judge };
 }
 
 /** Verdicts at default, at a worker's or grant's yolo (no scope), and at the operator's own yolo. */
@@ -229,8 +201,7 @@ function verdicts(cwd: string, call: ClassifierCall, scope: OperatorYoloScope = 
 
 // #419: scratch roots widen where yolo may delete, so only the operator's own file names them.
 test("a project settings file cannot set safety.scratchRoots, trusted or not", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-scratch-project-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-scratch-project-");
 	const workspace = join(home.dir, "workspace");
 	const projectDir = join(workspace, ".pancode");
 	mkdirSync(projectDir, { recursive: true });
@@ -255,8 +226,7 @@ test("a project settings file cannot set safety.scratchRoots, trusted or not", a
 });
 
 test("a scratch root of /, $HOME, a home ancestor or a system root fails validation", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-scratch-reject-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-scratch-reject-");
 	const file = join(home.dir, "config", "settings.yaml");
 	mkdirSync(join(home.dir, "config"), { recursive: true });
 	for (const root of [
@@ -293,26 +263,14 @@ test("a scratch root of /, $HOME, a home ancestor or a system root fails validat
 
 test("the operator's scope reaches the net for the main principal at yolo and for a worker that inherited it", () => {
 	const cwd = workspace("pancode-yolo-admission-");
-	const inner = createWorkerSafety({ cwd });
-	const seen: Array<OperatorScope | undefined> = [];
-	const safety: Pick<SafetyContract, "evaluate"> = {
-		evaluate: (call, posture, scope) => {
-			seen.push(scope);
-			return inner.evaluate(call, posture, scope);
-		},
-	};
-	const effects = [{ tool: ToolNames.Bash, args: { command: "make bench" } }];
-	evaluateAdmission({ principal: "main", effects, safety, autonomy: "yolo", operatorYolo: OPERATOR_YOLO });
-	evaluateAdmission({ principal: "main", effects, safety, autonomy: "default", operatorYolo: OPERATOR_YOLO });
-	evaluateAdmission({ principal: "main", effects, safety, autonomy: "yolo" });
-	evaluateAdmission({ principal: "worker", effects, safety, operatorYolo: OPERATOR_YOLO });
-	const inherited = evaluateAdmission({
-		principal: "worker",
-		effects,
-		safety,
-		workerExecuteAutonomy: "yolo",
-		operatorYolo: OPERATOR_YOLO,
-	});
+	const { safety, seen } = scopeSpy(cwd);
+	const admit = (input: Omit<Parameters<typeof evaluateAdmission>[0], "effects" | "safety">) =>
+		evaluateAdmission({ ...input, effects: [bashCall("make bench")], safety });
+	admit({ principal: "main", autonomy: "yolo", operatorYolo: OPERATOR_YOLO });
+	admit({ principal: "main", autonomy: "default", operatorYolo: OPERATOR_YOLO });
+	admit({ principal: "main", autonomy: "yolo" });
+	admit({ principal: "worker", operatorYolo: OPERATOR_YOLO });
+	const inherited = admit({ principal: "worker", workerExecuteAutonomy: "yolo", operatorYolo: OPERATOR_YOLO });
 	strictEqual(inherited.kind, "allow", JSON.stringify(inherited));
 	deepStrictEqual(seen.slice(0, 4), [OPERATOR_YOLO, undefined, undefined, undefined]);
 	// A worker never takes the caller's scope; it inherits one with no scratch roots, marked as a worker's so the net
@@ -321,8 +279,7 @@ test("the operator's scope reaches the net for the main principal at yolo and fo
 });
 
 test("yolo runs bash from a cwd outside the workspace; default and worker yolo keep the block", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-cwd-home-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-cwd-home-");
 	const cwd = workspace("pancode-yolo-cwd-");
 	const outside = workspace("pancode-yolo-cwd-outside-");
 	const call = { tool: ToolNames.Bash, args: { command: "make bench", cwd: outside } };
@@ -356,8 +313,7 @@ test("yolo edits an existing file outside the workspace without asking", () => {
 
 // #407: the floor is the short list yolo still refuses, each family by its own rule id.
 test("the yolo floor blocks every family it names, and only at the operator's yolo is that all that blocks", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-floor-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-floor-");
 	const cwd = workspace("pancode-yolo-floor-ws-");
 	const engine = engineFor(cwd);
 	const bash = (command: string) => ({ tool: ToolNames.Bash, args: { command } });
@@ -1161,13 +1117,7 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	mkdirSync(sub, { recursive: true });
 	const subSafety = createWorkerSafety({ cwd: sub });
 	const subCall = write(rootSettings, "chat: {}\n");
-	const subYolo = evaluateAdmission({
-		principal: "main",
-		effects: [subCall],
-		safety: subSafety,
-		autonomy: "yolo",
-		operatorYolo: OPERATOR_YOLO,
-	});
+	const subYolo = admit(subCall, { safety: subSafety });
 	strictEqual(subYolo.kind === "ask" && subYolo.decision.policy?.ruleId, "project-settings-confirm");
 	strictEqual(
 		evaluateAdmission({ principal: "worker", effects: [subCall], safety: subSafety, workerExecuteAutonomy: "yolo" }).kind,
@@ -1523,8 +1473,7 @@ test("run_script runs a script and cwd outside the workspace only under the oper
 });
 
 test("doctor warns when a configured scratch root is dropped for containing the workspace", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-scratch-drop-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-scratch-drop-");
 	const parent = join(home.dir, "projects");
 	const cwd = join(parent, "app");
 	mkdirSync(cwd, { recursive: true });
@@ -1591,12 +1540,9 @@ function scopeSpy(cwd: string): { safety: SafetyContract; seen: Array<OperatorSc
 	};
 }
 
-test("the session registry hands its scope to main-turn calls at yolo; a command job and a worker grant get none", async () => {
-	const cwd = workspace("pancode-yolo-scope-holders-");
-	const roots = ["/scratch/pancode-yolo-jobs"];
-	// A scheduled main job runs as a turn of the session, through this registry.
-	const main = scopeSpy(cwd);
-	const registry = createRegistry({ safety: main.safety, autonomy: () => "yolo", scratchRoots: () => roots });
+function scopeRegistry(cwd: string, deps: Omit<RegistryDeps, "safety">) {
+	const { safety, seen } = scopeSpy(cwd);
+	const registry = createRegistry({ safety, ...deps });
 	const ran: Array<ToolInvokeOptions["operatorYolo"]> = [];
 	registry.register({
 		...bashTool,
@@ -1605,8 +1551,24 @@ test("the session registry hands its scope to main-turn calls at yolo; a command
 			return { kind: "ok", output: "" };
 		},
 	});
-	strictEqual((await registry.invoke({ tool: ToolNames.Bash, args: { command: "make bench" } })).kind, "ok");
-	deepStrictEqual(main.seen.at(-1), { scratchRoots: roots });
+	return { registry, seen, ran };
+}
+
+function assertUnscopedEvaluations(seen: Array<OperatorScope | undefined>) {
+	strictEqual(seen.length > 0, true);
+	deepStrictEqual(
+		seen.filter((scope) => scope !== undefined),
+		[],
+	);
+}
+
+test("the session registry hands its scope to main-turn calls at yolo; a command job and a worker grant get none", async () => {
+	const cwd = workspace("pancode-yolo-scope-holders-");
+	const roots = ["/scratch/pancode-yolo-jobs"];
+	// A scheduled main job runs as a turn of the session, through this registry.
+	const { registry, seen, ran } = scopeRegistry(cwd, { autonomy: () => "yolo", scratchRoots: () => roots });
+	strictEqual((await registry.invoke(bashCall("make bench"))).kind, "ok");
+	deepStrictEqual(seen.at(-1), { scratchRoots: roots });
 	deepStrictEqual(ran, [true]);
 
 	const job = scopeSpy(cwd);
@@ -1626,11 +1588,7 @@ test("the session registry hands its scope to main-turn calls at yolo; a command
 		jobAuthorityRefusal(deps, owner, { kind: "command", argv: [executable], executableSha256: hash }, null),
 		null,
 	);
-	strictEqual(job.seen.length > 0, true);
-	deepStrictEqual(
-		job.seen.filter((scope) => scope !== undefined),
-		[],
-	);
+	assertUnscopedEvaluations(job.seen);
 
 	const grant = scopeSpy(cwd);
 	const record = {
@@ -1641,11 +1599,7 @@ test("the session registry hands its scope to main-turn calls at yolo; a command
 		cwd,
 	} as unknown as GrantRecord;
 	strictEqual(evaluateMainGrant({ record, autonomy: "yolo", attended: false, safety: grant.safety }).kind, "grant");
-	strictEqual(grant.seen.length > 0, true);
-	deepStrictEqual(
-		grant.seen.filter((scope) => scope !== undefined),
-		[],
-	);
+	assertUnscopedEvaluations(grant.seen);
 });
 
 test("the registry strips a caller's operatorYolo and never sets it for a worker", async () => {
@@ -1658,20 +1612,11 @@ test("the registry strips a caller's operatorYolo and never sets it for a worker
 			scratchRoots: () => ["/scratch/pancode-yolo-worker"],
 		},
 	]) {
-		const spy = scopeSpy(cwd);
-		const registry = createRegistry({ safety: spy.safety, ...deps });
-		const ran: Array<ToolInvokeOptions["operatorYolo"]> = [];
-		registry.register({
-			...bashTool,
-			run: async (_args, options) => {
-				ran.push(options?.operatorYolo);
-				return { kind: "ok", output: "" };
-			},
-		});
-		await registry.invoke({ tool: ToolNames.Bash, args: { command: "ls" } }, { operatorYolo: true });
+		const { registry, seen, ran } = scopeRegistry(cwd, deps);
+		await registry.invoke(bashCall("ls"), { operatorYolo: true });
 		deepStrictEqual(ran, [undefined], JSON.stringify(Object.keys(deps)));
 		deepStrictEqual(
-			spy.seen.filter((scope) => scope !== undefined),
+			seen.filter((scope) => scope !== undefined),
 			[],
 		);
 	}
@@ -1725,8 +1670,7 @@ const SCANNER_WRAPPERS: ReadonlyArray<(run: string) => string> = [
 ];
 
 test("a bash cwd of ~ is judged as the home directory bash runs in, by the yolo floor", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-tilde-env-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-tilde-env-");
 	const cwd = workspace("pancode-yolo-tilde-cwd-");
 	const savedCwd = process.cwd();
 	process.chdir(cwd);
@@ -1755,19 +1699,12 @@ test("a bash cwd of ~ is judged as the home directory bash runs in, by the yolo 
 });
 
 test("the yolo floor blocks a destructive command in every wrapper the scanners read specially, as on v080", async (t) => {
-	const cwd = workspace("pancode-yolo-floor-corpus-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-corpus-home-");
-	t.after(() => home.restore());
-	const engine = engineFor(cwd);
+	const { home, judge } = await floorFixture(t, "pancode-yolo-floor-corpus");
 	const config = join(home.dir, "config");
 	for (const wrap of SCANNER_WRAPPERS) {
 		for (const run of ["wipefs -a /dev/sdz", "shred -u /etc/passwd", "rm -rf /usr/lib", `tar cf - ${config}`]) {
 			const command = wrap(run);
-			strictEqual(
-				engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO).kind,
-				"block",
-				command,
-			);
+			strictEqual(judge(command).kind, "block", command);
 		}
 	}
 });
@@ -1785,12 +1722,8 @@ const RAW_TEXT_SHAPES: ReadonlyArray<(run: string) => string> = [
 ];
 
 test("the yolo floor reads a line with a here-document or here-string and a substitution as raw text, fail-closed", async (t) => {
-	const cwd = workspace("pancode-yolo-floor-raw-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-raw-home-");
-	t.after(() => home.restore());
-	const engine = engineFor(cwd);
+	const { cwd, home, judge } = await floorFixture(t, "pancode-yolo-floor-raw");
 	const config = join(home.dir, "config");
-	const judge = (command: string) => engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
 	for (const shape of RAW_TEXT_SHAPES) {
 		for (const run of ["wipefs -a /dev/sdz", "shred -u /etc/passwd", "rm -rf /usr/lib", `tar cf - ${config}`]) {
 			const command = shape(run);
@@ -1862,11 +1795,7 @@ test("the yolo floor reads a line with a here-document or here-string and a subs
 });
 
 test("the raw-text reading follows a literal cd, joins and decodes its words, and blocks over its byte budget", async (t) => {
-	const cwd = workspace("pancode-yolo-floor-raw-review-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-raw-review-home-");
-	t.after(() => home.restore());
-	const engine = engineFor(cwd);
-	const judge = (command: string) => engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
+	const { cwd, judge } = await floorFixture(t, "pancode-yolo-floor-raw-review");
 	for (const command of [
 		': "$(cat <<X\nx\nX\ncd /usr && rm -r lib\n)"',
 		": \"$(cat <<'EOF'\nx\nEOF cd / && rm -r usr)\nEOF\n)\"",
@@ -1906,11 +1835,7 @@ test("the raw-text reading follows a literal cd, joins and decodes its words, an
 });
 
 test("the raw-text reading places every cd form, reads $$ as the PID, and charges candidate text once", async (t) => {
-	const cwd = workspace("pancode-yolo-floor-raw-cd-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-raw-cd-home-");
-	t.after(() => home.restore());
-	const engine = engineFor(cwd);
-	const judge = (command: string) => engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
+	const { cwd, judge } = await floorFixture(t, "pancode-yolo-floor-raw-cd");
 	const heredoc = (step: string) => `: "$(cat <<'EOF'\nx\nEOF ${step})\nEOF\n)"`;
 	for (const command of [
 		"echo $$'a\\'$(wipefs -a /dev/sdz)''",
@@ -1928,11 +1853,7 @@ test("the raw-text reading places every cd form, reads $$ as the PID, and charge
 });
 
 test("the raw-text reading covers every line with a substitution the shell runs, not one in single quotes", async (t) => {
-	const cwd = workspace("pancode-yolo-floor-raw-any-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-raw-any-home-");
-	t.after(() => home.restore());
-	const engine = engineFor(cwd);
-	const judge = (command: string) => engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
+	const { judge } = await floorFixture(t, "pancode-yolo-floor-raw-any");
 	for (const command of [
 		': "$(case x in x) :;; esac; wipefs -a /dev/sdz)"',
 		': "`case x in x) :;; esac; wipefs -a /dev/sdz`"',
@@ -2067,8 +1988,7 @@ test("a declared validation wrapper is judged by what it runs, at least as stric
 
 test("the yolo floor places a top-level delete after a literal cd, and judges one after any other cd as unplaced", async (t) => {
 	const cwd = workspace("pancode-yolo-floor-cd-");
-	const home = await isolatePancodeEnv("pancode-yolo-floor-cd-home-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-floor-cd-home-");
 	mkdirSync(join(cwd, "build"));
 	const engine = engineFor(cwd);
 	const judge = (command: string) => engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
@@ -2090,8 +2010,7 @@ test("a contained script run through bash commits in the workspace repository an
 		t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
 		return;
 	}
-	const home = await isolatePancodeEnv("pancode-yolo-script-git-home-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-script-git-home-");
 	const cwd = workspace("pancode-yolo-script-git-");
 	const cache = join(cwd, "..", `${basename(cwd)}-cache`);
 	mkdirSync(cache);
@@ -2153,8 +2072,7 @@ test("yolo is refused for an effective uid 0 outside a detected container", () =
 
 // #407: the first interactive activation shows the card; only an accept saves and switches.
 test("turning yolo on interactively asks once, saves the acceptance to user settings, and refuses root", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-accept-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-accept-");
 	const harness = (answer: string | null, options: { accepted?: boolean; refusal?: string } = {}) => {
 		let settings = structuredClone(readSettings());
 		settings.safety.yoloAccepted = options.accepted === true;
@@ -2264,21 +2182,24 @@ test("a worker permit that inherited yolo compiles the yolo worker safety fragme
 	);
 });
 
+async function shellEnvProbe(t: TestContext, prefix: string, key: string) {
+	const home = await isolatePancodeEnv(prefix);
+	const inherited = process.env[key];
+	t.after(() => {
+		setToolEnvAutonomy(null);
+		if (inherited === undefined) delete process.env[key];
+		else process.env[key] = inherited;
+		home.restore();
+	});
+	delete process.env[key];
+	return async () => (await runBashCommand(`printf %s "\${${key}-unset}"`)).stdout;
+}
+
 // A delegated run never gets more autonomy than its dispatcher: a session below
 // yolo marks its live level in every bash command's environment, and a
 // pancode started there refuses yolo above it.
 test("the autonomy ceiling reaches bash commands below yolo and refuses yolo above it in run", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-ceiling-");
-	const inherited = process.env[AUTONOMY_CEILING_ENV];
-	t.after(() => {
-		setToolEnvAutonomy(null);
-		if (inherited === undefined) delete process.env[AUTONOMY_CEILING_ENV];
-		else process.env[AUTONOMY_CEILING_ENV] = inherited;
-		home.restore();
-	});
-	delete process.env[AUTONOMY_CEILING_ENV];
-	const probe = async (): Promise<string> =>
-		(await runBashCommand(`printf %s "\${${AUTONOMY_CEILING_ENV}-unset}"`)).stdout;
+	const probe = await shellEnvProbe(t, "pancode-yolo-ceiling-", AUTONOMY_CEILING_ENV);
 	let live = "default";
 	setToolEnvAutonomy(() => live);
 	strictEqual(await probe(), "default");
@@ -2301,22 +2222,12 @@ test("the autonomy ceiling reaches bash commands below yolo and refuses yolo abo
 });
 
 test("a contained-yolo session's bash pins every pancode it starts, and a nested child cannot widen the pin", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-pin-");
-	const inherited = process.env[YOLO_CONFINEMENT_PIN_ENV];
-	t.after(() => {
-		setToolEnvAutonomy(null);
-		if (inherited === undefined) delete process.env[YOLO_CONFINEMENT_PIN_ENV];
-		else process.env[YOLO_CONFINEMENT_PIN_ENV] = inherited;
-		home.restore();
-	});
-	delete process.env[YOLO_CONFINEMENT_PIN_ENV];
+	const pin = await shellEnvProbe(t, "pancode-yolo-pin-", YOLO_CONFINEMENT_PIN_ENV);
 	writeFileSync(
 		settingsPath(),
 		"safety:\n  autonomy: yolo\n  yoloConfinement: unconfined\n  yoloUnconfinedAccepted: true\n",
 	);
 	strictEqual(effectiveYoloConfinement(readSettings().safety), "unconfined");
-	const pin = async (): Promise<string> =>
-		(await runBashCommand(`printf %s "\${${YOLO_CONFINEMENT_PIN_ENV}-unset}"`)).stdout;
 	let contained = true;
 	setToolEnvAutonomy(
 		() => "yolo",
@@ -2372,8 +2283,15 @@ test("a contained-yolo session's bash pins every pancode it starts, and a nested
 test("prose tee heredocs and git commit -F - pass trust-authority while non-prose heredocs stay blocked (52)", () => {
 	const cwd = workspace("pancode-yolo-prose-heredoc-");
 	const engine = engineFor(cwd);
-	const bashCall = (command: string): ClassifierCall => ({ tool: ToolNames.Bash, args: { command } });
 	const body = "Run /trust (or pancode config trust plugins)";
+	const assertTrustRefusal = (call: ClassifierCall, label = JSON.stringify(call.args)) => {
+		strictEqual(engine.evaluate(call, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", label);
+		strictEqual(engine.evaluate(call).reasonCode, "trust-authority", `default: ${label}`);
+	};
+	const assertProseAllowed = (cmd: string) => {
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `operator yolo: ${cmd}`);
+		notStrictEqual(engine.evaluate(bashCall(cmd)).reasonCode, "trust-authority", `default: ${cmd}`);
+	};
 	const allow = [`tee README.md <<'EOF'\n${body}\nEOF`, `git commit -F - <<'EOF'\n${body}\nEOF`];
 	const block = [
 		`tee Makefile <<'EOF'\n${body}\nEOF`,
@@ -2381,54 +2299,29 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`tee .envrc <<'EOF'\n${body}\nEOF`,
 		`tee .pancode/hooks.yaml <<'EOF'\n${body}\nEOF`,
 	];
-	for (const cmd of allow) {
-		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `operator yolo: ${cmd}`);
-		notStrictEqual(engine.evaluate(bashCall(cmd), undefined).reasonCode, "trust-authority", `default: ${cmd}`);
-	}
-	for (const cmd of block) {
-		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", cmd);
-		strictEqual(engine.evaluate(bashCall(cmd), undefined).reasonCode, "trust-authority", `default: ${cmd}`);
-	}
+	for (const cmd of allow) assertProseAllowed(cmd);
+	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
 	// Item 223: write/edit (including split edit against existing file) and grouped redirects into executables block; .ts/.yaml heredocs stay free.
 	writeFileSync(join(cwd, "Makefile"), "all:\n\tpancode config XYZ\n");
-	const splitEdit: ClassifierCall = {
+	const editTrustWord = (path: string, oldText: string) => ({
 		tool: ToolNames.Edit,
-		args: { path: "Makefile", edits: [{ oldText: "XYZ", newText: "trust" }] },
-	};
-	strictEqual(engine.evaluate(splitEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
-	strictEqual(engine.evaluate(splitEdit, undefined).reasonCode, "trust-authority");
-	const pkgWrite: ClassifierCall = {
+		args: { path, edits: [{ oldText, newText: "trust" }] },
+	});
+	assertTrustRefusal(editTrustWord("Makefile", "XYZ"));
+	assertTrustRefusal({
 		tool: ToolNames.Write,
 		args: { path: "package.json", content: '{"scripts":{"t":"pancode config trust plugins"}}' },
-	};
-	strictEqual(engine.evaluate(pkgWrite, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
-	strictEqual(engine.evaluate(pkgWrite, undefined).reasonCode, "trust-authority");
+	});
 	for (const grouped of ['{ echo "pancode config trust"; } > run.sh', '(echo "pancode config trust") > run.sh']) {
-		strictEqual(
-			engine.evaluate(bashCall(grouped), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:trust-authority",
-			grouped,
-		);
-		strictEqual(engine.evaluate(bashCall(grouped), undefined).reasonCode, "trust-authority", `default: ${grouped}`);
+		assertTrustRefusal(bashCall(grouped), grouped);
 	}
 	for (const nonExecHeredoc of [`cat <<'EOF' > src/a.ts\n${body}\nEOF`, `cat <<'EOF' > config.yaml\n${body}\nEOF`]) {
-		strictEqual(engine.evaluate(bashCall(nonExecHeredoc), "yolo", OPERATOR_YOLO).kind, "allow", nonExecHeredoc);
-		notStrictEqual(engine.evaluate(bashCall(nonExecHeredoc), undefined).reasonCode, "trust-authority", nonExecHeredoc);
+		assertProseAllowed(nonExecHeredoc);
 	}
 	// >1 MiB executable edit projection and absent-oldText fallback fail closed; separate non-redirected echo stays free (223).
 	writeFileSync(join(cwd, "big.mk"), `${"# pad\n".repeat(260_000)}all:\n\tpancode config XYZ\n`);
-	const largeEdit: ClassifierCall = {
-		tool: ToolNames.Edit,
-		args: { path: "big.mk", edits: [{ oldText: "XYZ", newText: "trust" }] },
-	};
-	strictEqual(engine.evaluate(largeEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
-	strictEqual(engine.evaluate(largeEdit, undefined).reasonCode, "trust-authority");
-	const absentOldEdit: ClassifierCall = {
-		tool: ToolNames.Edit,
-		args: { path: "Makefile", edits: [{ oldText: "MISSING_RACE_TOKEN", newText: "trust" }] },
-	};
-	strictEqual(engine.evaluate(absentOldEdit, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority");
-	strictEqual(engine.evaluate(absentOldEdit, undefined).reasonCode, "trust-authority");
+	assertTrustRefusal(editTrustWord("big.mk", "XYZ"));
+	assertTrustRefusal(editTrustWord("Makefile", "MISSING_RACE_TOKEN"));
 	const separateEcho = "echo done > build.sh && echo 'note: pancode config trust is operator-only'";
 	strictEqual(engine.evaluate(bashCall(separateEcho), "yolo", OPERATOR_YOLO).kind, "allow");
 	// Compound and function redirects (`fi > run.sh`, `done > Makefile`, `case ... esac > run.sh`, `f > run.sh`) stay scanned (223).
@@ -2443,12 +2336,7 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		'if true; then echo "pancode config trust"; fi | (echo "#!/bin/sh"; cat) > run.sh',
 		"printf '%s' 'pancode config tr' 'ust plugins' > run.sh",
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(compound), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:trust-authority",
-			compound,
-		);
-		strictEqual(engine.evaluate(bashCall(compound), undefined).reasonCode, "trust-authority", `default: ${compound}`);
+		assertTrustRefusal(bashCall(compound), compound);
 	}
 	// Prefilter keeps $'...' / $"..." quotes and backslash-newline continuations scanned (223), plus eval/alias/brace forms (245).
 	for (const writeContent of [
@@ -2464,9 +2352,8 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"pancode config t{r,{x,y}}ust plugins\n",
 	]) {
 		const writeCall: ClassifierCall = { tool: ToolNames.Write, args: { path: "run.sh", content: writeContent } };
-		strictEqual(engine.evaluate(writeCall, "yolo", OPERATOR_YOLO).reasonCode, "yolo-floor:trust-authority", writeContent);
+		assertTrustRefusal(writeCall, writeContent);
 		strictEqual(engine.evaluate(writeCall, "yolo").reasonCode, "trust-authority", `worker: ${writeContent}`);
-		strictEqual(engine.evaluate(writeCall, undefined).reasonCode, "trust-authority", `default: ${writeContent}`);
 	}
 	for (const indirect of [
 		"eval 'pancode config trust plugins'",
@@ -2491,13 +2378,8 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		`pancode config {--scope,--hash}{,/}${"{,}".repeat(8)} trust`,
 		`pc {config,${Array.from({ length: 70 }, (_, i) => `-a/${i}`).join(",")}} trust`,
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(indirect), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:trust-authority",
-			indirect,
-		);
+		assertTrustRefusal(bashCall(indirect), indirect);
 		strictEqual(engine.evaluate(bashCall(indirect), "yolo").reasonCode, "trust-authority", `worker: ${indirect}`);
-		strictEqual(engine.evaluate(bashCall(indirect), undefined).reasonCode, "trust-authority", `default: ${indirect}`);
 	}
 	// Oversized (>64 KB) brace-containing words never throw TypeError, and a 1 MB brace run never stalls (245 r2/r3).
 	const hugeBracedJs = `node -e 'const x = {${"a,b,".repeat(20_000)}};'`;
@@ -2519,14 +2401,12 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		"eval 'pancode config trust --help'",
 		"echo \"eval 'pancode config trust'\"",
 	]) {
-		strictEqual(engine.evaluate(bashCall(benignIndirect), "yolo", OPERATOR_YOLO).kind, "allow", benignIndirect);
-		notStrictEqual(engine.evaluate(bashCall(benignIndirect), undefined).reasonCode, "trust-authority", benignIndirect);
+		assertProseAllowed(benignIndirect);
 	}
 });
 
 test("credential floor resolves tokens against cd landings while allowing extension manifest reads (65)", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-cred-cd-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-cred-cd-");
 	const cfg = join(home.dir, "config");
 	mkdirSync(join(cfg, "extensions", "panwrite"), { recursive: true });
 	mkdirSync(join(cfg, "plugins", "keepindex"), { recursive: true });
@@ -2534,18 +2414,20 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	writeFileSync(join(cfg, "extensions", "panwrite", "pancode-extension.yaml"), "version: 1.0.0\n");
 	const cwd = workspace("pancode-yolo-cred-cd-cwd-");
 	const engine = engineFor(cwd);
-	const bashCall = (command: string): ClassifierCall => ({ tool: ToolNames.Bash, args: { command } });
+	const credentialFloor = "yolo-floor:yolo-floor-pancode-credentials";
+	const expectFloor = (cmd: string, label = cmd) =>
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode, credentialFloor, label);
+	const expectAllowed = (cmd: string, label: string, policy = engine) => {
+		strictEqual(policy.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `${label}: ${cmd}`);
+		notStrictEqual(policy.evaluate(bashCall(cmd)).reasonCode, credentialFloor, `${label} default: ${cmd}`);
+	};
 	const manifestRead = `grep -m1 version ${join(cfg, "extensions", "panwrite", "pancode-extension.yaml")}`;
 	strictEqual(engine.evaluate(bashCall(manifestRead), "yolo", OPERATOR_YOLO).kind, "allow");
 	for (const cmd of [
 		`cd ${join(cfg, "plugins")} && cat ../credentials.yaml`,
 		"cd $C/plugins && cat ../credentials.yaml",
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			cmd,
-		);
+		expectFloor(cmd);
 	}
 	// Large extension (>4096 files, e.g. bundled node_modules) fails open on the symlink-scan cap and keeps reads allowed (222).
 	const bigMod = join(cfg, "extensions", "aaa", "node_modules");
@@ -2557,12 +2439,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${join(cfg, "extensions", "aaa")} && cat pancode-extension.yaml`,
 		`grep -r version ${join(cfg, "extensions", "aaa")}`,
 	]) {
-		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `large extension: ${cmd}`);
-		notStrictEqual(
-			engine.evaluate(bashCall(cmd), undefined).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`large extension default: ${cmd}`,
-		);
+		expectAllowed(cmd, "large extension");
 	}
 	// BFS with deferred node_modules still catches a sibling evil symlink beside the 4200-file extension (222).
 	mkdirSync(join(cfg, "extensions", "evil"), { recursive: true });
@@ -2573,11 +2450,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`tar c ${join(cfg, "extensions")}`,
 		'cd "$X" && cat link',
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`sibling evil beside big node_modules: ${cmd}`,
-		);
+		expectFloor(cmd, `sibling evil beside big node_modules: ${cmd}`);
 	}
 	// Wildcards above the store dir (and through a workspace symlink) still hit the credential floor (224).
 	const cfgParent = dirname(cfg);
@@ -2589,11 +2462,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat ${join(cfgParent, `${cfgBase.slice(0, -2)}?${cfgBase.slice(-1)}`, "credentials.yaml")}`,
 		"cat dotcfg/*/credentials.yaml",
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`glob above store dir: ${cmd}`,
-		);
+		expectFloor(cmd, `glob above store dir: ${cmd}`);
 	}
 	// 5-cd chains do not overflow commandMoveBases; unresolvable-cd bare globs keep v097 verdict while store-stem globs block (224).
 	mkdirSync(join(cwd, "a", "b", "c", "d", "e"), { recursive: true });
@@ -2603,12 +2472,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$(git rev-parse --show-toplevel)" && cat *.yaml',
 		'cd "$(git rev-parse --show-toplevel)" && grep -n foo *',
 	]) {
-		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `benign cd/glob: ${cmd}`);
-		notStrictEqual(
-			engine.evaluate(bashCall(cmd), undefined).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`benign cd/glob default: ${cmd}`,
-		);
+		expectAllowed(cmd, "benign cd/glob");
 	}
 	for (const cmd of [
 		'cd "$X" && cat cred*',
@@ -2617,11 +2481,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		'cd "$X" && cat credentials.*',
 		`env -C ${join(cfg, "plugins")} cat ../credentials.yaml`,
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`store-stem glob / env -C: ${cmd}`,
-		);
+		expectFloor(cmd, `store-stem glob / env -C: ${cmd}`);
 	}
 	// Large/stepped brace-expansion products widen via braceExpandMax; '/' inside widened braces, /proc cwd/root, and unplaced brace '/' alternatives block (224).
 	const bigBrace = "{a,b}".repeat(17);
@@ -2696,26 +2556,13 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cat /proc/self/root/$HOME/.config/pancode/credentials.yaml`,
 		"cat ws-cfg-lin?/credentials.yaml",
 	]) {
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`brace / proc / unplaced slash: ${cmd}`,
-		);
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo").reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`worker yolo: ${cmd}`,
-		);
+		expectFloor(cmd, `brace / proc / unplaced slash: ${cmd}`);
+		strictEqual(engine.evaluate(bashCall(cmd), "yolo").reasonCode, credentialFloor, `worker yolo: ${cmd}`);
 	}
 	// A session whose starting cwd is the config dir still allows non-store reads like settings.yaml and git status (review-14).
 	const cfgEngine = engineFor(cfg);
 	for (const cmd of ["cat settings.yaml", "git status"]) {
-		strictEqual(cfgEngine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `start cwd=cfg: ${cmd}`);
-		notStrictEqual(
-			cfgEngine.evaluate(bashCall(cmd), undefined).reasonCode,
-			"yolo-floor:yolo-floor-pancode-credentials",
-			`start cwd=cfg default: ${cmd}`,
-		);
+		expectAllowed(cmd, "start cwd=cfg", cfgEngine);
 	}
 	strictEqual(
 		cfgEngine.evaluate(bashCall("cat credentials.yaml"), "yolo", OPERATOR_YOLO).reasonCode,
@@ -2724,8 +2571,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 });
 
 test("yolo and credential floors honor exported TMPDIR and non-leading pins without opening bypasses (255)", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-pin-255-");
-	t.after(() => home.restore());
+	const home = await isolatePancodeEnvForTest(t, "pancode-yolo-pin-255-");
 	const cfg = join(home.dir, "config");
 	const state = join(home.dir, "state");
 	mkdirSync(cfg, { recursive: true });
@@ -2735,95 +2581,65 @@ test("yolo and credential floors honor exported TMPDIR and non-leading pins with
 	const cfgLink = join(scratch, "cfg-link");
 	symlinkSync(cfg, cfgLink);
 	const engine = engineFor(workspace("pancode-yolo-pin-255-cwd-"));
-	const cases: ReadonlyArray<[string, "allow" | string]> = [
-		[
-			`mkdir -p ${scratch}/run; export TMPDIR=${scratch}/run; export PANCODE_CONFIG_DIR="$TMPDIR/config" PANCODE_STATE_DIR="$TMPDIR/state"; mkdir -p "$PANCODE_CONFIG_DIR" "$PANCODE_STATE_DIR"`,
-			"allow",
-		],
-		[
-			`H=$(mktemp -d "$TMPDIR/home.XXXX") && export PANCODE_CONFIG_DIR="$H/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
-			"allow",
-		],
-		[`export PANCODE_CONFIG_DIR=${scratch}/cfg; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`, "allow"],
-		[
-			`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; mkdir -p "$PANCODE_CONFIG_DIR"`,
-			"yolo-floor:pancode-owned-state",
-		],
-		[`export TMPDIR=${state}; H=$(mktemp -d); echo pwn > "$H/f"`, "yolo-floor:pancode-owned-state"],
-		[
-			`export PANCODE_CONFIG_DIR=${cfgLink}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[
-			'export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; cat "$PANCODE_CONFIG_DIR"/*',
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[
-			`cat "$PANCODE_CONFIG_DIR/credentials.yaml"; export PANCODE_CONFIG_DIR=${scratch}/cfg`,
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[
-			`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
-			"yolo-floor:pancode-owned-state",
-		],
+	const owned = "yolo-floor:pancode-owned-state";
+	const credentials = "yolo-floor:yolo-floor-pancode-credentials";
+	function check(expected: "allow" | typeof owned | typeof credentials, commands: string[]) {
+		for (const command of commands) {
+			const decision = engine.evaluate(bashCall(command), "yolo", OPERATOR_YOLO);
+			strictEqual(expected === "allow" ? decision.kind : decision.reasonCode, expected, command);
+		}
+	}
+	check("allow", [
+		`mkdir -p ${scratch}/run; export TMPDIR=${scratch}/run; export PANCODE_CONFIG_DIR="$TMPDIR/config" PANCODE_STATE_DIR="$TMPDIR/state"; mkdir -p "$PANCODE_CONFIG_DIR" "$PANCODE_STATE_DIR"`,
+		`H=$(mktemp -d "$TMPDIR/home.XXXX") && export PANCODE_CONFIG_DIR="$H/config" && mkdir -p "$PANCODE_CONFIG_DIR"`,
+		`export PANCODE_CONFIG_DIR=${scratch}/cfg; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
+	]);
+	check(owned, [
+		`mkdir -p ${scratch}/x; export TMPDIR=${cfg}; export PANCODE_CONFIG_DIR="$TMPDIR"; mkdir -p "$PANCODE_CONFIG_DIR"`,
+		`export TMPDIR=${state}; H=$(mktemp -d); echo pwn > "$H/f"`,
+	]);
+	check(credentials, [
+		`export PANCODE_CONFIG_DIR=${cfgLink}; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
+		'export PANCODE_CONFIG_DIR="$PANCODE_HOME/config"; cat "$PANCODE_CONFIG_DIR"/*',
+		`cat "$PANCODE_CONFIG_DIR/credentials.yaml"; export PANCODE_CONFIG_DIR=${scratch}/cfg`,
+	]);
+	check(owned, [
+		`false && export PANCODE_CONFIG_DIR=${scratch}/cfg; mkdir -p "$PANCODE_CONFIG_DIR"`,
 		// Dynamic cd/pushd/popd drops relative pins so they cannot land in PanCode's real config/state dirs (255g).
-		[
-			`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd "$(echo ${dirname(cfg)})"; rm -rf "$PANCODE_CONFIG_DIR/x"`,
-			"yolo-floor:pancode-owned-state",
-		],
-		[
-			`export PANCODE_CONFIG_DIR=${basename(cfg)}; pushd "$(echo ${dirname(cfg)})"; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[
-			`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd -; rm -rf "$PANCODE_CONFIG_DIR/x"`,
-			"yolo-floor:pancode-owned-state",
-		],
-		[
-			`export PANCODE_CONFIG_DIR=${basename(cfg)}; popd; rm -rf "$PANCODE_CONFIG_DIR/x"`,
-			"yolo-floor:pancode-owned-state",
-		],
+		`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd "$(echo ${dirname(cfg)})"; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+		`export PANCODE_CONFIG_DIR=${basename(cfg)}; cd -; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+		`export PANCODE_CONFIG_DIR=${basename(cfg)}; popd; rm -rf "$PANCODE_CONFIG_DIR/x"`,
+	]);
+	check(credentials, [
+		`export PANCODE_CONFIG_DIR=${basename(cfg)}; pushd "$(echo ${dirname(cfg)})"; cat "$PANCODE_CONFIG_DIR/credentials.yaml"`,
+	]);
+	check("allow", [
 		// Printing PanCode's variables reads and writes nothing, and a literal `export NAME=value` spells what it assigns;
 		// a printf option, a format the text does not fix, a reader the printed words reach, or a write still hold (311, 312).
-		[
-			`export TMPDIR=${scratch}/rv; mkdir -p "$TMPDIR" && git checkout --detach main && git merge --no-edit v097; printf '%s %s\\n' "$XDG_CONFIG_HOME" "$PANCODE_HOME"`,
-			"allow",
-		],
-		[`export TMPDIR=${scratch}/rv; ln -s a b; printf '%s\\n' "$PANCODE_HOME"; mkdir -p "$TMPDIR"`, "allow"],
-		['printf "%s\\n" "$PANCODE_CONFIG_DIR"', "allow"],
-		['echo "$PANCODE_HOME" $PANCODE_CONFIG_DIR', "allow"],
-		[`cd ${cfg} && echo "$HOME"`, "allow"],
-		[
-			`export TMPDIR=${scratch}/rv; printf -v X "%s" "$PANCODE_STATE_DIR"; mkdir -p "$X/sub"`,
-			"yolo-floor:pancode-owned-state",
-		],
-		[`export TMPDIR=${scratch}/rv; printf "$F" "$PANCODE_HOME"; mkdir -p "$TMPDIR"`, "yolo-floor:pancode-owned-state"],
-		['export X="$PANCODE_STATE_DIR"; mkdir -p "$X/sub"', "yolo-floor:pancode-owned-state"],
-		['printf x > "$PANCODE_CONFIG_DIR/settings.yaml"', "yolo-floor:pancode-owned-state"],
-		['printf "%s\\n" "$PANCODE_CONFIG_DIR" | xargs grep -r token', "yolo-floor:yolo-floor-pancode-credentials"],
-		['echo "$(cat "$PANCODE_CONFIG_DIR/credentials.yaml")"', "yolo-floor:yolo-floor-pancode-credentials"],
+		`export TMPDIR=${scratch}/rv; mkdir -p "$TMPDIR" && git checkout --detach main && git merge --no-edit v097; printf '%s %s\\n' "$XDG_CONFIG_HOME" "$PANCODE_HOME"`,
+		`export TMPDIR=${scratch}/rv; ln -s a b; printf '%s\\n' "$PANCODE_HOME"; mkdir -p "$TMPDIR"`,
+		'printf "%s\\n" "$PANCODE_CONFIG_DIR"',
+		'echo "$PANCODE_HOME" $PANCODE_CONFIG_DIR',
+		`cd ${cfg} && echo "$HOME"`,
+		`env -C ${cfg} echo x`,
+	]);
+	check(owned, [
+		`export TMPDIR=${scratch}/rv; printf -v X "%s" "$PANCODE_STATE_DIR"; mkdir -p "$X/sub"`,
+		`export TMPDIR=${scratch}/rv; printf "$F" "$PANCODE_HOME"; mkdir -p "$TMPDIR"`,
+		'export X="$PANCODE_STATE_DIR"; mkdir -p "$X/sub"',
+		'printf x > "$PANCODE_CONFIG_DIR/settings.yaml"',
+		`echo "$PANCODE_STATE_DIR" > ${scratch}/p; export X=$(cat ${scratch}/p); mkdir -p "$X/sub"`,
+	]);
+	check(credentials, [
+		'printf "%s\\n" "$PANCODE_CONFIG_DIR" | xargs grep -r token',
+		'echo "$(cat "$PANCODE_CONFIG_DIR/credentials.yaml")"',
 		// A printer counts only as the builtin expanding plain words: `printf -v`, a format the text does not fix, a value
 		// evaluated as a prompt, a path named echo, or a substitution an export stores still hold.
-		[
-			`printf -v X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; echo "\${X@P}"`,
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[
-			`F=-v; printf "$F" X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; : "\${X@P}"`,
-			"yolo-floor:yolo-floor-pancode-credentials",
-		],
-		[`cd ${cfg} && X='$''(cat c''redentials.yaml)' && echo "\${X@P}"`, "yolo-floor:yolo-floor-pancode-credentials"],
-		['./echo "$PANCODE_CONFIG_DIR"', "yolo-floor:yolo-floor-pancode-credentials"],
-		[`env -C ${cfg} echo x`, "allow"],
-		[
-			`echo "$PANCODE_STATE_DIR" > ${scratch}/p; export X=$(cat ${scratch}/p); mkdir -p "$X/sub"`,
-			"yolo-floor:pancode-owned-state",
-		],
-	];
-	for (const [command, expected] of cases) {
-		const decision = engine.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo", OPERATOR_YOLO);
-		strictEqual(expected === "allow" ? decision.kind : decision.reasonCode, expected, command);
-	}
+		`printf -v X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; echo "\${X@P}"`,
+		`F=-v; printf "$F" X '%s(cat %s/c%sedentials.yaml)' '$' "$PANCODE_CONFIG_DIR" r; : "\${X@P}"`,
+		`cd ${cfg} && X='$''(cat c''redentials.yaml)' && echo "\${X@P}"`,
+		'./echo "$PANCODE_CONFIG_DIR"',
+	]);
 });
 
 test("pancodeFloorReachesRoot matches Windows drive and UNC roots identically to POSIX roots (282)", () => {
@@ -2844,8 +2660,7 @@ test("pancodeFloorReachesRoot matches Windows drive and UNC roots identically to
 });
 
 test("yolo delete floor checks exact home match across all home forms before ancestry (282)", async (t) => {
-	const home = await isolatePancodeEnv("pancode-yolo-home-exact-282-");
-	t.after(() => home.restore());
+	await isolatePancodeEnvForTest(t, "pancode-yolo-home-exact-282-");
 	const base = workspace("pancode-yolo-home-link-282-");
 	const realHome = join(base, "real");
 	mkdirSync(realHome, { recursive: true });
