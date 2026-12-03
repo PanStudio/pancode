@@ -79,6 +79,7 @@ import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-p
 import type {
 	DispatchCompeteSelect,
 	DispatchCompeteSettings,
+	DispatchEnvelopeSettings,
 	DispatchResultForm,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
@@ -718,7 +719,9 @@ export async function runCompete(
 	signal: AbortSignal | undefined,
 	gateTelemetry: TelemetryContext | undefined,
 	sessionId?: string | null,
+	envelope?: DispatchEnvelopeSettings,
 ): Promise<CompeteOutcome> {
+	const startedAtMs = Date.now();
 	const requestedRoot = base.cwd !== undefined && base.cwd.length > 0 ? base.cwd : process.cwd();
 	if (!isGitRepository(requestedRoot)) {
 		throw new Error(`compete requires a git repository at ${requestedRoot}; scratch worktrees isolate the candidates`);
@@ -736,6 +739,14 @@ export async function runCompete(
 	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	let effectiveIsolation: ContestIsolation = configuredIsolation;
 	const teamSize = compete.team ?? 1;
+	const contestLimits =
+		envelope === undefined
+			? undefined
+			: {
+					...(envelope.deadlineMs !== undefined ? { deadlineAt: startedAtMs + envelope.deadlineMs } : {}),
+					...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
+					...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
+				};
 	const board = await openContestBoard({
 		ledgerId: sessionId ?? base.ownerSessionId ?? group,
 		collectiveRoot: group,
@@ -745,6 +756,7 @@ export async function runCompete(
 		...(compete.select !== undefined ? { select: "score" as const } : {}),
 		isolation: configuredIsolation,
 		candidateCount: compete.candidates,
+		...(contestLimits !== undefined ? { limits: contestLimits } : {}),
 		writes: base.intent?.writeRoots,
 		title: base.task,
 		brief: base.task,

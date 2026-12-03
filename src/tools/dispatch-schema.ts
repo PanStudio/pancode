@@ -490,7 +490,10 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 						Type.Integer({ minimum: 1, description: "Total attempt allowance in the collective; retries count." }),
 					),
 				},
-				{ additionalProperties: false, description: "Shared collective envelope for parallel batches." },
+				{
+					additionalProperties: false,
+					description: "Shared collective envelope for parallel batches and compete dispatches.",
+				},
 			),
 		),
 		worktree: Type.Optional(

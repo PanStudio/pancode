@@ -171,6 +171,29 @@ function envelopeSettingsFromArgs(
 	return { ok: true, envelope };
 }
 
+function envelopeRefusalForMode(
+	envelope: DispatchEnvelopeSettings | undefined,
+	mode: DispatchMode,
+	detach: unknown,
+	taskCount: number,
+	compete?: { candidates: number; team?: number },
+): string | null {
+	if (envelope === undefined) return null;
+	if (mode !== "parallel" && mode !== "compete")
+		return `dispatch: envelope is supported only for parallel or compete dispatch; got '${mode}'`;
+	if (detach === true) return "dispatch: envelope cannot combine with detach: true";
+	if (mode === "parallel" && envelope.runs !== undefined && envelope.runs < taskCount) {
+		return `dispatch: envelope.runs (${envelope.runs}) must be at least the task count (${taskCount})`;
+	}
+	if (mode === "compete" && compete !== undefined && envelope.runs !== undefined) {
+		const expectedRuns = compete.candidates * (compete.team ?? 1);
+		if (envelope.runs < expectedRuns) {
+			return `dispatch: envelope.runs (${envelope.runs}) must be at least the candidate run count (${expectedRuns})`;
+		}
+	}
+	return null;
+}
+
 export function prepareStrippedArguments(
 	scope: StrippedArgumentScope,
 	args: Record<string, unknown>,
@@ -322,16 +345,8 @@ export function prepareStrippedArguments(
 	}
 	const envelopeResult = envelopeSettingsFromArgs(args);
 	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
-	if (envelopeResult.envelope !== undefined && mode !== "parallel")
-		return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
-	if (envelopeResult.envelope !== undefined && args.detach === true)
-		return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
-	if (envelopeResult.envelope?.runs !== undefined && envelopeResult.envelope.runs < parsed.requests.length) {
-		return shapeRejection(
-			args,
-			`dispatch: envelope.runs (${envelopeResult.envelope.runs}) must be at least the task count (${parsed.requests.length})`,
-		);
-	}
+	const envelopeRefusal = envelopeRefusalForMode(envelopeResult.envelope, mode, args.detach, parsed.requests.length);
+	if (envelopeRefusal !== null) return shapeRejection(args, envelopeRefusal);
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
@@ -378,6 +393,14 @@ export function prepareStrippedArguments(
 	const competeResult =
 		mode === "compete" ? competeSettingsFromArgs(args, parsed.requests[0]?.cwd ?? process.cwd()) : undefined;
 	if (competeResult !== undefined && !competeResult.ok) return shapeRejection(args, competeResult.message);
+	const competeEnvelopeRefusal = envelopeRefusalForMode(
+		envelopeResult.envelope,
+		mode,
+		args.detach,
+		parsed.requests.length,
+		competeResult?.compete,
+	);
+	if (competeEnvelopeRefusal !== null) return shapeRejection(args, competeEnvelopeRefusal);
 	const councilResult = mode === "council" ? councilSettingsFromArgs(args, deps) : undefined;
 	if (councilResult !== undefined && !councilResult.ok) return shapeRejection(args, councilResult.message);
 	if (mode === "council") {

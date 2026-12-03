@@ -171,6 +171,26 @@ export function openAttemptAdmission(
 	return { hostRun, requestedAt, timing, settings, protectedArtifactState, attachRouteObservation };
 }
 
+/** Equal fixed token share per collective member and tokens already spent by `member`'s prior attempts. */
+export function collectiveMemberTokenBudget(
+	rt: Pick<DispatchRuntime, "runs">,
+	collectiveView: ReturnType<NonNullable<OpenedAttempt["ledgerSeat"]>["ledger"]["collective"]>,
+	member: string,
+	excludeRunId?: string,
+): { tokenLimit: number; tokenShare: number; priorSpent: number } | null {
+	const limits = collectiveView?.policy.limits;
+	if (collectiveView === undefined || limits?.tokens === undefined) return null;
+	const tokenLimit = limits.tokens;
+	const tokenShare = Math.max(1, Math.floor(tokenLimit / Math.max(1, limits.workers)));
+	let priorSpent = 0;
+	for (const entry of collectiveView.attempts) {
+		if (entry.member !== member || entry.run === undefined || entry.run === excludeRunId) continue;
+		const usage = rt.runs.ledger?.get(entry.run)?.spendSums.usage;
+		if (usage !== undefined) priorSpent += factKnownValue(usage.input) + factKnownValue(usage.output);
+	}
+	return { tokenLimit, tokenShare, priorSpent };
+}
+
 export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAttempt) {
 	const {
 		attachRouteObservation,
@@ -186,6 +206,16 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 	} = attempt;
 
 	if (req.delegationAgentId) {
+		const seat = attempt.ledgerSeat;
+		const limits = seat?.ledger.collective(seat.ref.collective)?.policy.limits;
+		if (
+			limits !== undefined &&
+			(limits.deadlineAt !== undefined || limits.tokens !== undefined || limits.runs !== undefined)
+		) {
+			throw new Error(
+				"dispatch: ACP delegation cannot join a collective with envelope limits (deadline_ms, tokens, or runs); use native workers",
+			);
+		}
 		rt.preview.assertAcpDelegationAdmissible(req, req.delegationAgentId, protectedArtifactState);
 		await rt.capacity.rebindReservationSlot(req, "local", null, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD, settings);
 		attempt.routeObservation = rt.route.observeShadowRoute(req, undefined, settings);
@@ -236,6 +266,12 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 				recordEnvelopeStop(seat, "runs", reason);
 				throw new Error(reason);
 			}
+		}
+		const tokenBudget = collectiveMemberTokenBudget(rt, collectiveView, seat.member);
+		if (tokenBudget !== null && tokenBudget.priorSpent >= tokenBudget.tokenShare) {
+			const reason = `dispatch: admission denied: collective envelope token share already exhausted (${tokenBudget.priorSpent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`;
+			recordEnvelopeStop(seat, "tokens", reason);
+			throw new Error(reason);
 		}
 		if (collectiveLimits.deadlineAt !== undefined) {
 			if (collectiveLimits.deadlineAt <= now()) {

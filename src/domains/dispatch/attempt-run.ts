@@ -7,6 +7,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
+import { collectiveMemberTokenBudget } from "./attempt-admit.js";
 import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -342,27 +343,23 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	};
 
 	const envelopeSeat = attempt.ledgerSeat;
-	const collectiveLimits =
-		envelopeSeat === null ? undefined : envelopeSeat.ledger.collective(envelopeSeat.ref.collective)?.policy.limits;
-	const tokenLimit = collectiveLimits?.tokens;
-	// Equal fixed share per collective member at admission; a member past its share gets a host stop and aborts.
-	const tokenShare =
-		tokenLimit !== undefined && collectiveLimits !== undefined
-			? Math.max(1, Math.floor(tokenLimit / Math.max(1, collectiveLimits.workers)))
-			: null;
+	const collectiveView = envelopeSeat === null ? undefined : envelopeSeat.ledger.collective(envelopeSeat.ref.collective);
+	// Equal fixed share per collective member at admission, carrying prior retry spend forward.
+	const tokenBudget =
+		envelopeSeat === null ? null : collectiveMemberTokenBudget(rt, collectiveView, envelopeSeat.member, envelope.id);
 	let envelopeTokenStopped = false;
 	const enforceEnvelopeTokenShare = (): void => {
-		if (envelopeTokenStopped || tokenShare === null || tokenLimit === undefined || envelopeSeat === null) return;
+		if (envelopeTokenStopped || tokenBudget === null || envelopeSeat === null) return;
 		if (activeRun.aborted || activeRun.stallKilled || activeRun.sealing === true || activeRun.awaitingOperator === true)
 			return;
 		const usage = tokenMeter.usage?.sums.usage;
 		if (usage === undefined) return;
-		const spent = factKnownValue(usage.input) + factKnownValue(usage.output);
-		if (spent < tokenShare) return;
+		const spent = tokenBudget.priorSpent + factKnownValue(usage.input) + factKnownValue(usage.output);
+		if (spent < tokenBudget.tokenShare) return;
 		// Wait until activateRun registers this run; startAttemptSettlement re-checks right after activation.
 		if (rt.control.currentAssignmentRun(envelope.id) === null) return;
 		envelopeTokenStopped = true;
-		const reason = `collective envelope token share exceeded (${spent}/${tokenShare} tokens; collective limit ${tokenLimit})`;
+		const reason = `collective envelope token share exceeded (${spent}/${tokenBudget.tokenShare} tokens; collective limit ${tokenBudget.tokenLimit})`;
 		recordEnvelopeStop(envelopeSeat, "tokens", reason);
 		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
 	};
