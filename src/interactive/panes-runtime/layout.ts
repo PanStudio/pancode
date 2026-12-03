@@ -241,35 +241,31 @@ function exitedCommandGone(
 	return { status: "gone", target: name, ...(exit !== undefined ? { exit } : {}) };
 }
 
-type CommandPaneTargetResolution =
-	| { status: "ready"; pane: MuxPaneRecord; name: string }
-	| { status: "unavailable" | "refused"; reason: string }
-	| { status: "not-found"; target: string }
-	| { status: "gone"; target: string; exit?: PanesCommandExitSummary };
-
-function resolveCommandPaneTarget(
-	ctx: PanesLayoutOperationsContext,
-	target: string,
-	mode: "wait" | "read",
-): CommandPaneTargetResolution {
-	if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
+function resolveCommandPaneTarget(ctx: PanesLayoutOperationsContext, target: string, mode: "wait" | "read") {
+	if (!ctx.mux.available()) return { status: "unavailable" as const, reason: ctx.unavailableReason() };
 	const trimmed = target.trim();
 	const pane = matchExactPane(ctx.mux.list(), target);
 	if (!pane) {
 		return (
-			lookupExitedCommandGone(ctx.mux, trimmed, ctx.getExitedCommandSummary) ?? { status: "not-found", target: trimmed }
+			lookupExitedCommandGone(ctx.mux, trimmed, ctx.getExitedCommandSummary) ?? {
+				status: "not-found" as const,
+				target: trimmed,
+			}
 		);
 	}
 	const kind = paneRecordKind(pane);
 	if (mode === "read" && (kind === "peer" || pane.label.endsWith(PANE_HANDOFF_LABEL_SUFFIX))) {
-		return { status: "not-found", target: trimmed };
+		return { status: "not-found" as const, target: trimmed };
 	}
 	const name = paneDisplayName(pane);
 	if (kind !== "command") {
 		const verb = mode === "wait" ? "output wait" : "read";
-		return { status: "refused", reason: `pane '${name}' is a ${kind} pane; ${verb} applies only to command panes` };
+		return {
+			status: "refused" as const,
+			reason: `pane '${name}' is a ${kind} pane; ${verb} applies only to command panes`,
+		};
 	}
-	return { status: "ready", pane, name };
+	return { status: "ready" as const, pane, name };
 }
 
 async function waitPaneOutput(
@@ -286,28 +282,19 @@ async function waitPaneOutput(
 	const resolved = resolveCommandPaneTarget(ctx, request.target, "wait");
 	if (resolved.status !== "ready") return resolved;
 	const { pane, name } = resolved;
-	const timeoutMs = clampInt(request.timeoutMs, DEFAULT_OUTPUT_WAIT_MS, MIN_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS);
-	const lines = clampInt(request.lines, DEFAULT_OUTPUT_WAIT_LINES, 1, MAX_OUTPUT_WAIT_LINES);
 	const outcome = await ctx.mux.waitForPaneOutput(pane.ref.paneId, {
 		match: pattern,
 		...(hasRegex ? { regex: true } : {}),
-		lines,
-		timeoutMs,
+		lines: clampInt(request.lines, DEFAULT_OUTPUT_WAIT_LINES, 1, MAX_OUTPUT_WAIT_LINES),
+		timeoutMs: clampInt(request.timeoutMs, DEFAULT_OUTPUT_WAIT_MS, MIN_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS),
 		...(request.signal !== undefined ? { signal: request.signal } : {}),
 	});
 	switch (outcome.status) {
 		case "matched":
-			return {
-				status: "matched",
-				name,
-				matchedLine: outcome.matchedLine,
-				text: outcome.text,
-				truncated: outcome.truncated,
-			};
+			return { ...outcome, name };
 		case "timed-out":
-			return { status: "timed-out", name };
 		case "cancelled":
-			return { status: "cancelled", name };
+			return { status: outcome.status, name };
 		case "gone":
 			return exitedCommandGone(name, ctx.getExitedCommandSummary);
 		case "invalid-pattern":
@@ -324,10 +311,9 @@ async function readCommandPane(
 ): Promise<PanesCommandReadResult> {
 	const resolved = resolveCommandPaneTarget(ctx, target, "read");
 	if (resolved.status !== "ready") return resolved;
-	const clampedLines = clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES);
-	const read = await ctx.mux.readPane(resolved.pane.ref.paneId, clampedLines);
+	const read = await ctx.mux.readPane(resolved.pane.ref.paneId, clampInt(lines, DEFAULT_READ_LINES, 1, MAX_READ_LINES));
 	if (read === null) return { status: "unavailable", reason: `could not read pane '${resolved.name}'` };
-	return { status: "read", name: resolved.name, text: read.text, truncated: read.truncated };
+	return { status: "read", name: resolved.name, ...read };
 }
 
 async function buildPanesInventory(ctx: PanesLayoutOperationsContext): Promise<PanesFullInventory> {

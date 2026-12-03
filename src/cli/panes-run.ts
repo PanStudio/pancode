@@ -14,6 +14,7 @@ import {
 	EXTENSION_RUN_DEPTH_ENV,
 	parseExtensionRunDepth,
 } from "../core/tool-env-controls.js";
+import { isRecord } from "../core/type-guards.js";
 import { createMuxClient } from "../domains/panes/index.js";
 import { PANE_RUN_SPEC_UUID_RE, paneRunSpecsDir } from "../domains/panes/viewer-command.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -89,11 +90,10 @@ function parseRunnerArgs(argv: ReadonlyArray<string>): ParsedRunnerArgs | string
 }
 
 function parseResourceLimits(raw: unknown): ResourceLimits | null {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-	const record = raw as Record<string, unknown>;
+	if (!isRecord(raw)) return null;
 	const limits: ResourceLimits = {};
 	for (const key of ["memoryMiB", "tasks", "cpuPercent"] as const) {
-		const value = record[key];
+		const value = raw[key];
 		if (value === undefined) continue;
 		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
 		limits[key] = value;
@@ -102,7 +102,7 @@ function parseResourceLimits(raw: unknown): ResourceLimits | null {
 }
 
 function parseControlEnv(raw: unknown): Record<string, string> | null {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+	if (!isRecord(raw)) return null;
 	const out: Record<string, string> = {};
 	for (const [key, value] of Object.entries(raw)) {
 		if (!CONTROL_ENV_KEYS.has(key) || typeof value !== "string" || value.length === 0) return null;
@@ -192,23 +192,20 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 	} catch (error) {
 		return fail(`invalid spec JSON (${error instanceof Error ? error.message : String(error)})`);
 	}
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		return fail("spec must be a JSON object");
-	}
-	const record = parsed as Record<string, unknown>;
+	if (!isRecord(parsed)) return fail("spec must be a JSON object");
 	if (
-		typeof record.command !== "string" ||
-		record.command.length === 0 ||
-		typeof record.cwd !== "string" ||
-		record.cwd.length === 0
+		typeof parsed.command !== "string" ||
+		parsed.command.length === 0 ||
+		typeof parsed.cwd !== "string" ||
+		parsed.cwd.length === 0
 	) {
 		return fail("spec requires non-empty string command and cwd");
 	}
-	const shellSandbox = deserializeMainSandboxPolicy(record.shellSandbox);
+	const shellSandbox = deserializeMainSandboxPolicy(parsed.shellSandbox);
 	if (shellSandbox === null) return fail("spec requires a valid shellSandbox");
-	const resourceLimits = record.resourceLimits === undefined ? undefined : parseResourceLimits(record.resourceLimits);
+	const resourceLimits = parsed.resourceLimits === undefined ? undefined : parseResourceLimits(parsed.resourceLimits);
 	if (resourceLimits === null) return fail("invalid resourceLimits in spec");
-	const controlEnv = record.controlEnv === undefined ? undefined : parseControlEnv(record.controlEnv);
+	const controlEnv = parsed.controlEnv === undefined ? undefined : parseControlEnv(parsed.controlEnv);
 	if (controlEnv === null) return fail("invalid controlEnv in spec");
 
 	if (controlEnv !== undefined) applyInheritedToolControlEnv(controlEnv);
@@ -221,8 +218,8 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 	process.on("SIGHUP", onSighup);
 	try {
 		if (process.stdout.isTTY) process.stdout.write("\u001b[2J\u001b[3J\u001b[H");
-		const result = await runBashCommand(record.command, {
-			cwd: record.cwd,
+		const result = await runBashCommand(parsed.command, {
+			cwd: parsed.cwd,
 			stdio: "inherit",
 			shellSandbox,
 			...(resourceLimits !== undefined ? { resourceLimits } : {}),
@@ -236,8 +233,7 @@ export async function runPaneCommandRunner(argv: ReadonlyArray<string>): Promise
 		const rawTail = await readOwnPaneTail();
 		const rawDetail = result.stderr.trim() || result.resourceNote?.trim() || undefined;
 		if (rawDetail !== undefined) process.stderr.write(`${rawDetail}\n`);
-		const notes: string[] = [];
-		if (rawDetail !== undefined) notes.push(rawDetail);
+		const notes: string[] = rawDetail !== undefined ? [rawDetail] : [];
 		if (
 			result.sandbox?.confinement === "sandboxed" &&
 			exitCode !== 0 &&

@@ -22,6 +22,7 @@ import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.j
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { telemetryContext } from "../../core/telemetry/hub.js";
 import { captureToolControlEnv } from "../../core/tool-env-controls.js";
+import { isRecord } from "../../core/type-guards.js";
 import { type PancodeDirs, resolvePancodeDirs } from "../../core/xdg.js";
 import type {
 	MuxContract,
@@ -60,16 +61,14 @@ interface PendingLaunchRecord {
 function parsePaneCommandRecord(
 	raw: unknown,
 ): { summary: PanesCommandExitSummary; sandbox: SandboxLaunchRecord | null } | null {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-	const rec = raw as Record<string, unknown>;
-	if (typeof rec.outcome !== "string") return null;
+	if (!isRecord(raw) || typeof raw.outcome !== "string") return null;
 	const summary: PanesCommandExitSummary = {
-		outcome: rec.outcome as PanesCommandExitSummary["outcome"],
-		exitCode: typeof rec.exitCode === "number" ? rec.exitCode : null,
-		...(typeof rec.detail === "string" ? { detail: rec.detail } : {}),
-		...(typeof rec.tail === "string" ? { tail: rec.tail } : {}),
+		outcome: raw.outcome as PanesCommandExitSummary["outcome"],
+		exitCode: typeof raw.exitCode === "number" ? raw.exitCode : null,
+		...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
+		...(typeof raw.tail === "string" ? { tail: raw.tail } : {}),
 	};
-	return { summary, sandbox: parseSandboxLaunchRecord(rec.sandbox) };
+	return { summary, sandbox: parseSandboxLaunchRecord(raw.sandbox) };
 }
 
 export function createCommandPaneOp(ctx: CommandPaneOpContext) {
