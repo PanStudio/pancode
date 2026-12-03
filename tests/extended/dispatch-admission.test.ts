@@ -1074,6 +1074,25 @@ describe("dispatch admission boundary", () => {
 			match(roReadonly.result.message, /fixture: launcher reached/u);
 			strictEqual(launched.length, 1);
 			strictEqual(launched[0]?.turnConstraints?.readOnly, true);
+
+			// Under --allow-tools, worktree-isolated playbooks follow the same delegated-write gate as compete (231).
+			scope = "worktree";
+			launched.length = 0;
+			const noWrite = await registry.invoke(
+				{ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } } } },
+				{ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["read"] } },
+			);
+			ok(noWrite.kind === "ok" && noWrite.result.kind === "error", JSON.stringify(noWrite));
+			match(noWrite.result.message, /--delegate-tools including write, or --allow-tools/u);
+			strictEqual(launched.length, 0);
+
+			const withWrite = await registry.invoke(
+				{ tool: "dispatch", args: { playbook: { name: "survey", vars: { task: "the parser" } } } },
+				{ turnConstraints: { allowedTools: ["dispatch", "finish"], delegatedTools: ["write"] } },
+			);
+			ok(withWrite.kind === "ok" && withWrite.result.kind === "error", JSON.stringify(withWrite));
+			match(withWrite.result.message, /fixture: launcher reached/u);
+			strictEqual(launched.length, 1);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			await bundle.extension.stop?.();
