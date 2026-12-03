@@ -170,9 +170,9 @@ function formatScoreboard(
 	restoredClosure?: RestoredScorerClosureSummary,
 ): string {
 	const closureLine =
-		restoredClosure !== undefined && restoredClosure.count > 0
+		restoredClosure !== undefined && (restoredClosure.count > 0 || restoredClosure.truncated)
 			? [
-					`  base tooling restored: ${restoredClosure.count} path(s) (${restoredClosure.sample.join(", ")}${restoredClosure.count > restoredClosure.sample.length ? `, +${restoredClosure.count - restoredClosure.sample.length} more` : ""})`,
+					`  base tooling restored: ${restoredClosure.count} path(s) (${restoredClosure.sample.join(", ")}${restoredClosure.count > restoredClosure.sample.length ? `, +${restoredClosure.count - restoredClosure.sample.length} more` : ""})${restoredClosure.truncated ? "; truncated" : ""}`,
 				]
 			: [];
 	return [

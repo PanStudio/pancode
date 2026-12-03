@@ -30,6 +30,7 @@ export interface MeasureDeclaredCheckOptions {
 export interface RestoredScorerClosureSummary {
 	count: number;
 	sample: string[];
+	truncated?: true;
 }
 
 export type MeasureDeclaredCheckOutcome =

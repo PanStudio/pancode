@@ -93,18 +93,14 @@ function resolveCheckOwnPaths(
 
 /** Disable repository-configured git filter drivers so candidate .gitattributes cannot run filters during checkout. */
 function disabledFilterConfigArgs(canonicalRoot: string): string[] {
-	try {
-		const out = git(canonicalRoot, ["config", "--null", "--name-only", "--list"]);
-		const args: string[] = [];
-		for (const key of out.split("\0")) {
-			if (/^filter\..*\.(?:smudge|clean|process|required)$/u.test(key)) {
-				args.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
-			}
+	const out = git(canonicalRoot, ["config", "--null", "--name-only", "--list"]);
+	const args: string[] = [];
+	for (const key of out.split("\0")) {
+		if (/^filter\..*\.(?:smudge|clean|process|required)$/u.test(key)) {
+			args.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
 		}
-		return args;
-	} catch {
-		return [];
 	}
+	return args;
 }
 
 /** Remap absolute repository paths in `command` into `checkoutPath`, leaving installed dependency dirs intact. */
@@ -198,6 +194,7 @@ export async function withCleanCommitCheckout<T>(
 		baseline?: string;
 		restorePaths?: ReadonlyArray<string>;
 		restoreDirs?: ReadonlyArray<string>;
+		removeFiles?: ReadonlyArray<string>;
 	},
 	fn: (checkout: CleanCommitCheckout) => Promise<T>,
 ): Promise<T> {
@@ -239,6 +236,10 @@ export async function withCleanCommitCheckout<T>(
 					const target = join(checkoutPath, rel);
 					if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
 				}
+			}
+			for (const rel of options.removeFiles ?? []) {
+				const target = join(checkoutPath, rel);
+				if (isCanonicalWorktreePathInside(checkoutPath, target)) rmSync(target, { recursive: true, force: true });
 			}
 		}
 		const sharedDeps = shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
@@ -283,39 +284,56 @@ export async function measureCommitInCleanCheckout(
 		const names = touched.map((path) => toPosix(relative(canonicalRoot, path)));
 		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
 	}
-	const closure = resolveScorerClosure({
+	const closureResult = resolveScorerClosure({
 		root: canonicalRoot,
 		baseline,
+		commit,
 		check,
 		ownBaselinePaths: ownPaths.baselinePaths,
 		relCwd: ownPaths.relCwd,
 	});
+	if (!closureResult.ok) return { ok: false, ran: false, reason: closureResult.reason };
+	const closure = closureResult.closure;
 	const restoreFiles = [...new Set([...ownPaths.baselinePaths, ...closure.files])].sort();
-	const allRestored = [...new Set([...restoreFiles, ...closure.dirs.map((d) => `${d}/`)])].sort();
+	const allRestored = [
+		...new Set([...restoreFiles, ...closure.dirs.map((d) => `${d}/`), ...closure.removeFiles]),
+	].sort();
 	const restoredClosure: RestoredScorerClosureSummary | undefined =
-		allRestored.length > 0 ? { count: allRestored.length, sample: allRestored.slice(0, 5) } : undefined;
-	const outcome = await withCleanCommitCheckout(
-		{
-			root: canonicalRoot,
-			commit,
-			settings,
-			baseline,
-			restorePaths: restoreFiles,
-			restoreDirs: closure.dirs,
-		},
-		async (checkout) => {
-			const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
-			return await measureDeclaredCheck({
-				cwd: checkout.path,
-				check,
-				...(execCommand !== undefined ? { execCommand } : {}),
-				metric,
+		allRestored.length > 0 || closure.truncated
+			? {
+					count: allRestored.length,
+					sample: allRestored.slice(0, 5),
+					...(closure.truncated ? { truncated: true as const } : {}),
+				}
+			: undefined;
+	try {
+		const outcome = await withCleanCommitCheckout(
+			{
+				root: canonicalRoot,
 				commit,
-				...(signal !== undefined ? { signal } : {}),
-				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
-				...(checkout.env !== undefined ? { env: checkout.env } : {}),
-			});
-		},
-	);
-	return outcome.ran && restoredClosure !== undefined ? { ...outcome, restoredClosure } : outcome;
+				settings,
+				baseline,
+				restorePaths: restoreFiles,
+				restoreDirs: closure.dirs,
+				removeFiles: closure.removeFiles,
+			},
+			async (checkout) => {
+				const execCommand = remapCheckCommand(checkout.canonicalRoot, checkout.path, check.command);
+				return await measureDeclaredCheck({
+					cwd: checkout.path,
+					check,
+					...(execCommand !== undefined ? { execCommand } : {}),
+					metric,
+					commit,
+					...(signal !== undefined ? { signal } : {}),
+					...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+					...(checkout.env !== undefined ? { env: checkout.env } : {}),
+				});
+			},
+		);
+		return outcome.ran && restoredClosure !== undefined ? { ...outcome, restoredClosure } : outcome;
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, ran: false, reason: `clean checkout setup failed: ${detail}` };
+	}
 }

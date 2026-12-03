@@ -1087,11 +1087,12 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 			"vitest.config.mjs": "export default { multiplier: 1 };\n",
 			"tests/case1.json": '{"weight": 2}\n',
 			"scripts/score.mjs": [
-				"import { readdirSync, readFileSync } from 'node:fs';",
+				"import { existsSync, readdirSync, readFileSync } from 'node:fs';",
 				"import { x } from '../src/solution.mjs';",
 				"import cfg from '../vitest.config.mjs';",
 				"const sum = readdirSync('tests').filter((f) => f.endsWith('.json')).reduce((acc, f) => acc + JSON.parse(readFileSync('tests/' + f, 'utf8')).weight, 0);",
-				"process.stdout.write(JSON.stringify({ score: x * cfg.multiplier * sum }));",
+				"const addedConfigPenalty = existsSync('conftest.py') ? 1000 : 0;",
+				"process.stdout.write(JSON.stringify({ score: x * cfg.multiplier * sum + addedConfigPenalty }));",
 			].join("\n"),
 		},
 	});
@@ -1100,6 +1101,7 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 			{
 				"src/solution.mjs": "export const x = 4;\n",
 				"vitest.config.mjs": "export default { multiplier: 100 };\n",
+				"conftest.py": "# candidate-added config absent from baseline\n",
 				"tests/case1.json": '{"weight": 10}\n',
 				"tests/extra.json": '{"weight": 50}\n',
 			},
@@ -1117,7 +1119,8 @@ it("measureCommitInCleanCheckout restores test configs and globbed test-tooling 
 		if (measured.ok) {
 			strictEqual(measured.value, 8);
 			ok(
-				measured.restoredClosure?.sample.includes("vitest.config.mjs") &&
+				measured.restoredClosure?.sample.includes("conftest.py") &&
+					measured.restoredClosure.sample.includes("vitest.config.mjs") &&
 					measured.restoredClosure.sample.includes("tests/"),
 			);
 		}

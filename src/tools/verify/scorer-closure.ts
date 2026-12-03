@@ -5,7 +5,16 @@
  *
  * Resolves the scorer's supporting files from the baseline commit alone (package.json when a check runs a package
  * script, standard test/build configs, test-tooling directories, and bounded transitive static imports of tooling
- * files) so `measureCommitInCleanCheckout` restores them from `baseline` while leaving candidate solution files intact.
+ * files) and identifies candidate-added configs to strip so `measureCommitInCleanCheckout` restores the baseline
+ * tooling while leaving candidate solution files intact.
+ *
+ * Known limits:
+ * - Python startup hooks such as `sitecustomize.py`, `usercustomize.py`, or `.pth` files placed on Python import
+ *   paths are not modeled outside `SCORER_CONFIG_PATTERNS` / restored tooling directories.
+ * - Dynamic or computed non-literal imports (`import(expr)`, `require(expr)`, `importlib.import_module`) cannot be
+ *   discovered statically from baseline source.
+ * - Globs into arbitrary non-tooling directories not named by the check or its `package.json` script, and scorer
+ *   helpers placed under ordinary source directories (`src/`, `lib/`, `app/`, `pkg/`, `packages/`), stay uncovered.
  */
 import { posix } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -57,6 +66,10 @@ export interface ScorerClosure {
 	files: string[];
 	/** Baseline tooling directories to restore (and strip candidate-added files from). */
 	dirs: string[];
+	/** Candidate-added config or package.json files absent from baseline that must be stripped. */
+	removeFiles: string[];
+	/** True when `MAX_CLOSURE_FILES` or `MAX_CLOSURE_DEPTH` cut the transitive import walk short. */
+	truncated: boolean;
 }
 
 function normalizePosix(rel: string): string | null {
@@ -81,45 +94,37 @@ function isPythonPath(rel: string): boolean {
 }
 
 function listTreeEntries(root: string, ref: string, dir: string): Array<{ type: string; path: string }> {
-	try {
-		const target = dir.length > 0 ? `${ref}:${dir}` : ref;
-		const out = git(root, ["ls-tree", "-z", target]);
-		const entries: Array<{ type: string; path: string }> = [];
-		for (const row of out.split("\0")) {
-			if (row.length === 0) continue;
-			const tab = row.indexOf("\t");
-			if (tab < 0) continue;
-			const meta = row.slice(0, tab).split(" ");
-			const type = meta[1] ?? "";
-			const name = row.slice(tab + 1);
-			const full = dir.length > 0 ? `${dir}/${name}` : name;
-			entries.push({ type, path: full });
-		}
-		return entries;
-	} catch {
-		return [];
+	const target = dir.length > 0 ? `${ref}:${dir}` : ref;
+	const out = git(root, ["ls-tree", "-z", target]);
+	const entries: Array<{ type: string; path: string }> = [];
+	for (const row of out.split("\0")) {
+		if (row.length === 0) continue;
+		const tab = row.indexOf("\t");
+		if (tab < 0) continue;
+		const meta = row.slice(0, tab).split(" ");
+		const type = meta[1] ?? "";
+		const name = row.slice(tab + 1);
+		const full = dir.length > 0 ? `${dir}/${name}` : name;
+		entries.push({ type, path: full });
 	}
+	return entries;
 }
 
 function existingBaselinePaths(root: string, ref: string, candidates: ReadonlyArray<string>): Set<string> {
 	if (candidates.length === 0) return new Set();
-	try {
-		const out = git(root, ["--literal-pathspecs", "ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
-		return new Set(out.split("\0").filter((entry) => entry.length > 0));
-	} catch {
-		return new Set();
-	}
+	const out = git(root, ["--literal-pathspecs", "ls-tree", "-r", "-t", "--name-only", "-z", ref, "--", ...candidates]);
+	return new Set(out.split("\0").filter((entry) => entry.length > 0));
 }
 
 function readBaselineText(root: string, ref: string, rel: string): string | null {
-	try {
-		const sizeText = git(root, ["cat-file", "-s", `${ref}:${rel}`]);
-		const size = Number.parseInt(sizeText, 10);
-		if (!Number.isFinite(size) || size <= 0 || size > MAX_SOURCE_BYTES) return null;
-		return git(root, ["cat-file", "-p", `${ref}:${rel}`]);
-	} catch {
-		return null;
+	const sizeText = git(root, ["cat-file", "-s", `${ref}:${rel}`]);
+	const size = Number.parseInt(sizeText, 10);
+	if (!Number.isFinite(size) || size < 0) {
+		throw new Error(`unexpected git cat-file size '${sizeText}' for ${rel}`);
 	}
+	// Empty files and files over MAX_SOURCE_BYTES are skipped quietly without failing the measurement.
+	if (size === 0 || size > MAX_SOURCE_BYTES) return null;
+	return git(root, ["cat-file", "-p", `${ref}:${rel}`]);
 }
 
 /** Detect the package script name when `command` invokes npm/pnpm/yarn/bun run/test or `node --run`. */
@@ -287,113 +292,142 @@ function toolingDirForSeed(rel: string): string | null {
 
 /**
  * Resolve the baseline scorer closure for `check`: package.json & script targets, standard test configs,
- * test-tooling directories, and bounded transitive static imports of tooling files read at `baseline`.
+ * test-tooling directories, bounded transitive static imports of tooling files read at `baseline`, and
+ * candidate-added configs in root or `check.cwd` that must be stripped. Fails closed on any Git error.
  */
 export function resolveScorerClosure(options: {
 	root: string;
 	baseline: string;
+	commit: string;
 	check: DeclaredCheck;
 	ownBaselinePaths: ReadonlyArray<string>;
 	relCwd: string;
-}): ScorerClosure {
-	const { root, baseline, check, ownBaselinePaths, relCwd } = options;
-	const closureFiles = new Set<string>();
-	const closureDirs = new Set<string>();
-	const seedFiles = new Set<string>();
-	const seedDirs = new Set<string>();
+}): { ok: true; closure: ScorerClosure } | { ok: false; reason: string } {
+	const { root, baseline, commit, check, ownBaselinePaths, relCwd } = options;
+	try {
+		const closureFiles = new Set<string>();
+		const closureDirs = new Set<string>();
+		const removeFiles = new Set<string>();
+		const seedFiles = new Set<string>();
+		const seedDirs = new Set<string>();
 
-	const addSeed = (rel: string, includeAsFile: boolean): void => {
-		if (includeAsFile) closureFiles.add(rel);
-		if (isJsPath(rel) || isPythonPath(rel)) seedFiles.add(rel);
-		const dir = posix.dirname(rel);
-		if (dir !== ".") seedDirs.add(dir);
-		const toolingDir = toolingDirForSeed(rel);
-		if (toolingDir !== null) closureDirs.add(toolingDir);
-	};
+		const addSeed = (rel: string, includeAsFile: boolean): void => {
+			if (includeAsFile) closureFiles.add(rel);
+			if (isJsPath(rel) || isPythonPath(rel)) seedFiles.add(rel);
+			const dir = posix.dirname(rel);
+			if (dir !== ".") seedDirs.add(dir);
+			const toolingDir = toolingDirForSeed(rel);
+			if (toolingDir !== null) closureDirs.add(toolingDir);
+		};
 
-	for (const rel of ownBaselinePaths) addSeed(rel, false);
+		for (const rel of ownBaselinePaths) addSeed(rel, false);
 
-	// 1. Standard test configs and test-tooling dirs at repo root and check cwd.
-	const scanDirs = relCwd.length > 0 ? ["", relCwd] : [""];
-	for (const dir of scanDirs) {
-		for (const entry of listTreeEntries(root, baseline, dir)) {
-			const base = posix.basename(entry.path);
-			if (entry.type === "blob" && isConfigFile(entry.path)) {
-				addSeed(entry.path, true);
-			} else if (entry.type === "tree" && TEST_TOOLING_DIRS.has(base)) {
-				closureDirs.add(entry.path);
+		const scriptName = detectPackageScriptName(check.command);
+
+		// 1. Standard test configs and test-tooling dirs at repo root and check cwd, plus candidate-added configs to strip.
+		const scanDirs = relCwd.length > 0 ? ["", relCwd] : [""];
+		const relCwdInBaseline = relCwd.length === 0 || existingBaselinePaths(root, baseline, [relCwd]).has(relCwd);
+		for (const dir of scanDirs) {
+			const baselineEntries = dir.length === 0 || relCwdInBaseline ? listTreeEntries(root, baseline, dir) : [];
+			const baselineBlobs = new Set<string>();
+			for (const entry of baselineEntries) {
+				const base = posix.basename(entry.path);
+				if (entry.type === "blob") {
+					baselineBlobs.add(entry.path);
+					if (isConfigFile(entry.path)) addSeed(entry.path, true);
+				} else if (entry.type === "tree" && TEST_TOOLING_DIRS.has(base)) {
+					closureDirs.add(entry.path);
+				}
+			}
+			for (const entry of listTreeEntries(root, commit, dir)) {
+				if (entry.type !== "blob" || baselineBlobs.has(entry.path)) continue;
+				if (isConfigFile(entry.path) || (scriptName !== null && posix.basename(entry.path) === "package.json")) {
+					removeFiles.add(entry.path);
+				}
 			}
 		}
-	}
 
-	// 2. Package scripts: restore root and check.cwd package.json and seed paths named in the baseline script body.
-	const scriptName = detectPackageScriptName(check.command);
-	if (scriptName !== null) {
-		const pkgCandidates = relCwd.length > 0 ? ["package.json", `${relCwd}/package.json`] : ["package.json"];
-		const existingPkgs = existingBaselinePaths(root, baseline, pkgCandidates);
-		for (const pkg of existingPkgs) closureFiles.add(pkg);
-		const primaryPkg =
-			relCwd.length > 0 && existingPkgs.has(`${relCwd}/package.json`)
-				? `${relCwd}/package.json`
-				: existingPkgs.has("package.json")
-					? "package.json"
-					: null;
-		if (primaryPkg !== null) {
-			const raw = readBaselineText(root, baseline, primaryPkg);
-			if (raw !== null) {
-				try {
-					const parsed = JSON.parse(raw) as { scripts?: Record<string, unknown> };
-					const body = parsed.scripts?.[scriptName];
-					if (typeof body === "string" && body.length > 0) {
-						const pkgDir = posix.dirname(primaryPkg);
-						const candidates = scriptBodyCandidates(body, pkgDir === "." ? "" : pkgDir);
-						for (const found of existingBaselinePaths(root, baseline, candidates)) {
-							addSeed(found, true);
+		// 2. Package scripts: restore root and check.cwd package.json and seed paths named in the baseline script body.
+		if (scriptName !== null) {
+			const pkgCandidates = relCwd.length > 0 ? ["package.json", `${relCwd}/package.json`] : ["package.json"];
+			const existingPkgs = existingBaselinePaths(root, baseline, pkgCandidates);
+			for (const pkg of existingPkgs) closureFiles.add(pkg);
+			const primaryPkg =
+				relCwd.length > 0 && existingPkgs.has(`${relCwd}/package.json`)
+					? `${relCwd}/package.json`
+					: existingPkgs.has("package.json")
+						? "package.json"
+						: null;
+			if (primaryPkg !== null) {
+				const raw = readBaselineText(root, baseline, primaryPkg);
+				if (raw !== null) {
+					try {
+						const parsed = JSON.parse(raw) as { scripts?: Record<string, unknown> };
+						const body = parsed.scripts?.[scriptName];
+						if (typeof body === "string" && body.length > 0) {
+							const pkgDir = posix.dirname(primaryPkg);
+							const candidates = scriptBodyCandidates(body, pkgDir === "." ? "" : pkgDir);
+							for (const found of existingBaselinePaths(root, baseline, candidates)) {
+								addSeed(found, true);
+							}
 						}
+					} catch {
+						// Malformed package.json at baseline: still restored whole, just yields no extra script seeds.
 					}
-				} catch {
-					// Malformed package.json at baseline: still restored whole, just yields no extra script seeds.
 				}
 			}
 		}
-	}
 
-	// 3. Bounded transitive static import walk at baseline, stopping at ordinary solution files.
-	const visited = new Set<string>(seedFiles);
-	let frontier = [...seedFiles];
-	for (
-		let depth = 0;
-		depth < MAX_CLOSURE_DEPTH && frontier.length > 0 && closureFiles.size < MAX_CLOSURE_FILES;
-		depth += 1
-	) {
-		const nextCandidates = new Set<string>();
-		for (const file of frontier) {
-			const source = readBaselineText(root, baseline, file);
-			if (source === null) continue;
-			if (isJsPath(file)) {
-				for (const spec of jsImportSpecifiers(source)) {
-					for (const candidate of jsCandidatePaths(file, spec)) nextCandidates.add(candidate);
+		// 3. Bounded transitive static import walk at baseline, stopping at ordinary solution files.
+		const visited = new Set<string>(seedFiles);
+		let frontier = [...seedFiles];
+		let truncated = false;
+		for (let depth = 0; depth < MAX_CLOSURE_DEPTH && frontier.length > 0; depth += 1) {
+			if (closureFiles.size >= MAX_CLOSURE_FILES) {
+				truncated = true;
+				break;
+			}
+			const nextCandidates = new Set<string>();
+			for (const file of frontier) {
+				const source = readBaselineText(root, baseline, file);
+				if (source === null) continue;
+				if (isJsPath(file)) {
+					for (const spec of jsImportSpecifiers(source)) {
+						for (const candidate of jsCandidatePaths(file, spec)) nextCandidates.add(candidate);
+					}
+				} else if (isPythonPath(file)) {
+					for (const candidate of pythonCandidatePaths(file, relCwd, source)) nextCandidates.add(candidate);
 				}
-			} else if (isPythonPath(file)) {
-				for (const candidate of pythonCandidatePaths(file, relCwd, source)) nextCandidates.add(candidate);
 			}
-		}
-		const resolved = existingBaselinePaths(root, baseline, [...nextCandidates]);
-		const nextFrontier: string[] = [];
-		for (const target of [...resolved].sort()) {
-			if (closureFiles.size >= MAX_CLOSURE_FILES) break;
-			if (!isScorerToolingPath(target, relCwd, seedDirs)) continue;
-			closureFiles.add(target);
-			if (!visited.has(target) && (isJsPath(target) || isPythonPath(target))) {
-				visited.add(target);
-				nextFrontier.push(target);
+			const resolved = existingBaselinePaths(root, baseline, [...nextCandidates]);
+			const nextFrontier: string[] = [];
+			for (const target of [...resolved].sort()) {
+				if (!isScorerToolingPath(target, relCwd, seedDirs)) continue;
+				if (!closureFiles.has(target) && closureFiles.size >= MAX_CLOSURE_FILES) {
+					truncated = true;
+					break;
+				}
+				closureFiles.add(target);
+				if (!visited.has(target) && (isJsPath(target) || isPythonPath(target))) {
+					visited.add(target);
+					nextFrontier.push(target);
+				}
 			}
+			frontier = nextFrontier;
 		}
-		frontier = nextFrontier;
-	}
+		if (frontier.length > 0) truncated = true;
 
-	return {
-		files: [...closureFiles].sort(),
-		dirs: [...closureDirs].sort(),
-	};
+		return {
+			ok: true,
+			closure: {
+				files: [...closureFiles].sort(),
+				dirs: [...closureDirs].sort(),
+				removeFiles: [...removeFiles].sort(),
+				truncated,
+			},
+		};
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { ok: false, reason: `could not resolve baseline scorer closure: ${detail}` };
+	}
 }
