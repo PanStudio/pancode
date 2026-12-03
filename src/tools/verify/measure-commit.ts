@@ -10,10 +10,20 @@
  * - A root helper or a stdlib-shadowing module (e.g. a root `json.py` under `python -m`) cannot be told apart from
  *   solution code by a path predicate; compete's `write_roots` rule-out (`dispatch-compete.ts:706-711`) is the real
  *   guard whenever write roots are declared.
+ * - Build/dependency manifests (`setup.py`, `Cargo.toml`, `go.mod`) are intentionally left as solution because
+ *   legitimate commits may update dependencies or package metadata (pure task runners like `Makefile`, `Rakefile`, and
+ *   `justfile` are restored).
+ * - `spec/` is treated as a test directory only at the repo root or a baseline package root (`package.json`,
+ *   `pyproject.toml`, or `setup.cfg`); `spec/` nested under source directories (e.g. `src/spec/parser.ts`) stays
+ *   solution.
+ * - `*.setup.*` is treated as tooling at the repo root, baseline package roots, and test directories so product files
+ *   like `src/server.setup.ts` stay solution.
+ * - Python `test*.py` matches unittest's default discovery pattern, trading off restoring non-test helpers named
+ *   `test*.py` (e.g. `src/testing.py`, `src/test_utils.py`).
  */
 import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
@@ -55,11 +65,10 @@ const SCORER_TOOLING_DIRS = new Set([
 	"cypress",
 ]);
 
-/** Non-dotfile tooling/config filenames restored from baseline (all dotfiles are matched by leading `.`). */
+/** Non-dotfile tooling/config filenames restored from baseline (all dot-prefixed segments match separately). */
 const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 	/^(?:vite|vitest|jest|webpack|rollup|babel|eslint|prettier|postcss|tailwind|playwright|cypress|karma|svelte|astro|next|nuxt|tsup|esbuild)\.config\.[^/]+$/u,
 	/^vitest\.workspace\.[^/]+$/u,
-	/^[^/]+\.setup\.[^/]+$/u,
 	/^setupTests\.[^/]+$/u,
 	/^karma\.conf\.[^/]+$/u,
 	/\.snap$/u,
@@ -77,23 +86,32 @@ const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 	/^tox\.ini$/u,
 	/^pyproject\.toml$/u,
 	/^(?:GNUm|m|M)akefile$/u,
+	/^Rakefile$/u,
 	/^[Jj]ustfile$/u,
 ];
+
+const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
 
 function toPosix(rel: string): string {
 	return rel.replaceAll("\\", "/");
 }
 
-/** True when `rel` is test code, inside a test/fixture directory, a dotfile, or a standard build/test config. */
+/** True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment, or a standard build/test config. */
 async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
 	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
+	if (segments.some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..")) return true;
 	const base = posix.basename(rel);
-	if (base.startsWith(".")) return true;
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		const seg = (segments[i] ?? "").toLowerCase();
 		if (SCORER_TOOLING_DIRS.has(seg)) return true;
 		if (seg === "spec" && (i === 0 || (await isPackageRoot(segments.slice(0, i).join("/"))))) return true;
+	}
+	if (
+		/^[^/]+\.setup\.[^/]+$/u.test(base) &&
+		(segments.length === 1 || (await isPackageRoot(segments.slice(0, -1).join("/"))))
+	) {
+		return true;
 	}
 	return SCORER_CONFIG_PATTERNS.some((pattern) => pattern.test(base));
 }
@@ -104,7 +122,9 @@ async function toolingOverlayForCommit(
 	commit: string,
 ): Promise<{ ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string }> {
 	try {
-		const out = await gitAsync(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit]);
+		const out = await gitAsync(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit], {
+			maxBuffer: OVERLAY_DIFF_MAX_BYTES,
+		});
 		const pkgRootCache = new Map<string, boolean>();
 		const isPackageRoot = async (dir: string): Promise<boolean> => {
 			const cached = pkgRootCache.get(dir);
@@ -293,12 +313,22 @@ export async function withCleanCommitCheckout<T>(
 	if (!isCanonicalWorktreePathInside(parent, checkoutPath)) {
 		throw new Error("measurement checkout path escapes worktree root");
 	}
+	const pathspecPath = `${checkoutPath}.pathspec`;
+	let wrotePathspec = false;
 	try {
 		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
 		if (options.baseline !== undefined) {
 			const toRestore = [...new Set(options.restorePaths ?? [])];
 			if (toRestore.length > 0) {
-				await gitAsync(checkoutPath, ["--literal-pathspecs", "checkout", options.baseline, "--", ...toRestore]);
+				await writeFile(pathspecPath, `${toRestore.join("\0")}\0`, { encoding: "utf8", mode: 0o600 });
+				wrotePathspec = true;
+				await gitAsync(checkoutPath, [
+					"--literal-pathspecs",
+					"checkout",
+					options.baseline,
+					`--pathspec-from-file=${pathspecPath}`,
+					"--pathspec-file-nul",
+				]);
 			}
 			for (const rel of options.removeFiles ?? []) {
 				const target = join(checkoutPath, rel);
@@ -323,6 +353,7 @@ export async function withCleanCommitCheckout<T>(
 			...(env !== undefined ? { env } : {}),
 		});
 	} finally {
+		if (wrotePathspec) await rm(pathspecPath, { force: true });
 		await removeCleanCheckout(canonicalRoot, checkoutPath);
 	}
 }
