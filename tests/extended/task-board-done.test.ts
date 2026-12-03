@@ -85,7 +85,7 @@ describe("task board done", () => {
 		if (!done.ok) return;
 		strictEqual(done.board.tasks.find((task) => task.id === "t2")?.status, "completed");
 		ok(
-			done.notes.some((note) => note.includes("started t2 implicitly")),
+			done.notes.some((note) => note.includes("t2 was closed without a start")),
 			done.notes.join("; "),
 		);
 	});

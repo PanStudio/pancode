@@ -32,13 +32,11 @@ export function taskBoardReminderMessage(steps: number, placement: "direct" | "g
 			: 'tasks action="plan" with a title and one task per authorized step, then ';
 	return (
 		`[Tasks] This request enumerates ${steps} steps. Before the first edit, declare the task board: ${plan}` +
-		"track each step as it starts and finishes, including parts dispatched together " +
-		'("start", then "done" with note="<observed work and check results>", disclosing failed or unrun checks). ' +
-		"Bookkeeping is not a reason to end a model response: for dependent steps with known IDs and arguments, use gateway op=chain for " +
-		"done -> start -> next read/work, or decide -> authorized implementation, with each dependent step's after naming its predecessor's step id. " +
-		"Never predict results or prewrite done for work/checks in that chain. Successful returned board and operator-task state is authoritative; " +
-		"list only if it is missing, stale or inconsistent. Failed or partial updates are not completion; reconcile actual state before claiming success. " +
-		"Initial ID discovery and final closure may stand alone. A plan or decision does not authorize implementation: " +
+		"work it one task at a time, including parts dispatched together: " +
+		'"start" a task, do it, and close it with "done" and note="<observed work and check results>", disclosing failed or unrun checks, as soon as its check is observed. ' +
+		"A done may share a model response with the next task's start and first work call, never with another done, and never ahead of the work or check it reports. " +
+		"Read each returned board before the next step and add or drop tasks as the work changes the plan. " +
+		"Failed or partial updates are not completion; reconcile actual state before claiming success. A plan or decision does not authorize implementation: " +
 		'for proposed work awaiting an operator go-ahead, use action="block" with a note naming the pending operator decision, ' +
 		'or action="drop", and wait.'
 	);
@@ -109,7 +107,7 @@ export function createTaskBoardReminderRegistration(): MiddlewareHookRegistratio
 			if (isPlanOnlyRequest(text) || forbidsFileWrites(text)) return NO_EFFECTS;
 			const steps = countEnumeratedSteps(text);
 			if (steps < 3) return NO_EFFECTS;
-			// The reminder names tasks and gateway op=chain; a turn that cannot call
+			// The reminder names tasks, through gateway when tasks is not attached; a turn that cannot call
 			// both would spend its steps hunting. The shot is kept for a later
 			// enumerated turn that can.
 			if (!turnCanCallTool(input, ToolNames.Tasks) || !turnCanCallTool(input, ToolNames.Gateway)) return NO_EFFECTS;

@@ -515,7 +515,7 @@ describe("reminders gate on the turn's callable tools", () => {
 		const dependent = firstTurn(
 			"1. Read the shipping code\n2. Then change its rounding\n3. Finally test that change",
 		).effects;
-		ok(dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("for dependent steps")));
+		ok(dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("one task at a time")));
 		ok(!dependent.some((e) => e.kind === "inject_reminder" && e.message.includes("one parallel")));
 		const mixed = firstTurn(`\`\`\`\n${parts}\n\`\`\`\n${parts}`);
 		ok(mixed.effects.some((e) => e.kind === "inject_reminder" && e.message.includes("request lists 3 parts")));

@@ -317,7 +317,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	[ToolNames.Tasks]: {
 		objective: "Declare and track the session task board with completion claims and separate validation evidence.",
 		discoveryHint:
-			"For three or more authorized steps: plan them here, reuse rows, and mark done only finished work, naming unrun checks.",
+			"For three or more authorized steps or dispatched work: plan small steps here, close each as its check lands, and add or drop rows as the work changes.",
 		examples: [
 			{ goal: "Inspect the existing session task board without changing it", args: { action: "list" }, startup: true },
 			{
@@ -337,8 +337,10 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			"For an operator handoff, pick the intended uN before work and use its linked tN; CLI hand alone does not pick it. " +
 			"Leave unrelated inbox tasks alone. Before claiming completion, confirm from the state a successful tasks call returned (list only when you hold none) that the linked board row is completed " +
 			"and the durable operator task is done with the same session/board link; report the IDs and actual state. " +
-			'For 3+ authorized steps without a board, use action="plan" before edits through the advertised tasks route; add steps to an existing board to preserve pickup links. ' +
-			"Start work; done needs a note describing the work and any failed or unrun checks. Verification receipts record observed checks separately. " +
+			'For 3+ authorized steps or dispatched work without a board, use action="plan" before edits through the advertised tasks route, one small checkable step per task; ' +
+			"add steps the work reveals to an existing board, which preserves pickup links, and drop moot ones. " +
+			"Start one task and close it as soon as its check is observed, never several at the end; done needs a note describing the work and any failed or unrun checks. " +
+			"Verification receipts record observed checks separately. " +
 			"Plans/reminders grant no scope: block proposal-only implementation pending explicit operator go-ahead, or drop it. " +
 			"Skill-install choices do not authorize implementation.",
 	},
