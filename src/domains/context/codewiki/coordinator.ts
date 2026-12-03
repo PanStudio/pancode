@@ -80,7 +80,6 @@ async function executeInWorker(
 			resolve();
 		});
 	});
-	let timer: NodeJS.Timeout | undefined;
 	let lastProgress: CodewikiBuildProgress | undefined;
 	let onAbort: (() => void) | undefined;
 	try {
@@ -89,7 +88,7 @@ async function executeInWorker(
 			const finish = (callback: () => void): void => {
 				if (settled) return;
 				settled = true;
-				if (timer) clearTimeout(timer);
+				clearTimeout(timer);
 				callback();
 			};
 			onAbort = () =>
@@ -99,7 +98,7 @@ async function executeInWorker(
 				lastProgress
 					? ` during ${lastProgress.stage}${lastProgress.path ? `; last reported file: ${lastProgress.path}` : ""}`
 					: " before reporting progress";
-			timer = setTimeout(() => {
+			const timer = setTimeout(() => {
 				finish(() => reject(new Error(`codewiki build worker exceeded ${BUILD_TIMEOUT_MS} ms${detail()}`)));
 			}, BUILD_TIMEOUT_MS);
 			timer.unref();

@@ -264,10 +264,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						},
 					};
 				}
-				if (result.status === "missing-binary") {
-					return { kind: "error", message: `panes: ${result.detail}` };
-				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return { kind: "error", message: `panes: ${result.status === "missing-binary" ? result.detail : result.reason}` };
 			}
 			if (action === "focus" || action === "zoom") {
 				const bound = consumeBoundKeyboardAdmission(args);
