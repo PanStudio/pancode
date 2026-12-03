@@ -21,9 +21,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
-import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import { selectWorkerContext } from "../../src/domains/context/worker/select.js";
+import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
+import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { createDispatchBundle } from "../../src/domains/dispatch/extension.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
+import { PREFIX_HOLD_FLOOR_TOKENS } from "../../src/domains/dispatch/prefix-stagger.js";
 import type { RunEnvelope, RunResult, RunResultReproducibility } from "../../src/domains/dispatch/types.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import type { PromptsContract } from "../../src/domains/prompts/contract.js";
@@ -120,6 +123,14 @@ export async function isolateDispatchState(): Promise<void> {
 export function restoreDispatchState(): void {
 	isolated?.restore();
 	isolated = null;
+}
+
+/** A forked parent context of `chars` characters; by default its batch clears the shared-prefix hold floor. */
+export function forkedContext(chars = 5 * PREFIX_HOLD_FLOOR_TOKENS): Pick<DispatchRequest, "context" | "contextSeed"> {
+	const snapshot = captureWorkerContext({ sessionId: "parent", leafTurnId: "leaf", cwd: process.cwd() }, [
+		{ role: "user", content: "n".repeat(chars), timestamp: 1 },
+	]);
+	return { context: { mode: "fork" }, contextSeed: selectWorkerContext(snapshot, { mode: "fork" }) };
 }
 
 /**
