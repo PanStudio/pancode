@@ -17,7 +17,7 @@ import { requestFits } from "../domains/context/budget/request-fit.js";
 import type { FoldCheckpoint } from "../domains/context/fold/contract.js";
 import { evictionPressure, overflowEvictionInputLimit } from "../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../domains/context/working-set/checkpoint.js";
-import type { EvictionPlan, PolicyInput } from "../domains/context/working-set/contract.js";
+import type { EvictionPlan, PolicyInput, WorkingSetPolicy } from "../domains/context/working-set/contract.js";
 import { buildEvictionFields } from "../domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { isTurnStart } from "../domains/context/working-set/horizon.js";
@@ -272,6 +272,73 @@ function evictionSkipMessage(
 		protectLastSteps: workingSet.protectLastSteps,
 		policyId,
 	});
+}
+
+/**
+ * Pre-summary retry when large reads fill `protectLastSteps`: narrow the step horizon to the trailing
+ * steps fitting S2's recent-suffix token budget, and accept that plan only if it clears the checkpoint.
+ */
+function retryWithTokenHorizon(params: {
+	folded: FoldPlan;
+	policy: WorkingSetPolicy | null;
+	supersededCandidates: ReadonlyArray<SupersededCandidate>;
+	policyInput: PolicyInput;
+	planner: TurnContextDeps["planEviction"];
+	agentRuntime: AgentRuntime;
+	estimate: LiveContextEstimate;
+	effectiveWindow: number;
+	compactionWindow: number;
+	compactionThreshold: number;
+	requiredFit: boolean;
+	yieldLimit: number | undefined;
+	triggerFraction: (tokens: number) => number;
+	shouldCompact: (tokens: number) => ContextCompactionVerdict;
+}): { folded: FoldPlan; recencyBlocked: boolean; relaxedInsufficient: EvictionPlan | null } {
+	const { folded, policy, supersededCandidates, policyInput, planner, agentRuntime, estimate } = params;
+	const { effectiveWindow, compactionWindow, compactionThreshold, requiredFit, yieldLimit } = params;
+	const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
+	const pinRecalledTwice =
+		policy !== null &&
+		"pinRecalledTwice" in policy &&
+		(policy as { pinRecalledTwice?: unknown }).pinRecalledTwice === true;
+	const recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
+	const clearsCheckpoint = (plan: EvictionPlan): boolean => {
+		if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
+		return requiredFit
+			? requestFits(plan.tokensAfter, resolveFitOutputReserve(agentRuntime, plan.tokensAfter), effectiveWindow)
+			: !params.shouldCompact(plan.tokensAfter).shouldCompact;
+	};
+	if (!recencyBlocked || !(effectiveWindow > 0) || (folded.plan !== null && clearsCheckpoint(folded.plan))) {
+		return { folded, recencyBlocked, relaxedInsufficient: null };
+	}
+	const fitCeiling = effectiveWindow - resolveFitOutputReserve(agentRuntime, estimate.tokens);
+	const inputTarget = Math.min(compactionWindow * compactionThreshold, fitCeiling);
+	const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
+	const calibration = Math.max(
+		0,
+		estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
+	);
+	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
+	const triggerTokens = Math.floor(params.triggerFraction(estimate.tokens) * compactionWindow);
+	const belowTrigger = Math.min(inputTarget, triggerTokens) - fixedTokens;
+	const historyRoom = belowTrigger > 0 ? belowTrigger : Math.max(0, inputTarget - fixedTokens);
+	const recentTokenBudget = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyRoom * 0.3)));
+	const relaxedSteps = relaxedProtectLastSteps(policyInput, recentTokenBudget);
+	if (relaxedSteps === null) return { folded, recencyBlocked, relaxedInsufficient: null };
+	const relaxed = planFold({
+		policy,
+		superseded: supersededCandidates,
+		input: {
+			...policyInput,
+			settings: { ...policyInput.settings, protectLastSteps: relaxedSteps },
+		},
+		...(planner !== undefined ? { planner } : {}),
+	});
+	if (relaxed.plan !== null && relaxed.structural) {
+		if (clearsCheckpoint(relaxed.plan)) return { folded: relaxed, recencyBlocked, relaxedInsufficient: null };
+		return { folded, recencyBlocked, relaxedInsufficient: relaxed.plan };
+	}
+	return { folded, recencyBlocked, relaxedInsufficient: null };
 }
 
 export function createContextFold(port: ContextFoldPort): ContextFold {
@@ -592,51 +659,25 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				...(deps.planEviction !== undefined ? { planner: deps.planEviction } : {}),
 			});
 			if (structural && !folded.structural) {
-				const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
-				const pinRecalledTwice =
-					policy !== null &&
-					"pinRecalledTwice" in policy &&
-					(policy as { pinRecalledTwice?: unknown }).pinRecalledTwice === true;
-				recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
-				const clearsCheckpoint = (plan: EvictionPlan): boolean => {
-					if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
-					return requiredFit
-						? requestFits(plan.tokensAfter, resolveFitOutputReserve(agentRuntime, plan.tokensAfter), effectiveWindow)
-						: !input.shouldCompact(plan.tokensAfter).shouldCompact;
-				};
-				// Large reads can fill the whole step horizon while S2 would still summarize them away.
-				// Retry once with a step-aligned token horizon matching S2's recent-suffix room, and
-				// commit only if that plan clears the checkpoint so S1 never commits only to fall into S2.
-				if (recencyBlocked && effectiveWindow > 0 && (folded.plan === null || !clearsCheckpoint(folded.plan))) {
-					const fitCeiling = effectiveWindow - resolveFitOutputReserve(agentRuntime, estimate.tokens);
-					const inputTarget = Math.min(compactionWindow * compactionThreshold, fitCeiling);
-					const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
-					const calibration = Math.max(
-						0,
-						estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
-					);
-					const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
-					const triggerTokens = Math.floor(input.triggerFraction(estimate.tokens) * compactionWindow);
-					const belowTrigger = Math.min(inputTarget, triggerTokens) - fixedTokens;
-					const historyRoom = belowTrigger > 0 ? belowTrigger : Math.max(0, inputTarget - fixedTokens);
-					const recentTokenBudget = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyRoom * 0.3)));
-					const relaxedSteps = relaxedProtectLastSteps(policyInput, recentTokenBudget);
-					if (relaxedSteps !== null) {
-						const relaxed = planFold({
-							policy,
-							superseded: supersededCandidates,
-							input: {
-								...policyInput,
-								settings: { ...policyInput.settings, protectLastSteps: relaxedSteps },
-							},
-							...(deps.planEviction !== undefined ? { planner: deps.planEviction } : {}),
-						});
-						if (relaxed.plan !== null && relaxed.structural) {
-							if (clearsCheckpoint(relaxed.plan)) folded = relaxed;
-							else relaxedInsufficient = relaxed.plan;
-						}
-					}
-				}
+				const retried = retryWithTokenHorizon({
+					folded,
+					policy,
+					supersededCandidates,
+					policyInput,
+					planner: deps.planEviction,
+					agentRuntime,
+					estimate,
+					effectiveWindow,
+					compactionWindow,
+					compactionThreshold,
+					requiredFit,
+					yieldLimit,
+					triggerFraction: input.triggerFraction,
+					shouldCompact: input.shouldCompact,
+				});
+				folded = retried.folded;
+				recencyBlocked = retried.recencyBlocked;
+				relaxedInsufficient = retried.relaxedInsufficient;
 			}
 		} catch (error) {
 			if (!structural) {
