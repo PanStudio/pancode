@@ -220,16 +220,13 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		} catch {
 			// Booking is bookkeeping; it must not turn a refresh into a turn failure.
 		}
-		const billedPremium =
-			message?.copilotBilling?.premiumRequests !== null &&
-			message?.copilotBilling?.premiumRequests !== undefined &&
-			message.copilotBilling.premiumRequests > 0;
-		if (message?.copilotKeepaliveDisabled === true || billedPremium) {
-			if (!sessionDisabled && message?.copilotKeepaliveDisabled !== true && billedPremium) {
+		const premium = message?.copilotBilling?.premiumRequests ?? 0;
+		const disabledByEngine = message?.copilotKeepaliveDisabled === true;
+		if (disabledByEngine || premium > 0) {
+			if (!sessionDisabled && !disabledByEngine)
 				writeDiagnostic(
-					`[pancode:keepalive] disabled for Copilot session ${current.request.options?.sessionId ?? "default"}: keepalive refresh billed ${message?.copilotBilling?.premiumRequests} premium request(s)\n`,
+					`[pancode:keepalive] disabled for Copilot session ${current.request.options?.sessionId ?? "default"}: keepalive refresh billed ${premium} premium request(s)\n`,
 				);
-			}
 			sessionDisabled = true;
 			return stop("disabled");
 		}
