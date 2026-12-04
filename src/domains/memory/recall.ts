@@ -9,7 +9,7 @@ import { AGENT_NOTE_EVIDENCE_PREFIX, type MemoryRecord, type MemoryRetrievalOpti
 export const MEMORY_RECALL_DEFAULT_LIMIT = 8;
 export const MEMORY_RECALL_MAX_LIMIT = 20;
 
-export type MemoryRecallHit =
+type MemoryRecallHit =
 	| { source: "task"; id: string; kind: "knowledge" | "procedural"; text: string; score: number }
 	| {
 			source: "durable";
@@ -27,7 +27,7 @@ export type MemoryRecallHit =
 /** What stands behind a durable hit: a command, a failed-then-fixed pair, a quoted source, the operator, or nothing. */
 type MemoryRecallEvidence = "command" | "fix" | "source" | "operator" | "none";
 
-export interface MemoryRecallInput {
+interface MemoryRecallInput {
 	query: string;
 	limit?: number;
 	/** The session's task bank; status never leaves it through recall. */

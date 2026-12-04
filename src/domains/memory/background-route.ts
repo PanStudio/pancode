@@ -114,7 +114,7 @@ interface BackgroundBudgetInputs {
 }
 
 /** The session journal the governor reads: the session's call records once they are settled. */
-export interface SideShareJournal {
+interface SideShareJournal {
 	sessionId: string | null;
 	records: readonly TelemetryRecord[];
 }
@@ -124,13 +124,13 @@ export interface SideShareJournal {
  * waits for the live view's seed, then that view. Without the barrier a resumed session's view is the unseeded buffer
  * and its count would restart at zero.
  */
-export interface SideShareTelemetry {
+interface SideShareTelemetry {
 	settledSessionSpend(): Promise<unknown>;
 	read?: { live(): { sessionId: string; callRecords(): TelemetryRecord[] } | null };
 }
 
 /** The journaled call a memory request is, as the routing wrapper opened it. */
-export interface SideShareAttempt {
+interface SideShareAttempt {
 	/** The session whose journal records the call; null for a call the process journal records. */
 	sessionId: string | null;
 	callId: string;
@@ -140,7 +140,7 @@ export interface SideShareAttempt {
  * The side-share governor of one process (memory design 4.1), shared by every routing instance a call journal serves so
  * a call held by one counts for the others. Its counters fold from the session's own settled journal on each decision.
  */
-export interface SideShareGovernor {
+interface SideShareGovernor {
 	/**
 	 * The current session's settled journal; read before a decision, never between the decision and its hold. When it
 	 * cannot be read it names the current session with no records, so that session's holds and admissions still count.
@@ -240,7 +240,7 @@ function backgroundRouteFacts(
 	};
 }
 
-export type AdmitBackgroundModelFlow = (destination: {
+type AdmitBackgroundModelFlow = (destination: {
 	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
@@ -786,7 +786,7 @@ export function createBackgroundCallJournal(
 }
 
 /** Opens a memory call's journal options; the governor, when present, is shared by every routing instance using it. */
-export type BackgroundCallJournal = ((
+type BackgroundCallJournal = ((
 	connectionId: string,
 	modelId: string,
 	purpose: MemorySurfaceId,

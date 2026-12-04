@@ -15,7 +15,7 @@ import { assertValidMemoryRecord } from "./validate.js";
 
 const LESSON_MAX_CHARS = 480;
 
-export interface ClaimRegressionInput {
+interface ClaimRegressionInput {
 	/** Evidence refs any of which makes a record rest on the overturned claim. */
 	refs: ReadonlyArray<string>;
 	/** The regression text, citing both claims. */
@@ -49,7 +49,7 @@ export async function recordClaimRegressions(
 	});
 }
 
-export interface ClaimMemorySource {
+interface ClaimMemorySource {
 	claimId: string;
 	/** The claim's own sentence, which states agreement within a declared tolerance and its conditions. */
 	text: string;

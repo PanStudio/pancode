@@ -55,7 +55,7 @@ export function simpleInvocation(command: string): SimpleInvocation | null {
 	return parsed instanceof Error ? null : parsed;
 }
 
-export interface CommandChain {
+interface CommandChain {
 	/** Each simple command in order, with the exact text the shell ran for it. */
 	readonly segments: ReadonlyArray<SimpleInvocation & { readonly text: string }>;
 	/** The directory a leading `cd` moved to before the rest ran, or null. */
@@ -278,7 +278,7 @@ export function identityArgv(argv: readonly string[]): readonly string[] {
  * parameter, and then a receipt that holds a path under a scratch root at that position, and is equal everywhere
  * else, matches it. The claim is parametric by its own declaration; the receipt is never rewritten.
  */
-export interface CommandClaim {
+interface CommandClaim {
 	readonly assignments: readonly string[];
 	readonly argv: readonly string[];
 	readonly key: string;

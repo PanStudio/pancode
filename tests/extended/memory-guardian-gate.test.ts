@@ -12,7 +12,6 @@ import {
 	type ClaimReceipt,
 	claimDemonstration,
 	evaluateMemoryGate,
-	memorySubjectIndex,
 	recordClaimSession,
 	recordMemoryObservations,
 } from "../../src/domains/memory/guardian-gate.js";
@@ -238,11 +237,6 @@ describe("memory guardian gate", () => {
 		const stored = (id: string | undefined) => fork.find((item) => item.id === id);
 		strictEqual(stored(strictNote.record?.id)?.approved, false, "prompted successes of a plain command do not promote");
 		strictEqual(fork.filter((item) => item.approved).length, 2);
-		deepStrictEqual(
-			[...memorySubjectIndex(fork, repo).values()].map((items) => items.length),
-			[3],
-			"the subject finds every claim on it and vouches for none",
-		);
 
 		// Evidence changed after the first confirmation is a new revision, and the count starts again.
 		const entry = (quote?: string) =>

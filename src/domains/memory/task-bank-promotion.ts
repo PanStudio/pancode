@@ -32,7 +32,7 @@ import { mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
 import type { MemoryRecord, MemoryRepositoryIdentity } from "./types.js";
 
-export interface ProposeInjectedTaskMemoryInput {
+interface ProposeInjectedTaskMemoryInput {
 	/** Session the reminder was produced in. Without one there is no provenance to file under. */
 	sessionId: string | null;
 	/** Working directory of that session, used for the repository scope. */
@@ -48,7 +48,7 @@ export interface ProposeInjectedTaskMemoryInput {
 	commandVerified?: ReadonlySet<string>;
 }
 
-export interface ProposeInjectedTaskMemoryResult {
+interface ProposeInjectedTaskMemoryResult {
 	records: MemoryRecord[];
 	/** The record each entry resolved to, new or already held, keyed by entry id. */
 	recordByEntry: Map<string, MemoryRecord>;

@@ -112,7 +112,7 @@ export function renderKeptLesson(lesson: KeptLesson): string {
 	return `Memory: [${lesson.id}] (${keptLessonLabel(lesson)}) ${compact(lesson.text)}${conditions}`;
 }
 
-export interface KeptLessonSource {
+interface KeptLessonSource {
 	/**
 	 * Approved lessons for the repository the workspace belongs to; empty outside a repository. With `admit`, only
 	 * the lessons whose records it admits, asked on every call: delivery decides per session, not per store revision.
@@ -338,7 +338,7 @@ function holdsTokens(text: string, span: string): boolean {
 }
 
 /** What delivery does with a kept lesson it loaded. `note` returns it to the note layer; `demote` also records a regression. */
-export type MemoryDeliveryVerdict =
+type MemoryDeliveryVerdict =
 	| { readonly deliver: true }
 	| {
 			readonly deliver: false;
@@ -418,7 +418,7 @@ async function returnLessonsToNotes(
 	});
 }
 
-export interface MemoryDeliveryPorts {
+interface MemoryDeliveryPorts {
 	dataDir(): string;
 	/** The state root, where the unsettled-session ledger lives beside recall-use. */
 	stateDir(): string;

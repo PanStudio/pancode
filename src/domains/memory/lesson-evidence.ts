@@ -39,9 +39,9 @@ import {
 } from "./command-evidence.js";
 import type { TaskMemoryEntry } from "./task-bank.js";
 
-export type LessonEvidenceKind = "command" | "source";
+type LessonEvidenceKind = "command" | "source";
 
-export interface LessonEvidenceInput {
+interface LessonEvidenceInput {
 	/** Commands the shell tool reported succeeding, byte for byte, each already admitted from the workspace root. */
 	succeededCommands: ReadonlySet<string>;
 	/**
@@ -164,7 +164,7 @@ export function recordObservedRead(observed: Map<string, string[]>, path: string
  * Paths and environment variables are the other handles an operator searches
  * by. No model reads this, and nothing outside the text is consulted.
  */
-export interface LessonSubject {
+interface LessonSubject {
 	readonly commands: readonly string[];
 	readonly paths: readonly string[];
 	readonly envVars: readonly string[];
@@ -471,7 +471,7 @@ function withoutLaunchers(words: readonly string[]): string[] {
  * Search key, never evidence: the program, its subcommand and the script it runs. It finds candidate claims for a
  * failed call; equal subjects vouch for nothing, since `node x.mjs --a` and `node x.mjs --b` share one.
  */
-export interface CommandSubject {
+interface CommandSubject {
 	readonly program: string;
 	readonly subcommand?: string;
 	readonly script?: string;

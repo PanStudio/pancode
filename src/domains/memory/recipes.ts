@@ -37,9 +37,9 @@ import type { CommandRun, CompletedLessonSource } from "./history-review.js";
 import { commandRefKeys, commandSubject, type ExecutedFile, executedFile, readInsideRoot } from "./lesson-evidence.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
 
-export type RecipeRule = "trap_fix" | "read_run";
+type RecipeRule = "trap_fix" | "read_run";
 
-export interface ProvenRecipe {
+interface ProvenRecipe {
 	readonly command: string;
 	readonly rule: RecipeRule;
 	/** Lesson text; quotes the exact command in backticks, as command evidence requires. */

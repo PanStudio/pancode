@@ -36,7 +36,7 @@ import { sessionCeilingReached } from "../scheduling/budget.js";
  * resolved price at all (a LiteLLM proxy without declared `pricing`) and is
  * budgeted like a local endpoint rather than given an invented dollar figure.
  */
-export type BackgroundRouteKind = "metered" | "quota" | "local" | "unpriced";
+type BackgroundRouteKind = "metered" | "quota" | "local" | "unpriced";
 
 /** Why a step was refused before any request left the process. */
 export type BackgroundSkipReason =
