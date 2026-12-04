@@ -374,13 +374,16 @@ function renderBranchSegment(theme: PancodeTheme, state: FooterDashboardRenderSt
 }
 
 export function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
+	const ledger = state.context.ledger;
 	return {
 		...(state.context.budget ? { budget: state.context.budget } : {}),
 		used: state.context.used,
 		contextWindow: state.context.contextWindow,
 		toolSchemaTokens: state.context.toolSchemaTokens,
 		breakdown: state.context.breakdown ?? null,
-		ledger: state.context.budget ? null : (state.context.ledger ?? null),
+		ledger: state.context.budget ? null : (ledger ?? null),
+		compactAtPercent:
+			ledger?.compactionAuto === true && ledger.compactionThreshold != null ? ledger.compactionThreshold * 100 : null,
 	};
 }
 

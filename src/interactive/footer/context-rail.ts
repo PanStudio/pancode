@@ -26,6 +26,8 @@ export interface ContextOccupancyFacts {
 	toolSchemaTokens: number | null;
 	breakdown?: ContextUsageBreakdown | null;
 	ledger?: ContextLedger | null;
+	/** The percent of the window where autocompact fires; null when it is off or the trigger is unknown. */
+	compactAtPercent?: number | null;
 }
 
 export function contextBreakdownForBar(context: ContextOccupancyFacts): ContextUsageBreakdown | undefined {
@@ -94,9 +96,19 @@ function contextOccupancyBar(
 	);
 }
 
-/** The fill word beside the tone change (2.7): `high` from 80 percent, `full` from 95. */
-function contextFillWord(percent: number | null): "high" | "full" | null {
+/** How many points of the window before its trigger the rail says a compaction is coming. */
+const COMPACTS_SOON_POINTS = 5;
+
+/**
+ * The fill word beside the tone change (2.7): `high` from 80 percent, `full` from 95. With autocompact on, the
+ * trigger is what the operator meets first, often far below a full window, so nearing it outranks both words.
+ */
+function contextFillWord(
+	percent: number | null,
+	compactAtPercent: number | null | undefined,
+): "compacts soon" | "high" | "full" | null {
 	if (percent === null || !Number.isFinite(percent)) return null;
+	if (compactAtPercent != null && percent >= compactAtPercent - COMPACTS_SOON_POINTS) return "compacts soon";
 	return percent >= 95 ? "full" : percent >= 80 ? "high" : null;
 }
 
@@ -140,7 +152,7 @@ function contextRailBody(context: ContextOccupancyFacts, theme: PancodeTheme, fo
 	// `saved` is a word and takes a space; `≈` binds to the figure it qualifies.
 	const qualified = (figure: string): string =>
 		qualifier === "" ? figure : `${theme.fg("annotation", qualifier)}${qualifier === GLYPH.estimate ? "" : " "}${figure}`;
-	const word = contextFillWord(percent);
+	const word = contextFillWord(percent, context.compactAtPercent);
 	const figures = form.pair
 		? [
 				qualified(theme.fg("counter", `${formatCount(used)}/${formatCount(window)}`)),
