@@ -10,6 +10,7 @@
 import type { PermissionRequestedPayload, SafetyBlockedPayload } from "../core/telemetry/live-events.js";
 import { actionClassWords, safetyNetRailText } from "../core/views/approval-words.js";
 import { describeBudgetBlock, readBudgetBlock } from "../domains/scheduling/budget.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type { NoticeSource } from "../session-control/notice-source.js";
 
 export interface BusNotice {
@@ -104,17 +105,19 @@ export function workerEscalationNotice(payload: unknown): BusNotice | null {
 
 /**
  * The blocked call's transcript row states the refusal and its body the
- * rejection the model received, the rule included, so this notice passes
- * through the footer's notice slot with the policy dimension: which rule
- * fired and from which policy source. The closing sentence states that these
- * gates are level-independent, so the notice never reads as a contradiction of
- * the autonomy level shown in the dashboards (sd-01).
+ * rejection the model received, so this notice passes through the footer's
+ * notice slot naming the rule that fired (falling back to the action class
+ * when no rule id is attached). The closing sentence states that these gates
+ * are level-independent, so the notice never reads as a contradiction of the
+ * autonomy level shown in the dashboards (sd-01).
  */
 export function safetyBlockedNotice(payload: unknown): BusNotice | null {
 	if (!isSafetyBlockedPayload(payload)) return null;
+	const ruleId = payload.ruleId === undefined ? "" : sanitizeCallTargetText(payload.ruleId);
+	const why = ruleId.length > 0 ? `(rule ${ruleId})` : `because it ${actionClassWords(payload.actionClass)}`;
 	return {
 		level: "warn",
-		text: `PanCode's safety net blocked ${payload.tool} because it ${actionClassWords(payload.actionClass)}. This gate applies at every autonomy level, and /view names the rule.`,
+		text: `PanCode's safety net blocked ${payload.tool} ${why}. This gate applies at every autonomy level, and /view shows the full reason.`,
 		source: "safety",
 	};
 }

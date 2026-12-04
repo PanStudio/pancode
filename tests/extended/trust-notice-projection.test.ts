@@ -108,11 +108,24 @@ test("S3-01: live hook trust diagnostics reach the footer notice area and unsubs
 	strictEqual(notices[1]?.level, "warning");
 	strictEqual(
 		notices[1]?.text,
-		"PanCode's safety net blocked bash because it changes the system. This gate applies at every autonomy level, and /view names the rule.",
+		"PanCode's safety net blocked bash (rule rm-recursive-or-force). This gate applies at every autonomy level, and /view shows the full reason.",
+	);
+	bus.emit("safety.blocked", {
+		tool: "bash",
+		actionClass: "execute",
+		ruleId: "yolo-floor-pancode-credentials",
+		policySource: "builtin-classifier",
+		reasonCode: "yolo-floor:yolo-floor-pancode-credentials",
+	});
+	strictEqual(notices.length, 3);
+	strictEqual(notices[2]?.level, "warning");
+	strictEqual(
+		notices[2]?.text,
+		"PanCode's safety net blocked bash (rule yolo-floor-pancode-credentials). This gate applies at every autonomy level, and /view shows the full reason.",
 	);
 	projection.dispose();
 	bus.emit("extension.load_failed", { message });
-	strictEqual(notices.length, 2);
+	strictEqual(notices.length, 3);
 });
 
 test("M-25: a rejected settings reload names its key first in the footer and states file, key and error once in the transcript", async () => {
