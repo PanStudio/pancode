@@ -771,23 +771,31 @@ function cloneGateDecisionArtifact(artifact: GateDecisionArtifact): GateDecision
 	};
 }
 
+function pendingOutputWithoutIntegrity(
+	record: PendingGateOutputRecord | Omit<PendingGateOutputRecord, "integrity">,
+): Omit<PendingGateOutputRecord, "integrity"> {
+	return {
+		version: record.version,
+		telemetry: { ...record.telemetry },
+		kind: record.kind,
+		id: record.id,
+		group: record.group,
+		topology: record.topology,
+		cycle: record.cycle,
+		subjects: record.subjects.map(cloneSubjectRef),
+		deciderRunId: record.deciderRunId,
+		finalOutput: record.finalOutput,
+		...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
+		...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
+		createdAt: record.createdAt,
+	};
+}
+
 function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record<string, unknown> {
 	if (record.kind === "output") {
 		return {
 			contract: "pancode.gateDecision.pending",
-			version: record.version,
-			telemetry: { ...record.telemetry },
-			kind: record.kind,
-			id: record.id,
-			group: record.group,
-			topology: record.topology,
-			cycle: record.cycle,
-			subjects: record.subjects.map(cloneSubjectRef),
-			deciderRunId: record.deciderRunId,
-			finalOutput: record.finalOutput,
-			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
-			...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-			createdAt: record.createdAt,
+			...pendingOutputWithoutIntegrity(record),
 		};
 	}
 	const decisionWithoutIntegrity = artifactWithoutIntegrity(record.decision);
@@ -812,23 +820,7 @@ function pendingRecordDigest(record: PendingGateRecordWithoutIntegrity): string 
 }
 
 function pendingRecordWithoutIntegrity(record: PendingGateDecisionRecord): PendingGateRecordWithoutIntegrity {
-	if (record.kind === "output") {
-		return {
-			version: record.version,
-			telemetry: { ...record.telemetry },
-			kind: record.kind,
-			id: record.id,
-			group: record.group,
-			topology: record.topology,
-			cycle: record.cycle,
-			subjects: record.subjects.map(cloneSubjectRef),
-			deciderRunId: record.deciderRunId,
-			finalOutput: record.finalOutput,
-			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
-			...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-			createdAt: record.createdAt,
-		};
-	}
+	if (record.kind === "output") return pendingOutputWithoutIntegrity(record);
 	return {
 		version: record.version,
 		telemetry: { ...record.telemetry },
@@ -1002,6 +994,19 @@ function requireGateTelemetry(explicit: TelemetryContext | undefined): Telemetry
 	return { ...context };
 }
 
+function stagePendingRecord(
+	withoutIntegrity: PendingGateRecordWithoutIntegrity,
+	stateDir: string,
+): PendingGateDecisionHandle {
+	const record: PendingGateDecisionRecord = {
+		...withoutIntegrity,
+		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
+	};
+	if (existsSync(decisionArtifactPath(record.id, stateDir)))
+		throw new Error(`gate decision artifact collision: ${record.id}`);
+	return persistPendingGateDecision(record, stateDir, false);
+}
+
 /**
  * Cross the output-loss boundary before waiting for the decider receipt. The
  * returned handle is later resolved with that receipt's authenticated digest.
@@ -1012,27 +1017,24 @@ export function stagePendingGateOutput(
 ): PendingGateDecisionHandle {
 	const telemetry = requireGateTelemetry(draft.telemetry);
 	const id = newDecisionId(draft.group);
-	const withoutIntegrity: Omit<PendingGateOutputRecord, "integrity"> = {
-		telemetry,
-		version: 1,
-		kind: "output",
-		id,
-		group: draft.group,
-		topology: draft.topology,
-		cycle: draft.cycle,
-		subjects: draft.subjects.map(cloneSubjectRef),
-		deciderRunId: draft.deciderRunId,
-		finalOutput: draft.finalOutput,
-		...(draft.terminalCycle !== undefined ? { terminalCycle: draft.terminalCycle } : {}),
-		...(draft.resourceRoot !== undefined ? { resourceRoot: draft.resourceRoot } : {}),
-		createdAt: draft.createdAt ?? new Date().toISOString(),
-	};
-	const record: PendingGateOutputRecord = {
-		...withoutIntegrity,
-		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
-	};
-	if (existsSync(decisionArtifactPath(id, stateDir))) throw new Error(`gate decision artifact collision: ${id}`);
-	return persistPendingGateDecision(record, stateDir, false);
+	return stagePendingRecord(
+		{
+			telemetry,
+			version: 1,
+			kind: "output",
+			id,
+			group: draft.group,
+			topology: draft.topology,
+			cycle: draft.cycle,
+			subjects: draft.subjects.map(cloneSubjectRef),
+			deciderRunId: draft.deciderRunId,
+			finalOutput: draft.finalOutput,
+			...(draft.terminalCycle !== undefined ? { terminalCycle: draft.terminalCycle } : {}),
+			...(draft.resourceRoot !== undefined ? { resourceRoot: draft.resourceRoot } : {}),
+			createdAt: draft.createdAt ?? new Date().toISOString(),
+		},
+		stateDir,
+	);
 }
 
 /** Stage a fully parsed decision before attempting its final artifact write. */
@@ -1045,22 +1047,19 @@ export function stagePendingGateDecision(
 	const id = newDecisionId(draft.group);
 	const createdAt = draft.createdAt ?? new Date().toISOString();
 	const decision = buildGateDecisionArtifact(draft, id, createdAt);
-	const withoutIntegrity: Omit<PendingGateArtifactRecord, "integrity"> = {
-		telemetry,
-		version: 1,
-		kind: "decision",
-		id,
-		decision,
-		...(options.finalOutput !== undefined ? { finalOutput: options.finalOutput } : {}),
-		...(options.resourceRoot !== undefined ? { resourceRoot: options.resourceRoot } : {}),
-		createdAt,
-	};
-	const record: PendingGateArtifactRecord = {
-		...withoutIntegrity,
-		integrity: { algorithm: "sha256", digest: pendingRecordDigest(withoutIntegrity) },
-	};
-	if (existsSync(decisionArtifactPath(id, stateDir))) throw new Error(`gate decision artifact collision: ${id}`);
-	return persistPendingGateDecision(record, stateDir, false);
+	return stagePendingRecord(
+		{
+			telemetry,
+			version: 1,
+			kind: "decision",
+			id,
+			decision,
+			...(options.finalOutput !== undefined ? { finalOutput: options.finalOutput } : {}),
+			...(options.resourceRoot !== undefined ? { resourceRoot: options.resourceRoot } : {}),
+			createdAt,
+		},
+		stateDir,
+	);
 }
 
 /**

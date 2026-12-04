@@ -575,8 +575,11 @@ export function releaseDispatchReservationMemberAsync(
 	});
 }
 
-/** Settle every member after the scheduler has finished the reserved plan. */
-export function releaseDispatchReservation(ownerId: string, nowMs = Date.now()): DispatchReservationRecord | null {
+function settleDispatchReservation(
+	ownerId: string,
+	status: "released" | "rolled_back",
+	nowMs: number,
+): DispatchReservationRecord | null {
 	ownedPlans.delete(ownerId);
 	return withStateFileLockSync(capacityStateLockPath(), () => {
 		const records = readStore();
@@ -589,31 +592,20 @@ export function releaseDispatchReservation(ownerId: string, nowMs = Date.now()):
 			member.status = "released";
 			member.releasedAt = settledAt;
 		}
-		record.status = "released";
+		record.status = status;
 		record.settledAt = settledAt;
 		writeStore(records);
 		return copyRecord(record);
 	});
 }
 
+/** Settle every member after the scheduler has finished the reserved plan. */
+export function releaseDispatchReservation(ownerId: string, nowMs = Date.now()): DispatchReservationRecord | null {
+	return settleDispatchReservation(ownerId, "released", nowMs);
+}
+
 export function rollbackDispatchReservation(ownerId: string, nowMs = Date.now()): DispatchReservationRecord | null {
-	ownedPlans.delete(ownerId);
-	return withStateFileLockSync(capacityStateLockPath(), () => {
-		const records = readStore();
-		const record = records.find((entry) => entry.ownerId === ownerId);
-		if (!record) return null;
-		if (record.status !== "active") return copyRecord(record);
-		const settledAt = leaseInstant(nowMs);
-		for (const member of record.members) {
-			if (member.status === "released") continue;
-			member.status = "released";
-			member.releasedAt = settledAt;
-		}
-		record.status = "rolled_back";
-		record.settledAt = settledAt;
-		writeStore(records);
-		return copyRecord(record);
-	});
+	return settleDispatchReservation(ownerId, "rolled_back", nowMs);
 }
 
 /** Release a denied/unexecuted plan without disturbing a plan that has begun execution. */

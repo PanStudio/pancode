@@ -51,6 +51,28 @@ export function writeRunCancelRequest(runId: string, reason: string | null): Run
 	return request;
 }
 
+interface CancelRequestFields {
+	requestedAt: string;
+	requestedByPid: number;
+	reason: string | null;
+}
+
+function readCancelRequestFile<T extends CancelRequestFields>(path: string, fallback: T): T | null {
+	if (!existsSync(path)) return null;
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<CancelRequestFields>;
+		return {
+			...fallback,
+			...(typeof parsed.requestedAt === "string" ? { requestedAt: parsed.requestedAt } : {}),
+			...(typeof parsed.requestedByPid === "number" ? { requestedByPid: parsed.requestedByPid } : {}),
+			...(typeof parsed.reason === "string" ? { reason: parsed.reason.slice(0, MAX_REASON_CHARS) } : {}),
+		};
+	} catch {
+		// Unreadable content still names this target by its path; see the callers' doc comments.
+		return fallback;
+	}
+}
+
 /**
  * Remove and return the pending request for `runId`. A malformed file is still
  * removed and still counts as a request: it was written to this path only to
@@ -58,20 +80,14 @@ export function writeRunCancelRequest(runId: string, reason: string | null): Run
  */
 export function takeRunCancelRequest(runId: string): RunCancelRequest | null {
 	if (!isCancelableRunId(runId)) return null;
-	const path = requestPath(runId);
-	if (!existsSync(path)) return null;
-	let request: RunCancelRequest = { version: 1, runId, requestedAt: "", requestedByPid: 0, reason: null };
-	try {
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<RunCancelRequest>;
-		request = {
-			...request,
-			...(typeof parsed.requestedAt === "string" ? { requestedAt: parsed.requestedAt } : {}),
-			...(typeof parsed.requestedByPid === "number" ? { requestedByPid: parsed.requestedByPid } : {}),
-			...(typeof parsed.reason === "string" ? { reason: parsed.reason.slice(0, MAX_REASON_CHARS) } : {}),
-		};
-	} catch {
-		// Unreadable content still names this run by its path; see the doc comment.
-	}
+	const request = readCancelRequestFile<RunCancelRequest>(requestPath(runId), {
+		version: 1,
+		runId,
+		requestedAt: "",
+		requestedByPid: 0,
+		reason: null,
+	});
+	if (request === null) return null;
 	clearRunCancelRequest(runId);
 	return request;
 }
@@ -117,20 +133,13 @@ export function writeRootCancelRequest(rootId: string, reason: string | null): R
 /** The pending request for `rootId`, left in place. A malformed file still counts, as a run's does. */
 export function readRootCancelRequest(rootId: string): RootCancelRequest | null {
 	if (!isCancelableRunId(rootId)) return null;
-	const path = rootRequestPath(rootId);
-	if (!existsSync(path)) return null;
-	const request: RootCancelRequest = { version: 1, rootId, requestedAt: "", requestedByPid: 0, reason: null };
-	try {
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<RootCancelRequest>;
-		return {
-			...request,
-			...(typeof parsed.requestedAt === "string" ? { requestedAt: parsed.requestedAt } : {}),
-			...(typeof parsed.requestedByPid === "number" ? { requestedByPid: parsed.requestedByPid } : {}),
-			...(typeof parsed.reason === "string" ? { reason: parsed.reason.slice(0, MAX_REASON_CHARS) } : {}),
-		};
-	} catch {
-		return request;
-	}
+	return readCancelRequestFile<RootCancelRequest>(rootRequestPath(rootId), {
+		version: 1,
+		rootId,
+		requestedAt: "",
+		requestedByPid: 0,
+		reason: null,
+	});
 }
 
 export function clearRootCancelRequest(rootId: string): void {

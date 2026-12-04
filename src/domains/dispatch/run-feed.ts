@@ -75,7 +75,7 @@ export type RunFeedLine = { v: typeof RUN_FEED_VERSION; seq: number; at: string 
  * Run ids are generated base36, and fleet and gate ids add a prefix and hex. Nothing legitimate contains a path
  * separator, so anything that does is refused before a path is built from it.
  */
-function isSafeRunId(runId: string): boolean {
+export function isSafeRunId(runId: string): boolean {
 	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId) && runId !== "." && runId !== "..";
 }
 
