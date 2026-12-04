@@ -332,20 +332,6 @@ function sourceLineCount(text: string): number {
 	return lines;
 }
 
-function summaryProvenance(
-	text: string,
-	algorithm: ToolResultSummaryProvenance["algorithm"] = "sha256-head-tail-v1",
-	redactions = 0,
-): ToolResultSummaryProvenance {
-	return {
-		producer: "code",
-		algorithm,
-		sourceSha256: sha256Hex(text),
-		sourceLines: sourceLineCount(text),
-		...(redactions > 0 ? { redactions } : {}),
-	};
-}
-
 const ERROR_LIKE_LINE =
 	/(?:\b(?:abort(?:ed)?|assert(?:ion)?|error|exception|fail(?:ed|ure)?|fatal|killed|panic|signal|timed?\s*out|timeout)\b|\bnot ok\b|\bERR!\b)/iu;
 const SUMMARY_LINE_MAX_BYTES = 768;
@@ -585,17 +571,22 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	}
 	if (requestedMode === "summary") {
 		const diagnostic = input.disposition.context.strategy === "diagnostic";
-		const algorithm = diagnostic ? "sha256-diagnostic-v1" : "sha256-head-tail-v1";
+		const provenance: ToolResultSummaryProvenance = {
+			producer: "code",
+			algorithm: diagnostic ? "sha256-diagnostic-v1" : "sha256-head-tail-v1",
+			sourceSha256: sha256Hex(input.text),
+			sourceLines: sourceLineCount(input.text),
+		};
 		const redact = input.disposition.context.redact !== false;
 		// Budget against the truncated header, which adds the retrieve and followUp
 		// lines; a complete selection drops them below, so this only ever over-reserves.
-		const budgetHeader = contextHeader(input, "summary", true, summaryProvenance(input.text, algorithm));
+		const budgetHeader = contextHeader(input, "summary", true, provenance);
 		const bodyBudget = Math.max(0, maxBytes - byteLength(budgetHeader) - 1);
 		const selected = diagnostic
 			? deterministicDiagnosticSummary(body, bodyBudget, redact)
 			: deterministicHeadTailSummary(body, redact);
 		const summaryBytes = byteLength(selected.text);
-		const provenance = summaryProvenance(input.text, algorithm, selected.redactions);
+		if (selected.redactions > 0) provenance.redactions = selected.redactions;
 		// "Nothing omitted" is only true if the whole selection also survives the
 		// header it would then render, so the claim can never itself be truncated.
 		const completeHeader = contextHeader(input, "summary", false, provenance, summaryBytes);
