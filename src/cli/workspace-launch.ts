@@ -17,9 +17,11 @@
  * that was installed, the new pin is installed here with one line of status,
  * and when that fails PanCode says so in one line and carries on.
  *
- * Inside the operator's own herdr, PanCode opens its own host nested in that pane
- * with a prefix that does not collide with the outer one. Inside PanCode's own
- * host it never opens another: that PanCode is the one the host was started for.
+ * Inside another terminal multiplexer (tmux, Zellij, GNU Screen, or the
+ * operator's own herdr), bare `pancode` stays in that pane instead of nesting
+ * a second multiplexer; inside an operator's herdr, PanCode reports its state
+ * and session directly to that host. Inside PanCode's own host it never opens
+ * another: that PanCode is the one the host was started for.
  */
 
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -62,13 +64,16 @@ export function workspaceEligibility(input: WorkspaceEligibilityInput): Workspac
 	for (const name of HOST_MULTIPLEXER_ENV) {
 		if (input.env[name]) return plain(`already inside a terminal multiplexer (${name})`);
 	}
-	const inHerdr = input.env.HERDR_ENV === "1";
-	if (inHerdr && input.insidePancodeHost) return plain("already inside PanCode's pane host");
+	if (input.env.HERDR_ENV === "1") {
+		return plain(
+			input.insidePancodeHost ? "already inside PanCode's pane host" : "already inside a terminal multiplexer (herdr)",
+		);
+	}
 	if (!input.allowEditorTerminal) {
 		const editor = detectEditorTerminal(input.env);
 		if (editor !== null) return plain(`${editor.name} integrated terminal`, editor);
 	}
-	return { kind: "open", nested: inHerdr };
+	return { kind: "open", nested: false };
 }
 
 /** The command line that starts this same PanCode inside the pane. */

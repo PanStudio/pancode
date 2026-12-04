@@ -121,6 +121,28 @@ interface MuxReportAgentRequest {
 	agent: string;
 	state: MuxReportableAgentState;
 	message?: string;
+	seq?: number;
+	agentSessionId?: string;
+	resumeArgv?: ReadonlyArray<string>;
+	signal?: AbortSignal;
+}
+
+interface MuxReportAgentSessionRequest {
+	paneId: string;
+	source: string;
+	agent: string;
+	seq?: number;
+	agentSessionId?: string;
+	resumeArgv?: ReadonlyArray<string>;
+	signal?: AbortSignal;
+}
+
+interface MuxReleaseAgentRequest {
+	paneId: string;
+	source: string;
+	agent: string;
+	seq?: number;
+	signal?: AbortSignal;
 }
 
 interface MuxWorkspaceCreateRequest {
@@ -267,6 +289,8 @@ export interface MuxClient {
 	serverReloadConfig(): Promise<void>;
 	/** Takes agent authority over a pane. Only ever called on PanCode-owned panes and PanCode's own pane. */
 	paneReportAgent(request: MuxReportAgentRequest): Promise<void>;
+	paneReportAgentSession(request: MuxReportAgentSessionRequest): Promise<void>;
+	paneReleaseAgent(request: MuxReleaseAgentRequest): Promise<void>;
 	paneReportMetadata(request: MuxReportMetadataRequest): Promise<void>;
 	subscribe(
 		kinds: ReadonlyArray<MuxEventKind>,
@@ -777,7 +801,40 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 					agent: request.agent,
 					state: request.state,
 					message: request.message,
+					seq: request.seq,
+					agent_session_id: request.agentSessionId,
+					resume_argv: request.resumeArgv,
 				}),
+				undefined,
+				request.signal,
+			);
+		},
+		async paneReportAgentSession(request: MuxReportAgentSessionRequest): Promise<void> {
+			await call(
+				"pane.report_agent_session",
+				params({
+					pane_id: request.paneId,
+					source: request.source,
+					agent: request.agent,
+					seq: request.seq,
+					agent_session_id: request.agentSessionId,
+					resume_argv: request.resumeArgv,
+				}),
+				undefined,
+				request.signal,
+			);
+		},
+		async paneReleaseAgent(request: MuxReleaseAgentRequest): Promise<void> {
+			await call(
+				"pane.release_agent",
+				params({
+					pane_id: request.paneId,
+					source: request.source,
+					agent: request.agent,
+					seq: request.seq,
+				}),
+				undefined,
+				request.signal,
 			);
 		},
 		async paneReportMetadata(request: MuxReportMetadataRequest): Promise<void> {

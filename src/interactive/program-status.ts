@@ -63,7 +63,7 @@ export function createProgramStatusReport(deps: ProgramStatusReportDeps): { disp
 	let settling: ReturnType<typeof setTimeout> | undefined;
 	const unsubscribe = deps.bus.subscribe("agent.status_changed", (payload) => {
 		clearTimeout(settling);
-		const state = selfStateFor(payload.phase);
+		const state = selfStateFor(payload.phase, payload.metadata?.toolName);
 		if (state !== "idle") return report(state);
 		settling = setTimeout(() => report("idle"), IDLE_SETTLE_MS);
 		settling.unref?.();
