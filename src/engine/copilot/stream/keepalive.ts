@@ -16,18 +16,14 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { Api, Model, Tool, Usage } from "@earendil-works/pi-ai";
-import type { CopilotSession, Tool as CopilotTool, SessionEvent } from "@github/copilot-sdk";
+import type { Api, Model, Usage } from "@earendil-works/pi-ai";
+import type { CopilotSession, SessionEvent } from "@github/copilot-sdk";
 import { writeDiagnostic } from "../../../core/diagnostics.js";
 import type { CopilotSessionOrigin } from "../../../core/telemetry/session-vocabulary.js";
-import { COPILOT_CLIENT_NAME, holdCopilotClient } from "../client.js";
-import {
-	cloneCopilotSessionEventsForKeepalive,
-	createCopilotSessionFs,
-	removeCopilotSessionRecords,
-} from "../session-fs.js";
+import { holdCopilotClient } from "../client.js";
+import { cloneCopilotSessionEventsForKeepalive, removeCopilotSessionRecords } from "../session-fs.js";
 import type { Conversation } from "./conversation.js";
-import type { ReasoningEffort } from "./open.js";
+import { copilotSessionConfig, copilotTools } from "./open.js";
 import type { CopilotStepBilling } from "./step.js";
 
 /** Upper bound on waiting for a keepalive clone's metrics or RPC cleanup. */
@@ -97,21 +93,6 @@ function errorReply(
 		usage: emptyUsage(),
 		...(disabled ? { copilotKeepaliveDisabled: true } : {}),
 	};
-}
-
-function rejectingTools(tools: ReadonlyArray<Tool>): CopilotTool[] {
-	return tools.map((tool) => ({
-		name: tool.name,
-		description: tool.description,
-		parameters: JSON.parse(JSON.stringify(tool.parameters ?? { type: "object", properties: {} })) as Record<
-			string,
-			unknown
-		>,
-		overridesBuiltInTool: true,
-		skipPermission: true,
-		defer: "never" as const,
-		handler: () => Promise.reject(new Error("Keepalive replay does not execute tools")),
-	}));
 }
 
 function completedWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -190,31 +171,15 @@ export async function replayCopilotCacheKeepalive(
 		}
 
 		const opening = active.client.resumeSession(cloneId, {
-			createSessionFsProvider: () => createCopilotSessionFs(cloneId),
+			...copilotSessionConfig(
+				cloneId,
+				active.model,
+				active,
+				copilotTools(active.tools, () => Promise.reject(new Error("Keepalive replay does not execute tools"))),
+				"PanCode keepalive replay executes no Copilot tools.",
+			),
 			allowTranscriptRecovery: false,
-			model: active.model,
-			clientName: COPILOT_CLIENT_NAME,
-			streaming: true,
-			systemMessage: {
-				mode: "replace" as const,
-				content: active.systemPrompt,
-				...(active.systemBlocks !== undefined ? { contentBlocks: active.systemBlocks } : {}),
-			},
-			tools: rejectingTools(active.tools),
-			availableTools: ["custom:*"],
-			infiniteSessions: { enabled: false },
-			largeOutput: { enabled: false },
-			enableSessionStore: false,
-			enableSkills: false,
-			enableConfigDiscovery: false,
-			workingDirectory: process.cwd(),
-			...(active.reasoningEffort !== undefined ? { reasoningEffort: active.reasoningEffort as ReasoningEffort } : {}),
-			...(active.contextTier === "long_context" ? { contextTier: active.contextTier } : {}),
 			modelCapabilities: { limits: { max_output_tokens: outputTokens } },
-			onPermissionRequest: () => ({
-				kind: "reject" as const,
-				feedback: "PanCode keepalive replay executes no Copilot tools.",
-			}),
 		});
 		clone = await completedWithin(opening, KEEPALIVE_RPC_TIMEOUT_MS, null);
 		if (!clone) {

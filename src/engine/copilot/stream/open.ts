@@ -62,7 +62,7 @@ export function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptio
 	}
 }
 
-export function declareTools(conversationRef: () => Conversation | null, tools: ReadonlyArray<Tool>): CopilotTool[] {
+export function copilotTools(tools: ReadonlyArray<Tool>, handler: NonNullable<CopilotTool["handler"]>): CopilotTool[] {
 	return tools.map((tool) => ({
 		name: tool.name,
 		description: tool.description,
@@ -75,12 +75,16 @@ export function declareTools(conversationRef: () => Conversation | null, tools: 
 		// PanCode's loop runs this call under PanCode's permission policy before the result comes back.
 		skipPermission: true,
 		defer: "never" as const,
-		handler: (_args: unknown, invocation: { toolCallId: string; signal?: AbortSignal }) => {
-			const conversation = conversationRef();
-			if (!conversation) return Promise.reject(new Error("PanCode's Copilot conversation is not available"));
-			return conversation.park(invocation.toolCallId, invocation.signal);
-		},
+		handler,
 	}));
+}
+
+export function declareTools(conversationRef: () => Conversation | null, tools: ReadonlyArray<Tool>): CopilotTool[] {
+	return copilotTools(tools, (_args, invocation) => {
+		const conversation = conversationRef();
+		if (!conversation) return Promise.reject(new Error("PanCode's Copilot conversation is not available"));
+		return conversation.park(invocation.toolCallId, invocation.signal);
+	});
 }
 
 export class CopilotOpenCanceled extends Error {
@@ -157,39 +161,13 @@ export async function openConversationHeld(input: {
 	const client = await copilotClient();
 	let conversation: Conversation | null = null;
 	const sessionId = input.resume?.sessionId ?? randomUUID();
-	// One configuration for both: a resumed session gets the same sessionFs, system message, tools and refusal of
-	// built-ins as a created one, with the current model, effort and tier.
-	const config = {
-		createSessionFsProvider: () => createCopilotSessionFs(sessionId),
-		model: input.model.id,
-		clientName: COPILOT_CLIENT_NAME,
-		streaming: true,
-		// Replace, not append: PanCode's compiled prompt carries its identity, safety rules and tool contract, and
-		// Copilot's default sections describe built-in tools that are excluded here.
-		systemMessage: {
-			mode: "replace" as const,
-			content: input.systemPrompt,
-			...(input.systemBlocks !== undefined ? { contentBlocks: input.systemBlocks } : {}),
-		},
-		tools: declareTools(() => conversation, input.tools),
-		availableTools: ["custom:*"],
-		infiniteSessions: { enabled: false },
-		// PanCode's registry already capped every result and offloaded the rest to a real path the model can read.
-		// The runtime's own spill (at 50 KB, under PanCode's 64 KB cap) names a sessionFs path that exists nowhere.
-		largeOutput: { enabled: false },
-		enableSessionStore: false,
-		enableSkills: false,
-		enableConfigDiscovery: false,
-		workingDirectory: process.cwd(),
-		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
-		// Request long_context when active; omitting it keeps the runtime's standard tier.
-		...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
-		// No Copilot built-in runs, so any permission request is outside PanCode's surface and is refused.
-		onPermissionRequest: () => ({
-			kind: "reject" as const,
-			feedback: "PanCode governs every tool call; Copilot built-in tools are disabled in this session.",
-		}),
-	};
+	const config = copilotSessionConfig(
+		sessionId,
+		input.model.id,
+		input,
+		declareTools(() => conversation, input.tools),
+		"PanCode governs every tool call; Copilot built-in tools are disabled in this session.",
+	);
 	const session = await (input.resume
 		? client.resumeSession(sessionId, config)
 		: client.createSession({ sessionId, ...config })
@@ -220,6 +198,48 @@ export async function openConversationHeld(input: {
 	// Warm the in-memory billing cache from the already-connected runtime when a disk-cached probe skipped listModels.
 	if (cachedCopilotModelBilling(input.model.id) === undefined) void listHeldCopilotModels().catch(() => undefined);
 	return opened;
+}
+
+export function copilotSessionConfig(
+	sessionId: string,
+	model: string,
+	input: {
+		systemPrompt: string;
+		systemBlocks?: ReadonlyArray<SystemBlock> | undefined;
+		reasoningEffort: string | undefined;
+		contextTier: ContextTier;
+	},
+	tools: CopilotTool[],
+	feedback: string,
+): SessionConfig {
+	return {
+		createSessionFsProvider: () => createCopilotSessionFs(sessionId),
+		model,
+		clientName: COPILOT_CLIENT_NAME,
+		streaming: true,
+		// Replace, not append: PanCode's compiled prompt carries its identity, safety rules and tool contract, and
+		// Copilot's default sections describe built-in tools that are excluded here.
+		systemMessage: {
+			mode: "replace" as const,
+			content: input.systemPrompt,
+			...(input.systemBlocks !== undefined ? { contentBlocks: input.systemBlocks } : {}),
+		},
+		tools,
+		availableTools: ["custom:*"],
+		infiniteSessions: { enabled: false },
+		// PanCode's registry already capped every result and offloaded the rest to a real path the model can read.
+		// The runtime's own spill (at 50 KB, under PanCode's 64 KB cap) names a sessionFs path that exists nowhere.
+		largeOutput: { enabled: false },
+		enableSessionStore: false,
+		enableSkills: false,
+		enableConfigDiscovery: false,
+		workingDirectory: process.cwd(),
+		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
+		// Request long_context when active; omitting it keeps the runtime's standard tier.
+		...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
+		// No Copilot built-in runs, so any permission request is outside PanCode's surface and is refused.
+		onPermissionRequest: () => ({ kind: "reject", feedback }),
+	};
 }
 
 /** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 1.0.26 rpc.d.ts). */
