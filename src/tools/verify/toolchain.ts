@@ -708,16 +708,6 @@ type PackageJsonParse =
 /** A package.json without scripts is ordinary, not a defect worth a diagnostic. */
 export const PACKAGE_JSON_NO_SCRIPTS = "package.json has no scripts object";
 
-function dependencyNames(parsed: Record<string, unknown>): Set<string> {
-	const names = new Set<string>();
-	for (const field of ["dependencies", "devDependencies"] as const) {
-		const map = parsed[field];
-		if (!map || typeof map !== "object" || Array.isArray(map)) continue;
-		for (const key of Object.keys(map as Record<string, unknown>)) names.add(key);
-	}
-	return names;
-}
-
 function parsePackageJsonText(text: string): PackageJsonParse {
 	let parsed: unknown;
 	try {
@@ -733,31 +723,9 @@ function parsePackageJsonText(text: string): PackageJsonParse {
 	if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) {
 		return { ok: false, reason: PACKAGE_JSON_NO_SCRIPTS };
 	}
-	return { ok: true, scripts: scripts as Record<string, unknown>, dependencies: dependencyNames(record) };
-}
-
-export interface PackageManifest {
-	path: string;
-	scripts: Record<string, unknown>;
-	dependencies: ReadonlySet<string>;
-}
-
-/** Read scripts (if any) and declared dependency names from a contained package.json before launch. */
-export function readPackageManifest(packagePath: string, workspaceRoot: string): PackageManifest | undefined {
-	const text = regularFileText(packagePath, workspaceRoot);
-	if (text === null || text instanceof Error) return undefined;
-	try {
-		const parsed: unknown = JSON.parse(text);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		const record = parsed as Record<string, unknown>;
-		const scripts =
-			record.scripts && typeof record.scripts === "object" && !Array.isArray(record.scripts)
-				? (record.scripts as Record<string, unknown>)
-				: {};
-		return { path: packagePath, scripts, dependencies: dependencyNames(record) };
-	} catch {
-		return undefined;
-	}
+	const deps = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : []);
+	const dependencies = new Set([...deps(record.dependencies), ...deps(record.devDependencies)]);
+	return { ok: true, scripts: scripts as Record<string, unknown>, dependencies };
 }
 
 /** Contained like every other declaration read, so a package.json symlinked outside the workspace is never parsed. */
