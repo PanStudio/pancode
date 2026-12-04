@@ -50,8 +50,7 @@ export function prepareRestoration(
 	currentState: MemoryRestorationInput["currentState"],
 	maxTokens: number,
 ): MemoryRestorationOffer | null {
-	const live = interventionSettings(scope);
-	if (!scope.commitScope || !live.enabled) return null;
+	if (!scope.commitScope || !interventionSettings(scope).enabled) return null;
 	const staleProceduralIds = new Set<string>();
 	for (const failure of scope.failures.values()) {
 		if (failure.lastStep <= scope.lastWorkspaceChangeStep) staleProceduralIds.add(failure.entryId);
@@ -62,7 +61,7 @@ export function prepareRestoration(
 			generation: scope.generation,
 			bank: scope.deps.bank.snapshot(),
 			currentState,
-			maxTokens: Math.min(maxTokens, live.maxTokens),
+			maxTokens: Math.min(maxTokens, interventionSettings(scope).maxTokens),
 			staleProceduralIds,
 		}) ?? null
 	);
@@ -154,6 +153,8 @@ export function reset(scope: InterventionScope): void {
 	}
 	settleDeliveries(scope, true);
 	scope.commitState?.dispose();
+	scope.commitState = null;
+	scope.commitScope = null;
 	scope.generation += 1;
 	scope.generationController.abort();
 	scope.generationController = new AbortController();

@@ -205,11 +205,9 @@ function touchedPaths(
 
 /** Approved repository lessons recommending a command that has not succeeded in this session. */
 function pendingCommandLessons(scope: InterventionScope): KeptLesson[] {
-	return keptLessons(scope).filter(
-		(lesson) =>
-			lesson.commands.recommended.length > 0 &&
-			!lesson.commands.recommended.some((quoted) => commandSucceeded(scope, quoted)),
-	);
+	return keptLessons(scope)
+		.filter((lesson) => lesson.commands.recommended.length > 0)
+		.filter((lesson) => !lesson.commands.recommended.some((quoted) => commandSucceeded(scope, quoted)));
 }
 
 /**

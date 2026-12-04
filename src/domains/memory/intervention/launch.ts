@@ -137,8 +137,8 @@ export async function runIdleStep(scope: InterventionScope): Promise<MemoryStepL
 }
 
 export function signalLoop(scope: InterventionScope): void {
-	const live = interventionSettings(scope);
-	if (!scope.disposed && live.enabled && live.surfaces.correct === "model") scope.pendingTriggers.add("loop_signal");
+	if (!scope.disposed && interventionSettings(scope).enabled && interventionSettings(scope).surfaces.correct === "model")
+		scope.pendingTriggers.add("loop_signal");
 }
 
 /**

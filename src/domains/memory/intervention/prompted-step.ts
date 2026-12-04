@@ -21,7 +21,6 @@ import {
 	type InterventionScope,
 	interventionSettings,
 	NO_EFFECTS,
-	noTokens,
 	workspaceRoot,
 	YIELDED_REASONS,
 } from "./scope.js";
@@ -65,8 +64,8 @@ export async function runPromptedStep(
 		bankOperations: 0,
 		droppedOperations: 0,
 		reminder: null,
-		inputTokens: noTokens,
-		outputTokens: noTokens,
+		inputTokens: { kind: "absent", reason: "not-applicable" },
+		outputTokens: { kind: "absent", reason: "not-applicable" },
 		usage: null,
 		presentedEntries: [],
 		effects: NO_EFFECTS,

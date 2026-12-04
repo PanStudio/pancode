@@ -207,9 +207,11 @@ export function recordShownRead(
 	const file = details?.file as { bytes?: unknown; mtimeMs?: unknown } | undefined;
 	const { startLine: start, endLine: end } = range ?? {};
 	if (typeof start !== "number" || typeof end !== "number" || end < start || range?.partialLine === true) return;
-	if (typeof file?.bytes !== "number" || typeof file.mtimeMs !== "number") return;
+	const bytes = file?.bytes;
+	const mtimeMs = file?.mtimeMs;
+	if (typeof bytes !== "number" || typeof mtimeMs !== "number") return;
 	const ranges = scope.shownReads.get(path) ?? [];
-	ranges.push({ start, end, bytes: file.bytes, mtimeMs: file.mtimeMs });
+	ranges.push({ start, end, bytes, mtimeMs });
 	if (ranges.length > SHOWN_READS_PER_PATH) ranges.splice(0, ranges.length - SHOWN_READS_PER_PATH);
 	touchBounded(scope.shownReads, path, ranges, SHOWN_READ_PATHS);
 }

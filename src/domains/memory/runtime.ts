@@ -361,13 +361,16 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		return stateDir;
 	}
 
-	#cwd(): string {
-		return this.#infrastructure?.cwd?.() ?? process.cwd();
+	#cwd(infra = this.#infrastructure): string {
+		return infra?.cwd?.() ?? process.cwd();
 	}
 
 	#observeLive(): boolean {
-		const settings = this.#infrastructure?.settings();
-		return this.#enabled && settings?.enabled === true && settings.surfaces.observe === "on";
+		return (
+			this.#enabled &&
+			this.#infrastructure?.settings().surfaces.observe === "on" &&
+			!!this.#infrastructure?.settings().enabled
+		);
 	}
 
 	/**
@@ -378,7 +381,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			return this.#keptLessons.lessons(this.#cwd());
+			return this.#keptLessons.lessons(this.#cwd(infra));
 		} catch {
 			return []; /* An unreadable store surfaces nothing; the session continues without it. */
 		}
@@ -400,7 +403,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			const root = this.#cwd();
+			const root = this.#cwd(infra);
 			const baseline = this.#sessionBaseline(root);
 			const demoted = this.delivery.demoted();
 			return this.#keptLessons
@@ -434,7 +437,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			const root = this.#cwd();
+			const root = this.#cwd(infra);
 			const repository = canonicalMemoryRepositoryIdentity(root);
 			if (repository === null) return [];
 			const session = infra.currentSession?.()?.id;
@@ -995,12 +998,12 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					if (observationTracing()) traceObservation("notes-rejected", { revision: work.revision, rejected, offered });
 				},
 			});
-			const readyCurrent = current && work.inputs.length > 0 ? this.#ready(current) : [];
-			if (
-				!current ||
-				!compatibleObservation(batch, current) ||
-				work.inputs.some((input) => !readyCurrent.some((ready) => ready.id === input.id && ready.digest === input.digest))
-			) {
+			const staleInputs = (source: ObservationSource): boolean => {
+				if (work.inputs.length === 0) return false;
+				const ready = this.#ready(source);
+				return work.inputs.some((input) => !ready.some((item) => item.id === input.id && item.digest === input.digest));
+			};
+			if (!current || !compatibleObservation(batch, current) || staleInputs(current)) {
 				this.#lastReason = "stale-result";
 				this.#event("invalidated", { reason: "stale-result", batchId: batch.id });
 				return "none";
@@ -1043,17 +1046,16 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			return "ran";
 		} finally {
 			clearTimeout(timeout);
-			const durationMs = performance.now() - started;
 			if (this.#controller === controller) {
 				this.#usage = usage;
-				this.#durationMs = durationMs;
+				this.#durationMs = performance.now() - started;
 			}
 			this.#event("preparation-settled", {
 				revision: work.revision,
 				priorObservationRevision: this.#ready(work.source).at(-1)?.digest ?? null,
 				route: client.route ?? null,
 				usage,
-				durationMs,
+				durationMs: performance.now() - started,
 				sessionId: work.source.sessionId,
 			});
 			if (this.#controller === controller) {
@@ -1282,7 +1284,6 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			revision: source.revision,
 		});
 		try {
-			const maxOutput = infra.settings().maxOutputTokens;
 			const retained = await retainCompletedTask({
 				stateDir: infra.stateDir(),
 				dataDir: infra.dataDir?.() ?? "",
@@ -1295,7 +1296,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					...(client.route ? { route: client.route } : {}),
 					complete: (request) => client.complete({ ...request, purpose: "memory.retain" }),
 				},
-				maxTokens: Math.min(maxOutput, infra.client.getModelMaxTokens(maxOutput)),
+				maxTokens: Math.min(
+					infra.settings().maxOutputTokens,
+					infra.client.getModelMaxTokens(infra.settings().maxOutputTokens),
+				),
 				timeoutMs,
 				signal: controller.signal,
 				isCurrent,
@@ -1353,7 +1357,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (infra?.settings().enabled && infra.dataDir && this.#deliveryBaseline?.session !== infra.currentSession?.()?.id) {
 			try {
-				this.#sessionBaseline(this.#cwd());
+				this.#sessionBaseline(this.#cwd(infra));
 			} catch {
 				// An unreadable store leaves the baseline to the first reminder.
 			}
