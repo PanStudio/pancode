@@ -425,7 +425,12 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Read]: {
 		class: "observe",
 		verbs: CLASS_VERBS.observe,
-		object: (args, context) => pathObject(pathArg(args, "path", context)),
+		// A batch read names its count; the `paths` row under it lists the files.
+		object: (args, context) =>
+			pathObject(pathArg(args, "path", context)) ??
+			(Array.isArray(args.paths) && args.paths.length > 0
+				? { text: `${args.paths.length} ${args.paths.length === 1 ? "file" : "files"}` }
+				: null),
 		consumes: ["path"],
 	},
 	[ToolNames.Ls]: {
