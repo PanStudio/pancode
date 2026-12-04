@@ -35,7 +35,7 @@ import {
 import { fleetEndAnswer } from "./monitor-fleet.js";
 import type { ToolResult } from "./tool-spec.js";
 
-export interface PlaybookRef {
+interface PlaybookRef {
 	readonly name: string;
 	readonly vars: Readonly<Record<string, string>>;
 	/** Validate and show the card; nothing is parked or started. */

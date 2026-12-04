@@ -18,7 +18,7 @@ import { joinSource } from "./read-documents/notebook.js";
 
 export const CELL_OPERATIONS = ["replace", "insert", "delete"] as const;
 export const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"] as const;
-export type NotebookCellType = (typeof NOTEBOOK_CELL_TYPES)[number];
+type NotebookCellType = (typeof NOTEBOOK_CELL_TYPES)[number];
 
 export interface CellOperation {
 	op: (typeof CELL_OPERATIONS)[number];

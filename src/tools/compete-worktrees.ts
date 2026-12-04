@@ -70,7 +70,7 @@ export interface CandidateWorktree {
 	provenance?: RunGateWorktreeProvenance;
 }
 
-export type CompeteGroupState = "active" | "cleanup-ready" | "winner-preserved";
+type CompeteGroupState = "active" | "cleanup-ready" | "winner-preserved";
 
 /** Proof that this exact directory was claimed as one compete transaction. */
 export interface CompeteGroupOwnership {

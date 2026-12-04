@@ -21,7 +21,7 @@ interface VisionBinding {
 	apiKey?: string;
 }
 
-export interface VisionAnalysis {
+interface VisionAnalysis {
 	connection: string;
 	model: string;
 	images: Array<{ index: number; description: string }>;

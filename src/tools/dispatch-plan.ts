@@ -51,7 +51,7 @@ import { prepareDispatchArguments } from "./dispatch-arguments.js";
  * A fleet plan's origin: a Scout split it continues, a batch whose tasks named their own dependencies, or a
  * playbook whose card (`DispatchPlanView.fleetRun`) lists its steps; `planHash` is that card's approval identity.
  */
-export type DispatchPlanSource =
+type DispatchPlanSource =
 	| null
 	| {
 			kind: "scout-transition";
@@ -72,7 +72,7 @@ export function provenancePlanSource(source: DispatchPlanSource): RunPlanProvena
 	return source === null || source.kind === "playbook" ? null : { ...source };
 }
 
-export type DispatchPlanAuthorityGrant = null | {
+type DispatchPlanAuthorityGrant = null | {
 	requested: AgentAutomationAuthority;
 	basis: "operator-plan-approval" | "yolo-policy" | "harness-read-only";
 };

@@ -76,14 +76,14 @@ interface ReproduceDigestMismatch {
 	actual: string;
 }
 
-export interface ReproduceRefusal {
+interface ReproduceRefusal {
 	reason: ReproduceRefusalReason;
 	message: string;
 	mismatches?: ReproduceDigestMismatch[];
 	provisionCommand?: string[];
 }
 
-export interface ReproduceRunFacts {
+interface ReproduceRunFacts {
 	argv: string[];
 	cwd: string;
 	/** Whether this run's process was created; false when spawn failed or the sandbox refused, so nothing ran. */

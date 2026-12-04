@@ -56,7 +56,7 @@ export interface PerfBaseline {
 }
 
 /** Identity of the baseline file a judgement read. */
-export interface PerfBaselineProvenance {
+interface PerfBaselineProvenance {
 	path: string;
 	/** SHA-256 of the exact baseline text. */
 	sha256: string;
@@ -66,7 +66,7 @@ export interface PerfBaselineProvenance {
 }
 
 /** Baseline host beside the judging host, with the fields that differ named. */
-export interface PerfEnvironmentComparison {
+interface PerfEnvironmentComparison {
 	baseline: PerfEnvironment;
 	current: PerfEnvironment;
 	differing: PerfEnvironmentField[];

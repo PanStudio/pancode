@@ -14,7 +14,7 @@
 
 import { isRecord } from "../../core/type-guards.js";
 
-export type NumericToleranceKind = "relative" | "absolute" | "ulp";
+type NumericToleranceKind = "relative" | "absolute" | "ulp";
 
 /**
  * How the named bounds combine. `all` (the default) requires every named
@@ -46,7 +46,7 @@ const DEFAULT_NUMERIC_NON_FINITE: NumericNonFinitePolicy = "fail";
 export const MAX_ULP_TOLERANCE = Number.MAX_SAFE_INTEGER;
 
 /** The bounds and combination rule that judge one key. */
-export interface NumericKeyTolerance {
+interface NumericKeyTolerance {
 	/** |actual - expected| / |expected| must not exceed this. Zero expected passes only on exact equality. */
 	relative?: number;
 	/** |actual - expected| must not exceed this. */
@@ -68,7 +68,7 @@ export interface NumericTolerance extends NumericKeyTolerance {
 	keys?: Record<string, NumericKeyTolerance>;
 }
 
-export type NumericValue = number | number[];
+type NumericValue = number | number[];
 export type NumericPayload = Record<string, NumericValue>;
 
 export type NumericFailureReason =
@@ -89,7 +89,7 @@ export type NumericFailureReason =
  * the protobuf JSON convention, and a serialized report reads back with every
  * distinction intact.
  */
-export type ReportedNumber = number | "NaN" | "Infinity" | "-Infinity";
+type ReportedNumber = number | "NaN" | "Infinity" | "-Infinity";
 
 function reportedNumber(value: number): ReportedNumber {
 	if (Number.isNaN(value)) return "NaN";
@@ -185,13 +185,13 @@ export interface ProvenanceProbeRecord {
 }
 
 /** What a judged check declared it reads and runs beside: input digests and probe outputs. */
-export interface JudgedProvenance {
+interface JudgedProvenance {
 	inputs: JudgedInputRecord[];
 	probes: ProvenanceProbeRecord[];
 }
 
 /** One key's spread across the runs of a repeated check. */
-export interface RepeatKeySpread {
+interface RepeatKeySpread {
 	key: string;
 	/**
 	 * The largest max-minus-min across runs of any one element; 0 means every run agreed exactly. Null when the runs

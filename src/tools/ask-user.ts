@@ -34,7 +34,7 @@ const MAX_ROUNDS = 24;
 type AskUserAction = "ask" | "complete";
 type AskUserMode = "round" | "single_question";
 
-export interface AskUserOption {
+interface AskUserOption {
 	label: string;
 	description?: string;
 }
