@@ -30,6 +30,7 @@ and the source disagree, the source in `src/` is authoritative.
 | Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
 | Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
+| Ask PanCode to show you around, and read the recipe it follows | [Show Me Around](guide/show-me-around.md) |
 | Make the shortcuts work in your terminal, editor, multiplexer and keyboard layout | [Keyboard and Terminals](guide/keyboard-and-terminals.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
 | Diagnose a problem by its exact message | [Troubleshooting](guide/troubleshooting.md) |

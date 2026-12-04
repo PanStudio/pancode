@@ -82,8 +82,8 @@ Start PanCode in a project. The first launch connects a model: it offers what
 it found on this machine (environment keys, stored logins, installed vendor
 CLIs, or local model servers), or you pick an API key, a subscription, a model
 server or a setup file from your lab. From inside a session, ask
-`Take a 2-minute tour with Panos` for a read-only hands-on tour of your
-workspace.
+`Show me around PanCode` and PanCode walks you through what you want to see
+([Show me around](docs/guide/show-me-around.md)).
 
 ```bash
 cd /path/to/your/project

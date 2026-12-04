@@ -42,10 +42,10 @@ function richWelcomeEnabled(): boolean {
 
 const PRODUCT_TAGLINE = "Systems software for coding agents";
 
-const TOUR_STARTER_TAGLINE = 'Try: "Take a 2-minute tour with Panos"';
+const SHOW_AROUND_TAGLINE = 'Try: "Show me around PanCode"';
 
 const WELCOME_TAGLINES = [
-	TOUR_STARTER_TAGLINE,
+	SHOW_AROUND_TAGLINE,
 	"Ask Panos how to use or extend PanCode.",
 	"Ask Panos to explain code before you change it.",
 	"/view shows every tool call and its full output.",
@@ -712,7 +712,7 @@ export function buildWelcomeDashboardLines(
 		Math.floor((terminalRows ?? 24) / 2),
 	);
 	const block = facts.map((row) => truncateToWidth(row, factWidth, GLYPH.ellipsis, false));
-	const effectiveTagline = tagline ?? (firstBoot ? TOUR_STARTER_TAGLINE : SESSION_TAGLINE);
+	const effectiveTagline = tagline ?? (firstBoot ? SHOW_AROUND_TAGLINE : SESSION_TAGLINE);
 	const taglineIndent = policy.evidence && factWidth >= 26 ? " ".repeat(FACT_INDENT) : "";
 	const taglineRoom = Math.max(1, factWidth - taglineIndent.length);
 	const taglineRows =

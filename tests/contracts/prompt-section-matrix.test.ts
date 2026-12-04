@@ -590,19 +590,19 @@ const rows: Row[] = [
 		{
 			name: `renders the attended tour line and omits the removed Demo guidance block (${profile})`,
 			inputs: { tier: "session" as const, profile },
-			present: ["No tips normally", "pancode-tour skill"],
+			present: ["No tips normally", "docs/guide/show-me-around.md"],
 			absent: ["## Demo guidance", "The harness shows capability tips itself"],
 		},
 		{
 			name: `omits the attended tour line on headless sessions (${profile})`,
 			inputs: { tier: "session" as const, profile, headless: true },
-			absent: ["pancode-tour", "## Demo guidance"],
+			absent: ["show-me-around", "## Demo guidance"],
 		},
 	]),
 	{
 		name: "omits the attended tour line on worker prompts",
 		inputs: { tier: "worker" },
-		absent: ["pancode-tour", "## Demo guidance"],
+		absent: ["show-me-around", "## Demo guidance"],
 	},
 ];
 
