@@ -34,9 +34,7 @@ export interface ShellHeredoc {
 	closed: boolean;
 	stripTabs: boolean;
 	body: string;
-	/** The redirect (`<<WORD`) and body spans, as offsets into the source. */
-	redirectStart: number;
-	redirectEnd: number;
+	/** The body's lines and its delimiter line, as offsets into the source. */
 	bodyStart: number;
 	bodyEnd: number;
 }
@@ -193,8 +191,6 @@ class Parser {
 			closed,
 			stripTabs: doc.stripTabs,
 			body: lines.length === 0 ? "" : `${lines.join("\n")}\n`,
-			redirectStart: doc.redirect.start,
-			redirectEnd: doc.redirect.end,
 			bodyStart,
 			bodyEnd: this.pos,
 		};

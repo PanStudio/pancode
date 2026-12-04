@@ -286,7 +286,7 @@ export function settingsMutationMatch(
 	const inline = inlineShellScript(command);
 	const scripts = inline !== null && inline !== command ? [command, inline] : [command];
 	for (const script of scripts) {
-		const staysData = script.includes("<<") && bodiesStayData(script);
+		const staysData = bodiesStayData(script);
 		const scanned =
 			staysData && withoutDataHeredocBodies(script, "all", "rails") === script
 				? withoutDataHeredocBodies(script, "all", "trust")

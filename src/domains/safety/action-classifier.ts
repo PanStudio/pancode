@@ -699,10 +699,19 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	// Closed quoted heredocs perform zero bash expansion: mask their redirects and bodies only for TMPDIR stability checks.
 	let tempCheckCommand = command;
 	if (script.heredocs.length > 0) {
-		const spans = script.heredocs.flatMap((doc) => [
-			{ start: doc.redirectStart, end: doc.redirectEnd, text: " ".repeat(doc.redirectEnd - doc.redirectStart) },
-			{ start: doc.bodyStart, end: doc.bodyEnd, text: "" },
-		]);
+		const spans: Array<{ start: number; end: number; text: string }> = [];
+		for (const item of script.items) {
+			for (const pipeline of item.andOr.pipelines) {
+				for (const step of pipeline.commands) {
+					for (const redirect of step.redirects) {
+						const doc = redirect.heredoc;
+						if (doc === undefined) continue;
+						spans.push({ start: redirect.start, end: redirect.end, text: " ".repeat(redirect.end - redirect.start) });
+						spans.push({ start: doc.bodyStart, end: doc.bodyEnd, text: "" });
+					}
+				}
+			}
+		}
 		for (const span of spans.sort((left, right) => right.start - left.start)) {
 			tempCheckCommand = `${tempCheckCommand.slice(0, span.start)}${span.text}${tempCheckCommand.slice(span.end)}`;
 		}
@@ -971,12 +980,7 @@ function walkPathReasons(
 	leadingScratchCd?: string | null,
 	memo: PathWalkMemo = createPathWalkMemo(),
 ): string[] {
-	const lexicalWorkspace = path.resolve(process.cwd());
-	const resolvedWorkspace = canonicalizePath(lexicalWorkspace, memo);
-	// A write into the workspace's own .git (config, hooks) runs as code the next time git runs (row 261).
-	const gitDirs = [...new Set([lexicalWorkspace, ...(resolvedWorkspace === null ? [] : [resolvedWorkspace])])].map(
-		(root) => path.join(root, ".git"),
-	);
+	const resolvedWorkspace = canonicalizePath(path.resolve(process.cwd()), memo);
 	const writeReasons = new Set<string>();
 	const cdReasons = new Set<string>();
 	let bases: ShellBases = argCwd === null ? null : [candidateBase(argCwd, memo)];
@@ -1003,6 +1007,10 @@ function walkPathReasons(
 		}
 		if (event.kind === "write") {
 			const target = event.target;
+			// A write into the workspace's own .git (config, hooks) runs as code the next time git runs (row 261).
+			const gitDirs = [path.resolve(process.cwd()), canonicalizePath(path.resolve(process.cwd()))]
+				.filter((root): root is string => root !== null)
+				.map((root) => path.join(root, ".git"));
 			const expandedWrite = expandShellHome(target);
 			if (expandedWrite !== null && !isDynamicShellPath(expandedWrite)) {
 				const from = path.isAbsolute(expandedWrite)
@@ -1374,13 +1382,10 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 
 	if (call.tool === ToolNames.Bash) {
 		const scan = scanStringOf(call.args);
-		const command = typeof call.args?.command === "string" ? call.args.command : null;
-		const commandText = command ?? "";
-		let gitCommands: string[] | null = null;
-		const normalizedGit = (): string[] => (gitCommands ??= command === null ? [] : normalizedGitCommands(command));
+		const commandText = typeof call.args?.command === "string" ? call.args.command : "";
 		const gitHit =
 			matchFirst(GIT_DESTRUCTIVE_PATTERNS, scan, commandText) ??
-			normalizedGit()
+			normalizedGitCommands(typeof call.args?.command === "string" ? call.args.command : "")
 				.map((candidate) => matchFirst(GIT_DESTRUCTIVE_PATTERNS, candidate))
 				.find((hit) => hit !== null);
 		if (gitHit) {
@@ -1398,6 +1403,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 		// resolved against the bash call's explicit cwd argument when
 		// supplied so a model cannot launder a write outside the workspace
 		// by combining a relative redirect with a cwd outside the workspace.
+		const command = typeof call.args?.command === "string" ? call.args.command : null;
 		const argCwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : undefined;
 		if (command !== null) {
 			const targetReasons = bashPathReasons(command, argCwd, undefined, memo);
@@ -1406,7 +1412,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 			}
 		}
 		if (
-			normalizedGit().some(
+			normalizedGitCommands(commandText).some(
 				(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
 			)
 		) {
