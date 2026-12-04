@@ -235,7 +235,7 @@ const PASS_ASSIGNMENT_NAME_RE = new RegExp(PASS_KEY_WORDS, "u");
 const PLAIN_PASS_VALUE_RE = /^\d{1,6}$/u;
 const SHAPED_ASSIGNMENT_NAME_RE = /KEY|TOKENS/iu;
 const PLAIN_ASSIGNMENT_VALUE_RE = /^(?:\d{1,6}|[a-z][a-z_]{0,15})$/u;
-const NON_SECRET_SHAPED_VALUE_RE = /^(?:""|''|(?:None|True|False|NULL|NIL|TRUE|FALSE)[)\]},:]*)$/u;
+const NON_SECRET_SHAPED_VALUE_RE = /^(?:""|''|None|True|False|NULL|NIL|TRUE|FALSE)$/u;
 // Code and prose quote the example: `'key=value'`, `"key=a=b\n")`. The quote, bracket, sentence stop or literal escape the
 // value charset swallows is not credential material, so a key-shaped value is judged on what lies inside them, and a
 // nested `a=b` shows when each piece is plain and no piece before an `=` is a strict or pass secret name.

@@ -155,6 +155,7 @@ describe("approval card arguments of an uncurated tool", () => {
 			["key=\"\"'opaque-session-12345'", false],
 			["key=\"\"'True.'", false],
 			["key=True=FALSE", false],
+			["key=True:,,::,:,,,::,,::", false],
 			["sort_key=name", true],
 			["max_tokens=128", true],
 			// `auth` stops short of author and authority, which name no credential.
