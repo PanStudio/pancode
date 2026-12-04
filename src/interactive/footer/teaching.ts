@@ -366,8 +366,15 @@ export function selectContextualMoment(
 	}
 
 	// 2. First active streaming turn
+	// A running turn re-enters `preparing` and `tool_running` at every step, so the line holds across them: dropping
+	// it there swapped the hint row's text several times a turn. A prompt still being handed over holds typed text.
+	const phase = state.status.phase;
 	const streaming =
-		state.status.phase === "waiting_model" || state.status.phase === "thinking" || state.status.phase === "writing";
+		phase === "waiting_model" ||
+		phase === "thinking" ||
+		phase === "writing" ||
+		phase === "tool_running" ||
+		(phase === "preparing" && state.status.preparingSubmission !== true);
 	if (streaming && eligible("moment:first-stream", ["steer"])) {
 		const queueKey = liveKey("pancode.queue.open");
 		const queueSuffix = queueKey
