@@ -52,12 +52,7 @@ import { clearRootCancelRequest, readRootCancelRequest } from "../domains/dispat
 import { capacityDrain, fleetAdmissionRefusal, setCapacityDraining } from "../domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { bindExecutionPlanEndpoints, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
-import {
-	agentRoleFactsResolver,
-	gateAuthorContractKind,
-	requestRunRole,
-	withAttemptRole,
-} from "../domains/dispatch/execution-role.js";
+import { agentRoleFactsResolver } from "../domains/dispatch/execution-role.js";
 import {
 	type FleetEndLimits,
 	fleetCostCapStopMessage,
@@ -118,7 +113,7 @@ import { admissionStatus, type FleetAdmissionStatus, runFleetStatus } from "./fl
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
-import { playbookAgents, playbookPreflightDiagnostic } from "./playbook-preflight.js";
+import { playbookAgents, playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
 import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
@@ -529,34 +524,7 @@ async function runFleetTracked(
 			...(vars ? { vars } : {}),
 			playbook,
 			task: prompt,
-			resolveAgent(context) {
-				const spec = agents.getSpec(context.agentId);
-				if (spec === null || spec.capabilityClass === "orchestration" || spec.capabilityClass === "internal") {
-					throw new Error(`fleet step '${context.stepId}' has no automatable agent authority`);
-				}
-				const requestRole = requestRunRole(
-					{
-						agentId: context.agentId,
-						readOnly: context.scope === "readonly",
-						...(context.gateRole !== undefined ? { gate: { role: context.gateRole } } : {}),
-					},
-					roleFacts,
-				);
-				return {
-					requestedAuthority: spec.capabilityClass,
-					approvedAuthority: spec.capabilityClass,
-					resultContract: spec.resultContract,
-					expectedResultContract:
-						context.planRole === true
-							? "delegation-plan"
-							: context.gateAuthorRole === true
-								? gateAuthorContractKind(requestRole)
-								: context.gateRole === "reviewer"
-									? "review-verdict"
-									: spec.resultContract.kind,
-					executionRole: withAttemptRole(requestRole, context.attempt),
-				};
-			},
+			resolveAgent: (context) => resolvedFleetAgentAuthority(agents.getSpec(context.agentId), context, roleFacts, "fleet"),
 		});
 	} catch (err) {
 		return exitWith(fail(err instanceof Error ? err.message : String(err)), () => loaded.stop());

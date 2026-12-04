@@ -103,8 +103,37 @@ export function playbookPreflightDiagnostic(
 	return null;
 }
 
-function discoverSpecs(cwd: string): AgentSpec[] {
-	return discoverAgentRecipes(loadSkills, cwd).map(normalizeAgentSpec);
+export function resolvedFleetAgentAuthority(
+	spec: AgentSpec | null,
+	context: Parameters<Parameters<typeof compileFleetExecutionPlan>[0]["resolveAgent"]>[0],
+	lookup: Parameters<typeof requestRunRole>[1],
+	stepKind: "fleet" | "playbook",
+) {
+	if (spec === null || spec.capabilityClass === "orchestration" || spec.capabilityClass === "internal") {
+		throw new Error(`${stepKind} step '${context.stepId}' has no automatable agent authority`);
+	}
+	const role = requestRunRole(
+		{
+			agentId: context.agentId,
+			readOnly: context.scope === "readonly",
+			...(context.gateRole !== undefined ? { gate: { role: context.gateRole } } : {}),
+		},
+		lookup,
+	);
+	return {
+		requestedAuthority: spec.capabilityClass,
+		approvedAuthority: spec.capabilityClass,
+		resultContract: spec.resultContract,
+		expectedResultContract:
+			context.planRole === true
+				? "delegation-plan"
+				: context.gateAuthorRole === true
+					? gateAuthorContractKind(role)
+					: context.gateRole === "reviewer"
+						? "review-verdict"
+						: spec.resultContract.kind,
+		executionRole: withAttemptRole(role, context.attempt),
+	};
 }
 
 export function inspectPlaybook(name: string, vars?: Readonly<Record<string, string>>): PlaybookPreflightResult {
@@ -112,7 +141,7 @@ export function inspectPlaybook(name: string, vars?: Readonly<Record<string, str
 	const playbook = loadPlaybook(cwd, name);
 	const commands = playbookCommandsFor(cwd, playbook);
 	const prompt = vars === undefined ? playbook.body : renderPlaybookPrompt(playbook.body, vars);
-	const specs = discoverSpecs(cwd);
+	const specs = discoverAgentRecipes(loadSkills, cwd).map(normalizeAgentSpec);
 	const byId = new Map(specs.map((spec) => [spec.id, spec]));
 	const resolved = new Set<string>();
 	// The same effective stack fleet run boots with, so a connection or profile a
@@ -135,32 +164,9 @@ export function inspectPlaybook(name: string, vars?: Readonly<Record<string, str
 			if (isShadowAgent(spec)) {
 				throw new Error(`${userOriginAudienceRefusal(spec, null)} (step '${context.stepId}')`);
 			}
-			if (spec.capabilityClass === "orchestration" || spec.capabilityClass === "internal") {
-				throw new Error(`playbook step '${context.stepId}' has no automatable agent authority`);
-			}
+			const authority = resolvedFleetAgentAuthority(spec, context, (id) => byId.get(id) ?? null, "playbook");
 			resolved.add(spec.id);
-			const role = requestRunRole(
-				{
-					agentId: spec.id,
-					readOnly: context.scope === "readonly",
-					...(context.gateRole === undefined ? {} : { gate: { role: context.gateRole } }),
-				},
-				(id) => byId.get(id) ?? null,
-			);
-			return {
-				requestedAuthority: spec.capabilityClass,
-				approvedAuthority: spec.capabilityClass,
-				resultContract: spec.resultContract,
-				expectedResultContract:
-					context.planRole === true
-						? "delegation-plan"
-						: context.gateAuthorRole === true
-							? gateAuthorContractKind(role)
-							: context.gateRole === "reviewer"
-								? "review-verdict"
-								: spec.resultContract.kind,
-				executionRole: withAttemptRole(role, context.attempt),
-			};
+			return authority;
 		},
 	});
 	return {
