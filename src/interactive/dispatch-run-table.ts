@@ -46,7 +46,7 @@ import { approvalWaitWords, compactQuantity, completedRunMark, workerActivityWor
 export interface RunTableOptions {
 	/** The run under the cursor; when given, every row reserves the cursor column. */
 	selectedRunId?: string | null;
-	/** A dashboard page: the fleet phase and node columns stay on the board. */
+	/** A dashboard page: the fleet phase and host columns stay on the board. */
 	compact?: boolean;
 	tick?: number;
 	now?: number;
@@ -229,7 +229,7 @@ const BOARD_COLUMN_ORDER: readonly BoardColumn[] = [
 	"in",
 	"out",
 	"cost",
-	"node",
+	"host",
 	"account",
 	"text",
 ];
@@ -241,7 +241,7 @@ const BOARD_HEADER: Readonly<Record<BoardColumn, string>> = {
 	in: "in",
 	out: "out",
 	cost: "cost",
-	node: "node",
+	host: "host",
 	account: "account",
 	text: `now ${GLYPH.sep} task`,
 };
@@ -249,7 +249,7 @@ const BOARD_HEADER: Readonly<Record<BoardColumn, string>> = {
 /** The order columns leave when the width cannot hold them, first to go first (6.5); a column absent never drops. */
 const BOARD_DROP_RANK: Readonly<Partial<Record<BoardColumn, number>>> = {
 	account: 1,
-	node: 2,
+	host: 2,
 	cost: 3,
 	in: 4,
 	out: 5,
@@ -262,7 +262,7 @@ const BOARD_COLUMN_FACT: Readonly<Partial<Record<BoardColumn, string>>> = {
 	in: "tokens",
 	out: "tokens",
 	cost: "cost",
-	node: "node",
+	host: "host",
 	account: "account",
 };
 
@@ -270,7 +270,7 @@ const RIGHT_ALIGNED: ReadonlySet<BoardColumn> = new Set(["time", "in", "out", "c
 
 /**
  * The text column keeps twelve cells in a W2 table and three tenths of the row from W3, so a quieter column drops
- * before the text is cut to a stub: at 76 cells a node or an account leaves before the task does.
+ * before the text is cut to a stub: at 76 cells a host or an account leaves before the task does.
  */
 function boardTextMin(width: number): number {
 	return widthClass(width) === "W2" ? 12 : Math.max(12, Math.ceil(width * 0.3));
@@ -281,10 +281,10 @@ const NARROW_STATE_MAX = 14;
 
 /**
  * The columns the tier offers at the measured width's class (6.5, 2.3): time from W2, the telemetry columns from W3,
- * and optional columns (`cost`, `node`, `account`) only when at least one listed row carries a real value.
+ * and optional columns (`cost`, `host`, `account`) only when at least one listed row carries a real value.
  * W1 is one column and has no header.
  */
-function boardColumns(width: number, anyNode: boolean, anyAccount: boolean, anyCost: boolean): BoardColumn[] {
+function boardColumns(width: number, anyHost: boolean, anyAccount: boolean, anyCost: boolean): BoardColumn[] {
 	const offered = new Set(tierPolicy().boardColumns);
 	const measured = widthClass(width);
 	return BOARD_COLUMN_ORDER.filter((column) => {
@@ -292,7 +292,7 @@ function boardColumns(width: number, anyNode: boolean, anyAccount: boolean, anyC
 		if (column === "state" || column === "agent" || column === "text") return true;
 		if (column === "time") return measured !== "W1";
 		if (column === "cost" && !anyCost) return false;
-		if (column === "node" && !anyNode) return false;
+		if (column === "host" && !anyHost) return false;
 		if (column === "account" && !anyAccount) return false;
 		return measured !== "W1" && measured !== "W2";
 	});
@@ -384,13 +384,13 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 		state: `${cursorLead(theme, context, selected)}${runStatusCell(theme, row, context.tick, context.width, context.glyphOnly)}`,
 		agent: `${prefix.text}${selected ? theme.style("selectedOption", label, { bold: true }) : theme.fg("workerIdentity", label)}${step}`,
 		time: row.telemetry?.activity.elapsed.display ?? (row.status === "enqueued" ? "" : formatElapsed(row.elapsedMs)),
-		node: row.node ?? "local",
+		host: row.host ?? "local",
 		text: runTextCell(theme, row, context),
 	};
 	if (row.plan !== undefined) {
 		// A plan's workers have their own rows, so its row sums nothing a reader could mistake for measured.
 		cells.cost = { text: row.plan.costText ?? NO_VALUE, tone: "muted" };
-		cells.node = "";
+		cells.host = "";
 		return cells;
 	}
 	const usage = dispatchUsageText(row.usage);
@@ -436,7 +436,7 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 	const safe = Math.max(1, Math.floor(width));
 	const runs = items.flatMap((item) => (item.kind === "run" ? [item.row] : []));
 	const quota = options.quota ?? [];
-	const anyNode = options.compact !== true && runs.some((row) => row.node !== undefined && row.node !== "local");
+	const anyHost = options.compact !== true && runs.some((row) => row.host !== undefined && row.host !== "local");
 	const anyAccount = runs.some((row) => routeWeeklyQuota(row, quota) !== null);
 	const oneColumn = widthClass(safe) === "W1";
 	const context: BoardCellContext = {
@@ -475,7 +475,7 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 			? NARROW_STATE_MAX + (context.cursor ? 2 : 0)
 			: column === "agent"
 				? 30
-				: column === "node"
+				: column === "host"
 					? 12
 					: Number.POSITIVE_INFINITY;
 	const natural = (column: BoardColumn): number =>
@@ -483,7 +483,7 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 			cap(column),
 			Math.max(visibleWidth(label(column)), ...cells.map((cell) => visibleWidth(paintedCell(theme, cell[column])))),
 		);
-	let kept = boardColumns(safe, anyNode, anyAccount, anyCost).filter((column) => column !== "text");
+	let kept = boardColumns(safe, anyHost, anyAccount, anyCost).filter((column) => column !== "text");
 	const dropped: BoardColumn[] = [];
 	const used = (): number => kept.reduce((sum, column) => sum + natural(column) + BOARD_GAP, 0);
 	while (used() + boardTextMin(safe) > safe) {
@@ -568,7 +568,7 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.hostVerification ?? "",
 		row.outcomeDetail ?? "",
 		row.phase ? `${row.phase.wave}/${row.phase.stepId}` : "",
-		row.node ?? "",
+		row.host ?? "",
 		row.taskSummary?.length ?? 0,
 		row.plan ? row.plan.steps.map((step) => step.state).join(",") : "",
 	].join("|");

@@ -13,7 +13,7 @@ import { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
-import type { FleetNodeSnapshot } from "../../domains/scheduling/cluster.js";
+import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import type { SettingItem } from "../../engine/tui.js";
 
 export const SETTINGS_OVERLAY_WIDTH = "100%";
@@ -88,8 +88,8 @@ export const SETTINGS_SECTION_DESCRIPTIONS = Object.fromEntries(
 ) as Record<SettingsSectionId, string>;
 
 /**
- * Entry rows (one per fleet profile field, agent binding, connection, fleet node)
- * are keyed by the config path they edit; SSH node rows also open management actions.
+ * Entry rows (one per fleet profile field, agent binding, connection, fleet host)
+ * are keyed by the config path they edit; SSH host rows also open management actions.
  */
 export type EntrySettingId =
 	| `setting.${string}`
@@ -97,7 +97,7 @@ export type EntrySettingId =
 	| `fleet.agentProfiles.${string}`
 	| "systemOne.use"
 	| `connections.${string}`
-	| `fleet.nodes.${string}`
+	| `fleet.hosts.${string}`
 	| `fleet.endpoints.${string}`;
 export type EditableSettingId = keyof typeof SETTINGS_LABELS_BY_ID | EntrySettingId;
 export type GroupHeaderId = `settings.group.${string}`;
@@ -199,8 +199,8 @@ export interface BuildSettingItemsOptions {
 	getSettings?: () => Readonly<PancodeSettings>;
 	/** Re-derive rows after an action that changes what they show without a commit (a health probe). */
 	requestRefresh?: () => void;
-	/** Live fleet node snapshots (scheduling.fleet.list()); absent hides the node rows. */
-	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
+	/** Live fleet host snapshots (scheduling.fleet.list()); absent hides the host rows. */
+	getFleetHosts?: () => ReadonlyArray<FleetHostSnapshot>;
 	/** Live in-process dispatch breaker state per route; absent shows no breaker state. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Run the API-key / OAuth connect flow for a connection; absent hides the action. `replaceKey` asks for a new key first. */

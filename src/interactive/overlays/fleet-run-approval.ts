@@ -137,7 +137,7 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 		step.route === undefined
 			? UNRESOLVED_ROUTE
 			: formatConnectionLabel(step.route.connectionId, step.route.wireModelId, { abbreviate: false });
-	const node = step.route === undefined ? "" : `${sep()}node ${step.route.nodeId}`;
+	const host = step.route === undefined ? "" : `${sep()}host ${step.route.hostId}`;
 	const declaredRoute =
 		step.connection !== undefined
 			? `${sep()}connection ${step.connection}`
@@ -154,7 +154,7 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 			: `${sep()}roster ${step.plan.roster.join(", ")}${sep()}maxTasks ${step.plan.maxTasks}${step.plan.proposals ? `${sep()}proposals` : ""}`;
 	const expect = step.expect === undefined ? "" : `${sep()}expect ${step.expect}`;
 	return [
-		{ label: "route", value: `${route}${node}${declaredRoute}${gate}${dynamicPlan}${expect}`, tone: "muted" },
+		{ label: "route", value: `${route}${host}${declaredRoute}${gate}${dynamicPlan}${expect}`, tone: "muted" },
 		scope,
 	];
 }

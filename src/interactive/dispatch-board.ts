@@ -169,7 +169,7 @@ function boardFactLines(
 					"connection",
 					[
 						theme.fg("footerIdentity", formatRowRoute(row)),
-						...(row.node === undefined || row.node === "local" ? [] : [theme.fg("body", `on node ${row.node}`)]),
+						...(row.host === undefined || row.host === "local" ? [] : [theme.fg("body", `on host ${row.host}`)]),
 					],
 					width,
 				),

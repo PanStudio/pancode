@@ -240,8 +240,8 @@ export function renderQuotaAccounts(
 }
 
 /** Only a known local credential owner can be associated with a reading (#434). */
-function routeAccount(route: Pick<DispatchBoardRow, "runtimeId" | "node">, providers: QuotaProviders) {
-	if (route.node && route.node !== "local") return undefined;
+function routeAccount(route: Pick<DispatchBoardRow, "runtimeId" | "host">, providers: QuotaProviders) {
+	if (route.host && route.host !== "local") return undefined;
 	const provider = (
 		{
 			"claude-code": "claude-code",
@@ -253,7 +253,7 @@ function routeAccount(route: Pick<DispatchBoardRow, "runtimeId" | "node">, provi
 }
 
 export function routeWeeklyQuota(
-	route: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "node">,
+	route: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">,
 	providers: QuotaProviders,
 ): { label: string; account: string; severity: QuotaSeverity } | null {
 	const account = routeAccount(route, providers);
@@ -284,13 +284,13 @@ const SUBSCRIPTION_RUNTIME_PROVIDER: Readonly<Record<string, string>> = {
 /**
  * The quota accounts a route or a session's connections draw from: an account whose provider owns the runtime's local
  * credential, or whose credential names one of the connections (a streamed Codex reading is keyed `codex:<connection>`). A
- * remote node's credential is not this machine's, so it links none.
+ * remote host's credential is not this machine's, so it links none.
  */
 export function linkedQuotaAccounts(
 	providers: QuotaProviders,
-	scope: { runtimeIds?: readonly string[]; connectionIds?: readonly string[]; node?: string | undefined },
+	scope: { runtimeIds?: readonly string[]; connectionIds?: readonly string[]; host?: string | undefined },
 ): QuotaProviders {
-	if (scope.node && scope.node !== "local") return [];
+	if (scope.host && scope.host !== "local") return [];
 	const owners = new Set((scope.runtimeIds ?? []).flatMap((id) => SUBSCRIPTION_RUNTIME_PROVIDER[id] ?? []));
 	const connections = new Set(scope.connectionIds ?? []);
 	return providers.filter(
@@ -373,8 +373,8 @@ export function quotaWaitWords(binding: BindingQuotaWindow | null, now = Date.no
 	return `waiting for quota on ${bindingWindowWords(binding, now)} ${GLYPH.sep} ${age}`;
 }
 
-export function workerQuotaLabel(row: Pick<DispatchBoardRow, "runtimeId" | "node">, providers: QuotaProviders): string {
-	if (row.node && row.node !== "local") return "Account quota unavailable for remote credentials";
+export function workerQuotaLabel(row: Pick<DispatchBoardRow, "runtimeId" | "host">, providers: QuotaProviders): string {
+	if (row.host && row.host !== "local") return "Account quota unavailable for remote credentials";
 	const account = routeAccount(row, providers);
 	if (!account) return "Account quota not linked to this runtime";
 	return `Shared ${account.provider}${account.stale ? ` ${GLYPH.sep} STALE` : ""} ${GLYPH.sep} ${account.windows.map((window) => `${window.label ?? window.key} ${window.usedPct.display} used`).join(` ${GLYPH.sep} `) || "no windows reported"}`;
@@ -411,8 +411,8 @@ function recordedRoute({ run, enqueued }: RecordedWorkerRun): string {
 	const route = run.settled?.route ?? enqueued;
 	if (!route) return "Route not recorded";
 	const connectionId = route.connectionId;
-	const node = run.settled ? run.settled.node?.id : enqueued?.node;
-	return `${connectionId} / ${route.wireModelId}${node && node !== "local" ? ` ${GLYPH.sep} ${node}` : ""}`;
+	const host = run.settled ? run.settled.host?.id : enqueued?.host;
+	return `${connectionId} / ${route.wireModelId}${host && host !== "local" ? ` ${GLYPH.sep} ${host}` : ""}`;
 }
 
 /**

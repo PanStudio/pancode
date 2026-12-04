@@ -9,7 +9,7 @@ import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { InteropProposal } from "../domains/interop/index.js";
 import { type ProvidersContract, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
-import type { FleetNodeSnapshot } from "../domains/scheduling/cluster.js";
+import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { TUI } from "../engine/tui.js";
 import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-control/chat-loop.js";
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
@@ -54,8 +54,8 @@ export interface OverlayModelSelectorsDeps {
 	moveWaitingRequest?: () => RouteMoveResult;
 	/** Applied with the chosen scope when the swap named a thinking level. */
 	onSetThinkingLevel?: (level: ThinkingLevel, scope?: ModelScopeChoice) => void;
-	/** Settings → Fleet shows live node placement health when the scheduler exposes it. */
-	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
+	/** Settings → Fleet shows live host placement health when the scheduler exposes it. */
+	getFleetHosts?: () => ReadonlyArray<FleetHostSnapshot>;
 	/** Settings → Connections shows this process's dispatch breaker state per route. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Settings → Connections "connect" runs the auth flow over the open settings overlay. */
@@ -297,7 +297,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			providers: deps.providers,
 			...(section ? { section } : {}),
 			...(rowId ? { rowId } : {}),
-			...(deps.getFleetNodes ? { getFleetNodes: deps.getFleetNodes } : {}),
+			...(deps.getFleetHosts ? { getFleetHosts: deps.getFleetHosts } : {}),
 			...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
 			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),

@@ -27,10 +27,10 @@ export interface PlanMember {
 	agent: string;
 	connection: string | null;
 	model: string | null;
-	/** Fleet node id when the plan places this worker (`local` or a configured SSH node id). */
-	node: string | null;
-	/** Configured SSH host beside `node`, when present in the sealed plan. */
-	nodeHost: string | null;
+	/** Fleet host id when the plan places this worker (`local` or a configured SSH host id). */
+	host: string | null;
+	/** Configured SSH address beside `host`, when present in the sealed plan. */
+	sshHost: string | null;
 	task: string | null;
 	/** The bounds the plan signs for this worker's run, in the plan's own words; null when it states none. */
 	limits: string | null;
@@ -105,16 +105,16 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 		if (task) {
 			const role = task[1];
 			const beforePreview = line.slice(0, line.indexOf("task_preview="));
-			const node = /\bnode=(\S+)/u.exec(beforePreview)?.[1] ?? null;
-			const nodeHost = /\bhost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
+			const host = /\bhost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
+			const sshHost = /\bsshHost=(\S+)/u.exec(beforePreview)?.[1] ?? null;
 			members.push({
 				// `task` and `member` are a slot, not a name: the row's index already numbers it and the agent names it.
 				label: role === undefined || /^(?:task|member)(?:#|$)/u.test(role) ? null : role,
 				agent: task[2] ?? "",
 				connection: task[3] ?? null,
 				model: task[4] ?? null,
-				node,
-				nodeHost,
+				host,
+				sshHost,
 				task: preview(task[5] ?? ""),
 				limits: null,
 				forecasts: [],
@@ -206,13 +206,13 @@ function headlineNamesTask(summary: PlanSummary): boolean {
 	return summary.sharedTask !== null && (summary.topology === "council" || summary.topology === "compete");
 }
 
-/** The route one task runs on, `connection · model [· node <id>]`, or empty when the plan names none. */
+/** The route one task runs on, `connection · model [· host <id>]`, or empty when the plan names none. */
 export function planRoute(member: PlanMember): string {
-	const remoteNode =
-		member.node !== null && member.node !== "local"
-			? `node ${member.node}${member.nodeHost !== null && member.nodeHost !== member.node ? ` (${member.nodeHost})` : ""}`
+	const remoteHost =
+		member.host !== null && member.host !== "local"
+			? `host ${member.host}${member.sshHost !== null && member.sshHost !== member.host ? ` (${member.sshHost})` : ""}`
 			: null;
-	return [member.connection, member.model, remoteNode]
+	return [member.connection, member.model, remoteHost]
 		.filter((part): part is string => part !== null)
 		.join(` ${GLYPH.sep} `);
 }
