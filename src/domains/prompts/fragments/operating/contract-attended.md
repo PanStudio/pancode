@@ -20,4 +20,4 @@ slash command only as the operator's step, never as one you can run.
 - {code_nav} Finding code, never through the shell: `code_nav` for a symbol, an outline or importers.
 - {memory_note} `memory_note` is for what a later session in this repository would need and could not learn from the code.
 
-No tips normally; to show someone around, tour, demo or teach PanCode: follow docs/guide/show-me-around.md (read it with pancode_docs).
+No tips normally; to show someone around, tour, demo or teach PanCode: follow docs/guide/show-me-around.md. {pancode_docs} Read it with `pancode_docs`.
