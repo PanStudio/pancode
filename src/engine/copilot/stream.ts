@@ -80,6 +80,11 @@ import {
 
 const COPILOT_SDK_API = "copilot-sdk";
 
+/** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
+function isRpcInvalidParams(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === -32602;
+}
+
 /** Dispose every Copilot conversation bound to a PanCode session, settling its parked handlers. */
 export function disposeCopilotConversations(sessionId: string): void {
 	clearDisabledCopilotKeepalive(sessionId);
@@ -429,8 +434,24 @@ async function runStep(
 				prompt: [policyText, seed.prompt].filter((text) => text.length > 0).join("\n\n"),
 				...(seed.images.length > 0 ? { attachments: blobAttachments(seed.images) } : {}),
 			};
-			if (!(await request({ request: "send", ...send }))) return;
-			await active.session.send(send);
+			const nonBillable =
+				!continued && (options as { pancodeCopilotBillable?: boolean } | undefined)?.pancodeCopilotBillable === false;
+			const rpc = nonBillable && typeof active.session.rpc?.send === "function" ? active.session.rpc : null;
+			let sent = false;
+			if (rpc !== null) {
+				if (!(await request({ request: "send", ...send, billable: false })) || step.isFinished) return;
+				try {
+					await rpc.send({ ...send, billable: false });
+					sent = true;
+				} catch (error) {
+					// Fail open only on a pre-admission schema rejection (-32602); any ambiguous failure must not resend.
+					if (step.isFinished || !isRpcInvalidParams(error)) throw error;
+				}
+			}
+			if (!sent) {
+				if (!(await request({ request: "send", ...send })) || step.isFinished) return;
+				await active.session.send(send);
+			}
 		}
 		for (const id of policyIds) active.policiesSent.add(id);
 	} catch (error) {

@@ -387,6 +387,46 @@ describe("settled continuation and actual request admission", () => {
 	});
 });
 
+describe("post-fold request provenance (pancodeCopilotBillable)", () => {
+	// Recovery covers the fold opt-out on the reseed and a billable agent.continue() after it.
+	const cases = [
+		["recovery", [undefined, false, undefined]],
+		["steer veto", [undefined, undefined]],
+		["no fold", [undefined, undefined]],
+		["explicit continue", [undefined, undefined]],
+	] as const;
+	for (const [branch, expected] of cases) {
+		it(`${branch}: pancodeCopilotBillable per request is ${JSON.stringify(expected)}`, async () => {
+			let prepares = 0;
+			let continued = branch !== "explicit continue";
+			const first = branch === "explicit continue" ? done() : assistant([call("checkpoint")], "toolUse");
+			const run = fixture([first, done(), done()], {
+				finishTurn() {
+					if (continued) return undefined;
+					continued = true;
+					return { action: "continue" };
+				},
+			});
+			run.agent.prepareNextTurnWithContext = async ({ context }): Promise<EnginePrepareNextTurnUpdate> => {
+				prepares++;
+				await Promise.resolve();
+				if (branch === "steer veto") run.agent.steer({ role: "user", content: "operator steering", timestamp: Date.now() });
+				return { context, folded: branch !== "no fold" };
+			};
+			await run.agent.prompt("work");
+			if (branch === "recovery") await run.agent.continue();
+			strictEqual(prepares, 1, "the fold hook ran before the second request only");
+			const options = run.calls.map((request) => request.options as { pancodeCopilotBillable?: boolean } | undefined);
+			deepStrictEqual(
+				options.map((option) => option?.pancodeCopilotBillable),
+				expected,
+			);
+			const steered = run.calls[1]?.context.messages.some((message) => message.content === "operator steering");
+			strictEqual(steered, branch === "steer veto");
+		});
+	}
+});
+
 describe("failed mutating tool call holds later mutations in the same response (item 241)", () => {
 	const anyArgs = Type.Object({}, { additionalProperties: true });
 

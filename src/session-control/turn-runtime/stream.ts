@@ -157,8 +157,13 @@ export function createTranscriptStream(
 					}
 					return true;
 				};
+				const { pancodeCopilotBillable: requestedBillable, ...baseOptions } = (request.options ?? {}) as NonNullable<
+					typeof request.options
+				> & { pancodeCopilotBillable?: boolean };
 				const requestOptions = {
-					...request.options,
+					...baseOptions,
+					// Only the first attempt of a proven post-fold reseed opts out; a #426 compliance retry stays billable.
+					...(!retry && requestedBillable === false ? { pancodeCopilotBillable: false as const } : {}),
 					// Pi's Google adapters call onResponse only on retried errors, not 2xx responses, so observe status here too.
 					fetch: async (...args: Parameters<typeof tracking.fetch>) => {
 						const response = await tracking.fetch(...args);
@@ -215,7 +220,13 @@ export function createTranscriptStream(
 				// transport option B. The journal's TTFT is firstToken minus this mark (#434).
 				attempt?.stage("send", "end");
 				// #423: a cache keepalive replays exactly this request, without this turn's call tracker or status hook.
-				const { fetch: _tracked, onResponse: _status, [MODEL_ADMISSION]: _admission, ...replayed } = requestOptions;
+				const {
+					fetch: _tracked,
+					onResponse: _status,
+					[MODEL_ADMISSION]: _admission,
+					pancodeCopilotBillable: _billable,
+					...replayed
+				} = requestOptions;
 				deps.noteMainRequest?.(
 					scope.localRuntime,
 					{

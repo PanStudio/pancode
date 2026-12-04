@@ -217,6 +217,8 @@ async function runSummaryRequest(
 	if (input.signal !== undefined) options.signal = input.signal;
 	// A portable summary request is never repeated, so a cache write on it is paid for and never read (T4).
 	options.cacheRetention = "none";
+	// Host-owned compaction summary carries no new operator prompt; opt out of Copilot PRU billing on the portable path.
+	options.pancodeCopilotBillable = false;
 
 	const context = {
 		systemPrompt,

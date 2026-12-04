@@ -198,6 +198,11 @@ export interface AgentLoopTurnUpdate {
 	context?: AgentContext;
 	/** Appended with the normal message events. */
 	messages?: AgentMessage[];
+	/**
+	 * Context replaced at a tool-batch boundary (compaction, working-set eviction, or tool-batch bounding)
+	 * with no new operator input.
+	 */
+	folded?: boolean;
 }
 
 /** Runs after `turn_end` when the run continues, before the next turn starts. */
