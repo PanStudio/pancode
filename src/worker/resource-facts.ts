@@ -55,7 +55,7 @@ function observePositive(value: number): WorkerResourceValue<number> {
 }
 
 /** Observe this host's bounded resource facts for the worker announcement. */
-export function observeWorkerResourceFacts(labels: ReadonlyArray<string>): WorkerResourceFacts {
+export function observeWorkerResourceFacts(labels: ReadonlyArray<string> = []): WorkerResourceFacts {
 	const gpu = probeNvidiaGpus();
 	return {
 		labels: [...labels].slice(0, WORKER_RESOURCE_LABEL_MAX),

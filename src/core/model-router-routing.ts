@@ -132,11 +132,12 @@ function storedApiBaseHost(value: unknown): string | undefined {
 /** Read LiteLLM's response headers without retaining sensitive API-base data. */
 function buildLiteLLMRoutingObservation(
 	read: (field: string) => unknown,
-	host: string | undefined,
+	readHost: () => string | undefined,
 ): ModelRoutingObservation | null {
 	const callId = nonEmptyString(read("callId"));
 	const modelGroup = nonEmptyString(read("modelGroup"));
 	const modelName = nonEmptyString(read("modelName"));
+	const host = readHost();
 	const deploymentId = nonEmptyString(read("deploymentId"));
 	const attemptedFallbacks = nonnegativeInteger(read("attemptedFallbacks"));
 	const attemptedRetries = nonnegativeInteger(read("attemptedRetries"));
@@ -174,7 +175,7 @@ const LITELLM_HEADER_FIELD: Readonly<Record<string, string>> = {
 export function liteLLMRoutingFromHeaders(headers: HeaderReader): ModelRoutingObservation | null {
 	return buildLiteLLMRoutingObservation(
 		(field) => headers.get(LITELLM_HEADER_FIELD[field] ?? ""),
-		apiBaseHost(headers.get("x-litellm-model-api-base")),
+		() => apiBaseHost(headers.get("x-litellm-model-api-base")),
 	);
 }
 
@@ -186,7 +187,10 @@ export function modelRoutingObservationFromRecord(
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
 	const raw = value as Record<string, unknown>;
 	if (raw.gateway !== "litellm") return null;
-	return buildLiteLLMRoutingObservation((field) => raw[field], storedApiBaseHost(raw.apiBaseHost));
+	return buildLiteLLMRoutingObservation(
+		(field) => raw[field],
+		() => storedApiBaseHost(raw.apiBaseHost),
+	);
 }
 
 /** Compact human projection for receipts and operator notices. */

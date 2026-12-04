@@ -1033,6 +1033,7 @@ const RECEIPT_BEARING_BULK_TYPES = new Set([
 /** True when dropping this frame would lose evidence a receipt must seal. */
 export function isReceiptBearingFrame(value: unknown): boolean {
 	if (!isRecord(value)) return true;
-	if (typeof value.type !== "string") return true;
-	return RECEIPT_BEARING_BULK_TYPES.has(value.type);
+	const { type } = value;
+	if (typeof type !== "string") return true;
+	return RECEIPT_BEARING_BULK_TYPES.has(type);
 }

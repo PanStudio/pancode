@@ -14,5 +14,5 @@ export function readJsonFile(path: string): unknown {
 
 /** A JSON file that holds an object; null for anything else, including an array. */
 export function readJsonObjectFile(path: string): Record<string, unknown> | null {
-	return asRecord(readJsonFile(path)) ?? null;
+	return asRecord(readJsonFile(path));
 }

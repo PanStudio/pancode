@@ -18,5 +18,10 @@ export function codexAccountId(accessToken: string | undefined): string | null {
 /** OAI-1 / #423: compare the request's account without persisting its id or token. */
 export function codexAccountScope(accessToken: string | undefined): string | null {
 	const account = codexAccountId(accessToken);
-	return account === null ? null : sha256Hex(account);
+	if (account === null) return null;
+	try {
+		return sha256Hex(account);
+	} catch {
+		return null;
+	}
 }

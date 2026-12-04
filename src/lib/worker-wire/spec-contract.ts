@@ -562,13 +562,12 @@ function validateWireConnection(value: unknown, runtimeId: string, runtimeAliase
 				"vllm",
 				"lmstudio",
 			] as const);
-			const controlUrl = readString(binding.controlUrl, "WorkerSpec.connection.cache.deployment.controlUrl");
-			readString(binding.model, "WorkerSpec.connection.cache.deployment.model");
-			if (!(binding.backend === "lmstudio" && binding.build === undefined)) {
-				readString(binding.build, "WorkerSpec.connection.cache.deployment.build");
+			for (const key of ["controlUrl", "model", "build"]) {
+				if (key === "build" && binding.backend === "lmstudio" && binding[key] === undefined) continue;
+				readString(binding[key], `WorkerSpec.connection.cache.deployment.${key}`);
 			}
 			readOptionalString(binding, "routerDeploymentId", "WorkerSpec.connection.cache.deployment");
-			const url = new URL(controlUrl);
+			const url = new URL(readString(binding.controlUrl, "WorkerSpec.connection.cache.deployment.controlUrl"));
 			if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
 				throw new Error(
 					"WorkerSpec.connection.cache.deployment.controlUrl must be HTTP(S) without credentials, query, or fragment",
@@ -1169,7 +1168,10 @@ function assertMcpAttestationShape(value: unknown, ceilingTools: ReadonlySet<str
 			throw new Error(`${entrySource}.network disagrees with another entry for MCP server '${serverId}'`);
 		}
 		granted.set(serverId, network);
-		const name = mcpToolName(serverId, readString(entry.tool, `${entrySource}.tool`));
+		const name = mcpToolName(
+			readString(entry.serverId, `${entrySource}.serverId`),
+			readString(entry.tool, `${entrySource}.tool`),
+		);
 		if (!SHA256_HEX.test(readString(entry.digest, `${entrySource}.digest`))) {
 			throw new Error(`${entrySource}.digest must be a sha256 hex digest`);
 		}
@@ -1594,7 +1596,7 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 			throw new Error("WorkerSpec.sandbox.unconfined disagrees with the envelope's sandbox.unconfined");
 		if (sandbox.probedBackend !== undefined && sandbox.probedBackend.backend !== envelope.sandbox.backend)
 			throw new Error("WorkerSpec.sandbox.probedBackend disagrees with the envelope's sandbox.backend");
-		const unreadable = envelope.read.outside.filter((root) => !sandbox.readableRoots.includes(root));
+		const unreadable = envelope.read.outside.filter((root) => !(sandbox.readableRoots ?? []).includes(root));
 		if (unreadable.length > 0)
 			throw new Error(`WorkerSpec.sandbox cannot read the envelope's outside roots: ${unreadable.join(", ")}`);
 	}
