@@ -26,8 +26,8 @@ import {
 	createCopilotSessionFs,
 	removeCopilotSessionRecords,
 } from "../session-fs.js";
+import type { Conversation } from "./conversation.js";
 import type { ReasoningEffort } from "./open.js";
-import { conversations } from "./pool.js";
 import type { CopilotStepBilling } from "./step.js";
 
 /** Upper bound on waiting for a keepalive clone's metrics or RPC cleanup. */
@@ -37,6 +37,11 @@ const KEEPALIVE_CALL_TIMEOUT_MS = 30_000;
 
 /** PanCode sessions whose Copilot keepalive latched off after a billing or layout check failure. */
 const disabledSessions = new Set<string>();
+const parkedReplies = new WeakMap<object, { conversation: Conversation; synced: string[] }>();
+
+export function bindCopilotKeepalive(reply: object, conversation: Conversation): void {
+	parkedReplies.set(reply, { conversation, synced: conversation.synced });
+}
 
 /** Clear the per-session disable latch when a PanCode session's Copilot conversations are disposed. */
 export function clearDisabledCopilotKeepalive(sessionId: string): void {
@@ -139,19 +144,29 @@ export async function replayCopilotCacheKeepalive(
 	model: Model<Api>,
 	sessionId: string | undefined,
 	outputTokens: number,
-	signal: AbortSignal,
+	turnSignal: AbortSignal,
+	reply: object | undefined,
 ): Promise<CopilotKeepaliveReplayResult> {
 	const key = sessionId ?? "default";
 	if (disabledSessions.has(key)) return errorReply("Copilot keepalive is disabled for this session", true);
-	if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
-
-	const active = conversations
-		.filter(
-			(open) =>
-				open.key === key && !open.busy && !open.disposed && open.state === "awaiting-tools" && open.model === model.id,
-		)
-		.sort((a, b) => b.synced.length - a.synced.length)[0];
-	if (!active) return errorReply("No awaiting-tools Copilot conversation is active for keepalive replay");
+	if (turnSignal.aborted) return errorReply("Request was aborted", false, "aborted");
+	const parked = reply && parkedReplies.get(reply);
+	const active = parked?.conversation;
+	if (
+		!active ||
+		active.key !== key ||
+		active.model !== model.id ||
+		active.disposed ||
+		active.busy ||
+		active.keepalive ||
+		active.state !== "awaiting-tools" ||
+		active.synced !== parked.synced
+	) {
+		return errorReply("No awaiting-tools Copilot conversation is active for keepalive replay");
+	}
+	const controller = new AbortController();
+	active.keepalive = controller;
+	const signal = AbortSignal.any([turnSignal, controller.signal]);
 
 	const release = holdCopilotClient();
 	const cloneId = randomUUID();
@@ -167,12 +182,12 @@ export async function replayCopilotCacheKeepalive(
 		if (!saved) return errorReply("Failed to flush active Copilot session events before keepalive replay");
 
 		const cloned = await cloneCopilotSessionEventsForKeepalive(active.session.sessionId, cloneId);
+		clonedDirCreated = cloned.ok;
+		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 		if (!cloned.ok) {
 			disableSession(key, `events.jsonl layout check failed (${cloned.reason})`);
 			return errorReply(`Copilot keepalive layout check failed: ${cloned.reason}`, true);
 		}
-		clonedDirCreated = true;
-		if (signal.aborted) return errorReply("Request was aborted", false, "aborted");
 
 		clone = await active.client.resumeSession(cloneId, {
 			createSessionFsProvider: () => createCopilotSessionFs(cloneId),
@@ -293,7 +308,7 @@ export async function replayCopilotCacheKeepalive(
 		const nanoDelta = nanoReports === modelCalls && modelCalls > 0 ? nanoSum : delta(before?.nano, after?.nano);
 
 		const disabled = !settled || premiumDelta !== 0;
-		if (disabled) {
+		if (disabled && !active.disposed) {
 			disableSession(
 				key,
 				premiumDelta !== null && premiumDelta > 0
@@ -349,6 +364,7 @@ export async function replayCopilotCacheKeepalive(
 		if (clonedDirCreated) {
 			await removeCopilotSessionRecords(cloneId).catch(() => {});
 		}
+		active.keepalive = undefined;
 		release();
 	}
 }

@@ -55,6 +55,7 @@ export class Conversation {
 	/** Host policy updates this session has been sent, by id; each is delivered once as a host turn. */
 	readonly policiesSent = new Set<string>();
 	busy = false;
+	keepalive: AbortController | undefined;
 	disposed = false;
 	/** A record names this session as its PanCode session's resumable conversation, so closing it keeps its records. */
 	persisted = false;
@@ -251,6 +252,7 @@ export class Conversation {
 	async dispose(reason: string): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.keepalive?.abort();
 		const release = holdCopilotClient();
 		const step = this.activeStep;
 		this.activeStep = null;

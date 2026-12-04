@@ -309,9 +309,10 @@ export async function replayCacheKeepalive(
 	request: CacheKeepaliveRequest,
 	outputTokens: number,
 	signal: AbortSignal,
+	reply?: CacheKeepaliveReply,
 ): Promise<CacheKeepaliveReply> {
 	if (request.model.api === "copilot-sdk") {
-		return replayCopilotCacheKeepalive(request.model, request.options?.sessionId, outputTokens, signal);
+		return replayCopilotCacheKeepalive(request.model, request.options?.sessionId, outputTokens, signal, reply);
 	}
 	return engineMainStreamSimple(
 		request.model,

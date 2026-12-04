@@ -39,7 +39,7 @@ import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import type { AgentMessage } from "../types.js";
 import { holdCopilotClient } from "./client.js";
 import { type Conversation, readMetrics, stepShare } from "./stream/conversation.js";
-import { clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
+import { bindCopilotKeepalive, clearDisabledCopilotKeepalive } from "./stream/keepalive.js";
 import {
 	CopilotOpenCanceled,
 	copilotContextTierFor,
@@ -123,6 +123,7 @@ export async function settleCopilotTerminalTurn(
 		resultPrints.push(print);
 	}
 	active.busy = true;
+	active.keepalive?.abort();
 	const release = holdCopilotClient();
 	try {
 		const closed = await active.closePendingTools();
@@ -285,6 +286,7 @@ async function runStep(
 		}
 		const active = conversation;
 		active.busy = true;
+		active.keepalive?.abort();
 		// A side call that seeded its session (a new one or a spare) leaves a spare for the next one (PV-2).
 		if (key === "default" && !continued)
 			openSpare(base, () => request({ request: "createSession", spare: true, ...session }));
@@ -323,6 +325,7 @@ async function runStep(
 				active.pendingToolCallIds = toolCallIds;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				if (stop === "stop") persist(active);
+				else bindCopilotKeepalive(step.message, active);
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");

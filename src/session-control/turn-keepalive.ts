@@ -117,6 +117,7 @@ interface Run {
 	/** When the cache entry was last read, by the request or a refresh. */
 	touchedAt: number;
 	promptTokens: number;
+	reply?: CacheKeepaliveReply;
 	/** What the refreshes sent for this request cost so far, in the route's billed unit. */
 	spent: number;
 	timer: unknown;
@@ -193,7 +194,8 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		const scope = await openCallScope(journal && { ...journal, purpose: "keepalive" }, current.request.model);
 		try {
 			scope.startAttempt({ roundKind: "normal", toolChoice: "unknown" });
-			const send = () => scope.withContext(() => replay(current.request, current.outputTokens, current.controller.signal));
+			const send = () =>
+				scope.withContext(() => replay(current.request, current.outputTokens, current.controller.signal, current.reply));
 			message = await (deps.withEndpointSlot ? deps.withEndpointSlot(current.runtime, send) : send());
 			if (message.stopReason === "error" || message.stopReason === "aborted")
 				error = message.errorMessage ?? message.stopReason;
@@ -273,6 +275,7 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 				(message) => {
 					if (run !== current) return;
 					if (message.stopReason === "error" || message.stopReason === "aborted") return stop("request-failed");
+					current.reply = message;
 					current.promptTokens = cacheKeepalivePromptTokens(message);
 					arm(current);
 				},
