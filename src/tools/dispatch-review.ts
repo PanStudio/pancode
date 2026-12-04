@@ -24,7 +24,7 @@ import {
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../domains/dispatch/intent-requirements.js";
 import type { RunGateProvenance, RunResult } from "../domains/dispatch/types.js";
-import { newGateGroupId, PARENT_CANCEL, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import { createDispatchAbortGuard, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import {
 	consumeGateSensitiveDispatchEvents,
 	dispatchRoleFacts,
@@ -147,23 +147,16 @@ export async function runReviewGated(
 		decisions.push(decision);
 		return decision;
 	};
-	let expired = false;
 	let activeRunId: string | null = null;
-	const abortActive = (bySignal: boolean): void => {
-		expired = true;
-		if (activeRunId !== null) {
-			deps.dispatch.abort(
-				activeRunId,
-				bySignal ? PARENT_CANCEL : { cause: "timeout", detail: `timed out after ${timeoutMs}ms` },
-			);
-		}
-	};
-	const onSignalAbort = (): void => abortActive(true);
-	const timer = timeoutMs !== undefined ? setTimeout(() => abortActive(false), timeoutMs) : null;
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	const abortGuard = createDispatchAbortGuard(
+		deps.dispatch,
+		() => (activeRunId === null ? [] : [activeRunId]),
+		timeoutMs,
+		signal,
+	);
 
 	const runOne = async (request: DispatchRequest): Promise<CompletedRun> => {
-		if (expired || signal?.aborted) {
+		if (abortGuard.isExpired() || signal?.aborted) {
 			throw new Error(
 				`review dispatch stopped after ${runs.length} run(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 			);
@@ -385,8 +378,7 @@ export async function runReviewGated(
 		}
 		throw new Error("review gate exhausted without terminal decision evidence");
 	} finally {
-		if (timer) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
+		abortGuard.dispose();
 		await board?.close(boardCloseOutcome, group);
 	}
 }
