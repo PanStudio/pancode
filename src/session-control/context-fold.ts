@@ -105,6 +105,8 @@ interface ContextFoldPort {
 	noteCompactionEvent(event: CompactionEvent): void;
 	notifyMemoryCommit: TurnContext["notifyMemoryCommit"];
 	resetCacheCallBaseline(): void;
+	/** Clear the summary rearm baseline as soon as an eviction commits to the ledger. */
+	resetSummaryRearm(): void;
 	noteColdReason(reason: ExpectedColdReason): void;
 	refreshLiveBudget(pendingUserText?: string): void;
 	emitCompactionActivity(status: ContextActivityStatus, message: string): void;
@@ -613,6 +615,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			const recordId = (evictionEntry as SessionEntry | undefined)?.turnId;
 			for (const entry of input.stages(recordId)) decision.stage(entry);
 			committed = true;
+			port.resetSummaryRearm();
 			if (session.flushAppends) {
 				session.flushAppends();
 				if (!input.handoff) port.notifyMemoryCommit(evictionEntry.turnId, "summary", "evicted");

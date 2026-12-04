@@ -119,6 +119,9 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		},
 		notifyMemoryCommit: (commitId, kind, outcome) => shared.notifyMemoryCommit(commitId, kind, outcome),
 		resetCacheCallBaseline,
+		resetSummaryRearm: () => {
+			shared.summaryRearm = null;
+		},
 		noteColdReason,
 		refreshLiveBudget,
 		emitCompactionActivity,

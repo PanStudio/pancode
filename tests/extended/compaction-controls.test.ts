@@ -2379,47 +2379,78 @@ describe("production compaction controls", () => {
 		}
 	});
 
-	it("retries working-set eviction with a token-bounded step horizon when large reads fill protectLastSteps, and journals protected_recent when blocked", async () => {
-		// Case 1: 4 large reads (~20k chars/4 each) inside default protectLastSteps=8 on a 100k window.
-		// Pre-S2 token-bounded retry evicts older reads without paying an LLM summary, and keeps an aborted tail's preceding step protected.
+	it("retries working-set eviction with a token-bounded step horizon across turns while keeping current-turn and post-split-turn reads protected", async () => {
+		const appendReadStep = (
+			target: ReturnType<typeof fixture>,
+			parentTurnId: string,
+			index: number,
+			sizeChars: number,
+		) => {
+			const read = { path: `src/large-${index}.ts` };
+			const id = `large-${index}`;
+			const assistant = appendEntry(target.state, {
+				kind: "message",
+				role: "assistant",
+				parentTurnId,
+				payload: { text: "", content: [{ type: "toolCall", id, name: "read", arguments: read }] },
+			}).turnId;
+			const call = appendEntry(target.state, {
+				kind: "message",
+				role: "tool_call",
+				parentTurnId: assistant,
+				payload: { toolCallId: id, name: "read", args: read },
+			}).turnId;
+			const result = appendEntry(target.state, {
+				kind: "message",
+				role: "tool_result",
+				parentTurnId: call,
+				payload: {
+					toolCallId: id,
+					toolName: "read",
+					isError: false,
+					result: { content: [{ type: "text", text: `${index} ${"x".repeat(sizeChars)}` }] },
+				},
+			}).turnId;
+			return { assistant, result };
+		};
+		const configure100k = (target: ReturnType<typeof fixture>, ctx: ReturnType<typeof automaticContext>) => {
+			target.settings.context.compaction.threshold = 0.8;
+			ctx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+			ctx.runtime.agent.state.model = {
+				...ctx.runtime.agent.state.model,
+				contextWindow: 100_000,
+				maxTokens: 16_000,
+				reasoning: false,
+			};
+		};
+
+		// Case 1: 3 large reads in an earlier turn and 1 read plus an aborted tail in the current turn, all inside
+		// default protectLastSteps=8 on a 100k window. Pre-S2 token-bounded retry evicts earlier-turn reads without
+		// paying an LLM summary while keeping the current turn whole.
 		const f = fixture(false, false);
 		let leaf = appendEntry(f.state, {
 			kind: "message",
 			role: "user",
 			parentTurnId: null,
-			payload: { text: "inspect four large files" },
+			payload: { text: "inspect earlier large files" },
+		}).turnId;
+		const resultTurnIds: string[] = [];
+		for (let i = 0; i < 3; i++) {
+			const step = appendReadStep(f, leaf, i, 80_000);
+			leaf = step.result;
+			resultTurnIds.push(step.result);
+		}
+		leaf = appendEntry(f.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: leaf,
+			payload: { text: "inspect current turn file" },
 		}).turnId;
 		const active = leaf;
-		const resultTurnIds: string[] = [];
-		for (let i = 0; i < 4; i++) {
-			const read = { path: `src/large-${i}.ts` };
-			const id = `large-${i}`;
-			leaf = appendEntry(f.state, {
-				kind: "message",
-				role: "assistant",
-				parentTurnId: leaf,
-				payload: { text: "", content: [{ type: "toolCall", id, name: "read", arguments: read }] },
-			}).turnId;
-			leaf = appendEntry(f.state, {
-				kind: "message",
-				role: "tool_call",
-				parentTurnId: leaf,
-				payload: { toolCallId: id, name: "read", args: read },
-			}).turnId;
-			leaf = appendEntry(f.state, {
-				kind: "message",
-				role: "tool_result",
-				parentTurnId: leaf,
-				payload: {
-					toolCallId: id,
-					toolName: "read",
-					isError: false,
-					result: { content: [{ type: "text", text: `${i} ${"x".repeat(80_000)}` }] },
-				},
-			}).turnId;
-			resultTurnIds.push(leaf);
-		}
-		// Trailing aborted step: its preceding step (large-3) must remain protected.
+		const currentStep = appendReadStep(f, leaf, 3, 80_000);
+		leaf = currentStep.result;
+		resultTurnIds.push(currentStep.result);
+		// Trailing aborted step inside the current turn: its preceding step (large-3) stays protected.
 		leaf = appendEntry(f.state, {
 			kind: "message",
 			role: "assistant",
@@ -2429,14 +2460,7 @@ describe("production compaction controls", () => {
 		f.pinLeaf(leaf);
 		const { state, runtime, context, bus } = automaticContext(f, f.run);
 		state.activeUserTurnId = active;
-		f.settings.context.compaction.threshold = 0.8;
-		runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
-		runtime.agent.state.model = {
-			...runtime.agent.state.model,
-			contextWindow: 100_000,
-			maxTokens: 16_000,
-			reasoning: false,
-		};
+		configure100k(f, { state, runtime, context, bus } as ReturnType<typeof automaticContext>);
 		const folds: ContextFoldPayload[] = [];
 		bus.subscribe("context.fold", (event) => {
 			folds.push(event);
@@ -2450,65 +2474,292 @@ describe("production compaction controls", () => {
 		const eviction = f.entries().find((entry) => entry.kind === "contextEviction");
 		ok(eviction && eviction.kind === "contextEviction", "eviction entry recorded");
 		const evictedIds = new Set(eviction.evicted.map((item) => item.ref.entry));
-		ok(!evictedIds.has(resultTurnIds[3] as string), "step preceding aborted assistant reply stays protected");
-		ok(evictedIds.has(resultTurnIds[2] as string), "youngest large read outside the token-bounded tail is evicted");
+		ok(!evictedIds.has(resultTurnIds[3] as string), "current-turn read stays protected");
+		ok(evictedIds.has(resultTurnIds[2] as string), "earlier-turn large read outside the current turn is evicted");
 
-		// Case 2: a single huge step cannot relax past minSteps=1, so working_set journals protected_recent.
-		const single = fixture(false, false);
-		let sleaf = appendEntry(single.state, {
+		// Case 2: multiple large reads inside one active operator turn (even across synthetic and machine-origin
+		// continuation prompts) must all stay protected, journaling protected_recent and falling through to S2.
+		const sameTurn = fixture(false, false);
+		let stLeaf = appendEntry(sameTurn.state, {
 			kind: "message",
 			role: "user",
 			parentTurnId: null,
-			payload: { text: "one huge read" },
+			payload: { text: "read four files in this turn and compare them" },
 		}).turnId;
-		const sActive = sleaf;
-		sleaf = appendEntry(single.state, {
+		const stActive = stLeaf;
+		for (let i = 0; i < 2; i++) stLeaf = appendReadStep(sameTurn, stLeaf, i, 80_000).result;
+		stLeaf = appendEntry(sameTurn.state, {
 			kind: "message",
-			role: "assistant",
-			parentTurnId: sleaf,
-			payload: {
-				text: "",
-				content: [{ type: "toolCall", id: "huge-0", name: "read", arguments: { path: "src/huge.ts" } }],
-			},
+			role: "user",
+			parentTurnId: stLeaf,
+			payload: { text: "continue", synthetic: true },
 		}).turnId;
-		sleaf = appendEntry(single.state, {
+		stLeaf = appendReadStep(sameTurn, stLeaf, 2, 80_000).result;
+		stLeaf = appendEntry(sameTurn.state, {
 			kind: "message",
-			role: "tool_call",
-			parentTurnId: sleaf,
-			payload: { toolCallId: "huge-0", name: "read", args: { path: "src/huge.ts" } },
+			role: "user",
+			parentTurnId: stLeaf,
+			payload: { text: "keep going", origin: "yolo_continuation" },
 		}).turnId;
-		sleaf = appendEntry(single.state, {
-			kind: "message",
-			role: "tool_result",
-			parentTurnId: sleaf,
-			payload: {
-				toolCallId: "huge-0",
-				toolName: "read",
-				isError: false,
-				result: { content: [{ type: "text", text: "z".repeat(330_000) }] },
-			},
-		}).turnId;
-		single.pinLeaf(sleaf);
-		const sCtx = automaticContext(single, single.run);
-		sCtx.state.activeUserTurnId = sActive;
-		single.settings.context.compaction.threshold = 0.8;
-		sCtx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
-		sCtx.runtime.agent.state.model = {
-			...sCtx.runtime.agent.state.model,
-			contextWindow: 100_000,
-			maxTokens: 16_000,
-			reasoning: false,
-		};
-		const singleFolds: ContextFoldPayload[] = [];
-		sCtx.bus.subscribe("context.fold", (event) => {
-			singleFolds.push(event);
+		stLeaf = appendReadStep(sameTurn, stLeaf, 3, 80_000).result;
+		sameTurn.pinLeaf(stLeaf);
+		const stCtx = automaticContext(sameTurn, sameTurn.run);
+		stCtx.state.activeUserTurnId = stActive;
+		configure100k(sameTurn, stCtx);
+		const stFolds: ContextFoldPayload[] = [];
+		stCtx.bus.subscribe("context.fold", (event) => {
+			stFolds.push(event);
 		});
-		await sCtx.context.runAutoCompact(sCtx.runtime, false);
-		deepStrictEqual(singleFolds[0]?.stages[0], {
+		await stCtx.context.runAutoCompact(stCtx.runtime, false);
+		strictEqual(
+			sameTurn.entries().filter((entry) => entry.kind === "contextEviction").length,
+			0,
+			"token-horizon retry must not evict reads from the active operator turn",
+		);
+		deepStrictEqual(stFolds[0]?.stages[0], {
 			stage: "working_set",
 			outcome: "none",
 			reason: "protected_recent",
 		});
+
+		// Case 3: after a split-turn compaction removes the current turn's user entry from visibleEntries,
+		// all remaining visible steps belong to the current turn and must stay protected.
+		const split = fixture(false, false);
+		let spLeaf = appendEntry(split.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "continue reading four files" },
+		}).turnId;
+		const spActive = spLeaf;
+		const keptFirst = appendReadStep(split, spLeaf, 0, 80_000);
+		spLeaf = appendEntry(split.state, {
+			kind: "compactionSummary",
+			parentTurnId: keptFirst.result,
+			summary: "Split turn summary of earlier steps.",
+			tokensBefore: 80_000,
+			tokensAfter: 35_000,
+			firstKeptTurnId: keptFirst.assistant,
+			messagesSummarized: 1,
+			isSplitTurn: true,
+			trigger: "overflow",
+		}).turnId;
+		for (let i = 1; i < 4; i++) spLeaf = appendReadStep(split, spLeaf, i, 80_000).result;
+		split.pinLeaf(spLeaf);
+		const spCtx = automaticContext(split, split.run);
+		spCtx.state.activeUserTurnId = spActive;
+		configure100k(split, spCtx);
+		const spFolds: ContextFoldPayload[] = [];
+		spCtx.bus.subscribe("context.fold", (event) => {
+			spFolds.push(event);
+		});
+		await spCtx.context.runAutoCompact(spCtx.runtime, false);
+		strictEqual(
+			split.entries().filter((entry) => entry.kind === "contextEviction").length,
+			0,
+			"post-split-turn visible reads stay protected when no user entry sits inside visibleEntries",
+		);
+		deepStrictEqual(spFolds[0]?.stages[0], {
+			stage: "working_set",
+			outcome: "none",
+			reason: "protected_recent",
+		});
+	});
+
+	it("resets summaryRearm on eviction (live and resumed) and never holds rearm_band above the fit line", async () => {
+		const setup100k = (target: ReturnType<typeof fixture>, ctx: ReturnType<typeof automaticContext>) => {
+			target.settings.context.compaction.threshold = 0.8;
+			target.settings.context.workingSet.rearmFraction = 0;
+			ctx.runtime.runtimeResolution.capabilityDecisions = {
+				...ctx.runtime.runtimeResolution.capabilityDecisions,
+				maxTokens: 25_000,
+			};
+			ctx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+			ctx.runtime.agent.state.model = {
+				...ctx.runtime.agent.state.model,
+				api: "anthropic-messages",
+				contextWindow: 100_000,
+				maxTokens: 25_000,
+				reasoning: false,
+			};
+		};
+		const appendRead = (target: ReturnType<typeof fixture>, parentTurnId: string, id: string, chars: number) => {
+			const args = { path: `src/${id}.ts` };
+			const assistant = appendEntry(target.state, {
+				kind: "message",
+				role: "assistant",
+				parentTurnId,
+				payload: { text: "", content: [{ type: "toolCall", id, name: "read", arguments: args }] },
+			}).turnId;
+			const call = appendEntry(target.state, {
+				kind: "message",
+				role: "tool_call",
+				parentTurnId: assistant,
+				payload: { toolCallId: id, name: "read", args },
+			}).turnId;
+			const result = appendEntry(target.state, {
+				kind: "message",
+				role: "tool_result",
+				parentTurnId: call,
+				payload: {
+					toolCallId: id,
+					toolName: "read",
+					isError: false,
+					result: { content: [{ type: "text", text: "r".repeat(chars) }] },
+				},
+			}).turnId;
+			return { assistant, result };
+		};
+
+		// 1. No rearm_band hold above the local fit line (75k on a 100k window with 25k output reserve), even when
+		//    tokens sit below the prior summary's tokensAfter + band (73k + 8k = 81k).
+		const aboveFit = fixture(false, false);
+		let afLeaf = appendEntry(aboveFit.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "turn 1" },
+		}).turnId;
+		afLeaf = appendEntry(aboveFit.state, {
+			kind: "compactionSummary",
+			parentTurnId: afLeaf,
+			summary: "Prior summary near fit line.",
+			tokensBefore: 88_000,
+			tokensAfter: 73_000,
+			firstKeptTurnId: afLeaf,
+			messagesSummarized: 1,
+			isSplitTurn: false,
+			trigger: "overflow",
+		}).turnId;
+		afLeaf = appendEntry(aboveFit.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: afLeaf,
+			payload: { text: "turn 2" },
+		}).turnId;
+		afLeaf = appendRead(aboveFit, afLeaf, "af-1", 155_000).result;
+		afLeaf = appendRead(aboveFit, afLeaf, "af-2", 155_000).result;
+		aboveFit.pinLeaf(afLeaf);
+		const afCtx = automaticContext(aboveFit, aboveFit.run);
+		setup100k(aboveFit, afCtx);
+		aboveFit.settings.context.workingSet.enabled = false;
+		const afFolds: ContextFoldPayload[] = [];
+		afCtx.bus.subscribe("context.fold", (event) => {
+			afFolds.push(event);
+		});
+		const afEstimate = afCtx.context.liveContextEstimate(afCtx.runtime).tokens;
+		ok(afEstimate > 75_000 && afEstimate < 81_000, `expected 75k < ${afEstimate} < 81k`);
+		await afCtx.context.runAutoCompact(afCtx.runtime, false);
+		strictEqual(aboveFit.calls.length, 1, "summary runs instead of holding for rearm_band above the fit line");
+		ok(
+			!afFolds.some((fold) => fold.stages.some((stage) => stage.reason === "rearm_band")),
+			"no rearm_band stage emitted above the fit line",
+		);
+
+		// 2. A committed eviction clears live summaryRearm so a later auto fold below the fit line is not held
+		//    against the pre-eviction summary's tokensAfter.
+		const live = fixture(false, false);
+		let lvLeaf = appendEntry(live.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "seed turn 1" },
+		}).turnId;
+		lvLeaf = appendRead(live, lvLeaf, "lv-0", 40_000).result;
+		lvLeaf = appendEntry(live.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: lvLeaf,
+			payload: { text: "seed turn 2" },
+		}).turnId;
+		lvLeaf = appendRead(live, lvLeaf, "lv-1", 265_000).result;
+		live.pinLeaf(lvLeaf);
+		const lvCtx = automaticContext(live, live.run);
+		setup100k(live, lvCtx);
+		// Forced summary lands around 67k (just above the 65k trigger, below 75k fit) and arms summaryRearm (~75k).
+		await lvCtx.context.runAutoCompact(lvCtx.runtime, true);
+		const callsAfterFirst = live.calls.length;
+		ok(callsAfterFirst > 0, "initial forced summary committed");
+		const firstSummary = live.entries().find((entry) => entry.kind === "compactionSummary");
+		ok(firstSummary?.kind === "compactionSummary" && (firstSummary.tokensAfter ?? 0) > 65_000);
+		// Start a new turn so the older turn's 265k-char read is evicted by working_set, clearing summaryRearm.
+		lvLeaf = live.entries().at(-1)?.turnId ?? lvLeaf;
+		const lvTurn3 = appendEntry(live.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: lvLeaf,
+			payload: { text: "turn 3" },
+		}).turnId;
+		lvLeaf = appendRead(live, lvTurn3, "lv-2", 40_000).result;
+		live.pinLeaf(lvLeaf);
+		lvCtx.state.lastTurnId = lvLeaf;
+		lvCtx.state.activeUserTurnId = lvTurn3;
+		lvCtx.context.refreshAgentMessagesFromSession(lvCtx.runtime);
+		await lvCtx.context.runAutoCompact(lvCtx.runtime, false);
+		strictEqual(live.entries().filter((entry) => entry.kind === "contextEviction").length, 1, "eviction committed");
+		strictEqual(live.calls.length, callsAfterFirst, "eviction satisfied the checkpoint without a summary");
+		// Grow the same active turn back to ~70k (above 65k trigger, below 75k fit, and below the old summary's band).
+		lvLeaf = live.entries().at(-1)?.turnId ?? lvLeaf;
+		lvLeaf = appendRead(live, lvLeaf, "lv-3", 120_000).result;
+		lvLeaf = appendRead(live, lvLeaf, "lv-4", 120_000).result;
+		live.pinLeaf(lvLeaf);
+		lvCtx.state.lastTurnId = lvLeaf;
+		lvCtx.context.refreshAgentMessagesFromSession(lvCtx.runtime);
+		const lvEstimate = lvCtx.context.liveContextEstimate(lvCtx.runtime).tokens;
+		ok(
+			lvEstimate > 65_000 && lvEstimate < 75_000 && lvEstimate < (firstSummary.tokensAfter ?? 0) + 8_000,
+			`expected 65k < ${lvEstimate} < min(75k, ${(firstSummary.tokensAfter ?? 0) + 8_000})`,
+		);
+		await lvCtx.context.runAutoCompact(lvCtx.runtime, false);
+		ok(live.calls.length > callsAfterFirst, "summary runs after eviction cleared summaryRearm");
+
+		// 3. On resume, a contextEviction newer than the last compactionSummary prevents seeding a stale summaryRearm.
+		const resumed = fixture(false, false);
+		let rsLeaf = appendEntry(resumed.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "resumed turn 1" },
+		}).turnId;
+		rsLeaf = appendEntry(resumed.state, {
+			kind: "compactionSummary",
+			parentTurnId: rsLeaf,
+			summary: "Stale summary.",
+			tokensBefore: 88_000,
+			tokensAfter: 73_000,
+			firstKeptTurnId: rsLeaf,
+			messagesSummarized: 1,
+			isSplitTurn: false,
+			trigger: "overflow",
+		}).turnId;
+		rsLeaf = appendEntry(resumed.state, {
+			kind: "contextEviction",
+			parentTurnId: rsLeaf,
+			basis: "request-context",
+			policyId: "structural-v2",
+			trigger: "pressure",
+			evicted: [],
+			tokensBefore: 79_000,
+			tokensAfter: 58_000,
+			pressureBefore: 0.96,
+			snapshotIdBefore: null,
+		}).turnId;
+		rsLeaf = appendEntry(resumed.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: rsLeaf,
+			payload: { text: "resumed turn 2" },
+		}).turnId;
+		rsLeaf = appendRead(resumed, rsLeaf, "rs-1", 140_000).result;
+		rsLeaf = appendRead(resumed, rsLeaf, "rs-2", 140_000).result;
+		resumed.pinLeaf(rsLeaf);
+		const rsCtx = automaticContext(resumed, resumed.run);
+		setup100k(resumed, rsCtx);
+		resumed.settings.context.workingSet.enabled = false;
+		const rsEstimate = rsCtx.context.liveContextEstimate(rsCtx.runtime).tokens;
+		ok(rsEstimate > 65_000 && rsEstimate < 75_000, `expected 65k < ${rsEstimate} < 75k`);
+		await rsCtx.context.runAutoCompact(rsCtx.runtime, false);
+		strictEqual(resumed.calls.length, 1, "resumed pass does not seed summaryRearm past a newer contextEviction");
 	});
 
 	it("routes a configured dedicated summary model through the production callback", async () => {
