@@ -9,7 +9,7 @@
 import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
-import { type BackendCompletionTimings, backendCacheVerdict } from "../../core/cache-telemetry.js";
+import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -18,6 +18,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
+import { callSettlementFromMessage } from "../../domains/telemetry/call-facts.js";
 import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
 import { sanitizeLockedSynthesisMessage } from "../../engine/loop-guard-synthesis.js";
@@ -517,16 +518,9 @@ export function createAgentEventHandler(
 			}
 			const usage = (enrichedEvent.message as { usage?: Usage }).usage;
 			if (isAssistant && usage && typeof usage === "object" && scope.runFirstCallVerdict === null) {
-				const settledVerdict = scope.settledAttempts.at(-1)?.cache.verdict;
 				scope.runFirstCallVerdict =
-					settledVerdict ??
-					backendCacheVerdict(
-						typeof usage.input === "number" ? usage.input : 0,
-						typeof usage.cacheRead === "number" ? usage.cacheRead : 0,
-						typeof usage.cacheWrite === "number" ? usage.cacheWrite : 0,
-						(enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings,
-						usage.cacheReadField,
-					);
+					scope.settledAttempts.at(-1)?.cache.verdict ??
+					callSettlementFromMessage(enrichedEvent.message, "none").cache.verdict;
 			}
 			// The background memory budget sizes a local step's deadline from the
 			// speed this endpoint measured on the operator's own turns.
