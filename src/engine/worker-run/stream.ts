@@ -324,7 +324,9 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					terminalHandoffActive(currentModel.api)
 						? { kind: "required", toolName: INTERNAL_HELPER_RESULT_TOOL, handoff: !codexToolChanges }
 						: undefined,
-					phase.toolsLocked ? { kind: "tools-removed" } : undefined,
+					phase.toolsLocked
+						? { kind: "tools-removed", ...(contractFormat !== undefined ? { stripFirst: true } : {}) }
+						: undefined,
 					middlewareChoice.kind === "none" && !phase.toolsLocked ? { kind: "text-only" } : undefined,
 					middlewareChoice.kind === "required" && !phase.toolsLocked
 						? { kind: "required", toolName: middlewareChoice.toolName }

@@ -124,7 +124,7 @@ function claudeVersionAtLeast(
  */
 export type ToolRound =
 	| { kind: "text-only" }
-	| { kind: "tools-removed" }
+	| { kind: "tools-removed"; stripFirst?: boolean }
 	| { kind: "required"; toolName: string; handoff?: boolean };
 
 export interface ControlledRequest {
@@ -276,6 +276,7 @@ function toolsRemovedRound(
 	model: EngineModel,
 	context: Context,
 	options: SimpleStreamOptions | undefined,
+	round: Extract<ToolRound, { kind: "tools-removed" }>,
 ): ControlledRequest | undefined {
 	const resolved = lockableContext(model, context);
 	if (resolved === undefined) return undefined;
@@ -295,10 +296,11 @@ function toolsRemovedRound(
 	// On openai-completions with nonempty tool declarations and no response_format schema, keep identical tools
 	// with `toolChoice: "auto"` first so tools-first templates (Qwen4/llama.cpp) preserve prefix reuse and keep the
 	// tool-call parser enabled (#78). Carry `stripped` as the single fallback if the model still emits a tool call.
-	// History-only requests (no declared tools) and schema-only rounds keep `stripped` directly.
+	// History-only requests (no declared tools) and schema-only rounds (including schema-refusal recovery) keep `stripped` directly.
 	if (
 		model.api === "openai-completions" &&
 		(resolved.tools?.length ?? 0) > 0 &&
+		round.stripFirst !== true &&
 		options?.samplingParams?.response_format === undefined
 	) {
 		return { context, options: { ...options, toolChoice: "auto" }, fallback: stripped };
@@ -384,7 +386,7 @@ function applyToolRound(
 		case "text-only":
 			return textOnlyRound(model, context, options);
 		case "tools-removed":
-			return toolsRemovedRound(model, context, options);
+			return toolsRemovedRound(model, context, options, round);
 		case "required":
 			return requiredRound(model, context, options, round, rejection, namedRejection);
 	}

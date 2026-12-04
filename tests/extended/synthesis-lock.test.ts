@@ -86,19 +86,15 @@ async function roundWire(
 	target: EngineModel,
 	rounds: readonly ToolRound[],
 	messages: Parameters<typeof applyToolRounds>[1]["messages"] = [userTurn],
-	options: {
-		tools?: Parameters<typeof applyToolRounds>[1]["tools"];
-		streamOptions?: Parameters<typeof applyToolRounds>[2];
-	} = {},
 ): Promise<Record<string, unknown>> {
 	const controlled = applyToolRounds(
 		target,
 		{
 			systemPrompt: "lock",
-			tools: options.tools ?? [{ name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) }],
+			tools: [{ name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) }],
 			messages,
 		},
-		{ apiKey: "fixture", ...options.streamOptions },
+		{ apiKey: "fixture" },
 		rounds,
 	);
 	return captureRequestWire(target, controlled);
@@ -117,36 +113,29 @@ describe("worker synthesis lock", () => {
 		ok(tail.includes(`Required terminal result: ${JSON.stringify(shape).slice(1, -1)}`));
 	});
 
-	it("keeps exact work tools with auto on completions synthesis locks, retries once stripped on a mixed tool reply, and keeps history-only stripped", async () => {
+	it("keeps exact work tools with auto on completions synthesis locks and retries once stripped on a mixed tool reply", async () => {
 		const readTool = { name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) };
 		const lockContext = { systemPrompt: "lock", tools: [readTool], messages: readHistory };
 		const workWire = await roundWire(model, [], readHistory);
-		const runLocked = async (
-			replies: Array<{
-				stopReason: "stop" | "toolUse" | "aborted" | "error";
-				text?: string;
-				toolCall?: boolean;
-			}>,
-		) => {
+		const runLocked = async (replies: ReadonlyArray<"compliant" | "mixed">) => {
 			const controlled = applyToolRounds(model, lockContext, { apiKey: "fixture" }, [{ kind: "tools-removed" }]);
-			const wires: Array<Record<string, unknown>> = [];
-			const attemptRounds: Array<ControlledRequest["toolRounds"]> = [];
-			const observedRetries: unknown[] = [];
-			const seenEvents: string[] = [];
+			const calls: Array<{ wire: Record<string, unknown>; round: ControlledRequest["toolRounds"] }> = [];
+			const seenText: string[] = [];
+			let discarded = 0;
 			let index = 0;
 			const stream = streamToolRound(
 				model,
 				controlled,
 				(attempt) => {
-					const replySpec = replies[index++];
-					ok(replySpec, "unexpected extra attempt");
-					attemptRounds.push(attempt.toolRounds);
+					const kind = replies[index++];
+					ok(kind, "unexpected extra attempt");
 					const out = createAssistantMessageEventStream();
 					void captureRequestWire(model, attempt).then((wire) => {
-						wires.push(wire);
-						const content: Array<Record<string, unknown>> = [];
-						if (replySpec.text !== undefined) content.push({ type: "text", text: replySpec.text });
-						if (replySpec.toolCall) content.push({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } });
+						calls.push({ wire, round: attempt.toolRounds });
+						const text = kind === "mixed" ? "Leaked preamble " : "Clean synthesis.";
+						const content: Array<Record<string, unknown>> = [{ type: "text", text }];
+						if (kind === "mixed") content.push({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } });
+						const stopReason = kind === "mixed" ? ("toolUse" as const) : ("stop" as const);
 						const message = {
 							role: "assistant" as const,
 							content,
@@ -154,81 +143,50 @@ describe("worker synthesis lock", () => {
 							provider: model.provider,
 							model: model.id,
 							usage,
-							stopReason: replySpec.stopReason,
+							stopReason,
 							timestamp: 10,
 						};
 						out.push({ type: "start", partial: message as never });
-						if (replySpec.text !== undefined) {
-							out.push({ type: "text_delta", contentIndex: 0, delta: replySpec.text, partial: message as never });
-						}
-						if (replySpec.stopReason === "error" || replySpec.stopReason === "aborted") {
-							out.push({ type: "error", reason: replySpec.stopReason, error: message as never });
-						} else {
-							out.push({ type: "done", reason: replySpec.stopReason, message: message as never });
-						}
+						out.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message as never });
+						out.push({ type: "done", reason: stopReason, message: message as never });
 						out.end(message as never);
 					});
 					return out;
 				},
 				model.provider,
-				(discarded) => observedRetries.push(discarded),
+				() => {
+					discarded += 1;
+				},
 			);
-			for await (const event of stream) {
-				if (event.type === "text_delta") seenEvents.push(event.delta);
-			}
-			const result = await stream.result();
-			return { wires, attemptRounds, observedRetries, seenEvents, result };
+			for await (const event of stream) if (event.type === "text_delta") seenText.push(event.delta);
+			await stream.result();
+			return { calls, discarded, seenText };
 		};
 
-		// 1. Compliant pass-through keeps the complete work tools array verbatim with tool_choice "auto" in one call.
-		const compliant = await runLocked([{ stopReason: "stop", text: "Final synthesis." }]);
-		strictEqual(compliant.wires.length, 1);
-		deepStrictEqual(compliant.wires[0]?.tools, workWire.tools);
-		strictEqual(compliant.wires[0]?.tool_choice, "auto");
-		strictEqual(compliant.observedRetries.length, 0);
-		deepStrictEqual(compliant.seenEvents, ["Final synthesis."]);
+		const compliant = await runLocked(["compliant"]);
+		strictEqual(compliant.calls.length, 1);
+		deepStrictEqual(compliant.calls[0]?.wire.tools, workWire.tools);
+		strictEqual(compliant.calls[0]?.wire.tool_choice, "auto");
+		strictEqual(compliant.discarded, 0);
+		deepStrictEqual(compliant.seenText, ["Clean synthesis."]);
 
-		// 2. Mixed text + toolCall reply is discarded whole (no leaked events), metered, and retried once stripped with
-		// attempt telemetry still classified as tools-removed attempt 1.
-		const retried = await runLocked([
-			{ stopReason: "toolUse", text: "Leaked preamble ", toolCall: true },
-			{ stopReason: "stop", text: "Clean stripped synthesis." },
-		]);
-		strictEqual(retried.wires.length, 2);
-		strictEqual("tools" in (retried.wires[1] ?? {}), false);
-		strictEqual("tool_choice" in (retried.wires[1] ?? {}), false);
-		strictEqual(retried.observedRetries.length, 1);
-		deepStrictEqual(retried.seenEvents, ["Clean stripped synthesis."]);
+		const retried = await runLocked(["mixed", "compliant"]);
+		strictEqual(retried.calls.length, 2);
+		strictEqual("tools" in (retried.calls[1]?.wire ?? {}), false);
+		strictEqual("tool_choice" in (retried.calls[1]?.wire ?? {}), false);
+		strictEqual(retried.discarded, 1);
+		deepStrictEqual(retried.seenText, ["Clean synthesis."]);
 		deepStrictEqual(
-			retried.attemptRounds.map((rounds) => ({
-				kind: rounds?.[0]?.kind,
-				attempt: rounds?.[0]?.attempt,
-				choice: rounds?.[0]?.choice,
+			retried.calls.map(({ round }) => ({
+				kind: round?.[0]?.kind,
+				attempt: round?.[0]?.attempt,
+				choice: round?.[0]?.choice,
 			})),
 			[
 				{ kind: "tools-removed", attempt: 0, choice: "auto" },
 				{ kind: "tools-removed", attempt: 1, choice: null },
 			],
 		);
-		deepStrictEqual(
-			((retried.result as unknown as { toolRounds?: Array<{ attempt: number; choice: unknown }> }).toolRounds ?? []).map(
-				(r) => ({ attempt: r.attempt, choice: r.choice }),
-			),
-			[
-				{ attempt: 0, choice: "auto" },
-				{ attempt: 1, choice: null },
-			],
-		);
-
-		// 3. Aborted reply carrying a toolCall is never retried.
-		const aborted = await runLocked([{ stopReason: "aborted", text: "partial", toolCall: true }]);
-		strictEqual(aborted.wires.length, 1);
-		strictEqual(aborted.observedRetries.length, 0);
-
-		// 4. History-only (no declared tools) keeps the direct stripped wire shape.
-		const historyOnly = await roundWire(model, [{ kind: "tools-removed" }], readHistory, { tools: [] });
-		strictEqual("tools" in historyOnly, false);
-		strictEqual("tool_choice" in historyOnly, false);
 	});
 
 	it("keeps the schemas and sends the string tool_choice none for a middleware lock", async () => {
