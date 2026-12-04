@@ -1043,7 +1043,7 @@ export const DEFAULT_SETTINGS = {
 		} as ModelSelectorSettings,
 		maxOutputTokens: 0,
 		prewarm: false,
-		cacheKeepalive: false,
+		cacheKeepalive: true,
 		loopsUntilStopped: false,
 		replyLanguage: null as string | null,
 		retry: {

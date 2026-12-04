@@ -199,7 +199,7 @@ This inventory lists compiled defaults and selected optional settings in the ver
 | `chat.modelPicker.recentLimit` | `12` | immediately |
 | `chat.maxOutputTokens` | `0` | next turn |
 | `chat.prewarm` | `false` | next turn |
-| `chat.cacheKeepalive` | `false` | immediately; see [prompt cache retention and keepalive](../architecture/model-catalog.md#prompt-cache-retention-and-keepalive) |
+| `chat.cacheKeepalive` | `true` | immediately; see [prompt cache retention and keepalive](../architecture/model-catalog.md#prompt-cache-retention-and-keepalive) |
 | `chat.loopsUntilStopped` | `false` | immediately; read when a loop or job is created |
 | `chat.replyLanguage` | `null` | next turn; BCP 47 language tag for prose replies (`null` matches the user's language) |
 | `chat.retry.enabled` | `true` | next turn |

@@ -271,6 +271,6 @@ test("a journaled refresh carries its call identity so legacy accounting skips i
 	}
 });
 
-test("chat.cacheKeepalive ships disabled by default", () => {
-	strictEqual(DEFAULT_SETTINGS.chat.cacheKeepalive, false);
+test("chat.cacheKeepalive ships enabled by default", () => {
+	strictEqual(DEFAULT_SETTINGS.chat.cacheKeepalive, true);
 });
