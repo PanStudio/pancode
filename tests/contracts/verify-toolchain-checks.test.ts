@@ -426,23 +426,50 @@ describe("verify admission under headless autonomy", () => {
 		strictEqual(decision.reasonCode, "secret_path_bash");
 	});
 
-	it("marks missing-tool exit 127 and missing tool package.json as unresolved without latching capped-worker retry", async () => {
-		const err = (m: string) => `node -e ${JSON.stringify(`console.error(${JSON.stringify(m)}); process.exit(1)`)}`;
-		const cases = [
-			["lint", "missing-biome-xyz check .", true],
-			["lint:wrapped", "bash -c 'missing-biome-xyz check .'", true],
-			["check", err("Error: Cannot find module '@biomejs/biome/package.json'\nRequire stack:\n- /w/package.json"), true],
-			["test", err("Error: Cannot find module './broken.js'\nRequire stack:\n- /w/a.js"), undefined],
-			["test:bare127", 'node -e "process.exit(127)"', undefined],
-			["test:preflight127", 'missing-preflight-xyz; node -e "process.exit(127)"', undefined],
-			["test:or127", 'echo ok; missing-preflight-xyz || node -e "process.exit(127)"', undefined],
-		] as const;
+	it("marks trusted missing-tool 127 and declared-dep package.json lookup as unresolved without latching capped retry", async () => {
 		const root = workspace({
-			"package.json": JSON.stringify({ name: "demo", scripts: Object.fromEntries(cases.map(([k, v]) => [k, v])) }),
+			"package.json": JSON.stringify({
+				name: "demo",
+				devDependencies: { "@biomejs/biome": "^2.0.0" },
+				scripts: {
+					lint: "missing-biome-xyz check . && node scripts/check.mjs",
+					check: "node scripts/check.mjs",
+					"check:direct": "node scripts/direct.cjs",
+					"test:src-import": "node scripts/run-src.cjs",
+					"test:dash-entry": "node -- -launch.cjs src/importer.cjs",
+					"test:undeclared": "node scripts/undeclared.cjs",
+					"test:relative": "node scripts/rel.cjs",
+					"test:bare127": 'node -e "process.exit(127)"',
+					"test:preflight127": 'missing-preflight-xyz; node -e "process.exit(127)"',
+					"test:or127": 'echo ok; missing-preflight-xyz || node -e "process.exit(127)"',
+					"test:notfound1": "node -e \"console.error('sh: 1: missing-biome-xyz: not found'); process.exit(1)\"",
+				},
+			}),
+			"scripts/check.mjs":
+				'import { createRequire } from "node:module"; createRequire(new URL("../package.json", import.meta.url)).resolve("@biomejs/biome/package.json");\n',
+			"scripts/direct.cjs": 'require("@biomejs/biome/package.json");\n',
+			"scripts/run-src.cjs": 'require("../src/importer.cjs");\n',
+			"-launch.cjs": 'require("./src/importer.cjs");\n',
+			"src/importer.cjs": 'require("@biomejs/biome/package.json");\n',
+			"scripts/undeclared.cjs": 'require("undeclared-pkg/package.json");\n',
+			"scripts/rel.cjs": 'require("./missing.js");\n',
 		});
 		process.chdir(root);
+		const cases = [
+			["lint", true],
+			["check", true],
+			["check:direct", true],
+			["test:src-import", undefined],
+			["test:dash-entry", undefined],
+			["test:undeclared", undefined],
+			["test:relative", undefined],
+			["test:bare127", undefined],
+			["test:preflight127", undefined],
+			["test:or127", undefined],
+			["test:notfound1", undefined],
+		] as const;
 		const lint = await verifyTool.run({ check: "lint" });
-		for (const [id, , exp] of cases)
+		for (const [id, exp] of cases)
 			strictEqual((id === "lint" ? lint : await verifyTool.run({ check: id })).details?.unresolved, exp, id);
 		const guard = createLoopGuardRegistration({ safety: loopSafety(), toolCallCap: 10 });
 		const base = { turnId: "t1", toolName: "verify", toolArgs: { check: "lint" } };

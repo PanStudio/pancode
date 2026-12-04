@@ -963,55 +963,6 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(verified({ result: { details: { exitCode: 1 } } }), true);
 	});
 
-	it("treats unrunnable bash checks as unverified while keeping reds, bare 127, timeouts, mutations and session verifiers strict", (t) => {
-		const root = workspace(t, "finish-bash-unrunnable-");
-		const nf = "sh: 1: biome: not found";
-		const pnf = "/bin/bash: line 1: node_modules/.bin/biome: No such file or directory";
-		const pkg = "Error: Cannot find module '@biomejs/biome/package.json'\nRequire stack:\n- /w/package.json";
-		const assertPkg = "AssertionError: Cannot find module 'pkg/package.json'\nRequire stack:\n- /w/test.js";
-		const fold = (cmd: string, det: Record<string, unknown>, text: string, sess = false) => {
-			const ok = det.exitCode === 0;
-			const res = { kind: ok ? "ok" : "error", details: det, content: [{ type: "text", text }] };
-			const p = { toolName: ToolNames.Bash, toolCallId: "b1", isError: !ok, outcome: ok ? "ok" : "error", result: res };
-			const decl = sess ? declaredVerifierCommands(root, [{ id: "run-acceptance", command: cmd }]) : [];
-			const entries = [
-				userMessage("u1"),
-				toolCall("b1", ToolNames.Bash, { command: cmd }),
-				{ kind: "message", role: "tool_result", turnId: "b1", payload: p },
-			];
-			return runCheckFacts(entries, root, decl, false).failing.length > 0;
-		};
-		const cases: Array<[string, Record<string, unknown>, string, boolean, boolean?]> = [
-			["ls node_modules/.bin/biome; node_modules/.bin/biome check a.ts | tail -20", { exitCode: 127 }, pnf, false],
-			['biome check .; echo "EXIT=$?"', { exitCode: 0, checkExitCode: 127 }, `${nf}\nEXIT=127`, false],
-			['biome check .; echo "EXIT=$?"', { exitCode: 0, checkExitCode: 1 }, "lint error\nEXIT=1", true],
-			["npm run check", { exitCode: 1 }, pkg, false],
-			["biome check .", { exitCode: 127 }, "no shell diagnostic", true],
-			["biome check .", { exitCode: 1 }, nf, true],
-			["./node_modules/.bin/biome check .", { exitCode: 127 }, pnf.replace("node_modules/.bin", "/other/bin"), true],
-			["missing-preflight; npm test", { exitCode: 127 }, "sh: 1: missing-preflight: not found", true],
-			["npm test", { exitCode: 1 }, assertPkg, true],
-			["npm test", { exitCode: 1 }, "Cannot find module './missing.js'\nRequire stack:\n- /w/a.js", true],
-			["biome check .", { exitCode: 127, timedOut: true }, nf, true],
-			["biome check .", { exitCode: 127 }, nf, true, true],
-		];
-		for (const [c, d, txt, exp, s] of cases) strictEqual(fold(c, d, txt, s), exp, c);
-		const rec = createRunEffectsRecorder(root);
-		const run = (id: string, command: string, exitCode: number, text = "") => {
-			rec.start(id, ToolNames.Bash, { command });
-			rec.checkOutcome(id, exitCode === 0 ? "ok" : "error");
-			rec.finish(id, exitCode !== 0, { details: { exitCode }, content: [{ type: "text", text }] });
-		};
-		run("p1", "npm test", 0);
-		run("m1", "touch src/a.ts && biome check .", 127, nf);
-		const s1 = rec.snapshot();
-		deepStrictEqual([s1.validationCommands.size, s1.checkOutcomes.size, s1.writeRecordComplete], [0, 0, false]);
-		run("r1", "npm test", 1, "FAIL");
-		run("u1", "biome check .", 127, nf);
-		const s2 = rec.snapshot();
-		deepStrictEqual([s2.checkOutcomes.get("npm test"), s2.checkOutcomes.has("biome check .")], [false, false]);
-	});
-
 	it("projects the limitation kind onto the completion-evidence tag", () => {
 		deepStrictEqual(FINISH_CONTRACT_EVIDENCE_TAGS.limitation, ["completion-evidence"]);
 	});

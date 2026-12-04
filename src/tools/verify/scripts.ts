@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +19,6 @@ import {
 } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
-import { checkStartupNotFound } from "../../domains/safety/check-classifier.js";
 import {
 	maxOutputArg,
 	runVectorTool,
@@ -62,7 +61,13 @@ import { type ReproduceReport, renderReproduceReport } from "./reproduce.js";
 import { checkoutState, type ReproduceOutcome, runReproduce } from "./reproduce-run.js";
 import { availableToolchainChecks } from "./resolve.js";
 import { TASK_GATE_MAX_TIMEOUT_MS, taskGateFallbackHint, taskGates } from "./task-gates.js";
-import { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, readRegularFileText } from "./toolchain.js";
+import {
+	discoverDeclaredProjectEntriesAtRoot,
+	type PackageManifest,
+	parsePackageJson,
+	readPackageManifest,
+	readRegularFileText,
+} from "./toolchain.js";
 import {
 	NO_CHECKS_DECLARED_NOTE,
 	TOOLCHAIN_DISCOVERY_SOURCES,
@@ -349,8 +354,8 @@ function withCommandJudgement(result: ToolResult): ToolResult {
 	return { ...result, details: { ...details, judgement: judgement(execution, validation) } };
 }
 
-function withDeclaredEvidence(result: ToolResult, check: DeclaredCheck): ToolResult {
-	const classified = classifyUnavailable(result, check.id, check.command);
+function withDeclaredEvidence(result: ToolResult, check: DeclaredCheck, pkg?: PackageManifest): ToolResult {
+	const classified = classifyUnavailable(result, check.id, check.command, pkg);
 	const judged = check.kind === "command" ? withCommandJudgement(classified) : classified;
 	return {
 		...judged,
@@ -574,8 +579,100 @@ export function collectedNoTests(argv: ReadonlyArray<string>, exitCode: number |
 	return exitCode === NO_TESTS_COLLECTED_EXIT && pythonTestRunner(argv) !== null && reportsNoTests(output);
 }
 
+const SHELL_NOT_FOUND =
+	/^(?:(?:\/[^\s:/]+)*\/)?(sh|bash): (?:(?:line )?\d+: )?([^\s:][^:\r\n]*?): (command not found|not found|No such file or directory)\r?$/gmu;
+const NODE_MISSING_TOOL_PACKAGE =
+	/^(?:Error:\s+|[a-z0-9._-]+:\s+)?Cannot find module '((?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*)\/package\.json'\r?\nRequire stack:\r?\n- ([^\r\n]+)/mu;
+const NODE_VALUE_FLAGS = new Set(["--import", "-r", "--require", "--loader", "--conditions", "-C", "--env-file"]);
+const NODE_INLINE_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-c", "--check", "-"]);
+const normExec = (word: string) => word.replace(/^(?:\.\/)+/u, "");
+
+function sameFilePath(actual: string, expected: string | null): boolean {
+	if (expected === null) return false;
+	if (path.resolve(actual) === path.resolve(expected)) return true;
+	try {
+		return realpathSync(actual) === realpathSync(expected);
+	} catch {
+		return false;
+	}
+}
+
+function nodeScriptFile(argv: ReadonlyArray<string>, cwd: string): string | null {
+	if (executableName(argv[0]) !== "node") return null;
+	for (let i = 1; i < argv.length; i += 1) {
+		const arg = argv[i] ?? "";
+		if (arg === "--") {
+			const next = argv[i + 1];
+			return next !== undefined && next.length > 0 ? path.resolve(cwd, next) : null;
+		}
+		if (NODE_INLINE_FLAGS.has(arg)) return null;
+		if (NODE_VALUE_FLAGS.has(arg)) {
+			i += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) return arg.length > 0 ? path.resolve(cwd, arg) : null;
+	}
+	return null;
+}
+
+function recoverableStartupFailure(
+	exitCode: number | null,
+	diagnostic: string,
+	command: ReadonlyArray<string>,
+	cwd: string | null,
+	pkg?: PackageManifest,
+): boolean {
+	const pkgRun =
+		/^(?:npm|pnpm|yarn|bun)$/u.test(executableName(command[0])) &&
+		command[1] === "run" &&
+		typeof command[2] === "string" &&
+		!command.slice(3).some((arg) => /^(?:-w|-C|--workspaces?|--prefix|--filter)(?:=|$)/u.test(arg));
+	let launcher: string | null = null;
+	let launcherFile: string | null = null;
+	if (pkgRun) {
+		const raw = pkg?.scripts[command[2] ?? ""];
+		if (typeof raw === "string") {
+			const script = raw.trim();
+			const unquoted = script.replace(/'[^']*'|"[^"]*"/gu, "");
+			// Only single or `&&`-chained scripts guarantee a missing first word halted execution before later stages.
+			if (!/[;|\r\n]/u.test(unquoted) && !/(?<!&)&(?!&)/u.test(unquoted)) {
+				const words = (script.split("&&")[0]?.trim() ?? "").split(/\s+/u).filter(Boolean);
+				const first = words[0]?.replace(/^(['"])(.+)\1$/u, "$2");
+				if (first !== undefined && !/['"`$\\=<>]/u.test(first)) launcher = normExec(first);
+				if (cwd !== null && words.length > 1 && words.every((w) => !/['"`$\\<>]/u.test(w)))
+					launcherFile = nodeScriptFile(words, cwd);
+			}
+		}
+	} else if (command[0] !== undefined) {
+		launcher = normExec(command[0]);
+		launcherFile = cwd !== null ? nodeScriptFile(command, cwd) : null;
+	}
+	if (typeof exitCode === "number" && exitCode !== 0 && pkg !== undefined) {
+		const mod = NODE_MISSING_TOOL_PACKAGE.exec(diagnostic);
+		const frame = mod?.[2]?.trim() ?? "";
+		if (
+			mod?.[1] !== undefined &&
+			pkg.dependencies.has(mod[1]) &&
+			(sameFilePath(frame, pkg.path) || sameFilePath(frame, launcherFile))
+		)
+			return true;
+	}
+	if (exitCode !== 127 || launcher === null) return false;
+	for (const [, shell, rawTool, reason] of diagnostic.matchAll(SHELL_NOT_FOUND)) {
+		if (rawTool === undefined || (reason === "No such file or directory" && !(shell === "bash" && rawTool.includes("/"))))
+			continue;
+		if (normExec(rawTool) === launcher) return true;
+	}
+	return false;
+}
+
 /** Startup diagnostics only: a test assertion mentioning permissions is still a failed test. */
-function classifyUnavailable(result: ToolResult, check: string, command: ReadonlyArray<string>): ToolResult {
+function classifyUnavailable(
+	result: ToolResult,
+	check: string,
+	command: ReadonlyArray<string>,
+	pkg?: PackageManifest,
+): ToolResult {
 	if (
 		result.kind !== "error" ||
 		(result.details?.judgement && (result.details.judgement as CheckJudgement).execution === "unavailable") ||
@@ -632,7 +729,8 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 		/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic);
 	if (result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
 	if (!startup) {
-		if (!checkStartupNotFound(exitCode, diagnostic, command.join(" "))) return result;
+		const cwd = typeof result.details?.cwd === "string" ? result.details.cwd : null;
+		if (!recoverableStartupFailure(exitCode, diagnostic, command, cwd, pkg)) return result;
 		// Recoverable missing-tool or missing-package startup failure: mark unresolved without latching the capped-worker lock.
 		return {
 			...result,
@@ -1027,6 +1125,7 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 	}
 	if (check.proof !== undefined)
 		return withDeclaredEvidence(await runProofCheck(check, file, vector, cwd, options), check);
+	const pkg = readPackageManifest(path.join(cwd, "package.json"), options?.workspaceRoot ?? process.cwd());
 	const result = await runVectorTool(
 		"verify",
 		file,
@@ -1034,7 +1133,7 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 		{ cwd, timeout_ms: check.timeoutMs },
 		{ ...options, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
-	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, options), check);
+	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, options), check, pkg);
 }
 
 /**
@@ -1243,6 +1342,7 @@ export async function runScriptCheck(
 			),
 			check,
 			["npm", ...vector],
+			{ path: packagePath, scripts: pkg.scripts, dependencies: pkg.dependencies },
 		),
 	);
 }
