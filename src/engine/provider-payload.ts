@@ -296,10 +296,11 @@ function toolsRemovedRound(
 	// with `toolChoice: "auto"` first so tools-first templates (Qwen4/llama.cpp) preserve prefix reuse and keep the
 	// tool-call parser enabled (#78). Carry `stripped` as the single fallback if the model still emits a tool call.
 	// History-only requests (no declared tools) and schema-only rounds keep `stripped` directly.
-	const hasResponseFormat =
-		(options as { samplingParams?: { response_format?: unknown } } | undefined)?.samplingParams?.response_format !==
-		undefined;
-	if (model.api === "openai-completions" && (resolved.tools?.length ?? 0) > 0 && !hasResponseFormat) {
+	if (
+		model.api === "openai-completions" &&
+		(resolved.tools?.length ?? 0) > 0 &&
+		options?.samplingParams?.response_format === undefined
+	) {
 		return { context, options: { ...options, toolChoice: "auto" }, fallback: stripped };
 	}
 	return stripped;
@@ -571,10 +572,8 @@ export function streamToolRound(
 	if (!initial) return observed(controlled);
 	const output = createAssistantMessageEventStream();
 	const first = firstToolRoundAttempt(model, controlled, connectionId);
-	const toolsLockedAutoFirst =
-		initial.kind === "tools-removed" && controlled.options?.toolChoice === "auto" && controlled.fallback !== undefined;
-	const complianceFirst = first !== controlled || toolsLockedAutoFirst;
-	const retryTarget = toolsLockedAutoFirst && controlled.fallback !== undefined ? controlled.fallback : controlled;
+	const strippedFallback = initial.kind === "tools-removed" ? controlled.fallback : undefined;
+	const complianceFirst = first !== controlled || strippedFallback !== undefined;
 	const records = [
 		first !== controlled ? { ...initial, choice: "auto" as const, downgradeReason: NONE_RERENDERS } : initial,
 	];
@@ -623,6 +622,7 @@ export function streamToolRound(
 	void (async () => {
 		let source: AssistantMessageEventStream | undefined;
 		try {
+			let request = controlled;
 			if (complianceFirst) {
 				// Held whole: a reply that calls a tool is thrown away, so none of it may reach the transcript.
 				source = observed(first);
@@ -643,14 +643,15 @@ export function streamToolRound(
 				} catch {
 					/* Telemetry cannot change provider retry behavior (#434). */
 				}
-				records.push({
+				const retryRecord: ToolRoundRecord = {
 					...initial,
-					...(toolsLockedAutoFirst ? { choice: null } : {}),
+					...(strippedFallback !== undefined ? { choice: null } : {}),
 					attempt: 1,
-				});
+				};
+				records.push(retryRecord);
+				if (strippedFallback !== undefined) request = { ...strippedFallback, toolRounds: [retryRecord] };
 			}
-			let request = retryTarget;
-			source = observed(retryTarget);
+			source = observed(request);
 			// A refused named choice retries with its narrowed fallback, which may be refused in turn and retry with auto.
 			for (;;) {
 				let retry: ControlledRequest | undefined;

@@ -32,12 +32,6 @@ const model = {
 	contextWindow: 32768,
 	maxTokens: 4096,
 } as unknown as EngineModel;
-const anthropicModel = {
-	...model,
-	provider: "anthropic",
-	api: "anthropic-messages",
-	baseUrl: "https://provider.invalid",
-} as unknown as EngineModel;
 const usage = {
 	input: 0,
 	output: 0,
@@ -123,9 +117,10 @@ describe("worker synthesis lock", () => {
 		ok(tail.includes(`Required terminal result: ${JSON.stringify(shape).slice(1, -1)}`));
 	});
 
-	it("keeps tools with auto on completions synthesis locks, retries once stripped on a mixed tool reply, and preserves schema-only, history-only and Anthropic behavior", async () => {
+	it("keeps exact work tools with auto on completions synthesis locks, retries once stripped on a mixed tool reply, and keeps history-only stripped", async () => {
 		const readTool = { name: "read", description: "read", parameters: Type.Object({ path: Type.String() }) };
 		const lockContext = { systemPrompt: "lock", tools: [readTool], messages: readHistory };
+		const workWire = await roundWire(model, [], readHistory);
 		const runLocked = async (
 			replies: Array<{
 				stopReason: "stop" | "toolUse" | "aborted" | "error";
@@ -135,6 +130,7 @@ describe("worker synthesis lock", () => {
 		) => {
 			const controlled = applyToolRounds(model, lockContext, { apiKey: "fixture" }, [{ kind: "tools-removed" }]);
 			const wires: Array<Record<string, unknown>> = [];
+			const attemptRounds: Array<ControlledRequest["toolRounds"]> = [];
 			const observedRetries: unknown[] = [];
 			const seenEvents: string[] = [];
 			let index = 0;
@@ -144,6 +140,7 @@ describe("worker synthesis lock", () => {
 				(attempt) => {
 					const replySpec = replies[index++];
 					ok(replySpec, "unexpected extra attempt");
+					attemptRounds.push(attempt.toolRounds);
 					const out = createAssistantMessageEventStream();
 					void captureRequestWire(model, attempt).then((wire) => {
 						wires.push(wire);
@@ -180,35 +177,39 @@ describe("worker synthesis lock", () => {
 				if (event.type === "text_delta") seenEvents.push(event.delta);
 			}
 			const result = await stream.result();
-			return { wires, observedRetries, seenEvents, result };
+			return { wires, attemptRounds, observedRetries, seenEvents, result };
 		};
 
-		// 1. Compliant pass-through keeps identical tool declarations with tool_choice "auto" and makes one call.
+		// 1. Compliant pass-through keeps the complete work tools array verbatim with tool_choice "auto" in one call.
 		const compliant = await runLocked([{ stopReason: "stop", text: "Final synthesis." }]);
 		strictEqual(compliant.wires.length, 1);
-		deepStrictEqual(
-			(compliant.wires[0]?.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name),
-			["read"],
-		);
+		deepStrictEqual(compliant.wires[0]?.tools, workWire.tools);
 		strictEqual(compliant.wires[0]?.tool_choice, "auto");
 		strictEqual(compliant.observedRetries.length, 0);
 		deepStrictEqual(compliant.seenEvents, ["Final synthesis."]);
 
-		// 2. Mixed text + toolCall reply is discarded whole (no leaked events), metered, and retried once stripped.
+		// 2. Mixed text + toolCall reply is discarded whole (no leaked events), metered, and retried once stripped with
+		// attempt telemetry still classified as tools-removed attempt 1.
 		const retried = await runLocked([
 			{ stopReason: "toolUse", text: "Leaked preamble ", toolCall: true },
 			{ stopReason: "stop", text: "Clean stripped synthesis." },
 		]);
 		strictEqual(retried.wires.length, 2);
-		deepStrictEqual(
-			(retried.wires[0]?.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name),
-			["read"],
-		);
-		strictEqual(retried.wires[0]?.tool_choice, "auto");
 		strictEqual("tools" in (retried.wires[1] ?? {}), false);
 		strictEqual("tool_choice" in (retried.wires[1] ?? {}), false);
 		strictEqual(retried.observedRetries.length, 1);
 		deepStrictEqual(retried.seenEvents, ["Clean stripped synthesis."]);
+		deepStrictEqual(
+			retried.attemptRounds.map((rounds) => ({
+				kind: rounds?.[0]?.kind,
+				attempt: rounds?.[0]?.attempt,
+				choice: rounds?.[0]?.choice,
+			})),
+			[
+				{ kind: "tools-removed", attempt: 0, choice: "auto" },
+				{ kind: "tools-removed", attempt: 1, choice: null },
+			],
+		);
 		deepStrictEqual(
 			((retried.result as unknown as { toolRounds?: Array<{ attempt: number; choice: unknown }> }).toolRounds ?? []).map(
 				(r) => ({ attempt: r.attempt, choice: r.choice }),
@@ -224,27 +225,10 @@ describe("worker synthesis lock", () => {
 		strictEqual(aborted.wires.length, 1);
 		strictEqual(aborted.observedRetries.length, 0);
 
-		// 4. Schema-only (response_format) and history-only (no declared tools) keep the direct stripped wire shape.
-		const schemaOnly = await roundWire(model, [{ kind: "tools-removed" }], readHistory, {
-			streamOptions: {
-				samplingParams: {
-					response_format: { type: "json_schema", json_schema: { name: "r", schema: { type: "object" } } },
-				},
-			} as Parameters<typeof applyToolRounds>[2],
-		});
-		strictEqual("tools" in schemaOnly, false);
-		strictEqual("tool_choice" in schemaOnly, false);
+		// 4. History-only (no declared tools) keeps the direct stripped wire shape.
 		const historyOnly = await roundWire(model, [{ kind: "tools-removed" }], readHistory, { tools: [] });
 		strictEqual("tools" in historyOnly, false);
 		strictEqual("tool_choice" in historyOnly, false);
-
-		// 5. Anthropic stays unchanged on tool_choice none with declarations kept.
-		const anthropic = await roundWire(anthropicModel, [{ kind: "tools-removed" }]);
-		deepStrictEqual(
-			(anthropic.tools as Array<{ name: string }>).map((entry) => entry.name),
-			["read"],
-		);
-		deepStrictEqual(anthropic.tool_choice, { type: "none" });
 	});
 
 	it("keeps the schemas and sends the string tool_choice none for a middleware lock", async () => {

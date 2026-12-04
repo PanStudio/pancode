@@ -17,6 +17,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 type Reply = { toolCall: { name: string; arguments: string } } | { text: string } | { status: number; error: string };
 type Body = {
 	tools?: unknown[];
+	tool_choice?: unknown;
 	response_format?: { type?: string; json_schema?: { schema?: { properties?: Record<string, unknown> } } };
 	messages: Array<{ role: string; content?: unknown }>;
 };
@@ -159,7 +160,9 @@ test("a server that refuses the schema gets the same round once without it", { t
 	strictEqual(bodies.length, 4);
 	strictEqual(bodies[2]?.response_format?.type, "json_schema");
 	strictEqual(bodies[3]?.response_format, undefined);
-	strictEqual((bodies[3]?.tools ?? []).length, 0);
+	// Without response_format, the completions synthesis lock keeps the work tools with auto to preserve prefix cache.
+	deepStrictEqual(bodies[3]?.tools, bodies[1]?.tools);
+	strictEqual(bodies[3]?.tool_choice, "auto");
 });
 
 test("each tool round extends the previous request byte for byte, its reminder included (Astra #5)", {
