@@ -701,7 +701,9 @@ export function discoverTaskRunnerEntriesAtRoot(workspaceRoot: string, diagnosti
 	return entries;
 }
 
-type PackageJsonParse = { ok: true; scripts: Record<string, unknown> } | { ok: false; reason: string };
+type PackageJsonParse =
+	| { ok: true; scripts: Record<string, unknown>; dependencies: ReadonlySet<string> }
+	| { ok: false; reason: string };
 
 /** A package.json without scripts is ordinary, not a defect worth a diagnostic. */
 export const PACKAGE_JSON_NO_SCRIPTS = "package.json has no scripts object";
@@ -716,11 +718,14 @@ function parsePackageJsonText(text: string): PackageJsonParse {
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 		return { ok: false, reason: "package.json root must be an object" };
 	}
-	const scripts = (parsed as Record<string, unknown>).scripts;
+	const record = parsed as Record<string, unknown>;
+	const scripts = record.scripts;
 	if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) {
 		return { ok: false, reason: PACKAGE_JSON_NO_SCRIPTS };
 	}
-	return { ok: true, scripts: scripts as Record<string, unknown> };
+	const deps = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : []);
+	const dependencies = new Set([...deps(record.dependencies), ...deps(record.devDependencies)]);
+	return { ok: true, scripts: scripts as Record<string, unknown>, dependencies };
 }
 
 /** Contained like every other declaration read, so a package.json symlinked outside the workspace is never parsed. */

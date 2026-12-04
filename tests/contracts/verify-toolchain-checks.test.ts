@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
+import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { collectedNoTests } from "../../src/tools/verify/scripts.js";
 import { discoverToolchainChecks } from "../../src/tools/verify/toolchain-checks.js";
+import { loopSafety } from "../harness/loop-guard.js";
 
 const roots: string[] = [];
 const originalCwd = process.cwd();
@@ -422,5 +424,65 @@ describe("verify admission under headless autonomy", () => {
 		strictEqual(decision.cwd, root);
 		strictEqual(decision.kind, "block");
 		strictEqual(decision.reasonCode, "secret_path_bash");
+	});
+
+	it("marks trusted missing-tool 127 and declared-dep package.json lookup as unresolved without latching capped retry", async () => {
+		const root = workspace({
+			"package.json": JSON.stringify({
+				name: "demo",
+				devDependencies: { "@biomejs/biome": "^2.0.0" },
+				scripts: {
+					lint: "missing-biome-xyz check . && node scripts/check.mjs",
+					check: "node scripts/check.mjs",
+					"check:direct": "node scripts/direct.cjs",
+					"test:src-import": "node scripts/run-src.cjs",
+					"test:dash-entry": "node -- -launch.cjs src/importer.cjs",
+					"test:undeclared": "node scripts/undeclared.cjs",
+					"test:relative": "node scripts/rel.cjs",
+					"test:bare127": 'node -e "process.exit(127)"',
+					"test:preflight127": 'missing-preflight-xyz; node -e "process.exit(127)"',
+					"test:or127": 'echo ok; missing-preflight-xyz || node -e "process.exit(127)"',
+					"test:notfound1": "node -e \"console.error('sh: 1: missing-biome-xyz: not found'); process.exit(1)\"",
+				},
+			}),
+			"scripts/check.mjs":
+				'import { createRequire } from "node:module"; createRequire(new URL("../package.json", import.meta.url)).resolve("@biomejs/biome/package.json");\n',
+			"scripts/direct.cjs": 'require("@biomejs/biome/package.json");\n',
+			"scripts/run-src.cjs": 'require("../src/importer.cjs");\n',
+			"-launch.cjs": 'require("./src/importer.cjs");\n',
+			"src/importer.cjs": 'require("@biomejs/biome/package.json");\n',
+			"scripts/undeclared.cjs": 'require("undeclared-pkg/package.json");\n',
+			"scripts/rel.cjs": 'require("./missing.js");\n',
+		});
+		process.chdir(root);
+		const cases = [
+			["lint", true],
+			["check", true],
+			["check:direct", true],
+			["test:src-import", undefined],
+			["test:dash-entry", undefined],
+			["test:undeclared", undefined],
+			["test:relative", undefined],
+			["test:bare127", undefined],
+			["test:preflight127", undefined],
+			["test:or127", undefined],
+			["test:notfound1", undefined],
+		] as const;
+		const lint = await verifyTool.run({ check: "lint" });
+		for (const [id, exp] of cases)
+			strictEqual((id === "lint" ? lint : await verifyTool.run({ check: id })).details?.unresolved, exp, id);
+		const guard = createLoopGuardRegistration({ safety: loopSafety(), toolCallCap: 10 });
+		const base = { turnId: "t1", toolName: "verify", toolArgs: { check: "lint" } };
+		guard.evaluate({
+			...base,
+			hook: "after_tool",
+			toolCallId: "v1",
+			...(lint.details ? { toolResultDetails: lint.details } : {}),
+		});
+		const retry = guard.evaluate({ ...base, hook: "before_tool", toolCallId: "v2" });
+		strictEqual(
+			retry.some((e) => e.kind === "block_tool"),
+			false,
+		);
 	});
 });

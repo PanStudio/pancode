@@ -573,8 +573,44 @@ export function collectedNoTests(argv: ReadonlyArray<string>, exitCode: number |
 	return exitCode === NO_TESTS_COLLECTED_EXIT && pythonTestRunner(argv) !== null && reportsNoTests(output);
 }
 
+const SHELL_NOT_FOUND =
+	/^(?:(?:\/[^\s:/]+)*\/)?(?:sh|bash): (?:(?:line )?\d+: )?([^\s:][^:\r\n]*?): (?:command not found|not found)\r?$/gmu;
+const NODE_MISSING_TOOL_PACKAGE =
+	/^(?:Error:\s+|[a-z0-9._-]+:\s+)?Cannot find module '((?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*)\/package\.json'\r?\nRequire stack:\r?\n- ([^\r\n]+)/mu;
+type StartupPkg = { path: string; script: string; deps: ReadonlySet<string> };
+const normExec = (word: string) => word.replace(/^(?:\.\/)+/u, "");
+
+function recoverableStartup(code: number | null, diag: string, cmd: ReadonlyArray<string>, pkg?: StartupPkg): boolean {
+	let argv: ReadonlyArray<string> = cmd;
+	if (pkg) {
+		const script = pkg.script.trim();
+		// Allow `&&` so scripts like `biome check . && ...` match when the first launcher is missing; reject `; | < > $ ` quotes newlines` and single `&`.
+		argv = /[;|\r\n<>`'"$]|(?<!&)&(?!&)/u.test(script) ? [] : (script.split("&&")[0]?.trim().split(/\s+/u) ?? []);
+	}
+	const launcher = argv[0] ? normExec(argv[0]) : null;
+	if (typeof code === "number" && code !== 0 && pkg) {
+		const missingPackageMatch = NODE_MISSING_TOOL_PACKAGE.exec(diag);
+		const firstRequireFrame = missingPackageMatch?.[2]?.trim();
+		const arg = argv[1];
+		const entry =
+			executableName(argv[0]) === "node" && arg !== undefined && !arg.startsWith("-") && /\.[cm]?js$/u.test(arg)
+				? path.resolve(path.dirname(pkg.path), arg)
+				: null;
+		if (
+			missingPackageMatch?.[1] &&
+			firstRequireFrame &&
+			pkg.deps.has(missingPackageMatch[1]) &&
+			(path.resolve(firstRequireFrame) === path.resolve(pkg.path) || path.resolve(firstRequireFrame) === entry)
+		)
+			return true;
+	}
+	if (code !== 127 || !launcher) return false;
+	for (const [, raw] of diag.matchAll(SHELL_NOT_FOUND)) if (raw && normExec(raw) === launcher) return true;
+	return false;
+}
+
 /** Startup diagnostics only: a test assertion mentioning permissions is still a failed test. */
-function classifyUnavailable(result: ToolResult, check: string, command: ReadonlyArray<string>): ToolResult {
+function classifyUnavailable(result: ToolResult, check: string, command: ReadonlyArray<string>, pkg?: StartupPkg) {
 	if (
 		result.kind !== "error" ||
 		(result.details?.judgement && (result.details.judgement as CheckJudgement).execution === "unavailable") ||
@@ -621,7 +657,7 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 		.replace(/^verify:\s*/u, "");
 	const startup =
 		result.details?.launched === false ||
-		/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+(?:not found|Permission denied)|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
+		/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+Permission denied|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
 			diagnostic,
 		) ||
 		(command[0] === "uv" &&
@@ -629,11 +665,15 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 				diagnostic,
 			)) ||
 		/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic);
-	if (!startup || result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
+	if (result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
+	const recoverable = !startup && recoverableStartup(exitCode, diagnostic, command, pkg);
+	if (!startup && !recoverable) return result;
+	const details: Record<string, unknown> = { ...result.details, check, judgement: judgement("unavailable", "not-run") };
+	if (recoverable) details.recoverable = true;
 	return {
 		...result,
-		message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}. ${UNAVAILABLE_RETRY_DIRECTIVE}`,
-		details: { ...result.details, check, judgement: judgement("unavailable", "not-run") },
+		message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}${recoverable ? "" : `. ${UNAVAILABLE_RETRY_DIRECTIVE}`}`,
+		details,
 	};
 }
 
@@ -1233,6 +1273,7 @@ export async function runScriptCheck(
 			),
 			check,
 			["npm", ...vector],
+			{ path: packagePath, script: String(pkg.scripts[check] ?? ""), deps: pkg.dependencies },
 		),
 	);
 }
