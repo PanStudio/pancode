@@ -71,7 +71,7 @@ export const SIDE_SURFACES: readonly SideSurface[] = [
 	{ id: "judge.screen", role: "system-one", consumer: "the safety judge's review of the same call" },
 	{ id: "triage", role: "helper", consumer: "the operator's queued steering messages" },
 	{ id: "prewarm", role: "prewarm", consumer: "the first request on the warmed route" },
-	{ id: "keepalive", role: "prewarm", consumer: "the cache read of the session's next request" },
+	{ id: "keepalive", role: "keepalive", consumer: "the cache read of the session's next request" },
 	{ id: "vision", role: "helper", consumer: "the main request that carries the image description" },
 	{ id: "btw", role: "btw", consumer: "the operator's side question" },
 	{ id: "draft", role: "helper", consumer: "the operator's draft candidates" },

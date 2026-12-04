@@ -28,6 +28,7 @@ export const AgentRole = vocabulary([
 	"system-one",
 	"safety-judge",
 	"prewarm",
+	"keepalive",
 	"btw",
 	"handoff",
 	"helper",

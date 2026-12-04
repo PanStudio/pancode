@@ -92,6 +92,7 @@ export function journalOwnsSideUsage(role: AgentRole): boolean {
 		role === "helper" ||
 		role === "handoff" ||
 		role === "prewarm" ||
+		role === "keepalive" ||
 		role === "system-one" ||
 		role === "safety-judge" ||
 		role === "memory" ||

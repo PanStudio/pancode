@@ -22,6 +22,7 @@ const SIDE_CALL_ROLES: CallFilter["roles"] = [
 	"system-one",
 	"safety-judge",
 	"prewarm",
+	"keepalive",
 	"btw",
 	"handoff",
 	"helper",
