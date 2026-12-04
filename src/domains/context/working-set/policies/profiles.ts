@@ -60,10 +60,7 @@ export function resolveWorkingSetProfile(settings: Pick<WorkingSetSettings, "pro
 export function settingsUnderProfile(settings: WorkingSetSettings, profile: WorkingSetProfile): WorkingSetSettings {
 	return {
 		...settings,
-		// A profile may narrow the step horizon, never widen past an explicitly narrowed horizon.
-		...(profile.protectLastSteps === undefined
-			? {}
-			: { protectLastSteps: Math.min(settings.protectLastSteps, profile.protectLastSteps) }),
+		...(profile.protectLastSteps === undefined ? {} : { protectLastSteps: profile.protectLastSteps }),
 		...(profile.minEvictableTokens === undefined ? {} : { minEvictableTokens: profile.minEvictableTokens }),
 	};
 }

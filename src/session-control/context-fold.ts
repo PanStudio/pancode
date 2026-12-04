@@ -343,7 +343,10 @@ function retryWithTokenHorizon(params: {
 	activeLeafTurnId: string | null;
 	session: SessionContract;
 	planner: TurnContextDeps["planEviction"];
-	port: Pick<ContextFoldPort, "liveContextEstimate" | "projectedOverflowTokens">;
+	port: Pick<
+		ContextFoldPort,
+		"liveContextEstimate" | "projectedOverflowTokens" | "reconciledHistoryTokens" | "evictionAnchor"
+	>;
 	agentRuntime: AgentRuntime;
 	estimate: LiveContextEstimate;
 	pendingUserText: string | undefined;
@@ -380,13 +383,26 @@ function retryWithTokenHorizon(params: {
 			? port.projectedOverflowTokens(agentRuntime, projectedMessages, pendingUserText)
 			: port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens;
 	};
+	const carriedReconciledTokens = (plan: EvictionPlan): number => {
+		const historyTokens = port.reconciledHistoryTokens(agentRuntime, false);
+		const anchor = port.evictionAnchor(agentRuntime, historyTokens, plan.tokensBefore - plan.tokensAfter);
+		if (anchor === undefined) return 0;
+		return (
+			anchor.tokens +
+			estimate.breakdown.pendingUserTokens +
+			Math.max(0, estimate.breakdown.systemPromptTokens - anchor.sys) +
+			Math.max(0, estimate.breakdown.toolSchemaTokens - anchor.tools)
+		);
+	};
 	const satisfiesCheckpoint = (tokensAfter: number): boolean =>
 		requiredFit
 			? requestFits(tokensAfter, resolveFitOutputReserve(agentRuntime, tokensAfter), effectiveWindow)
 			: !params.shouldCompact(tokensAfter).shouldCompact;
-	// If S0 alone clears the checkpoint on its projected replay, S1 had no pressure left to act on (not recency-blocked).
+	// If S0 alone clears the checkpoint on its post-commit count (projected replay plus any carried anchor),
+	// S1 had no pressure left to act on (not recency-blocked).
 	if (folded.plan !== null && (yieldLimit === undefined || folded.plan.tokensAfter <= yieldLimit)) {
-		if (satisfiesCheckpoint(projectedTokens(folded.plan))) {
+		const s0PostTokens = Math.max(projectedTokens(folded.plan), carriedReconciledTokens(folded.plan));
+		if (satisfiesCheckpoint(s0PostTokens)) {
 			return { folded, recencyBlocked: false, relaxedInsufficient: null, relaxedMissedYield: false };
 		}
 	}
