@@ -4,6 +4,7 @@
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import type { TierPolicy } from "../../core/presentation-tier.js";
 import type { SkillLoadRefusal } from "../../core/skill-activation.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { actionClassWords } from "../../core/views/approval-words.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
@@ -509,8 +510,14 @@ export function sublineParts(
 							: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
 	// A call cut off before its arguments named a target still says which tool it was.
+	// Nothing twice: the docked card states a single waiting question whole, so its row keeps only its head.
+	const cardStatesQuestion =
+		status === "running" &&
+		row.toolName === ToolNames.AskUser &&
+		Array.isArray(row.args.questions) &&
+		row.args.questions.length === 1;
 	const object =
-		(status === "forming" || status === "ready") && stripTerminalSequences(target) === verb
+		cardStatesQuestion || ((status === "forming" || status === "ready") && stripTerminalSequences(target) === verb)
 			? ""
 			: target.length === 0 && finished?.notRun === true
 				? sanitizeCallTargetText(row.toolName)

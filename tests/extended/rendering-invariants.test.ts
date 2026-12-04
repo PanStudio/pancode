@@ -3546,7 +3546,8 @@ describe("tool classes", () => {
 				"fetched example.com/a",
 			],
 			["dispatch", { agent: "scout", task: "map" }, GLYPH.workerAgent, "delegating to scout", "delegated to scout"],
-			["ask_user", { questions: [{ question: "Keep it?" }] }, GLYPH.classInteraction, "asking Keep it?", "asked Keep it?"],
+			// The docked card states the waiting question, so the running row keeps its head alone.
+			["ask_user", { questions: [{ question: "Keep it?" }] }, GLYPH.classInteraction, "asking", "asked Keep it?"],
 			[
 				"mcp_github__search_issues",
 				{},
