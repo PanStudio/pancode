@@ -332,9 +332,12 @@ export async function cloneCopilotSessionEventsForKeepalive(
 
 /** At process exit only synchronous work runs; the same rules as removeCopilotSessionRecords. */
 export function removeCopilotSessionRecordsSync(sessionId: string): void {
-	const parent = directoryChainSync(SESSIONS_PATH, false);
+	const root = trustedRootSync();
+	if (root === null) return;
+	const id = validSessionId(sessionId);
+	const parent = directoryChainSync(SESSIONS_PATH, false, root);
 	if (parent === null) return;
-	const target = join(parent, validSessionId(sessionId));
+	const target = join(parent, id);
 	const info = lstatSync(target, { throwIfNoEntry: false });
 	if (!info) return;
 	if (!isRealDirectory(info)) {
@@ -393,8 +396,7 @@ function recordName(key: string): string {
 }
 
 /** A chain of real directories below the trusted root, created one level at a time when asked; null when refused. */
-function directoryChainSync(parts: readonly string[], create: boolean): string | null {
-	const root = trustedRootSync();
+function directoryChainSync(parts: readonly string[], create: boolean, root = trustedRootSync()): string | null {
 	if (root === null) return null;
 	let current = root;
 	for (const part of parts) {

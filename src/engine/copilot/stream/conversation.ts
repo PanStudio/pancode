@@ -289,11 +289,11 @@ export class Conversation {
 /** How long dispose and terminal-turn close wait on each session RPC before releasing the runtime anyway. */
 const DISPOSE_RPC_TIMEOUT_MS = 3_000;
 
-export function completedWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+export function completedWithin<T>(work: Promise<T>, ms: number, fallback: T, unref = true): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const expired = new Promise<T>((resolve) => {
 		timer = setTimeout(() => resolve(fallback), ms);
-		timer.unref?.();
+		if (unref) timer.unref?.();
 	});
 	return Promise.race([work.catch(() => fallback), expired]).finally(() => clearTimeout(timer));
 }
@@ -305,8 +305,9 @@ export function nonNegativeFinite(value: unknown): number | undefined {
 /** The runtime's cumulative totals for one SDK session; null when it does not answer in time. Never retried. */
 export async function readSessionMetrics(
 	session: CopilotSession,
+	unref = true,
 ): Promise<{ premium: number | null; nano: number | null } | null> {
-	const metrics = await completedWithin(session.rpc.usage.getMetrics(), SETTLE_METRICS_MS, null);
+	const metrics = await completedWithin(session.rpc.usage.getMetrics(), SETTLE_METRICS_MS, null, unref);
 	if (metrics === null) return null;
 	return {
 		premium: nonNegativeFinite(metrics.totalPremiumRequestCost) ?? null,
@@ -324,7 +325,7 @@ export async function settleMetrics(
 	own: boolean,
 ): Promise<{ premiumRequests: number | null; nanoAiu: number | null }> {
 	const seq = ++conversation.metricsSeq;
-	const reading = await readSessionMetrics(conversation.session);
+	const reading = await readSessionMetrics(conversation.session, false);
 	if (reading === null) {
 		conversation.boundaries.premiumRequests.valid = false;
 		conversation.boundaries.nanoAiu.valid = false;

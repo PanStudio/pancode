@@ -306,9 +306,10 @@ async function runStep(
 			active.retire(finished);
 		};
 		step.settle = (finished) => settleMetrics(active, finished.usageComplete);
+		const declared = new Set(tools.map((tool) => tool.name));
 		step.onFinish = ({ stop, toolCallIds, toolNames }) => {
 			active.busy = false;
-			if (stop === "toolUse" && toolNames.some((name) => !step.declaredTools.has(name))) {
+			if (stop === "toolUse" && toolNames.some((name) => !declared.has(name))) {
 				// Copilot answers a call to a tool it was never given ("does not exist") and its run goes on without
 				// PanCode, while PanCode's loop may still run that name (a gateway capability called directly). The two
 				// transcripts have diverged, so delivering PanCode's result would leave both sides waiting on each other.
