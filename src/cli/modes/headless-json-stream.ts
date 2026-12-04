@@ -14,6 +14,7 @@ import { RUN_JSON_SCHEMA_VERSION } from "./run-json-schema.js";
 type QueuedHeadlessFrame = RunJsonMainFrame | RunJsonMainSessionFrame | (() => Promise<RunJsonMainFrame>);
 
 interface HeadlessJsonStream {
+	queueFrame(frame: QueuedHeadlessFrame): void;
 	segmentFrame(frame: RunJsonMainFrame, messages: ReadonlyArray<AgentMessage>): QueuedHeadlessFrame;
 	writeMainFrame(frame: QueuedHeadlessFrame): void;
 	writeJsonHeader(allowFallback: boolean, allowPending?: boolean): void;
@@ -155,6 +156,7 @@ export function createHeadlessJsonStream(params: {
 	};
 
 	return {
+		queueFrame,
 		segmentFrame,
 		writeMainFrame,
 		writeJsonHeader,

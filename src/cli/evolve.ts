@@ -125,14 +125,15 @@ export async function runEvolveCommand(args: ReadonlyArray<string>): Promise<num
 	return 2;
 }
 
-async function loadValidatedManifest(
+async function runWithValidatedManifest(
 	command: "validate" | "summarize",
 	manifestPath: string | undefined,
 	onInvalid: (issues: ReadonlyArray<ManifestValidationIssue>) => void,
-) {
+	onValid: (manifest: Extract<ReturnType<typeof validateChangeManifest>, { valid: true }>["manifest"]) => void,
+): Promise<number> {
 	if (manifestPath === undefined) {
 		printError(`${command} requires a path`);
-		return 2 as const;
+		return 2;
 	}
 	let value: unknown;
 	const resolvedPath = resolve(manifestPath);
@@ -140,36 +141,38 @@ async function loadValidatedManifest(
 		value = await loadChangeManifestJson(resolvedPath);
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
-		return 1 as const;
+		return 1;
 	}
 	const resolver = await loadEvidenceRefResolver();
 	const result = validateChangeManifest(value, { resolveEvidenceRef: resolver.resolveEvidenceRef });
 	if (!result.valid) {
 		onInvalid(result.issues);
-		return 1 as const;
+		return 1;
 	}
-	return { manifest: result.manifest, resolver };
-}
-
-async function runValidate(parsed: ParsedEvolveArgs): Promise<number> {
-	const loaded = await loadValidatedManifest("validate", parsed.path, renderInvalid);
-	if (typeof loaded === "number") return loaded;
-	const refCount = countEvidenceRefs(loaded.manifest.changes);
-	printOk(`manifest valid (${formatCount(loaded.manifest.changes.length, "change")})`);
-	reportRefResolution(refCount, loaded.resolver);
+	const refCount = countEvidenceRefs(result.manifest.changes);
+	onValid(result.manifest);
+	reportRefResolution(refCount, resolver);
 	return 0;
 }
 
-async function runSummarize(parsed: ParsedEvolveArgs): Promise<number> {
-	const loaded = await loadValidatedManifest("summarize", parsed.path, (issues) => {
-		printError("manifest invalid; cannot summarize");
-		renderIssues(issues);
+function runValidate(parsed: ParsedEvolveArgs): Promise<number> {
+	return runWithValidatedManifest("validate", parsed.path, renderInvalid, (manifest) => {
+		printOk(`manifest valid (${formatCount(manifest.changes.length, "change")})`);
 	});
-	if (typeof loaded === "number") return loaded;
-	const refCount = countEvidenceRefs(loaded.manifest.changes);
-	renderSummary(summarizeChangeManifest(loaded.manifest));
-	reportRefResolution(refCount, loaded.resolver);
-	return 0;
+}
+
+function runSummarize(parsed: ParsedEvolveArgs): Promise<number> {
+	return runWithValidatedManifest(
+		"summarize",
+		parsed.path,
+		(issues) => {
+			printError("manifest invalid; cannot summarize");
+			renderIssues(issues);
+		},
+		(manifest) => {
+			renderSummary(summarizeChangeManifest(manifest));
+		},
+	);
 }
 
 function reportRefResolution(refCount: number, resolver: EvidenceRefResolver): void {
