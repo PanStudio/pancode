@@ -19,10 +19,11 @@ const KEEPALIVE_RPC_TIMEOUT_MS = 3_000;
 const KEEPALIVE_CALL_TIMEOUT_MS = 30_000;
 
 const disabledSessions = new Set<string>();
-const parkedReplies = new WeakMap<object, { conversation: Conversation; synced: string[] }>();
+// Stream projections copy the reply but retain its usage object.
+const parkedReplies = new WeakMap<Usage, { conversation: Conversation; synced: string[] }>();
 
-export function bindCopilotKeepalive(reply: object, conversation: Conversation): void {
-	parkedReplies.set(reply, { conversation, synced: conversation.synced });
+export function bindCopilotKeepalive(usage: Usage, conversation: Conversation): void {
+	parkedReplies.set(usage, { conversation, synced: conversation.synced });
 }
 
 /** Clear the per-session disable latch when a PanCode session's Copilot conversations are disposed. */
@@ -92,12 +93,12 @@ export async function replayCopilotCacheKeepalive(
 	sessionId: string | undefined,
 	outputTokens: number,
 	turnSignal: AbortSignal,
-	reply: object | undefined,
+	priorUsage: Usage | undefined,
 ): Promise<CopilotKeepaliveReplayResult> {
 	const key = sessionId ?? "default";
 	if (disabledSessions.has(key)) return errorReply("Copilot keepalive is disabled for this session", true);
 	if (turnSignal.aborted) return errorReply("Request was aborted", false, "aborted");
-	const parked = reply && parkedReplies.get(reply);
+	const parked = priorUsage && parkedReplies.get(priorUsage);
 	const active = parked?.conversation;
 	if (
 		!active ||

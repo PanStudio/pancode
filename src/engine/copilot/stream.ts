@@ -325,7 +325,7 @@ async function runStep(
 				active.pendingToolCallIds = toolCallIds;
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				if (stop === "stop") persist(active);
-				else bindCopilotKeepalive(step.message, active);
+				else bindCopilotKeepalive(step.message.usage, active);
 			} else {
 				// After an abort or error the Copilot run's state is not PanCode's; the next call seeds afresh.
 				remove(active, "The Copilot step ended without a result; its conversation was closed");
