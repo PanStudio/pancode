@@ -122,7 +122,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			scope.telemetry.bind(false);
 			const listed = await scope.config.listConnectionModels(session.connection);
 			scope.config.refreshThinkingOption(session, listed);
-			return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), false);
+			const prefix = sessionOpenPrefix(session, ceilingEcho, false);
+			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), { sessionId: id });
 		});
 	});
 
@@ -187,27 +188,34 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 	const isHeldElsewhere = (meta: SessionMeta): boolean => meta.endedAt === null && liveSessionOwner(meta) !== null;
 
 	/** Whether a live process other than this one holds the session's ledger now, read from its record. */
-	const finishSessionOpen = (
+	const sessionOpenPrefix = (
 		session: AcpServerSession,
 		ceilingEcho: ReturnType<typeof scope.guards.applySessionCeiling>,
-		workspaceMeta: Awaited<ReturnType<typeof scope.guards.workspaceResultMeta>>,
 		resumed: boolean,
 		replay?: PreparedAcpReplay,
+	) => ({
+		...sessionConfig(options, scope.listingFallbacks, session),
+		_meta: {
+			...ceilingEcho,
+			...modelsResultMeta(options, session),
+			[ACP_SESSION_META_KEY]: sessionResultMeta(
+				session,
+				resumed,
+				replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
+			),
+		},
+	});
+
+	const finishSessionOpen = <T extends Record<string, unknown>>(
+		session: AcpServerSession,
+		prefix: ReturnType<typeof sessionOpenPrefix>,
+		workspaceMeta: Awaited<ReturnType<typeof scope.guards.workspaceResultMeta>>,
+		extra: T,
 	) => {
 		const result = {
-			...(!resumed ? { sessionId: session.id } : {}),
-			...sessionConfig(options, scope.listingFallbacks, session),
-			_meta: {
-				...ceilingEcho,
-				...modelsResultMeta(options, session),
-				[ACP_SESSION_META_KEY]: sessionResultMeta(
-					session,
-					resumed,
-					replay !== undefined ? { turns: replay.turns, truncated: replay.truncated } : undefined,
-				),
-				...workspaceMeta,
-				...trustResultMeta(session.cwd),
-			},
+			...extra,
+			...prefix,
+			_meta: { ...prefix._meta, ...workspaceMeta, ...trustResultMeta(session.cwd) },
 		};
 		// After the result is written, so the client has bound the session id the frame names.
 		setImmediate(() => scope.readoutFeed.publishReadouts(session.id));
@@ -279,7 +287,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			for (const replayParams of replay.params) options.transport.notify("session/update", replayParams);
 			replayDispatchTerminals(scope.events.forwardEvent, replay.runs);
 		}
-		return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), true, replay);
+		const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
+		return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 	};
 	const restoreSession = async (params: unknown, replayToClient: boolean) => {
 		scope.guards.requireInitialized();
@@ -380,7 +389,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
 			await options.chat.nextRequestReady?.();
 			bindRestored(session, replay);
-			return finishSessionOpen(session, ceilingEcho, await scope.guards.workspaceResultMeta(), true, replay);
+			const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
+			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 		});
 	};
 	options.transport.onRequest("session/load", (params) => restoreSession(params, true));
