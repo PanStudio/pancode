@@ -63,6 +63,7 @@ export function createChatLoopCancel(
 			const guardSource = options?.source === "loop_guard" || options?.source === "tool_budget";
 			loop.guardStoppedOwner = guardSource && !wasCanceledByOperator ? loop.submitOwner : null;
 			loop.submitOwner?.abort();
+			deps.loopGuard?.setOperatorRepeatTurn(null);
 			turnRuntime.cancelRunWatchdog();
 			continuity.cancel();
 			loop.pendingPreTurnRead?.abort();
