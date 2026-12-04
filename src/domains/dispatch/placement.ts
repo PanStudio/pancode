@@ -8,13 +8,10 @@ import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { sessionFleetHost } from "./fleet-placement-preference.js";
-import {
-	type FleetHostSandbox,
-	fleetHostSandbox,
-	fleetPreflightVerdict,
-	readFleetPreflightRecords,
-} from "./fleet-preflight.js";
-import { createSshWorkerTransport, LOCAL_HOST_ID, localHostIdentity, type WorkerTransport } from "./transport.js";
+import type { FleetHostSandbox } from "./fleet-preflight.js";
+import { fleetHostSandbox, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
+import type { WorkerTransport } from "./transport.js";
+import { createSshWorkerTransport, LOCAL_HOST_ID, localHostIdentity } from "./transport.js";
 import type { RunHostIdentity, RunHostReroute } from "./types.js";
 
 export interface FleetPlacementDeps {

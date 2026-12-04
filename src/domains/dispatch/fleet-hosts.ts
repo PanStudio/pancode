@@ -7,12 +7,11 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
-import { type FleetHostStateRecord, loadLocalFleetHostStateRecords } from "../telemetry/index.js";
+import type { FleetHostStateRecord } from "../telemetry/index.js";
+import { loadLocalFleetHostStateRecords } from "../telemetry/index.js";
 import { capacityLeaseUsage } from "./capacity-lease.js";
+import type { FleetPreflightConnection, FleetPreflightRecord, FleetPreflightRunOptions } from "./fleet-preflight.js";
 import {
-	type FleetPreflightConnection,
-	type FleetPreflightRecord,
-	type FleetPreflightRunOptions,
 	fleetPreflightVerdict,
 	readFleetPreflightRecords,
 	recordFleetPreflight,

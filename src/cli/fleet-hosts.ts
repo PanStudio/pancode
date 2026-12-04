@@ -9,7 +9,8 @@ import {
 	removeFleetHost,
 	testFleetHost,
 } from "../domains/dispatch/fleet-hosts.js";
-import { type FleetPreflightRecord, fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
+import type { FleetPreflightRecord } from "../domains/dispatch/fleet-preflight.js";
+import { fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
 
 const HELP = `pancode fleet hosts <command>
 

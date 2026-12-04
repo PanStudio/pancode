@@ -8,7 +8,8 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import { buildSshArgs, type SshHostEndpoint } from "./transport.js";
+import type { SshHostEndpoint } from "./transport.js";
+import { buildSshArgs } from "./transport.js";
 
 export interface FleetProjectVerification {
 	kind: "shared" | "independent" | "unverified";

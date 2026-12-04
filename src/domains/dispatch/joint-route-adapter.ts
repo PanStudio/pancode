@@ -3,13 +3,13 @@
 /** Stateful evidence adapter for the pure joint route resolver. */
 
 import type { DispatchRequest } from "./contract.js";
-import {
-	emptyJointHardFilterVerdicts,
-	type JointAgentDimension,
-	type JointConnectionDimension,
-	type JointHostDimension,
-	type JointRouteResolverInput,
+import type {
+	JointAgentDimension,
+	JointConnectionDimension,
+	JointHostDimension,
+	JointRouteResolverInput,
 } from "./joint-route-resolver.js";
+import { emptyJointHardFilterVerdicts } from "./joint-route-resolver.js";
 import { routeBoundaryRejections } from "./route-candidates.js";
 import type { RouteCandidate } from "./route-decision.js";
 import type { RouteReadinessEvidenceWindow } from "./route-observer.js";

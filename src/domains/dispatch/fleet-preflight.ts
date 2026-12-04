@@ -33,16 +33,17 @@ import {
 	WORKER_SPEC_VERSIONS,
 } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
-import {
-	evaluateRouteFacts,
-	type FactState,
-	type HostConnectionFact,
-	type HostResourceFact,
-	type RouteFactEvaluationOptions,
-	type RouteFactRequirement,
-	type RouteFactVerdict,
+import type {
+	FactState,
+	HostConnectionFact,
+	HostResourceFact,
+	RouteFactEvaluationOptions,
+	RouteFactRequirement,
+	RouteFactVerdict,
 } from "./route-facts.js";
-import { buildSshArgs, type SshHostEndpoint } from "./transport.js";
+import { evaluateRouteFacts } from "./route-facts.js";
+import type { SshHostEndpoint } from "./transport.js";
+import { buildSshArgs } from "./transport.js";
 
 export interface FleetPreflightChecks {
 	reachable: boolean;

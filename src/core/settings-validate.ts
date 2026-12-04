@@ -58,10 +58,9 @@ import {
 	validateConnection,
 	validateFundingPool,
 } from "./settings-validate-connection.js";
+import type { ExternalAgent, FleetHostConfig } from "./settings-validate-sections.js";
 import {
 	dropConflictingDelegationRoles,
-	type ExternalAgent,
-	type FleetHostConfig,
 	normalizeCycleSet,
 	normalizeModelRefs,
 	validateEgress,
