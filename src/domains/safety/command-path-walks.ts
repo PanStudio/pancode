@@ -380,8 +380,8 @@ function collectPathWalk(command: string, depth: number, walk: CommandPathWalkSt
 	let precededBy = "";
 	for (const [index, token] of tokens.entries()) {
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
-			// A newline immediately after `|` continues the same pipeline, not a list break.
-			if (segment.length === 0 && precededBy === "|" && token.value === ";") continue;
+			// A newline immediately after `|` continues the same pipeline for the scoped read collector only.
+			if (walk.scoped !== undefined && segment.length === 0 && precededBy === "|" && token.value === ";") continue;
 			collectSegmentPathEvents(segment, depth, walk, command, precededBy, token.value);
 			segment = [];
 			precededBy = token.value;
@@ -461,17 +461,21 @@ function collectSegmentPathEvents(
 		walk.scoped?.push({ kind: "subshell", open: true });
 		for (const c of chdirs) walk.events.push({ kind: "cd", target: c.value, unmodeled, viaEnv: true });
 	}
-	const hasStdinRedirect = segment.some((t) => t.operator && (t.value === "<" || t.value === "<<<" || t.value === "<<"));
-	walk.scoped?.push({
-		kind: "segment",
-		words,
-		source,
-		precededBy,
-		followedBy,
-		...(chdirs.length > 0 ? { envChdirs: chdirs } : {}),
-		...(env !== null ? { envCommandIndex: env.split === undefined ? env.commandIndex : words.length } : {}),
-		...(hasStdinRedirect ? { hasStdinRedirect: true as const } : {}),
-	});
+	if (walk.scoped !== undefined) {
+		const hasStdinRedirect = segment.some(
+			(t) => t.operator && (t.value === "<" || t.value === "<<<" || t.value === "<<"),
+		);
+		walk.scoped.push({
+			kind: "segment",
+			words,
+			source,
+			precededBy,
+			followedBy,
+			...(chdirs.length > 0 ? { envChdirs: chdirs } : {}),
+			...(env !== null ? { envCommandIndex: env.split === undefined ? env.commandIndex : words.length } : {}),
+			...(hasStdinRedirect ? { hasStdinRedirect: true as const } : {}),
+		});
+	}
 	const writes: string[] = [];
 	collectRedirectTargets(segment, writes);
 	collectInvokedWriteTargets(argv, writes);
@@ -566,6 +570,8 @@ function envInvocation(argv: ReadonlyArray<string>): {
 		}
 		if (name !== "env") break;
 		found = true;
+		// GNU env uses only the last -C/--chdir of one invocation; nested env invocations compose across hops.
+		let lastChdir: { value: string; index: number; prefix: number } | null = null;
 		for (index += 1; index < argv.length; index += 1) {
 			const word = argv[index] ?? "";
 			if (word === "--") {
@@ -577,7 +583,7 @@ function envInvocation(argv: ReadonlyArray<string>): {
 				const option = eq === -1 ? word : word.slice(0, eq);
 				const takes = option === "--chdir" || option === "--split-string" || option === "--unset";
 				const value = eq !== -1 ? word.slice(eq + 1) : takes ? argv[++index] : undefined;
-				if (option === "--chdir" && value !== undefined) out.chdirs.push({ value, index, prefix: eq !== -1 ? eq + 1 : 0 });
+				if (option === "--chdir" && value !== undefined) lastChdir = { value, index, prefix: eq !== -1 ? eq + 1 : 0 };
 				if (option === "--split-string" && value !== undefined) out.split = value;
 				if (out.split !== undefined) break;
 				continue;
@@ -588,7 +594,7 @@ function envInvocation(argv: ReadonlyArray<string>): {
 					if (!"uCS".includes(flag)) continue;
 					const rest = word.slice(at + 1);
 					const value = rest.length > 0 ? rest : argv[++index];
-					if (flag === "C" && value !== undefined) out.chdirs.push({ value, index, prefix: rest.length > 0 ? at + 1 : 0 });
+					if (flag === "C" && value !== undefined) lastChdir = { value, index, prefix: rest.length > 0 ? at + 1 : 0 };
 					if (flag === "S" && value !== undefined) out.split = value;
 					break;
 				}
@@ -601,6 +607,7 @@ function envInvocation(argv: ReadonlyArray<string>): {
 			if (/^[A-Za-z_]\w*=/u.test(word)) continue;
 			break;
 		}
+		if (lastChdir !== null) out.chdirs.push(lastChdir);
 		if (out.split !== undefined) break;
 	}
 	if (!found) return null;
@@ -988,16 +995,24 @@ function findRootDeletes(args: ReadonlyArray<string>): CommandPathEvent[] {
 	}));
 }
 
-export function findRoots(args: ReadonlyArray<string>): string[] {
-	const roots: string[] = [];
+/** Token-preserving root operands of `find`, skipping leading `-H/-L/-P/-O/-D` options. */
+export function findRootTokens<T>(args: ReadonlyArray<T>, text: (item: T) => string): T[] {
+	const roots: T[] = [];
 	// find's own leading options (`-L`, `-D tree`, `-O3`) come before the roots;
 	// stopping at them judged `find -L /x -delete` by `.` instead of `/x`.
 	let start = 0;
-	while (start < args.length && /^-(?:[HLP]|O\d*|D)$/u.test(args[start] ?? "")) start += args[start] === "-D" ? 2 : 1;
-	for (const token of args.slice(start)) {
+	while (start < args.length && /^-(?:[HLP]|O\d*|D)$/u.test(text(args[start] as T)))
+		start += text(args[start] as T) === "-D" ? 2 : 1;
+	for (let i = start; i < args.length; i += 1) {
+		const token = text(args[i] as T);
 		if (token === "-delete" || token.startsWith("-") || token === "(" || token === "!" || token === "not") break;
 		if (token === "--") continue;
-		roots.push(token);
+		roots.push(args[i] as T);
 	}
+	return roots;
+}
+
+export function findRoots(args: ReadonlyArray<string>): string[] {
+	const roots = findRootTokens(args, (token) => token);
 	return roots.length === 0 ? ["."] : roots;
 }

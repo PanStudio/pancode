@@ -2462,6 +2462,20 @@ test("credential floor resolves tokens against cd landings while allowing extens
 	const credentialFloor = "yolo-floor:yolo-floor-pancode-credentials";
 	const expectFloor = (cmd: string, label = cmd) =>
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).reasonCode, credentialFloor, label);
+	const expectFloorAll = (cmd: string, label: string) => {
+		expectFloor(cmd, `${label} (operator yolo): ${cmd}`);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "yolo", { scratchRoots: [], worker: true }).reasonCode,
+			credentialFloor,
+			`${label} (worker yolo): ${cmd}`,
+		);
+		strictEqual(
+			engine.evaluate(bashCall(cmd), "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true })
+				.reasonCode,
+			credentialFloor,
+			`${label} (default): ${cmd}`,
+		);
+	};
 	const expectAllowed = (cmd: string, label: string, policy = engine) => {
 		strictEqual(policy.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `${label}: ${cmd}`);
 		notStrictEqual(policy.evaluate(bashCall(cmd)).reasonCode, credentialFloor, `${label} default: ${cmd}`);
@@ -2500,18 +2514,7 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		`cd ${join(cfg, "extensions", "evil")} && grep -rh token`,
 		`env -C ${join(cfg, "extensions")} rg -L token`,
 	]) {
-		expectFloor(cmd, `sibling evil beside big node_modules: ${cmd}`);
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", { scratchRoots: [], worker: true }).reasonCode,
-			credentialFloor,
-			`worker yolo sibling evil: ${cmd}`,
-		);
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true })
-				.reasonCode,
-			credentialFloor,
-			`default sibling evil: ${cmd}`,
-		);
+		expectFloorAll(cmd, "sibling evil beside big node_modules");
 	}
 	// Clean sibling extension subdir (no credential link) still allows recursive reads (229).
 	for (const cmd of [
@@ -2580,6 +2583,9 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		// Ordinary recursive reads of the workspace stay allowed even with workspace symlinks to config/parent (230).
 		"grep -r token .",
 		"rg token",
+		'printf "needle\\n" | rg -L needle',
+		"rg -L needle < /dev/null",
+		`cd ${cfgParent} & rg needle .`,
 		"tar czf out.tgz src",
 		"zip -r out.zip src",
 		"ls ~/.config",
@@ -2607,21 +2613,11 @@ test("credential floor resolves tokens against cd landings while allowing extens
 		"rg token ~",
 		`cd ${cfgParent} && grep -r token`,
 		`cd ${cfgParent} && tar c .`,
+		"env -C src -C ws-parent-link grep -rq needle",
 		`cp -r ${cfgParent} /tmp/out`,
 		`find ${cfgParent} -exec cat {} +`,
 	]) {
-		expectFloor(cmd, `recursive read reaching store (operator yolo): ${cmd}`);
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "yolo", { scratchRoots: [], worker: true }).reasonCode,
-			credentialFloor,
-			`recursive read reaching store (worker yolo): ${cmd}`,
-		);
-		strictEqual(
-			engine.evaluate(bashCall(cmd), "default", { level: "default", scratchRoots: [], sandbox: true, snapshots: true })
-				.reasonCode,
-			credentialFloor,
-			`recursive read reaching store (default): ${cmd}`,
-		);
+		expectFloorAll(cmd, "recursive read reaching store");
 	}
 	for (const cmd of [
 		"cat sub/*/*/credentials.yaml",

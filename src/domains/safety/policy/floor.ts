@@ -17,7 +17,7 @@ import { resolveScratchDeleteOperands } from "../action-classifier.js";
 import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
 import { expandsOnlyParameters, pinnedPancodeCommand } from "../command-pins.js";
 import { SHELL_MOVES } from "../command-readings.js";
-import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
+import { type ReadWord, recursiveReadTargets, walkQuotedWord } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
@@ -192,6 +192,15 @@ function compileSafeGlob(pattern: string, allowBrace: boolean): { match(candidat
 		return new Minimatch("**", { dot: true, nobrace: true });
 	}
 	return new Minimatch(slash < 0 ? "**" : `${pattern.slice(0, slash)}/**`, { dot: true, nobrace: true });
+}
+
+/** Encode literal brace syntax in `root` when `allowBrace` is active and compile `${root}/${suffix}` via {@link compileSafeGlob}. */
+function compileRootGlob(root: string, suffix: string, allowBrace: boolean): { match(candidate: string): boolean } {
+	const clean = root.replaceAll("\\", "/").replace(/\/+$/u, "");
+	const encoded = allowBrace
+		? clean.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005")
+		: clean;
+	return compileSafeGlob(`${encoded}/${suffix}`, allowBrace);
 }
 
 /**
@@ -512,52 +521,44 @@ function expandReadWord(raw: string, base: string, home: string, cfgDir: string)
 	let allowBrace = false;
 	let hasDynamic = false;
 	let dynamicCfg = false;
-	let q = "";
 	const lit = (s: string) => {
 		out += s;
 		glob += s.replace(/[*?[\]{},\\]/gu, (c) =>
 			c === "{" ? "\ue003" : c === "}" ? "\ue004" : c === "," ? "\ue005" : `\\${c}`,
 		);
 	};
-	let i = 0;
+	let start = 0;
 	if (!/^['"\\]/u.test(raw) && raw.startsWith("~")) {
 		const head = raw.split("/", 1)[0] ?? "";
 		const exp = head === "~" ? home : head === "~+" ? base : accountHomeExpanded(head);
 		if (exp !== head) {
 			lit(exp);
-			i = head.length;
+			start = head.length;
 		}
 	}
-	for (; i < raw.length; i += 1) {
-		const ch = raw[i] ?? "";
-		if (q === "'") {
-			if (ch === "'") q = "";
-			else lit(ch);
-		} else if (ch === "\\" && i + 1 < raw.length && (q !== '"' || '$`"\\\n'.includes(raw[i + 1] ?? ""))) {
-			if (raw[++i] !== "\n") lit(raw[i] ?? "");
-		} else if (ch === q) q = "";
-		else if (!q && (ch === "'" || ch === '"')) q = ch;
-		else if (ch === "$" || ch === "`") {
-			const m = ch === "$" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(raw.slice(i)) : null;
-			const v = m ? vars[m[1] ?? m[2] ?? ""] : undefined;
-			if (m && v !== undefined) {
-				lit(v);
-				i += m[0].length - 1;
-			} else {
+	walkQuotedWord(
+		raw,
+		(ch, q, idx) => {
+			if ((q === null || q === '"') && (ch === "$" || ch === "`")) {
+				const m = ch === "$" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(raw.slice(idx)) : null;
+				const v = m ? vars[m[1] ?? m[2] ?? ""] : undefined;
+				if (m && v !== undefined) {
+					lit(v);
+					return m[0].length - 1;
+				}
 				hasDynamic = true;
 				dynamicCfg ||= m !== null && PANCODE_CONFIG_VARIABLE.test(m[0]);
 				lit(ch);
-			}
-		} else if (!q && ("*?[{".includes(ch) || (allowBrace && "},".includes(ch)))) {
-			if (ch === "{") allowBrace = true;
-			else if ("*?[".includes(ch)) hasGlob = true;
-			out += ch;
-			glob += ch;
-		} else if (!q) {
-			out += ch;
-			glob += ch;
-		} else lit(ch);
-	}
+			} else if (q === null) {
+				if (ch === "{") allowBrace = true;
+				else if ("*?[".includes(ch)) hasGlob = true;
+				out += ch;
+				glob += ch;
+			} else lit(ch);
+			return undefined;
+		},
+		start,
+	);
 	const norm = normalizeProcPath(out);
 	const pr = PROC_ROOT_PREFIX.exec(norm);
 	if (pr !== null) {
@@ -670,13 +671,7 @@ function credentialReadHit(
 		if (hasGlob) {
 			storeTargets = [...files, ...(wholeDirectory ? dirs : [])].map((entry) => entry.replaceAll("\\", "/"));
 			const suffix = globSuffix.replaceAll("\\", "/");
-			const encodeRoot = (root: string): string => {
-				const cleanRoot = root.replaceAll("\\", "/").replace(/\/+$/u, "");
-				return allowBrace
-					? cleanRoot.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005")
-					: cleanRoot;
-			};
-			globMatchers = resolvedRoots.map((root) => compileSafeGlob(`${encodeRoot(root)}/${suffix}`, allowBrace));
+			globMatchers = resolvedRoots.map((root) => compileRootGlob(root, suffix, allowBrace));
 			if (globMatchers.some((matcher) => storeTargets.some((candidate) => matcher.match(candidate)))) return true;
 		}
 		if (wholeDirectory) {
@@ -792,13 +787,7 @@ function credentialReadHit(
 				const lexical = path.resolve(base, dirPart);
 				const real = canonicalizeRawPath(dirPart, base, memo);
 				const roots = [lexical, ...(real !== null && real !== lexical ? [real] : [])];
-				const matchers = roots.map((r) => {
-					const clean = r.replaceAll("\\", "/").replace(/\/+$/u, "");
-					return compileSafeGlob(
-						`${exp.allowBrace ? clean.replaceAll("{", "\ue003").replaceAll("}", "\ue004").replaceAll(",", "\ue005") : clean}/${suffix}`,
-						exp.allowBrace,
-					);
-				});
+				const matchers = roots.map((r) => compileRootGlob(r, suffix, exp.allowBrace));
 				if (matchers.some((m) => storeAndAncestors.some((c) => m.match(c)))) return hit(word.value);
 				const scanRoot = real ?? lexical;
 				const inCfg = underConfigDir(scanRoot);

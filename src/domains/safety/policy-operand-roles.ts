@@ -382,7 +382,7 @@ interface SearchSyntax {
 	patternFileLong: ReadonlyArray<string>;
 }
 
-const GREP_SEARCH_SYNTAX: SearchSyntax = {
+export const GREP_SEARCH_SYNTAX: SearchSyntax = {
 	valueLetters: "efmABCdD",
 	valueLong: [
 		"--regexp",
@@ -406,7 +406,7 @@ const GREP_SEARCH_SYNTAX: SearchSyntax = {
 	patternFileLong: ["--file"],
 };
 
-const RG_SEARCH_SYNTAX: SearchSyntax = {
+export const RG_SEARCH_SYNTAX: SearchSyntax = {
 	valueLetters: "efABCmgtTjMrE",
 	valueLong: [
 		"--regexp",
@@ -490,7 +490,11 @@ interface ParsedSearch {
 	flags: string[];
 }
 
-function parseSearchArgs(args: ReadonlyArray<ShellToken>, syntax: SearchSyntax): ParsedSearch {
+export function parseSearchArgs(
+	args: ReadonlyArray<ShellToken>,
+	syntax: SearchSyntax,
+	abbreviateLong = false,
+): ParsedSearch {
 	const parsed: ParsedSearch = { positionals: [], values: [], explicitPattern: false, flags: [] };
 	let optionsEnded = false;
 	for (let index = 0; index < args.length; index += 1) {
@@ -509,7 +513,11 @@ function parseSearchArgs(args: ReadonlyArray<ShellToken>, syntax: SearchSyntax):
 		if (arg.startsWith("--")) {
 			const eq = arg.indexOf("=");
 			const option = syntax.valueLong.find((candidate) =>
-				eq === -1 ? arg === candidate : arg.slice(0, eq) === candidate,
+				abbreviateLong
+					? abbreviatesLongOption(arg, candidate)
+					: eq === -1
+						? arg === candidate
+						: arg.slice(0, eq) === candidate,
 			);
 			if (option === undefined) continue;
 			if (syntax.patternLong.includes(option) || syntax.patternFileLong.includes(option)) parsed.explicitPattern = true;
@@ -539,7 +547,7 @@ function parseSearchArgs(args: ReadonlyArray<ShellToken>, syntax: SearchSyntax):
 	return parsed;
 }
 
-const GREP_SEARCH_NAMES: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "zgrep"]);
+export const GREP_SEARCH_NAMES: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "zgrep"]);
 
 /** Options whose value only narrows what a search reads: it names no file to read. */
 const EXCLUSION_OPTIONS: ReadonlySet<string> = new Set([
