@@ -163,6 +163,14 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				: {}),
 		};
 		const sharedPrefix = sharedPrefixSignature(lifecycle.systemPrompt, lifecycle.dynamicPromptMessages, req);
+		// Codex keeps its prior stagger behavior at admission (first text does not warm it reliably, P9),
+		// so equal-seed Codex forks with distinct dynamic messages stay outside one stagger group.
+		const codexForkDiscriminator =
+			lifecycle.connection.runtime.id === "openai-codex" && req.contextSeed?.provenance.mode === "fork"
+				? lifecycle.dynamicPromptMessages
+						.filter((message) => message.id !== "dispatch-agent-ledger")
+						.map((message) => message.body)
+				: null;
 		const prefixClaim = claimSharedPrefix(
 			preparation?.prefixGroups,
 			lifecycle.runtimeKind === "http" && sharedPrefix !== null && req.runIdHint !== undefined
@@ -174,6 +182,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 							lifecycle.connection.wireModelId,
 							lifecycle.toolSignature,
 							sharedPrefix,
+							...(codexForkDiscriminator !== null ? [codexForkDiscriminator] : []),
 						]),
 					)
 				: null,
