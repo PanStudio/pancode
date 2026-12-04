@@ -8,7 +8,7 @@
  */
 import { ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,8 +86,8 @@ export function initializeScratchHome(root: string): void {
 		// No await: the temporary environment cannot overlap another test's turn.
 		Object.assign(process.env, homeEnv);
 		resetXdgCache();
+		if (!existsSync(join(root, "config", "settings.yaml"))) writeOfflineHubIndexSettings(join(root, "config"));
 		initializePancodeHome();
-		writeOfflineHubIndexSettings(join(root, "config"));
 	} finally {
 		for (const [key, value] of previous) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);
