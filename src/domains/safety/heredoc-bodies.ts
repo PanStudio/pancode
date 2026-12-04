@@ -111,14 +111,23 @@ export function withoutHeredocBodies(command: string, keepSubstitutions = false)
 	return removeHeredocBodies(command, keepSubstitutions).text;
 }
 
+/** True when an unquoted here-document body can neither execute commands nor mutate shell variables or splice lines. */
+function isInertUnquotedHeredocBody(body: string): boolean {
+	return !/\$\(|`|\\\r?\n|\$\{(?![A-Za-z_]\w*\})/u.test(body);
+}
+
 /**
  * {@link withoutHeredocBodies}, with the files its here-documents are copied
  * into as data ({@link heredocDataOutputs}), or null when any one is not.
+ * With `allowInertUnquoted`, a closed unquoted here-document with a plain
+ * delimiter and no substitutions, line continuations, or complex `${...}`
+ * expansions also qualifies as data (F1 / pnutvfixfu5y).
  */
 export function removeHeredocBodies(
 	command: string,
 	keepSubstitutions: boolean,
 	dataMode?: HeredocDataMode,
+	allowInertUnquoted = false,
 ): { text: string; dataOutputs: string[] | null; bodyHasShebang: boolean } {
 	let text = command;
 	let dataOutputs: string[] | null = [];
@@ -130,6 +139,8 @@ export function removeHeredocBodies(
 		const lineEnd = tokens.findIndex(
 			(token, index) => index > first && token.operator && token.value === ";" && text[token.start] === "\n",
 		);
+		const headLine = text.slice(0, lineEnd === -1 ? text.length : lineEnd);
+		const headHasContinuation = /\\\r?\n/u.test(headLine);
 		const docs: Array<{ start: number; end: number; word: string; stripTabs: boolean; quoted: boolean }> = [];
 		for (let index = first; index < (lineEnd === -1 ? tokens.length : lineEnd); index += 1) {
 			const operator = tokens[index];
@@ -142,7 +153,13 @@ export function removeHeredocBodies(
 			}
 			// `<<` with no word is a syntax error: bash runs nothing, so leave it as written.
 			if (word === undefined || word.operator) return { text, dataOutputs: null, bodyHasShebang };
-			const outputs = word.quoted ? heredocDataOutputs(tokens, index, dataMode) : null;
+			const rawWord = text.slice(word.start, word.end);
+			const plainUnquoted =
+				allowInertUnquoted &&
+				!word.quoted &&
+				!headHasContinuation &&
+				(stripTabs && text[word.start] === "-" ? /^-[A-Za-z_][\w-]*$/u : /^[A-Za-z_][\w-]*$/u).test(rawWord);
+			const outputs = word.quoted || plainUnquoted ? heredocDataOutputs(tokens, index, dataMode) : null;
 			// One physical line can introduce several bodies. If one is unknown,
 			// none of that line's bodies may be dropped from the data projection.
 			if (dataMode !== undefined && outputs === null) return { text, dataOutputs: null, bodyHasShebang };
@@ -155,6 +172,10 @@ export function removeHeredocBodies(
 			head = `${head.slice(0, doc.start)}${" ".repeat(doc.end - doc.start)}${head.slice(doc.end)}`;
 		}
 		if (lineEnd === -1) {
+			if (docs.some((doc) => !doc.quoted)) {
+				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang };
+				dataOutputs = null;
+			}
 			text = head;
 			continue;
 		}
@@ -164,18 +185,26 @@ export function removeHeredocBodies(
 		for (const doc of docs) {
 			const start = cursor;
 			let bodyEnd = cursor;
+			let closed = false;
 			while (cursor < text.length) {
 				bodyEnd = cursor;
 				const newline = text.indexOf("\n", cursor);
 				const line = text.slice(cursor, newline === -1 ? text.length : newline);
 				cursor = newline === -1 ? text.length : newline + 1;
 				const effective = doc.stripTabs ? line.replace(/^\t+/u, "") : line;
-				if (effective === doc.word) break;
+				if (effective === doc.word) {
+					closed = true;
+					break;
+				}
 				if (bodyEnd === start && effective.startsWith("#!")) bodyHasShebang = true;
 				bodyEnd = cursor;
 			}
-			if (keepSubstitutions && !doc.quoted)
-				substitutions.push(...heredocSubstitutions(text.slice(start, bodyEnd)).map((found) => found.text));
+			const body = text.slice(start, bodyEnd);
+			if (!doc.quoted && (!closed || !isInertUnquotedHeredocBody(body))) {
+				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang };
+				dataOutputs = null;
+			}
+			if (keepSubstitutions && !doc.quoted) substitutions.push(...heredocSubstitutions(body).map((found) => found.text));
 		}
 		text = `${head.slice(0, bodyStart)}${substitutions.length > 0 ? `${substitutions.join("\n")}\n` : ""}${text.slice(cursor)}`;
 	}

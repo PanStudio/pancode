@@ -4,7 +4,7 @@ import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
-import { scanShellLikeDeep } from "./heredoc-scan.js";
+import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { COMMAND_SEPARATORS, type ShellToken, scanShellLike } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
@@ -303,8 +303,10 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 			return hit;
 		};
 		let redirectTarget = false;
-		// FX-9: a quoted here-document body only a non-shell reads (`python3 - <<'EOF'`) is that program's text, not a launch.
-		for (const token of scanShellLikeDeep(script, 0, bodiesStayData(script))) {
+		const staysData = bodiesStayData(script);
+		const scanned = staysData ? withoutDataHeredocBodies(script, "all", "rails") : script;
+		// FX-9 / F1: a quoted or inert unquoted here-document body no shell can run is data, not a launch.
+		for (const token of scanShellLikeDeep(scanned, 0, staysData)) {
 			if (token.operator && REDIRECT.test(token.value)) {
 				// `2>&1` and `>out.json` belong to the command: drop the fd number and the target word.
 				if (/^\d+$/u.test(segment.at(-1)?.value ?? "")) segment.pop();

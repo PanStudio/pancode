@@ -2307,12 +2307,25 @@ test("prose tee heredocs and git commit -F - pass trust-authority while non-pros
 		strictEqual(engine.evaluate(bashCall(cmd), "yolo", OPERATOR_YOLO).kind, "allow", `operator yolo: ${cmd}`);
 		notStrictEqual(engine.evaluate(bashCall(cmd)).reasonCode, "trust-authority", `default: ${cmd}`);
 	};
-	const allow = [`tee README.md <<'EOF'\n${body}\nEOF`, `git commit -F - <<'EOF'\n${body}\nEOF`];
+	const allow = [
+		`tee README.md <<'EOF'\n${body}\nEOF`,
+		`git commit -F - <<'EOF'\n${body}\nEOF`,
+		// F1 (pnutvfixfu5y): closed inert unquoted log heredoc interpolating $TS followed by tail clears trust, settings, and raw-text floors.
+		`TS=$(date +%H:%M)\ncat <<EOF >> devlog.txt\n$TS explore-096 2 CLOSED pancode doctor --fix\n$TS explore-096 11 CLOSED ${body}\nEOF\ntail -n 27 devlog.txt`,
+	];
 	const block = [
 		`tee Makefile <<'EOF'\n${body}\nEOF`,
 		`tee y.sh <<'EOF'\n${body}\nEOF`,
 		`tee .envrc <<'EOF'\n${body}\nEOF`,
 		`tee .pancode/hooks.yaml <<'EOF'\n${body}\nEOF`,
+		// F1 bypasses: live substitution, executable output, unclosed/continued delimiter or body, loop, and background job stay refused.
+		`cat <<EOF >> devlog.txt\n$(pancode config trust plugins)\nEOF`,
+		`cat <<EOF >> run.sh\n$TS ${body}\nEOF`,
+		`cat <<EOF >> devlog.txt\n$TS ${body}`,
+		`cat <<E\\\nOF >> devlog.txt\n${body}\nEOF`,
+		`cat <<EOF >> devlog.txt\nEO\\\nF\n${body}\nEOF`,
+		`for i in 1 2; do bash devlog.txt; cat <<EOF > devlog.txt\n${body}\nEOF\ndone`,
+		`sleep 1 && bash devlog.txt & cat <<EOF > devlog.txt\n${body}\nEOF`,
 	];
 	for (const cmd of allow) assertProseAllowed(cmd);
 	for (const cmd of block) assertTrustRefusal(bashCall(cmd), cmd);
