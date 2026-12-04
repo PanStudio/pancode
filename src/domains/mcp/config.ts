@@ -66,6 +66,8 @@ export const MCP_CONFIG_CAPS = Object.freeze({
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+const TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
+const ACTION_CLASSES = new Set<string>(["read", "execute", "destructive", "unknown"]);
 const ROOT_FIELDS = new Set(["version", "servers"]);
 const SERVER_FIELDS = new Set([
 	"id",
@@ -323,9 +325,12 @@ type DeclaredServerFields = (
 	toolPathArguments: McpToolPathArguments;
 };
 
-/** A declaration cannot widen where its own server's file targets may point; only the operator's user config can. */
-function fileTargetsIgnoredMessage(location: string): string {
-	return `${location} is ignored: only the operator's user mcp.yaml lists a server's file targets`;
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function isActionClass(value: unknown): value is McpTrustActionClass {
+	return typeof value === "string" && ACTION_CLASSES.has(value);
 }
 
 /** Each entry is an exact http(s) origin; http only on loopback. */
@@ -338,12 +343,7 @@ function validateFileTargets(value: unknown, location: string): string[] | Error
 	const origins: string[] = [];
 	for (const [index, entry] of value.entries()) {
 		const at = `${location}[${index}]`;
-		let url: URL | null = null;
-		try {
-			url = typeof entry === "string" ? new URL(entry) : null;
-		} catch {
-			url = null;
-		}
+		const url = typeof entry === "string" ? URL.parse(entry) : null;
 		if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== entry) {
 			return new Error(`${at} must be an exact origin such as https://storage.example.com or http://127.0.0.1:9000`);
 		}
@@ -353,15 +353,6 @@ function validateFileTargets(value: unknown, location: string): string[] | Error
 		origins.push(url.origin);
 	}
 	return origins;
-}
-
-/** A declaration cannot grant its own server network; only the operator's trust record can. */
-function networkIgnoredMessage(location: string, id: string): string {
-	return `${location} is ignored: only the operator grants a project or plugin server network, with pancode mcp trust ${id} --network`;
-}
-
-function allowIgnoredMessage(location: string, id: string): string {
-	return `${location} is ignored: only the operator grants a project or plugin server egress, with pancode mcp trust ${id} --allow <host:port>`;
 }
 
 /** A confined server's egress grants: exact `host:port` entries, deduplicated. */
@@ -454,13 +445,7 @@ export function mcpServerDigest(
 				}),
 		timeoutMs: fields.timeoutMs,
 		...(fields.toolActionClasses !== undefined && Object.keys(fields.toolActionClasses).length > 0
-			? {
-					toolActionClasses: Object.fromEntries(
-						Object.keys(fields.toolActionClasses)
-							.sort()
-							.map((name) => [name, fields.toolActionClasses?.[name]]),
-					),
-				}
+			? { toolActionClasses: sorted(fields.toolActionClasses) }
 			: {}),
 		// Absent when empty, so a declaration without path arguments keeps the digest it was trusted at.
 		...(fields.toolPathArguments !== undefined && Object.keys(fields.toolPathArguments).length > 0
@@ -468,17 +453,7 @@ export function mcpServerDigest(
 					toolPathArguments: Object.fromEntries(
 						Object.keys(fields.toolPathArguments)
 							.sort()
-							.map((name) => {
-								const args = fields.toolPathArguments?.[name] ?? {};
-								return [
-									name,
-									Object.fromEntries(
-										Object.keys(args)
-											.sort()
-											.map((arg) => [arg, args[arg]]),
-									),
-								];
-							}),
+							.map((name) => [name, sorted(fields.toolPathArguments?.[name] ?? {})]),
 					),
 				}
 			: {}),
@@ -540,19 +515,22 @@ function validateCommand(value: unknown, location: string): string | Error {
 	return value;
 }
 
+function validateBoundedString(value: unknown, maxBytes: number, location: string): string | Error {
+	if (typeof value !== "string") return new Error(`${location} must be a string`);
+	if (value.includes("\0")) return new Error(`${location} must not contain a NUL byte`);
+	if (utf8Bytes(value) > maxBytes) return new Error(`${location} exceeds the ${maxBytes}-byte cap`);
+	return value;
+}
+
 function validateArgs(value: unknown, location: string): string[] | Error {
 	if (value === undefined) return [];
 	if (!Array.isArray(value)) return new Error(`${location} must be an array of strings`);
 	if (value.length > MCP_CONFIG_CAPS.args) return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.args}-entry cap`);
 	const args: string[] = [];
 	for (const [index, entry] of value.entries()) {
-		const entryLocation = `${location}[${index}]`;
-		if (typeof entry !== "string") return new Error(`${entryLocation} must be a string`);
-		if (entry.includes("\0")) return new Error(`${entryLocation} must not contain a NUL byte`);
-		if (utf8Bytes(entry) > MCP_CONFIG_CAPS.argBytes) {
-			return new Error(`${entryLocation} exceeds the ${MCP_CONFIG_CAPS.argBytes}-byte cap`);
-		}
-		args.push(entry);
+		const valid = validateBoundedString(entry, MCP_CONFIG_CAPS.argBytes, `${location}[${index}]`);
+		if (valid instanceof Error) return valid;
+		args.push(valid);
 	}
 	return args;
 }
@@ -567,13 +545,9 @@ function validateEnv(value: unknown, location: string): Record<string, string> |
 	const env: Record<string, string> = {};
 	for (const key of keys.sort()) {
 		if (!ENV_KEY_PATTERN.test(key)) return new Error(`${location}.${key} is not a valid environment variable name`);
-		const entry = value[key];
-		if (typeof entry !== "string") return new Error(`${location}.${key} must be a string`);
-		if (entry.includes("\0")) return new Error(`${location}.${key} must not contain a NUL byte`);
-		if (utf8Bytes(entry) > MCP_CONFIG_CAPS.envValueBytes) {
-			return new Error(`${location}.${key} exceeds the ${MCP_CONFIG_CAPS.envValueBytes}-byte cap`);
-		}
-		env[key] = entry;
+		const valid = validateBoundedString(value[key], MCP_CONFIG_CAPS.envValueBytes, `${location}.${key}`);
+		if (valid instanceof Error) return valid;
+		env[key] = valid;
 	}
 	return env;
 }
@@ -597,20 +571,15 @@ function realDirectory(candidate: string, location: string): string | Error {
 		if (!statSync(candidate).isDirectory()) return new Error(`${location} is not a directory: '${candidate}'`);
 		return realpathSync(candidate);
 	} catch (error) {
-		return new Error(
-			`${location} cannot be resolved as a directory: '${candidate}' (${error instanceof Error ? error.message : String(error)})`,
-		);
+		return new Error(`${location} cannot be resolved as a directory: '${candidate}' (${errorMessage(error)})`);
 	}
 }
 
 function cwdTextRefusal(raw: string | null, location: string): Error | null {
 	if (raw === null) return null;
 	if (raw.length === 0) return new Error(`${location} must be a non-empty path when given`);
-	if (raw.includes("\0")) return new Error(`${location} must not contain a NUL byte`);
-	if (utf8Bytes(raw) > MCP_CONFIG_CAPS.cwdBytes) {
-		return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.cwdBytes}-byte cap`);
-	}
-	return null;
+	const valid = validateBoundedString(raw, MCP_CONFIG_CAPS.cwdBytes, location);
+	return valid instanceof Error ? valid : null;
 }
 
 /**
@@ -654,13 +623,6 @@ const PLUGIN_VARIABLE = /\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}/gu;
 const PLUGIN_ENV_KEYS = new Set(["PLUGIN_ROOT", "PLUGIN_DATA", "WORKSPACE_ROOT"]);
 const NAMES_PLUGIN_VARIABLE = /\$\{(?:PLUGIN_(?:ROOT|DATA)|WORKSPACE_ROOT)\}/u;
 const ANCHORED_PLUGIN_CWD = /^\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}(?:\/(.*))?$/su;
-
-/** `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` and `${WORKSPACE_ROOT}` replaced in one pass; any other `${...}` stays as written. */
-function expandPluginVariables(value: string, root: string, dataDir: string, workspaceRoot: string): string {
-	return value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
-		name === "PLUGIN_ROOT" ? root : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
-	);
-}
 
 /**
  * A plugin server's cwd: relative to the plugin root, or `${PLUGIN_ROOT}`,
@@ -777,39 +739,42 @@ function projectEntryScripts(
 	cwd: string,
 	root: string,
 ): McpServerEntryScript[] {
-	const candidate = (target: string): McpServerEntryScript | "absent" | "outside" => {
+	const bound = new Map<string, McpServerEntryScript>();
+	const record = (entry: McpServerEntryScript): void => {
+		if (!bound.has(entry.path)) bound.set(entry.path, entry);
+	};
+	for (const target of mcpServerFileArguments(command, args, cwd)) {
 		const spelledInside = isStrictDescendant(target, root);
 		let real: string;
 		try {
-			if (!statSync(target).isFile()) return "absent";
+			if (!statSync(target).isFile()) continue;
 			real = realpathSync(target);
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG" || code === "ELOOP") {
 				const dangling = spelledInside ? danglingLinkOn(root, target) : undefined;
-				if (dangling === undefined) return "absent";
-				return { path: path.relative(root, target), error: `dangling symlink '${dangling}'` };
+				if (dangling !== undefined) record({ path: path.relative(root, target), error: `dangling symlink '${dangling}'` });
+				continue;
 			}
 			// Present but unstatable, e.g. a directory without search permission: fail closed if it sits in the project.
-			if (!spelledInside) return "outside";
-			return { path: path.relative(root, target), error: error instanceof Error ? error.message : String(error) };
+			if (spelledInside) record({ path: path.relative(root, target), error: errorMessage(error) });
+			continue;
 		}
 		const realInside = isStrictDescendant(real, root);
-		if (!realInside && !spelledInside) return "outside";
-		if (!realInside) return { path: path.relative(root, target), realPath: real };
+		if (!realInside && !spelledInside) continue;
+		if (!realInside) {
+			record({ path: path.relative(root, target), realPath: real });
+			continue;
+		}
 		const relative = path.relative(root, real);
 		const spelled = spelledInside ? path.relative(root, target) : relative;
 		const linked = spelled !== relative ? { realPath: relative } : {};
 		const digest = sha256OfRegularFile(real);
-		return digest instanceof Error
-			? { path: spelled, ...linked, error: digest.message }
-			: { path: spelled, ...linked, sha256: digest };
-	};
-	const bound = new Map<string, McpServerEntryScript>();
-	for (const target of mcpServerFileArguments(command, args, cwd)) {
-		const entry = candidate(target);
-		if (typeof entry === "string" || bound.has(entry.path)) continue;
-		bound.set(entry.path, entry);
+		record(
+			digest instanceof Error
+				? { path: spelled, ...linked, error: digest.message }
+				: { path: spelled, ...linked, sha256: digest },
+		);
 	}
 	return [...bound.values()];
 }
@@ -823,7 +788,7 @@ function validateToolPathArguments(value: unknown, location: string): McpToolPat
 		return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.toolPathArguments}-entry cap`);
 	}
 	for (const [tool, args] of tools) {
-		if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(tool)) return new Error(`${location} has invalid tool name '${tool}'`);
+		if (!TOOL_NAME_PATTERN.test(tool)) return new Error(`${location} has invalid tool name '${tool}'`);
 		if (!isRecord(args)) return new Error(`${location}.${tool} must be a mapping of argument names to read or write`);
 		const entries = Object.entries(args);
 		if (entries.length > MCP_CONFIG_CAPS.pathArgumentsPerTool) {
@@ -843,36 +808,34 @@ function validateToolPathArguments(value: unknown, location: string): McpToolPat
 	return declared;
 }
 
-/** A remote server's sign-in settings; see McpOAuthSettings. */
 function validateOAuth(value: unknown, location: string): McpOAuthSettings | Error {
 	if (!isRecord(value)) return new Error(`${location} must be a mapping`);
 	const unknown = unknownFields(value, OAUTH_FIELDS);
 	if (unknown.length > 0) return new Error(`${location} has unknown field(s): ${unknown.join(", ")}`);
 	const settings: McpOAuthSettings = {};
-	if (value.issuer !== undefined) {
-		if (typeof value.issuer !== "string" || utf8Bytes(value.issuer) > MCP_CONFIG_CAPS.urlBytes) {
-			return new Error(`${location}.issuer must be the authorization server's issuer URL`);
-		}
-		const endpoint = mcpRemoteEndpoint(value.issuer);
-		if (typeof endpoint === "string" || endpoint.search !== "") {
-			return new Error(`${location}.issuer ${typeof endpoint === "string" ? endpoint : "must not carry a query"}`);
-		}
-		settings.issuer = value.issuer;
-	}
-	if (value.authServerMetadataUrl !== undefined) {
-		const raw = value.authServerMetadataUrl;
+	const checkUrl = (raw: unknown, field: string, label: string): { raw: string; endpoint: URL } | Error => {
 		if (typeof raw !== "string" || utf8Bytes(raw) > MCP_CONFIG_CAPS.urlBytes) {
-			return new Error(`${location}.authServerMetadataUrl must be the authorization server metadata URL`);
+			return new Error(`${location}.${field} must be the authorization server${label}`);
 		}
 		const endpoint = mcpRemoteEndpoint(raw);
-		if (typeof endpoint === "string") return new Error(`${location}.authServerMetadataUrl ${endpoint}`);
-		const published = mcpWellKnownIssuer(endpoint);
+		return typeof endpoint === "string" ? new Error(`${location}.${field} ${endpoint}`) : { raw, endpoint };
+	};
+	if (value.issuer !== undefined) {
+		const checked = checkUrl(value.issuer, "issuer", "'s issuer URL");
+		if (checked instanceof Error) return checked;
+		if (checked.endpoint.search !== "") return new Error(`${location}.issuer must not carry a query`);
+		settings.issuer = checked.raw;
+	}
+	if (value.authServerMetadataUrl !== undefined) {
+		const checked = checkUrl(value.authServerMetadataUrl, "authServerMetadataUrl", " metadata URL");
+		if (checked instanceof Error) return checked;
+		const published = mcpWellKnownIssuer(checked.endpoint);
 		if (published !== null && settings.issuer !== undefined && settings.issuer.replace(/\/+$/u, "") !== published) {
 			return new Error(
 				`${location}.issuer ${settings.issuer} is not ${published}, the issuer ${location}.authServerMetadataUrl is published for (RFC 8414 3.3)`,
 			);
 		}
-		settings.authServerMetadataUrl = endpoint.href;
+		settings.authServerMetadataUrl = checked.endpoint.href;
 	}
 	if (value.clientId !== undefined) {
 		if (typeof value.clientId !== "string" || !/^[\x21-\x7e]{1,256}$/u.test(value.clientId)) {
@@ -978,13 +941,10 @@ function validateServer(
 ):
 	| {
 			fields: DeclaredServerFields;
-			declaredCwd: string | null;
 			network: boolean;
-			networkIgnored: boolean;
 			allow: string[];
-			allowIgnored: boolean;
 			fileTargets: string[];
-			fileTargetsIgnored: boolean;
+			warnings: string[];
 	  }
 	| Error {
 	if (!isRecord(value)) return new Error(`${location} must be an object`);
@@ -995,8 +955,9 @@ function validateServer(
 	if (!remote && !Object.hasOwn(value, "command")) return new Error(`${location} needs a command or a url`);
 	const id = validateId(value.id, `${location}.id`);
 	if (id instanceof Error) return id;
-	let launch: { command: string; args: string[]; env: Record<string, string> } | null = null;
-	let endpoint: { url: string; headers: Record<string, string>; oauth?: McpOAuthSettings } | null = null;
+	let transport:
+		| { command: string; args: string[]; env: Record<string, string> }
+		| { url: string; headers: Record<string, string>; oauth?: McpOAuthSettings };
 	if (remote) {
 		const local = ["command", "args", "cwd", "env"].filter((field) => Object.hasOwn(value, field));
 		if (local.length > 0) {
@@ -1004,7 +965,7 @@ function validateServer(
 		}
 		const validated = validateEndpoint(value.url, value.headers, location, value.oauth);
 		if (validated instanceof Error) return validated;
-		endpoint = validated;
+		transport = validated;
 	} else {
 		if (Object.hasOwn(value, "headers")) return new Error(`${location}.headers applies only to a server with a url`);
 		if (Object.hasOwn(value, "oauth")) return new Error(`${location}.oauth applies only to a server with a url`);
@@ -1014,23 +975,17 @@ function validateServer(
 		if (args instanceof Error) return args;
 		const env = validateEnv(value.env, `${location}.env`);
 		if (env instanceof Error) return env;
-		launch = { command, args, env };
+		transport = { command, args, env };
 	}
 	const timeoutMs = validateTimeout(value.timeoutMs, `${location}.timeoutMs`);
 	if (timeoutMs instanceof Error) return timeoutMs;
 	if (scope !== "user" && value.actionClass !== undefined) {
 		return new Error(`${location}.actionClass is only allowed in user config; use the project trust record`);
 	}
-	if (
-		value.actionClass !== undefined &&
-		value.actionClass !== "read" &&
-		value.actionClass !== "execute" &&
-		value.actionClass !== "destructive" &&
-		value.actionClass !== "unknown"
-	) {
+	if (value.actionClass !== undefined && !isActionClass(value.actionClass)) {
 		return new Error(`${location}.actionClass must be read, execute, destructive, or unknown`);
 	}
-	const actionClass = (value.actionClass ?? "unknown") as McpTrustActionClass;
+	const actionClass: McpTrustActionClass = value.actionClass ?? "unknown";
 	const toolActionClasses = Object.create(null) as Record<string, McpTrustActionClass>;
 	if (value.toolActionClasses !== undefined) {
 		if (!isRecord(value.toolActionClasses)) return new Error(`${location}.toolActionClasses must be a mapping`);
@@ -1039,10 +994,10 @@ function validateServer(
 			return new Error(`${location}.toolActionClasses exceeds the ${MCP_CONFIG_CAPS.toolActionClasses}-entry cap`);
 		}
 		for (const [name, cls] of entries) {
-			if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(name)) {
+			if (!TOOL_NAME_PATTERN.test(name)) {
 				return new Error(`${location}.toolActionClasses has invalid tool name '${name}'`);
 			}
-			if (cls !== "read" && cls !== "execute" && cls !== "destructive" && cls !== "unknown") {
+			if (!isActionClass(cls)) {
 				return new Error(`${location}.toolActionClasses.${name} must be read, execute, destructive, or unknown`);
 			}
 			toolActionClasses[name] = cls;
@@ -1059,11 +1014,8 @@ function validateServer(
 			`${location}.toolPathArguments.${contradiction.tool}.${contradiction.argument} is write, but tool ${contradiction.tool} is classed read; a read tool writes nothing`,
 		);
 	}
-	let declaredCwd: string | null = null;
-	if (value.cwd !== undefined) {
-		if (typeof value.cwd !== "string") return new Error(`${location}.cwd must be a string`);
-		declaredCwd = value.cwd;
-	}
+	if (value.cwd !== undefined && typeof value.cwd !== "string") return new Error(`${location}.cwd must be a string`);
+	const declaredCwd = value.cwd ?? null;
 	if (value.network !== undefined && typeof value.network !== "boolean") {
 		return new Error(`${location}.network must be true or false`);
 	}
@@ -1074,19 +1026,50 @@ function validateServer(
 	if (fileTargets instanceof Error) return fileTargets;
 	const allow = validateAllow(value.allow, `${location}.allow`);
 	if (allow instanceof Error) return allow;
+	const warnings: string[] = [];
+	if (scope !== "user") {
+		if (value.network !== undefined) {
+			warnings.push(
+				`${location}.network is ignored: only the operator grants a project or plugin server network, with pancode mcp trust ${id} --network`,
+			);
+		}
+		if (value.allow !== undefined) {
+			warnings.push(
+				`${location}.allow is ignored: only the operator grants a project or plugin server egress, with pancode mcp trust ${id} --allow <host:port>`,
+			);
+		}
+		if (value.fileTargets !== undefined) {
+			warnings.push(`${location}.fileTargets is ignored: only the operator's user mcp.yaml lists a server's file targets`);
+		}
+	}
 	const shared = { id, timeoutMs, actionClass, toolActionClasses, toolPathArguments };
 	return {
-		fields:
-			endpoint !== null
-				? { ...endpoint, ...shared }
-				: { ...(launch as NonNullable<typeof launch>), cwd: declaredCwd, ...shared },
-		declaredCwd,
+		fields: "url" in transport ? { ...transport, ...shared } : { ...transport, cwd: declaredCwd, ...shared },
 		network: scope === "user" && value.network === true,
-		networkIgnored: scope !== "user" && value.network !== undefined,
 		allow: scope === "user" ? allow : [],
-		allowIgnored: scope !== "user" && value.allow !== undefined,
 		fileTargets: scope === "user" ? fileTargets : [],
-		fileTargetsIgnored: scope !== "user" && value.fileTargets !== undefined,
+		warnings,
+	};
+}
+
+function baseDeclaration<S extends McpServerScope>(
+	fields: DeclaredServerFields,
+	scope: S,
+	filePath: string,
+	resolved: ResolvedCwd,
+	actionClassExplicit: boolean,
+) {
+	return {
+		id: fields.id,
+		scope,
+		path: filePath,
+		cwd: resolved.cwd,
+		cwdRoot: resolved.cwdRoot,
+		timeoutMs: fields.timeoutMs,
+		actionClass: fields.actionClass,
+		actionClassExplicit,
+		toolActionClasses: fields.toolActionClasses,
+		...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
 	};
 }
 
@@ -1115,7 +1098,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 	try {
 		parsed = document.toJS({ maxAliasCount: 0 }) as unknown;
 	} catch (error) {
-		return diagnostic(`invalid YAML: ${error instanceof Error ? error.message : String(error)}`);
+		return diagnostic(`invalid YAML: ${errorMessage(error)}`);
 	}
 	if (!isRecord(parsed)) return diagnostic("root must be an object with version and servers fields");
 	const rootUnknown = unknownFields(parsed, ROOT_FIELDS);
@@ -1156,49 +1139,19 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 		}
 		const validated = validateServer(value, location, input.scope);
 		if (validated instanceof Error) return diagnostic(validated.message);
-		const { fields, declaredCwd } = validated;
-		if (validated.networkIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: networkIgnoredMessage(`${location}.network`, fields.id),
-				severity: "warning",
-			});
-		}
-		if (validated.allowIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: allowIgnoredMessage(`${location}.allow`, fields.id),
-				severity: "warning",
-			});
-		}
-		if (validated.fileTargetsIgnored) {
-			notes.push({
-				scope: input.scope,
-				path: input.path,
-				message: fileTargetsIgnoredMessage(`${location}.fileTargets`),
-				severity: "warning",
-			});
+		const { fields } = validated;
+		for (const message of validated.warnings) {
+			notes.push({ scope: input.scope, path: input.path, message, severity: "warning" });
 		}
 		const duplicateIndex = ids.get(fields.id);
 		if (duplicateIndex !== undefined) {
 			return diagnostic(`${location}.id duplicates '${fields.id}' from servers[${duplicateIndex}].id`);
 		}
-		const resolved = resolveCwd(declaredCwd, input.scope, input.root, `${location}.cwd`);
+		const resolved = resolveCwd("cwd" in fields ? fields.cwd : null, input.scope, input.root, `${location}.cwd`);
 		if (resolved instanceof Error) return diagnostic(resolved.message);
 		ids.set(fields.id, index);
 		const shared = {
-			id: fields.id,
-			scope: input.scope,
-			path: input.path,
-			cwd: resolved.cwd,
-			cwdRoot: resolved.cwdRoot,
-			timeoutMs: fields.timeoutMs,
-			actionClass: fields.actionClass,
-			actionClassExplicit: Object.hasOwn(value, "actionClass"),
-			toolActionClasses: fields.toolActionClasses,
-			...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
+			...baseDeclaration(fields, input.scope, input.path, resolved, Object.hasOwn(value, "actionClass")),
 			...(validated.network ? { network: true as const } : {}),
 			...(validated.allow.length > 0 ? { allow: validated.allow } : {}),
 			...(validated.fileTargets.length > 0 ? { fileTargets: validated.fileTargets } : {}),
@@ -1222,8 +1175,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 			args: fields.args,
 			env: fields.env,
 			digest: mcpServerDigest({ ...fields, entryScripts }),
-			...(entryScripts.length > 0 ? { digestWithoutEntryScript: mcpServerDigest(fields) } : {}),
-			...(entryScripts.length > 0 ? { entryScripts } : {}),
+			...(entryScripts.length > 0 ? { digestWithoutEntryScript: mcpServerDigest(fields), entryScripts } : {}),
 		});
 	}
 	return { servers, diagnostics: notes, ...(enabledOverrides.length > 0 ? { enabledOverrides } : {}) };
@@ -1240,7 +1192,6 @@ type BoundedFileRead =
  * blocking on it. Shared by the config and trust loaders.
  */
 export function readBoundedFileText(filePath: string, maxBytes: number): BoundedFileRead {
-	const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 	let fd: number;
 	try {
 		fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
@@ -1248,7 +1199,7 @@ export function readBoundedFileText(filePath: string, maxBytes: number): Bounded
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return { ok: false, reason: "missing", message: "file does not exist" };
 		}
-		return { ok: false, reason: "unreadable", message: `cannot read (${describe(error)})` };
+		return { ok: false, reason: "unreadable", message: `cannot read (${errorMessage(error)})` };
 	}
 	try {
 		const stats = fstatSync(fd);
@@ -1268,7 +1219,7 @@ export function readBoundedFileText(filePath: string, maxBytes: number): Bounded
 		if (total > maxBytes) return { ok: false, reason: "oversized", message: `file exceeds the ${maxBytes}-byte cap` };
 		return { ok: true, text: buffer.toString("utf8", 0, total) };
 	} catch (error) {
-		return { ok: false, reason: "unreadable", message: `cannot read (${describe(error)})` };
+		return { ok: false, reason: "unreadable", message: `cannot read (${errorMessage(error)})` };
 	} finally {
 		closeSync(fd);
 	}
@@ -1310,8 +1261,9 @@ export function loadPluginMcpFile(plugin: {
 	workspaceRoot: string;
 	core?: boolean;
 }): McpConfigLoadResult {
-	const filePath = path.join(plugin.rootPath, MCP_PLUGIN_CONFIG_FILENAME);
-	const dataDir = pluginDataDir(plugin.scope, plugin.rootPath);
+	const { rootPath } = plugin;
+	const filePath = path.join(rootPath, MCP_PLUGIN_CONFIG_FILENAME);
+	const dataDir = pluginDataDir(plugin.scope, rootPath);
 	let workspaceRoot = path.resolve(plugin.workspaceRoot);
 	try {
 		workspaceRoot = realpathSync(workspaceRoot);
@@ -1319,30 +1271,27 @@ export function loadPluginMcpFile(plugin: {
 		// Unresolvable workspace path falls back to resolved text; resolvePluginCwd enforces directory checks when used as cwd.
 	}
 	const diagnostic = (message: string): McpConfigDiagnostic => ({ scope: "plugin", path: filePath, message });
+	const fail = (message: string): McpConfigLoadResult => ({ servers: [], diagnostics: [diagnostic(message)] });
 	const read = readBoundedFileText(filePath, MCP_CONFIG_CAPS.fileBytes);
-	if (!read.ok) return { servers: [], diagnostics: read.reason === "missing" ? [] : [diagnostic(read.message)] };
+	if (!read.ok) return read.reason === "missing" ? { servers: [], diagnostics: [] } : fail(read.message);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(read.text) as unknown;
 	} catch (error) {
-		return {
-			servers: [],
-			diagnostics: [diagnostic(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`)],
-		};
+		return fail(`invalid JSON: ${errorMessage(error)}`);
 	}
 	if (!isRecord(parsed) || !isRecord(parsed.mcpServers))
-		return { servers: [], diagnostics: [diagnostic("root must be an object with an mcpServers mapping")] };
+		return fail("root must be an object with an mcpServers mapping");
 	const rootUnknown = unknownFields(parsed, PLUGIN_ROOT_FIELDS);
-	if (rootUnknown.length > 0)
-		return { servers: [], diagnostics: [diagnostic(`root has unknown field(s): ${rootUnknown.join(", ")}`)] };
+	if (rootUnknown.length > 0) return fail(`root has unknown field(s): ${rootUnknown.join(", ")}`);
 	const entries = Object.entries(parsed.mcpServers);
 	if (entries.length > MCP_CONFIG_CAPS.servers)
-		return { servers: [], diagnostics: [diagnostic(`mcpServers exceeds the ${MCP_CONFIG_CAPS.servers}-server cap`)] };
+		return fail(`mcpServers exceeds the ${MCP_CONFIG_CAPS.servers}-server cap`);
 	const servers: McpServerDeclaration[] = [];
 	const diagnostics: McpConfigDiagnostic[] = [];
 	for (const [id, value] of entries) {
 		const location = `mcpServers.${id}`;
-		if (!isRecord(value)) return { servers: [], diagnostics: [diagnostic(`${location} must be an object`)] };
+		if (!isRecord(value)) return fail(`${location} must be an object`);
 		if (value.type === "sse") {
 			diagnostics.push(
 				diagnostic(
@@ -1361,55 +1310,35 @@ export function loadPluginMcpFile(plugin: {
 			continue;
 		}
 		if (httpType !== Object.hasOwn(value, "url")) {
-			return {
-				servers: [],
-				diagnostics: [
-					diagnostic(httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`),
-				],
-			};
+			return fail(httpType ? `${location} is type ${value.type} but names no url` : `${location}.url needs type "http"`);
 		}
 		const unknown = unknownFields(value, PLUGIN_SERVER_FIELDS);
-		if (unknown.length > 0)
-			return { servers: [], diagnostics: [diagnostic(`${location} has unknown field(s): ${unknown.join(", ")}`)] };
+		if (unknown.length > 0) return fail(`${location} has unknown field(s): ${unknown.join(", ")}`);
 		const { type: _type, envVars: declaredEnvVars, ...declared } = value;
 		const validated = validateServer({ id, ...declared }, location, "plugin");
-		if (validated instanceof Error) return { servers: [], diagnostics: [diagnostic(validated.message)] };
-		const { fields, declaredCwd } = validated;
+		if (validated instanceof Error) return fail(validated.message);
+		const { fields } = validated;
 		let envVars: string[] = [];
 		if (declaredEnvVars !== undefined) {
-			if ("url" in fields) return { servers: [], diagnostics: [diagnostic(`${location}.envVars needs a stdio server`)] };
+			if ("url" in fields) return fail(`${location}.envVars needs a stdio server`);
 			const parsedVars = parsePassedVariables(declaredEnvVars, `${location}.envVars`);
-			if (typeof parsedVars === "string") return { servers: [], diagnostics: [diagnostic(parsedVars)] };
+			if (typeof parsedVars === "string") return fail(parsedVars);
 			envVars = parsedVars;
 		}
-		if (validated.networkIgnored) {
-			diagnostics.push({ ...diagnostic(networkIgnoredMessage(`${location}.network`, fields.id)), severity: "warning" });
-		}
-		if (validated.allowIgnored) {
-			diagnostics.push({ ...diagnostic(allowIgnoredMessage(`${location}.allow`, fields.id)), severity: "warning" });
-		}
-		if (validated.fileTargetsIgnored) {
-			diagnostics.push({ ...diagnostic(fileTargetsIgnoredMessage(`${location}.fileTargets`)), severity: "warning" });
-		}
+		for (const message of validated.warnings) diagnostics.push({ ...diagnostic(message), severity: "warning" });
 		const reserved = "env" in fields ? Object.keys(fields.env).find((key) => PLUGIN_ENV_KEYS.has(key)) : undefined;
 		if (reserved !== undefined)
-			return {
-				servers: [],
-				diagnostics: [diagnostic(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`)],
-			};
-		const resolved = resolvePluginCwd(declaredCwd, plugin.rootPath, dataDir, workspaceRoot, `${location}.cwd`);
-		if (resolved instanceof Error) return { servers: [], diagnostics: [diagnostic(resolved.message)] };
+			return fail(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`);
+		const resolved = resolvePluginCwd(
+			"cwd" in fields ? fields.cwd : null,
+			rootPath,
+			dataDir,
+			workspaceRoot,
+			`${location}.cwd`,
+		);
+		if (resolved instanceof Error) return fail(resolved.message);
 		const shared = {
-			id: fields.id,
-			scope: "plugin" as const,
-			path: filePath,
-			cwd: resolved.cwd,
-			cwdRoot: resolved.cwdRoot,
-			timeoutMs: fields.timeoutMs,
-			actionClass: fields.actionClass,
-			actionClassExplicit: false,
-			toolActionClasses: fields.toolActionClasses,
-			...(Object.keys(fields.toolPathArguments).length > 0 ? { toolPathArguments: fields.toolPathArguments } : {}),
+			...baseDeclaration(fields, "plugin", filePath, resolved, false),
 			digest: mcpServerDigest({ ...fields, envVars, pluginContentDigest: plugin.contentDigest }),
 			plugin: {
 				id: plugin.id,
@@ -1419,7 +1348,10 @@ export function loadPluginMcpFile(plugin: {
 				...(plugin.core === true ? { core: true as const } : {}),
 			},
 		};
-		const expand = (value: string): string => expandPluginVariables(value, plugin.rootPath, dataDir, workspaceRoot);
+		const expand = (value: string): string =>
+			value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
+				name === "PLUGIN_ROOT" ? rootPath : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
+			);
 		servers.push(
 			"url" in fields
 				? { ...shared, url: fields.url, headers: fields.headers }
@@ -1429,7 +1361,7 @@ export function loadPluginMcpFile(plugin: {
 						args: fields.args.map(expand),
 						env: {
 							...Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)])),
-							PLUGIN_ROOT: plugin.rootPath,
+							PLUGIN_ROOT: rootPath,
 							PLUGIN_DATA: dataDir,
 							WORKSPACE_ROOT: workspaceRoot,
 						},
@@ -1466,7 +1398,7 @@ export function pluginServerRevocation(plugin: McpServerPlugin, cwd: string): st
 		// A full listing would hash every installed plugin tree on every call.
 		installed = listInstalledPlugins(cwd, { id: plugin.id });
 	} catch (error) {
-		return `installed plugins cannot be read: ${error instanceof Error ? error.message : String(error)}`;
+		return `installed plugins cannot be read: ${errorMessage(error)}`;
 	}
 	const item = installed.find((entry) => entry.id === plugin.id && entry.scope === plugin.scope);
 	if (item === undefined) return `plugin ${plugin.id} is no longer installed in ${plugin.scope} scope`;
@@ -1493,13 +1425,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 	} catch (error) {
 		return {
 			servers,
-			diagnostics: [
-				{
-					scope: "plugin",
-					path: cwd,
-					message: `installed plugins cannot be read: ${error instanceof Error ? error.message : String(error)}`,
-				},
-			],
+			diagnostics: [{ scope: "plugin", path: cwd, message: `installed plugins cannot be read: ${errorMessage(error)}` }],
 		};
 	}
 	const trustImports = trustProjectImports();
@@ -1559,8 +1485,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
  */
 export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
 	const paths = mcpConfigPaths(options);
-	const configDir = options.configDir ?? pancodeConfigDir();
-	const user = loadFile(paths.user, "user", configDir);
+	const user = loadFile(paths.user, "user", options.configDir ?? pancodeConfigDir());
 	const project = loadFile(paths.project, "project", mcpProjectRoot(options.cwd));
 	const diagnostics = [...user.diagnostics, ...project.diagnostics];
 	const switchedOff = new Set<string>();
@@ -1579,9 +1504,9 @@ export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoa
 	const servers = user.servers.map((server) =>
 		switchedOff.has(server.id) ? { ...server, disabled: true as const } : server,
 	);
-	const userIds = new Set(user.servers.map((server) => server.id));
+	const taken = new Map(servers.map((server) => [server.id, server.path]));
 	for (const server of project.servers) {
-		if (userIds.has(server.id)) {
+		if (taken.has(server.id)) {
 			diagnostics.push({
 				scope: "project",
 				path: server.path,
@@ -1589,11 +1514,11 @@ export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoa
 			});
 			continue;
 		}
+		taken.set(server.id, server.path);
 		servers.push(server);
 	}
 	const plugins = loadPluginServers(options.cwd);
 	diagnostics.push(...plugins.diagnostics);
-	const taken = new Map(servers.map((server) => [server.id, server.path]));
 	for (const server of plugins.servers) {
 		const winner = taken.get(server.id);
 		if (winner !== undefined) {
