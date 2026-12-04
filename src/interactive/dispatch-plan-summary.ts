@@ -202,7 +202,7 @@ export function approvedWorkers(view: Pick<ApprovalRequestView, "artifact">): nu
 }
 
 /** Whether the headline already names the shared task, so the plan section need not repeat it. */
-function headlineNamesTask(summary: PlanSummary): boolean {
+export function headlineNamesTask(summary: PlanSummary): boolean {
 	return summary.sharedTask !== null && (summary.topology === "council" || summary.topology === "compete");
 }
 
