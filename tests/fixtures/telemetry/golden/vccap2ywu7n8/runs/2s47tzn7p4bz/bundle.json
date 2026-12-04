@@ -11,7 +11,7 @@
 	"segments": [
 		{
 			"name": "journal.jsonl",
-			"sha256": "f7f4ca5b785de0e91a0744b02fd842a1cda0ff197e17f4148528535beec323e7",
+			"sha256": "fc622d5cb6455d4573fa396c2f80d19958da199cccb0b99378693a81b1902115",
 			"bytes": 9449
 		}
 	],
@@ -24,6 +24,6 @@
 	],
 	"seal": {
 		"recordId": "rec_01a192a1-a0a1-714e-baa3-a5a1e3dfe5f9",
-		"head": "475dc944e98a3809bbeeda3c5a79f5e6264a9435e47bd082c4f1f4651dd9b3ab"
+		"head": "85d2dcdd7e21d805b7d9e72f94f4666ee1af55612903891228071d9b56fe2cb9"
 	}
 }
