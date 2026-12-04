@@ -116,19 +116,19 @@ export function planFold(input: FoldPlanInput): FoldPlan {
 	const s1Ids = new Set(structural.map((candidate) => candidate.ref.entry));
 	const policyId = policy !== null && priced.some((candidate) => s1Ids.has(candidate.ref.entry)) ? policy.id : null;
 	const plan = planSelection(policyId ?? SUPERSEDED_POLICY_ID, priced, policyInput);
+	if (plan === null) return alone({ outcome: "dropped" });
 	const s0ById = new Map(selected.map((candidate) => [candidate.ref.entry, candidate]));
-	const items = plan?.items ?? [];
-	const out = new Set(items.map((item) => item.ref.entry));
-	const kept = items.flatMap((item) => {
+	const out = new Set(plan.items.map((item) => item.ref.entry));
+	const kept = plan.items.flatMap((item) => {
 		const candidate = s0ById.get(item.ref.entry);
 		return candidate === undefined ? [] : [candidate];
 	});
 	const covered = kept.every((candidate) => !policyInput.view.evicted.has(candidate.by) && !out.has(candidate.by));
-	if (plan === null || !covered || supersededBytes(kept) < SUPERSEDED_FLOOR_BYTES) return alone({ outcome: "dropped" });
+	if (!covered || supersededBytes(kept) < SUPERSEDED_FLOOR_BYTES) return alone({ outcome: "dropped" });
 	return {
 		plan,
 		superseded: { outcome: "planned", items: kept.length },
-		structural: kept.length < items.length,
+		structural: kept.length < plan.items.length,
 	};
 }
 

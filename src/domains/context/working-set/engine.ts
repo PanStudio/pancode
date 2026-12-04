@@ -36,13 +36,6 @@ export type CallPaths = ReadonlyMap<string, string>;
 const NO_CALL_PATHS: CallPaths = new Map();
 
 /**
- * The event has no turnId until `session.appendEntry` gives it one, and the
- * projection reads only `reason` and `marker`, so plan-time states carry this
- * placeholder rather than a fabricated id.
- */
-const PENDING_EVENT_TURN_ID = "";
-
-/**
  * The stub that replaces this unit's body, or null when there is nothing to
  * evict. Thinking eviction renders no marker at all: the reasoning simply
  * stops being replayed.
@@ -70,21 +63,23 @@ function markerFor(
 	});
 }
 
-function pendingState(candidate: EvictionCandidate, marker: string, policyId: string): EvictedState {
-	return {
+function tokensFreedWithMarker(
+	input: Pick<PolicyInput, "estimateTokens">,
+	entry: SessionEntry,
+	candidate: EvictionCandidate,
+	marker: string,
+): number {
+	const state: EvictedState = {
 		reason: candidate.reason,
 		marker,
 		...(candidate.by === undefined ? {} : { by: candidate.by }),
 		tokensFreed: 0,
-		evictedAtTurnId: PENDING_EVENT_TURN_ID,
-		policyId,
+		// The event has no turnId until `session.appendEntry` gives it one; projection reads only `reason` and `marker`.
+		evictedAtTurnId: "",
+		policyId: "",
 	};
-}
-
-/** A view holding exactly one item, for pricing that item on its own. */
-function soloView(key: string, state: EvictedState): WorkingSetView {
-	return {
-		evicted: new Map([[key, state]]),
+	const view: WorkingSetView = {
+		evicted: new Map([[refKey(candidate.ref), state]]),
 		// Zero events: pricing one body must not also stamp usage invalidation,
 		// which would put the cost of a different mechanism in this item's total.
 		evictionEvents: 0,
@@ -95,6 +90,8 @@ function soloView(key: string, state: EvictedState): WorkingSetView {
 		lastEvictionTurnId: null,
 		lastEvictionTokensAfter: null,
 	};
+	const projected = projectWorkingSet([entry], view)[0] ?? entry;
+	return Math.max(0, input.estimateTokens(entry) - input.estimateTokens(projected));
 }
 
 /**
@@ -117,17 +114,7 @@ export function tokensFreedByEviction(
 	alias?: string,
 ): number {
 	const marker = markerFor(entry, candidate, callPaths, alias);
-	if (marker === null) return 0;
-	const key = refKey(candidate.ref);
-	const projected = projectWorkingSet([entry], soloView(key, pendingState(candidate, marker, "")))[0] ?? entry;
-	return Math.max(0, input.estimateTokens(entry) - input.estimateTokens(projected));
-}
-
-/** sha256Hex of a tool result's body text, the same text `createReadTool` hashes for its `contentHash`. */
-function bodyHash(entry: SessionEntry): string | undefined {
-	if (entry.kind !== "message") return undefined;
-	const text = toolResultText(toolResultPayload(entry.payload).result);
-	return sha256Hex(text);
+	return marker === null ? 0 : tokensFreedWithMarker(input, entry, candidate, marker);
 }
 
 export function planEviction(policy: WorkingSetPolicy, input: PolicyInput): EvictionPlan | null {
@@ -157,7 +144,7 @@ export function planEviction(policy: WorkingSetPolicy, input: PolicyInput): Evic
 		// A marker at least as long as the body it replaces is a cold turn bought
 		// for nothing, whatever the policy's reason. Refused here so no policy can
 		// record an eviction that freed nothing.
-		const tokensFreed = tokensFreedByEviction(input, entry, candidate, callPaths, alias);
+		const tokensFreed = tokensFreedWithMarker(input, entry, candidate, marker);
 		if (tokensFreed <= 0) continue;
 		claimed.add(key);
 		if (alias !== undefined) aliasSequence += 1;
@@ -165,7 +152,10 @@ export function planEviction(policy: WorkingSetPolicy, input: PolicyInput): Evic
 		// the read tool hashes on a fresh read of the same path (`createReadTool`):
 		// a match there is a reread of unchanged content. Thinking units carry
 		// no marker and no hash.
-		const contentHash = alias === undefined ? undefined : bodyHash(entry);
+		const contentHash =
+			alias === undefined || entry.kind !== "message"
+				? undefined
+				: sha256Hex(toolResultText(toolResultPayload(entry.payload).result));
 		items.push({
 			...(alias === undefined ? {} : { alias }),
 			ref: candidate.ref,
