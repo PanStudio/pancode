@@ -15,6 +15,7 @@ import { captureProofSnapshot, readObservedProof } from "../../tools/verify/proo
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../tools/verify/surface.js";
 import {
+	bashCheckUnrunnable,
 	type CallClassification,
 	type CheckOutputReader,
 	callVerdict,
@@ -796,11 +797,13 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			const { reading } = effects;
 			// False when a bash call's exit status is only its last command's, so it settles nothing about the check.
 			const statusAttributable = () => echoed !== null || reading.shell?.statusAttributable !== false;
+			const unrunnable = failed && bashCheckUnrunnable(effects.tool, reading, result);
 			const { mutation, checkedAfterOwnMutation, fresh, settled } = settleCheckCall(
 				reading,
 				failed,
 				echoed === null ? effects.outcome : ranRed(effects.outcome),
 				effects.mutationRevision === mutationRevision,
+				unrunnable,
 			);
 			if (mutation) {
 				outputTarget.changed(reading.changedPaths);

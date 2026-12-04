@@ -5,6 +5,7 @@ import path from "node:path";
 import { isRefusalToolResultError } from "../../tools/result-disposition.js";
 import type { ObservedCheck } from "../session/task-board.js";
 import {
+	bashCheckUnrunnable,
 	type CallClassification,
 	type CheckOutputReader,
 	classifyCall,
@@ -417,8 +418,15 @@ function foldStanding(
 	const dispatchRuns = new Set<string>();
 	let retired: { checks: string[]; change: string } | null = null;
 	let revision = 0;
-	const settle = (call: TrackedCall, failed: boolean, at: string, key: string, echoed = false): void => {
-		const settlement = settleCheckCall(call.reading, failed, failed ? "error" : "ok", call.revision === revision);
+	const settle = (call: TrackedCall, failed: boolean, at: string, key: string, result?: unknown): void => {
+		const unrunnable = failed && bashCheckUnrunnable(call.tool, call.reading, result);
+		const settlement = settleCheckCall(
+			call.reading,
+			failed,
+			failed ? "error" : "ok",
+			call.revision === revision,
+			unrunnable,
+		);
 		if (settlement.mutation) {
 			outputTarget.changed(call.reading.changedPaths);
 			revision += 1;
@@ -428,6 +436,7 @@ function foldStanding(
 			sealed.clear();
 			freshRed.clear();
 		}
+		const echoed = echoedCheckExit(record(record(result)?.details)) !== null;
 		if (call.name === null || !(call.statusAttributable || echoed) || !settlement.settled) return;
 		if (failed && settlement.fresh && call.reading.shape !== "mixed" && call.reading.shell?.outsideCwd !== true)
 			freshRed.add(call.name);
@@ -478,7 +487,7 @@ function foldStanding(
 		calls.delete(id);
 		const outcome = resultStanding(payload);
 		if (outcome === "refused") continue;
-		settle(call, outcome === "failed", at, id, echoedCheckExit(record(record(payload.result)?.details)) !== null);
+		settle(call, outcome === "failed", at, id, payload.result);
 		if (call.dispatch && outcome === "passed") {
 			const summary = dispatchRunRecordEvidence(
 				{ ...item, payload: { ...payload, toolName: "dispatch" } },

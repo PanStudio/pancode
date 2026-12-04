@@ -6,6 +6,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { checkGitFields } from "../../tools/git-inspect.js";
+import { toolResultText } from "../../tools/result-disposition.js";
 import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -41,6 +42,8 @@ import {
 	shellCommandVerdict,
 	shellWritesOnlyNamedTargets,
 } from "./shell-command-verdict.js";
+import { scanShellLike } from "./shell-scan.js";
+import { segmentShellScript, shellSteps } from "./shell-segments.js";
 import { checkWritesTree, commandArgumentSegments } from "./validation-check-match.js";
 
 /**
@@ -142,6 +145,8 @@ export interface CallClassification {
 	identity: string | null;
 	/** The ids of the declared checks a bash call runs whole ({@link ClassifierContext.declaredChecks}). */
 	declared: string[];
+	/** True when any matched declared check is session-scoped (e.g. `run --verify`). */
+	sessionDeclared?: true;
 }
 
 /** The name a bash check's outcome is filed under: its full observed command, prefixed with its directory off `cwd`. */
@@ -463,6 +468,7 @@ export function classifyCall(
 						? null
 						: `check:${check}`,
 		declared: [...new Set(declaredRuns.map((run) => run.check.id))],
+		...(declaredRuns.some((run) => run.check.session) ? { sessionDeclared: true as const } : {}),
 	};
 }
 
@@ -486,6 +492,72 @@ export function echoedCheckExit(details: Readonly<Record<string, unknown>> | nul
 	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
 }
 
+const SHELL_NOT_FOUND =
+	/^(?:(?:\/[^\s:/]+)*\/)?(sh|bash): (?:(?:line )?\d+: )?([^\s:][^:\r\n]*?): (command not found|not found|No such file or directory)\r?$/gmu;
+const NODE_MISSING_TOOL_PACKAGE =
+	/^(?:Error:\s+|[a-z0-9._-]+:\s+)?Cannot find module '(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*\/package\.json'\r?\nRequire stack:\r?\n- /mu;
+const PACKAGE_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const normExec = (w: string) => w.replace(/^(?:\.\/)+/u, "");
+
+function commandTools(command: string, depth = 0, echoed = false): { tools: Set<string>; runsScript: boolean } {
+	const tools = new Set<string>();
+	let runsScript = false;
+	const target = echoed || shellExitSpeaksForCommand(command) ? command : finalListAfterPlainSteps(command);
+	if (target === null || (!echoed && !shellExitSpeaksForCommand(target))) return { tools, runsScript };
+	for (const step of shellSteps(scanShellLike(target, true))) {
+		if (echoed && step.check === null) continue;
+		for (const idx of echoed ? [step.check] : [step.index, step.check]) {
+			const word = idx === null ? undefined : step.argv[idx];
+			if (!word) continue;
+			tools.add(normExec(word));
+			if (PACKAGE_RUNNERS.has(word.split("/").pop() ?? "")) runsScript = true;
+		}
+		const inner = depth < 1 ? segmentShellScript(step.argv) : null;
+		if (typeof inner === "string") {
+			const nested = commandTools(inner, depth + 1);
+			for (const item of nested.tools) tools.add(item);
+			runsScript ||= nested.runsScript;
+		}
+	}
+	return { tools, runsScript };
+}
+
+/** Exit 127 with the shell's own not-found line for the command, or Node missing a tool `<pkg>/package.json` + `Require stack:`. */
+export function checkStartupNotFound(
+	exitCode: number | null,
+	output: string,
+	command?: string | null,
+	echoed = false,
+): boolean {
+	if (!output) return false;
+	if (typeof exitCode === "number" && exitCode !== 0 && NODE_MISSING_TOOL_PACKAGE.test(output)) return true;
+	if (exitCode !== 127) return false;
+	const parsed = command ? commandTools(command, 0, echoed) : null;
+	let banner: Set<string> | null = null;
+	for (const [, shell, raw, reason] of output.matchAll(SHELL_NOT_FOUND)) {
+		if (!raw || (reason === "No such file or directory" && !(shell === "bash" && raw.includes("/")))) continue;
+		const tool = normExec(raw);
+		if (parsed === null || parsed.tools.has(tool)) return true;
+		if (!parsed.runsScript) continue;
+		banner ??= new Set([...output.matchAll(/^> (.+)$/gmu)].flatMap((m) => [...commandTools(m[1] ?? "").tools]));
+		if (banner.has(tool)) return true;
+	}
+	return false;
+}
+
+/** Shared bash startup-failure check for `observed-checks.ts` and `run-effects.ts`; respects echoed status and session verifiers. */
+export function bashCheckUnrunnable(tool: string, call: CallClassification, result: unknown): boolean {
+	if (tool !== ToolNames.Bash || call.verdict !== "check" || call.shell === null || call.sessionDeclared) return false;
+	const rec = result !== null && typeof result === "object" ? (result as Record<string, unknown>) : null;
+	const det =
+		rec?.details !== null && typeof rec?.details === "object" ? (rec.details as Record<string, unknown>) : null;
+	if (det?.timedOut === true || det?.aborted === true || det?.outputCapped === true) return false;
+	const raw = typeof det?.exitCode === "number" ? det.exitCode : null;
+	const echoed = raw !== null && raw !== 0 ? null : echoedCheckExit(det);
+	const output = toolResultText(rec?.content) || (typeof rec?.message === "string" ? rec.message : "");
+	return checkStartupNotFound(echoed ?? raw, output, call.shellCommand, echoed !== null);
+}
+
 /**
  * How one finished call bears on the outcomes standing before it, shared by the recorder and the task board's replay
  * (x4-1). `startedOnCurrentTree` says no other call's change landed while it ran. A refused call never reached its
@@ -497,6 +569,7 @@ export function settleCheckCall(
 	failed: boolean,
 	outcome: "ok" | "error" | "blocked" | null,
 	startedOnCurrentTree: boolean,
+	unrunnable = false,
 ): CheckCallSettlement {
 	const refused = failed && outcome !== "error" && outcome !== "ok";
 	// A bash check that shares its call with steps that may change the tree is still a mutation, and it judged the
@@ -514,7 +587,7 @@ export function settleCheckCall(
 	const settled =
 		call.verdict === "check" &&
 		(failed
-			? outcome === "error" && call.shell?.failureAttributable !== false
+			? !unrunnable && outcome === "error" && call.shell?.failureAttributable !== false
 			: outcome !== "blocked" && fresh && call.shell?.outsideCwd !== true && call.shell?.outsideLockedEnv !== true);
 	return { mutation, checkedAfterOwnMutation, fresh, settled };
 }

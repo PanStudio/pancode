@@ -314,8 +314,9 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					options.toolCallCap !== undefined &&
 					input.toolName === ToolNames.Verify &&
 					judgement?.execution === "unavailable" &&
-					// A runner that rejected its arguments runs with others, so only the entry's own startup failure locks it (L10).
-					input.toolResultDetails?.usageError !== true
+					// A runner that rejected its arguments or hit a recoverable startup failure stays retryable after setup (L10).
+					input.toolResultDetails?.usageError !== true &&
+					input.toolResultDetails?.recoverable !== true
 				) {
 					for (const id of [input.toolResultDetails?.check, input.toolArgs?.check]) {
 						if (typeof id === "string" && id.trim()) {

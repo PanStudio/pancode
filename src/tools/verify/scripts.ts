@@ -19,6 +19,7 @@ import {
 } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
+import { checkStartupNotFound } from "../../domains/safety/check-classifier.js";
 import {
 	maxOutputArg,
 	runVectorTool,
@@ -621,7 +622,7 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 		.replace(/^verify:\s*/u, "");
 	const startup =
 		result.details?.launched === false ||
-		/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+(?:not found|Permission denied)|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
+		/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+Permission denied|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
 			diagnostic,
 		) ||
 		(command[0] === "uv" &&
@@ -629,7 +630,16 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 				diagnostic,
 			)) ||
 		/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic);
-	if (!startup || result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
+	if (result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
+	if (!startup) {
+		if (!checkStartupNotFound(exitCode, diagnostic, command.join(" "))) return result;
+		// Recoverable missing-tool or missing-package startup failure: mark unresolved without latching the capped-worker lock.
+		return {
+			...result,
+			message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}`,
+			details: { ...result.details, check, recoverable: true, judgement: judgement("unavailable", "not-run") },
+		};
+	}
 	return {
 		...result,
 		message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}. ${UNAVAILABLE_RETRY_DIRECTIVE}`,
