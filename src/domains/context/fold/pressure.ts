@@ -74,7 +74,8 @@ export function evictionPressure(input: EvictionPressureInput): { threshold: num
 	if (!input.automatic || !(input.window > 0) || !(input.threshold > 0))
 		return { threshold: input.threshold, target: input.target };
 	const threshold = input.triggerFraction();
-	if (!(threshold > 0) || threshold >= input.threshold) return { threshold: input.threshold, target: input.target };
+	if (!Number.isFinite(threshold) || threshold < 0 || threshold >= input.threshold)
+		return { threshold: input.threshold, target: input.target };
 	const ratio = input.target / input.threshold;
 	const prefix = (input.prefixTokens ?? 0) / input.window;
 	if (!(prefix > 0) || prefix >= threshold) return { threshold, target: input.target * (threshold / input.threshold) };
