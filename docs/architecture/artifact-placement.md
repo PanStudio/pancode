@@ -40,7 +40,7 @@ Markdown.
 | Compiled handbook for a repository without `PANCODE.md` | `.pancode/state/compiled-handbook.md` and `compiled-handbook.json` (inputs fingerprint, the size and mtime of each file compiled from, source files, rule count), written by a background compile | Agent-to-agent |
 | Task-memory handoffs | `.pancode/handoffs/handoff-YYYY-MM-DD[-slug].md` | Agent-to-agent |
 | `PANCODE.md` proposals from `context init` | `.pancode/proposals/PANCODE-<timestamp>-<uuid>.md` with a `.json` provenance sidecar | Human transient |
-| Task worktrees | `.pancode/worktrees/<runId>/` by default; `fleet.worktrees.root` can move the working tree to tmpfs or another directory, except when fleet nodes are configured | Agent-to-agent |
+| Task worktrees | `.pancode/worktrees/<runId>/` by default; `fleet.worktrees.root` can move the working tree to tmpfs or another directory, except when fleet hosts are configured | Agent-to-agent |
 | Compete worktrees | `.pancode/worktrees/<group>/candidate-<n>/`, always under the project root | Agent-to-agent |
 | Arena matches | The arena pack's project data, `.pancode/data/arena/<matchId>/` (`match.json`, `contender-<n>.ndjson`, `contender-<n>.diff`, `vote.json`, and `vote.json.lock` only while a vote is being written) and the append-only `.pancode/data/arena/votes.jsonl`; contender worktrees are the pack's, under `.pancode/worktrees/ext-arena/`, and are removed after the match | Human transient |
 | Research worktrees | The research pack's base and per-iteration worktrees under `.pancode/worktrees/ext-research/`, removed when the iteration is graded unless `--keep` | Agent-to-agent |
@@ -180,7 +180,7 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | `update-<fingerprint>.json` | Update-check state |
 | `update-logs/` | One log per deferred update run, the newest five kept |
 | `semantic/<sha256(project id)>/<profile>/` | The semantic search index of one project and embedding profile ([service.ts](../../src/domains/semantic/service.ts)) |
-| `fleet-install-*` | Temporary directories while a fleet node installs PanCode |
+| `fleet-install-*` | Temporary directories while a fleet host installs PanCode |
 
 ## The project `.pancode/` directory
 
@@ -233,8 +233,8 @@ uses `<base>/pancode-<uid>/worktrees/<sha256(root)[:16]>/<runId>` on `/dev/shm`,
 and the project root otherwise. An absolute path uses `<path>/<sha256(root)[:16]>/<runId>`. Any
 off-disk root needs free space for twice the tracked tree plus 256 MiB. Only the working tree moves; git
 objects, the index and the branch stay with the repository on disk. A tmpfs that is missing or
-too small falls back to the project root with a notice (`auto` with no tmpfs at all falls back silently), and any configured fleet node keeps
-every task worktree under the project root, because a remote node reaches a worktree by the
+too small falls back to the project root with a notice (`auto` with no tmpfs at all falls back silently), and any configured fleet host keeps
+every task worktree under the project root, because a remote host reaches a worktree by the
 project-root path alone.
 
 ## Script run records and retention

@@ -65,7 +65,7 @@ Some former domains now live elsewhere. The component snapshot and self-edit cha
 | quota | `src/domains/quota/**` | Read-only subscription and credit readings from connected provider accounts, cached and normalized for the usage surfaces. |
 | report | `src/domains/report/**` | Reports to the maintainers: scrubbed drafts, the review plan, diagnostic bundles, the duplicate search, encrypted shares and their receipts, and the report offer watcher. Nothing is sent without the operator's review. |
 | safety | `src/domains/safety/**` | Ordered policy engine, path policy, zero-access rails, journaled decisions. |
-| scheduling | `src/domains/scheduling/**` | Budget ceilings, node cluster states, local capacity, batch capacity checks. |
+| scheduling | `src/domains/scheduling/**` | Budget ceilings, host cluster states, local capacity, batch capacity checks. |
 | semantic | `src/domains/semantic/**` | The optional semantic context index: source extraction, embedding records and their per-profile storage generations, and its application boundary in `app.ts`: the embedding service, search for the `context` tool and CLI, the extension embedding capability, and the session-scoped background refresh. No model is contacted at startup. |
 | session | `src/domains/session/**` | Append-only JSONL transcripts, tree navigation, compaction, handoff, `/view` artifact providers. |
 | share | `src/domains/share/**` | The library behind portable project and user archive export and import: context, prompts, skills, agents, playbooks, settings and extensions. |

@@ -1,8 +1,8 @@
 # Capacity Leases & Fleet Scheduling
 
-The [fleet dispatch guide](../guide/fleet-dispatch.md) explains node setup and capacity controls.
+The [fleet dispatch guide](../guide/fleet-dispatch.md) explains host setup and capacity controls.
 
-This document specifies the multi-process capacity leasing protocols, node
+This document specifies the multi-process capacity leasing protocols, host
 scheduling models, cross-process transaction locks, and failure recovery
 mechanics in the current source tree.
 
@@ -12,13 +12,13 @@ Source implementations: `src/domains/scheduling/`, [capacity-lease.ts](../../src
 
 ## 1. Capacity Model & Admission Invariants
 
-Fleet dispatch manages compute resources across local and remote execution nodes as a unified capacity pool. Dispatched workers must acquire a durable capacity lease before they are spawned. Admission checks global, node, and inference-endpoint limits independently.
+Fleet dispatch manages compute resources across local and remote execution hosts as a unified capacity pool. Dispatched workers must acquire a durable capacity lease before they are spawned. Admission checks global, host, and inference-endpoint limits independently.
 
 ```mermaid
 graph TD
     req[Dispatch Request] --> lock[Acquire Cross-Process Lock: dispatch-admission.json.lock]
     lock --> reap[Reap Expired Leases & Dead PIDs]
-    reap --> check[Check Capacity Limits: global, per-node, and per-endpoint]
+    reap --> check[Check Capacity Limits: global, per-host, and per-endpoint]
     check -->|Within Limits| grant[Grant Capacity Lease & Write State]
     check -->|Limits Exceeded| queue[Queue / Reject Request]
     grant --> unlock[Release Lock]
@@ -28,7 +28,7 @@ graph TD
 | Dimension | Identity | Limit resolution |
 | :--- | :--- | :--- |
 | Global | All dispatches using the state directory. | `fleet.concurrency: auto` resolves to `AUTO_MAX_WORKERS` (16); a numeric setting sets the exact limit. It is not host-sized, so a small orchestrator host never shrinks remote execution. |
-| Node | The local node or one configured fleet node. | For the local node, `auto` takes the smallest of three bounds: the cap of 16, the usable CPUs (which respects affinity masks such as a Slurm cpuset, and a cgroup v2 `cpu.max` quota in this process's cgroup or a parent, rounded up), and the memory bound, which is available memory minus a 2 GiB reserve divided by a 1 GiB estimate per worker. A cgroup memory limit adds a fourth bound: the headroom left by the working set (`anon` plus `shmem`, plus `kernel` where `memory.stat` reports it) minus a 512 MiB reserve, divided by the same estimate, so file pages the kernel can reclaim do not shrink it, and the host kernel, which the cgroup is not charged for, takes no reserve inside it. A local-node capacity refusal under `auto` names the binding bound and says to set `fleet.concurrency` to pin it. Memory held by PanCode's own running local workers is added back so the limit does not collapse as the fleet it admits starts. Host facts are sampled at most every 30 seconds. A numeric setting sets an exact limit. Configured remote nodes apply their own `maxWorkers` (default 2). |
+| Host | The local host or one configured fleet host. | For the local host, `auto` takes the smallest of three bounds: the cap of 16, the usable CPUs (which respects affinity masks such as a Slurm cpuset, and a cgroup v2 `cpu.max` quota in this process's cgroup or a parent, rounded up), and the memory bound, which is available memory minus a 2 GiB reserve divided by a 1 GiB estimate per worker. A cgroup memory limit adds a fourth bound: the headroom left by the working set (`anon` plus `shmem`, plus `kernel` where `memory.stat` reports it) minus a 512 MiB reserve, divided by the same estimate, so file pages the kernel can reclaim do not shrink it, and the host kernel, which the cgroup is not charged for, takes no reserve inside it. A local-host capacity refusal under `auto` names the binding bound and says to set `fleet.concurrency` to pin it. Memory held by PanCode's own running local workers is added back so the limit does not collapse as the fleet it admits starts. Host facts are sampled at most every 30 seconds. A numeric setting sets an exact limit. Configured remote hosts apply their own `maxWorkers` (default 2). |
 | Inference endpoint | A normalized scheme, host, port, and base path. | A connection's `maxConcurrentRequests` override wins, then a probe in this process, then a fresh persisted probe from an earlier process. Without those facts, a `copilot-sdk` connection defaults to sixteen slots and other local-native connections default to one; vLLM, SGLang and other non-local-native runtimes have no fallback endpoint limit. A discovered slot count still applies before that tier fallback ([endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts)). When several connections share one endpoint, the strongest source wins and, among equals, the smaller limit. |
 
 The conventional final `/v1` mount and a trailing slash normalize to the same endpoint. A `copilot-sdk` connection has no URL, so its key is `copilot-sdk://<connection id>`: the seat behind the connection is its scheduler ([endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts)). Host aliases are not collapsed because PanCode cannot prove they reach the same server. For example, `http://localhost:8080/` and `http://127.0.0.1:8080/v1` remain distinct, while two connections that use the same normalized URL share one endpoint limit.
@@ -63,7 +63,7 @@ Three things bound what a record may claim. A record older than the staleness bo
 
 All capacity state is stored in a single durable JSON file:
 
-- **Shared state directory**: when several hosts share one state directory, each lease records its host. The node `local` is a different machine on every host, so its slots count only on the host that took them, and so does a loopback endpoint used from `local`; a named fleet node, a loopback endpoint on a named node (the node's own server) and a non-loopback endpoint are the same machine from everywhere and count across hosts. Endpoint slots are keyed by the endpoint URL alone, so a named node's loopback lease also counts against `local`'s server at the same URL on every host, and against another named node's: such a server admits fewer workers than its limit allows while the other is busy, never more. Give each server its own port or URL to keep their limits apart. A lease from another host cannot be checked for a live owner, so it is kept until this host's clock is `LEASE_CLOCK_SKEW_MS` (60 seconds) past its expiry ([lease-clock.ts](../../src/domains/dispatch/lease-clock.ts)). A capacity denial that counts another host's leases or reservations names those hosts and the command that frees a dead one's, `pancode session terminate <id> --force` ([capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) `countsOnThisNode`, `countsOnThisEndpoint`).
+- **Shared state directory**: when several hosts share one state directory, each lease records its host. The host `local` is a different machine on every host, so its slots count only on the host that took them, and so does a loopback endpoint used from `local`; a named fleet host, a loopback endpoint on a named host (the host's own server) and a non-loopback endpoint are the same machine from everywhere and count across hosts. Endpoint slots are keyed by the endpoint URL alone, so a named host's loopback lease also counts against `local`'s server at the same URL on every host, and against another named host's: such a server admits fewer workers than its limit allows while the other is busy, never more. Give each server its own port or URL to keep their limits apart. A lease from another host cannot be checked for a live owner, so it is kept until this host's clock is `LEASE_CLOCK_SKEW_MS` (60 seconds) past its expiry ([lease-clock.ts](../../src/domains/dispatch/lease-clock.ts)). A capacity denial that counts another host's leases or reservations names those hosts and the command that frees a dead one's, `pancode session terminate <id> --force` ([capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) `countsOnThisHost`, `countsOnThisEndpoint`).
 - **Path**: `<stateDir>/dispatch-admission.json` (`src/domains/dispatch/capacity-lease.ts:capacityStatePath()`)
 - **Version**: `version: 2` (`CapacityStateFile`)
 - **Transaction Lock**: `<stateDir>/dispatch-admission.json.lock` (`withStateFileLockSync`). The lock records its owner's host, pid, process birth token, pid namespace and boot id. A waiter steals it only from an owner that is provably gone on this host: a record from an earlier boot, or a pid that is gone or reused. An owner in another pid namespace (an Apptainer `--pid` instance, or the host seen from inside one) is looked up by its namespace and innermost `NSpid` when that namespace is visible, and is never judged by a local pid; this needs both the holder and the waiter to write and read `pidNs`, so a record whose `pidNs` is null, written where `/proc` names no namespace, is judged by its pid. A namespace counts as visible only through a member whose `NSpid` line was read, so on a kernel without `NSpid` (before 4.1) it never is. A lock whose owner cannot be read (anything but a JSON record naming a host and a pid), or whose namespace is not visible here, is stolen after 30 seconds of file age (`STALE_LOCK_MS`). `ownerState` in `src/core/process-identity.ts` adjudicates; the other owner records in the tree still use the plain pid check. Acquisition fails after `FILE_LOCK_ACQUIRE_TIMEOUT_MS` (20 seconds), which is kept under the lease TTL so a process waiting on the lock cannot watch its own lease expire.
@@ -89,7 +89,7 @@ Each in-flight worker holds one `CapacityLease` ([capacity-lease.ts](../../src/d
 export interface CapacityLease {
   leaseId: string;              // Unique lease identifier
   assignmentId: string;         // Member holding the slot: a top-level run's root ID or a fleet member's control root (field name kept for cross-version reads)
-  nodeId: string;               // Execution node identifier ("local" or remote ID)
+  hostId: string;               // Execution host identifier ("local" or remote ID)
   endpointKey?: string;         // Canonical inference endpoint identifier
   host?: string;                // Owner host
   ownerPid: number;             // Process ID of the orchestrator/worker owner
@@ -104,7 +104,7 @@ export interface CapacityLease {
 
 A lease is keyed by the member that holds it ([bundle-capacity.ts](../../src/domains/dispatch/bundle-capacity.ts) `capacityKey`). A top-level run uses its root run ID. A fleet step uses its control root: its first attempt's run ID, which a retry that continues the step inherits, so a step and its retries hold one lease while sibling steps each hold their own ([bundle-control.ts](../../src/domains/dispatch/bundle-control.ts) `controlRootForAttempt`). Settlement, retry, merge-card and launch-failure paths release the member's lease, never the fleet root's, and a lost lease stops only the member that held it. A release frees the local slot at once, and its durable delete from `dispatch-admission.json` can land later. Until it does, the next grant's write deletes that lease, along with any lease whose failed release waits for the heartbeat's retry, so a let-go lease never fills a slot a grant needs and a member admitted again takes a fresh lease.
 
-The orchestrator process's own model requests are registered in memory against the same endpoint key, so each consumes one endpoint slot before a worker is admitted. The registered requests are a chat turn, the memory step, the vision sidecar, and prewarm requests. This foreground count is not written to `dispatch-admission.json`; process exit releases it. Durable leases and held reservation members carry `endpointKey`, and held members count their peak per wave for the endpoint just as they do for a node.
+The orchestrator process's own model requests are registered in memory against the same endpoint key, so each consumes one endpoint slot before a worker is admitted. The registered requests are a chat turn, the memory step, the vision sidecar, and prewarm requests. This foreground count is not written to `dispatch-admission.json`; process exit releases it. Durable leases and held reservation members carry `endpointKey`, and held members count their peak per wave for the endpoint just as they do for a host.
 
 Execution-plan waves also honor the endpoint bound. A plan with four available worker positions targeting one two-slot server packs at most two of them into a wave, or one when the orchestrator already holds the other slot. Reservation preflight refuses a plan whose peak cannot fit because the scheduler must reserve the whole plan atomically. The refusal names the endpoint, both slot counts, why one slot is already gone, and the moves that actually free capacity:
 
@@ -128,7 +128,7 @@ A singular dispatch acquires its lease through the capacity admission controller
 - **Foreground endpoint block.** A request is refused at once, without queuing, when its endpoint is at its limit and one of the holders is a foreground stream. The orchestrator cannot release its slot until the tool call returns, so waiting would deadlock. The error reads `dispatch: admission denied: endpoint '<host:port>' cannot open a worker slot while 1 foreground stream holds the slot (1/1 slots)`, followed by the advice to point workers at a second endpoint or raise `maxConcurrentRequests`. A dispatch the operator started reads instead `dispatch: admission denied: the main turn is using the only slot on endpoint '<host:port>'.` (or `all <n> slots`) and advises running it again when the turn finishes ([admission.ts](../../src/domains/dispatch/admission.ts)).
 - **Ordering.** Higher priority first, then plan order within one plan, then first in first out. A plan slot belongs to a member (a top-level run, or one fleet step with its retries), so a retry re-enters the queue with the slot it already holds; sibling fleet members each hold their own slot and plan member. A plan never has more members admitted than its reserved peak, so a parallel wave wider than the free capacity queues its extra members.
 - **Bounds.** The queue holds at most 256 requests; the 257th fails with `dispatch: admission queue full (256/256)`. A request whose deadline passed before it was queued reports that it never waited on capacity.
-- **Timeout message.** A timed-out request names what it waited on: the endpoint with its holders (leases, held reservations, foreground streams), or the node and global slot counts in use.
+- **Timeout message.** A timed-out request names what it waited on: the endpoint with its holders (leases, held reservations, foreground streams), or the host and global slot counts in use.
 - **Renewal runs in one transaction.** Every 10 seconds the controller renews every lease it owns in a single state-lock section with one read and one write (`renewCapacityLeasesUnsafe`). A tick that finds the previous renewal still running skips. A lease that is absent from the store is confirmed lost, because whoever removed it has already handed its slot to another worker. The controller then marks it lost, calls `onLeaseLost` with a `capacity lost` detail, and stops that run.
 - **A failed renewal refuses new dispatches.** When the transaction itself fails, for example on a lock timeout or an unreadable store, ownership is unknown rather than lost. The controller keeps the fault and refuses every newly queued local request with `dispatch: admission denied: this process could not renew its capacity leases (<reason>); new work is refused until a renewal succeeds or those runs settle`. Running workers keep going, and only a lease confirmed missing stops its run. The next tick retries, and the first success clears the fault and wakes the queue. A fault also clears once the process holds no leases. A confirmed lost lease refuses new work in the same way, with `no longer in the shared admission store`, until that run settles.
 
@@ -136,9 +136,9 @@ A singular dispatch acquires its lease through the capacity admission controller
 
 A multi-worker plan (`parallel`, `detached`, `sequential`, `pipeline`, `review`, `compete`, or `council` topology) reserves its capacity before any worker starts. [reservation-store.ts](../../src/domains/dispatch/reservation-store.ts) keeps the reservation records inside `dispatch-admission.json`, under the same lock.
 
-- A reservation holds the global, per-node, and per-endpoint peak of its widest wave. Its members are `held`, then `consumed` when a worker takes the slot as a lease, or `released`. Each fleet step consumes its own member, and so does a loop's repair node, which starts at a later attempt but still finds its member held. Cost upper bounds are recorded as advisory accounting and never deny work.
+- A reservation holds the global, per-host, and per-endpoint peak of its widest wave. Its members are `held`, then `consumed` when a worker takes the slot as a lease, or `released`. Each fleet step consumes its own member, and so does a loop's repair node, which starts at a later attempt but still finds its member held. Cost upper bounds are recorded as advisory accounting and never deny work.
 - Preflight sums the active leases, the foreground streams, and every other active reservation's outstanding members against each limit. An endpoint breach produces the `capacity exceeded` denial above, and a council names its two-member floor.
-- A retry rebinds its member to the node and endpoint it actually resolved, atomically under the lock, and fails closed with a named reason when the new route has no room.
+- A retry rebinds its member to the host and endpoint it actually resolved, atomically under the lock, and fails closed with a named reason when the new route has no room.
 - The store keeps at most 500 records. A reservation expires once `DEFAULT_RESERVATION_TTL_MS` (15 minutes) has passed and its owning process is gone. A live owner keeps a long-running plan past the TTL. A host sharing the state directory cannot probe an owner on another host, so it expires that plan only once its own clock is `LEASE_CLOCK_SKEW_MS` (60 seconds) past the expiry, and the owner pushes the expiry out to 15 minutes ahead each time it consumes a member and on every admission heartbeat while it owns the plan, whether or not a member holds a lease then, so a member that runs longer than the TTL, or a next member that waits in the writer-set queue, does not lose its place. Cleanup at dispatch startup reclaims reservations whose owner is gone without waiting for the TTL and preserves those of live sibling processes.
 - A denied or unexecuted plan is rolled back. A plan that has consumed a member is released when the scheduler finishes.
 
@@ -162,10 +162,10 @@ A server genuinely started with one slot cannot run a council, and admitting one
 
 | Constant | Value | Description | Source Reference |
 | :--- | :--- | :--- | :--- |
-| `MAX_CAPACITY_LEASES` | `1000` | Hard cap on simultaneous active capacity leases across all nodes. | [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) |
+| `MAX_CAPACITY_LEASES` | `1000` | Hard cap on simultaneous active capacity leases across all hosts. | [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) |
 | `LEASE_TTL_MS` | `30000` ms (30s) | Renewal and fallback expiry horizon when exact process identity is unavailable. A matching live process birth token keeps its lease valid beyond this timestamp. | [lease-clock.ts](../../src/domains/dispatch/lease-clock.ts) |
 | `DEFAULT_CAPACITY_DRAIN_TTL_MS` | `3600000` ms (1h) | Automatic expiration window for operator drain mode. | [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) |
-| `NODE_DEATH_FAILURE_THRESHOLD` | `2` consecutive failures | Channel failure count before a remote node is classified offline. | [cluster.ts](../../src/domains/scheduling/cluster.ts) |
+| `HOST_DEATH_FAILURE_THRESHOLD` | `2` consecutive failures | Channel failure count before a remote host is classified offline. | [cluster.ts](../../src/domains/scheduling/cluster.ts) |
 | Lease renewal interval | `10000` ms | How often the admission controller renews every lease it holds. | [admission.ts](../../src/domains/dispatch/admission.ts) |
 | `FILE_LOCK_ACQUIRE_TIMEOUT_MS` | `20000` ms | Default budget to acquire the cross-process state lock. It must stay under the lease TTL. | [state-file-lock.ts](../../src/core/state-file-lock.ts) |
 | Admission queue size | `256` requests | Pending requests the queue accepts before failing with `admission queue full`. | [admission.ts](../../src/domains/dispatch/admission.ts) |
@@ -200,14 +200,14 @@ The fleet can be drained for maintenance without terminating running jobs:
 
 ---
 
-## 5. Fleet Node Registry
+## 5. Fleet Host Registry
 
-[cluster.ts](../../src/domains/scheduling/cluster.ts) holds the node list that placement reads. Node configuration comes from `fleet.nodes` and is read fresh on every call, so a settings edit applies to the next dispatch. The implicit `local` node comes first, then configured nodes in declaration order.
+[cluster.ts](../../src/domains/scheduling/cluster.ts) holds the host list that placement reads. Host configuration comes from `fleet.hosts` and is read fresh on every call, so a settings edit applies to the next dispatch. The implicit `local` host comes first, then configured hosts in declaration order.
 
-- **State**: A node is `online` or `offline`. Nodes start online. Dispatch eligibility additionally needs a passing doctor preflight, which is durable and checked at placement.
-- **Death classification**: `NODE_DEATH_FAILURE_THRESHOLD` (2) consecutive channel failures classify a node offline. Placement then skips it and the dispatch domain reaps its in-flight runs for reroute. A later channel success restores it. Only SSH nodes accrue channel failures.
-- **Staleness**: `lastSeenAt` records the last probe or worker heartbeat for display. An idle node is never taken offline for silence.
-- **Usage**: `activeWorkers` per node is derived from durable leases, never from a process-local counter. `maxWorkers` is the sized local limit, with the input that bound it (`configured`, `cpu`, `memory`, `cgroup`, or `cap`), or the SSH node's declared `maxWorkers`.
+- **State**: A host is `online` or `offline`. Hosts start online. Dispatch eligibility additionally needs a passing doctor preflight, which is durable and checked at placement.
+- **Death classification**: `HOST_DEATH_FAILURE_THRESHOLD` (2) consecutive channel failures classify a host offline. Placement then skips it and the dispatch domain reaps its in-flight runs for reroute. A later channel success restores it. Only SSH hosts accrue channel failures.
+- **Staleness**: `lastSeenAt` records the last probe or worker heartbeat for display. An idle host is never taken offline for silence.
+- **Usage**: `activeWorkers` per host is derived from durable leases, never from a process-local counter. `maxWorkers` is the sized local limit, with the input that bound it (`configured`, `cpu`, `memory`, `cgroup`, or `cap`), or the SSH host's declared `maxWorkers`.
 
 ---
 
