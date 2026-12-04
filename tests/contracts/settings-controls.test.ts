@@ -63,10 +63,10 @@ test("invalid typed values, references, and cross-field edits leave the original
 		["chat.prewarm", "yes"],
 		["chat.replyLanguage", "not_a_tag"],
 		["context.workingSet.target", "1"],
-		["fleet.nodes", "{}"],
+		["fleet.hosts", "{}"],
 		["interface.keybindings", "{"],
 		["chat.connection", "typo"],
-		["fleet.defaultNode", "typo"],
+		["fleet.defaultHost", "typo"],
 		["chat.modelPicker.favorites", "typo/model"],
 		["fleet.profiles", '{"reviewer":{"connection":"typo"}}'],
 		["fleet.agentProfiles", '{"scout":"typo"}'],
@@ -78,14 +78,14 @@ test("invalid typed values, references, and cross-field edits leave the original
 		assert.deepEqual(settings, before, path);
 	}
 	assert.equal(
-		SETTING_CONTROLS.some((control) => control.path === "fleet.default.node"),
+		SETTING_CONTROLS.some((control) => control.path === "fleet.default.host"),
 		false,
-		"dead fleet.default.node control must not exist",
+		"dead fleet.default.host control must not exist",
 	);
-	const deadNode = validateSettings({ version: 2, fleet: { default: { node: "local" } } });
+	const deadHost = validateSettings({ version: 2, fleet: { default: { host: "local" } } });
 	assert.ok(
-		deadNode.issues.some((issue) => issue.path === "fleet.default.node"),
-		"fleet.default.node must be rejected as an unknown key",
+		deadHost.issues.some((issue) => issue.path === "fleet.default.host"),
+		"fleet.default.host must be rejected as an unknown key",
 	);
 });
 

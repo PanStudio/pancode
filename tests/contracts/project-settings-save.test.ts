@@ -254,22 +254,22 @@ test("unknown-key repair never records trust for a project settings file replace
 		const configDir = join(workspace, ".pancode");
 		mkdirSync(configDir, { recursive: true });
 		const teamFile = join(configDir, "settings.yaml");
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
 		approve(workspace);
 		const trustedHash = captureProjectSurface(workspace, "settings").contentHash;
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 
 		// Simulate an unreviewed replacement (such as git pull) before repair runs.
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    host: local\n");
 		const result = removeUnknownProjectSettingsKeys(workspace);
 		strictEqual(result.removed.length, 1);
-		strictEqual(result.removed[0]?.path, "fleet.default.node");
+		strictEqual(result.removed[0]?.path, "fleet.default.host");
 
 		const after = captureProjectSurface(workspace, "settings");
 		strictEqual(after.verdict, "changed");
 		ok(after.contentHash !== trustedHash);
 		// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
-		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    host: local\n");
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 	} finally {
 		home.restore();
