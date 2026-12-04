@@ -509,9 +509,7 @@ export interface AcpSessionResultMeta {
 }
 
 export const sessionId = Type.String({ minLength: 1, maxLength: 128 });
-export const sessionParams = { sessionId };
 export const queuedKind = Type.Union([Type.Literal("steer"), Type.Literal("follow-up")]);
-export const AcpSessionParams = Type.Object(sessionParams, closed);
 
 export const AcpEmptyResult = Type.Object({}, closed);
 export type AcpEmptyResult = Static<typeof AcpEmptyResult>;

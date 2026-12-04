@@ -12,7 +12,7 @@ import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES } from "./types.js"
 export const ACP_MAX_SESSION_ID_BYTES = 128;
 export const ACP_MAX_LABEL_BYTES = 256;
 
-export type SessionListFields = {
+type SessionListFields = {
 	name?: string;
 	createdAt: string;
 	endedAt: string | null;

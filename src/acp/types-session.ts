@@ -17,14 +17,13 @@ import {
 	closed,
 	queuedKind,
 	sessionId,
-	sessionParams,
 } from "./types.js";
 
 /**
  * `_meta["pancode/session"]` on each `session/list` row: the ledger facts a
  * history view shows that the stable `SessionInfo` has no field for.
  */
-export const AcpSessionListMeta = Type.Object(
+const AcpSessionListMeta = Type.Object(
 	{
 		createdAt: Type.String({ maxLength: 64 }),
 		endedAt: Type.Union([Type.String({ maxLength: 64 }), Type.Null()]),
@@ -78,14 +77,6 @@ export const AcpSessionList = Type.Object(
 );
 export type AcpSessionList = Static<typeof AcpSessionList>;
 
-export const AcpSteerParams = Type.Object(
-	{
-		...sessionParams,
-		text: Type.String(),
-		mode: Type.Optional(Type.Union([Type.Literal("next-slot"), Type.Literal("end-of-turn")])),
-	},
-	closed,
-);
 export const AcpSteerResult = Type.Object(
 	{ accepted: Type.Boolean(), queue: queuedKind, refusal: Type.Optional(Type.String()) },
 	closed,
@@ -107,26 +98,6 @@ export const AcpQueueResult = Type.Object(
 export type AcpQueueResult = Static<typeof AcpQueueResult>;
 export const AcpQueueClearResult = Type.Object({ restored: Type.Array(Type.String()) }, closed);
 export type AcpQueueClearResult = Static<typeof AcpQueueClearResult>;
-export const AcpQueueEditParams = Type.Union([
-	Type.Object(
-		{
-			...sessionParams,
-			id: Type.String(),
-			op: Type.Union([Type.Literal("remove"), Type.Literal("restore"), Type.Literal("send_now")]),
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			...sessionParams,
-			id: Type.String(),
-			op: Type.Literal("move"),
-			delta: Type.Union([Type.Literal(-1), Type.Literal(1)]),
-		},
-		closed,
-	),
-	Type.Object({ ...sessionParams, id: Type.String(), op: Type.Literal("set_kind"), kind: queuedKind }, closed),
-]);
 export const AcpQueueEditResult = Type.Object(
 	{
 		applied: Type.Boolean(),
@@ -139,11 +110,6 @@ export const AcpQueueEditResult = Type.Object(
 	closed,
 );
 export type AcpQueueEditResult = Static<typeof AcpQueueEditResult>;
-export const AcpQueueChangedParams = Type.Object({ ...sessionParams, entries: Type.Array(AcpQueueEntry) }, closed);
-export const AcpShellParams = Type.Object(
-	{ ...sessionParams, command: Type.String(), excludeFromContext: Type.Optional(Type.Boolean()) },
-	closed,
-);
 export const AcpShellResult = Type.Object(
 	{
 		turnId: Type.String(),
@@ -159,20 +125,12 @@ export const AcpShellResult = Type.Object(
 	closed,
 );
 export type AcpShellResult = Static<typeof AcpShellResult>;
-export const AcpInterruptParams = Type.Object({ ...sessionParams, reason: Type.Optional(Type.String()) }, closed);
 export const AcpInterruptResult = Type.Object(
 	{ cancelled: Type.Boolean(), refusal: Type.Optional(Type.String()) },
 	closed,
 );
 export type AcpInterruptResult = Static<typeof AcpInterruptResult>;
-export const AcpLabelParams = Type.Object({ ...sessionParams, label: Type.String() }, closed);
 
-export const AcpHandoffPrepareParams = Type.Object({ ...sessionParams, goal: Type.String() }, closed);
-export const AcpHandoffCommitParams = Type.Object(
-	{ ...sessionParams, handoffId: Type.String(), document: Type.String() },
-	closed,
-);
-export const AcpHandoffCancelParams = Type.Object({ ...sessionParams, handoffId: Type.String() }, closed);
 interface AcpHandoffRefusal {
 	status: "refused";
 	level: "warn" | "error";
@@ -190,24 +148,11 @@ export type AcpHandoffPrepareResult = AcpHandoffPrepared | AcpHandoffRefusal;
 export interface AcpHandoffCancelResult {
 	cancelled: boolean;
 }
-export const AcpDecisionSupersedeParams = Type.Object(
-	{ ...sessionParams, interviewId: Type.String(), key: Type.String(), correction: Type.Optional(Type.String()) },
-	closed,
-);
 export interface AcpDecisionSupersedeResult {
 	status: string;
 	correctionTurn?: string;
 	reason?: string;
 }
-export const AcpMemoryProposeParams = Type.Object(
-	{
-		...sessionParams,
-		entryId: Type.String(),
-		scope: Type.Union([Type.Literal("repo"), Type.Literal("global")]),
-		acknowledgeGlobal: Type.Optional(Type.Boolean()),
-	},
-	closed,
-);
 export interface AcpMemoryProposeResult {
 	status: "needs_acknowledgement" | "proposed" | "existing" | "refused";
 	reason?: string;
