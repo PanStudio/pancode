@@ -42,7 +42,10 @@ type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false
  * null. Only a `limitation` call whose result was not an error counts, the
  * same rule the finish contract applies to limitation receipts.
  */
-function succeededLimitationArgs(entries: ReadonlyArray<unknown>): Array<Record<string, unknown>> {
+function succeededLimitationArgs(
+	entries: ReadonlyArray<unknown>,
+	accept?: (args: Record<string, unknown>) => boolean,
+): Array<Record<string, unknown>> {
 	const calls = new Map<string, Record<string, unknown>>();
 	const succeeded: Array<Record<string, unknown>> = [];
 	for (const entry of entries) {
@@ -52,7 +55,9 @@ function succeededLimitationArgs(entries: ReadonlyArray<unknown>): Array<Record<
 		if (toolCallId === null) continue;
 		if (entry.role === "tool_call") {
 			if (payload.name !== ToolNames.Limitation) continue;
-			calls.set(toolCallId, isRecord(payload.args) ? payload.args : {});
+			const args = isRecord(payload.args) ? payload.args : {};
+			if (accept !== undefined && !accept(args)) continue;
+			calls.set(toolCallId, args);
 			continue;
 		}
 		if (entry.role !== "tool_result" || payload.isError === true) continue;
@@ -68,8 +73,10 @@ export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): Wr
 	const scopes: string[] = [];
 	const paths: string[] = [];
 	let found = false;
-	for (const args of succeededLimitationArgs(entries)) {
-		if (typeof args.reason !== "string" || args.reason.trim() !== WRITE_ROOT_LIMITATION_REASON) continue;
+	for (const args of succeededLimitationArgs(
+		entries,
+		(candidate) => typeof candidate.reason === "string" && candidate.reason.trim() === WRITE_ROOT_LIMITATION_REASON,
+	)) {
 		found = true;
 		const scope = typeof args.scope === "string" ? args.scope.trim() : "";
 		if (scope.length > 0 && !scopes.includes(scope)) scopes.push(scope);
