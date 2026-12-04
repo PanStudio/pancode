@@ -47,7 +47,7 @@ type ValidationRuntimeKind = "local" | "slurm" | "mpi" | "other";
 
 const RUNTIME_KINDS: ReadonlyArray<ValidationRuntimeKind> = ["local", "slurm", "mpi", "other"];
 
-export interface ValidationContractRuntime {
+interface ValidationContractRuntime {
 	kind: ValidationRuntimeKind;
 	nodes?: number;
 	ranks?: number;
@@ -61,7 +61,7 @@ interface ValidationNumericalTolerances {
 	ulp?: number;
 }
 
-export interface ValidationContractArtifact {
+interface ValidationContractArtifact {
 	path: string;
 	format?: string;
 	expected_dimensions?: Record<string, number>;
@@ -80,7 +80,7 @@ export interface ValidationContract {
 	notes?: string;
 }
 
-export type ValidationContractLoadResult =
+type ValidationContractLoadResult =
 	/** A YAML contract parsed under the version-1 schema. */
 	| { ok: true; contract: ValidationContract; path: string }
 	/** No contract file at the workspace root. */

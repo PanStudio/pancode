@@ -25,7 +25,7 @@ import { describeValidationContract, loadValidationContract } from "./validation
 export type Rigor = "normal" | "high";
 
 /** Why rigor settled where it did, so a caller can print the reason. */
-export type RigorSource =
+type RigorSource =
 	| "override"
 	| "contained-yolo"
 	| "validation-contract"
@@ -35,7 +35,7 @@ export type RigorSource =
 	| "markdown-advisory"
 	| "none";
 
-export interface RigorResolution {
+interface RigorResolution {
 	rigor: Rigor;
 	source: RigorSource;
 	/** Present when a contract was found but could not raise rigor: the parse fault or the Markdown advisory note. */

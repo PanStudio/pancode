@@ -5,7 +5,7 @@ import path from "node:path";
 import { canonicalizeExistingPath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 
-export type PathPolicyKind = "zeroAccessPaths" | "readOnlyPaths" | "noWritePaths" | "noDeletePaths";
+type PathPolicyKind = "zeroAccessPaths" | "readOnlyPaths" | "noWritePaths" | "noDeletePaths";
 export type PathPolicyOperation = "read" | "write" | "delete";
 
 export interface PathPolicyInput {
@@ -15,7 +15,7 @@ export interface PathPolicyInput {
 	noDeletePaths?: ReadonlyArray<string>;
 }
 
-export interface PathPolicyEntry {
+interface PathPolicyEntry {
 	kind: PathPolicyKind;
 	path: string;
 	source: string;
