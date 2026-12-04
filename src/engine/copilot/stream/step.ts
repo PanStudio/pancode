@@ -161,6 +161,8 @@ export class Step {
 	readonly callIds = new Set<string>();
 	/** The canonical SDK `assistant.message` `messageId` last settled in this step, when reported. */
 	lastMessageId: string | undefined = undefined;
+	/** Provider-native `reasoningBlocks` observed on root `assistant.message` events in this step. */
+	readonly reasoningBlocks: unknown[] = [];
 	/** Set when a usage report that cannot be placed arrived during this step: its own counts are then uncertain. */
 	private usageUncertain = false;
 	/** Whether the tool-requesting call's own usage arrived before the step settled. */
@@ -452,6 +454,7 @@ export class Step {
 				this.answered = true;
 				if (typeof event.data.messageId === "string" && event.data.messageId.length > 0)
 					this.lastMessageId = event.data.messageId;
+				if (event.data.reasoningBlocks !== undefined) this.reasoningBlocks.push(event.data.reasoningBlocks);
 				if (typeof event.data.apiCallId === "string") this.callIds.add(event.data.apiCallId);
 				const streamed = this.textSeen.length > 0;
 				this.narration(event.data.reasoningBlocks);

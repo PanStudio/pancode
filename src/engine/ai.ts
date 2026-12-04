@@ -401,25 +401,14 @@ export async function settleEngineTerminalTurn(
 	for (const hook of terminalTurnSettlers) await hook(sessionId, toolResults);
 }
 
-type EngineConversationCommitter = (
-	sessionId: string | undefined,
-	usage: object | undefined,
-	committed: boolean,
-) => void;
-
-const conversationCommitters = new Set<EngineConversationCommitter>();
-
-/** Engine APIs that hold provisional conversations (leaf-fork clones) publish only after canonical ledger `onAppend`. */
-export function registerEngineConversationCommit(hook: EngineConversationCommitter): void {
+const conversationCommitters = new Set<(id: string | undefined, usage: object | undefined, ok: boolean) => void>();
+export function registerEngineConversationCommit(
+	hook: (id: string | undefined, usage: object | undefined, ok: boolean) => void,
+): void {
 	conversationCommitters.add(hook);
 }
-
-export function commitEngineConversation(
-	sessionId: string | undefined,
-	usage: object | undefined,
-	committed: boolean,
-): void {
-	for (const hook of conversationCommitters) hook(sessionId, usage, committed);
+export function commitEngineConversation(id: string | undefined, usage: object | undefined, ok: boolean): void {
+	for (const hook of conversationCommitters) hook(id, usage, ok);
 }
 
 export function isEngineContextOverflow(errorMessage: string): boolean {

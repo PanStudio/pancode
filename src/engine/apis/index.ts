@@ -50,9 +50,7 @@ export function registerPancodeApiProviders(): void {
 	registerEngineTerminalTurnSettler((sessionId, toolResults) =>
 		settleCopilotTerminalTurn(sessionId ?? "default", toolResults),
 	);
-	registerEngineConversationCommit((sessionId, usage, committed) =>
-		commitCopilotLeafClone(sessionId ?? "default", usage, committed),
-	);
+	registerEngineConversationCommit((id, usage, ok) => commitCopilotLeafClone(id ?? "default", usage, ok));
 	// A deleted PanCode session takes its resumable Copilot conversation with it (bt-10).
 	onSessionDeleted(forgetCopilotConversation);
 }

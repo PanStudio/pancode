@@ -504,20 +504,21 @@ export function createAgentEventHandler(
 						}
 					: null;
 			const correlationId = handle.requestCorrelationId(enrichedEvent.message);
-			let assistantCommitted = false;
+			let committed = false;
 			let persistedId: string | undefined;
 			try {
 				persistedId = persistence.appendAssistantTurn(enrichedEvent.message, timing, correlationId, undefined, () => {
-					assistantCommitted = true;
+					committed = true;
 				});
 			} finally {
 				if (isAssistant) {
-					const settledOk =
-						assistantCommitted &&
+					const m = enrichedEvent.message as { stopReason?: unknown; usage?: object };
+					const ok =
+						committed &&
 						scope.currentRun() &&
-						(enrichedEvent.message as { stopReason?: unknown }).stopReason === "stop" &&
-						terminalFailureFromAssistantMessage(enrichedEvent.message) === null;
-					commitEngineConversation(deps.sessionId?.(), (enrichedEvent.message as { usage?: object }).usage, settledOk);
+						m.stopReason === "stop" &&
+						!terminalFailureFromAssistantMessage(enrichedEvent.message);
+					commitEngineConversation(deps.sessionId?.(), m.usage, ok);
 				}
 			}
 			await deps.continuity?.response(persistedId, correlationId);

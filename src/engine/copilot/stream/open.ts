@@ -135,26 +135,25 @@ export async function openConversationHeld(input: {
 	reasoningEffort: string | undefined;
 	contextTier: ContextTier;
 	/** An earlier process's conversation (or a provisional leaf-fork clone) to continue instead of creating one. */
-	resume?: Pick<CopilotConversationRecord, "sessionId" | "synced" | "policies" | "lastAssistantMessageId">;
+	resume?: Pick<
+		CopilotConversationRecord,
+		"sessionId" | "synced" | "policies" | "lastAssistantMessageId" | "reasoningDigest"
+	>;
 	/** Explicit opt-out for provisional clones so the runtime never fabricates a recovered transcript. */
 	allowTranscriptRecovery?: boolean;
-	/** Account scope required on the actual opening account before resuming a leaf-fork clone. */
+	/** Account scope required on the actual opening client before resuming a leaf-fork clone. */
 	expectedAccountScope?: string;
 }): Promise<Conversation> {
 	// The signed-in account is the authorization; a missing login fails here with `copilot login` named.
-	const account = await copilotAccount();
 	const client = await copilotClient();
-	let accountScope = copilotAccountScope(account);
-	if (input.expectedAccountScope !== undefined) {
-		const auth = await client.getAuthStatus();
-		accountScope =
-			auth.isAuthenticated && auth.login
-				? copilotAccountScope({ login: auth.login, host: auth.host ?? "https://github.com" })
-				: "";
-		if (accountScope !== input.expectedAccountScope) {
-			throw new Error("Copilot account changed before resuming leaf-fork clone");
-		}
-	}
+	const auth = input.expectedAccountScope === undefined ? null : await client.getAuthStatus();
+	const accountScope = auth
+		? auth.isAuthenticated && auth.login
+			? copilotAccountScope({ login: auth.login, host: auth.host ?? "https://github.com" })
+			: ""
+		: copilotAccountScope(await copilotAccount());
+	if (input.expectedAccountScope !== undefined && accountScope !== input.expectedAccountScope)
+		throw new Error("Copilot account changed before resuming leaf-fork clone");
 	let conversation: Conversation | null = null;
 	const sessionId = input.resume?.sessionId ?? randomUUID();
 	const config = copilotSessionConfig(
@@ -194,6 +193,7 @@ export async function openConversationHeld(input: {
 	if (input.resume) {
 		opened.synced = [...input.resume.synced];
 		opened.lastAssistantMessageId = input.resume.lastAssistantMessageId;
+		opened.reasoningDigest = input.resume.reasoningDigest ?? "";
 		for (const id of input.resume.policies) opened.policiesSent.add(id);
 	}
 	await settleMetrics(opened, false);

@@ -73,6 +73,7 @@ import {
 	blobAttachments,
 	type CoreMessage,
 	fingerprint,
+	foldReasoningDigest,
 	hash,
 	imagesOf,
 	operatorTextOf,
@@ -94,16 +95,7 @@ function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): Promis
 	return new Promise<T>((resolve, reject) => {
 		const onAbort = () => reject(new CopilotOpenCanceled());
 		signal.addEventListener("abort", onAbort, { once: true });
-		work.then(
-			(value) => {
-				signal.removeEventListener("abort", onAbort);
-				resolve(value);
-			},
-			(error: unknown) => {
-				signal.removeEventListener("abort", onAbort);
-				reject(error);
-			},
-		);
+		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
 	});
 }
 
@@ -116,38 +108,49 @@ async function openLeafForkClone(
 	isFinished: () => boolean,
 	request: (payload: Record<string, unknown>) => Promise<boolean>,
 ): Promise<Conversation | "aborted" | null> {
-	const { record, entries, provenToolHostNotes, stillImmutable } = forkSource;
-	if (isFinished() || signal?.aborted) return "aborted";
-	if (!stillImmutable()) return null;
-	const cloneId = randomUUID();
-	const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, cloneId, {
-		entries,
-		lastAssistantMessageId: record.lastAssistantMessageId,
-		systemHash,
-		model: base.model.id,
-		reasoningEffort: base.reasoningEffort,
-		contextTier: base.contextTier,
-		provenToolHostNotes,
-		stillImmutable,
-	});
-	const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
-		if (error instanceof CopilotOpenCanceled)
-			void cloneWork.then((r) => (r.ok ? removeCopilotSessionRecords(cloneId).catch(() => {}) : undefined));
-		throw error;
-	});
-	if (!cloned.ok) return null;
+	const { record, entries, provenToolHostNotes, stillImmutable, releasePin } = forkSource;
+	let pinOwned = true;
+	let cloneId: string | null = null;
 	let handoff = false;
 	try {
-		const admitted = await raceAbort(request({ request: "resumeSession", sessionId: cloneId, ...session }), signal);
+		if (isFinished() || signal?.aborted) return "aborted";
+		if (!stillImmutable()) return null;
+		cloneId = randomUUID();
+		const targetId = cloneId;
+		const cloneWork = cloneCopilotSessionEventsForKeepalive(record.sessionId, targetId, {
+			entries,
+			lastAssistantMessageId: record.lastAssistantMessageId,
+			reasoningDigest: record.reasoningDigest,
+			systemHash,
+			model: base.model.id,
+			reasoningEffort: base.reasoningEffort,
+			contextTier: base.contextTier,
+			provenToolHostNotes,
+			stillImmutable,
+		});
+		const cloned = await raceAbort(cloneWork, signal).catch((error: unknown) => {
+			if (error instanceof CopilotOpenCanceled) {
+				// Keep the source pin live until the in-flight clone read/write and its late cleanup both finish.
+				pinOwned = false;
+				cloneId = null;
+				void cloneWork
+					.then((r) => (r.ok ? removeCopilotSessionRecords(targetId).catch(() => {}) : undefined))
+					.finally(releasePin);
+			}
+			throw error;
+		});
+		if (!cloned.ok) return null;
+		const admitted = await raceAbort(request({ request: "resumeSession", sessionId: targetId, ...session }), signal);
 		if (isFinished() || !admitted) return "aborted";
 		const opened = await openConversation(
 			{
 				...base,
 				resume: {
-					sessionId: cloneId,
+					sessionId: targetId,
 					synced: [...record.synced],
 					policies: [],
 					lastAssistantMessageId: record.lastAssistantMessageId,
+					reasoningDigest: record.reasoningDigest,
 				},
 				allowTranscriptRecovery: false,
 				expectedAccountScope: record.accountScope,
@@ -158,11 +161,13 @@ async function openLeafForkClone(
 			return null;
 		});
 		if (!opened) return null;
-		opened.provisional = { sourceSessionId: record.sessionId, releasePin: forkSource.releasePin };
+		opened.provisional = { releasePin };
+		pinOwned = false;
 		handoff = true;
 		return opened;
 	} finally {
-		if (!handoff) await removeCopilotSessionRecords(cloneId).catch(() => {});
+		if (!handoff && cloneId !== null) await removeCopilotSessionRecords(cloneId).catch(() => {});
+		if (pinOwned) releasePin();
 	}
 }
 
@@ -170,21 +175,14 @@ async function openLeafForkClone(
 export function commitCopilotLeafClone(sessionId: string, usage: object | undefined, committed: boolean): void {
 	if (!usage) return;
 	const active = conversations.find(
-		(open) =>
-			open.key === sessionId &&
-			!open.busy &&
-			!open.disposed &&
-			open.state === "idle" &&
-			open.provisional?.pendingUsage === usage,
+		(o) => o.key === sessionId && !o.busy && !o.disposed && o.state === "idle" && o.provisional?.pendingUsage === usage,
 	);
 	if (!active?.provisional) return;
 	delete active.provisional.pendingUsage;
 	if (committed && persist(active)) {
 		active.provisional.releasePin();
 		active.provisional = undefined;
-		return;
-	}
-	remove(active, "Provisional leaf-fork clone did not commit canonically; disposing so the next turn reseeds");
+	} else remove(active, "Provisional leaf-fork clone did not commit canonically; disposing so the next turn reseeds");
 }
 
 /** JSON-RPC 2.0 InvalidParams (-32602): the runtime rejected request params before admitting the send. */
@@ -494,6 +492,8 @@ async function runStep(
 					persistedByKey.set(key, opened);
 				}
 			} else if (forkSource) {
+				// Sole pin ownership moves synchronously into openLeafForkClone before any await.
+				releaseForkPin = undefined;
 				const cloned = await openLeafForkClone(
 					forkSource,
 					base,
@@ -505,14 +505,9 @@ async function runStep(
 				);
 				if (cloned === "aborted") return;
 				if (cloned) {
-					// Pin ownership moved synchronously onto `cloned.provisional.releasePin`; never release here.
-					releaseForkPin = undefined;
 					opened = cloned;
 					continued = true;
 					origin = "resumed";
-				} else {
-					releaseForkPin?.();
-					releaseForkPin = undefined;
 				}
 			}
 			if (!opened && !(await request({ request: "createSession", ...session }))) return;
@@ -574,6 +569,10 @@ async function runStep(
 				active.state = stop === "toolUse" ? "awaiting-tools" : "idle";
 				active.pendingToolCallIds = toolCallIds;
 				if (step.lastMessageId !== undefined) active.lastAssistantMessageId = step.lastMessageId;
+				for (const rb of step.reasoningBlocks) {
+					const next = foldReasoningDigest(active.reasoningDigest, rb);
+					if (next !== null) active.reasoningDigest = next;
+				}
 				// Only an idle conversation can be continued elsewhere; one waiting on tool results ends with its process.
 				// A provisional leaf-fork child waits for the canonical ledger writer's `onAppend` before persisting.
 				if (stop === "stop") {

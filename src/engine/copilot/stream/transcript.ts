@@ -16,6 +16,7 @@ import type {
 	ToolCall,
 } from "@earendil-works/pi-ai";
 import type { ToolResultObject } from "@github/copilot-sdk";
+import { canonicalJsonStrict } from "../../../core/canonical-json.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { isNarrationSummary } from "../../../core/narration-summary.js";
 import { TOOL_RESULT_NOTES_SEPARATOR } from "../../../core/reminder-framing.js";
@@ -24,42 +25,33 @@ export function hash(text: string): string {
 	return sha256Hex(text).slice(0, 16);
 }
 
-/** Deterministic recursive key-sorted JSON for exact tool-argument comparison; null on non-JSON values. */
-function canonicalJson(v: unknown): string | null {
-	if (v === null) return "null";
-	if (typeof v === "boolean" || typeof v === "string") return JSON.stringify(v);
-	if (typeof v === "number") return Number.isFinite(v) ? JSON.stringify(v) : null;
-	if (typeof v !== "object") return null;
-	if (Array.isArray(v)) {
-		const items = v.map(canonicalJson);
-		return items.includes(null) ? null : `[${items.join(",")}]`;
-	}
-	const proto = Object.getPrototypeOf(v);
-	if (proto !== Object.prototype && proto !== null) return null;
-	const entries: string[] = [];
-	for (const k of Object.keys(v as Record<string, unknown>).sort()) {
-		const val = (v as Record<string, unknown>)[k];
-		if (val === undefined) continue;
-		const enc = canonicalJson(val);
-		if (enc === null) return null;
-		entries.push(`${JSON.stringify(k)}:${enc}`);
-	}
-	return `{${entries.join(",")}}`;
+export const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+function isPlainJson(v: unknown): boolean {
+	if (v === null || typeof v === "boolean" || typeof v === "string") return true;
+	if (typeof v === "number") return Number.isFinite(v);
+	if (typeof v !== "object") return false;
+	if (Array.isArray(v)) return v.every((x) => x !== undefined && isPlainJson(x));
+	const p = Object.getPrototypeOf(v);
+	return (p === Object.prototype || p === null) && Object.values(v).every((x) => x === undefined || isPlainJson(x));
 }
 
-/** Plain-object tool arguments serialized canonically; undefined becomes `{}`; any other value is rejected. */
 export const canonicalToolArgs = (v: unknown): string | null =>
-	v === undefined ? "{}" : v !== null && typeof v === "object" && !Array.isArray(v) ? canonicalJson(v) : null;
+	v === undefined
+		? "{}"
+		: v !== null && typeof v === "object" && !Array.isArray(v) && isPlainJson(v)
+			? canonicalJsonStrict(v)
+			: null;
 
-/** Subtract only a literal suffix proven by `details.hostNotes` (`core/reminder-framing.ts:58-64`). */
-export function stripProvenHostNotes(text: string, notes: ReadonlyArray<string> | undefined): string {
-	if (!notes?.length) return text;
-	const suffix = `${TOOL_RESULT_NOTES_SEPARATOR}${notes.join("\n")}`;
-	return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
-}
+export const stripProvenHostNotes = (text: string, notes?: ReadonlyArray<string>): string => {
+	const suffix = notes?.length ? `${TOOL_RESULT_NOTES_SEPARATOR}${notes.join("\n")}` : "";
+	return suffix && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+};
 
-/** Collision-free canonical digest for one leaf-fork transcript entry tuple. */
 export const leafDigest = (tuple: readonly unknown[]): string => sha256Hex(JSON.stringify(tuple));
+
+export const foldReasoningDigest = (prev: string, value: unknown): string | null =>
+	isPlainJson(value) ? sha256Hex(`${prev}\n${canonicalJsonStrict(value)}`) : null;
 
 const REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
 const MIDDLEWARE_NOTE = /(?:^|\n)\[middleware:[a-z-]+\][^\n]*/gu;

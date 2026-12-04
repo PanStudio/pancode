@@ -78,7 +78,9 @@ import {
 	readCopilotConversationRecord,
 	removeCopilotSessionRecords,
 	removeCopilotSessionRecordsSync,
+	writeCopilotConversationRecord,
 } from "../../src/engine/copilot/session-fs.js";
+import { sweepPersistedConversations } from "../../src/engine/copilot/stream/pool.js";
 import { disposeCopilotConversations } from "../../src/engine/copilot/stream.js";
 import { getEngineEnvApiKey } from "../../src/engine/env-api-keys.js";
 import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
@@ -91,7 +93,6 @@ import type { MemoryRouteText } from "../../src/lib/secrets/memory-route.js";
 import { type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { assessToolCallFlood } from "../../src/session-control/repetition-detector.js";
 import { runOutOfTurnRound } from "../../src/session-control/side-question.js";
-import { createTurnPersistence } from "../../src/session-control/turn-persistence.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
@@ -2295,244 +2296,179 @@ test("same-session branch navigation keeps settled idle Copilot conversations wh
 
 test("settled tool-using leaf fork clones an exact snapshot, rejects changed content, and cleans up on failure", async () => {
 	const parentHandle = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
-	const now = new Date().toISOString();
-	const routeMeta = { api: "copilot-sdk", provider: "copilot-sdk", model: "fake-model" };
-	parentHandle.writer.append({ id: "t1", parentId: null, at: now, kind: "user", payload: { text: "please use tool" } });
-	parentHandle.writer.append({
-		id: "t2",
-		parentId: "t1",
-		at: now,
-		kind: "assistant",
-		payload: {
-			text: "",
-			content: [{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "notes.txt" } }],
-			stopReason: "toolUse",
-			...routeMeta,
-		},
-	});
-	parentHandle.writer.append({
-		id: "t3",
-		parentId: "t2",
-		at: now,
-		kind: "tool_call",
-		payload: { toolCallId: "call_1", name: "read", args: { path: "notes.txt" } },
-	});
-	parentHandle.writer.append({
-		id: "t4",
-		parentId: "t3",
-		at: now,
-		kind: "tool_result",
-		payload: {
-			toolCallId: "call_1",
-			toolName: "read",
-			result: { content: [{ type: "text", text: "file body" }] },
-			isError: false,
-		},
-	});
-	parentHandle.writer.append({
-		id: "t5",
-		parentId: "t4",
-		at: now,
-		kind: "assistant",
-		payload: {
-			text: "tool said file body",
-			content: [{ type: "text", text: "tool said file body" }],
-			stopReason: "stop",
-			...routeMeta,
-		},
-	});
-	parentHandle.writer.append({ id: "t6", parentId: "t5", at: now, kind: "user", payload: { text: "parent two" } });
-	parentHandle.writer.append({
-		id: "t7",
-		parentId: "t6",
-		at: now,
-		kind: "assistant",
-		payload: { text: "hello", content: [{ type: "text", text: "hello" }], stopReason: "stop", ...routeMeta },
-	});
+	const at = new Date().toISOString();
+	const route = { api: "copilot-sdk", provider: "copilot-sdk", model: "fake-model" };
+	const args = { path: "notes.txt" };
+	const sys = "You are PanCode.";
+	const toolBlk = { type: "toolCall", id: "call_1", name: "read", arguments: args };
+	const rows = [
+		["t1", null, "user", { text: "please use tool" }],
+		["t2", "t1", "assistant", { text: "", content: [toolBlk], stopReason: "toolUse", ...route }],
+		["t3", "t2", "tool_call", { toolCallId: "call_1", name: "read", args }],
+		[
+			"t4",
+			"t3",
+			"tool_result",
+			{
+				toolCallId: "call_1",
+				toolName: "read",
+				result: { content: [{ type: "text", text: "file body" }] },
+				isError: false,
+			},
+		],
+		[
+			"t5",
+			"t4",
+			"assistant",
+			{
+				text: "tool said file body",
+				content: [{ type: "text", text: "tool said file body" }],
+				stopReason: "stop",
+				...route,
+			},
+		],
+	] as const;
+	for (const [id, parentId, kind, payload] of rows) parentHandle.writer.append({ id, parentId, at, kind, payload });
 	await parentHandle.writer.close();
 	const parentKey = parentHandle.meta.id;
-	const makeForkChild = async (parentTurnId: string) => {
+	const makeChild = async () => {
 		const h = createSession({ cwd: process.cwd(), model: "fake-model", connection: "copilot" });
 		await h.writer.close();
-		const metaPath = sessionPaths(h.meta).meta;
+		const mp = sessionPaths(h.meta).meta;
 		writeFileSync(
-			metaPath,
-			JSON.stringify({ ...JSON.parse(readFileSync(metaPath, "utf8")), parentSessionId: parentKey, parentTurnId }),
+			mp,
+			JSON.stringify({ ...JSON.parse(readFileSync(mp, "utf8")), parentSessionId: parentKey, parentTurnId: "t5" }),
 		);
 		return h.meta.id;
 	};
-	const [childKey, badAsstKey, badToolKey, failKey] = await Promise.all([
-		makeForkChild("t7"),
-		makeForkChild("t7"),
-		makeForkChild("t7"),
-		makeForkChild("t7"),
-	]);
-
-	const askTool = user("please use tool");
-	const t1Call = await step({ tools: [readTool], messages: [askTool] }, parentKey);
-	const t1Result = toolResult("call_1", "file body");
-	const t1Done = await step({ tools: [readTool], messages: [askTool, t1Call, t1Result] }, parentKey);
-	const parentPrefix = [askTool, t1Call, t1Result, t1Done, user("parent two")];
-	const t2Done = await step({ tools: [readTool], messages: parentPrefix }, parentKey);
+	const [childKey, rejKey, failKey] = await Promise.all([makeChild(), makeChild(), makeChild()]);
+	const ask = user("please use tool");
+	const call1 = await step({ systemPrompt: sys, tools: [readTool], messages: [ask] }, parentKey);
+	const res1 = toolResult("call_1", "file body");
+	const done1 = await step({ systemPrompt: sys, tools: [readTool], messages: [ask, call1, res1] }, parentKey);
+	const prefix = [ask, call1, res1, done1];
 	const parentSdk = fake().sessions.at(-1);
 	ok(parentSdk);
 	disposeCopilotConversations(parentKey);
 	ok(await eventually(() => fake().disconnected.includes(parentSdk.sessionId), 60_000));
 
 	const sessionsRoot = join(resolvePancodeDirs().cache, "copilot-sdk", "sessions");
-	const parentEventsPath = join(sessionsRoot, parentSdk.sessionId, "events.jsonl");
+	const sid = parentSdk.sessionId;
+	const parentEventsPath = join(sessionsRoot, sid, "events.jsonl");
 	const parentCurrentPath = sessionPaths(parentHandle.meta).current;
 	const parentCurrentBefore = readFileSync(parentCurrentPath, "utf8");
-	const buildToolLog = (asstText: string, toolText: string) =>
+	const ev = (type: string, data: Record<string, unknown>) => JSON.stringify({ type, data });
+	const req = { toolCallId: "call_1", name: "read", arguments: args, type: "function" };
+	const sysData = {
+		role: "system",
+		content: "You are \n\nPanCode.",
+		contentBlocks: [{ content: "You are " }, { content: "PanCode." }],
+	};
+	const extData = { requestId: "req-1", sessionId: sid, toolCallId: "call_1", toolName: "read", arguments: args };
+	const buildLog = (o: { asst?: string; tool?: string; tc?: string; rb?: unknown } = {}) =>
 		`${[
-			{ type: "session.start", data: { sessionId: parentSdk.sessionId, selectedModel: "fake-model" } },
-			{ type: "user.message", data: { content: "please use tool", delivery: "idle" } },
-			{ type: "assistant.turn_start", data: {} },
-			{ type: "session.usage_record", data: {} },
-			{
-				type: "assistant.message",
-				data: {
-					messageId: "a1",
-					providerId: "copilot",
-					content: "",
-					toolRequests: [{ toolCallId: "call_1", name: "read", arguments: { path: "notes.txt" }, type: "function" }],
-				},
-			},
-			{
-				type: "tool.execution_start",
-				data: { toolCallId: "call_1", toolName: "read", arguments: { path: "notes.txt" } },
-			},
-			{
-				type: "external_tool.requested",
-				data: {
-					requestId: "req-1",
-					sessionId: parentSdk.sessionId,
-					toolCallId: "call_1",
-					toolName: "read",
-					arguments: { path: "notes.txt" },
-				},
-			},
-			{ type: "external_tool.completed", data: { requestId: "req-1" } },
-			{
-				type: "tool.execution_complete",
-				data: { toolCallId: "call_1", success: true, result: { content: toolText } },
-			},
-			{ type: "assistant.turn_end", data: {} },
-			{ type: "assistant.turn_start", data: {} },
-			{
-				type: "assistant.message",
-				data: { messageId: "a1b", providerId: "copilot", content: asstText, toolRequests: [] },
-			},
-			{ type: "assistant.turn_end", data: {} },
-			{ type: "user.message", data: { content: "parent two", delivery: "idle" } },
-			{ type: "assistant.turn_start", data: {} },
-			{ type: "assistant.message", data: { messageId: "a2", providerId: "copilot", content: "hello", toolRequests: [] } },
-			{ type: "assistant.turn_end", data: {} },
-			{ type: "session.usage_checkpoint", data: {} },
-			{ type: "session.shutdown", data: {} },
-		]
-			.map((e) => JSON.stringify(e))
-			.join("\n")}\n`;
-	const validLog = buildToolLog("tool said file body", "file body");
-
-	// 1. Positive tool-using leaf: delta send, parent files untouched, external_tool.requested sessionId rewritten, child record visible only after real writer onAppend.
+			ev("session.start", { sessionId: sid, selectedModel: "fake-model" }),
+			ev("system.message", sysData),
+			ev("user.message", { content: "please use tool", delivery: "idle", ...(o.tc ? { transformedContent: o.tc } : {}) }),
+			ev("assistant.turn_start", { turnId: "0" }),
+			ev("assistant.message", { messageId: "a1", turnId: "0", providerId: "copilot", content: "", toolRequests: [req] }),
+			ev("tool.execution_start", { toolCallId: "call_1", toolName: "read", arguments: args }),
+			ev("external_tool.requested", extData),
+			ev("external_tool.completed", { requestId: "req-1" }),
+			ev("tool.execution_complete", { toolCallId: "call_1", success: true, result: { content: o.tool ?? "file body" } }),
+			ev("assistant.turn_end", { turnId: "0" }),
+			ev("assistant.turn_start", { turnId: "1" }),
+			ev("assistant.message", {
+				messageId: "a2",
+				turnId: "1",
+				providerId: "copilot",
+				content: o.asst ?? "tool said file body",
+				toolRequests: [],
+				...(o.rb ? { reasoningBlocks: o.rb } : {}),
+			}),
+			ev("assistant.turn_end", { turnId: "1" }),
+			ev("session.shutdown", {}),
+		].join("\n")}\n`;
+	const validLog = buildLog({
+		tc: "<current_datetime>2026-12-04T13:58:54.295-06:00</current_datetime>\n\nplease use tool",
+	});
 	writeFileSync(parentEventsPath, validLog);
-	const parentRecordBefore = readCopilotConversationRecord(parentKey, false);
-	ok(parentRecordBefore);
+
+	// 1. Positive tool-using leaf: delta send, aged parent survives sweep while pinned, rewritten external_tool.requested, child record only after real writer onAppend.
+	const agedRec = readCopilotConversationRecord(parentKey, false);
+	ok(agedRec);
+	const aged = { ...agedRec, updatedAt: Date.now() - 8 * 86_400_000 };
+	writeCopilotConversationRecord(aged);
+	writeCopilotConversationRecord({ ...aged, key: "expired-other", sessionId: "expired-other-sdk" });
 	const childReply = await step(
-		{ tools: [readTool], messages: [...parentPrefix, t2Done, user("child next")] },
+		{ systemPrompt: sys, tools: [readTool], messages: [...prefix, user("child next")] },
 		childKey,
 	);
 	const childSdk = fake().sessions.at(-1);
-	ok(childSdk && childSdk.sessionId !== parentSdk.sessionId && childSdk.resumed === true);
-	strictEqual(childSdk.config.allowTranscriptRecovery, false);
+	ok(
+		childSdk &&
+			childSdk.sessionId !== sid &&
+			childSdk.resumed === true &&
+			childSdk.config.allowTranscriptRecovery === false,
+	);
 	deepStrictEqual(childSdk.prompts, ["child next"]);
-	deepStrictEqual(readCopilotConversationRecord(parentKey, false), parentRecordBefore);
+	strictEqual(readCopilotConversationRecord(childKey, false), null);
+	sweepPersistedConversations();
+	strictEqual(readCopilotConversationRecord("expired-other", false), null);
+	deepStrictEqual(readCopilotConversationRecord(parentKey, false), aged);
+	const cb = createSessionBundle(dispatchStubContext({}));
+	cb.contract.resume(childKey);
+	cb.contract.append(
+		{ kind: "assistant", parentId: cb.contract.leafId(childKey), payload: { text: "hello" } },
+		{ onAppend: () => commitEngineConversation(childKey, childReply.usage, true) },
+	);
+	await cb.extension.stop?.();
+	strictEqual(readCopilotConversationRecord(childKey, false)?.sessionId, childSdk.sessionId);
 	strictEqual(readFileSync(parentEventsPath, "utf8"), validLog);
 	strictEqual(readFileSync(parentCurrentPath, "utf8"), parentCurrentBefore);
-	// Provisional child must NOT publish at SDK stop before canonical ledger append.
-	strictEqual(readCopilotConversationRecord(childKey, false), null);
-	const childBundle = createSessionBundle(dispatchStubContext({}));
-	childBundle.contract.resume(childKey);
-	let recordBeforeAppend: unknown = "unset";
-	const realAppend = childBundle.contract.append.bind(childBundle.contract);
-	const sessionProxy: SessionContract = {
-		...childBundle.contract,
-		append(turn, opts) {
-			recordBeforeAppend = readCopilotConversationRecord(childKey, false);
-			return realAppend(turn, opts);
-		},
-	};
-	const persistence = createTurnPersistence({
-		state: {
-			lastTurnId: "stale-leaf",
-			activeUserTurnId: null,
-			activeInterruptReason: null,
-			interruptedCall: null,
-			interruptedAssistantMessage: null,
-			currentTurnOrigin: null,
-			finishOutputRefused: false,
-			turnReplied: false,
-			turnCompletion: null,
-			synthesisToolLock: false,
-			toolBudgetLock: false,
-			runtime: null,
-		},
-		session: sessionProxy,
-		getSettings: () => DEFAULT_SETTINGS,
-		middlewareToolChoice: { reset() {} } as never,
-		consumePersistedEcho: () => false,
-		removeQueuedMirrorEntry: () => undefined,
-		promptCachePayloadForAssistant: () => ({}),
-	});
-	let writerCommitted = false;
-	const appendedId = persistence.appendAssistantTurn(childReply, null, undefined, undefined, () => {
-		writerCommitted = true;
-		commitEngineConversation(childKey, childReply.usage, true);
-	});
-	ok(appendedId);
-	strictEqual(recordBeforeAppend, null);
-	strictEqual(writerCommitted, true);
-	await childBundle.extension.stop?.();
-	strictEqual(readCopilotConversationRecord(childKey, false)?.sessionId, childSdk.sessionId);
-	deepStrictEqual(readCopilotConversationRecord(parentKey, false), parentRecordBefore);
-	const clonedLines = readFileSync(join(sessionsRoot, childSdk.sessionId, "events.jsonl"), "utf8")
+	const cloned = readFileSync(join(sessionsRoot, childSdk.sessionId, "events.jsonl"), "utf8")
 		.trim()
 		.split("\n")
 		.map((l) => JSON.parse(l) as { type: string; data?: { sessionId?: string } });
-	strictEqual(clonedLines[0]?.data?.sessionId, childSdk.sessionId);
-	strictEqual(clonedLines.find((e) => e.type === "external_tool.requested")?.data?.sessionId, childSdk.sessionId);
+	strictEqual(cloned[0]?.data?.sessionId, childSdk.sessionId);
+	strictEqual(cloned.find((e) => e.type === "external_tool.requested")?.data?.sessionId, childSdk.sessionId);
 
-	// 2. Same-shape changed-content rejection: altered earlier assistant text and altered tool result each reseed in full.
-	for (const [k, log] of [
-		[badAsstKey, buildToolLog("tool said TAMPERED", "file body")],
-		[badToolKey, buildToolLog("tool said file body", "TAMPERED body")],
-	] as const) {
+	// 2. Table-driven same-shape rejection: assistant text, tool result, non-ISO transformedContent, or unproved reasoningBlocks each reseed.
+	for (const log of [
+		buildLog({ asst: "tool said TAMPERED" }),
+		buildLog({ tool: "TAMPERED body" }),
+		buildLog({ tc: "<current_datetime>injected</current_datetime>\n\nplease use tool" }),
+		buildLog({ rb: { provider: "anthropic-messages", blocks: [{ type: "thinking", thinking: "" }] } }),
+	]) {
 		writeFileSync(parentEventsPath, log);
-		await step({ tools: [readTool], messages: [...parentPrefix, t2Done, user("mismatch next")] }, k);
-		const reseededSdk = fake().sessions.at(-1);
-		ok(reseededSdk && reseededSdk.resumed !== true);
-		match(reseededSdk.prompts[0] ?? "", /conversation-history[\s\S]*parent two/);
+		await step({ systemPrompt: sys, tools: [readTool], messages: [...prefix, user("mismatch next")] }, rejKey);
+		const reseeded = fake().sessions.at(-1);
+		ok(reseeded && reseeded.resumed !== true);
+		match(reseeded.prompts[0] ?? "", /conversation-history[\s\S]*file body/);
+		disposeCopilotConversations(rejKey);
 	}
 
-	// 3. Failure after clone creation (thrown awaited onPayload before open) cleans up the clone directory and writes no child record.
+	// 3. Thrown awaited onPayload before open cleans up the clone directory and writes no child record.
 	writeFileSync(parentEventsPath, validLog);
-	const dirsBeforeFail = readdirSync(sessionsRoot).sort();
+	let cloneId = "";
 	const failed = await engineStreamSimple(
 		model,
-		normalizeContext({ tools: [readTool], messages: [...parentPrefix, t2Done, user("fail next")] }),
+		normalizeContext({ systemPrompt: sys, tools: [readTool], messages: [...prefix, user("fail next")] }),
 		{
 			sessionId: failKey,
-			onPayload(payload) {
-				if ((payload as { request?: unknown }).request === "resumeSession") throw new Error("payload hook failed");
+			onPayload(p) {
+				if ((p as { request?: unknown }).request === "resumeSession") {
+					cloneId = String((p as { sessionId?: unknown }).sessionId ?? "");
+					throw new Error("payload hook failed");
+				}
 			},
 		},
 	).result();
 	strictEqual(failed.stopReason, "error");
-	deepStrictEqual(readdirSync(sessionsRoot).sort(), dirsBeforeFail);
+	ok(cloneId && !existsSync(join(sessionsRoot, cloneId)));
 	strictEqual(readCopilotConversationRecord(failKey, false), null);
 	strictEqual(readFileSync(parentEventsPath, "utf8"), validLog);
-	for (const id of [childKey, badAsstKey, badToolKey, failKey]) disposeCopilotConversations(id);
+	for (const id of [childKey, rejKey, failKey]) disposeCopilotConversations(id);
 });
 
 test("a finish-ended Copilot conversation settles idle, persists across processes, and keeps the diverged-transcript guard", async () => {

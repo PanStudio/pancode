@@ -53,8 +53,10 @@ export class Conversation {
 	readonly accountScope: string;
 	/** Canonical SDK `assistant.message` `messageId` last settled on this conversation. */
 	lastAssistantMessageId: string | undefined;
+	/** Running SHA-256 chain of provider-native `reasoningBlocks` observed on this conversation (`""` when none). */
+	reasoningDigest = "";
 	/** Provisional leaf-fork clone state held until first canonical ledger `onAppend` publishes or disposes it. */
-	provisional: { sourceSessionId: string; releasePin: () => void; pendingUsage?: object } | undefined;
+	provisional: { releasePin: () => void; pendingUsage?: object } | undefined;
 	synced: string[] = [];
 	state: ConversationState = "idle";
 	pendingToolCallIds: string[] = [];
