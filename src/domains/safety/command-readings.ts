@@ -146,99 +146,26 @@ function clusterValue(args: ReadonlyArray<string>, index: number, letter: string
 	return value === undefined ? { next: index } : { value, next: index + 1 };
 }
 
-export interface TarValueRef<T> {
-	value: string;
-	token: T;
-	prefix: number;
-}
-
-export interface TarParsed<T> {
-	modes: Set<string>;
-	files: Array<TarValueRef<T>>;
-	chdirs: Array<TarValueRef<T>>;
-	operands: Array<{ token: T; chdirs: Array<TarValueRef<T>>; recursive: boolean }>;
-	follows: boolean;
-}
-
-const TAR_VALUE_SHORT = "fCbTXIHLVgNK";
-const TAR_VALUE_LONG = new Set(
-	"--file --directory --files-from --exclude-from --exclude --use-compress-program --blocking-factor --tape-length --transform --xform --owner --group --mtime --format --label --add-file --newer --newer-mtime --listed-incremental --checkpoint-action".split(
-		" ",
-	),
-);
-const TAR_LONG_MODES: Record<string, string> = {
-	"--create": "c",
-	"--append": "r",
-	"--update": "u",
-	"--concatenate": "A",
-	"--extract": "x",
-	"--get": "x",
-};
-
-/** Token-preserving `tar` argument tokenizer shared across unpack, write-floor, and recursive-read consumers. */
-export function parseTarArgs<T>(args: ReadonlyArray<T>, text: (item: T) => string): TarParsed<T> {
-	const modes = new Set<string>();
-	const files: Array<TarValueRef<T>> = [];
-	const chdirs: Array<TarValueRef<T>> = [];
-	const operands: Array<{ token: T; chdirs: Array<TarValueRef<T>>; recursive: boolean }> = [];
-	let recurse = true;
-	let follows = false;
-	const take = (flag: string, token: T | undefined, prefix: number) => {
-		if (token === undefined) return;
-		const ref = { value: prefix > 0 ? text(token).slice(prefix) : text(token), token, prefix };
-		if (flag === "f") files.push(ref);
-		else if (flag === "C") chdirs.push(ref);
-	};
-	const note = (ch: string) => {
-		if ("cruAx".includes(ch)) modes.add(ch);
-		else if (ch === "h") follows = true;
-	};
-	let i = 0;
-	const first = args[0] === undefined ? "" : text(args[0]);
-	if (first.length > 0 && !first.startsWith("-") && /^[A-Za-z0-9]+$/u.test(first)) {
-		i = 1;
-		for (const ch of first) {
-			note(ch);
-			if (TAR_VALUE_SHORT.includes(ch)) take(ch, args[i++], 0);
-		}
-	}
-	let ended = false;
-	for (; i < args.length; i += 1) {
-		const token = args[i] as T;
-		const arg = text(token);
-		if (ended || !arg.startsWith("-") || arg === "-") {
-			operands.push({ token, chdirs: [...chdirs], recursive: recurse });
-		} else if (arg === "--") ended = true;
-		else if (arg.startsWith("--")) {
-			const eq = arg.indexOf("=");
-			const name = eq === -1 ? arg : arg.slice(0, eq);
-			const mode = TAR_LONG_MODES[name];
-			if (mode !== undefined) modes.add(mode);
-			else if (name === "--no-recursion") recurse = false;
-			else if (name === "--recursion") recurse = true;
-			else if (name === "--dereference") follows = true;
-			else if (name === "--no-dereference") follows = false;
-			if (name === "--file" || name === "--directory")
-				take(name === "--file" ? "f" : "C", eq !== -1 ? token : args[++i], eq !== -1 ? eq + 1 : 0);
-			else if (eq === -1 && TAR_VALUE_LONG.has(name)) i += 1;
-		} else {
-			for (let at = 1; at < arg.length; at += 1) {
-				const ch = arg[at] ?? "";
-				note(ch);
-				if (!TAR_VALUE_SHORT.includes(ch)) continue;
-				const attached = at + 1 < arg.length;
-				take(ch, attached ? token : args[++i], attached ? at + 1 : 0);
-				break;
-			}
-		}
-	}
-	return { modes, files, chdirs, operands, follows };
-}
-
 function tarTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
-	const tar = parseTarArgs(args, (arg) => arg);
-	if (!tar.modes.has("x")) return [];
-	const dirs = tar.chdirs.map((entry) => entry.value);
+	const extracts =
+		args.some((arg) => arg === "--extract" || arg === "--get" || /^-[A-Za-z]*x/u.test(arg)) ||
+		/^[A-Za-z]*x[A-Za-z]*$/u.test(args[0] ?? "");
+	if (!extracts) return [];
+	const dirs: string[] = [];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index] ?? "";
+		const long = /^--directory(?:=(.*))?$/su.exec(arg);
+		if (long !== null) {
+			const value = long[1] ?? args[++index];
+			if (value !== undefined) dirs.push(value);
+			continue;
+		}
+		if (arg.includes("C")) {
+			const found = clusterValue(args, index, "C");
+			if (found.value !== undefined) dirs.push(found.value);
+			index = found.next;
+		}
+	}
 	return (dirs.length > 0 ? dirs : ["."]).map((dir) => ({ path: dir, scope: "tree" }));
 }
 

@@ -6,7 +6,6 @@ import { canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonica
 import { xdgBaseDir } from "../../core/xdg.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { commandAssignments } from "./command-pins.js";
-import { parseTarArgs } from "./command-readings.js";
 import type { PathPolicyOperation } from "./path-policy.js";
 import { expandBraces, segmentNames } from "./yolo-floor-delete.js";
 
@@ -493,13 +492,50 @@ function stepTargets(executable: string, args: ReadonlyArray<string>): string[] 
 
 /** A tar's archive when it creates or updates one, and where it extracts: each -C directory, or the shell's. */
 function tarTargets(args: ReadonlyArray<string>): string[] {
-	const tar = parseTarArgs(args, (arg) => arg);
-	const create = tar.modes.has("c") || tar.modes.has("r") || tar.modes.has("u") || tar.modes.has("A");
-	const dirs = tar.chdirs.map((entry) => entry.value);
-	return [
-		...(create ? tar.files.map((entry) => entry.value) : []),
-		...(tar.modes.has("x") ? (dirs.length > 0 ? dirs : ["."]) : []),
-	];
+	const valued = "fCbTXgKNVLFH";
+	let create = false;
+	let extract = false;
+	const files: string[] = [];
+	const dirs: string[] = [];
+	const take = (flag: string, value: string | undefined) => {
+		if (value === undefined) return;
+		if (flag === "f") files.push(value);
+		if (flag === "C") dirs.push(value);
+	};
+	const modes = (flags: string) => {
+		if (/[cruA]/u.test(flags)) create = true;
+		if (/x/u.test(flags)) extract = true;
+	};
+	for (let index = 0; index < args.length; index += 1) {
+		const word = args[index] as string;
+		if (index === 0 && !word.startsWith("-")) {
+			// Old-style options: each letter that takes a value takes the next word, in order.
+			modes(word);
+			for (const flag of word) if (valued.includes(flag)) take(flag, args[++index]);
+			continue;
+		}
+		if (word.startsWith("--")) {
+			const eq = word.indexOf("=");
+			const name = eq === -1 ? word : word.slice(0, eq);
+			if (["--create", "--append", "--update", "--concatenate"].includes(name)) create = true;
+			if (name === "--extract" || name === "--get") extract = true;
+			if (name === "--file" || name === "--directory") {
+				const value = eq === -1 ? args[++index] : word.slice(eq + 1);
+				take(name === "--file" ? "f" : "C", value);
+			}
+			continue;
+		}
+		if (!word.startsWith("-") || word === "-") continue;
+		modes(word.slice(1));
+		for (let at = 1; at < word.length; at += 1) {
+			const flag = word[at] as string;
+			if (!valued.includes(flag)) continue;
+			const rest = word.slice(at + 1);
+			take(flag, rest.length > 0 ? rest : args[++index]);
+			break;
+		}
+	}
+	return [...(create ? files : []), ...(extract ? (dirs.length > 0 ? dirs : ["."]) : [])];
 }
 
 /**
