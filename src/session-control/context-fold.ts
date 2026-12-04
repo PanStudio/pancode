@@ -384,15 +384,24 @@ function retryWithTokenHorizon(params: {
 			: port.liveContextEstimate(agentRuntime, pendingUserText, projectedMessages).tokens;
 	};
 	const carriedReconciledTokens = (plan: EvictionPlan): number => {
+		const tokensRemoved = plan.tokensBefore - plan.tokensAfter;
 		const historyTokens = port.reconciledHistoryTokens(agentRuntime, false);
-		const anchor = port.evictionAnchor(agentRuntime, historyTokens, plan.tokensBefore - plan.tokensAfter);
-		if (anchor === undefined) return 0;
-		return (
-			anchor.tokens +
+		const anchor = port.evictionAnchor(agentRuntime, historyTokens, tokensRemoved);
+		if (anchor !== undefined) {
+			return (
+				anchor.tokens +
+				estimate.breakdown.pendingUserTokens +
+				Math.max(0, estimate.breakdown.systemPromptTokens - anchor.sys) +
+				Math.max(0, estimate.breakdown.toolSchemaTokens - anchor.tools)
+			);
+		}
+		// Without a live anchor, commitEviction seeds from replayed usage (estimate.estimatedTokens when above projection).
+		const projection =
+			estimate.breakdown.systemPromptTokens +
+			estimate.breakdown.messageTokens +
 			estimate.breakdown.pendingUserTokens +
-			Math.max(0, estimate.breakdown.systemPromptTokens - anchor.sys) +
-			Math.max(0, estimate.breakdown.toolSchemaTokens - anchor.tools)
-		);
+			estimate.breakdown.toolSchemaTokens;
+		return estimate.estimatedTokens > projection ? Math.max(0, estimate.estimatedTokens - tokensRemoved) : 0;
 	};
 	const satisfiesCheckpoint = (tokensAfter: number): boolean =>
 		requiredFit
