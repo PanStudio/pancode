@@ -30,7 +30,7 @@ const amount = (value: unknown): number | null =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 const backendTimingsFrom = (value: unknown): BackendCompletionTimings | null => {
 	const raw = record(value);
-	if (typeof raw.promptTokens !== "number" || (raw.cachedTokens !== null && typeof raw.cachedTokens !== "number")) {
+	if (!Number.isSafeInteger(raw.promptTokens) || !Number.isSafeInteger(raw.cachedTokens)) {
 		return null;
 	}
 	return raw as unknown as BackendCompletionTimings;
@@ -408,7 +408,7 @@ export function callSettlementFromMessage(
 		counts.cacheWrite.kind === "measured" ||
 		counts.total?.kind === "measured";
 	const backendEvaluated =
-		disposition === "settled" && hasTotalTokens && counts.cacheRead.kind !== "measured"
+		disposition === "settled" && hasTotalTokens && usage.cacheReadField !== "sent" && counts.cacheRead.kind !== "measured"
 			? uncachedPrefillTokens(backend)
 			: null;
 	const useBackendTiming = backendEvaluated !== null && backend !== null;
@@ -453,6 +453,7 @@ export function callSettlementFromMessage(
 								? { ...counts.input, value: counts.input.value + counts.cacheWrite.value }
 								: counts.input
 							: { kind: "unknown", reason: "provider-omitted" },
+			...(useBackendTiming ? { timedReadTokens: backend.promptTokens - backendEvaluated } : {}),
 			verdict,
 		},
 		...(typeof raw.responseId === "string" ? { responseId: raw.responseId } : {}),

@@ -96,10 +96,10 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			// A request PanCode cannot digest leaves its cache facts unobserved; telemetry never fails the call (#434).
 		}
 		const backend = (message as { backendTimings?: BackendCompletionTimings }).backendTimings;
-		// A server whose usage omits cache reads its own timings report is judged by those timings (#434).
-		const timed = serverTimedUsage(settlement, backend);
+		const timed = settlement.cache.timedReadTokens === undefined ? undefined : serverTimedUsage(settlement, backend);
+		const effectiveUsage = timed ?? settlement.usage;
 		const physics = cachePhysics({
-			settlement: timed ? { ...settlement, usage: timed } : settlement,
+			settlement: { disposition: settlement.disposition, usage: effectiveUsage },
 			structure,
 			previous: scope.rt.cacheBaselines.get(key),
 			pricing: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId),
@@ -130,7 +130,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						checkpoints: carriedCheckpoints(request.context),
 					}
 				: undefined;
-		const effectiveUsage = timed ?? settlement.usage;
 		const rePrefilled =
 			physics.cache.rePrefilledTokens.kind === "measured" ? physics.cache.rePrefilledTokens.value : undefined;
 		const verdict =
@@ -151,7 +150,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			cache: {
 				...settlement.cache,
 				...physics.cache,
-				...(timed ? { uncachedPrefillTokens: timed.input } : {}),
 				expectedColdReasons: sent ? reasons : [],
 				verdict,
 				...(journaled ? { structure: journaled } : {}),
