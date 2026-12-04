@@ -12,7 +12,7 @@
  * Browser-safe: type-only imports, no Node builtins.
  */
 
-import type { UnitTotal, UnitTotalRefusal } from "../telemetry/economy.js";
+import type { EconomyQuantities, UnitTotal, UnitTotalRefusal } from "../telemetry/economy.js";
 import type { Fact, FactSum } from "../telemetry/fact.js";
 import { countNoun } from "./count-words.js";
 
@@ -190,6 +190,16 @@ export function economyTotalKnown(total: UnitTotal | UnitTotalRefusal | FactSum)
 export function economyTotalUnknown(total: UnitTotal | UnitTotalRefusal | FactSum): boolean {
 	if ("refused" in total) return true;
 	return ("sum" in total ? total.sum : total).unknownCount > 0;
+}
+
+/**
+ * The seat credits a scope debited, as its cost where its route priced no USD: `cost not measured` beside `10.6
+ * credits` read as no cost and a cost at once (tui-verify 11). Null when no call measured or estimated a debit.
+ */
+export function creditCost(total: Pick<EconomyQuantities, "seatCredits" | "display"> | null | undefined): string | null {
+	if (!total) return null;
+	const credits = total.seatCredits;
+	return "refused" in credits || !economyTotalKnown(credits) ? null : total.display.seatCredits;
 }
 
 /** The reported number behind a quantity, or null when no part of it was measured or estimated. */

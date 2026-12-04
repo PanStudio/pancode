@@ -25,7 +25,7 @@ import {
 	renderUpperBound,
 	unreportedCacheReadWords,
 } from "../core/telemetry/render.js";
-import { economyTotalKnown } from "../core/views/usage-words.js";
+import { creditCost, economyTotalKnown } from "../core/views/usage-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetRootStepRunIds } from "../domains/dispatch/fleet-root-seal.js";
 import { explain } from "../domains/telemetry/read-model.js";
@@ -335,6 +335,10 @@ export function economyLines(economy: EconomyProjection): string[] {
 	];
 }
 
+function costDisplay(usd: Quantity, economy: Pick<EconomyQuantities, "seatCredits" | "display"> | undefined): string {
+	return usd.display === COST_NOT_MEASURED ? (creditCost(economy) ?? usd.display) : usd.display;
+}
+
 function printCost(dto: CostReportV1): string {
 	const scope =
 		"sessionId" in dto.scope
@@ -344,10 +348,17 @@ function printCost(dto: CostReportV1): string {
 				: "fleetRootId" in dto.scope
 					? `fleet root ${dto.scope.fleetRootId} (${dto.scope.runIds.length} run scopes)`
 					: `${dto.scope.repo === "all" ? "every repository" : `repo ${dto.scope.repo}`} over ${dto.scope.days} d`;
-	return `${scope} · ${show(dto.total.calls)} calls · ${show(dto.total.tokens)} tokens · ${show(dto.total.usd)}\n\n${formatColumns(
+	const economyGroups =
+		dto.groupBy === "turn" ? null : new Map(dto.economy.groups[dto.groupBy].map((group) => [group.key, group]));
+	return `${scope} · ${show(dto.total.calls)} calls · ${show(dto.total.tokens)} tokens · ${costDisplay(dto.total.usd, dto.economy.total)}\n\n${formatColumns(
 		[
 			[dto.groupBy, "calls", "tokens", "cost"],
-			...dto.groups.map((group) => [group.key, show(group.calls), show(group.tokens), show(group.usd)]),
+			...dto.groups.map((group) => [
+				group.key,
+				show(group.calls),
+				show(group.tokens),
+				costDisplay(group.usd, economyGroups?.get(group.key)),
+			]),
 		],
 	)}\n${economyLines(dto.economy).join("\n")}\n`;
 }
