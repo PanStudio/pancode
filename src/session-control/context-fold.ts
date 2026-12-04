@@ -13,14 +13,20 @@ import type { PancodeSettings } from "../core/config.js";
 import { sessionTelemetryContext } from "../core/telemetry/context.js";
 import type { ContextFoldPayload, ContextPrunedPayload } from "../core/telemetry/live-events.js";
 import type { ContextActivityStatus } from "../core/telemetry/session-vocabulary.js";
+import { requestFits } from "../domains/context/budget/request-fit.js";
 import type { FoldCheckpoint } from "../domains/context/fold/contract.js";
 import { evictionPressure, overflowEvictionInputLimit } from "../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../domains/context/working-set/checkpoint.js";
 import type { EvictionPlan, PolicyInput } from "../domains/context/working-set/contract.js";
 import { buildEvictionFields } from "../domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
-import { isTurnStart, protectionCutoffIndex } from "../domains/context/working-set/horizon.js";
-import { type FoldPlan, planFold } from "../domains/context/working-set/plan.js";
+import { isTurnStart } from "../domains/context/working-set/horizon.js";
+import {
+	type FoldPlan,
+	planFold,
+	recencyBlockedEligibleUnits,
+	relaxedProtectLastSteps,
+} from "../domains/context/working-set/plan.js";
 import { resolveWorkingSetPolicy } from "../domains/context/working-set/policies/index.js";
 import {
 	type ClassifyCall,
@@ -29,6 +35,7 @@ import {
 } from "../domains/context/working-set/superseded.js";
 import { selectVisibleEntries } from "../domains/context/working-set/visible.js";
 import type { ContextCompactionVerdict } from "../domains/session/compaction/auto.js";
+import { DEFAULT_KEEP_RECENT_TOKENS } from "../domains/session/compaction/defaults.js";
 import { createTokenEstimator } from "../domains/session/compaction/tokens.js";
 import type { ContextSnapshot } from "../domains/session/context-accounting.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -255,11 +262,9 @@ function evictionSkipMessage(
 	visibleEntries: ReadonlyArray<SessionEntry>,
 	workingSet: Readonly<{ protectLastTurns: number; protectLastSteps: number; policy: string }>,
 	policyId: string,
+	allProtected: boolean,
 ): string {
 	const turns = visibleEntries.filter(isTurnStart).length;
-	// The window is the narrower of the turn and step horizons, so only the
-	// cutoff itself says whether the policy was offered anything at all.
-	const allProtected = protectionCutoffIndex(visibleEntries, workingSet) === 0;
 	return renderEvictionSkipLine({
 		reason: allProtected ? "all-protected" : "nothing-evictable",
 		turns,
@@ -531,6 +536,9 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		let heldTokens = 0;
 		let visibleEntries: ReadonlyArray<SessionEntry> = [];
 		let policyId = workingSet.policy;
+		let recencyBlocked = false;
+		let relaxedInsufficient: EvictionPlan | null = null;
+		const effectiveWindow = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
 		try {
 			const entries = deps.readSessionEntries?.() ?? [];
 			const policy = structural ? resolveWorkingSetPolicy(workingSet.policy) : null;
@@ -556,7 +564,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			// S1's figures (ContextFold A3); S0's selection reads neither, so its floor and gate are unchanged.
 			const pressure = evictionPressure({
 				automatic: trigger === "auto" && !requiredFit,
-				window: agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
+				window: effectiveWindow,
 				threshold: compactionThreshold,
 				target: workingSetTarget,
 				triggerFraction: () => input.triggerFraction(estimate.tokens),
@@ -576,12 +584,60 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				...(requiredFit ? { forced: true } : {}),
 			});
 			visibleEntries = policyInput.entries;
+			const supersededCandidates = input.superseded ? supersededIn(entries, policyInput.view, input.classify) : [];
 			folded = planFold({
 				policy,
-				superseded: input.superseded ? supersededIn(entries, policyInput.view, input.classify) : [],
+				superseded: supersededCandidates,
 				input: policyInput,
 				...(deps.planEviction !== undefined ? { planner: deps.planEviction } : {}),
 			});
+			if (structural && !folded.structural) {
+				const s0Excluded = folded.plan !== null ? new Set(folded.plan.items.map((item) => item.ref.entry)) : undefined;
+				const pinRecalledTwice =
+					policy !== null &&
+					"pinRecalledTwice" in policy &&
+					(policy as { pinRecalledTwice?: unknown }).pinRecalledTwice === true;
+				recencyBlocked = recencyBlockedEligibleUnits(policyInput, pinRecalledTwice, s0Excluded);
+				const clearsCheckpoint = (plan: EvictionPlan): boolean => {
+					if (yieldLimit !== undefined && plan.tokensAfter > yieldLimit) return false;
+					return requiredFit
+						? requestFits(plan.tokensAfter, resolveFitOutputReserve(agentRuntime, plan.tokensAfter), effectiveWindow)
+						: !input.shouldCompact(plan.tokensAfter).shouldCompact;
+				};
+				// Large reads can fill the whole step horizon while S2 would still summarize them away.
+				// Retry once with a step-aligned token horizon matching S2's recent-suffix room, and
+				// commit only if that plan clears the checkpoint so S1 never commits only to fall into S2.
+				if (recencyBlocked && effectiveWindow > 0 && (folded.plan === null || !clearsCheckpoint(folded.plan))) {
+					const fitCeiling = effectiveWindow - resolveFitOutputReserve(agentRuntime, estimate.tokens);
+					const inputTarget = Math.min(compactionWindow * compactionThreshold, fitCeiling);
+					const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
+					const calibration = Math.max(
+						0,
+						estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
+					);
+					const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
+					const triggerTokens = Math.floor(input.triggerFraction(estimate.tokens) * compactionWindow);
+					const belowTrigger = Math.min(inputTarget, triggerTokens) - fixedTokens;
+					const historyRoom = belowTrigger > 0 ? belowTrigger : Math.max(0, inputTarget - fixedTokens);
+					const recentTokenBudget = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyRoom * 0.3)));
+					const relaxedSteps = relaxedProtectLastSteps(policyInput, recentTokenBudget);
+					if (relaxedSteps !== null) {
+						const relaxed = planFold({
+							policy,
+							superseded: supersededCandidates,
+							input: {
+								...policyInput,
+								settings: { ...policyInput.settings, protectLastSteps: relaxedSteps },
+							},
+							...(deps.planEviction !== undefined ? { planner: deps.planEviction } : {}),
+						});
+						if (relaxed.plan !== null && relaxed.structural) {
+							if (clearsCheckpoint(relaxed.plan)) folded = relaxed;
+							else relaxedInsufficient = relaxed.plan;
+						}
+					}
+				}
+			}
 		} catch (error) {
 			if (!structural) {
 				// S0 alone is never what lets a request through, so a failed selection costs only its gain.
@@ -597,15 +653,31 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		const { plan: planned, superseded } = folded;
 		if (superseded.outcome === "held") decision.stage({ stage: "superseded", outcome: "held", reason: "below_floor" });
 		if (superseded.outcome === "dropped") decision.stage({ stage: "superseded", outcome: "none", reason: "no_gain" });
-		const structuralSkip = () => evictionSkipMessage(visibleEntries, workingSet, policyId);
+		const emptyStageReason = recencyBlocked ? "protected_recent" : "no_candidates";
+		const structuralSkip = () => evictionSkipMessage(visibleEntries, workingSet, policyId, recencyBlocked);
 		if (!planned) {
 			if (!structural) return { acted: false, committed: false, fit: false, skipNotice };
-			decision.stage({ stage: "working_set", outcome: "none", reason: "no_candidates" });
+			if (relaxedInsufficient !== null) {
+				if (autoGated)
+					autoHold = {
+						leaf: state.lastTurnId ?? null,
+						key: autoHoldIdentity(pendingUserText).key,
+						tokens: heldTokens,
+					};
+				decision.stage({ stage: "working_set", outcome: "held", reason: "no_gain" });
+				return {
+					acted: false,
+					committed: false,
+					fit: false,
+					skipNotice: `[context engine] working set: saving ~${relaxedInsufficient.tokensBefore - relaxedInsufficient.tokensAfter} tokens would not yield enough ${requiredFit ? "overflow " : ""}relief; llm_summary runs instead`,
+				};
+			}
+			decision.stage({ stage: "working_set", outcome: "none", reason: emptyStageReason });
 			return { acted: false, committed: false, fit: false, skipNotice: structuralSkip() };
 		}
 		if (yieldLimit !== undefined && planned.tokensAfter > yieldLimit) {
 			// Until the context grows past the rearm band, the next automatic checkpoint skips this stage (C-3).
-			if (autoGated && folded.structural)
+			if (autoGated && (folded.structural || relaxedInsufficient !== null))
 				autoHold = {
 					leaf: state.lastTurnId ?? null,
 					key: autoHoldIdentity(pendingUserText).key,
@@ -615,8 +687,8 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			if (structural)
 				decision.stage({
 					stage: "working_set",
-					outcome: folded.structural ? "held" : "none",
-					reason: folded.structural ? "no_gain" : "no_candidates",
+					outcome: folded.structural || relaxedInsufficient !== null ? "held" : "none",
+					reason: folded.structural || relaxedInsufficient !== null ? "no_gain" : emptyStageReason,
 				});
 			return {
 				acted: false,
@@ -644,7 +716,12 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 				const entries: FoldStageEntry[] = [];
 				if (s0Items > 0) entries.push({ stage: "superseded", outcome: "committed", reason: "evicted", ...ref });
 				if (folded.structural) entries.push({ stage: "working_set", outcome: "committed", reason: "evicted", ...ref });
-				else if (structural) entries.push({ stage: "working_set", outcome: "none", reason: "no_candidates" });
+				else if (structural)
+					entries.push({
+						stage: "working_set",
+						outcome: relaxedInsufficient !== null ? "held" : "none",
+						reason: relaxedInsufficient !== null ? "no_gain" : emptyStageReason,
+					});
 				return entries;
 			},
 			pressureBefore: input.shouldCompact(estimate.tokens).pressure,

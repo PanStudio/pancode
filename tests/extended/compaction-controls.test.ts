@@ -1108,9 +1108,11 @@ describe("production compaction controls", () => {
 			},
 			middleware: { fireCompactionHook: () => {} } as unknown as TurnMiddleware,
 			emitNotice: (text, _level, key) => notices.push({ text, key }),
+			// Skip pre-summary eviction so the test reaches the failing llm_summary, then let fallback evict.
+			planEviction: (policy, input) => (summaryAttempts > 0 ? planEviction(policy, input) : null),
 		});
-		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; high protectLastSteps skips pre-summary
-		// eviction so llm_summary runs, then fallback evicts with protectLastSteps: 1.
+		// Realistic 0.7 threshold: fixture's 17 entries exceed 70% of 32k; pre-summary eviction is skipped above
+		// so llm_summary runs, then fallback evicts with protectLastSteps: 1.
 		f.settings.context.workingSet.enabled = true;
 		f.settings.context.workingSet.protectLastSteps = 20;
 		f.settings.context.workingSet.target = 0.05;
@@ -2342,6 +2344,8 @@ describe("production compaction controls", () => {
 			});
 			state.activeUserTurnId = active;
 			f.settings.context.compaction.threshold = 0.8;
+			// m2a-2 exercises the automatic summary output cap directly, without working-set eviction clearing it first.
+			if (reads === 8) f.settings.context.workingSet.enabled = false;
 			runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 28_000;
 			Object.assign(runtime.runtimeResolution.capabilityDecisions, { maxTokens: 64_000 });
 			runtime.agent.state.model = { ...runtime.agent.state.model, contextWindow: 28_000, maxTokens: 64_000 };
@@ -2373,6 +2377,138 @@ describe("production compaction controls", () => {
 			const after = context.refreshLiveBudget();
 			ok((after.inputTokens ?? Infinity) + (after.outputReserveTokens ?? 0) <= 28_000, `${reads}: admitted`);
 		}
+	});
+
+	it("retries working-set eviction with a token-bounded step horizon when large reads fill protectLastSteps, and journals protected_recent when blocked", async () => {
+		// Case 1: 4 large reads (~20k chars/4 each) inside default protectLastSteps=8 on a 100k window.
+		// Pre-S2 token-bounded retry evicts older reads without paying an LLM summary, and keeps an aborted tail's preceding step protected.
+		const f = fixture(false, false);
+		let leaf = appendEntry(f.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "inspect four large files" },
+		}).turnId;
+		const active = leaf;
+		const resultTurnIds: string[] = [];
+		for (let i = 0; i < 4; i++) {
+			const read = { path: `src/large-${i}.ts` };
+			const id = `large-${i}`;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "assistant",
+				parentTurnId: leaf,
+				payload: { text: "", content: [{ type: "toolCall", id, name: "read", arguments: read }] },
+			}).turnId;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "tool_call",
+				parentTurnId: leaf,
+				payload: { toolCallId: id, name: "read", args: read },
+			}).turnId;
+			leaf = appendEntry(f.state, {
+				kind: "message",
+				role: "tool_result",
+				parentTurnId: leaf,
+				payload: {
+					toolCallId: id,
+					toolName: "read",
+					isError: false,
+					result: { content: [{ type: "text", text: `${i} ${"x".repeat(80_000)}` }] },
+				},
+			}).turnId;
+			resultTurnIds.push(leaf);
+		}
+		// Trailing aborted step: its preceding step (large-3) must remain protected.
+		leaf = appendEntry(f.state, {
+			kind: "message",
+			role: "assistant",
+			parentTurnId: leaf,
+			payload: { text: "", content: [], stopReason: "aborted" },
+		}).turnId;
+		f.pinLeaf(leaf);
+		const { state, runtime, context, bus } = automaticContext(f, f.run);
+		state.activeUserTurnId = active;
+		f.settings.context.compaction.threshold = 0.8;
+		runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+		runtime.agent.state.model = {
+			...runtime.agent.state.model,
+			contextWindow: 100_000,
+			maxTokens: 16_000,
+			reasoning: false,
+		};
+		const folds: ContextFoldPayload[] = [];
+		bus.subscribe("context.fold", (event) => {
+			folds.push(event);
+		});
+		await context.runAutoCompact(runtime, false);
+		strictEqual(f.calls.length, 0, "pre-S2 token-bounded eviction avoids paid LLM summary");
+		deepStrictEqual(
+			folds.map((fold) => fold.stages.map((stage) => [stage.stage, stage.outcome, stage.reason])),
+			[[["working_set", "committed", "evicted"]]],
+		);
+		const eviction = f.entries().find((entry) => entry.kind === "contextEviction");
+		ok(eviction && eviction.kind === "contextEviction", "eviction entry recorded");
+		const evictedIds = new Set(eviction.evicted.map((item) => item.ref.entry));
+		ok(!evictedIds.has(resultTurnIds[3] as string), "step preceding aborted assistant reply stays protected");
+		ok(evictedIds.has(resultTurnIds[2] as string), "youngest large read outside the token-bounded tail is evicted");
+
+		// Case 2: a single huge step cannot relax past minSteps=1, so working_set journals protected_recent.
+		const single = fixture(false, false);
+		let sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: null,
+			payload: { text: "one huge read" },
+		}).turnId;
+		const sActive = sleaf;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "assistant",
+			parentTurnId: sleaf,
+			payload: {
+				text: "",
+				content: [{ type: "toolCall", id: "huge-0", name: "read", arguments: { path: "src/huge.ts" } }],
+			},
+		}).turnId;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "tool_call",
+			parentTurnId: sleaf,
+			payload: { toolCallId: "huge-0", name: "read", args: { path: "src/huge.ts" } },
+		}).turnId;
+		sleaf = appendEntry(single.state, {
+			kind: "message",
+			role: "tool_result",
+			parentTurnId: sleaf,
+			payload: {
+				toolCallId: "huge-0",
+				toolName: "read",
+				isError: false,
+				result: { content: [{ type: "text", text: "z".repeat(330_000) }] },
+			},
+		}).turnId;
+		single.pinLeaf(sleaf);
+		const sCtx = automaticContext(single, single.run);
+		sCtx.state.activeUserTurnId = sActive;
+		single.settings.context.compaction.threshold = 0.8;
+		sCtx.runtime.runtimeResolution.contextWindowDetails.effectiveContextWindow = 100_000;
+		sCtx.runtime.agent.state.model = {
+			...sCtx.runtime.agent.state.model,
+			contextWindow: 100_000,
+			maxTokens: 16_000,
+			reasoning: false,
+		};
+		const singleFolds: ContextFoldPayload[] = [];
+		sCtx.bus.subscribe("context.fold", (event) => {
+			singleFolds.push(event);
+		});
+		await sCtx.context.runAutoCompact(sCtx.runtime, false);
+		deepStrictEqual(singleFolds[0]?.stages[0], {
+			stage: "working_set",
+			outcome: "none",
+			reason: "protected_recent",
+		});
 	});
 
 	it("routes a configured dedicated summary model through the production callback", async () => {

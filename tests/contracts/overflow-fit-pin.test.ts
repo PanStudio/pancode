@@ -176,6 +176,7 @@ function harness(
 	{
 		window = WINDOW,
 		protectLastSteps = 3,
+		workingSetEnabled = true,
 		api,
 		recall = false,
 		summaryError,
@@ -183,6 +184,7 @@ function harness(
 	}: {
 		window?: number;
 		protectLastSteps?: number;
+		workingSetEnabled?: boolean;
 		api?: "copilot-sdk";
 		recall?: boolean;
 		summaryError?: string;
@@ -194,6 +196,7 @@ function harness(
 	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "low";
+	settings.context.workingSet.enabled = workingSetEnabled;
 	settings.context.workingSet.protectLastSteps = protectLastSteps;
 	settings.context.workingSet.target = 0.6;
 	settings.context.compaction.threshold = 0.8;
@@ -945,78 +948,81 @@ for (const [count, recalls, window] of [
 	}, async () => {
 		const { files, reads, ask } = designNotes(count, small);
 		const wire = transport(reads, { recalls });
-		await withHarness(harness(wire, files, { window, protectLastSteps, recall: recalls > 0 }), async (live) => {
-			await live.submit(ask);
-			// cf-x6 r2's m3a residual: an unpinned request admitted at 20310 met Pi's anchor clamp at 20575, whose answer
-			// room fell below the usable floor; the local refusal's reactive retry paid one summary per row. Admission now
-			// hands Pi's clamp its own figure on every main request (CF-6 r2 item 2).
-			const refusals = live.events.filter(
-				(event) =>
-					event.type === "message_end" &&
-					event.message.role === "assistant" &&
-					(event.message.errorMessage ?? "").startsWith(LOCAL_CONTEXT_OVERFLOW_PREFIX),
-			);
-			strictEqual(refusals.length, 0, "no local context-window refusal");
-			const guardStops = [
-				...live.notices(),
-				...live.events.flatMap((event) =>
-					event.type === "message_end" && event.message.role === "assistant" ? [event.message.errorMessage ?? ""] : [],
-				),
-			].filter((text) => text.includes("post-tool context guard"));
-			deepStrictEqual(guardStops, [], "no guard stop");
-			deepStrictEqual([...new Set(wire.called)], reads, "every part read, in order");
-			strictEqual(
-				wire.requests.length,
-				wire.called.length + (recalls > 0 ? 2 : 1),
-				"every read and the recall batch answered, then the answer",
-			);
-			const entries = live.session.readEntries();
-			// Protected reads overflow into the requireFit summary; the oversized-read stop never fires on these reads.
-			if (protectLastSteps === 8) ok(live.summaries() > 0, "the requireFit summary clears each overflow");
-			strictEqual(
-				entries.filter((entry) => entry.kind === "message" && entry.role === "tool_result").length,
-				count + recalls,
-			);
-			if (recalls > 0) {
-				// drv-f1r: the batch readmitted about 2020 tokens a recall past the fit line, and the guard stopped the run.
-				const results = entries.flatMap((entry, index) =>
-					entry.kind === "message" &&
-					entry.role === "tool_result" &&
-					String((entry.payload as { toolCallId?: string }).toolCallId).startsWith("recall_")
-						? [{ index, text: JSON.stringify(entry.payload) }]
-						: [],
+		await withHarness(
+			harness(wire, files, { window, protectLastSteps, workingSetEnabled: recalls > 0, recall: recalls > 0 }),
+			async (live) => {
+				await live.submit(ask);
+				// cf-x6 r2's m3a residual: an unpinned request admitted at 20310 met Pi's anchor clamp at 20575, whose answer
+				// room fell below the usable floor; the local refusal's reactive retry paid one summary per row. Admission now
+				// hands Pi's clamp its own figure on every main request (CF-6 r2 item 2).
+				const refusals = live.events.filter(
+					(event) =>
+						event.type === "message_end" &&
+						event.message.role === "assistant" &&
+						(event.message.errorMessage ?? "").startsWith(LOCAL_CONTEXT_OVERFLOW_PREFIX),
 				);
-				strictEqual(results.length, recalls);
-				const stubbed = results.filter(({ text }) => text.includes("not recalled: no room in the context window now"));
-				ok(stubbed.length > 0, "the recalls past the room return the stub");
+				strictEqual(refusals.length, 0, "no local context-window refusal");
+				const guardStops = [
+					...live.notices(),
+					...live.events.flatMap((event) =>
+						event.type === "message_end" && event.message.role === "assistant" ? [event.message.errorMessage ?? ""] : [],
+					),
+				].filter((text) => text.includes("post-tool context guard"));
+				deepStrictEqual(guardStops, [], "no guard stop");
+				deepStrictEqual([...new Set(wire.called)], reads, "every part read, in order");
 				strictEqual(
-					entries.filter((entry) => entry.kind === "contextRecall").length,
-					recalls - stubbed.length,
-					"a stubbed recall appends no contextRecall entry",
+					wire.requests.length,
+					wire.called.length + (recalls > 0 ? 2 : 1),
+					"every read and the recall batch answered, then the answer",
 				);
-				// Siblings share one room: no summary follows the batch, and the next request carries every admitted body.
-				const last = results.at(-1);
-				ok(last, "the recall batch is in the ledger");
-				// An automatic pass may follow once the trigger prices the bodies at the route's measured rate (CTX-1); an
-				// overflow pass would mean a recall was readmitted past the fit line.
-				ok(
-					!entries.slice(last.index).some((entry) => entry.kind === "compactionSummary" && entry.trigger === "overflow"),
-					"the admitted recalls fit",
-				);
-				const sent = (
-					JSON.parse(wire.requests.at(-1)?.body ?? "{}") as {
-						messages: Array<{ role: string; tool_call_id?: string; content?: unknown }>;
-					}
-				).messages.filter((message) => message.role === "tool" && message.tool_call_id?.startsWith("recall_"));
-				strictEqual(sent.length, recalls);
+				const entries = live.session.readEntries();
+				// Protected reads overflow into the requireFit summary; the oversized-read stop never fires on these reads.
+				if (protectLastSteps === 8) ok(live.summaries() > 0, "the requireFit summary clears each overflow");
 				strictEqual(
-					sent.filter((message) => !/not recalled|^\[evicted/.test(JSON.stringify(message.content).slice(1))).length,
-					recalls - stubbed.length,
-					"the next request carries every admitted body",
+					entries.filter((entry) => entry.kind === "message" && entry.role === "tool_result").length,
+					count + recalls,
 				);
-			}
-			assertDone(entries);
-		});
+				if (recalls > 0) {
+					// drv-f1r: the batch readmitted about 2020 tokens a recall past the fit line, and the guard stopped the run.
+					const results = entries.flatMap((entry, index) =>
+						entry.kind === "message" &&
+						entry.role === "tool_result" &&
+						String((entry.payload as { toolCallId?: string }).toolCallId).startsWith("recall_")
+							? [{ index, text: JSON.stringify(entry.payload) }]
+							: [],
+					);
+					strictEqual(results.length, recalls);
+					const stubbed = results.filter(({ text }) => text.includes("not recalled: no room in the context window now"));
+					ok(stubbed.length > 0, "the recalls past the room return the stub");
+					strictEqual(
+						entries.filter((entry) => entry.kind === "contextRecall").length,
+						recalls - stubbed.length,
+						"a stubbed recall appends no contextRecall entry",
+					);
+					// Siblings share one room: no summary follows the batch, and the next request carries every admitted body.
+					const last = results.at(-1);
+					ok(last, "the recall batch is in the ledger");
+					// An automatic pass may follow once the trigger prices the bodies at the route's measured rate (CTX-1); an
+					// overflow pass would mean a recall was readmitted past the fit line.
+					ok(
+						!entries.slice(last.index).some((entry) => entry.kind === "compactionSummary" && entry.trigger === "overflow"),
+						"the admitted recalls fit",
+					);
+					const sent = (
+						JSON.parse(wire.requests.at(-1)?.body ?? "{}") as {
+							messages: Array<{ role: string; tool_call_id?: string; content?: unknown }>;
+						}
+					).messages.filter((message) => message.role === "tool" && message.tool_call_id?.startsWith("recall_"));
+					strictEqual(sent.length, recalls);
+					strictEqual(
+						sent.filter((message) => !/not recalled|^\[evicted/.test(JSON.stringify(message.content).slice(1))).length,
+						recalls - stubbed.length,
+						"the next request carries every admitted body",
+					);
+				}
+				assertDone(entries);
+			},
+		);
 	});
 }
 

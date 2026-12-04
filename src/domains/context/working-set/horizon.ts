@@ -16,7 +16,10 @@
  * still needs paired with its tool results, stay untouched.
  */
 
+import { isRecord } from "../../../core/type-guards.js";
 import type { SessionEntry } from "../../session/entries.js";
+import type { WorkingSetView } from "./contract.js";
+import { projectWorkingSet } from "./project.js";
 
 export interface ProtectionHorizon {
 	protectLastTurns: number;
@@ -69,4 +72,60 @@ export function protectionCutoffIndex(entries: ReadonlyArray<SessionEntry>, hori
 	const byTurn = cutoffByStarts(entries, horizon.protectLastTurns, isTurnStart);
 	const byStep = cutoffByStarts(entries, horizon.protectLastSteps, isStepStart);
 	return Math.max(byTurn, byStep);
+}
+
+/** An assistant reply that stopped in error or abort never consumed the preceding step's tool results. */
+function isIncompleteStep(entry: SessionEntry | undefined): boolean {
+	if (entry?.kind !== "message" || entry.role !== "assistant" || !isRecord(entry.payload)) return false;
+	return entry.payload.stopReason === "aborted" || entry.payload.stopReason === "error";
+}
+
+/**
+ * Narrow `protectLastSteps` to the trailing steps whose projected tokens fit inside `budgetTokens`,
+ * for a pre-summary retry when large reads fill the whole step horizon. Always keeps at least the
+ * newest completed step (plus any trailing aborted or errored steps), and returns null when the
+ * token bound would not advance the protection cutoff past `horizon`.
+ */
+export function tokenBoundedProtectLastSteps(input: {
+	entries: ReadonlyArray<SessionEntry>;
+	view: WorkingSetView;
+	horizon: ProtectionHorizon;
+	estimateTokens: (entry: SessionEntry) => number;
+	budgetTokens: number;
+}): number | null {
+	const { entries, view, horizon, estimateTokens, budgetTokens } = input;
+	const maxSteps = Math.max(1, Math.floor(horizon.protectLastSteps));
+	if (maxSteps <= 1 || !(budgetTokens > 0)) return null;
+	const stepStarts: number[] = [];
+	for (let i = 0; i < entries.length; i += 1) {
+		const entry = entries[i];
+		if (entry !== undefined && isStepStart(entry)) stepStarts.push(i);
+	}
+	if (stepStarts.length <= 1) return null;
+	let tail = stepStarts.length - 1;
+	while (tail >= 0 && isIncompleteStep(entries[stepStarts[tail] as number])) tail -= 1;
+	const minSteps = tail < 0 ? stepStarts.length : stepStarts.length - tail;
+	if (minSteps >= maxSteps || minSteps >= stepStarts.length) return null;
+
+	const projected = projectWorkingSet(entries, view);
+	let accumulated = 0;
+	let keptSteps = 0;
+	const earliest = Math.max(0, stepStarts.length - maxSteps);
+	for (let k = stepStarts.length - 1; k >= earliest; k -= 1) {
+		const start = stepStarts[k] as number;
+		const end = k + 1 < stepStarts.length ? (stepStarts[k + 1] as number) : entries.length;
+		let stepTokens = 0;
+		for (let j = start; j < end; j += 1) {
+			const entry = projected[j];
+			if (entry !== undefined) stepTokens += estimateTokens(entry);
+		}
+		const stepsIncluded = stepStarts.length - k;
+		if (stepsIncluded > minSteps && accumulated + stepTokens > budgetTokens) break;
+		accumulated += stepTokens;
+		keptSteps = stepsIncluded;
+	}
+	if (keptSteps >= maxSteps || keptSteps >= stepStarts.length) return null;
+	const originalCutoff = protectionCutoffIndex(entries, horizon);
+	const relaxedCutoff = protectionCutoffIndex(entries, { ...horizon, protectLastSteps: keptSteps });
+	return relaxedCutoff > originalCutoff ? keptSteps : null;
 }
