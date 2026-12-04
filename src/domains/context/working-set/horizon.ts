@@ -80,15 +80,15 @@ function isIncompleteStep(entry: SessionEntry | undefined): boolean {
 	return entry.payload.stopReason === "aborted" || entry.payload.stopReason === "error";
 }
 
-/** A real operator turn boundary: `isTurnStart` minus synthetic continuation prompts inside an active turn. */
+/**
+ * A real operator turn boundary: `isTurnStart` minus synthetic or machine-origin user rows inside an
+ * active turn (matches `isOperatorTypedUserPayload` in `src/domains/session/history.ts`).
+ */
 function isOperatorTurnStart(entry: SessionEntry): boolean {
 	if (!isTurnStart(entry)) return false;
-	return !(
-		entry.kind === "message" &&
-		entry.role === "user" &&
-		isRecord(entry.payload) &&
-		entry.payload.synthetic === true
-	);
+	if (entry.kind !== "message" || entry.role !== "user" || !isRecord(entry.payload)) return true;
+	if (entry.payload.synthetic === true) return false;
+	return typeof entry.payload.origin !== "string" || entry.payload.operatorAuthored === true;
 }
 
 /**

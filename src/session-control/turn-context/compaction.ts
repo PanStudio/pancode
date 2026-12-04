@@ -116,12 +116,12 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		persistContextSnapshot,
 		noteCompactionEvent: (event) => {
 			shared.lastCompactionEvent = event;
-			// Any committed reduction moves the context off an older summary's baseline;
-			// llm_summary writes its fresh rearm band right after publishCheckpoint.
-			shared.summaryRearm = null;
 		},
 		notifyMemoryCommit: (commitId, kind, outcome) => shared.notifyMemoryCommit(commitId, kind, outcome),
 		resetCacheCallBaseline,
+		resetSummaryRearm: () => {
+			shared.summaryRearm = null;
+		},
 		noteColdReason,
 		refreshLiveBudget,
 		emitCompactionActivity,

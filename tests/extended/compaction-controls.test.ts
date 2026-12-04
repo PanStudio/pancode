@@ -2477,8 +2477,8 @@ describe("production compaction controls", () => {
 		ok(!evictedIds.has(resultTurnIds[3] as string), "current-turn read stays protected");
 		ok(evictedIds.has(resultTurnIds[2] as string), "earlier-turn large read outside the current turn is evicted");
 
-		// Case 2: multiple large reads inside one active operator turn (even after a synthetic continuation prompt)
-		// must all stay protected, journaling protected_recent and falling through to S2 without evicting them.
+		// Case 2: multiple large reads inside one active operator turn (even across synthetic and machine-origin
+		// continuation prompts) must all stay protected, journaling protected_recent and falling through to S2.
 		const sameTurn = fixture(false, false);
 		let stLeaf = appendEntry(sameTurn.state, {
 			kind: "message",
@@ -2494,7 +2494,14 @@ describe("production compaction controls", () => {
 			parentTurnId: stLeaf,
 			payload: { text: "continue", synthetic: true },
 		}).turnId;
-		for (let i = 2; i < 4; i++) stLeaf = appendReadStep(sameTurn, stLeaf, i, 80_000).result;
+		stLeaf = appendReadStep(sameTurn, stLeaf, 2, 80_000).result;
+		stLeaf = appendEntry(sameTurn.state, {
+			kind: "message",
+			role: "user",
+			parentTurnId: stLeaf,
+			payload: { text: "keep going", origin: "yolo_continuation" },
+		}).turnId;
+		stLeaf = appendReadStep(sameTurn, stLeaf, 3, 80_000).result;
 		sameTurn.pinLeaf(stLeaf);
 		const stCtx = automaticContext(sameTurn, sameTurn.run);
 		stCtx.state.activeUserTurnId = stActive;
