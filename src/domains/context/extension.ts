@@ -421,51 +421,60 @@ export function createContextBundle(
 		return { ...operation, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal };
 	}
 
-	async function runTrackedOperation<T>(spec: {
-		kind: "context-init" | "context-clear" | "context-refresh";
-		cwd: string;
-		signal?: AbortSignal;
-		io?: { stdout: (text: string) => void; stderr: (text: string) => void };
-		onProgress?: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
-		failureMessage: string;
-		beforeTry?: (emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void) => void;
-		run: (ctx: {
-			signal: AbortSignal;
-			io: { stdout: (text: string) => void; stderr: (text: string) => void };
-			emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
-		}) => Promise<T>;
-		committed: (result: T) => boolean;
-		onSuccess: (
-			result: T,
-			ctx: {
-				operation: ReturnType<typeof beginOperation>;
-				warnings: string[];
+	async function runTrackedOperation<
+		TInput extends {
+			cwd?: string;
+			signal?: AbortSignal;
+			io?: { stdout: (text: string) => void; stderr: (text: string) => void };
+			onProgress?: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
+		},
+		TResult,
+	>(
+		input: TInput | undefined,
+		spec: {
+			kind: "context-init" | "context-clear" | "context-refresh";
+			failureMessage: string;
+			forwardProgress?: boolean;
+			beforeTry?: (emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void) => void;
+			run: (ctx: {
+				signal: AbortSignal;
+				io: { stdout: (text: string) => void; stderr: (text: string) => void };
 				emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
-			},
-		) => void;
-	}): Promise<T> {
-		const operation = beginOperation(spec.kind, spec.cwd, spec.signal);
+			}) => Promise<TResult>;
+			committed: (result: TResult) => boolean;
+			onSuccess: (
+				result: TResult,
+				ctx: {
+					operation: ReturnType<typeof beginOperation>;
+					warnings: string[];
+					emitProgress: (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">) => void;
+				},
+			) => void;
+		},
+	): Promise<TResult> {
+		const operation = beginOperation(spec.kind, input?.cwd ?? process.cwd(), input?.signal);
 		const warnings: string[] = [];
 		const io = {
-			stdout: (text: string) => spec.io?.stdout(text),
+			stdout: (text: string) => input?.io?.stdout(text),
 			stderr: (text: string) => {
 				warnings.push(contextOperationWarning(boundedExternalDiagnostic(text, 1024)));
-				spec.io?.stderr(text);
+				input?.io?.stderr(text);
 			},
 		};
 		const emitProgress = (event: Omit<ContextActivityPayload, "kind" | "at" | "operation">): void => {
 			if (event.phase !== "done") operation.progress(event);
-			spec.onProgress?.(event);
+			if (spec.forwardProgress) input?.onProgress?.(event);
 		};
 		spec.beforeTry?.(emitProgress);
 		try {
 			const result = await withPromptSourceBoundary(
-				spec.cwd,
+				input?.cwd ?? process.cwd(),
 				() => spec.run({ signal: operation.signal, io, emitProgress }),
 				spec.committed,
 			);
-			contextState.invalidate(spec.cwd);
-			if (spec.cwd === lastCwd) startupHints = collectStartupHints(spec.cwd, options);
+			const cwd = input?.cwd ?? process.cwd();
+			contextState.invalidate(cwd);
+			if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
 			spec.onSuccess(result, { operation, warnings, emitProgress });
 			return result;
 		} catch (err) {
@@ -507,14 +516,11 @@ export function createContextBundle(
 			activeOperation.controller.abort();
 			return true;
 		},
-		runBootstrap(input) {
-			return runTrackedOperation({
+		async runBootstrap(input) {
+			return runTrackedOperation(input, {
 				kind: "context-init",
-				cwd: input?.cwd ?? process.cwd(),
-				...(input?.signal ? { signal: input.signal } : {}),
-				...(input?.io ? { io: input.io } : {}),
-				...(input?.onProgress ? { onProgress: input.onProgress } : {}),
 				failureMessage: "context init failed",
+				forwardProgress: true,
 				run: ({ signal, io, emitProgress }) => runBootstrap({ ...input, signal, io, onProgress: emitProgress }),
 				committed: (result) => result.summary.action !== "previewed",
 				onSuccess: (result, { operation, warnings }) => {
@@ -556,12 +562,9 @@ export function createContextBundle(
 			}
 			return result;
 		},
-		runContextClear(input) {
-			return runTrackedOperation({
+		async runContextClear(input) {
+			return runTrackedOperation(input, {
 				kind: "context-clear",
-				cwd: input?.cwd ?? process.cwd(),
-				...(input?.signal ? { signal: input.signal } : {}),
-				...(input?.io ? { io: input.io } : {}),
 				failureMessage: "context clear failed",
 				beforeTry: (emitProgress) => {
 					emitProgress({ phase: "state", status: "started", message: "clearing accumulated project context" });
@@ -585,14 +588,11 @@ export function createContextBundle(
 				},
 			});
 		},
-		runContextRefresh(input) {
-			return runTrackedOperation({
+		async runContextRefresh(input) {
+			return runTrackedOperation(input, {
 				kind: "context-refresh",
-				cwd: input?.cwd ?? process.cwd(),
-				...(input?.signal ? { signal: input.signal } : {}),
-				...(input?.io ? { io: input.io } : {}),
-				...(input?.onProgress ? { onProgress: input.onProgress } : {}),
 				failureMessage: "context refresh failed",
+				forwardProgress: true,
 				run: async ({ signal, io, emitProgress }) =>
 					runContextRefresh({
 						...input,

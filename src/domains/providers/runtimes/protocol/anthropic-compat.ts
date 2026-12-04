@@ -21,7 +21,7 @@ interface AnthropicCompatSpec {
 	provider: string;
 	auth: RuntimeAuth;
 	tier: RuntimeTier;
-	defaultCapabilities?: CapabilityFlags;
+	defaultCapabilities: CapabilityFlags;
 	hidden?: boolean;
 	messagesPath?: string;
 	modelsPath?: string;
@@ -56,7 +56,6 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		...(ctx.authToken ? { "x-api-key": ctx.authToken } : {}),
 		...connection.auth?.headers,
 	});
-	const capabilities = spec.defaultCapabilities ?? defaultCapabilities;
 	return {
 		id: spec.id,
 		displayName: spec.displayName,
@@ -64,7 +63,7 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		tier: spec.tier,
 		apiFamily: "anthropic-messages",
 		auth: spec.auth,
-		defaultCapabilities: capabilities,
+		defaultCapabilities: spec.defaultCapabilities,
 		...(spec.hidden === true ? { hidden: true } : {}),
 		async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 			const base = connectionBaseUrl(connection);
@@ -81,26 +80,28 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 				connection,
 				wireModelId,
 				kb,
-				defaultCapabilities: capabilities,
+				defaultCapabilities: spec.defaultCapabilities,
 				provider: spec.provider,
 			});
 		},
 	};
 }
 
-const defaultCapabilities: CapabilityFlags = {
-	chat: true,
-	tools: true,
-	toolCallFormat: "anthropic",
-	reasoning: false,
-	vision: false,
-	audio: false,
-	embeddings: false,
-	rerank: false,
-	fim: false,
-	contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
-	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
-};
+export function defaultAnthropicCompatCapabilities(): CapabilityFlags {
+	return {
+		chat: true,
+		tools: true,
+		toolCallFormat: "anthropic",
+		reasoning: false,
+		vision: false,
+		audio: false,
+		embeddings: false,
+		rerank: false,
+		fim: false,
+		contextWindow: PANCODE_MIN_CONTEXT_WINDOW,
+		maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
+	};
+}
 
 export default makeAnthropicCompatRuntime({
 	id: "anthropic-compat",
@@ -108,4 +109,5 @@ export default makeAnthropicCompatRuntime({
 	provider: "anthropic-compat",
 	auth: "api-key",
 	tier: "protocol",
+	defaultCapabilities: defaultAnthropicCompatCapabilities(),
 });

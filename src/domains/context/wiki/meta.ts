@@ -99,12 +99,11 @@ export function wikiMetaPath(cwd: string): string {
 
 export function currentWikiGitHead(cwd: string): string | null {
 	try {
-		const out = gitExecFileSync(["rev-parse", "--verify", "HEAD"], {
+		return gitExecFileSync(["rev-parse", "--verify", "HEAD"], {
 			cwd,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"],
 		}).trim();
-		return out.length > 0 ? out : null;
 	} catch {
 		return null;
 	}

@@ -630,11 +630,17 @@ function readString(record: Record<string, unknown>, path: string, issues: Memor
 	return value;
 }
 
-function readIsoString(record: Record<string, unknown>, path: string, issues: MemoryValidationIssue[]): string | null {
-	const value = readString(record, path, issues);
-	if (value === null) return null;
+function validateIsoValue(value: unknown, path: string, issues: MemoryValidationIssue[]): string | null {
+	if (typeof value !== "string" || value.length === 0) {
+		issues.push({ path, message: "expected non-empty string" });
+		return null;
+	}
 	if (!isValidIsoTimestamp(value)) issues.push({ path, message: "expected ISO timestamp" });
 	return value;
+}
+
+function readIsoString(record: Record<string, unknown>, path: string, issues: MemoryValidationIssue[]): string | null {
+	return validateIsoValue(readField(record, path, issues), path, issues);
 }
 
 function readOptionalIsoString(
@@ -642,16 +648,12 @@ function readOptionalIsoString(
 	path: string,
 	issues: MemoryValidationIssue[],
 ): string | undefined {
-	if (!Object.hasOwn(record, fieldName(path))) return undefined;
-	return readIsoString(record, path, issues) ?? undefined;
+	const key = fieldName(path);
+	if (!Object.hasOwn(record, key)) return undefined;
+	return validateIsoValue(record[key], path, issues) ?? undefined;
 }
 
-function readStringArray(
-	record: Record<string, unknown>,
-	path: string,
-	issues: MemoryValidationIssue[],
-): string[] | null {
-	const value = readField(record, path, issues);
+function validateStringArrayValue(value: unknown, path: string, issues: MemoryValidationIssue[]): string[] | null {
 	if (!Array.isArray(value)) {
 		issues.push({ path, message: "expected string array" });
 		return null;
@@ -668,13 +670,22 @@ function readStringArray(
 	return out;
 }
 
+function readStringArray(
+	record: Record<string, unknown>,
+	path: string,
+	issues: MemoryValidationIssue[],
+): string[] | null {
+	return validateStringArrayValue(readField(record, path, issues), path, issues);
+}
+
 function readOptionalStringArray(
 	record: Record<string, unknown>,
 	path: string,
 	issues: MemoryValidationIssue[],
 ): string[] | undefined {
-	if (!Object.hasOwn(record, fieldName(path))) return undefined;
-	return readStringArray(record, path, issues) ?? undefined;
+	const key = fieldName(path);
+	if (!Object.hasOwn(record, key)) return undefined;
+	return validateStringArrayValue(record[key], path, issues) ?? undefined;
 }
 
 function readNumber(record: Record<string, unknown>, path: string, issues: MemoryValidationIssue[]): number | null {

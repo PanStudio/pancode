@@ -5,7 +5,6 @@ import type { TelemetryContext } from "../../../core/telemetry/context.js";
 import type { Fact } from "../../../core/telemetry/fact.js";
 import {
 	type TaskMemoryTelemetryDecision,
-	type TaskMemoryTelemetryStep,
 	type TaskMemoryTelemetryTier,
 	type TaskMemoryTelemetryTrigger,
 	taskMemoryBankDelta,
@@ -45,30 +44,43 @@ export function emitTelemetry(
 	const bankDelta = taskMemoryBankDelta(scope.telemetryBankSnapshot, next);
 	scope.telemetryBankSnapshot = next;
 	const latencyMs = Number(process.hrtime.bigint() - started) / 1_000_000;
-	const step: TaskMemoryTelemetryStep = {
-		...(context == null ? {} : { context }),
-		triggerReasons,
-		tier,
-		bankDelta,
-		decision,
-		reason,
-		...(operations.calls === undefined ? {} : { calls: operations.calls }),
-		bankOperations: operations.bankOperations,
-		droppedOperations: operations.droppedOperations,
-		...(operations.refusalReason === undefined ? {} : { refusalReason: operations.refusalReason }),
-		citedEntries: citedEntriesCount,
-		inputTokens,
-		outputTokens,
-		latencyMs,
-		...(route === undefined ? {} : { route }),
-		...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
-	};
 	try {
-		deps.telemetry?.record(step);
+		deps.telemetry?.record({
+			...(context == null ? {} : { context }),
+			triggerReasons,
+			tier,
+			bankDelta,
+			decision,
+			reason,
+			...(operations.calls === undefined ? {} : { calls: operations.calls }),
+			bankOperations: operations.bankOperations,
+			droppedOperations: operations.droppedOperations,
+			...(operations.refusalReason === undefined ? {} : { refusalReason: operations.refusalReason }),
+			citedEntries: citedEntriesCount,
+			inputTokens,
+			outputTokens,
+			latencyMs,
+			...(route === undefined ? {} : { route }),
+			...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
+		});
 	} catch {
 		// Observability must never steer or block the memory policy.
 	}
-	scope.activity.unshift(taskMemoryActivityFromStep(step, new Date().toISOString()));
+	scope.activity.unshift(
+		taskMemoryActivityFromStep(
+			{
+				triggerReasons,
+				tier,
+				bankDelta,
+				decision,
+				reason,
+				citedEntries: citedEntriesCount,
+				latencyMs,
+				...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
+			},
+			new Date().toISOString(),
+		),
+	);
 	if (scope.activity.length > MEMORY_INTERVENTION_ACTIVITY_LIMIT)
 		scope.activity.length = MEMORY_INTERVENTION_ACTIVITY_LIMIT;
 }

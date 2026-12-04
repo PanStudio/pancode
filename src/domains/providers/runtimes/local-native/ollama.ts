@@ -7,10 +7,10 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { connectionRootUrl, LOCAL_OPENAI_CAPABILITIES, synthLocalModel, withAsIs } from "../common/local-synth.js";
+import { connectionRootUrl, localOpenAICapabilities, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { ollamaModelIds } from "../common/ollama-model-ids.js";
 
-const defaultCapabilities = LOCAL_OPENAI_CAPABILITIES;
+const defaultCapabilities = localOpenAICapabilities();
 
 interface OllamaTagsResponse {
 	models?: Array<{ name?: unknown; details?: { context_length?: unknown } }>;

@@ -5,7 +5,7 @@ import { isHarmonyModelId } from "../../model-family.js";
 import { probeJson } from "../../probe/http.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { connectionRootUrl, LOCAL_OPENAI_CAPABILITIES } from "../common/local-synth.js";
+import { connectionRootUrl, localOpenAICapabilities } from "../common/local-synth.js";
 import { makeOpenAICompatRuntime } from "../protocol/openai-compat.js";
 
 const base = makeOpenAICompatRuntime({
@@ -14,7 +14,7 @@ const base = makeOpenAICompatRuntime({
 	provider: "vllm",
 	auth: "api-key",
 	tier: "local-native",
-	defaultCapabilities: LOCAL_OPENAI_CAPABILITIES,
+	defaultCapabilities: localOpenAICapabilities(),
 	healthPath: "/health",
 });
 

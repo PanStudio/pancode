@@ -89,7 +89,13 @@ export function describeTaskMemoryActivity(event: TaskMemoryActivityEvent): stri
 }
 
 /** The operator row for a step, built from the step its ledger row is built from. */
-export function taskMemoryActivityFromStep(step: TaskMemoryTelemetryStep, at: string): TaskMemoryActivityEvent {
+export function taskMemoryActivityFromStep(
+	step: Pick<
+		TaskMemoryTelemetryStep,
+		"triggerReasons" | "tier" | "bankDelta" | "decision" | "reason" | "citedEntries" | "latencyMs" | "resumeAt"
+	>,
+	at: string,
+): TaskMemoryActivityEvent {
 	const delta = step.bankDelta;
 	return {
 		at,
