@@ -9,6 +9,7 @@ import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
+import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { supersededStageApplies } from "../../domains/context/fold/contract.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js";
@@ -274,9 +275,12 @@ export function createTurnContextAutoCompact(
 		if (!force && cfg?.auto === false) return supersededOnly(null);
 		if (originSession !== undefined && shared.summaryRearmSeededFor !== originSession) {
 			shared.summaryRearmSeededFor = originSession;
-			const checkpoint = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
-			if (shared.summaryRearm === null && checkpoint?.kind === "compactionSummary" && checkpoint.tokensAfter !== undefined)
-				shared.summaryRearm = { tokensAfter: checkpoint.tokensAfter, band: rearmBand(checkpoint.summary.length) };
+			const latest = findLastEntry(
+				activeEntries(),
+				(entry) => entry.kind === "compactionSummary" || entry.kind === "contextEviction",
+			);
+			if (shared.summaryRearm === null && latest?.kind === "compactionSummary" && latest.tokensAfter !== undefined)
+				shared.summaryRearm = { tokensAfter: latest.tokensAfter, band: rearmBand(latest.summary.length) };
 		}
 		const pressureEstimate = force && !requiredFit ? null : liveContextEstimate(agentRuntime, pendingUserText);
 		if (pressureEstimate && !requiredFit && !route.shouldCompact(pressureEstimate.tokens).shouldCompact)
@@ -284,7 +288,10 @@ export function createTurnContextAutoCompact(
 		// Past the trigger, or forced: every stage this checkpoint reaches from here goes into its `context.fold` event.
 		const decision = openDecision();
 		if (pressureEstimate) decision.measure(pressureEstimate.tokens);
+		const aboveFitLine = (tokens: number): boolean =>
+			knownWindow && !requestFits(tokens, resolveFitOutputReserve(agentRuntime, tokens), effectiveWindow);
 		// Paused or inside the rearm band, the paid summary waits; the free pre-summary stages below still run.
+		// Never hold for rearm_band once the live estimate is already past the local fit line.
 		const summaryHoldReason = (tokens: number): "paused" | "rearm_band" | null =>
 			force
 				? null
@@ -292,6 +299,7 @@ export function createTurnContextAutoCompact(
 					? "paused"
 					: triggerOverride !== "overflow" &&
 							shared.summaryRearm !== null &&
+							!aboveFitLine(tokens) &&
 							tokens < shared.summaryRearm.tokensAfter + shared.summaryRearm.band
 						? "rearm_band"
 						: null;
