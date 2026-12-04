@@ -115,12 +115,6 @@ function diagnosticLine(value: string): string {
 	return lines.find((line) => DIAGNOSTIC_HINT.test(line)) ?? lines[0] ?? "";
 }
 
-/**
- * A write whose only target is a prose document. Live negative controls, a
- * README-only task and a new notes file, each got the validator recipe at
- * their one edit and used none of it; the recipe waits for a change a command
- * could actually exercise. A change with no single named path still counts.
- */
 /** A verify listing that found no declared check and derived none; anything else is not a gap. */
 export function verificationGap(details: unknown): boolean {
 	if (!isRecord(details) || !Array.isArray(details.sources) || !Array.isArray(details.derived)) return false;
@@ -130,6 +124,12 @@ export function verificationGap(details: unknown): boolean {
 	);
 }
 
+/**
+ * A write whose only target is a prose document. Live negative controls, a
+ * README-only task and a new notes file, each got the validator recipe at
+ * their one edit and used none of it; the recipe waits for a change a command
+ * could actually exercise. A change with no single named path still counts.
+ */
 export function documentationChange(args: Readonly<Record<string, unknown>> | undefined): boolean {
 	const path = typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : null;
 	return path !== null && /\.(?:md|mdx|markdown|txt|rst|adoc)$/iu.test(path);

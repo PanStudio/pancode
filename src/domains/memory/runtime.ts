@@ -182,6 +182,23 @@ const OBSERVATION_FOLD_MARGIN = 0.15;
  * cut at a turn boundary keeps whole batches usable.
  */
 const OBSERVATION_MIN_GROUP_TOKENS = 1024;
+const RETENTION_SKIP_REASONS: ReadonlySet<string> = new Set([
+	"cost_ceiling",
+	"quota_unknown",
+	"quota_window",
+	"quota_retry",
+	"time_budget",
+	"side_share",
+	"information_flow_blocked",
+	"store-error",
+	"judge-unavailable",
+]);
+const RETENTION_YIELD_REASONS: ReadonlySet<string> = new Set([
+	"endpoint-busy",
+	"endpoint_busy",
+	"endpoint_preempted",
+	"other-process-extracting",
+]);
 
 /** The sole composition-owned lifecycle. No additional timer, commit epoch or task bank. */
 export class MemoryRuntime implements MemoryObservationCommands {
@@ -258,23 +275,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	#retentionScan: { names: string[]; index: number } | null = null;
 	/** Pending history candidates may exist on disk; cleared once a replay finds none. */
 	#historyReplayDue = true;
-	readonly #keptLessons = createKeptLessonSource(() => {
-		const dataDir = this.#infrastructure?.dataDir?.();
-		if (!dataDir) throw new Error("memory data root unavailable");
-		return dataDir;
-	});
+	readonly #keptLessons = createKeptLessonSource(() => this.#requireDataDir());
 	/** Proposal tracking, delivery feedback and history filing, owned here rather than by composition. */
 	readonly #feedback = new MemoryLessonFeedback({
-		dataDir: () => {
-			const dataDir = this.#infrastructure?.dataDir?.();
-			if (!dataDir) throw new Error("memory data root unavailable");
-			return dataDir;
-		},
-		stateDir: () => {
-			const stateDir = this.#infrastructure?.stateDir();
-			if (!stateDir) throw new Error("memory state root unavailable");
-			return stateDir;
-		},
+		dataDir: () => this.#requireDataDir(),
+		stateDir: () => this.#requireStateDir(),
 		session: () => this.#infrastructure?.currentSession?.() ?? null,
 		sessionFlowRestricted: (sessionId) => this.#infrastructure?.sessionFlowRestricted?.(sessionId) === true,
 		notice: (line) => {
@@ -299,16 +304,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	 * lesson, so a lesson withheld or demoted at load is refused on every path.
 	 */
 	readonly delivery = new MemoryDeliveryGate({
-		dataDir: () => {
-			const dataDir = this.#infrastructure?.dataDir?.();
-			if (!dataDir) throw new Error("memory data root unavailable");
-			return dataDir;
-		},
-		stateDir: () => {
-			const stateDir = this.#infrastructure?.stateDir();
-			if (!stateDir) throw new Error("memory state root unavailable");
-			return stateDir;
-		},
+		dataDir: () => this.#requireDataDir(),
+		stateDir: () => this.#requireStateDir(),
 		sessionId: () => this.#infrastructure?.currentSession?.()?.id,
 		demoted: () => {
 			const stateDir = this.#infrastructure?.stateDir();
@@ -343,18 +340,38 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			const infra = this.#infrastructure;
 			return infra?.settings().enabled === true && infra.dataDir?.() !== undefined;
 		},
-		dataDir: (): string => {
-			const dataDir = this.#infrastructure?.dataDir?.();
-			if (!dataDir) throw new Error("memory data root unavailable");
-			return dataDir;
-		},
-		cwd: (): string => this.#infrastructure?.cwd?.() ?? process.cwd(),
+		dataDir: (): string => this.#requireDataDir(),
+		cwd: (): string => this.#cwd(),
 		modelClient: (): TaskMemoryModelClient | null => {
 			const client = this.#infrastructure?.client;
 			if (!client || client.backgroundEndpointBusy()) return null;
 			return client.getModelClient();
 		},
 	};
+
+	#requireDataDir(): string {
+		const dataDir = this.#infrastructure?.dataDir?.();
+		if (!dataDir) throw new Error("memory data root unavailable");
+		return dataDir;
+	}
+
+	#requireStateDir(): string {
+		const stateDir = this.#infrastructure?.stateDir();
+		if (!stateDir) throw new Error("memory state root unavailable");
+		return stateDir;
+	}
+
+	#cwd(infra = this.#infrastructure): string {
+		return infra?.cwd?.() ?? process.cwd();
+	}
+
+	#observeLive(): boolean {
+		return (
+			this.#enabled &&
+			this.#infrastructure?.settings().surfaces.observe === "on" &&
+			!!this.#infrastructure?.settings().enabled
+		);
+	}
 
 	/**
 	 * Approved repository lessons for the configured workspace, with conditions
@@ -364,7 +381,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			return this.#keptLessons.lessons(infra.cwd?.() ?? process.cwd());
+			return this.#keptLessons.lessons(this.#cwd(infra));
 		} catch {
 			return []; /* An unreadable store surfaces nothing; the session continues without it. */
 		}
@@ -386,7 +403,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			const root = infra.cwd?.() ?? process.cwd();
+			const root = this.#cwd(infra);
 			const baseline = this.#sessionBaseline(root);
 			const demoted = this.delivery.demoted();
 			return this.#keptLessons
@@ -420,7 +437,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (!infra?.settings().enabled || !infra.dataDir) return [];
 		try {
-			const root = infra.cwd?.() ?? process.cwd();
+			const root = this.#cwd(infra);
 			const repository = canonicalMemoryRepositoryIdentity(root);
 			if (repository === null) return [];
 			const session = infra.currentSession?.()?.id;
@@ -462,7 +479,8 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					record.rejectedAt === undefined &&
 					(record.regressions?.length ?? 0) === 0 &&
 					record.scope === "repo" &&
-					sameRepository(record.repository, repository) &&
+					record.repository?.kind === repository.kind &&
+					record.repository.key === repository.key &&
 					record.claim?.kind === "fix",
 			)
 			.map((record) => [record, projectKeptLesson(record)] as const);
@@ -878,27 +896,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			// The step advances marker discovery by one bounded batch.
 			if (this.#retentionWork(foreground, true)) {
 				const result = await this.retainTask("resume", undefined, foreground);
-				if (
-					[
-						"cost_ceiling",
-						"quota_unknown",
-						"quota_window",
-						"quota_retry",
-						"time_budget",
-						"side_share",
-						"information_flow_blocked",
-						"store-error",
-						"judge-unavailable",
-					].includes(result.reason ?? "")
-				)
-					return "skipped";
-				return ["endpoint-busy", "endpoint_busy", "endpoint_preempted", "other-process-extracting"].includes(
-					result.reason ?? "",
-				)
-					? "yielded"
-					: result.reason === "no-client"
-						? "unavailable"
-						: "ran";
+				const reason = result.reason ?? "";
+				if (RETENTION_SKIP_REASONS.has(reason)) return "skipped";
+				if (RETENTION_YIELD_REASONS.has(reason)) return "yielded";
+				return reason === "no-client" ? "unavailable" : "ran";
 			}
 			// A discovery step that found nothing yet still made bounded progress.
 			return this.#retentionScanPending() ? "ran" : "none";
@@ -935,12 +936,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		this.#reflection = work.inputs.length > 0;
 		const guard = this.#registration?.isContentCurrent() ?? (() => false);
 		const isCurrent = () =>
-			this.#controller === controller &&
-			!controller.signal.aborted &&
-			guard() &&
-			this.#enabled &&
-			this.#infrastructure?.settings().surfaces.observe === "on" &&
-			!!this.#infrastructure?.settings().enabled;
+			this.#controller === controller && !controller.signal.aborted && guard() && this.#observeLive();
 		let usage: TaskMemoryStepUsage | null = null;
 		const recordUsage = (next: TaskMemoryStepUsage) => {
 			usage = next;
@@ -1002,13 +998,12 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					if (observationTracing()) traceObservation("notes-rejected", { revision: work.revision, rejected, offered });
 				},
 			});
-			if (
-				!current ||
-				!compatibleObservation(batch, current) ||
-				work.inputs.some(
-					(input) => !this.#ready(current).some((ready) => ready.id === input.id && ready.digest === input.digest),
-				)
-			) {
+			const staleInputs = (source: ObservationSource): boolean => {
+				if (work.inputs.length === 0) return false;
+				const ready = this.#ready(source);
+				return work.inputs.some((input) => !ready.some((item) => item.id === input.id && item.digest === input.digest));
+			};
+			if (!current || !compatibleObservation(batch, current) || staleInputs(current)) {
 				this.#lastReason = "stale-result";
 				this.#event("invalidated", { reason: "stale-result", batchId: batch.id });
 				return "none";
@@ -1215,40 +1210,37 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 
 	async retainTask(reason: "headless" | "resume", timeoutCapMs?: number, orphanOnly = false): Promise<RetentionStatus> {
-		if (!this.#infrastructure?.settings().enabled) {
-			this.#retention = { ...EMPTY_RETENTION, phase: "skipped", reason: "disabled" };
-			this.#event("lesson-extraction-skipped", { reason: "disabled" });
+		const skip = (skipReason: string, revision?: string): RetentionStatus => {
+			this.#retention = {
+				...EMPTY_RETENTION,
+				phase: "skipped",
+				reason: skipReason,
+				...(revision !== undefined ? { revision } : {}),
+			};
+			this.#event("lesson-extraction-skipped", {
+				reason: skipReason,
+				...(revision !== undefined ? { revision } : {}),
+			});
 			return this.#retention;
-		}
+		};
+		if (!this.#infrastructure?.settings().enabled) return skip("disabled");
 		if (this.#controller || this.#registration?.stepInFlight()) {
 			if (this.#retention.phase !== "extracting")
 				this.#retention = { ...EMPTY_RETENTION, phase: "pending", reason: "memory-in-flight" };
 			this.#event("lesson-extraction-deferred", { reason: "memory-in-flight" });
 			return this.#retention;
 		}
-		if (this.#infrastructure.settings().surfaces.lessons !== "side") {
-			this.#retention = { ...EMPTY_RETENTION, phase: "skipped", reason: "lessons-not-side" };
-			this.#event("lesson-extraction-skipped", { reason: "lessons-not-side" });
-			return this.#retention;
-		}
+		if (this.#infrastructure.settings().surfaces.lessons !== "side") return skip("lessons-not-side");
 		const work = this.#retentionWork(orphanOnly);
 		if (!work?.infra.dataDir || !work.infra.cwd || !this.#registration) {
-			if (this.#retention.phase === "idle") {
-				this.#retention = { ...EMPTY_RETENTION, phase: "skipped", reason: "no-completed-source" };
-				this.#event("lesson-extraction-skipped", { reason: "no-completed-source" });
-			}
-			return this.#retention;
+			return this.#retention.phase === "idle" ? skip("no-completed-source") : this.#retention;
 		}
 		const { infra, scope, source, orphan } = work;
 		const timeoutMs = Math.min(
 			infra.settings().timeoutMs,
 			timeoutCapMs ?? (reason === "headless" ? 5000 : infra.settings().timeoutMs),
 		);
-		if (timeoutMs <= 0) {
-			this.#retention = { ...EMPTY_RETENTION, phase: "skipped", reason: "deadline", revision: source.revision };
-			this.#event("lesson-extraction-skipped", { reason: "deadline", revision: source.revision });
-			return this.#retention;
-		}
+		if (timeoutMs <= 0) return skip("deadline", source.revision);
 		let client: TaskMemoryModelClient | null;
 		try {
 			client = infra.client.getModelClient();
@@ -1365,7 +1357,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		const infra = this.#infrastructure;
 		if (infra?.settings().enabled && infra.dataDir && this.#deliveryBaseline?.session !== infra.currentSession?.()?.id) {
 			try {
-				this.#sessionBaseline(infra.cwd?.() ?? process.cwd());
+				this.#sessionBaseline(this.#cwd(infra));
 			} catch {
 				// An unreadable store leaves the baseline to the first reminder.
 			}
@@ -1448,11 +1440,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		let issued: MemoryConsumptionReceipt | null = null;
 		const offer = buildObservationOffer(input, this.#offerable(current), () => {
 			if (issued === null || this.#issued.get(issued.offerId) !== issued) return false;
-			const live =
-				guard() &&
-				this.#enabled &&
-				this.#infrastructure?.settings().surfaces.observe === "on" &&
-				!!this.#infrastructure?.settings().enabled;
+			const live = guard() && this.#observeLive();
 			// Revocation is permanent: an offer seen invalid once never comes back.
 			if (!live) this.#issued.delete(issued.offerId);
 			return live;
@@ -1544,11 +1532,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 					this.#consumed.get(child.id) === child.digest ||
 					observationDigest(child.scope) !== observationDigest(parent.scope) ||
 					observationDigest(child.checkpoint) !== observationDigest(parent.checkpoint) ||
-					!child.coverage.every((unit) =>
-						parent.coverage.some(
-							(covered) => covered.digest === unit.digest && observationDigest(covered.refs) === observationDigest(unit.refs),
-						),
-					)
+					!child.coverage.every((unit) => parent.coverage.some((covered) => sameCoverageUnit(covered, unit)))
 				)
 					continue;
 				this.#consumed.set(child.id, child.digest);
@@ -1615,11 +1599,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 	}
 }
 
-function sameRepository(
-	record: MemoryRepositoryIdentity | undefined,
-	active: MemoryRepositoryIdentity,
-): record is MemoryRepositoryIdentity {
-	return record !== undefined && record.kind === active.kind && record.key === active.key;
+function sameCoverageUnit(
+	a: Pick<ObservationSourceUnit, "digest" | "refs">,
+	b: Pick<ObservationSourceUnit, "digest" | "refs">,
+): boolean {
+	return a.digest === b.digest && observationDigest(a.refs) === observationDigest(b.refs);
 }
 
 /** Retention reached a decision that another attempt would not change. */
@@ -1687,11 +1671,7 @@ function plausibleObservationGain(units: readonly ObservationSourceUnit[]): bool
 /** Runs of two or more ready batches whose coverage is contiguous in the source, oldest first. */
 function contiguousRuns(source: ObservationSource, ready: readonly SessionObservation[]): SessionObservation[][] {
 	const position = (unit: ObservationSourceUnit | undefined) =>
-		unit === undefined
-			? -1
-			: source.units.findIndex(
-					(current) => current.digest === unit.digest && observationDigest(current.refs) === observationDigest(unit.refs),
-				);
+		unit === undefined ? -1 : source.units.findIndex((current) => sameCoverageUnit(current, unit));
 	const placed = ready
 		.map((batch) => ({ batch, start: position(batch.coverage[0]), end: position(batch.coverage.at(-1)) }))
 		.filter((item) => item.start >= 0 && item.end >= item.start)

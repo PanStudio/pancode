@@ -17,84 +17,76 @@ import type { InterventionScope } from "./scope.js";
 
 export const MEMORY_INTERVENTION_ACTIVITY_LIMIT = 20;
 
-export function createInterventionTelemetry(scope: InterventionScope) {
+export function emitTelemetry(
+	scope: InterventionScope,
+	triggerReasons: ReadonlyArray<TaskMemoryTelemetryTrigger>,
+	tier: TaskMemoryTelemetryTier,
+	decision: TaskMemoryTelemetryDecision,
+	reason: TaskMemoryPolicyReason,
+	citedEntriesCount: number,
+	inputTokens: Fact<number>,
+	outputTokens: Fact<number>,
+	started: bigint,
+	operations: {
+		calls?: TaskMemoryPolicyResult["calls"];
+		bankOperations: number;
+		droppedOperations: number;
+		refusalReason?: string;
+		resumeAt?: string;
+	} = {
+		bankOperations: 0,
+		droppedOperations: 0,
+	},
+	route?: TaskMemoryRoute,
+	context: TelemetryContext | null | undefined = scope.stepContext,
+): void {
 	const { deps } = scope;
-
-	return { emitTelemetry, citedEntries, citedEntryCount };
-
-	function emitTelemetry(
-		triggerReasons: ReadonlyArray<TaskMemoryTelemetryTrigger>,
-		tier: TaskMemoryTelemetryTier,
-		decision: TaskMemoryTelemetryDecision,
-		reason: TaskMemoryPolicyReason,
-		citedEntries: number,
-		inputTokens: Fact<number>,
-		outputTokens: Fact<number>,
-		started: bigint,
-		operations: {
-			calls?: TaskMemoryPolicyResult["calls"];
-			bankOperations: number;
-			droppedOperations: number;
-			refusalReason?: string;
-			resumeAt?: string;
-		} = {
-			bankOperations: 0,
-			droppedOperations: 0,
-		},
-		route?: TaskMemoryRoute,
-		context: TelemetryContext | null | undefined = scope.stepContext,
-	): void {
-		const next = deps.bank.snapshot();
-		const bankDelta = taskMemoryBankDelta(scope.telemetryBankSnapshot, next);
-		scope.telemetryBankSnapshot = next;
-		const latencyMs = Number(process.hrtime.bigint() - started) / 1_000_000;
-		try {
-			deps.telemetry?.record({
-				...(context == null ? {} : { context }),
-				triggerReasons,
-				tier,
-				bankDelta,
-				decision,
-				reason,
-				...(operations.calls === undefined ? {} : { calls: operations.calls }),
-				bankOperations: operations.bankOperations,
-				droppedOperations: operations.droppedOperations,
-				...(operations.refusalReason === undefined ? {} : { refusalReason: operations.refusalReason }),
-				citedEntries,
-				inputTokens,
-				outputTokens,
-				latencyMs,
-				...(route === undefined ? {} : { route }),
-				...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
-			});
-		} catch {
-			// Observability must never steer or block the memory policy.
-		}
-		const event: TaskMemoryActivityEvent = {
-			at: new Date().toISOString(),
-			triggerReasons: [...new Set(triggerReasons)],
+	const next = deps.bank.snapshot();
+	const bankDelta = taskMemoryBankDelta(scope.telemetryBankSnapshot, next);
+	scope.telemetryBankSnapshot = next;
+	const latencyMs = Number(process.hrtime.bigint() - started) / 1_000_000;
+	try {
+		deps.telemetry?.record({
+			...(context == null ? {} : { context }),
+			triggerReasons,
 			tier,
+			bankDelta,
 			decision,
 			reason,
-			citedEntries,
-			bankWrites: countBankWrites(bankDelta),
+			...(operations.calls === undefined ? {} : { calls: operations.calls }),
+			bankOperations: operations.bankOperations,
+			droppedOperations: operations.droppedOperations,
+			...(operations.refusalReason === undefined ? {} : { refusalReason: operations.refusalReason }),
+			citedEntries: citedEntriesCount,
+			inputTokens,
+			outputTokens,
 			latencyMs,
+			...(route === undefined ? {} : { route }),
 			...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
-		};
-		scope.activity.unshift(event);
-		if (scope.activity.length > MEMORY_INTERVENTION_ACTIVITY_LIMIT)
-			scope.activity.length = MEMORY_INTERVENTION_ACTIVITY_LIMIT;
+		});
+	} catch {
+		// Observability must never steer or block the memory policy.
 	}
+	const event: TaskMemoryActivityEvent = {
+		at: new Date().toISOString(),
+		triggerReasons: [...new Set(triggerReasons)],
+		tier,
+		decision,
+		reason,
+		citedEntries: citedEntriesCount,
+		bankWrites: countBankWrites(bankDelta),
+		latencyMs,
+		...(operations.resumeAt === undefined ? {} : { resumeAt: operations.resumeAt }),
+	};
+	scope.activity.unshift(event);
+	if (scope.activity.length > MEMORY_INTERVENTION_ACTIVITY_LIMIT)
+		scope.activity.length = MEMORY_INTERVENTION_ACTIVITY_LIMIT;
+}
 
-	function citedEntries(message: string | null): TaskMemoryEntry[] {
-		if (message === null) return [];
-		const snapshot = deps.bank.snapshot();
-		return [...snapshot.knowledge, ...snapshot.procedural].filter((entry) => message.includes(`[${entry.id}]`));
-	}
-
-	function citedEntryCount(message: string | null): number {
-		return citedEntries(message).length;
-	}
+export function citedEntries(scope: InterventionScope, message: string | null): TaskMemoryEntry[] {
+	if (message === null) return [];
+	const snapshot = scope.deps.bank.snapshot();
+	return [...snapshot.knowledge, ...snapshot.procedural].filter((entry) => message.includes(`[${entry.id}]`));
 }
 
 function countBankWrites(delta: TaskMemoryBankDelta): number {
