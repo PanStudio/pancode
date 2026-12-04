@@ -62,25 +62,7 @@ function isWiderThanOwnerOnly(mode: number): boolean {
 	return (mode & OWNER_ONLY_EXTRA_BITS) !== 0;
 }
 
-/**
- * Tighten `path` to 0600 when it is wider, leaving a stricter mode such as
- * 0400 alone. Returns the mode it replaced, or null when nothing changed.
- * POSIX modes carry no meaning on Windows, so the check does not run there.
- */
-function tightenToOwnerOnly(path: string): number | null {
-	if (process.platform === "win32" || !existsSync(path)) return null;
-	const mode = statSync(path).mode & 0o777;
-	if (!isWiderThanOwnerOnly(mode)) return null;
-	chmodSync(path, 0o600);
-	return mode;
-}
-
-/**
- * The win32 "credentials" row from the file's DACL (SDDL, by SID): an allow ACE
- * for anyone beyond the account, SYSTEM and Administrators lets another local
- * account read or replace the key, which `--fix` removes. `removed` names the
- * principals a `--fix` in this run took off the ACL.
- */
+/** Win32 "credentials" row from the file's DACL: warn on any allow ACE beyond the account, SYSTEM and Administrators. */
 export function windowsCredentialsFinding(
 	path: string,
 	acl: WindowsAclRead,
@@ -116,13 +98,7 @@ export function windowsCredentialsFinding(
 	};
 }
 
-/**
- * Why the credentials store did not fully parse, read through the same
- * `openAuthStorage` the auth commands use, or null when it is clean. The row
- * used to report the file mode and nothing else, so a store this version cannot
- * parse printed `OK credentials 600` while every provider in it read back as
- * disconnected.
- */
+/** Parse error from `openAuthStorage`, or null when the credentials store is clean. */
 function credentialsDamage(): string | null {
 	try {
 		return openAuthStorage().damageReason();
@@ -131,7 +107,7 @@ function credentialsDamage(): string | null {
 	}
 }
 
-/** Only a file that is not there means no key was saved; a path that cannot be looked at is reported. */
+/** Only ENOENT means no key was saved; an unreadable path is reported. */
 function credentialsAbsent(path: string): boolean {
 	try {
 		lstatSync(path);
@@ -141,14 +117,7 @@ function credentialsAbsent(path: string): boolean {
 	}
 }
 
-/**
- * True when PanCode has never written to this home: each of the four roots is
- * missing or an empty directory. A `mkdir -p`, an installer or another tool can
- * create the roots before PanCode first runs, and that is still a home waiting
- * for setup. Anything inside a root (a settings.yaml, a credentials file, a
- * telemetry journal, a stale home.json) is a home PanCode once touched, and the
- * per-row report is the honest one for it.
- */
+/** True when all four PanCode roots are missing or empty directories (never written by PanCode). */
 export function isUninitializedHome(dirs: ReturnType<typeof resolvePancodeDirs> = resolvePancodeDirs()): boolean {
 	return [dirs.config, dirs.data, dirs.state, dirs.cache].every((root) => {
 		try {
@@ -160,12 +129,17 @@ export function isUninitializedHome(dirs: ReturnType<typeof resolvePancodeDirs> 
 	});
 }
 
-/**
- * The install method row. An installer install also names the Node it owns and
- * the prefix the launcher runs, and warns when this process is not that Node
- * (PANCODE_NODE, or the package entry run by hand), since `upgrade` keeps
- * the managed runtime rather than the one running now.
- */
+function formatLastBackgroundUpdate(
+	last: ReturnType<typeof readDeferredResult> | ReturnType<typeof readLastBackgroundUpdate>,
+): string {
+	if (!last) return "";
+	const outcome = last.ok
+		? `ok v${last.from} -> v${last.to}`
+		: `failed v${last.to}: ${last.detail}${"log" in last && last.log ? `; log ${last.log}` : ""}`;
+	return `; last background update ${new Date(last.at).toISOString()}: ${outcome}`;
+}
+
+/** Install method row: package-manager deferred update status, or managed installer Node/prefix checks. */
 function installMethodFinding(installation: Installation): DoctorFinding {
 	if (installation.kind === "unknown") {
 		return {
@@ -176,34 +150,33 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 		};
 	}
 	const record = installation.installer;
-	if (installation.kind !== "installer" || record === undefined) {
-		if (!["npm", "pnpm", "bun"].includes(installation.kind))
-			return {
-				ok: true,
-				name: "install method",
-				detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)})`,
-			};
-		// #436: a user-writable package-manager prefix updates after the session quits.
-		let setting = true;
-		try {
-			setting = readSettings().interface.autoUpdate;
-		} catch {
-			// The settings row reports an unreadable file.
-		}
+	const isInstaller = installation.kind === "installer" && record !== undefined;
+	if (!isInstaller && !["npm", "pnpm", "bun"].includes(installation.kind)) {
+		return {
+			ok: true,
+			name: "install method",
+			detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)})`,
+		};
+	}
+	// #436: auto-update policy for package-manager and installer installs.
+	let autoUpdate = true;
+	try {
+		autoUpdate = readSettings().interface.autoUpdate;
+	} catch {
+		// The settings row reports an unreadable file; the policy falls back to the default.
+	}
+	const cache = resolvePancodeDirs().cache;
+	if (!isInstaller) {
 		const off =
 			process.env.PANCODE_AUTO_UPDATE === "0"
 				? "env"
-				: !setting
+				: !autoUpdate
 					? "setting"
 					: deferredUpdateTarget(installation, "0.0.0") === null
 						? "prefix not user-writable"
 						: null;
-		const cache = resolvePancodeDirs().cache;
 		const pending = readDeferredResult(deferredResultPath(installation, cache));
 		const last = pending?.deferred ? null : (pending ?? readLastBackgroundUpdate(installation, cache));
-		const lastText = last
-			? `; last background update ${new Date(last.at).toISOString()}: ${last.ok ? `ok v${last.from} -> v${last.to}` : `failed v${last.to}: ${last.detail}${"log" in last && last.log ? `; log ${last.log}` : ""}`}`
-			: "";
 		const wait = readDeferredWait(installation, cache, readPancodeVersion());
 		const waitText = wait
 			? `; update to v${wait.to} waiting for ${wait.detail} since ${new Date(wait.at).toISOString()}`
@@ -212,33 +185,26 @@ function installMethodFinding(installation: Installation): DoctorFinding {
 			ok: true,
 			...((last && !last.ok) || wait ? { level: "warn" as const } : {}),
 			name: "install method",
-			detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)}; update after exit ${off ? `off (${off})` : "on"}${lastText}${waitText})`,
+			detail: `${installation.kind} (${installation.root}; ${describeTracking(installation)}; update after exit ${off ? `off (${off})` : "on"}${formatLastBackgroundUpdate(last)}${waitText})`,
 		};
 	}
 	const stale = record.current !== installation.prefix ? `; the launcher now runs ${record.current}` : "";
 	const foreignNode = process.execPath !== record.node ? `; this process runs ${process.execPath} instead` : "";
-	// #436: name which switch holds background installs off and how the last one ended.
-	let setting = true;
-	try {
-		setting = readSettings().interface.autoUpdate;
-	} catch {
-		// The settings row reports an unreadable file; the policy falls back to the default.
-	}
-	const policy = nativeAutoUpdatePolicy(installation, setting);
-	const tracking = `; ${describeTracking(installation, { autoUpdate: policy })}`;
-	const last = readLastBackgroundUpdate(installation, resolvePancodeDirs().cache);
-	const lastUpdate = last
-		? `; last background update ${new Date(last.at).toISOString()}: ${last.ok ? `ok v${last.from} -> v${last.to}` : `failed v${last.to}: ${last.detail}`}`
-		: "";
+	const tracking = `; ${describeTracking(installation, { autoUpdate: nativeAutoUpdatePolicy(installation, autoUpdate) })}`;
+	const last = readLastBackgroundUpdate(installation, cache);
 	return {
 		ok: true,
 		...(stale || foreignNode || (last && !last.ok) ? { level: "warn" as const } : {}),
 		name: "install method",
-		detail: `installer (prefix ${installation.prefix ?? installation.root}; runtime Node v${record.nodeVersion} ${record.nodeBuild} at ${record.node}${stale}${foreignNode}${tracking}${lastUpdate})`,
+		detail: `installer (prefix ${installation.prefix ?? installation.root}; runtime Node v${record.nodeVersion} ${record.nodeBuild} at ${record.node}${stale}${foreignNode}${tracking}${formatLastBackgroundUpdate(last)})`,
 	};
 }
 
 export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
+	const dirs = resolvePancodeDirs();
+	const config = dirs.config;
+	const settings = join(config, "settings.yaml");
+	const creds = join(config, "credentials.yaml");
 	let repairFailure: string | null = null;
 	let settingsRepair: SettingsRepairResult | null = null;
 	let settingsTightenedFrom: number | null = null;
@@ -247,25 +213,21 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	const rootsTightened: string[] = [];
 	const rootsRestored = new Set<string>();
 	let initReport: ReturnType<typeof initializePancodeHome> | null = null;
-	const preFixRoots = options.fix ? resolvePancodeDirs() : null;
-	const dirsBefore = preFixRoots
+	const dirsBefore = options.fix
 		? {
-				config: existsSync(preFixRoots.config),
-				data: existsSync(preFixRoots.data),
-				state: existsSync(preFixRoots.state),
-				cache: existsSync(preFixRoots.cache),
+				config: existsSync(dirs.config),
+				data: existsSync(dirs.data),
+				state: existsSync(dirs.state),
+				cache: existsSync(dirs.cache),
 			}
 		: null;
 	const stateBefore = options.fix ? readStateInfoResult().info : null;
 	let memoryRepair: MemoryStoreRepair | null = null;
 	if (options.fix) {
-		// A repair that throws used to take the whole report with it, so the one
-		// command that explains the damage printed nothing. Record it and carry on;
-		// the rows below are what say which root is wrong.
+		// Record repair failures and continue so the diagnostic rows below still print.
 		try {
-			const roots = preFixRoots ?? resolvePancodeDirs();
-			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
-				for (const path of Object.values(roots)) {
+			if (process.platform !== "win32" && pancodeDirLayoutProblems(dirs).length === 0) {
+				for (const path of Object.values(dirs)) {
 					if (!existsSync(path)) continue;
 					const stat = statSync(path);
 					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o700) !== 0o700) {
@@ -276,9 +238,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			}
 			initReport = initializePancodeHome();
 			// After init, so a root it just stamped as PanCode's passes the same test reset uses.
-			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
+			if (process.platform !== "win32" && pancodeDirLayoutProblems(dirs).length === 0) {
 				for (const role of PRIVATE_ROOT_ROLES) {
-					const path = roots[role];
+					const path = dirs[role];
 					if (!existsSync(path) || removablePancodeRootProblem(role, path) !== null) continue;
 					const stat = statSync(path);
 					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o077) !== 0) {
@@ -288,30 +250,34 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				}
 			}
 			settingsRepair = repairSettingsCoercions();
-			settingsTightenedFrom = tightenToOwnerOnly(join(resolvePancodeDirs().config, "settings.yaml"));
-			const credentialsPath = join(resolvePancodeDirs().config, "credentials.yaml");
-			if (existsSync(credentialsPath)) {
+			if (process.platform !== "win32" && existsSync(settings)) {
+				const mode = statSync(settings).mode & 0o777;
+				if (isWiderThanOwnerOnly(mode)) {
+					chmodSync(settings, 0o600);
+					settingsTightenedFrom = mode;
+				}
+			}
+			if (existsSync(creds)) {
 				if (process.platform !== "win32") {
-					const beforeMode = statSync(credentialsPath).mode & 0o777;
+					const beforeMode = statSync(creds).mode & 0o777;
 					if (beforeMode !== 0o600) {
-						chmodSync(credentialsPath, 0o600);
+						chmodSync(creds, 0o600);
 						credentialsTightenedFrom = beforeMode;
 					}
 				} else {
-					chmodSync(credentialsPath, 0o600);
+					chmodSync(creds, 0o600);
 				}
-				// Who held an ACE before the repair, so the row can say what it removed.
-				const before = process.platform === "win32" ? readWindowsAcl(credentialsPath) : null;
-				// The directory first, so a later write's temp file starts owner-only too.
-				const credentialsDir = dirname(credentialsPath);
+				const before = process.platform === "win32" ? readWindowsAcl(creds) : null;
+				// Tighten the directory first so later temp-file writes start owner-only too.
+				const credentialsDir = dirname(creds);
 				const dirFailure = applyOwnerOnlyAcl(credentialsDir, {}, { directory: true });
 				if (dirFailure !== null) throw new Error(`could not make ${credentialsDir} owner-only: ${dirFailure}`);
-				const aclFailure = applyOwnerOnlyAcl(credentialsPath);
-				if (aclFailure !== null) throw new Error(`could not make ${credentialsPath} owner-only: ${aclFailure}`);
+				const aclFailure = applyOwnerOnlyAcl(creds);
+				if (aclFailure !== null) throw new Error(`could not make ${creds} owner-only: ${aclFailure}`);
 				if (before !== null && "dacl" in before)
 					credentialsAclRemoved = extraAclPrincipals(before.dacl, currentWindowsAccount()).map(aclPrincipalName);
 			}
-			memoryRepair = repairMemoryStore(resolvePancodeDirs().data);
+			memoryRepair = repairMemoryStore(dirs.data);
 		} catch (error) {
 			repairFailure = error instanceof Error ? error.message : String(error);
 		}
@@ -344,7 +310,6 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		detail: engineReady ? "ready" : "missing required packages",
 	});
 
-	const dirs = resolvePancodeDirs();
 	const layoutProblems = pancodeDirLayoutProblems(dirs);
 	findings.push({
 		ok: layoutProblems.length === 0,
@@ -354,12 +319,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				? "config, data, state, and cache roots are absolute, distinct, and non-nesting"
 				: `${layoutProblems.join("; ")}. Set four absolute, distinct, non-nesting PANCODE_*_DIR paths before reset or uninstall`,
 	});
-	const config = dirs.config;
 	if (!options.fix && isUninitializedHome(dirs)) {
-		// A home PanCode has never written to is not a broken one. Seven `!!` rows
-		// each pointing at `--fix` read as damage to someone who ran `doctor` as
-		// their very first command after `npm install`, and the exit code said
-		// the same. One row names the state and the two commands that leave it.
+		// An untouched home is waiting for setup, not damaged: emit one row instead of seven failures.
 		findings.push({
 			ok: true,
 			level: "warn",
@@ -370,29 +331,20 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		});
 		return findings;
 	}
-	const withDirRepaired = (role: "config" | "data" | "state" | "cache", finding: DoctorFinding): DoctorFinding =>
-		options.fix === true && ((dirsBefore !== null && !dirsBefore[role] && finding.ok) || rootsRestored.has(dirs[role]))
-			? { ...finding, repaired: true }
-			: finding;
-	findings.push(withDirRepaired("config", directoryFinding("config dir", config)));
-	findings.push(withDirRepaired("data", directoryFinding("data dir", dirs.data)));
-	findings.push(withDirRepaired("state", directoryFinding("state dir", dirs.state)));
-	findings.push(withDirRepaired("cache", directoryFinding("cache dir", dirs.cache)));
+	for (const role of ["config", "data", "state", "cache"] as const) {
+		const finding = directoryFinding(`${role} dir`, dirs[role]);
+		const repaired =
+			options.fix === true && ((dirsBefore !== null && !dirsBefore[role] && finding.ok) || rootsRestored.has(dirs[role]));
+		findings.push(repaired ? { ...finding, repaired: true } : finding);
+	}
 	for (const role of PRIVATE_ROOT_ROLES) {
 		const notOwned =
-			pancodeDirLayoutProblems(dirs).length > 0
-				? "a root layout problem reported above"
-				: removablePancodeRootProblem(role, dirs[role]);
+			layoutProblems.length > 0 ? "a root layout problem reported above" : removablePancodeRootProblem(role, dirs[role]);
 		const finding = privateRootFinding(`${role} dir`, dirs[role], rootsTightened, notOwned);
 		if (finding) findings.push(finding);
 	}
 
-	// The settings row runs the loader's own read: anything readSettings would
-	// refuse to start on shows up here read-only, with the exact key paths and
-	// the remedy that fits the failure. Reading it here a second time and
-	// formatting it separately is what let this row call a parse error
-	// `unreadable:` while the loader called the same file invalid YAML.
-	const settings = join(config, "settings.yaml");
+	// Validate via the loader's own reader so doctor matches what startup would refuse.
 	if (!existsSync(settings)) {
 		findings.push({
 			ok: false,
@@ -428,8 +380,6 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			});
 		}
 		if (validation.coercions.length > 0) {
-			// Loading works today, so this is a warning and not a failure. The file
-			// keeps its booleans until `--fix` rewrites exactly those values.
 			findings.push({
 				ok: true,
 				level: "warn",
@@ -459,10 +409,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		}
 	}
 
-	// Single "credentials" row covers every state (none saved / wrong mode /
-	// correct mode / read error) so external assertions can grep one stable
-	// row name instead of branching on state. The first saved key creates the file.
-	const creds = join(config, "credentials.yaml");
+	// Single "credentials" row covers every state so external assertions have one stable row name.
 	if (credentialsAbsent(creds)) {
 		findings.push({
 			ok: true,
@@ -474,9 +421,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			accessSync(creds, constants.R_OK);
 			const damage = credentialsDamage();
 			if (process.platform === "win32") {
-				// Windows reports every writable file as 666 and chmod cannot narrow
-				// it, so the mode says nothing there; the file's ACL is what decides
-				// which other accounts can read or replace the key.
+				// Windows reports every writable file as 666, so the file's ACL decides access there.
 				const winFinding =
 					damage === null
 						? windowsCredentialsFinding(creds, readWindowsAcl(creds), currentWindowsAccount(), credentialsAclRemoved)
@@ -498,9 +443,6 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				});
 			}
 		} catch (err) {
-			// `String(err)` put a raw `Error: EACCES...` in the row and named no
-			// remedy, the one shape every other failing row avoids. `--fix` chmods
-			// this file to 600, so it is the command that repairs the common case.
 			const message = err instanceof Error ? err.message : String(err);
 			findings.push({
 				ok: false,
@@ -512,13 +454,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 
 	const stateRead = readStateInfoResult();
 	const state = stateRead.info;
-	// A dev build never rewrites the recorded version (see initializePancodeHome), so
-	// a record from the installed release is the expected state, not a stale one.
-	const devBuild = isDevVersion(version.pancode);
-	const stateCurrent = Boolean(state && (state.version === version.pancode || devBuild));
-	// Each stamp names what actually happened. A record rebuilt by `--fix` over a
-	// state root whose install time was gone carries no installedAt, and the row
-	// used to print the repair minute as the day PanCode was installed.
+	// A dev build never rewrites the recorded version (see initializePancodeHome), so an older release record is expected.
+	const stateCurrent = Boolean(state && (state.version === version.pancode || isDevVersion(version.pancode)));
 	const stateStamps = state
 		? [
 				state.installedAt ? `installed ${state.installedAt}` : null,
@@ -542,13 +479,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				? `${state.version} (${stateStamp})${state.version === version.pancode ? "" : "; this dev build leaves the recorded version alone"}`
 				: `stale ${state.version} (${stateStamp}); current ${version.pancode} (run \`pancode doctor --fix\`)`
 			: stateRead.problem !== null
-				? // Present but unreadable. `--fix` cannot repair this one: it fails on
-					// the same permissions, so pointing there would send the user in a
-					// circle.
-					stateRead.problem
-				: // Every other failing row names the command that repairs it. This one
-					// said only "missing", and `pancode doctor --fix` does write it.
-					"missing (run `pancode doctor --fix`)",
+				? stateRead.problem
+				: "missing (run `pancode doctor --fix`)",
 		...(stateRepaired ? { repaired: true } : {}),
 	});
 
@@ -569,25 +501,21 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	return findings;
 }
 
-/**
- * One finding is one row, so a detail carrying newlines has to be folded
- * before it reaches the column layout. A YAML parse error is the case that
- * forced this: its message embeds the offending source line and a caret,
- * which pushed the rows below it out of alignment and buried them under a
- * blank stretch that read as the end of the report.
- */
+/** Fold newlines into spaces so multi-line errors (e.g. YAML parse carets) stay on one report row. */
 export function foldDetail(detail: string): string {
 	return detail.replace(/\s*\n\s*/g, " ").trim();
 }
 
 export function formatDoctorReport(findings: DoctorFinding[]): string {
-	const lines = findings.map(withDoctorCommand).map((f) => {
-		const level = f.level ?? (f.ok ? "ok" : "error");
-		const badge =
-			level === "ok" ? (f.repaired ? "FIX" : "OK") : level === "info" ? "INFO" : level === "warn" ? "WARN" : "!! ";
-		return `${badge.padEnd(4)} ${f.name.padEnd(22)} ${foldDetail(f.detail)}`;
-	});
-	return lines.join("\n");
+	return findings
+		.map((finding) => {
+			const f = withDoctorCommand(finding);
+			const level = f.level ?? (f.ok ? "ok" : "error");
+			const badge =
+				level === "ok" ? (f.repaired ? "FIX" : "OK") : level === "info" ? "INFO" : level === "warn" ? "WARN" : "!! ";
+			return `${badge.padEnd(4)} ${f.name.padEnd(22)} ${foldDetail(f.detail)}`;
+		})
+		.join("\n");
 }
 
 /** Keep CLI, JSON and in-session warnings actionable even when an optional check only supplies a diagnosis. */
