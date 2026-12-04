@@ -17,6 +17,8 @@ import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
 import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
 import { compactionFailureOf } from "../../domains/memory/index.js";
+import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
+import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import { type CompactionTrigger, mainSkillContextState } from "../../domains/session/entries.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
@@ -26,7 +28,6 @@ import { HOST_STATUS_NOTICE_KEY } from "../chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY, renderCompactionSummaryLine } from "../compaction-lines.js";
 import {
 	type ContextFold,
-	computeRetainedSuffixBudget,
 	type EvictionStageInput,
 	type FoldDecision,
 	type FoldStageInput,
@@ -654,18 +655,32 @@ export function createAutoCompactSummary(
 		if (summaryCap !== undefined) budget.summaryOutputCap = summaryCap;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
-			const suffixBudget = computeRetainedSuffixBudget({
-				estimate,
-				knownWindow,
-				compactionWindow,
-				compactionThreshold,
-				ceilingTokens,
-				fitOutputReserve: resolveFitOutputReserve(agentRuntime, estimate.tokens),
-				triggerTokens: route.triggerTokens(estimate.tokens),
-				activeEntries: activeEntries(),
-			});
-			budget.keepRecentTokens = suffixBudget.keepRecentTokens;
-			budget.retainedTargetTokens = suffixBudget.retainedTargetTokens;
+			const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
+			const inputTarget = knownWindow
+				? Math.min(compactionWindow * compactionThreshold, estimate.contextWindow - output)
+				: ceilingTokens;
+			const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
+			const calibration = Math.max(
+				0,
+				estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
+			);
+			// History space is measured below the automatic trigger, not the request-fit target: a reasoning route's
+			// summary reserve can put the trigger far below that target, and a suffix sized against the target then
+			// kept nearly all history, so each summary landed just under the trigger and the next turn re-fired it
+			// (bt-18). The suffix keeps 30% of that space and the checkpoint takes about as much, so the cut lands
+			// near 60% and leaves 40% for growth before the next summary. Without room below the trigger the
+			// request-fit target still sizes the cut. The cut remains structural, so the continuation guard verifies it.
+			const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
+			const belowTrigger = Math.min(inputTarget, route.triggerTokens(estimate.tokens)) - fixedTokens;
+			const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
+			// A cumulative checkpoint grows each cycle, so a fixed 30% suffix let the cut creep toward the trigger. The
+			// suffix gives back what the current checkpoint takes past its 30%, down to 10%, to hold the cut near 60%.
+			// It cannot drop below the newest tool batch, so the summary request also names the room 60% leaves it.
+			const checkpoint = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
+			const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
+			const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
+			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
+			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
 			if (requiredFit) budget.requireFit = true;
 			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}

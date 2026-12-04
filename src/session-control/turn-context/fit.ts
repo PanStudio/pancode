@@ -237,14 +237,7 @@ export function createTurnContextFit(
 		pendingUserText?: string,
 		floor = 0,
 		history?: MessageListDigests,
-		replayMessages?: ReadonlyArray<AgentMessage>,
 	): number => {
-		if (replayMessages !== undefined) {
-			const live = liveContextEstimate(agentRuntime, pendingUserText, replayMessages);
-			const pending = pendingMessages(pendingUserText);
-			const pi = estimateEngineRequestTokens(agentRuntime.agent, [...visibleMessages(replayMessages), ...pending]);
-			return Math.max(floor, live.tokens, pi);
-		}
 		const observed = history ?? shared.observeHistory(agentRuntime);
 		const live = liveContextEstimate(agentRuntime, pendingUserText, undefined, observed);
 		const pending = pendingMessages(pendingUserText);

@@ -98,8 +98,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		deps: { ...deps, emitNotice: (text) => deps.emitNotice(text, "info", CONTEXT_STATUS_NOTICE_KEY) },
 		state,
 		liveContextEstimate,
-		overflowFitTokens: (runtime, pendingUserText, replayMessages) =>
-			overflowFitTokens(runtime, pendingUserText, 0, undefined, replayMessages),
+		overflowFitTokens: (runtime, pendingUserText) => overflowFitTokens(runtime, pendingUserText),
 		pinOverflowFit,
 		reconciledHistoryTokens: (runtime, commit) => reconciledHistoryTokens(runtime, undefined, commit),
 		evictionAnchor,
