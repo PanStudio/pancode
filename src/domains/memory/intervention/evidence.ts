@@ -208,8 +208,9 @@ export function recordShownRead(
 	const { startLine: start, endLine: end } = range ?? {};
 	if (typeof start !== "number" || typeof end !== "number" || end < start || range?.partialLine === true) return;
 	const bytes = file?.bytes;
+	if (typeof bytes !== "number") return;
 	const mtimeMs = file?.mtimeMs;
-	if (typeof bytes !== "number" || typeof mtimeMs !== "number") return;
+	if (typeof mtimeMs !== "number") return;
 	const ranges = scope.shownReads.get(path) ?? [];
 	ranges.push({ start, end, bytes, mtimeMs });
 	if (ranges.length > SHOWN_READS_PER_PATH) ranges.splice(0, ranges.length - SHOWN_READS_PER_PATH);
