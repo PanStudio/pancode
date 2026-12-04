@@ -7,6 +7,9 @@ import { type Attempt, byStart, edit, invoked, routeOf, unknownSum, unobserved }
 /** Side and worker calls carry no main-loop prefix baseline, so they neither infer unknown-re-prefill breaks nor teach engine floors. */
 const isMainAttempt = (attempt: Attempt): boolean => attempt.ctx === null || attempt.ctx.agent.role === "main";
 
+const knownCount = (fact: Fact<number> | undefined): number | null =>
+	fact && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value : null;
+
 /**
  * A cache break re-prefilled what the cache had served past the shared band: more than 1,024 tokens and a tenth of the
  * previous request's prefix, which is what this call read plus what it prefilled again. A server whose usage omits
@@ -18,12 +21,10 @@ export function isBreak(attempt: Attempt): boolean {
 	if (!settled || settled.disposition === "never_sent") return false;
 	const re = settled.cache.rePrefilledTokens;
 	if (re.kind === "measured" || re.kind === "estimated") {
-		const known = (fact: Fact<number> | undefined) =>
-			fact && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value : null;
-		const prompt = known(settled.usage?.input);
-		const uncached = known(settled.cache.uncachedPrefillTokens);
+		const prompt = knownCount(settled.usage?.input);
+		const uncached = knownCount(settled.cache.uncachedPrefillTokens);
 		const served =
-			known(settled.usage?.cacheRead) ??
+			knownCount(settled.usage?.cacheRead) ??
 			settled.cache.timedReadTokens ??
 			(prompt !== null && uncached !== null ? Math.max(0, prompt - uncached) : 0);
 		return cacheBreakLoss(re.value, served + re.value);
@@ -50,9 +51,6 @@ export function divergence(attempt: Attempt): Fact<string | null> {
 }
 
 export const COLD_SELECTION = "cold\u0000";
-
-const knownCount = (fact: Fact<number> | undefined): number | null =>
-	fact && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value : null;
 
 /**
  * One sent call's cache read, cache write and uncached input, or null when its read went unreported: an omitted read
