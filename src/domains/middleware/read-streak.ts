@@ -67,7 +67,8 @@ const STREAK_EVIDENCE = "count:read-class-calls@no-progress-streak";
 export const READ_STREAK_SERIAL_EVIDENCE = "count:single-read-rounds@no-progress-streak";
 /** The evidence class of a decision-gate refusal (X7): a block, settled as one, never a ladder note. */
 export const READ_STREAK_GATE_EVIDENCE = "count:read-class-calls@decision-gate";
-const BATCH_SENTENCE = "Send the reads and searches you already know you need together in one round.";
+const BATCH_SENTENCE =
+	"Unless the operator asked for single calls, send the reads and searches you already know you need together in one round.";
 /** Compaction stages that may remove tool results from the request; a recall restores them instead. */
 const NON_FOLD_STAGES: ReadonlySet<string> = new Set(["working_set_recall"]);
 /**

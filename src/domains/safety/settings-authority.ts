@@ -19,7 +19,7 @@ import { inlineShellScript } from "./shell-segments.js";
 export const SETTINGS_AUTHORITY_RULE_ID = "settings-authority";
 
 export const SETTINGS_AUTHORITY_REASON =
-	"PanCode's settings, credentials and trust change only through the operator: propose a settings change with configure_pancode, which shows the operator the exact diff, and ask the operator to run credential commands such as `pancode auth login` themselves";
+	"PanCode's settings, credentials and trust change only through the operator: propose a settings change with configure_pancode, which shows the operator the exact diff, and ask the operator to run credential commands such as `pancode auth login` themselves. A command for a scratch home inside the workspace or a scratch root runs when it is one plain command (no pipe, chain, heredoc or substitution) prefixed with literal absolute `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR` and `PANCODE_STATE_DIR` paths";
 
 const LAUNCHER_PATH = /(?:^|\/)pancode[^/]*\/(?:.*\/)?(?:dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)$/u;
 const PACKAGE_SPEC = /^pancode(?:@\S*)?$/u;
