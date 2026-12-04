@@ -305,10 +305,13 @@ export function createTurnContextAutoCompact(
 						: null;
 		// A held automatic eviction holds only its own stage until the context grows (C-3): the summary keeps its own
 		// holds, and with the stage held it short-circuits here before an operation opens, as with the stage disabled.
-		const workingSetHeld =
+		const rearmWorkingSet =
 			pressureEstimate !== null &&
 			!requiredFit &&
 			settings.context.workingSet.enabled &&
+			!aboveFitLine(pressureEstimate.tokens);
+		const workingSetHeld =
+			rearmWorkingSet &&
 			contextFold.autoEvictionHeld({
 				agentRuntime,
 				projectedTokens: pressureEstimate.tokens,
@@ -331,12 +334,10 @@ export function createTurnContextAutoCompact(
 		}
 		// The hysteresis band. A checkpoint runs before every request, so without
 		// it a policy with unconditional rungs fires an event per step and
-		// cold-starts the prefix cache each time. Inside the band the automatic
-		// path does nothing at all, summary included; the overflow path still
-		// forces a fit, and the request-fit admission remains the safety net. The
-		// replay runner gates identically. It holds before the operation exists, so
-		// a held checkpoint shows no rail activity and records no operation (#422).
-		if (pressureEstimate && !requiredFit && deps.session?.current() && settings.context.workingSet.enabled) {
+		// cold-starts the prefix cache each time. Below the fit line the eviction
+		// band holds the automatic fold, summary included, before an operation
+		// opens so repeated holds do not create rail activity or ledger noise (#422).
+		if (rearmWorkingSet && deps.session?.current()) {
 			let held = false;
 			try {
 				const entries = deps.readSessionEntries() ?? [];
