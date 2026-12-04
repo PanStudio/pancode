@@ -38,7 +38,7 @@ const PROMPT = `Call the ${TOOL_PROBE_TOOL_NAME} tool exactly once with a=2 and 
 /** Enough for one small call, with room for a short preamble. */
 const MAX_TOKENS = 256;
 
-export interface ProbeToolCallOptions {
+interface ProbeToolCallOptions {
 	model: EngineModel;
 	timeoutMs: number;
 	apiKey?: string;
@@ -47,7 +47,7 @@ export interface ProbeToolCallOptions {
 	streamFn?: typeof streamSimple;
 }
 
-export interface ProbeToolCallResult {
+interface ProbeToolCallResult {
 	ok: boolean;
 	/** More than one stream frame (or, when the transport is opaque, delta) arrived before done. */
 	streamed: boolean;

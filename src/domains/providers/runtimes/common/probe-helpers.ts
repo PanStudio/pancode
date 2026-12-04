@@ -35,7 +35,7 @@ export async function probeOpenAIModels(
 	return (await probeOpenAIModelCatalog(base, ctx, modelsPath, headers)).models;
 }
 
-export interface OpenAIModelCatalogProbe {
+interface OpenAIModelCatalogProbe {
 	models: string[];
 	modelCapabilities: Record<string, Partial<CapabilityFlags>>;
 	modelStates: Record<string, ProbeModelStatus>;
@@ -391,12 +391,12 @@ interface LlamaCppProps {
 	total_slots?: unknown;
 }
 
-export interface LlamaCppPropsEnrichment {
+interface LlamaCppPropsEnrichment {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	serverVersion?: string;
 }
 
-export interface LlamaCppServerFlags {
+interface LlamaCppServerFlags {
 	contextSize?: number;
 	maxTokens?: number;
 	flashAttention?: boolean;
@@ -420,7 +420,7 @@ export interface LlamaCppServerFlags {
 	chatTemplateKwargs?: string;
 }
 
-export interface LlamaCppRequestContextWindow {
+interface LlamaCppRequestContextWindow {
 	/** What one request can use. */
 	contextWindow: number;
 	/** Present when `contextWindow` is a quotient of the server's total. */
@@ -474,7 +474,7 @@ function llamaCppIdleSlotEvictionNote(id: string, flags: LlamaCppServerFlags): s
 	return `${id} clears idle slots from its unified KV cache on every new request (--kv-unified, --parallel ${parallel}, idle-slot caching on): a returning prompt is restored from host RAM and can stall every slot for seconds; start it with --no-cache-idle-slots (preset: cache-idle-slots = false)`;
 }
 
-export interface LlamaCppStatusEnrichment {
+interface LlamaCppStatusEnrichment {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	modelId?: string;
 	serverFlags?: LlamaCppServerFlags;

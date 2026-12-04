@@ -15,7 +15,7 @@ import type {
 import { connectionBaseUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
-export interface AnthropicCompatSpec {
+interface AnthropicCompatSpec {
 	id: string;
 	displayName: string;
 	provider: string;
@@ -27,7 +27,7 @@ export interface AnthropicCompatSpec {
 	modelsPath?: string;
 }
 
-export interface AnthropicCompatSynthesisInput {
+interface AnthropicCompatSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;

@@ -45,7 +45,7 @@ export interface EndpointCapacity {
 }
 
 /** Endpoint priors keyed by canonical endpoint key. */
-export type EndpointSlotPriors = Readonly<Record<string, DiscoveredEndpointSlots>>;
+type EndpointSlotPriors = Readonly<Record<string, DiscoveredEndpointSlots>>;
 
 /** Runtime ids whose request schedulers are intentionally not modeled as fixed local slots. */
 const UNBOUNDED_LOCAL_NATIVE_RUNTIMES = new Set(["vllm", "sglang"]);
@@ -148,9 +148,9 @@ function positiveInteger(value: unknown): number | undefined {
 }
 
 /** The runtime facts capacity resolution needs; a full descriptor satisfies it. */
-export type EndpointRuntimeIdentity = Pick<RuntimeDescriptor, "id" | "tier">;
+type EndpointRuntimeIdentity = Pick<RuntimeDescriptor, "id" | "tier">;
 
-export interface EndpointCapacityInput {
+interface EndpointCapacityInput {
 	connection: ConnectionDescriptor;
 	/** Null when no runtime descriptor has resolved yet for `connection.runtime`. */
 	runtime: EndpointRuntimeIdentity | null;

@@ -4,7 +4,7 @@ import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import { connectionCredentialKey, connectionRequiresAuth, envKeyCopyRef, type RuntimeAuthMetadata } from "./storage.js";
 
 /** What removing a connection does to the credential it read. */
-export type ConnectionCredentialPlan =
+type ConnectionCredentialPlan =
 	| { action: "remove"; key: string }
 	| { action: "keep"; key: string; owner: { runtime: string } | { connections: ReadonlyArray<string> } };
 
@@ -68,7 +68,7 @@ export function planConnectionCredentialRemoval(
 	);
 }
 
-export interface ConnectionCredentialStore {
+interface ConnectionCredentialStore {
 	isStored(key: string): boolean;
 	remove(key: string): void;
 	/** Why the last write did not land, or null. */

@@ -9,9 +9,9 @@ import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import { extractLocalModelQuirks, type LocalModelQuirks } from "../../types/local-model-quirks.js";
 import type { RuntimeApiFamily } from "../../types/runtime-descriptor.js";
 
-export type LocalModelLifecycle = "user-managed" | "pancode-managed";
+type LocalModelLifecycle = "user-managed" | "pancode-managed";
 
-export interface PancodeLocalModelMetadata {
+interface PancodeLocalModelMetadata {
 	pancode?: {
 		connectionId: string;
 		runtimeId: string;
@@ -32,7 +32,7 @@ export interface PancodeLocalModelMetadata {
 	};
 }
 
-export interface LocalSynthesisInput {
+interface LocalSynthesisInput {
 	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;

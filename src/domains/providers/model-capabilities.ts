@@ -36,7 +36,7 @@ export function withholdUnreportedServingWindow(
 	return { capabilities: { ...merged, contextWindow: 0 }, withheld: merged.contextWindow !== 0 };
 }
 
-export interface ModelCapabilityPatchTarget {
+interface ModelCapabilityPatchTarget {
 	contextWindow?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
@@ -76,7 +76,7 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 	return model;
 }
 
-export interface ResolveModelCapabilitiesOptions {
+interface ResolveModelCapabilitiesOptions {
 	/**
 	 * Per-(connection, model) reasoning detection result, typically supplied by
 	 * `providers.getDetectedReasoning(connectionId, modelId)`. When true or

@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 
 import type { ProbeResult } from "../types/runtime-descriptor.js";
 
-export interface HttpProbeOptions {
+interface HttpProbeOptions {
 	url: string;
 	fetch?: typeof globalThis.fetch;
 	method?: "GET" | "HEAD" | "POST";
@@ -19,9 +19,9 @@ export interface HttpProbeOptions {
 	readErrorBody?: boolean;
 }
 
-export type JsonProbeOptions = HttpProbeOptions;
+type JsonProbeOptions = HttpProbeOptions;
 
-export interface HttpProbeResult extends ProbeResult {
+interface HttpProbeResult extends ProbeResult {
 	/** Status of a completed HTTP response; absent when body/transport work fails. */
 	status?: number;
 }

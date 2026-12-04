@@ -13,7 +13,7 @@
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { uncachedPrefillTokens } from "../../core/cache-telemetry.js";
 
-export interface EndpointThroughput {
+interface EndpointThroughput {
 	/** Newly evaluated prompt tokens per second, or null before a prefill was measured. */
 	prefillTokensPerSecond: number | null;
 	/** Generated tokens per second, or null before a generation was measured. */

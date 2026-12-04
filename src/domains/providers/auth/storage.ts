@@ -49,7 +49,7 @@ export interface OAuthCredential {
 
 export type AuthCredential = ApiKeyCredential | OAuthCredential;
 
-export type AuthStorageData = Record<string, AuthCredential>;
+type AuthStorageData = Record<string, AuthCredential>;
 
 export interface LockResult<T> {
 	result: T;
