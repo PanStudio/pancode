@@ -62,18 +62,19 @@ export interface EvictionPressureInput {
 }
 
 /**
- * S1's threshold and target. On a known window under 52,428 tokens the automatic trigger sits below S1's own gate,
- * so the age rung never acted and every pass paid for a summary; there S1 takes the trigger's fraction, and its
- * target scales by the same ratio, as notice and prepare do (0.75 x the trigger at the defaults). Every other case
- * keeps the raw figures (bt-47 tui-cf1 D6, cf1h-D5, ContextFold A3).
+ * S1's threshold and target. Whenever the automatic trigger sits below S1's own gate, S1 takes the trigger's
+ * fraction and scales its target by the same ratio, as notice and prepare do (0.75 x the trigger at the defaults),
+ * so the age rung acts before the fold falls through to a summary (bt-47 tui-cf1 D6, cf1h-D5, ContextFold A3).
+ * Every other case keeps the raw figures.
  *
  * That ratio applies to the history below the trigger, not to the static prefix S1 cannot evict: counted over the
  * whole trigger, an 8K prefix left the 40K route's history about half its space (bt-18 item 8).
  */
 export function evictionPressure(input: EvictionPressureInput): { threshold: number; target: number } {
-	if (!input.automatic || !(input.window > 0) || input.window >= SMALL_WINDOW_TOKENS || !(input.threshold > 0))
+	if (!input.automatic || !(input.window > 0) || !(input.threshold > 0))
 		return { threshold: input.threshold, target: input.target };
 	const threshold = input.triggerFraction();
+	if (!(threshold > 0) || threshold >= input.threshold) return { threshold: input.threshold, target: input.target };
 	const ratio = input.target / input.threshold;
 	const prefix = (input.prefixTokens ?? 0) / input.window;
 	if (!(prefix > 0) || prefix >= threshold) return { threshold, target: input.target * (threshold / input.threshold) };

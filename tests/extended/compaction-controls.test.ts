@@ -3438,7 +3438,8 @@ describe("compaction trigger output reservation", () => {
 		const { summaryOutputReserve } = await import("../../src/domains/session/compaction/summary-output.js");
 		// A reasoning chat route with no observed summary share reserves ceil(0.8 x 16,384 / 0.5) = 26,214; the turn
 		// reserve sits below it. Old trigger: min(0.8, 1 - 26,214 / window) x window. S1 kept the raw 0.8 gate and 0.6
-		// target on every window; under 52,428 its automatic pass now takes the trigger and 0.75 x the trigger (A3).
+		// target on every window; its automatic pass now takes the trigger and 0.75 x the trigger whenever the trigger
+		// sits below 0.8 (A3).
 		const model = { provider: "a1-table", baseUrl: "http://a1.invalid", id: "a1", maxTokens: 128_000, reasoning: true };
 		// A non-reasoning route with a 4,096 output limit reserves 8,192 (the turn's), at most 0.2W on a 50K window, but
 		// it also fits at 8,192, so its trigger sits a tenth of the window under that fit line: 50,000 - 8,192 - 5,000.
@@ -3463,8 +3464,8 @@ describe("compaction trigger output reservation", () => {
 			[40_000, 20_000, 20_000, 15_000], // trigger was 13,786; S1 was 32,000 and 24,000
 			[50_000, 36_808, 36_808, 0.75 * 36_808, small, "off"], // was 40,000 on the fit line; S1 was 40,000 and 30,000
 			[40_000, 40_000 - 13_107, 40_000 - 13_107, 0.75 * (40_000 - 13_107), thinkingOff, "off"], // was 20,000 (CTX-3)
-			[64_000, 64_000 - 26_214, 0.8 * 64_000, 0.6 * 64_000],
-			[128_000, 128_000 - 26_214, 0.8 * 128_000, 0.6 * 128_000],
+			[64_000, 64_000 - 26_214, 64_000 - 26_214, 0.75 * (64_000 - 26_214)],
+			[128_000, 128_000 - 26_214, 128_000 - 26_214, 0.75 * (128_000 - 26_214)],
 			[200_000, 0.8 * 200_000, 0.8 * 200_000, 0.6 * 200_000],
 		];
 		for (const [window, expected, s1Threshold, s1Target, route = model, thinking = "high"] of table) {
@@ -3499,7 +3500,8 @@ describe("compaction trigger output reservation", () => {
 			const auto = s1(true);
 			ok(Math.abs(auto.threshold * window - s1Threshold) < 1e-6, `${window} S1 threshold: ${auto.threshold * window}`);
 			ok(Math.abs(auto.target * window - s1Target) < 1e-6, `${window} S1 target: ${auto.target * window}`);
-			if (window >= 52_428) deepStrictEqual(auto, { threshold: 0.8, target: 0.6 }, `${window}: S1 inputs as today`);
+			if (fraction >= 0.8)
+				deepStrictEqual(auto, { threshold: 0.8, target: 0.6 }, `${window}: S1 inputs unchanged when trigger meets gate`);
 			deepStrictEqual(s1(false), { threshold: 0.8, target: 0.6 }, `${window}: a forced pass keeps S1's inputs`);
 			// S1's target counts the history below the trigger, not the static prefix it cannot evict (bt-18 item 8).
 			const prefixTokens = 8_300;
@@ -3511,7 +3513,7 @@ describe("compaction trigger output reservation", () => {
 				triggerFraction: () => fraction,
 				prefixTokens,
 			});
-			if (window >= 52_428) deepStrictEqual(history, auto, `${window}: the prefix changes nothing from 52,428`);
+			if (fraction >= 0.8) deepStrictEqual(history, auto, `${window}: the prefix changes nothing when trigger meets gate`);
 			else {
 				const expectedTarget = prefixTokens + 0.75 * (s1Threshold - prefixTokens);
 				ok(Math.abs(history.target * window - expectedTarget) < 1e-6, `${window}: ${history.target * window}`);
