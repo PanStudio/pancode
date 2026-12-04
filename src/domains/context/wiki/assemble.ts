@@ -36,13 +36,13 @@ import type { WikiPlan, WikiPlanPage } from "./plan.js";
 /** Marker line carrying a page's unrepaired references; regenerated every pass. */
 const REPAIR_NOTE = /(?:\r?\n)?^<!-- pancode:wiki [^\r\n]*-->\r?$(?:\n)?/gm;
 
-export interface WikiPageIssue {
+interface WikiPageIssue {
 	page: string;
 	kind: "link" | "citation" | "coverage" | "repair";
 	reference: string;
 }
 
-export interface WikiAssemblyReport {
+interface WikiAssemblyReport {
 	pages: WikiPage[];
 	/** Pages whose front matter or heading had to be rebuilt. */
 	repaired: number;
@@ -236,7 +236,7 @@ function renderIndex(
 	return `${lines.join("\n").trimEnd()}\n`;
 }
 
-export interface AssembleWikiInput {
+interface AssembleWikiInput {
 	/** Directory holding the staged or live wiki tree. */
 	dir: string;
 	/** Repository root, used to check cited source paths. */

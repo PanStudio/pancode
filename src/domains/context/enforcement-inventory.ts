@@ -25,7 +25,7 @@ export interface EnforcementCheckFile {
 	rules?: EnforcementRule[];
 }
 
-export interface EnforcementRule {
+interface EnforcementRule {
 	code: string;
 	/** The rule in the checker's words, comment markers removed. */
 	text: string;

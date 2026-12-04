@@ -270,7 +270,7 @@ export function workerHandbookAudience(
 	}
 }
 
-export interface WorkerHandbookSelection {
+interface WorkerHandbookSelection {
 	text: string;
 	selected: number;
 	total: number;

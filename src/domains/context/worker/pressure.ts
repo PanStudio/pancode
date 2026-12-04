@@ -5,13 +5,13 @@ import { DEFAULT_WORKING_SET_SETTINGS } from "../../../core/defaults.js";
 import type { ContextFoldPayload } from "../../../core/telemetry/live-events.js";
 import { effectiveToolCall } from "../../../core/tool-surface.js";
 import type { AgentMessage } from "../../../engine/types.js";
+import { contextHash, messageToolCalls } from "../../../lib/worker-wire/context-seed.js";
 import { estimateAgentContextBreakdown, estimateAgentMessageTokens } from "../../session/context-accounting.js";
 import type { EvictedItem } from "../../session/entries.js";
 import type { FoldCheckpoint } from "../fold/contract.js";
 import { withinRearmBand } from "../working-set/checkpoint.js";
 import type { MarkerReason } from "../working-set/marker.js";
 import { renderMarker } from "../working-set/marker.js";
-import { contextHash, messageToolCalls } from "./snapshot.js";
 
 export interface WorkerPressureInput {
 	messages: ReadonlyArray<AgentMessage>;
@@ -61,11 +61,11 @@ const OBSERVATION_FLOOR_CHARS = 1000;
 const STEP_OVERFLOW_ADVICE =
 	"This step's results did not fit the model's context window. Read only the part you need, with offset and limit, one large source per step.";
 
-export type WorkerEvictionReason = Extract<
+type WorkerEvictionReason = Extract<
 	MarkerReason,
 	"age_horizon" | "thinking_turn_closed" | "step_overflow" | "unseen_overflow"
 >;
-export type WorkerEvictedItem = Omit<EvictedItem, "reason"> & { reason: WorkerEvictionReason };
+type WorkerEvictedItem = Omit<EvictedItem, "reason"> & { reason: WorkerEvictionReason };
 
 /** The worker's in-memory eviction record: one per checkpoint, in the fold's item shape. */
 export interface WorkerEvictionRecord {
@@ -76,7 +76,7 @@ export interface WorkerEvictionRecord {
 	tokensAfter: number;
 }
 
-export interface WorkerGuardOptions {
+interface WorkerGuardOptions {
 	/** The parent's alias mark the seed carries; this run's first alias is the next one. */
 	aliasFloor?: number;
 	/** Where `archive` keeps a message: the marker's `offload` pointer, readable without the context tool. */

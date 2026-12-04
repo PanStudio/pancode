@@ -10,7 +10,7 @@
  */
 export type GrammarAssetSource = "@vscode/tree-sitter-wasm" | "tree-sitter-wasms";
 
-export interface GrammarAsset {
+interface GrammarAsset {
 	file: string;
 	from: GrammarAssetSource;
 }

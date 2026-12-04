@@ -18,7 +18,7 @@ export interface ContextInitOptions {
 	acceptRef?: string;
 }
 
-export interface ContextInitFlag {
+interface ContextInitFlag {
 	flag: string;
 	aliases?: ReadonlyArray<string>;
 	field: Exclude<keyof ContextInitOptions, "depth" | "acceptRef">;

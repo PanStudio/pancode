@@ -210,7 +210,7 @@ export interface LiveBudgetProducer {
 	reset(): void;
 }
 
-export interface LiveBudgetPolicyResolution {
+interface LiveBudgetPolicyResolution {
 	policy: ResolvedPressurePolicy;
 	/**
 	 * Why the configured pair was refused, or null when it is the policy in

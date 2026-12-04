@@ -4,7 +4,7 @@ import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { readWikiMeta, type WikiMeta } from "./meta.js";
 import { captureWikiSourceContent, wikiSourcesMatch } from "./source-content.js";
 
-export type WikiStaleness =
+type WikiStaleness =
 	| { state: "absent"; warning?: string }
 	| { state: "fresh"; warning?: string }
 	| { state: "stale"; changedFiles: number; warning?: string };
@@ -93,7 +93,7 @@ function changedFileCount(cwd: string, gitHead: string): ChangedFileCount {
 	}
 }
 
-export interface WikiCompleteness {
+interface WikiCompleteness {
 	pagesPlanned: number;
 	pagesWritten: number;
 	/** Planned pages the promoted wiki has not written yet. */

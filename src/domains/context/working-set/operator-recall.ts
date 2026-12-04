@@ -29,7 +29,7 @@ import { foldWorkingSet } from "./fold.js";
 import { buildRecallFields, recallErrorMessage, recallParentTurnId, resolveRecall } from "./recall.js";
 
 /** Ledger access the command needs, mirroring the context tool's `ContextSessionDeps`. */
-export interface OperatorRecallDeps {
+interface OperatorRecallDeps {
 	getSessionId?: () => string | null;
 	onActivity?: (event: ContextActivityPayload) => void;
 	cwd?: string;
@@ -43,7 +43,7 @@ export interface OperatorRecallDeps {
 	now?: () => number;
 }
 
-export type OperatorRecallOutcome =
+type OperatorRecallOutcome =
 	| {
 			ok: true;
 			/** One-line summary for the notice bar. */

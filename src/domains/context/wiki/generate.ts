@@ -54,7 +54,7 @@ import type { WikiGenerateMode } from "./prompts.js";
 import { captureWikiSourceContent, type WikiSourceContent, wikiSourcesMatch } from "./source-content.js";
 import { changedPathsSince } from "./staleness.js";
 
-export type { WikiDepth, WikiGenerateMode };
+export type { WikiGenerateMode };
 
 export interface WikiGenerateInput {
 	/** The current session board, already scoped to its active branch. */

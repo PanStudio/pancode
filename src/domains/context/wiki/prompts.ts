@@ -171,7 +171,7 @@ function depthCoverage(depth: ResolvedWikiDepth): string {
 	);
 }
 
-export interface BuildWikiPlanPromptInput {
+interface BuildWikiPlanPromptInput {
 	cwd: string;
 	mode: WikiGenerateMode;
 	codewiki: Codewiki;
@@ -293,7 +293,7 @@ function scopedSymbols(codewiki: Codewiki, sources: ReadonlyArray<string>, cwd: 
 		.join("\n");
 }
 
-export interface BuildWikiPagePromptInput {
+interface BuildWikiPagePromptInput {
 	/** Resolved generation coverage; omitted, a direct call writes at medium. */
 	depth?: ResolvedWikiDepth;
 	/** The current session board, already scoped to its active branch. */

@@ -43,7 +43,7 @@ export interface WikiMeta {
 	plan?: WikiPlan;
 }
 
-export type WikiMetaValidation = { ok: true; value: WikiMeta } | { ok: false; problems: string[] };
+type WikiMetaValidation = { ok: true; value: WikiMeta } | { ok: false; problems: string[] };
 
 function compareStrings(a: string, b: string): number {
 	return a.localeCompare(b);

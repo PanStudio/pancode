@@ -160,7 +160,7 @@ const CODE_NAV_PATH_MODES = new Set(["path", "outline", "deps", "dependents"]);
 /** Ops whose result is a list of other paths. */
 const LISTING_OPS = new Set<PathOp>(["grep", "find", "ls", "bash"]);
 
-export interface PathIndexOptions {
+interface PathIndexOptions {
 	/** Session working directory; relative arguments resolve against it. Null leaves them relative (normalized). */
 	cwd?: string | null;
 }

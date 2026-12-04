@@ -109,7 +109,7 @@ const WIKI_DEPTH_STRATEGY: Record<ResolvedWikiDepth, DepthStrategy> = {
 	detailed: { areaDepth: 3, areaShare: 0.002, minAreaLines: 150 },
 };
 
-export interface DepthStrategy {
+interface DepthStrategy {
 	areaDepth: number;
 	areaShare: number;
 	minAreaLines: number;
