@@ -81,24 +81,10 @@ function isIncompleteStep(entry: SessionEntry | undefined): boolean {
 }
 
 /**
- * A real operator turn boundary: `isTurnStart` minus synthetic or machine-origin user rows inside an
- * active turn (matches `isOperatorTypedUserPayload` in `src/domains/session/history.ts`).
- */
-function isOperatorTurnStart(entry: SessionEntry): boolean {
-	if (!isTurnStart(entry)) return false;
-	if (entry.kind !== "message" || entry.role !== "user" || !isRecord(entry.payload)) return true;
-	if (entry.payload.synthetic === true) return false;
-	return typeof entry.payload.origin !== "string" || entry.payload.operatorAuthored === true;
-}
-
-/**
  * Narrow `protectLastSteps` to the trailing steps whose projected tokens fit inside `budgetTokens`,
- * for a pre-summary retry when large reads fill the whole step horizon. Always keeps the newest
- * operator turn whole (or every visible step when a split-turn compaction removed its user entry),
- * falling back to the newest completed step plus any trailing aborted or errored steps when that
- * turn has no assistant step yet. Returns null when the floor reaches `protectLastSteps` (so a long
- * single turn falls back to plain `protectLastSteps` and the retry never protects more than the
- * base horizon) or when the token bound would not advance the protection cutoff past `horizon`.
+ * for a pre-summary retry when large reads fill the whole step horizon. Always keeps at least the
+ * newest tool-bearing and completed steps (plus any trailing aborted or errored steps). Returns
+ * null when the token bound would not advance the protection cutoff past `horizon`.
  */
 export function tokenBoundedProtectLastSteps(input: {
 	entries: ReadonlyArray<SessionEntry>;
@@ -111,17 +97,27 @@ export function tokenBoundedProtectLastSteps(input: {
 	const maxSteps = Math.max(1, Math.floor(horizon.protectLastSteps));
 	if (maxSteps <= 1 || !(budgetTokens > 0)) return null;
 	const stepStarts: number[] = [];
+	let newestToolStep: number | undefined;
 	for (let i = 0; i < entries.length; i += 1) {
 		const entry = entries[i];
-		if (entry !== undefined && isStepStart(entry)) stepStarts.push(i);
+		if (entry?.kind !== "message") continue;
+		if (entry.role === "assistant") {
+			stepStarts.push(i);
+			if (
+				isRecord(entry.payload) &&
+				Array.isArray(entry.payload.content) &&
+				entry.payload.content.some((block: unknown) => isRecord(block) && block.type === "toolCall")
+			) {
+				newestToolStep = stepStarts.length - 1;
+			}
+		} else if (stepStarts.length > 0 && (entry.role === "tool_call" || entry.role === "tool_result")) {
+			newestToolStep = stepStarts.length - 1;
+		}
 	}
 	if (stepStarts.length <= 1) return null;
 	let tail = stepStarts.length - 1;
 	while (tail >= 0 && isIncompleteStep(entries[stepStarts[tail] as number])) tail -= 1;
-	const turnStart = cutoffByStarts(entries, 1, isOperatorTurnStart);
-	const firstProtectedStep = stepStarts.findIndex((idx) => idx >= turnStart);
-	const floorStep = firstProtectedStep >= 0 ? Math.min(firstProtectedStep, Math.max(0, tail)) : Math.max(0, tail);
-	const minSteps = stepStarts.length - floorStep;
+	const minSteps = stepStarts.length - Math.max(0, Math.min(tail, newestToolStep ?? tail));
 	if (minSteps >= maxSteps || minSteps >= stepStarts.length) return null;
 
 	const projected = projectWorkingSet(entries, view);
